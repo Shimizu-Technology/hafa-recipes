@@ -2733,7 +2733,7 @@ describe("bottle good for", () => {
     new Date(start.getTime() - minutes * 60_000).toISOString());
   const later = async (minutes: number, rows: BabyRecord[]) => { vi.setSystemTime(new Date(start.getTime() + minutes * 60_000)); await refresh(rows); };
 
-  it("left open past the hour, it saves as a new bottle, never from formula that's gone off", async () => {
+  it("left open past the hour, what she drank saves with no bottle of its own, and Today shows no countdown", async () => {
     setup();
     const rows = [madeAgo(50)];
     await mount(rows);
@@ -2743,10 +2743,15 @@ describe("bottle good for", () => {
     // Still on screen, so nothing moves under her thumb, but the save is checked against the clock.
     expect(target("From the leftover, 25 mL")).toBeDefined();
     await press("Formula", rows);
-    expect(lastSave().data).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } });
+    // Never a fresh 60 mL bottle with a new hour on formula that's already past one.
+    expect(lastSave().data).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula" });
+    const after = [lastSave() as BabyRecord, ...rows];
+    await act(async () => renderer!.update(<CareGlance child={child} rows={after} now={new Date()} />));
+    expect(texts().filter((text) => /good for/.test(text))).toEqual([]);
+    expect(renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute")[0].props.children).toBe("");
   });
 
-  it("the other phone deleted or replaced the bottle while the log was open: a new bottle", async () => {
+  it("the other phone deleted or replaced the bottle while the log was open: no link, and never a new bottle", async () => {
     for (const change of ["deleted", "replaced"] as const) {
       setup();
       const rows = [madeAgo(30)];
@@ -2756,7 +2761,7 @@ describe("bottle good for", () => {
       const now = change === "deleted" ? [] : [madeAgo(1, "theirs"), ...rows];
       await refresh(now);
       await press("Formula", now);
-      expect(lastSave().data, change).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } });
+      expect(lastSave().data, change).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula" });
       await act(async () => renderer!.unmount());
     }
   });
@@ -2811,6 +2816,102 @@ describe("bottle good for", () => {
     for (let i = 0; i < 200; i++) await act(async () => target("More made")!.props.onPress());
     await refresh();
     expect(texts()).toContain("Made 34 oz");
+  });
+
+  it("changes right on the hour, not at the clock's next tick, on the card and in the log", async () => {
+    setup();
+    // Good for 20 more seconds, and the screens' minute clock won't tick again for 30.
+    const rows = [madeAgo(59 + 40 / 60)], line = () => renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute")[0];
+    await act(async () => { renderer = create(<CareGlance child={child} rows={rows} now={start} />); });
+    expect(line().props.children).toBe("Bottle good for 1 min · 25 mL left");
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(line().props.children).toBe("Bottle past 1 hour · Toss the 25 mL left");
+    await act(async () => renderer!.unmount());
+
+    vi.setSystemTime(start);
+    const opened = start, log = () => <QuickLog child={child} rows={rows} now={opened} />;
+    await act(async () => { renderer = create(log()); });
+    await act(async () => { await target("Bottle")!.props.onPress(); });
+    await act(async () => renderer!.update(log()));
+    await act(async () => drankField().props.onChangeText("10"));
+    expect(texts()).toContain("Leaves 15 mL · keeps its hour");
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(texts()).toContain("Leaves 15 mL · past 1 hour");
+  });
+
+  it("opens against the time it really is, not a screen clock half a minute behind", async () => {
+    setup();
+    // Past its hour by 10 seconds; the screen's clock still says 20 seconds before.
+    const rows = [madeAgo(60 + 10 / 60)], stale = new Date(start.getTime() - 30_000), log = () => <QuickLog child={child} rows={rows} now={stale} />;
+    await act(async () => { renderer = create(log()); });
+    await act(async () => { await target("Bottle")!.props.onPress(); });
+    await act(async () => renderer!.update(log()));
+    expect(target("From the leftover, 25 mL")).toBeUndefined();
+    expect(texts()).toContain("Made 60 mL");
+  });
+
+  it("a time moved from one bottle's hour into another's starts Drank again from that bottle", async () => {
+    setup();
+    const older = bottle("older", { amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } }, new Date(start.getTime() - 90 * 60_000).toISOString()),
+      newer = bottle("newer", { amount: 20, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } }, new Date(start.getTime() - 40 * 60_000).toISOString()),
+      rows = [newer, older];
+    await mount(rows);
+    await press("Bottle", rows);
+    expect(chosen("From the leftover, 40 mL")).toBe(true);
+    await act(async () => drankField().props.onChangeText("12"));
+    await press("Change time, Now", rows);
+    await press("1 hour ago", rows);
+    // An hour ago the older bottle was the one in hand, and still good.
+    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    expect(drankField().props.value).toBe("25");
+    await press("Formula", rows);
+    expect(lastSave().data).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", from_bottle: "older" });
+  });
+
+  it("on a past day with no time yet, nothing it leaves is called good for an hour", async () => {
+    setup();
+    const rows = [bottle("last", { amount: 35, unit: "ml", contents: "formula" })],
+      past = () => <QuickLog child={child} rows={rows} now={new Date()} pastDay={{ key: "2026-11-01", timezone: "Pacific/Guam" }} />;
+    await act(async () => { renderer = create(past()); });
+    await act(async () => { await target("Bottle")!.props.onPress(); });
+    await act(async () => renderer!.update(past()));
+    expect(texts()).toContain("Leaves 25 mL · past 1 hour");
+    expect(texts()).not.toContain("Leaves 25 mL · good for 1 hour");
+  });
+
+  it("from a leftover with no usual size set, it still shows the bottle and asks what she drank", async () => {
+    setup();
+    delete (child as { details?: unknown }).details;
+    const rows = [madeAgo(90)];
+    await mount(rows);
+    await press("Bottle", rows);
+    expect(target("From the leftover, 25 mL")).toBeUndefined();
+    await press("Change time, Now", rows);
+    await press("1 hour ago", rows);
+    await press("From the leftover, 25 mL", rows);
+    expect(texts()).toContain("25 mL in the bottle");
+    expect(renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.children === "Drank")).toHaveLength(1);
+    expect(drankField().props.value).toBe("25");
+    await press("Formula", rows);
+    expect(lastSave().data).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", from_bottle: "made" });
+  });
+
+  it("a usual size the API wouldn't keep isn't offered as the bottle made", async () => {
+    setup();
+    Object.assign(child, { details: { bottle: { amount: 2000, unit: "ml" } } });
+    await mount();
+    await press("Bottle");
+    expect(texts().some((text) => /Made 2000/.test(text))).toBe(false);
+    expect(target("More made")).toBeUndefined();
+  });
+
+  it("the card's empty bottle line isn't read by VoiceOver", async () => {
+    setup();
+    await act(async () => { renderer = create(<CareGlance child={child} rows={[]} now={start} />); });
+    const line = renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute")[0];
+    expect(line.props.children).toBe("");
+    expect(line.props.accessibilityElementsHidden).toBe(true);
+    expect(line.props.importantForAccessibility).toBe("no-hide-descendants");
   });
 
   it("the leftover choice grows only as far as the log's other words", async () => {

@@ -84,21 +84,24 @@ export const sourceStart = (leftover: BottleLeftover | null): BottleSource => (l
 
 /**
  * The leftover good at `at` (of `bottleId`, if given), from the rows as they are now: only while that bottle is still
- * there, is still the one in hand, and `at` is in its hour (from its start, up to the hour). Otherwise null.
+ * there, is still the one in hand, and `at` is in its hour (from its start, up to the hour). Otherwise null. A time up to
+ * `bottleSkew` before the start still counts, as `bottleLeftover` allows a bottle that far ahead of the clock.
  */
 export function leftoverAt(records: readonly Row[], at: Date, childId: string | null, bottleId?: string): BottleLeftover | null {
   const left = bottleLeftover(records, at, childId);
-  return left && (bottleId === undefined || left.bottleId === bottleId) && !left.expired && at.getTime() >= Date.parse(left.startedAt) ? left : null;
+  return left && (bottleId === undefined || left.bottleId === bottleId) && !left.expired && at.getTime() >= Date.parse(left.startedAt) - bottleSkew ? left : null;
 }
 
 /**
  * What a formula bottle adds to its feed, worked out as it saves. From a leftover still good at `at` it links to that bottle
- * and keeps its hour. Otherwise (the hour ran out while the log was open, the other phone deleted or replaced the bottle, or
- * the time was moved out of its hour) it's a new bottle of `made`, which starts a new hour. With no size known it adds nothing.
+ * and keeps its hour. Chosen from a leftover that isn't good any more (the hour ran out while the log was open, the other
+ * phone deleted or replaced the bottle, or the time was moved out of its hour) it adds nothing: that formula is past its
+ * hour, so it must never start a new one. What she drank still saves, and the feed ends any earlier countdown. A new
+ * bottle adds the size made, which starts its hour; with no size known it adds nothing.
  */
 export function formulaAdditions(fromBottle: string | null | undefined, made: BottleSize | null | undefined,
   records: readonly Row[], at: Date, childId: string | null): Pick<RecordData, "made" | "from_bottle"> {
-  if (fromBottle && leftoverAt(records, at, childId, fromBottle)) return { from_bottle: fromBottle };
+  if (fromBottle) return leftoverAt(records, at, childId, fromBottle) ? { from_bottle: fromBottle } : {};
   return made && bottleFits(made) ? { made: { amount: made.amount, unit: made.unit } } : {};
 }
 

@@ -123,20 +123,33 @@ describe("the log's from-leftover choice", () => {
     expect(formulaAdditions(null, { amount: 35, unit: "oz" }, [], after(30), "a")).toEqual({});
   });
 
-  it("is checked as it saves: past the hour, or its bottle gone or replaced, it's a new bottle", () => {
-    // Open past the hour: never formula that's gone off.
-    expect(formulaAdditions(bottle.id, size, [bottle], after(60), "a")).toEqual({ made: size });
+  it("is checked as it saves: past the hour, or its bottle gone or replaced, it adds nothing and never a new bottle", () => {
+    // Open past the hour: formula that's past it never starts a new hour.
+    expect(formulaAdditions(bottle.id, size, [bottle], after(60), "a")).toEqual({});
     // Deleted or undone on the other phone.
-    expect(formulaAdditions(bottle.id, size, [], after(30), "a")).toEqual({ made: size });
+    expect(formulaAdditions(bottle.id, size, [], after(30), "a")).toEqual({});
     // Replaced by a newer bottle there.
-    expect(formulaAdditions(bottle.id, size, [bottle, formula(20, 30, "ml", made60)], after(30), "a")).toEqual({ made: size });
+    expect(formulaAdditions(bottle.id, size, [bottle, formula(20, 30, "ml", made60)], after(30), "a")).toEqual({});
     // Moved back before the bottle was made, or out of its hour.
-    expect(formulaAdditions(bottle.id, size, [bottle], after(-5), "a")).toEqual({ made: size });
-    expect(leftoverAt([bottle], after(-5), "a")).toBeNull();
+    expect(formulaAdditions(bottle.id, size, [bottle], after(-6), "a")).toEqual({});
+    expect(leftoverAt([bottle], after(-6), "a")).toBeNull();
     expect(leftoverAt([bottle], after(59), "a")).toMatchObject({ bottleId: bottle.id });
     expect(leftoverAt([bottle], after(59), "a", "other")).toBeNull();
     // Another baby's bottle is never this one's leftover.
-    expect(formulaAdditions(bottle.id, size, [bottle], after(30), "b")).toEqual({ made: size });
+    expect(formulaAdditions(bottle.id, size, [bottle], after(30), "b")).toEqual({});
+  });
+
+  it("a stale leftover's feed ends the countdown rather than starting one", () => {
+    const stale = formula(61, 20, "ml", formulaAdditions(bottle.id, size, [bottle], after(61), "a"));
+    expect(stale.data).not.toHaveProperty("made");
+    expect(bottleLeftover([bottle, stale], after(62), "a")).toBeNull();
+  });
+
+  it("allows the same clock skew before the bottle's start as bottleLeftover does after now", () => {
+    // The other phone's clock ran a few minutes ahead: a feed just "before" its bottle is still from it.
+    expect(leftoverAt([bottle], after(-3), "a", bottle.id)).toMatchObject({ bottleId: bottle.id });
+    expect(formulaAdditions(bottle.id, size, [bottle], after(-3), "a")).toEqual({ from_bottle: bottle.id });
+    expect(leftoverAt([bottle], after(-5), "a", bottle.id)).toMatchObject({ bottleId: bottle.id });
   });
 
   it("a feed from the leftover takes from it and doesn't restart the hour; a new bottle replaces it", () => {

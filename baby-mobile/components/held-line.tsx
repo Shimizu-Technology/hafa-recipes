@@ -12,6 +12,7 @@ export function HeldLine({ text, room, tone, limit = 2, style: look }: { text: s
     style: TextStyle = { ...typeScale.footnote, fontVariant: ["tabular-nums" as const], ...look };
   return <View>
     <Text key={`r:${fontScale}`} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" maxFontSizeMultiplier={limit} style={{ ...style, opacity: 0 }}>{room}</Text>
-    <Text key={`t:${fontScale}`} maxFontSizeMultiplier={limit} style={{ ...style, color: tone === "accent" ? c.accentText : tone === "muted" ? c.muted : c.text, position: "absolute", top: 0, left: 0, right: 0 }}>{text}</Text>
+    {/* Empty, there's nothing to read: VoiceOver skips it rather than stopping on a blank line. */}
+    <Text key={`t:${fontScale}`} accessibilityElementsHidden={!text} importantForAccessibility={text ? "auto" : "no-hide-descendants"} maxFontSizeMultiplier={limit} style={{ ...style, color: tone === "accent" ? c.accentText : tone === "muted" ? c.muted : c.text, position: "absolute", top: 0, left: 0, right: 0 }}>{text}</Text>
   </View>;
 }

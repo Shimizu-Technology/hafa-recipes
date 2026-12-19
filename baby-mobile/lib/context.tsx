@@ -104,6 +104,7 @@ import {
   withEndReread,
   withoutOwnVisit,
   withoutFollowedVisit,
+  withoutBottle,
 } from "./outbox";
 import { keepTakenOff } from "./visit-papers";
 import { revokeShareSession } from "./share-session-state";
@@ -1063,7 +1064,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 // A follow-up's visit, deleted or moved to the other space before it synced, goes the same way.
                 const refused = failure instanceof ApiError && !failure.local && !(failure instanceof MovedError),
                   strip = refused && (value.kind === "journal" || herLog(value)) && "own_event_id" in value.data && failure.status === 422 && failure.reason !== "related_space" ? withoutOwnVisit
-                    : refused && value.kind === "event" && "from_visit" in value.data && (failure.status === 422 && failure.reason === "related_space" || failure.status === 404) ? withoutFollowedVisit : undefined,
+                    : refused && value.kind === "event" && "from_visit" in value.data && (failure.status === 422 && failure.reason === "related_space" || failure.status === 404) ? withoutFollowedVisit
+                    // A leftover feed whose bottle is gone (the other phone deleted it, Undo took it back, or it moved) saves
+                    // without the link, as what she drank, rather than sitting refused for good.
+                    : refused && value.kind === "feeding" && "from_bottle" in value.data && failure.status === 422 && failure.reason === "bottle_link" ? withoutBottle : undefined,
                   bare = strip && current()
                     ? await api.save(feedEdit(strip(value)), fenceOf(next)).catch((again) => {
                       throw again instanceof ApiError && !again.local && !(again instanceof MovedError) && (again.status === 422 || strip === withoutFollowedVisit && again.status === 404) ? failure : again;

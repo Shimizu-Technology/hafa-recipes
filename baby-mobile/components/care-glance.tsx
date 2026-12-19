@@ -5,7 +5,7 @@ import type { BabyRecord, Child } from "@/lib/models";
 import { feedTotals, runningLimit, type RunningFeed } from "../lib/feed-reducer";
 import { duration, friendlyTime, timeAgo } from "@/lib/care-format";
 import { babyAge, careGlance, nextSide } from "@/lib/care-glance";
-import { bottleLeftover, leftoverLine, leftoverRoom, leftoverSpoken } from "../lib/bottle-leftover";
+import { bottleLeftover, expiredShowsFor, leftoverLine, leftoverRoom, leftoverSpoken, type BottleLeftover } from "../lib/bottle-leftover";
 import { Card, Copy, PressTarget, fonts, typeScale, useColors } from "./ui";
 import { HeldLine } from "./held-line";
 
@@ -20,6 +20,24 @@ export function useMinuteClock() {
   return now;
 }
 
+/**
+ * `now`, moved on to `at` the moment it arrives, so a line that changes there (a bottle's hour running out) changes on time
+ * rather than at the minute clock's next tick, up to 30 s later. Before `at`, or once `now` has passed it, it's `now`.
+ */
+export function useBoundaryClock(now: Date, at: number | null) {
+  const [reached, setReached] = useState<number | null>(null);
+  useEffect(() => {
+    if (at === null || !(at > now.getTime())) return;
+    const timer = setTimeout(() => setReached(at), Math.max(0, at - Date.now()));
+    return () => clearTimeout(timer);
+  }, [at, now]);
+  return reached !== null && reached === at && reached > now.getTime() ? new Date(reached) : now;
+}
+
+/** When the leftover's line next changes on its own: the hour's end while it's good, and when it goes after that. */
+export const leftoverBoundary = (left: BottleLeftover | null) =>
+  !left ? null : Date.parse(left.goodUntil) + (left.expired ? expiredShowsFor : 0);
+
 const sideWord = { left: "Left", right: "Right", both: "Both sides" } as const;
 
 /** Readable from across a dark room: when she last fed, and which side is next, with no tap. */
@@ -30,8 +48,10 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
   whoLogged?: (row: BabyRecord) => string }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
     feed = careGlance(rows, child.id, now, timeZone).lastFeed,
-    // The leftover formula, counting down by the minute with this card's clock. No notification: it's here when she looks.
-    bottle = bottleLeftover(rows, now, child.id),
+    // The leftover formula, counting down by the minute with this card's clock, and changing right on the hour, never after
+    // it (`useBoundaryClock`). No notification: it's here when she looks.
+    ticked = bottleLeftover(rows, now, child.id), bottleNow = useBoundaryClock(now, leftoverBoundary(ticked)),
+    bottle = bottleNow === now ? ticked : bottleLeftover(rows, bottleNow, child.id),
     // Its line's room is kept while a usual bottle is set, so a bottle logged, running out or going never moves the card (UI-07).
     bottleRoom = !!bottle || !!child.details?.bottle,
     // Only with nothing running: "Feeding now Right, Next side Right" reads like a contradiction.
