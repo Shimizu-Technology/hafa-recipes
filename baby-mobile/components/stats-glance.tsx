@@ -26,11 +26,21 @@ const joined = (...parts: (Spoken | null | undefined | false | "")[]): Spoken | 
   const kept = parts.filter(Boolean) as Spoken[];
   return kept.length ? { text: kept.map((part) => part.text).join(" · "), spoken: kept.map((part) => part.spoken).join(", ") } : undefined;
 };
-/** "last 2 h ago", from the newest matching log this phone has. */
-function lastAt(rows: readonly BabyRecord[], childId: string | null, now: Date, match: (row: BabyRecord) => boolean, what: string) {
-  const newest = rows.filter((row) => row.child_id === childId && match(row)).sort((x, y) => Date.parse(y.occurred_at) - Date.parse(x.occurred_at))[0],
-    ago = newest && timeAgo(newest.occurred_at, now);
-  return ago ? { text: `last ${ago}`, spoken: `Last ${what} ${ago}` } : null;
+/** How far ahead of this phone's clock a log can be and still be "just now": another phone's clock may run a little fast. */
+const skewMs = 60_000;
+/**
+ * "last 2 h ago", from the newest matching log this phone has, even when that's from before the 24 hours: a poo-only
+ * diaper today with the last wet one 2 days ago says "last 2 days ago". A log with no usable time, or one still in the
+ * future, isn't the last of anything.
+ */
+export function lastAt(rows: readonly BabyRecord[], childId: string | null, now: Date, match: (row: BabyRecord) => boolean, what: string): Spoken | null {
+  const latest = now.getTime() + skewMs,
+    newest = rows.map((row) => ({ row, at: Date.parse(row.occurred_at) }))
+      .filter(({ row, at }) => row.child_id === childId && Number.isFinite(at) && at <= latest && match(row))
+      .sort((x, y) => y.at - x.at)[0],
+    ago = newest && timeAgo(newest.row.occurred_at, now);
+  if (!ago) return null;
+  return ago === "just now" ? { text: "just now", spoken: `Last ${what} just now` } : { text: `last ${ago}`, spoken: `Last ${what} ${ago}` };
 }
 
 /**
@@ -46,7 +56,7 @@ export function StatsGlance({ stats, averages, rolling, rows, childId, now, open
   rows: readonly BabyRecord[];
   childId: string | null;
   now: Date;
-  open: (kind: StatKind) => void;
+  open: (kind: StatKind, filter?: string) => void;
 }) {
   const c = useColors(), series = useSeriesColors(), { feeding, diapers, sleep, days } = stats,
     mix = feedingMix(feeding), mixColors = [series[2], series[1], series[0], c.muted],
@@ -59,12 +69,14 @@ export function StatsGlance({ stats, averages, rolling, rows, childId, now, open
       : bottleTotal({ ml: feeding.bottle_ml, oz: feeding.bottle_oz }),
     logged = (n: number, total: number) => plain(averageNote(n, total)),
     sleeping = sleep.open.length > 0;
+  // Its rows are a baby's care. Before the birth, or with only contractions, kicks or her own logs, there's nothing here.
+  if (!feeding.count && !diapers.count && !sleep.total_minutes && !sleeping) return null;
   return <Card>
     <Copy kind="heading">At a glance</Copy>
     {feeding.count > 0 && <Row label="Feeds" spoken={averages ? "Feeds per day" : "Feeds"} onPress={() => open("feeding")}
       value={averages ? perDay(feeding.average_per_day) : plain(String(feeding.count))}
       note={averages ? joined(plain(`${feeding.count} in all`), logged(feeding.days_logged, feeding.days_total)) : rolling ? joined(lastAt(rows, childId, now, (row) => row.kind === "feeding", "feed")) : undefined} />}
-    {diapers.count > 0 && <Row label="Wet diapers" spoken={averages ? "Wet diapers per day" : "Wet diapers"} onPress={() => open("diaper")}
+    {diapers.count > 0 && <Row label="Wet diapers" spoken={averages ? "Wet diapers per day" : "Wet diapers"} onPress={() => open("diaper", "Pee")}
       value={averages ? perDay(wetPerDay) : plain(String(diapers.pee))}
       note={averages ? logged(diapers.days_logged, diapers.days_total) : rolling ? joined(lastAt(rows, childId, now, (row) => row.kind === "diaper" && (row.data.type === "wet" || row.data.type === "both"), "wet diaper")) : undefined} />}
     {sleep.total_minutes + sleep.open.length > 0 && <Row label="Sleep" spoken={averages ? "Sleep per day" : "Sleep"} onPress={() => open("sleep")}

@@ -53,7 +53,22 @@ export function bottleSplit(feeding: CareStats["feeding"]) {
   };
 }
 
-const share = (part: number, whole: number) => `${Math.round((100 * part) / whole)}%`;
+/**
+ * Whole percents that add up to exactly 100: each part rounded down, then the points left over go to the parts that lost
+ * the most in rounding (the earlier part on a tie). Rounding each on its own gives 33 + 33 + 33 = 99.
+ */
+export function wholePercents(parts: readonly number[]) {
+  const whole = parts.reduce((sum, n) => sum + n, 0);
+  if (whole <= 0) return parts.map(() => 0);
+  const exact = parts.map((n) => (100 * n) / whole), shares = exact.map(Math.floor);
+  let left = 100 - shares.reduce((sum, n) => sum + n, 0);
+  for (const index of exact.map((n, i) => i).sort((x, y) => (exact[y] - shares[y]) - (exact[x] - shares[x]) || x - y)) {
+    if (left <= 0) break;
+    shares[index]++;
+    left--;
+  }
+  return shares;
+}
 /**
  * Every feed by kind, counted: nursing, breast-milk bottles, formula, then the rest (other feeds, and bottles that
  * didn't say what was in them). Nothing from an API that doesn't count nursing yet.
@@ -66,9 +81,11 @@ export function feedingMix(feeding: CareStats["feeding"]) {
     restName = other_count && unmarked ? "Other or not marked" : other_count ? "Other" : "Bottle not marked",
     parts = [["Nursing", breast_count], ["Breast milk", breast_milk_count], ["Formula", formula_count], [restName, rest]] as const,
     values = parts.map(([, n]) => n),
-    shown = parts.filter(([, n], index) => n > 0 || index < 3),
-    items = shown.map(([name, n]) => `${name} ${n} (${share(n, count)})`),
-    spoken = `Feeding mix, by number of feeds: ${shown.map(([name, n]) => `${name}, ${n === 1 ? "1 feed" : `${n} feeds`}, ${share(n, count)}`).join("; ")}`;
+    // Shared out over the parts themselves, so the percents shown always add up to 100.
+    percents = wholePercents(values),
+    shown = parts.map(([name, n], index) => ({ name, n, share: `${percents[index]}%` })).filter(({ n }, index) => n > 0 || index < 3),
+    items = shown.map(({ name, n, share }) => `${name} ${n} (${share})`),
+    spoken = `Feeding mix, by number of feeds: ${shown.map(({ name, n, share }) => `${name}, ${n === 1 ? "1 feed" : `${n} feeds`}, ${share}`).join("; ")}`;
   return { values, items, spoken, rest: rest > 0 };
 }
 

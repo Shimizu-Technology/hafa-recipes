@@ -19,7 +19,8 @@ const ui = vi.hoisted(() => ({ QuietRow: "QuietRow", Button: "Button", Card: "Ca
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("../components/disclosure", () => ({ Disclosure: "Disclosure" }));
-const patterns = vi.hoisted(() => ({ read: vi.fn(), care: { all: [] as unknown[], read: false, error: "", incomplete: false, stale: false } }));
+type Patterns = { all: unknown[]; read: boolean; error: string; incomplete: boolean; stale: boolean; refresh?: () => Promise<void> };
+const patterns = vi.hoisted(() => ({ read: vi.fn(), care: { all: [], read: false, error: "", incomplete: false, stale: false } as Patterns }));
 vi.mock("../lib/pattern-records", () => ({ usePatternRecords: (...args: unknown[]) => { patterns.read(...args); return patterns.care; } }));
 import { TrackerStats } from "../components/tracker-stats";
 import { clearStatsChoice } from "./stats-choice";
@@ -535,4 +536,135 @@ it("at large text, a tile is one row, so a number doesn't fill the screen", asyn
   const tile = renderer!.root.find((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === "Diapers: 3");
   expect(tile.props.style({ pressed: false })).toMatchObject({ flexBasis: "100%" });
   expect(tile.findAll((n) => String(n.type) === "View")[0].props.style).toMatchObject({ flexDirection: "row" });
+});
+
+describe("At a glance is a baby's care", () => {
+  const busiestOn = (stats: CareStats) => mount(stats, { growth: true });
+  it("isn't there for an expecting parent, and Busiest times reads nothing", async () => {
+    const days = week(); days[5] = day("2026-11-03", false, { contractions: { count: 2, timed: 2, average_seconds: 45 }, kicks: { sessions: 1, movements: 7 } });
+    const stats = answer(days); stats.contractions = { count: 2, timed: 2, average_seconds: 45 }; stats.kicks = { sessions: 1, movements: 7 };
+    await mount(stats, { expecting: true, growth: true });
+    expect(flat()).not.toContain("At a glance");
+    expect(flat()).not.toContain("Busiest times");
+    expect(patterns.read).not.toHaveBeenCalled();
+    expect(flat()).toContain("View all Contractions");
+  });
+  it("isn't there over days with only her own logs", async () => {
+    const stats = answer(week()); stats.days = stats.days.map((one) => ({ ...one, own: { count: one.date === "2026-11-03" ? 2 : 0 } }));
+    stats.own = { count: 2, logs: [{ label: "My weight", count: 2, latest_title: "My weight", latest_value: 152, latest_unit: "lb", latest_at: "2026-11-03T10:00:00+10:00" }] };
+    await busiestOn(stats);
+    expect(flat()).not.toContain("At a glance");
+    expect(patterns.read).not.toHaveBeenCalled();
+    expect(flat()).toContain("View all Your logs");
+  });
+  it("opens the sleep list from its Sleep row, and wet diapers with the Pee filter", async () => {
+    const days = week(); days[5] = day("2026-11-03", false, { diapers: { count: 3, pee: 3, poo: 0, dry: 0 }, sleep: { total_minutes: 600, longest_minutes: 240, spans: [] } });
+    const stats = answer(days); Object.assign(stats.sleep, { longest_minutes: 240, average_minutes_per_day: 600, days_logged: 1, days_total: 6 });
+    await mount(stats);
+    // The Sleep section's tile below says "Sleep per day" too: these are At a glance's rows.
+    const glance = renderer!.root.find((n) => typeof n.type === "function" && n.type.name === "StatsGlance"),
+      row = (start: string) => glance.find((n) => String(n.type) === "Pressable" && String(n.props.accessibilityLabel).startsWith(start));
+    await act(async () => row("Sleep per day: ").props.onPress());
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/stat-details", params: expect.objectContaining({ kind: "sleep", child: "baby" }) });
+    expect(mock.push.mock.lastCall![0].params.filter).toBeUndefined();
+    await act(async () => row("Wet diapers per day: ").props.onPress());
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/stat-details", params: expect.objectContaining({ kind: "diaper", filter: "Pee" }) });
+  });
+});
+
+describe("how long ago, over 24 hours", () => {
+  const row = (id: string, kind: string, at: string, data = {}) => ({ id, kind, child_id: "baby", occurred_at: at, data });
+  const labels = () => renderer!.root.findAll((n) => String(n.type) === "Pressable").map((n) => String(n.props.accessibilityLabel));
+  const notes = () => renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.kind === "small" && n.props.numeric).map((n) => n.props.children);
+  const stats = (diapers = { count: 0, pee: 0, poo: 0, dry: 0 }) => answer([day(today, true, { ...feeds(2), diapers })], "24h");
+  it("ignores a log stamped in the future, and one with no usable time", async () => {
+    await mount(stats(), { choice: { range: "24h" }, rows: [row("a", "feeding", "2026-11-04T08:00:00Z"), row("b", "feeding", "2026-11-04T10:20:00Z"), row("c", "feeding", "not a time")] as never[] });
+    expect(labels()).toContain("Feeds: 2. Last feed 2 h ago");
+  });
+  it("says just now, not last just now, and allows another phone's clock a minute ahead", async () => {
+    await mount(stats(), { choice: { range: "24h" }, rows: [row("a", "feeding", "2026-11-04T08:00:00Z"), row("b", "feeding", "2026-11-04T10:00:40Z")] as never[] });
+    expect(labels()).toContain("Feeds: 2. Last feed just now");
+    expect(notes()).toContain("just now");
+    expect(notes()).not.toContain("last just now");
+  });
+  it("with only a poo diaper in the 24 hours, gives the older wet one's time as it is", async () => {
+    await mount(stats({ count: 1, pee: 0, poo: 1, dry: 0 }), { choice: { range: "24h" }, rows: [row("p", "diaper", "2026-11-04T09:00:00Z", { type: "dirty" }), row("w", "diaper", "2026-11-01T09:00:00Z", { type: "wet" })] as never[] });
+    expect(labels()).toContain("Wet diapers: 0. Last wet diaper 3 days ago");
+    expect(notes()).toContain("last 3 days ago");
+  });
+});
+
+describe("the Feeding section", () => {
+  it("over 24 hours, one feed with nothing more to say has no empty card", async () => {
+    await mount(answer([day(today, true, feeds(1))], "24h"), { choice: { range: "24h" } });
+    expect(flat()).toContain("At a glance");
+    expect(flat()).not.toContain("View all Feeding");
+  });
+  it("draws its tiles only when there's a gap to show", async () => {
+    const tiles = () => renderer!.root.findAll((n) => typeof n.type === "function" && n.type.name === "Tiles");
+    const one = answer([day(today, true, feeds(1))], "24h"); one.feeding.left = 1;
+    await mount(one, { choice: { range: "24h" } });
+    expect(flat()).toContain("View all Feeding");
+    expect(tiles()).toHaveLength(0);
+    await act(async () => renderer!.unmount());
+    const two = answer([day(today, true, feeds(2))], "24h"); two.feeding.average_gap_minutes = 150;
+    await mount(two, { choice: { range: "24h" } });
+    expect(tiles()).toHaveLength(1);
+    expect(flat()).toContain("Average gap");
+  });
+});
+
+describe("Busiest times, read with care", () => {
+  const month = (n = 30) => Array.from({ length: n }, (_, i) => {
+    const date = new Date(Date.UTC(2026, 10, 4 - (n - 1) + i)).toISOString().slice(0, 10);
+    return day(date, date === today, date === "2026-11-03" ? feeds(4) : {});
+  });
+  it("waits for Stats' numbers before reading anything", async () => {
+    await mount(undefined, { growth: true });
+    expect(patterns.read).not.toHaveBeenCalled();
+    expect(flat()).not.toContain("Busiest times");
+  });
+  it("over 30 days reads the latest 14 full days only, and says so", async () => {
+    await mount(answer(month(), "30d"), { choice: { range: "30d" }, growth: true });
+    // Oct 21 to Nov 3 in Guam.
+    expect(patterns.read).toHaveBeenLastCalledWith("baby", "2026-10-20T14:00:00.000Z", "2026-11-03T14:00:00.000Z");
+    expect(flat()).toContain("Busiest times · last 14 days");
+  });
+  it("reads nothing when Stats couldn't add up every log", async () => {
+    const stats = answer(month(), "30d"); stats.complete = false;
+    await mount(stats, { choice: { range: "30d" }, growth: true });
+    expect(patterns.read).not.toHaveBeenCalled();
+  });
+  it("can try again after a failed read, or a later look that failed, and joins pull-to-refresh", async () => {
+    const again = vi.fn(async () => undefined), refresher = { current: null as (() => Promise<void>) | null };
+    const button = () => renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Try again");
+    for (const failure of [{ error: "Couldn't connect." }, { stale: true }]) {
+      patterns.care = { all: [], read: true, error: "", incomplete: false, stale: false, ...failure, refresh: again };
+      await act(async () => { renderer = create(<TrackerStats on={["breast"]} answer={{ stats: answer(month(7)), fetchedAt, loading: false, refresh }} choice={{ range: "7d" }} today={today} childId="baby" now={now} growth busiestRefresh={refresher} />); });
+      expect(flat()).toContain("Busiest times couldn’t be read just now.");
+      await act(async () => button()[0].props.onPress());
+      await act(async () => refresher.current!());
+      await act(async () => renderer!.unmount());
+      expect(refresher.current).toBeNull();
+    }
+    expect(again).toHaveBeenCalledTimes(4);
+  });
+  it("has no Try again when there were just too many logs", async () => {
+    patterns.care = { ...patterns.care, read: true, incomplete: true };
+    await mount(answer(month(7)), { growth: true });
+    expect(flat()).toContain("Daily patterns can show them for fewer days.");
+    expect(flat()).not.toContain("Try again");
+  });
+});
+
+it("at large text, a long tile value can shrink in its row rather than run off screen", async () => {
+  mock.fontScale = 1.5;
+  const stats = answer(week()); Object.assign(stats.diapers, { count: 3, pee: 3 }); stats.days[5] = day("2026-11-03", false, { diapers: { count: 3, pee: 3, poo: 0, dry: 0 } });
+  await mount(stats);
+  const tile = renderer!.root.find((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === "Diapers: 3");
+  expect(tile.findAll((n) => String(n.type) === "Text")[0].props.style).toMatchObject({ flexShrink: 1 });
+  await act(async () => renderer!.unmount());
+  mock.fontScale = 1;
+  await mount(stats);
+  expect(renderer!.root.find((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === "Diapers: 3").findAll((n) => String(n.type) === "Text")[0].props.style.flexShrink).toBeUndefined();
 });

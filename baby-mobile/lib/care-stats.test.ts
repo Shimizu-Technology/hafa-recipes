@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
-import { averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, diaperStack, feedingMix, perLoggedDay, statsNote, waitingEntries } from "./care-stats";
+import { averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, diaperStack, feedingMix, perLoggedDay, statsNote, waitingEntries, wholePercents } from "./care-stats";
 import { answer, day } from "./care-stats-fixtures";
 
 const guam = "Pacific/Guam", now = new Date("2026-11-04T10:00:00Z"); // 8 PM on Nov 4 in Guam.
@@ -157,4 +157,26 @@ it("averages over finished days with any of it logged, never today so far", () =
   expect(perLoggedDay(days, (one) => one.diapers.count > 0, (one) => one.diapers.pee)).toBe(6.5);
   expect(perLoggedDay(days.slice(3), (one) => one.diapers.count > 0, (one) => one.diapers.pee)).toBeNull();
   expect(averageNote(0, 3)).toBe("starts after a full day is logged");
+});
+
+describe("feeding mix percents", () => {
+  const feeding = (changes: Partial<ReturnType<typeof answer>["feeding"]>) => ({ ...answer([day("2026-11-03")]).feeding, ...changes });
+  const shares = (items: string[]) => items.map((item) => Number(/\((\d+)%\)/.exec(item)![1]));
+  it("add up to 100 when three kinds split evenly, seen and heard", () => {
+    const mix = feedingMix(feeding({ count: 3, bottle_count: 2, breast_count: 1, breast_milk_count: 1, formula_count: 1 }))!;
+    expect(mix.items).toEqual(["Nursing 1 (34%)", "Breast milk 1 (33%)", "Formula 1 (33%)"]);
+    expect(mix.spoken).toBe("Feeding mix, by number of feeds: Nursing, 1 feed, 34%; Breast milk, 1 feed, 33%; Formula, 1 feed, 33%");
+  });
+  it("add up to 100 when each part rounds up on its own", () => {
+    const mix = feedingMix(feeding({ count: 6, bottle_count: 2, breast_count: 1, breast_milk_count: 1, formula_count: 1, other_count: 3 }))!;
+    expect(shares(mix.items)).toEqual([17, 17, 16, 50]);
+  });
+  it("add up to 100 for awkward counts", () => {
+    for (const [nursing, milk, formula, other] of [[1, 1, 1, 4], [2, 2, 2, 1], [5, 3, 3, 0], [1, 0, 0, 6], [7, 7, 7, 7]]) {
+      const mix = feedingMix(feeding({ count: nursing + milk + formula + other, bottle_count: milk + formula, breast_count: nursing, breast_milk_count: milk, formula_count: formula, other_count: other }))!;
+      expect(shares(mix.items).reduce((sum, n) => sum + n, 0)).toBe(100);
+    }
+    expect(wholePercents([1, 1, 1])).toEqual([34, 33, 33]);
+    expect(wholePercents([0, 0])).toEqual([0, 0]);
+  });
 });
