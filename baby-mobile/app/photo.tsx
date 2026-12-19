@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type Kind } from "../lib/models";
-import { entryRoute, sourceWords, type GallerySource } from "../lib/gallery";
+import { bottleHeld, entryRoute, sourceWords, type GallerySource } from "../lib/gallery";
 import { isLaborRecord, laborAttachmentIds } from "../lib/labor-media";
 import { canChangeToday, canShow, chosenFor, listWith, laborPhoto, notShared, roomOnToday, sharesToday, todayFull } from "../lib/today-photos";
 import { pendingRecords } from "../lib/outbox";
@@ -49,7 +49,7 @@ export default function Photo() {
     <Grouped>
       {/* The words change with the choice, and the row stays where it is. */}
       {/* With Today shared, only a parent of the baby changes it. */}
-      {!!id && !!source && known && !laborMedia && canShow({ id, source }) && canChangeToday(b.state.bootstrap, baby) && <Row title={on ? "Remove from Today" : "Show on Today"} icon={on ? "remove-circle-outline" : "add-circle-outline"}
+      {!!id && !!source && known && !laborMedia && canShow({ id, source, onFeed: bottleHeld(b.records).has(id) }) && canChangeToday(b.state.bootstrap, baby) && <Row title={on ? "Remove from Today" : "Show on Today"} icon={on ? "remove-circle-outline" : "add-circle-outline"}
         detail={busy ? "Saving…" : on ? "It takes turns under the date" : "Under the date, with your other photos"} onPress={() => void toggle()} />}
       {!!record && !!kind && <Row title="Go to the entry" detail={from ? `Saved in ${from}` : undefined} icon="document-text-outline"
         onPress={() => router.push(entryRoute({ id: record, kind }))} />}

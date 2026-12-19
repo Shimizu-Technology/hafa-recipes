@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { answer, day } from "./care-stats-fixtures";
 import { emptyState, optimisticRecord, type BabyRecord, type Mutation } from "./models";
-import { visitSummaryRange, atBirthWords, isBirthEntry, isPrivateBirthEntry, isPrivateEntry, newbornReferenceShown, lastSummaryLevel, localEntries, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryPreview, summaryWords, withDoctor, type SummaryPage } from "./doctor-summary";
-import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
+import { visitSummaryRange, atBirthWords, isBirthEntry, isPrivateBirthEntry, isPrivateEntry, newbornReferenceShown, lastSummaryLevel, localEntries, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryPreview, summaryWords, withDoctor, withoutVideos, type SummaryPage } from "./doctor-summary";
+import { forgetAttachmentTypes, photoWords, rememberAttachmentType } from "./concerns";
 
 const row = (id: string, kind: BabyRecord["kind"], occurred_at: string, body = "", changes: Partial<BabyRecord> = {}) =>
   ({ ...optimisticRecord({ id, kind, title: kind === "journal" ? `Entry ${id}` : "", body, child_id: "baby", occurred_at, data: {} }), revision: 1, ...changes });
@@ -493,6 +493,23 @@ describe("health concerns and photos (#977)", () => {
     expect(html).not.toMatch(/<img|data:image|background-image|url\(|https?:\/\/(?!www\.cdc)/i);
     expect(html).not.toContain(photo);
     expect(html.indexOf("Health concerns")).toBeGreaterThan(html.indexOf("Day by day"));
+  });
+  it("#1242: a bottle's photos are the parents' own and never reach the doctor, on the screen or in the PDF", () => {
+    rememberAttachmentType(photo, "image/jpeg");
+    const pictured = row("b1", "feeding", "2026-11-03T09:00:00.000Z", "", { data: { method: "bottle", amount: 90, unit: "ml", attachment_ids: [photo] } }),
+      noted = row("b2", "feeding", "2026-11-03T10:00:00.000Z", "Spat up a little", { data: { method: "bottle", amount: 60, unit: "ml", attachment_ids: [photo] } });
+    const entries = localEntries({ ...emptyState(), records: [pictured, noted, poo] }, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam");
+    // A photo alone doesn't make a bottle worth a line, as it does a diaper; her note still does.
+    expect(entries.logNotes.map((item) => item.id)).toEqual(["b2", "d"]);
+    // The screen's "1 photo" reads the same cleaned row.
+    expect(photoWords(withoutVideos(noted, [{ mime_type: "image/jpeg" }]).row)).toBe("");
+    expect(withoutVideos(noted, [{ mime_type: "image/jpeg" }]).waiting).toEqual([]);
+    const html = summaryHtml(page({ notes: [noted, poo] }));
+    expect(html).toMatch(/Spat up a little<\/li>/);
+    expect(html).toMatch(/Diaper \(colour: yellow\)\.<\/b> Photos in the app\./);
+    expect(html.match(/in the app\./g)).toHaveLength(1);
+    expect(html).not.toContain(photo);
+    forgetAttachmentTypes();
   });
   it("D2: keeps a worry about herself off the baby's page, and on her own visit's, while her plain notes stay as they were", () => {
     const mine = row("me", "journal", "2026-11-04T03:00:00.000Z", "Headaches", { child_id: null, data: { concern: true } }),

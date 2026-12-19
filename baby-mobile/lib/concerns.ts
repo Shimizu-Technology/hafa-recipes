@@ -42,14 +42,14 @@ export const knownPhoto = (id: string) => knownTypes.get(id)?.startsWith("image/
 /** Read as a video: kept out of summary and report exports (#1112). */
 export const knownVideo = (id: string) => knownTypes.get(id)?.startsWith("video/") === true;
 /**
- * What an entry holds, by type where that's known. A diaper or milestone takes photos only (Edit offers no files for one). A concern's
+ * What an entry holds, by type where that's known. A diaper, milestone or bottle takes photos only (Edit offers no files for one). A concern's
  * saved items can be either: once their metadata is read they're photos or files, and until then attachments (which `photoWords`
  * counts as photos, as the album does). Waiting copies are known.
  */
 export function attachmentTally(row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
   const ids = row.data.attachment_ids ?? [], localPhotos = waiting.filter((file) => file.mime_type.startsWith("image/")).length,
     localFiles = waiting.length - localPhotos;
-  if (row.kind === "diaper" || row.kind === "milestone") {
+  if (row.kind === "diaper" || row.kind === "milestone" || bottlePhotos(row)) {
     // The app adds only photos to these, but the API takes any file, so a PDF read as one is counted as a file.
     const files = ids.filter(knownNotPhoto).length;
     return { photos: ids.length - files + localPhotos, files: files + localFiles, attachments: 0 };

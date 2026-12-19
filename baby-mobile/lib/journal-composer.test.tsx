@@ -744,6 +744,59 @@ describe("#1242: a saved bottle's album", () => {
     expect(account.state.outbox).toHaveLength(0);
     expect(scope.toast).toHaveBeenLastCalledWith("Take this feed’s photos off before changing it from a bottle.");
   });
+  it("shows, moves and saves saved and new photos in one order: saved first, an uploaded one in its place, new ones after", async () => {
+    const saved = feed({ method: "bottle", amount: 90, unit: "ml", attachment_ids: ["p1", "p2"] });
+    const files = [{ id: "f1", uri: "file:///f1", name: "f1.jpg", mime_type: "image/jpeg", uploaded_id: "up" },
+      { id: "f2", uri: "file:///f2", name: "f2.jpg", mime_type: "image/jpeg" }, { id: "f3", uri: "file:///f3", name: "f3.jpg", mime_type: "image/jpeg" }];
+    const draft: EditorDraft = { ...saved, existing: true, files, data: { ...saved.data, attachment_ids: ["p1", "up", "p2"] } };
+    const account = setup([saved], { "record:f": draft }, [{ id: "baby", name: "Mia", revision: 1 }]);
+    pictures(account);
+    scope.params = { id: "f", kind: "feeding" };
+    await open();
+    const shown = () => photos()[0].findAll((node) => String(node.type) === "Image").map((node) => [node.props.accessibilityLabel, node.props.source.uri]);
+    // The uploaded copy shows once, in its place in the saved list, and the new ones follow, as the save will put them.
+    expect(shown()).toEqual([["Photo 2", "file:///f1"], ["Photo 4", "file:///f2"], ["Photo 5", "file:///f3"]]);
+    expect(photos()[0].findAll((node) => node.props.title === "Remove attachment")).toHaveLength(0);
+    // A new photo can't go before a saved one yet; among new ones, and among saved ones, it swaps with the one above.
+    expect(titled("Move earlier").map((node) => node.props.disabled)).toEqual([true, false, false, true, false]);
+    await act(async () => labelled("Move photo 3 earlier").props.onPress());
+    await act(async () => labelled("Move photo 5 earlier").props.onPress());
+    expect(shown()).toEqual([["Photo 3", "file:///f1"], ["Photo 4", "file:///f3"], ["Photo 5", "file:///f2"]]);
+    expect(photos()[0].findAll((node) => String(node.type) === "Copy").map((node) => node.props.children))
+      .toContain("New photos go after the saved ones. Save, then move them.");
+    await act(async () => labelled("Remove photo 4 from this feed").props.onPress());
+    await act(async () => { await account.drain(); });
+    await save(account);
+    const queued = account.state.outbox.at(-1);
+    expect(queued.record.data.attachment_ids).toEqual(["p1", "p2", "up"]);
+    expect(queued.files.map((file: { id: string }) => file.id)).toEqual(["f1", "f2"]);
+  });
+  it("keeps a pictured bottle's photos and Remove in place when she switches it from Bottle, and saves once they're off", async () => {
+    const account = setup([feed({ method: "bottle", amount: 90, unit: "ml", attachment_ids: ["p1"] })], {}, [{ id: "baby", name: "Mia", revision: 1 }]);
+    pictures(account);
+    scope.params = { id: "f", kind: "feeding" };
+    await open();
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Feeding method")[0].props.onChange("breast"));
+    expect(photos()).toHaveLength(1);
+    expect(["Take photo", "Choose photos"].map((title) => titled(title)[0].props.disabled)).toEqual([true, true]);
+    expect(photos()[0].findAll((node) => String(node.type) === "Copy").map((node) => node.props.children))
+      .toContain("Only a bottle keeps photos. Remove them to save this as another feed.");
+    await act(async () => labelled("Remove photo 1 from this feed").props.onPress());
+    expect(photos()).toHaveLength(0);
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Side")[0]?.props.onChange("left"));
+    await save(account);
+    expect(account.state.outbox.at(-1)?.record.data).toMatchObject({ method: "breast", attachment_ids: [] });
+  });
+  it("tells a caregiver only a parent changes a bottle to another feed, pictured or not, and queues nothing", async () => {
+    const helper = setup([feed({ method: "bottle", amount: 90, unit: "ml" }, { space_id: "fam" })], {}, [{ id: "baby", name: "Mia", revision: 1 }]);
+    helper.state.bootstrap = { ...helper.state.bootstrap, spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 1 }] };
+    scope.params = { id: "f", kind: "feeding" };
+    await open();
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Feeding method")[0].props.onChange("breast"));
+    await save(helper);
+    expect(helper.state.outbox).toHaveLength(0);
+    expect(scope.toast).toHaveBeenLastCalledWith("Only a parent can change a bottle to another feed.");
+  });
 });
 describe("#996: a photo taken off a milestone edit that kept no list", () => {
   const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];

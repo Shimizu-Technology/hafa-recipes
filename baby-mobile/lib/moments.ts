@@ -11,9 +11,12 @@ export const isMoment = (row: Pick<BabyRecord, "kind" | "data">) => row.kind ===
 /** A moment, or a milestone's photos, a parent has also shown to caregivers (#988). Never a labor entry (#1111). */
 export const shownToCaregivers = (row: Pick<BabyRecord, "kind" | "data">) =>
   !isLaborRecord(row) && row.data.caregivers === true && (row.kind === "milestone" || isMoment(row));
-/** Rows whose photos stay the parents' for a caregiver: a diaper, a visit's papers, and a milestone no parent has shown. */
+/**
+ * Rows whose photos stay the parents' for a caregiver: a diaper, a feed (only a bottle holds any, #1242), a visit's papers,
+ * and a milestone no parent has shown. As the API's HIDDEN_PHOTO_KINDS.
+ */
 export const caregiverHiddenPhotos = (row: Pick<BabyRecord, "kind" | "data">) =>
-  row.kind === "diaper" || row.kind === "event" || (row.kind === "milestone" && !shownToCaregivers(row));
+  row.kind === "diaper" || row.kind === "feeding" || row.kind === "event" || (row.kind === "milestone" && !shownToCaregivers(row));
 /** A first she names herself, such as "First bath": a milestone with no CDC line. */
 export const isCustomFirst = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "milestone" && !row.data.milestone_id;
 /** What a moment or a milestone's photos say about caregivers, which a parent sets one entry at a time. Off unless set. */

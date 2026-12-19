@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { filterItems, galleryItems, galleryKinds, galleryReadRevisions, mergeRows, sourceOf, sourceWords } from "./gallery";
 import { photoWords, rememberAttachmentType } from "./concerns";
-import { canShow } from "./today-photos";
+import { canShow, stripItems } from "./today-photos";
 import type { BabyRecord, Bootstrap, RecordData } from "./models";
 
 const row = (id: string, kind: BabyRecord["kind"], data: RecordData, more: Partial<BabyRecord> = {}): BabyRecord => ({
@@ -43,6 +43,15 @@ describe("Photos & papers", () => {
     const items = galleryItems([bottle], boot("parent"), "mia", new Set());
     expect(items.map((item) => [item.source, canShow(item)])).toEqual([["feed", false], ["feed", false]]);
     expect([photoWords(bottle), photoWords(nursing)]).toEqual(["2 photos", ""]);
+  });
+  it("#1242: a photo a bottle also holds stays off Today though a newer moment shows it, even a sibling's bottle", () => {
+    const moment = row("moment", "journal", { moment: true }, { occurred_at: "2026-12-07T00:00:00Z" });
+    moment.data.attachment_ids = ["shared", "own"];
+    const bottle = row("bottle", "feeding", { method: "bottle", amount: 90, unit: "ml" }, { child_id: "leo" });
+    bottle.data.attachment_ids = ["shared"];
+    const items = galleryItems([moment, bottle], boot("parent"), "mia", new Set());
+    expect(items.map((item) => [item.id, item.source, canShow(item)])).toEqual([["shared", "moment", false], ["own", "moment", true]]);
+    expect(stripItems(items, ["shared", "own"]).map((item) => item.id)).toEqual(["own"]);
   });
   it("shows a parent every kind, for this baby only, newest first, each file once", () => {
     const rows = [...kinds, row("other-baby", "diaper", {}, { child_id: "leo" }), row("newer", "diaper", {}, { occurred_at: "2026-12-05T00:00:00Z", data: { attachment_ids: ["moment-file", "newer-file"] } })];

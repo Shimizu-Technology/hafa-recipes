@@ -499,6 +499,11 @@ describe("Recently Deleted (review, Dec 11)", () => {
     expect(scope.alert).toHaveBeenLastCalledWith("Delete this entry and its 2 files?",
       "The diaper is deleted for good. Photos used elsewhere stay there. You can recover unprotected photos saved only here from Recently Deleted for 30 days. You can undo this right after.", expect.any(Array));
   });
+  it("#1242: a pictured bottle's delete promises its photos back and warns of no other files", () => {
+    const bootstrap = { recently_deleted: { days: 30, deleted_entry_photos: true }, spaces: [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }] } as any;
+    const feed = { ...row("feeding"), space_id: "fam", data: { method: "bottle", amount: 90, unit: "ml", attachment_ids: ["unread-1", "unread-2"] } } as BabyRecord;
+    expect(deleteDetail(feed, bootstrap)).toBe("The feed is deleted for good. Photos used elsewhere stay there. A parent can recover unprotected photos saved only here from Recently Deleted for 30 days. You can undo this right after.");
+  });
   it("names a family's parents, keeps papers' rules and says nothing of photos a caregiver can't see", () => {
     rememberAttachmentType("v1", "image/jpeg");
     rememberAttachmentType("v2", "application/pdf");

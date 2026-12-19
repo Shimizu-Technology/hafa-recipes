@@ -11,7 +11,7 @@ import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
-import { kindWord, messageFor, type BabyRecord, type Bootstrap, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
+import { kindWord, messageFor, type BabyRecord, type Bootstrap, type Child, type DeviceState, type EditorDraft, type Kind, type LocalFile, type Mutation, type RecordData } from "@/lib/models";
 import { currentListRows, readAccessKey, readStillFits, observeRemovals, removedFrom } from "../lib/changes";
 import { replaceRecord, addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
@@ -543,8 +543,13 @@ export default function Edit() {
     }
   }
   const diaperPhotoLimit = 20; // DiaperData and FeedingData attachment_ids. A diaper or a bottle always saves as one record.
-  /** A diaper, or a saved bottle's album (#1242): photos only, at most 20, the parents' own. A new feed takes none yet. */
-  const logAlbum = (d?: EditorDraft | null) => !!d && (d.kind === "diaper" || (!!d.existing && bottlePhotos(d)));
+  /**
+   * A diaper, or a saved bottle's album (#1242): photos only, at most 20, the parents' own. A new feed takes none yet. A
+   * feed she's switching from Bottle keeps showing its photos while it holds any, so she can take them off (the API
+   * keeps photos only on a bottle).
+   */
+  const feedHoldsPhotos = (d: EditorDraft) => !!(d.data.attachment_ids ?? []).length || d.files.length > 0;
+  const logAlbum = (d?: EditorDraft | null) => !!d && (d.kind === "diaper" || (!!d.existing && d.kind === "feeding" && (bottlePhotos(d) || feedHoldsPhotos(d))));
   const albumFull = (d?: EditorDraft | null) =>
     `A ${d?.kind === "feeding" ? "bottle" : "diaper"} holds up to ${diaperPhotoLimit} photos. Remove a photo before adding another.`;
   /** Diapers and firsts always fit one record. Only a new photo album can span records. */
@@ -860,8 +865,12 @@ export default function Edit() {
     if (logAlbum(d) && photoRoom(d) < 0)
       throw Error(`A ${d.kind === "feeding" ? "bottle" : "diaper"} holds up to ${diaperPhotoLimit} photos. Remove extra photos before saving.`);
     // The API keeps photos only on a bottle, and never drops them for a change of method: she takes them off first.
-    if (d.kind === "feeding" && d.data.method !== "bottle" && ((d.data.attachment_ids ?? []).length || d.files.length))
+    if (d.kind === "feeding" && d.data.method !== "bottle" && feedHoldsPhotos(d))
       throw Error("Take this feed’s photos off before changing it from a bottle.");
+    // A bottle's photos are the parents', so the API never lets a caregiver change any bottle to another feed.
+    const savedFeed = d.kind === "feeding" && d.existing ? b.records.find((row) => row.id === d.id) : undefined;
+    if (savedFeed?.data.method === "bottle" && d.data.method !== "bottle" && !addsDiaperPhotos(b.state.bootstrap, savedFeed.space_id ?? d.space_id))
+      throw Error("Only a parent can change a bottle to another feed.");
     if (d.kind === "diaper" && !d.data.type) throw Error("Choose Pee, Poo, Both or Dry.");
     if (diaperDetails && !d.existing && new Date(d.occurred_at).getTime() > Date.now() + 60_000) throw Error("That time hasn’t happened yet. Choose an earlier one.");
     if (isCare(d.kind) && !d.existing && !d.child_id && b.state.bootstrap!.children.length)
@@ -1314,11 +1323,32 @@ export default function Edit() {
   // A saved bottle's album (#1242) stays in the feed's space, and is a parent's to add to, as a diaper's is.
   const feedSpace = draft && logAlbum(draft) && draft.kind === "feeding" ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : undefined,
     feedPhotos = !!draft && draft.kind === "feeding" && logAlbum(draft) && addsDiaperPhotos(b.state.bootstrap, feedSpace),
-    photoSpace = draft?.kind === "feeding" ? feedSpace : diaperSpace;
-  /** One place earlier in the bottle's album: the order she keeps is the order everyone sees. */
-  const moveEarlier = (id: string) => {
-    const ids = [...(draft?.data.attachment_ids ?? [])], at = ids.indexOf(id);
-    if (at > 0) { [ids[at - 1], ids[at]] = [ids[at], ids[at - 1]]; data({ attachment_ids: ids }); }
+    photoSpace = draft?.kind === "feeding" ? feedSpace : diaperSpace,
+    notBottle = draft?.kind === "feeding" && draft.data.method !== "bottle";
+  /**
+   * The bottle's album in the one order she sees, moves and saves: its saved photos in their order (one uploaded from
+   * this phone shows from its copy, in its place), then new ones in the order chosen, which is where the save puts them
+   * (`withUploads`).
+   */
+  const album: { key: string; id?: string; file?: LocalFile }[] = feedPhotos && draft ? [
+    ...(draft.data.attachment_ids ?? []).map((id) => ({ key: id, id, file: draft.files.find((f) => (f.uploaded_id ?? b.state.fileUploads?.[f.id]) === id) })),
+    ...draft.files.filter((f) => !(draft.data.attachment_ids ?? []).includes(f.uploaded_id ?? b.state.fileUploads?.[f.id] ?? "")).map((file) => ({ key: file.id, file })),
+  ] : [];
+  /** A new photo can't go before a saved one until it's saved too: it has no place in the saved list yet. */
+  const movable = (index: number) => index > 0 && !(album[index].id === undefined && album[index - 1].id !== undefined);
+  /** One place earlier: swapped with the photo shown just above it, so the order she sees is the order saved. */
+  const moveEarlier = (index: number) => {
+    if (!movable(index)) return;
+    const item = album[index], previous = album[index - 1];
+    if (item.id && previous.id) {
+      const ids = [...(latest.current!.data.attachment_ids ?? [])], at = ids.indexOf(item.id), before = ids.indexOf(previous.id);
+      [ids[before], ids[at]] = [ids[at], ids[before]];
+      data({ attachment_ids: ids });
+    } else if (item.file && previous.file) {
+      const files = [...latest.current!.files], at = files.findIndex((f) => f.id === item.file!.id), before = files.findIndex((f) => f.id === previous.file!.id);
+      [files[before], files[at]] = [files[at], files[before]];
+      change({ files });
+    }
   };
   // A milestone's photos are a parent's to add, as a diaper's are.
   const milestonePhotos = draft?.kind === "milestone" && addsDiaperPhotos(b.state.bootstrap, draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft));
@@ -1830,8 +1860,8 @@ export default function Edit() {
         <Section title={logAlbum(draft) || draft.kind === "milestone" ? "Photos" : "Photos & documents"}>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             {logAlbum(draft) ? <>
-              <Button secondary title="Take photo" icon="camera-outline" disabled={busy} onPress={() => void choose("camera")} />
-              <Button secondary title="Choose photos" icon="images-outline" busy={busy} onPress={() => void choose("photo")} />
+              <Button secondary title="Take photo" icon="camera-outline" disabled={busy || notBottle} onPress={() => void choose("camera")} />
+              <Button secondary title="Choose photos" icon="images-outline" busy={busy} disabled={notBottle} onPress={() => void choose("photo")} />
             </> : <>
               <Button secondary title="Photos" icon="images-outline" busy={busy} onPress={() => void choose("photo")} />
               <Button secondary title="Camera" icon="camera-outline" onPress={() => void choose("camera")} />
@@ -1839,11 +1869,12 @@ export default function Edit() {
             {!logAlbum(draft) && draft.kind !== "milestone" && <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />}
           </View>
           {/* Who sees a diaper's or a bottle's photos, before they're saved: a family's parents, never its caregivers, or only her. */}
-          {logAlbum(draft) && <Copy kind="small" tone="muted">{familySpaces(b.state.bootstrap).some((space) => space.id === photoSpace)
+          {logAlbum(draft) && <Copy kind="small" tone="muted">{notBottle ? "Only a bottle keeps photos. Remove them to save this as another feed."
+            : familySpaces(b.state.bootstrap).some((space) => space.id === photoSpace)
             ? "Both parents see these photos. Caregivers don’t." : "Only you see these photos."}</Copy>}
           {/* The parents see a milestone's photos. Who else does is said here, beside them. */}
           {draft.kind === "milestone" && caregiverBox}
-          {draft.files.map((f) => (
+          {!feedPhotos && draft.files.map((f) => (
             <Card key={f.id} tone="soft">
               {f.mime_type.startsWith("image/") && (
                 <PhotoPreview photo={{ key: f.id, file: f, caption: f.name }}>
@@ -1855,20 +1886,25 @@ export default function Edit() {
             </Card>
           ))}
           {/* An uploaded photo is in both lists until the record settles; it's shown once, from the copy on this phone. */}
-          {(draft.data.attachment_ids ?? []).filter((id) => !draft.files.some((f) => (f.uploaded_id ?? b.state.fileUploads?.[f.id]) === id)).map((id, index) => feedPhotos ? (
-            // A bottle's album in its order. Move earlier keeps its place on the first photo, disabled, so no row shifts.
-            <View key={id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {album.map((item, index) => (
+            // A bottle's album in its order. Move earlier keeps its place where it can't move, disabled, so no row shifts.
+            <View key={item.key} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <View style={{ width: 64, height: 64, borderRadius: 10, overflow: "hidden" }}>
-                <SavedThumb id={id} verify previewLabel={`Photo ${index + 1}`} />
+                {item.file ? <PhotoPreview photo={{ key: item.file.id, file: item.file, caption: `Photo ${index + 1}` }}>
+                  <Image source={{ uri: item.file.uri }} style={{ width: 64, height: 64 }} accessibilityLabel={`Photo ${index + 1}`} />
+                </PhotoPreview> : <SavedThumb id={item.id!} verify previewLabel={`Photo ${index + 1}`} />}
               </View>
               <View style={{ flex: 1, gap: 4 }}>
                 <Button variant="ghost" title="Move earlier" accessibilityLabel={`Move photo ${index + 1} earlier`}
-                  disabled={busy || index === 0} onPress={() => moveEarlier(id)} />
+                  disabled={busy || !movable(index)} onPress={() => moveEarlier(index)} />
                 <Button variant="ghost" title="Remove" accessibilityLabel={`Remove photo ${index + 1} from this feed`}
-                  disabled={busy} onPress={() => data({ attachment_ids: draft.data.attachment_ids?.filter((value) => value !== id) })} />
+                  disabled={busy} onPress={() => item.file ? removeFile(item.file.id)
+                    : data({ attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== item.id) })} />
               </View>
             </View>
-          ) : (
+          ))}
+          {feedPhotos && album.some((item) => !item.id) && album.some((item) => item.id) && <Copy kind="small" tone="muted">New photos go after the saved ones. Save, then move them.</Copy>}
+          {!feedPhotos && (draft.data.attachment_ids ?? []).filter((id) => !draft.files.some((f) => (f.uploaded_id ?? b.state.fileUploads?.[f.id]) === id)).map((id, index) => (
             <Button
               key={id}
               variant="ghost"

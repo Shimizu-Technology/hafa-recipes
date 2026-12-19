@@ -9,7 +9,11 @@ import { familySpaces } from "./spaces";
  * each keeps its own entry's access rules. Nothing here reaches a file; it only says which ids may show.
  */
 export type GallerySource = "birth" | "visit" | "moment" | "milestone" | "diaper" | "feed" | "concern" | "journal";
-export interface GalleryItem { id: string; record: BabyRecord; source: GallerySource }
+/** `onFeed`: a bottle also holds it (#1242), whichever entry it's shown from, so it never goes on Today. */
+export interface GalleryItem { id: string; record: BabyRecord; source: GallerySource; onFeed?: boolean }
+/** Every photo id a bottle feed holds, on any baby: those stay the parents' own wherever else they're also kept. */
+export const bottleHeld = (rows: readonly Pick<BabyRecord, "kind" | "data">[]) =>
+  new Set(rows.filter(bottlePhotos).flatMap((row) => row.data.attachment_ids ?? []));
 /** Where an item came from, in the words the app uses for each place, in the order the filter lists them. */
 export const sourceWords: Record<GallerySource, string> = {
   birth: "Birth record", visit: "Visits", moment: "Moments", milestone: "Milestones", diaper: "Diapers", feed: "Feeds", concern: "Health concerns", journal: "Journal",
@@ -50,7 +54,7 @@ export const takesUnassigned = (bootstrap: Pick<Bootstrap, "children"> | undefin
 export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootstrap, "spaces"> | undefined, childId: string, own: ReadonlySet<string>,
   unassigned = false) {
   const caregiverSpaces = new Set(familySpaces(bootstrap).filter((space) => space.role === "caregiver").map((space) => space.id)),
-    laborIds = laborAttachmentIds(rows),
+    laborIds = laborAttachmentIds(rows), feedIds = bottleHeld(rows),
     seen = new Set<string>(), items: GalleryItem[] = [];
   const sorted = rows.filter((row) => !row.data.private_recovery && !isLaborRecord(row) && (row.child_id === childId || (unassigned && !row.child_id)))
     .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)
@@ -61,7 +65,7 @@ export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootst
     for (const id of visibleIds(record, caregiverSpaces, own)) {
       if (laborIds.has(id) || seen.has(id)) continue;
       seen.add(id);
-      items.push({ id, record, source });
+      items.push({ id, record, source, ...(feedIds.has(id) ? { onFeed: true } : {}) });
     }
   }
   return items;
