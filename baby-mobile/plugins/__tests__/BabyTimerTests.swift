@@ -192,6 +192,13 @@ struct BabyTimerTests {
       // No side suggested yet: left.
       let first = try store("start-first", snapshot(nextSide: "left"))
       try check(try first.enqueueFeedStart(now: at("2026-12-06T03:20:00Z"))?.side == "left", "left when the snapshot says so")
+      // The medium widget's Left and Right name the side: it wins over the side to offer next, and its request says so.
+      let chosen = try store("start-chosen", snapshot(nextSide: "left"))
+      guard let right = try chosen.enqueueFeedStart(side: "right", now: at("2026-12-06T03:20:00Z")) else { return try check(false, "started on the right") }
+      try check(right.side == "right", "the side she tapped")
+      try check(String(data: try JSONEncoder().encode(right.tap.body), encoding: .utf8)!.contains(#""side":"right""#), "sent as the right side")
+      // An older widget's Start feed has no side, and anything but left or right is the side to offer next.
+      try check(try store("start-odd", snapshot(nextSide: "left")).enqueueFeedStart(side: "both", now: at("2026-12-06T03:20:00Z"))?.side == "left", "only left or right")
       // #938: before birth, or with a snapshot that doesn't say, nothing feed-related queues: not Start, Switch or Stop.
       for stage in ["expecting", "needs_birth", "unknown", "nil"] {
         let unborn = try store("unborn-\(stage)", stage == "nil" ? Data(String(data: snapshot(), encoding: .utf8)!.replacingOccurrences(of: #","stage":"born""#, with: "").utf8)
@@ -1048,6 +1055,105 @@ struct BabyTimerTests {
       try check(bare.running().endedAt == nil && bare.running().note == nil && bare.running().side == moved.side, "and without its Undo, the same side going on")
       try check(BabyTimerWords.islandHeading(s, stale: true, undoOpen: false) == "Still feeding?" && BabyTimerWords.islandHeading(s, stale: false, undoOpen: false) == "Left side",
                 "the expanded Island says Still feeding? when overdue")
+    }
+
+    do {
+      // The medium widget's Switch with no Live Activity on this phone goes from the feed as the widget drew it
+      // (BabyCareStore.runningFeed), not from the snapshot alone.
+      let t0 = at("2026-12-06T03:20:00Z")
+      let care = try store("switch-no-card")
+      guard let started = try care.enqueueFeedStart(side: "left", now: t0) else { return try check(false, "widget Start") }
+      guard let drawn = try care.runningFeed(now: t0.addingTimeInterval(1)) else { return try check(false, "drawn after Start") }
+      try check(drawn.recordId == started.recordId && drawn.side == "left" && !drawn.paused, "a pending Start is the running feed")
+      try check(BabyTimerRequests.switchTarget(recordId: started.recordId, displayed: "left", card: nil, drawn: drawn) == "right",
+                "Switch on a Start the snapshot hasn't caught up with")
+      try check(try care.enqueueFeedAction(recordId: started.recordId, action: "switch", side: "right", now: t0.addingTimeInterval(2)) != nil, "first Switch queued")
+      let again = try care.runningFeed(now: t0.addingTimeInterval(10))
+      try check(again?.side == "right", "the queued Switch is drawn")
+      try check(BabyTimerRequests.switchTarget(recordId: started.recordId, displayed: "right", card: nil, drawn: again) == "left", "a second Switch before a refresh")
+      try check(try care.enqueueFeedAction(recordId: started.recordId, action: "switch", side: "left", now: t0.addingTimeInterval(10)) != nil, "second Switch queued")
+      try check(BabyTimerRequests.switchTarget(recordId: "another", displayed: "left", card: nil, drawn: try care.runningFeed(now: t0.addingTimeInterval(11))) == nil,
+                "a Switch for a feed the widget no longer draws does nothing")
+
+      // The other parent's feed: on the snapshot only, with no card here.
+      let other = try store("switch-other-parent", snapshot(running: #"{"record_id":"r9","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":false}"#))
+      let theirs = try other.runningFeed(now: t0)
+      try check(theirs?.recordId == "r9" && theirs?.side == "left", "the other parent's feed is drawn")
+      try check(BabyTimerRequests.switchTarget(recordId: "r9", displayed: "left", card: nil, drawn: theirs) == "right", "Switch on the other parent's feed")
+      try check(BabyTimerRequests.switchTarget(recordId: "r9", displayed: "right", card: nil, drawn: theirs) == nil, "a tap for the other side does nothing")
+      // A card, when there is one, still decides.
+      let card = BabyTimerRequests.startContent(side: "right", at: t0)
+      try check(BabyTimerRequests.switchTarget(recordId: "r9", displayed: "right", card: card, drawn: theirs) == "left", "the card's side wins")
+
+      // The other parent switched to Right: the widget's snapshot says so, this phone's card still says Left. The
+      // widget's Switch (from Right) goes to Left and brings the card with it; the Lock Screen's still goes by its card.
+      let moved = try store("switch-widget-card-behind", snapshot(running: #"{"record_id":"r9","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"right","mine":true}"#))
+      let leftCard = BabyTimerRequests.startContent(side: "left", at: t0.addingTimeInterval(-600))
+      let drawnRight = try moved.runningFeed(now: t0)
+      try check(drawnRight?.side == "right", "the widget draws the other parent's Right")
+      try check(BabyTimerRequests.switchPlan(recordId: "r9", displayed: "right", card: leftCard, drawn: drawnRight, at: t0) == nil,
+                "a Lock Screen tap still goes by its card")
+      guard let plan = BabyTimerRequests.switchPlan(recordId: "r9", displayed: "right", card: leftCard, drawn: drawnRight, widget: true, at: t0) else {
+        return try check(false, "the widget's Switch from Right has a target")
+      }
+      try check(plan.side == "left" && plan.card?.side == "right", "it switches to Left, from the card brought to Right")
+      guard let switchTap = try moved.enqueueFeedAction(recordId: "r9", action: "switch", side: plan.side, sideBefore: plan.card?.side, now: t0) else {
+        return try check(false, "the widget's Switch is queued")
+      }
+      try check(switchTap.feedAction?.side == "left", "the queued Switch goes to Left")
+      let after = plan.card!.switched(at: t0).undoable(switchTap.id, action: "switch", until: t0.addingTimeInterval(5), before: plan.card!)
+      try check(after.side == "left" && after.sideStartedAt == t0, "the card ends up on Left")
+      try check(after.restored().side == "right", "and its Undo puts back the Right the other parent left it on")
+      // A late second delivery of the same widget tap (from Right) does nothing, card or no card.
+      let drawnLeft = try moved.runningFeed(now: t0.addingTimeInterval(1))
+      try check(drawnLeft?.side == "left", "the queued Switch is drawn")
+      try check(BabyTimerRequests.switchPlan(recordId: "r9", displayed: "right", card: after, drawn: drawnLeft, widget: true, at: t0.addingTimeInterval(1)) == nil,
+                "a duplicate widget Switch does nothing")
+      try check(BabyTimerRequests.switchPlan(recordId: "r9", displayed: "right", card: nil, drawn: drawnLeft, widget: true, at: t0.addingTimeInterval(1)) == nil,
+                "nor with no card here")
+      // The feed was stopped (or replaced) elsewhere and the widget no longer draws it, but this phone's card is still up:
+      // a late widget tap must not fall back to the card.
+      try check(BabyTimerRequests.switchPlan(recordId: "r9", displayed: "left", card: leftCard, drawn: nil, widget: true, at: t0) == nil,
+                "a widget Switch for a feed no longer drawn does nothing, even with a card")
+      try check(BabyTimerRequests.switchPlan(recordId: "r9", displayed: "left", card: leftCard, drawn: (recordId: "r10", side: "left", paused: false), widget: true, at: t0) == nil,
+                "nor when the widget draws another feed")
+      try check(BabyTimerRequests.switchPlan(recordId: "r9", displayed: "left", card: leftCard, drawn: (recordId: "r9", side: "left", paused: true), widget: true, at: t0) == nil,
+                "nor when the drawn feed is paused")
+      // Move-then-switch keeps the time so far on the card's side and doesn't restart the feed.
+      try check(plan.card!.leftSeconds == 600 && plan.card!.rightSeconds == 0 && plan.card!.startedAt == leftCard.startedAt,
+                "the card's 10 minutes stay on Left when it's brought to Right")
+      // The card was paused here but the drawn feed runs (resumed elsewhere): the card is resumed, then switched.
+      let pausedCard = leftCard.settingPaused(true, at: t0.addingTimeInterval(-300))
+      guard let resumed = BabyTimerRequests.switchPlan(recordId: "r9", displayed: "left", card: pausedCard, drawn: (recordId: "r9", side: "left", paused: false), widget: true, at: t0) else {
+        return try check(false, "the widget's Switch on a card paused here but running elsewhere")
+      }
+      try check(resumed.side == "right" && resumed.card?.isPaused == false && resumed.card?.side == "left", "the card is resumed on Left before the Switch")
+      try check(resumed.card!.leftSeconds == 300, "with only the 5 minutes before the pause counted")
+      let resumedAfter = resumed.card!.switched(at: t0).undoable("tap-r", action: "switch", until: t0.addingTimeInterval(5), before: resumed.card!)
+      try check(resumedAfter.restored().side == "left" && resumedAfter.restored().isPaused == false, "its Undo puts back the running Left")
+      // A widget tap matching the card leaves the card as it is before switching it.
+      let sameSide = BabyTimerRequests.switchPlan(recordId: "r9", displayed: "left", card: leftCard, drawn: (recordId: "r9", side: "left", paused: false), widget: true, at: t0)
+      try check(sameSide?.side == "right" && sameSide?.card == leftCard, "a card already on the drawn side is unchanged")
+
+      // Paused by the other parent (only the snapshot says so): no Switch, from the widget or the store.
+      let paused = try store("switch-paused", snapshot(running: #"{"record_id":"r9","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":false,"paused":true}"#))
+      let still = try paused.runningFeed(now: t0)
+      try check(still?.paused == true, "the snapshot's pause is drawn")
+      try check(BabyTimerRequests.switchTarget(recordId: "r9", displayed: "left", card: nil, drawn: still) == nil, "no Switch target on a paused feed")
+      try check(try paused.enqueueFeedAction(recordId: "r9", action: "switch", side: "right", now: t0) == nil, "no Switch queued on the other parent's paused feed")
+      try check(BabyTimerRequests.switchTarget(recordId: "r9", displayed: "left", card: card.settingPaused(true, at: t0), drawn: theirs) == nil,
+                "nor on a paused card")
+      // Resumed here: the Switch goes again.
+      _ = try paused.enqueueFeedAction(recordId: "r9", action: "resume", now: t0.addingTimeInterval(1))
+      try check(try paused.enqueueFeedAction(recordId: "r9", action: "switch", side: "right", now: t0.addingTimeInterval(2)) != nil, "Switch after a Resume here")
+
+      // An explicit side with no side to offer next yet.
+      let noNext = Data(String(data: snapshot(), encoding: .utf8)!.replacingOccurrences(of: #""next_side":"right""#, with: #""next_side":null"#).utf8)
+      try check(try store("start-side-no-next", noNext).enqueueFeedStart(side: "right", now: t0)?.side == "right", "explicit side without a next side")
+      try check(try store("start-no-side-no-next", noNext).enqueueFeedStart(now: t0)?.side == "left", "and left without either")
+      // An explicit side while the other parent's feed runs starts nothing.
+      try check(try other.enqueueFeedStart(side: "right", now: t0) == nil, "explicit side refused while another feed runs")
+      try check(try other.pending().isEmpty, "nothing queued for it")
     }
 
     print("feed timer cases passed: \(count)")

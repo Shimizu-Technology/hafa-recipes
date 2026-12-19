@@ -17,6 +17,10 @@ const config: ExpoConfig = {
   scheme: "hafaworkouts",
   orientation: "portrait",
   userInterfaceStyle: "automatic",
+  // OTA updates reach only binaries whose native fingerprint matches (fingerprint.config.js adds the watch target).
+  runtimeVersion: { policy: "fingerprint" },
+  // Check on launch without waiting: a new update applies on the next cold start, never mid-session.
+  updates: { url: `https://u.expo.dev/${projectId}`, checkAutomatically: "ON_LOAD", fallbackToCacheTimeout: 0 },
   ios: {
     bundleIdentifier: "com.shimizutechnology.hafaworkouts",
     appleTeamId: "4T358A5S74",

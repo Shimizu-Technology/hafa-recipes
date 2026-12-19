@@ -18,6 +18,7 @@ import { ComingUp, EventRow } from "@/components/event-row";
 import { CareActions, HeaderIconButton, HeaderPill, TabActions, headerActions } from "@/components/tab-stack";
 import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
+import { DeleteQuestions } from "../../../components/record-menu";
 import { useMinuteClock } from "@/components/care-glance";
 import { QuickLog } from "@/components/quick-log";
 import { MoreLogs } from "@/components/more-logs";
@@ -135,6 +136,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       {/* One search across notes, questions, visits and logs (D6). Saved keeps its own. */}
       <Stack.Screen options={{ title: "Tracker", ...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />) }} />
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? (child) => router.setParams({ child }) : undefined} />}
+      {/* An Undo from Tracker's quick log the other phone changed first asks here, as it does on Today. */}
+      <DeleteQuestions />
       {/* The sync line's room is kept, tight over the views, so a log's "syncing" never moves the day below. */}
       <View style={{ gap: 4 }}>
         <SyncStatus reserve />

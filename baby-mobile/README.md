@@ -365,3 +365,8 @@ The lockfile now resolves semver to 6.3.2 and 7.8.6. The package paths and depen
 are unchanged. The runtime audit no longer reports 1253088 or 1253089. All remaining findings
 match the previously reviewed dependency paths. The exceptions still expire on January 15, 2027.
 The reviewed lockfile SHA-256 is `880dee7732916c4c0b34d2428f849e19ebc931857e8dd2e972c26672e4ccd4c6`.
+
+## expo-updates 57.0.29 (2026-12-20)
+
+Added for over-the-air updates (see "Over-the-air updates" in `docs/hafa-baby/ROADMAP.md`). The lock gains `expo-updates` 57.0.29, the version Recipes ships, with `expo-eas-client`, `expo-structured-headers` and copies of `arg`, `chalk`, `ansi-styles` and `supports-color` nested under its CLI. A fresh `npm audit --omit=dev` reports the same 8 reviewed advisories and nothing new, zero critical. The exceptions still expire on January 15, 2027.
+The reviewed lockfile SHA-256 is `805e3af41126bea5c4a12065f3c48aed85fdfb19a04c174ddb0fbf88b83f7e11`.

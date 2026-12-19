@@ -131,8 +131,6 @@ struct BabyCareGlanceTests {
       let care = try store("midnight")
       let before = try glance(care, at: at("2026-12-06T13:59:59Z"))!
       try check(before.wet == 2 && before.dirty == 2, "a both counts once in each")
-      try check(BabyCareWords.counts(before) == "2 wet / 2 dirty today", "counts line")
-      try check(BabyCareWords.spokenCounts(before) == "2 wet and 2 dirty diapers today", "spoken counts")
       let after = try glance(care, at: at("2026-12-06T14:00:00Z"))!
       try check(after.wet == 0 && after.dirty == 0, "midnight in Guam resets them")
       try check(after.lastFeedAt == at("2026-12-06T01:02:00Z"), "the last feed doesn't reset")
@@ -723,6 +721,10 @@ struct BabyCareGlanceTests {
       try check(BabyCareWords.spokenFeed(glance) == "Last fed 2 hours 10 minutes ago", "spoken feed")
       try check(BabyCareWords.spokenNext(glance) == "Left side next", "spoken side")
       try check(BabyCareWords.circular(glance) == ("L", "next", "Left side next"), "circular shows the next side")
+      // The medium widget's side buttons and Switch, as VoiceOver reads them.
+      try check(BabyCareWords.spokenStart(side: "left", next: true) == "Start a breastfeed on the left, the side to offer next", "spoken Left, next")
+      try check(BabyCareWords.spokenStart(side: "right", next: false) == "Start a breastfeed on the right", "spoken Right")
+      try check(BabyCareWords.otherSide("left") == "Right" && BabyCareWords.otherSide("right") == "Left" && BabyCareWords.otherSide(nil) == nil, "switch goes to the other side")
       let elapsed = [0, 59, 60, 3540, 3600, 7800, 86_400, 97_200].map { BabyCareWords.elapsed(from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: Double($0))) }
       try check(elapsed == ["just now", "just now", "1m", "59m", "1h", "2h 10m", "1d", "1d 3h"], "elapsed: \(elapsed)")
       try check(BabyCareWords.spokenElapsed(from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: 3660)) == "1 hour 1 minute ago", "singular")

@@ -176,7 +176,8 @@ describe("Håfa Baby care widget target", () => {
   });
   it("names the widget plainly, with no health claims, and puts it in its own bundle file", () => {
     const widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
-    expect(widget).toContain('.configurationDisplayName("Last feed and diapers")');
+    expect(widget).toContain('.configurationDisplayName("Feeding")');
+    expect(widget.slice(widget.indexOf("struct BabyCareWidget: Widget"), widget.indexOf("struct BabyCareEntry:"))).not.toMatch(/diaper/i);
     for (const file of ["BabyCareWidget.swift", "BabyCareGlance.swift", "LogDiaperIntent.swift", "BabyTimerActivity.swift", "BabyTimerWords.swift", "TimerIntents.swift"])
       expect(readFileSync(sourcePath(file), "utf8")).not.toMatch(/health|medical|safe|track/i);
     expect(readFileSync(join(widgetRoot, "HafaBabyCareBundle.swift"), "utf8")).toMatch(/@main[\s\S]*BabyCareWidgets\(\)\.body\s+BabyTimerWidgets\(\)\.body/);
@@ -209,6 +210,31 @@ describe("Håfa Baby care widget target", () => {
     },
     240_000
   );
+  it("keeps the home widget to feeding: Bottle, Left and Right, no diaper buttons, and room for the bottle's line", () => {
+    const widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
+    const section = (start, end) => widget.slice(widget.indexOf(start), widget.indexOf(end, widget.indexOf(start)));
+    const medium = section("private struct MediumView", "\n}\n");
+    // Diapers are logged in the app, where their details are. The intent stays, so a tap from an older widget still goes.
+    expect(medium).not.toMatch(/LogDiaperIntent|DiaperButton|"Wet"|"Dirty"|"Both"/);
+    expect(widget).not.toContain("struct DiaperButton");
+    expect(readdirSync(widgetRoot)).toContain("LogDiaperIntent.swift");
+    expect(medium).toContain("UndoPanel(log: undo)");
+    // Before a feed: Bottle on top (it opens the app, no Undo), Left and Right below it, each naming its side.
+    const idle = medium.slice(medium.lastIndexOf("} else {"));
+    expect(idle.indexOf("Link(destination: bottleURL)")).toBeGreaterThan(-1);
+    expect(idle.indexOf("Link(destination: bottleURL)")).toBeLessThan(idle.indexOf('SideButton(side: "left"'));
+    expect(idle.indexOf('SideButton(side: "left"')).toBeLessThan(idle.indexOf('SideButton(side: "right"'));
+    expect(widget).toContain('private let bottleURL = URL(string: "hafababy://bottle")!');
+    // During one: Pause on top (no Undo), Switch and Stop below.
+    const running = section("} else if let record = glance.feedingRecordId", "} else {");
+    expect(running.indexOf("SetFeedPausedIntent")).toBeLessThan(running.indexOf("SwitchFeedSideIntent"));
+    expect(running.indexOf("SwitchFeedSideIntent")).toBeLessThan(running.indexOf("StopFeedIntent"));
+    // The bottle picture is for the eye only, and gives way at the accessibility sizes.
+    const face = section("private struct ButtonFace", "\n}\n");
+    expect(face).toMatch(/if let symbol, !typeSize\.isAccessibilitySize \{\s+Image\(systemName: symbol\)[\s\S]*\.accessibilityHidden\(true\)/);
+    // No diaper counts: the line under the side is kept for the bottle's countdown.
+    expect(section("private struct GlanceText", "\n}\n")).not.toMatch(/counts/i);
+  });
   it("marks the action panels pending across the widget, Lock Screen and expanded Island", () => {
     const activity = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8");
     const widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
@@ -233,7 +259,7 @@ describe("Håfa Baby care widget target", () => {
     expect(onLeft.indexOf("undoButton(undo)")).toBeLessThan(onLeft.indexOf("undoWords(undo)"));
     expect(activity).toMatch(/func undoButton[\s\S]*UndoFeedTapIntent/);
     expect(readFileSync(join(widgetRoot, "BabyTimerWords.swift"), "utf8")).toContain('static func undoOnRight(_ undo: BabyTimerAttributes.ContentState.Undo) -> Bool { undo.action == "switch" }');
-    // Medium widget: Start/Stop is bottom right, so Undo is the top half and the words below it.
+    // Medium widget: Left, Right, Switch and Stop are the bottom row, so Undo is the top half and the words below it.
     const panel = section(widget, "private struct FeedUndoPanel", "\n}\n");
     expect(panel.indexOf("UndoFeedTapIntent")).toBeGreaterThan(-1);
     expect(panel.indexOf("UndoFeedTapIntent")).toBeLessThan(panel.indexOf("BabyCareWords.fed(undo)"));
@@ -295,15 +321,31 @@ describe("Håfa Baby care widget target", () => {
     expect(module.slice(module.indexOf('AsyncFunction("flushPending")'), module.indexOf('Function("purgeSpace")'))).toContain("BabyTimerActivities.endAll()");
     const intents = readFileSync(sourcePath("TimerIntents.swift"), "utf8");
     expect(intents).toMatch(/case \.end\?: return await BabyTimerActivities\.end\(recordId, final: current\)/);
-    expect(intents).toContain("await BabyTimerTaps.start(expected: binding)");
-    expect(readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8")).toContain("StartFeedIntent(binding: glance.binding)");
+    expect(intents).toContain("await BabyTimerTaps.start(expected: binding, side: side)");
+    expect(readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8")).toContain("StartFeedIntent(binding: glance.binding, side: side)");
+    // The medium widget's Switch and Stop name its baby; the Lock Screen's (and older archived taps) don't, and decode nil.
+    const widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
+    expect(widget).toContain("SwitchFeedSideIntent(recordId: record, from: side, binding: binding, widget: true)");
+    expect(widget).toContain("StopFeedIntent(recordId: record, binding: binding)");
+    for (const intent of ["SwitchFeedSideIntent", "StopFeedIntent"]) {
+      const body = intents.slice(intents.indexOf(`struct ${intent}`), intents.indexOf("func perform", intents.indexOf(`struct ${intent}`)));
+      expect(body).toMatch(/@Parameter\(title: "Space"\) var spaceId: String\?/);
+      expect(body).toMatch(/@Parameter\(title: "Generation"\) var generation: Int\?/);
+    }
+    // With no card on this phone, or from the widget, Switch goes from the feed as the widget drew it, never the snapshot alone.
+    expect(intents).toContain("let drawn = current == nil || widget ? (try? store.runningFeed(now: now)) ?? nil : nil");
+    expect(intents).toContain("BabyTimerRequests.switchPlan(recordId: recordId, displayed: displayed, card: current, drawn: drawn,");
+    // The Lock Screen's Switch (and one archived before the widget said so) decodes nil and keeps going by its card.
+    expect(intents).toMatch(/@Parameter\(title: "From widget"\) var fromWidget: Bool\?/);
+    expect(intents).toContain("widget: fromWidget == true");
+    expect(intents).not.toContain("runningSide(");
   });
   it("sets the extension-only condition on the widget target and copies every shared source", () => {
     expect(SHARED_SOURCES).toEqual(["BabyCareShared.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"]);
     for (const file of SHARED_SOURCES) expect(SOURCE_FILES).toContain(file);
     const intents = readFileSync(sourcePath("TimerIntents.swift"), "utf8");
     // perform() does nothing in the extension; ActivityKit's app-only calls live in the module only.
-    expect(intents).toMatch(/#if !HAFA_BABY_CARE_EXTENSION\s+await BabyTimerTaps\.start\(expected: binding\)/);
+    expect(intents).toMatch(/#if !HAFA_BABY_CARE_EXTENSION\s+await BabyTimerTaps\.start\(expected: binding, side: side\)/);
     expect(SOURCE_FILES).not.toContain("BabyTimerActivities.swift");
     expect(readFileSync(new URL("./with-baby-care-widget.cjs", import.meta.url), "utf8")).toContain("SWIFT_ACTIVE_COMPILATION_CONDITIONS = `\"$(inherited) ${EXTENSION_CONDITION}\"`");
   });

@@ -826,3 +826,14 @@ The lockfile now resolves semver to 6.3.2 and 7.8.6. The package paths and depen
 are unchanged. The runtime audit no longer reports 1253088 or 1253089. All remaining findings
 match the previously reviewed dependency paths. The exceptions still expire on January 15, 2027.
 The reviewed lockfile SHA-256 is `362b3281d38670fcd780749b256b36123045291cee46dcb54e7029f2099672af`.
+
+## expo-updates (2026-12-20)
+
+Leon approved over-the-air updates on 2026-12-20. `npx expo install expo-updates`
+added the SDK-matched `expo-updates` 57.0.29 with `expo-eas-client` 57.0.5,
+`expo-structured-headers` 57.0.1 and a nested `arg` 4.1.3. No existing package
+node changed. A fresh `npm ci` plus that install produced the lock. The production
+audit reports 15 findings (12 moderate, 3 high, 0 critical). All of them are
+advisories already reviewed here, so the new packages add no advisory. The native
+bundle gate passes on a fresh all-platform export. The exceptions still expire on
+January 15, 2027. The reviewed lockfile SHA-256 is `0f1f3fe79e90e5719ce01403c9f5d3dae5b834c1c00a80237a8e04ba38eb4fc3`.
