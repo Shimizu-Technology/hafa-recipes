@@ -86,6 +86,7 @@ vi.mock("@/components/settings-group", () => ({ SettingsGroup: "SettingsGroup" }
 vi.mock("@/components/notifications-row", () => ({ NotificationsRow: "NotificationsRow" }));
 vi.mock("@/components/tab-stack", () => ({ initials: () => "" }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
+vi.mock("@/lib/app-update", () => ({ runningUpdateLabel: () => "Built-in" }));
 vi.mock("expo-router", () => ({ router: { push: mobile.push }, useLocalSearchParams: () => ({}) }));
 vi.mock("@/components/ui", () => import("../components/ui"));
 vi.mock("../components/ui", () => ({

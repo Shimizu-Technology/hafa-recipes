@@ -13,6 +13,7 @@ import { removedWarning, waitingShareCount, useWaitingShareCount } from "@/lib/w
 import { peopleEditable } from "../lib/contacts";
 import { babyDetailLine } from "@/lib/child-setup";
 import { careTapCount } from "@/lib/care-widget";
+import { runningUpdateLabel } from "@/lib/app-update";
 import { unassignedCount, unassignedEntries, unassignedLine } from "../lib/unassigned";
 import { babyLabel, canAddBaby, canChangeBaby, familyOpen, familySpaces, remindersOn, startsShared } from "../lib/spaces";
 
@@ -133,6 +134,7 @@ export default function Settings() {
       <Copy align="center" kind="small" tone="muted">
         Håfa Baby · {Constants.expoConfig?.version ?? "1.0.0"}
         {Constants.nativeBuildVersion ? " (" + Constants.nativeBuildVersion + ")" : ""}
+        {" · " + runningUpdateLabel()}
         {"\n"}A private space for your growing family.
       </Copy>
     </Screen>
