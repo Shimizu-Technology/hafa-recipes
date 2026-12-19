@@ -1,10 +1,15 @@
 """The new Ask's calls through a provider's passing 429 or 5xx. No paid call: a local stub answers at the HTTP layer."""
 
+from datetime import timedelta
+from uuid import UUID, uuid4
+
 import httpx
 import pytest
 from sqlalchemy import select
 
-from app.domains.baby.models import BabyAIAdmission
+from app.domains.baby import provider
+from app.domains.baby.lifecycle import now
+from app.domains.baby.models import BabyAIAdmission, BabyMessage
 from tests import test_baby_integration as shared
 from tests.test_baby_ask_v2 import answered, ask, enable, stub  # noqa: F401
 
@@ -89,3 +94,33 @@ async def test_the_tries_all_fit_inside_the_checks_time_limit(baby_api, stub, mo
     passing_failures(stub, 503)
     body = (await ask(baby_api, message="Please tell me about this")).json()
     assert body["help"] == CANT_ANSWER and stub.sent == []
+
+
+@pytest.mark.parametrize("late", ["fails", "answers"])
+async def test_a_late_failure_leaves_a_newer_runs_lease_alone(baby_api, stub, monkeypatch, late):  # noqa: F811
+    """One answer outlives its lease and Try again starts another. The old one ending late can't free a third."""
+    if late == "answers" and not baby_api.settings.baby_family_enabled:
+        pytest.skip("Only the family path checks the lease before saving an answer")
+    await enable(baby_api)
+    request_id, newer = str(uuid4()), (now() + timedelta(minutes=3)).isoformat()
+    real = provider.BabyProvider.responses_call
+
+    async def outlived(self, **kwargs):
+        if kwargs["capability"] == "baby_ask":
+            async with baby_api.sessions() as db:  # The newer run takes the question while this one waits.
+                row = await db.get(BabyMessage, UUID(request_id))
+                row.content = {**row.content, "status": "processing", "attempts": 2, "lease_until": newer}
+                await db.commit()
+        return await real(self, **kwargs)
+
+    monkeypatch.setattr(provider.BabyProvider, "responses_call", outlived)
+    stub.replies = [httpx.Response(400, text="bad") if late == "fails" else answered("Too late")]
+    assert (await ask(baby_api, request_id=request_id)).status_code == (503 if late == "fails" else 409)
+    async with baby_api.sessions() as db:
+        kept = (await db.get(BabyMessage, UUID(request_id))).content
+    assert (kept["status"], kept["attempts"], kept["lease_until"]) == ("processing", 2, newer)
+    monkeypatch.setattr(provider.BabyProvider, "responses_call", real)
+    sent = len(stub.sent)
+    check = await ask(baby_api, request_id=request_id)  # The app's next automatic check.
+    assert check.status_code == 409 and "still processing" in check.text
+    assert len(stub.sent) == sent
