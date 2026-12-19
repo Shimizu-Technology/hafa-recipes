@@ -1,10 +1,15 @@
 """R1 snapshots, cursors, commit order, worker writes and access fences."""
 import asyncio
+import importlib
 import json
+from contextlib import contextmanager
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import event, text
 
+from app.domains.baby import changes as changes_module
 from app.domains.baby.access import access_for, touch
 from app.domains.baby.models import BabyRecord, BabySpaceMember
 from app.domains.baby.runtime import BabyWorker
@@ -190,3 +195,181 @@ async def test_poll_account_lock_allows_recipes_foreign_key_insert(baby_api, ena
         async with baby_api.sessions() as other:
             other.add(Recipe(user_id="owner", source_url="manual://poll-lock-test", source_type="manual", extracted={"title": "Synthetic"}))
             await asyncio.wait_for(other.flush(), timeout=1)
+
+
+# An idle poll reads access (up to 11 statements, with its locks) and membership
+# keys (1), and nothing per space. The per-space path adds 9 for each space:
+# 30 with two spaces.
+IDLE_STATEMENTS = 12
+
+
+@contextmanager
+def counted(api):
+    count = [0]
+
+    def tick(*args, **kwargs):
+        count[0] += 1
+
+    event.listen(api.engine.sync_engine, "before_cursor_execute", tick)
+    try:
+        yield count
+    finally:
+        event.remove(api.engine.sync_engine, "before_cursor_execute", tick)
+
+
+async def raw(api, cursors, versions, actor):
+    params = {"cursor": json.dumps(cursors), "access_version": json.dumps(versions), "limit": 100}
+    result = await api.client.get("/api/v1/baby/changes", headers={"X-Baby-Client": "3", "X-Test-Owner": actor}, params=params)
+    assert result.status_code == 200, result.text
+    return result.text
+
+
+async def fast_and_slow(api, monkeypatch, cursors, versions=None, *, actor="owner"):
+    """The same poll answered by the current code, then by the per-space path alone."""
+    real, taken = changes_module.idle, []
+    with monkeypatch.context() as patch:
+        patch.setattr(changes_module, "idle", lambda *args: taken.append(real(*args)) or taken[-1])
+        with counted(api) as fast_count:
+            fast = await raw(api, cursors, versions or {}, actor)
+    with monkeypatch.context() as patch:
+        patch.setattr(changes_module, "idle", lambda *args: False)
+        with counted(api) as slow_count:
+            slow = await raw(api, cursors, versions or {}, actor)
+    assert fast == slow  # byte for byte, key order included
+    return json.loads(fast), taken[0], fast_count[0], slow_count[0]
+
+
+def frontier(page):
+    return page["cursor"], {space["id"]: space["access_version"] for space in page["spaces"]}
+
+
+async def at_frontier(api, actor="owner"):
+    page = await fetch(api, actor=actor)
+    while page["has_more"]:
+        page = await fetch(api, page["cursor"], actor=actor)
+    return frontier(page)
+
+
+async def test_idle_poll_skips_per_space_queries_with_the_same_answer(baby_api, enabled, monkeypatch):
+    family = await moves.family_for(baby_api, enabled)
+    for space in (enabled, family):
+        result = await baby_api.client.post("/api/v1/baby/records", headers=records.headers(space, generation=1), json=shared.payload())
+        assert result.status_code == 200, result.text
+    cursors, versions = await at_frontier(baby_api)
+    for sent in (versions, {}, {str(family): versions[str(family)]}):
+        page, idle, fast, slow = await fast_and_slow(baby_api, monkeypatch, cursors, sent)
+        assert idle is True
+        assert fast <= IDLE_STATEMENTS < slow
+        assert {space["id"] for space in page["spaces"]} == {str(enabled), str(family)}
+        assert not items(page) and not page["has_more"] and page["removed_space_ids"] == []
+        assert page["cursor"] == cursors
+
+
+async def test_idle_poll_keeps_the_membership_key(baby_api, enabled, monkeypatch):
+    family = await moves.family_for(baby_api, enabled)
+    async with baby_api.sessions() as db:
+        db.add(BabySpaceMember(space_id=family, app_user_id="other", role="parent"))
+        await db.commit()
+    cursors, versions = await at_frontier(baby_api, "other")
+    page, idle, fast, _ = await fast_and_slow(baby_api, monkeypatch, cursors, versions, actor="other")
+    assert idle is True and fast <= IDLE_STATEMENTS
+    assert next(space for space in page["spaces"] if space["id"] == str(family))["membership_key"]
+
+
+async def test_idle_caregiver_poll_with_viewer_revisions_matches(baby_api, enabled, monkeypatch, tmp_path):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from app.domains.baby import storage
+
+    async with baby_api.sessions() as db:
+        for ddl in importlib.import_module("migrations.077_add_baby_viewer_revisions").DDL:
+            await db.execute(text(ddl))
+        await db.commit()
+    baby_api.settings.baby_viewer_revision_epoch = 1
+    monkeypatch.setattr("app.domains.baby.viewer_revisions.get_settings", lambda: baby_api.settings)
+    monkeypatch.setattr(storage, "get_settings", lambda: SimpleNamespace(environment="test", baby_local_storage_dir=str(tmp_path)))
+    family = await moves.family_for(baby_api, enabled)
+    async with baby_api.sessions() as db:
+        db.add(BabySpaceMember(space_id=family, app_user_id="other", role="caregiver"))
+        await db.commit()
+    h = records.headers(family, generation=1)
+    diaper = shared.payload("diaper", data={"type": "wet"})
+    assert (await baby_api.client.post("/api/v1/baby/records", headers=h, json=diaper)).status_code == 200
+    cursors, versions = await at_frontier(baby_api, "other")
+    # A parent's unreferenced photo moves the space past rows this caregiver can't see.
+    image = BytesIO()
+    Image.new("RGB", (16, 16), "white").save(image, "PNG")
+    identifier = str(uuid4())
+    result = await baby_api.client.post("/api/v1/baby/attachments", headers={**h, "Idempotency-Key": identifier},
+        files={"file": ("test.png", image.getvalue(), "image/png")})
+    assert result.status_code == 200, result.text
+    behind, idle, *_ = await fast_and_slow(baby_api, monkeypatch, cursors, versions, actor="other")
+    assert idle is False and not items(behind)
+    assert behind["cursor"][str(family)] > cursors[str(family)]
+    page, idle, fast, slow = await fast_and_slow(baby_api, monkeypatch, behind["cursor"], versions, actor="other")
+    assert idle is True and fast <= IDLE_STATEMENTS < slow
+    caregiver = next(space for space in page["spaces"] if space["id"] == str(family))
+    assert "membership_key" not in caregiver and caregiver["reset"] is False
+
+
+async def test_access_version_change_takes_the_reset_path(baby_api, enabled, monkeypatch):
+    family = await moves.family_for(baby_api, enabled)
+    async with baby_api.sessions() as db:
+        db.add(BabySpaceMember(space_id=family, app_user_id="other", role="parent"))
+        await db.commit()
+    cursors, versions = await at_frontier(baby_api, "other")
+    async with baby_api.sessions() as db:
+        link = await db.get(BabySpaceMember, (family, "other"))
+        link.role, link.access_version = "caregiver", link.access_version + 1
+        await db.commit()
+    page, idle, *_ = await fast_and_slow(baby_api, monkeypatch, cursors, versions, actor="other")
+    assert idle is False
+    assert next(space for space in page["spaces"] if space["id"] == str(family))["reset"] is True
+    fresh, versions = await at_frontier(baby_api, "other")
+    page, idle, fast, _ = await fast_and_slow(baby_api, monkeypatch, fresh, versions, actor="other")
+    assert idle is True and fast <= IDLE_STATEMENTS
+
+
+async def test_removed_space_takes_the_full_path(baby_api, enabled, monkeypatch):
+    family = await moves.family_for(baby_api, enabled)
+    async with baby_api.sessions() as db:
+        db.add(BabySpaceMember(space_id=family, app_user_id="other", role="parent"))
+        await db.commit()
+    cursors, versions = await at_frontier(baby_api, "other")
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "other"))).status = "removed"
+        await db.commit()
+    page, idle, *_ = await fast_and_slow(baby_api, monkeypatch, cursors, versions, actor="other")
+    assert idle is False and page["removed_space_ids"] == [str(family)]
+    del cursors[str(family)]
+    page, idle, *_ = await fast_and_slow(baby_api, monkeypatch, cursors, versions, actor="other")
+    assert idle is True and page["removed_space_ids"] == []
+
+
+def grant(seq, version=1):
+    return SimpleNamespace(id=uuid4(), access_version=version, space=SimpleNamespace(change_seq=seq))
+
+
+@pytest.mark.parametrize(("seq", "cursor", "version", "expected"), [
+    (0, None, None, True),    # a space with no changes needs no cursor
+    (5, None, None, False),   # a missing cursor starts from 0
+    (5, 5, None, True),
+    (5, 5, 1, True),
+    (5, 5, 2, False),         # access changed: reset
+    (5, 4, 1, False),         # behind
+    (5, 6, 1, False),         # ahead of the frontier: reset
+])
+def test_idle_conditions(seq, cursor, version, expected):
+    space = grant(seq)
+    cursors = {} if cursor is None else {space.id: cursor}
+    versions = {} if version is None else {space.id: version}
+    assert changes_module.idle(SimpleNamespace(spaces=[space]), cursors, versions) is expected
+
+
+def test_unreadable_cursor_key_is_not_idle():
+    space = grant(3)
+    access = SimpleNamespace(spaces=[space])
+    assert changes_module.idle(access, {space.id: 3}, {}) is True
+    assert changes_module.idle(access, {space.id: 3, uuid4(): 3}, {}) is False
