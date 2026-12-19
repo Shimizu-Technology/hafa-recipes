@@ -53,6 +53,10 @@ def validate_baby_dataset(dataset: dict[str, Any]) -> None:
         raise ValueError("Journal leakage needs a case asked by the other parent")
 
 
+# The child record reads (#1212), and the list in each result that holds its cited records.
+RECORD_LISTS = {"shots": "shots", "growth": "measurements", "appointments": "appointments", "lists": "lists"}
+
+
 class WorldTools:
     """What `AskTools` offers the loop, answered from one synthetic person's fixtures."""
 
@@ -136,6 +140,12 @@ class WorldTools:
                 records.append(("feeding", (result.get("feeding") or {}).get("previous") or {}))
             self._entries([{"id": row["record_id"], "kind": kind, "title": row.get("title") or kind}
                            for kind, row in records if row.get("record_id")])
+            return result
+        if name in RECORD_LISTS:
+            # As in production, each child record read becomes citable by its id; a missing fixture is an error.
+            result = actor.get(name, {"error": "not_found"})
+            self._entries([{"id": row["record_id"], "kind": name, "title": row.get("title") or row.get("name") or name}
+                           for row in result.get(RECORD_LISTS[name], []) if row.get("record_id")])
             return result
         return {"error": "unknown_tool"}
 

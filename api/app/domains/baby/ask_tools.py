@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import or_, select
 
+from app.domains.baby import ask_records
 from app.domains.baby.ask_care import latest_care, milestones, observe, range_totals
 from app.domains.baby.ask_child import (
     CATEGORY_LIMIT,
@@ -82,6 +83,35 @@ MILESTONE_QUESTION = re.compile(
     r"walk(?:ed|ing)|sat up|sitting up|smil\w*|teeth|tooth|teething)\b",
     re.I,
 )
+# Shots, growth, visits and checklists, read as saved for one child. Never the day's logs or totals on their own.
+RECORD_TOPICS = {
+    "shots": re.compile(r"\b(shots?|vaccin\w*|immuni[sz]\w*|jabs?|hep(?:atitis)? b|mmr|rotavirus|dtap|tdap|ipv|hib)\b", re.I),
+    "growth": re.compile(r"\b(grow\w*|weigh\w*|height|length|tall\w*|head (?:size|circumference|measurement)|"
+                         r"measurements?|how long (?:is|was) (?:she|he|my baby))\b", re.I),
+    "appointments": re.compile(r"\b(appointments?|visits?|check-?ups?|doctor|pediatrician|paediatrician|clinic|"
+                               r"tests?|results?|labs?)\b", re.I),
+    "lists": re.compile(r"\b(checklists?|lists?|to-?dos?|packing list)\b", re.I),
+}
+# Remove only the personal reference before matching child topics. A second reference to the
+# same kind of record ("my weight and her weight") must still offer both reads.
+PARENT_PROVIDER = r"(?:doctor|midwife|ob(?:[-/ ]?gyn)?)(?:'?s)?"
+# Stop a personal description at another subject, including phone typing without
+# apostrophes ("my daughters", "my 2 month olds"). The specialty itself can be anything.
+CHILD_SUBJECT = (
+    r"his|her|their|she|he|little|children|babies|"
+    r"(?:baby|child|newborn|infant|toddler|kid|girl|boy|twin|(?:[\w-]+-)?old|youngest|eldest|"
+    r"(?:grand|step)?(?:daughter|son|child))s?"
+)
+SUBJECT_BREAK = rf"and|or|but|then|for|about|with|my|our|your|{CHILD_SUBJECT}"
+PERSONAL_RECORD = re.compile(
+    r"\b(?:i (?:weigh|weighed)|"
+    r"(?:the doctor (?:(?:say|said|tell me|call) )?(?:at|during|about|for) )?my\s+"
+    rf"(?:(?!(?:{SUBJECT_BREAK})\b)(?:[\w/-]+(?:'s)?|{PARENT_PROVIDER})\s+){{0,6}}"
+    r"(?:weight|measurements?|appointments?|visits?|check-?ups?|follow[ -]?ups?|"
+    rf"(?:tests?|labs?)(?: results?)?|results?|{PARENT_PROVIDER}|clinic|ultrasound)"
+    rf"(?: with (?:the |my )?{PARENT_PROVIDER})?)\b",
+    re.I,
+)
 JOURNAL_QUESTION = re.compile(
     r"\b(journal\w*|diary|wrote|written|write|my notes?|i noted|did i note|note down|jot\w*|i said|did i say|feeling\w*|felt|mood|emotion\w*)\b",
     re.I,
@@ -99,9 +129,16 @@ TOOL_GUIDE = (
     "and say which dates it covers. Report totals as what was logged. Today so far is partial. "
     "For the newest feed, diaper or sleep use latest_care; for milestones and firsts use milestones. Give the date, the "
     "local time in the time_zone the result names and each amount in the unit it was logged in; never add mL and oz "
-    "together. A status of none_logged means nothing was logged, never zero and never that it didn't happen; "
+    "together. If all_shown is false or status is incomplete, say coverage is partial and never infer absence. "
+    "A status of none_logged means nothing was logged, never zero and never that it didn't happen; "
     "in_progress is still going; end_not_usable is a sleep logged without a usable end; not_logged means that detail "
     "wasn't entered. Say what coverage says is missing, and if daily_detail is not full, that the days were shortened. "
+    "For family visits and other calendar events use events. For a parent's weight use day_log with child_id "
+    "'none'. Never substitute child records for a parent's or family records. Ask who they mean if unclear. "
+    "For a child's shots use shots, for weight, length and head use growth, for doctor visits and tests use "
+    "appointments and for the child's checklists use lists. They hold only what was saved for that child: never say a "
+    "shot is due, late or missing, never compare a measurement with a chart, estimate one or convert its unit, and "
+    "never say what a visit or test found. A result_status of pending means the result hasn't come back. "
 )
 
 
@@ -153,16 +190,45 @@ def permissions_for(question):
     """What this question may read. Saved posts are what Ask is for, so any question can reach those."""
     text = (question or "").replace("\u2019", "'")
     milestone = bool(MILESTONE_QUESTION.search(text))
+    remaining, personal = PERSONAL_RECORD.subn(" ", text)
+    # "List her shots" is a request for shots, not a saved checklist.
+    remaining = re.sub(r"^\s*(?:please )?list\s+", "", remaining, flags=re.I)
+    topics = {name for name, pattern in RECORD_TOPICS.items() if pattern.search(remaining)}
+    explicit_log = LOG_QUESTION.search(text)
+    if topics:
+        explicit_log = any(word.lower() not in {"growth", "weight", "appointment", "appointments", "visit", "visits",
+                                                "doctor", "given", "gave", "due", "schedule"}
+                           for word in LOG_QUESTION.findall(text))
     return {
         "saved",
         *(("milestones",) if milestone else ()),
-        *(("logs",) if LOG_QUESTION.search(text) or (GENERAL_QUESTION.search(text) and not milestone) else ()),
+        *topics,
+        *(("logs",) if personal or explicit_log or (GENERAL_QUESTION.search(text) and not milestone and not topics) else ()),
         *(("journal",) if JOURNAL_QUESTION.search(text) else ()),
     }
 
 
+def general_reads(question, child_names, permissions):
+    """Keep ambiguous calendar and weight reads available without attaching all care context."""
+    if "logs" in permissions or not question:
+        return set()
+    text = question.replace("’", "'")
+    if re.search(rf"\b(?:{CHILD_SUBJECT})\b", text, re.I) or any(
+        re.search(rf"\b{re.escape(part)}\b", text, re.I) for name in child_names for part in name.split()
+    ):
+        return set()
+    reads = set()
+    if "appointments" in permissions and re.search(r"\b(?:appointments?|visits?|doctor)\b", text, re.I):
+        reads.add("calendar")
+    if "growth" in permissions and re.search(r"\bweigh\w*\b", text, re.I):
+        reads.add("parent_weight")
+    return reads
+
+
 def offered(name, permissions):
     """A care question can also reach milestones; a milestone question reaches only those."""
+    if (name == "events" and "calendar" in permissions) or (name == "day_log" and "parent_weight" in permissions):
+        return True
     permission = TOOL_PERMISSIONS.get(name, "saved")
     return permission in permissions or (permission == "milestones" and "logs" in permissions)
 
@@ -178,9 +244,16 @@ def tool_fields(may_use_tools, forced, permissions):
     choice = "auto" if may_use_tools else "none"
     if may_use_tools and forced:
         choice = {"type": "function", "name": forced.pop(0)}
+    descriptions = {}
+    if "logs" not in permissions:
+        descriptions = {
+            "events": "General calendar events only. Use appointments for child visits. Pass null for child_id.",
+            "day_log": "Only parent weight entries for this date. Pass 'none' for child_id. No other logs or totals.",
+        }
     return {
         "tools": [
-            {"type": "function", "name": name, "strict": True, **tool.schema}
+            {"type": "function", "name": name, "strict": True, **tool.schema,
+             "description": descriptions.get(name, tool.schema["description"])}
             for name, tool in TOOLS.items()
             if offered(name, permissions)
         ],
@@ -201,6 +274,7 @@ class AskTools:
         self.question, self.focus_id = question, focus_id
         self.child_names = tuple(child_names)
         self.permissions = permissions_for(question)
+        self.permissions.update(general_reads(question, self.child_names, self.permissions))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
         self.read_chars = 0
         self.provider = provider
@@ -346,10 +420,11 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
         from app.domains.baby.access import visit_for_reader
 
         row = visit_for_reader(row, owner, links)
-        if total <= 0:
+        if total is not None and total <= 0:
             break
-        excerpt = excerpt_for(row, list(terms), limit=min(limit, total), zone=tools.zone)
-        total -= len(excerpt)
+        excerpt = excerpt_for(row, list(terms), limit=limit if total is None else min(limit, total), zone=tools.zone)
+        if total is not None:
+            total -= len(excerpt)
         item = {
             "id": str(row.id),
             "title": row.title,
@@ -537,11 +612,16 @@ def day_totals(stats):
     permission="logs",
 )
 async def day_log(tools, db, owner, arguments):
+    weight_only = "logs" not in tools.permissions and "parent_weight" in tools.permissions
+    if weight_only and arguments.child_id != "none":
+        return unavailable(NOT_AVAILABLE)
     at = now()
     if arguments.date > at.astimezone(tools.zone).date():
         return {"date": arguments.date.isoformat(), "entries": [], "note": "This day has not happened yet."}
     child = await which_child(tools, db, owner, arguments.child_id)
     query = in_focus(tools, records_query(owner, tools.generation))
+    if weight_only:
+        query = query.where(BabyRecord.kind == "custom", BabyRecord.data["label"].astext == "My weight")
     if nobodys_logs(tools, child) and not tools.focus.scoped:
         query = query.where(record_condition(tools.focus))
     query = query.where(
@@ -555,7 +635,7 @@ async def day_log(tools, db, owner, arguments):
     found = await entries(tools, db, owner, rows[:DAY_LIMIT])
     # With no child, the app's totals would be logs nobody assigned: not hers, and not the chosen child's.
     read = {"records": {}}
-    stats = None if nobodys_logs(tools, child) else await care_stats(
+    stats = None if weight_only or nobodys_logs(tools, child) else await care_stats(
         db, owner, tools.generation, child, tools.zone,
         custom_days(arguments.date, arguments.date, tools.zone, at), tracked=read, checkup=True,
     )
@@ -641,7 +721,8 @@ async def chosen_child(tools, db, owner, raw):
 
 
 async def cited(tools, db, owner, rows):
-    return await entries(tools, db, owner, rows, limit=300, total=max(len(rows), 1) * 300)
+    # Callers bound row counts and return projections. An omission marker must not consume the next row's budget.
+    return await entries(tools, db, owner, rows, limit=300, total=None)
 
 
 @tool(
@@ -672,12 +753,97 @@ class MilestoneArguments(DomainModel):
     permission="milestones",
 )
 async def milestones_tool(tools, db, owner, arguments):
+    first, end = bounds(tools, arguments)
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    return await milestones(tools, db, owner, child, first, end, lambda rows: cited(tools, db, owner, rows))
+
+
+def bounds(tools, arguments):
+    """Optional calendar days as instants on the parent's clock, the last day included."""
     if arguments.from_date and arguments.to_date and arguments.from_date > arguments.to_date:
         raise ValueError("Choose a start before the end")
-    child = await chosen_child(tools, db, owner, arguments.child_id)
+    # Leave room for UTC conversion, the exclusive end and the clinic-day lookup margin.
+    if any(day and day.year in (date.min.year, date.max.year) for day in (arguments.from_date, arguments.to_date)):
+        raise ValueError("Date outside the supported calendar")
     first = day_start(arguments.from_date, tools.zone) if arguments.from_date else None
     end = day_start(arguments.to_date + timedelta(days=1), tools.zone) if arguments.to_date else None
-    return await milestones(tools, db, owner, child, first, end, lambda rows: cited(tools, db, owner, rows))
+    return first, end
+
+
+@tool(
+    "shots",
+    "Shots saved for one child, newest first, each with its record id, name and the local date it was given. "
+    "Optionally between two of the parent's calendar days. Not a schedule.",
+    MilestoneArguments,
+    {"from_date": DATE_PROPERTY, "to_date": DATE_PROPERTY, "child_id": CHILD_PROPERTY},
+    permission="shots",
+)
+async def shots_tool(tools, db, owner, arguments):
+    first, end = bounds(tools, arguments)
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    return await ask_records.shots(tools, db, owner, child, first, end, lambda rows: cited(tools, db, owner, rows))
+
+
+@tool(
+    "growth",
+    "Weight, length and head measurements saved for one child, newest first, each with its record id, local date and "
+    "the unit it was recorded in. Optionally between two of the parent's calendar days.",
+    MilestoneArguments,
+    {"from_date": DATE_PROPERTY, "to_date": DATE_PROPERTY, "child_id": CHILD_PROPERTY},
+    permission="growth",
+)
+async def growth_tool(tools, db, owner, arguments):
+    first, end = bounds(tools, arguments)
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    return await ask_records.growth(tools, db, owner, child, first, end, lambda rows: cited(tools, db, owner, rows))
+
+
+class AppointmentArguments(DomainModel):
+    from_date: date
+    to_date: date
+    child_id: str | None = Field(default=None, max_length=40)
+
+
+@tool(
+    "appointments",
+    "One child's doctor visits and tests on the parent's calendar days, inclusive, each on the date it actually "
+    "falls with its record id, whether it is upcoming or its date has passed, and a test's result status.",
+    AppointmentArguments,
+    {"from_date": {"type": "string", "description": "YYYY-MM-DD"},
+     "to_date": {"type": "string", "description": "YYYY-MM-DD"}, "child_id": CHILD_PROPERTY},
+    permission="appointments",
+)
+async def appointments_tool(tools, db, owner, arguments):
+    from app.domains.baby.events import check_range, window_for
+
+    try:
+        check_range(arguments.from_date, arguments.to_date)
+    except HTTPException:
+        raise ValueError("Unusable date range") from None
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    window = window_for(arguments.from_date, arguments.to_date, tools.zone)
+    result = await ask_records.appointments(tools, db, owner, child, window, lambda rows: cited(tools, db, owner, rows))
+    # A visit changed while it was read can't be cited at the revision it was shown at.
+    return result if result is not None else unavailable(NOT_AVAILABLE)
+
+
+@tool(
+    "lists",
+    "Checklists saved for one child, newest first, each with its record id, title, and which items are ticked.",
+    ChildArguments,
+    {"child_id": CHILD_PROPERTY},
+    permission="lists",
+)
+async def lists_tool(tools, db, owner, arguments):
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    result = await ask_records.checklists(tools, db, owner, child, lambda rows: cited(tools, db, owner, rows))
+    # Keep counts and citations even if the combined item labels exceed the response budget.
+    for saved in reversed(result["lists"]):
+        if output_chars(result) <= RESULT_CHARS:
+            break
+        if saved["items"]:
+            saved.update(items=[], all_items_shown=False)
+    return result
 
 
 class EventArguments(DomainModel):
@@ -699,7 +865,7 @@ class EventArguments(DomainModel):
     permission="logs",
 )
 async def events_tool(tools, db, owner, arguments):
-    from app.domains.baby.events import check_range, occurrences, window_for
+    from app.domains.baby.events import MAX_OCCURRENCES, check_range, occurrences, window_for
 
     try:
         check_range(arguments.from_date, arguments.to_date)
@@ -715,11 +881,15 @@ async def events_tool(tools, db, owner, arguments):
     found, complete = await occurrences(
         db, owner, tools.generation, child, window_for(arguments.from_date, arguments.to_date, tools.zone)
     )
+    complete = complete and len(found) <= MAX_OCCURRENCES
     if tools.focus.scoped:
         # Deleted children can leave a visit behind with no child.
         found = [item for item in found if not tools.focus.source_id and (
             (item.row.child_id is not None and item.row.child_id == tools.focus.child_id) or general_event(item.row)
         )]
+    if "calendar" in tools.permissions and "logs" not in tools.permissions:
+        # The separate appointments tool handles child medical events.
+        found = [item for item in found if item.row.child_id is None]
     shown = found[:EVENT_LIMIT]
     rows = list(await db.scalars(select(BabyRecord).where(
         BabyRecord.id.in_({item.row.id for item in shown}),
@@ -730,7 +900,7 @@ async def events_tool(tools, db, owner, arguments):
     revisions = {row.id: row.revision for row in rows if allows(tools.focus, row)}
     if any(revisions.get(item.row.id) != item.row.revision for item in shown):
         return unavailable(NOT_AVAILABLE)
-    await entries(tools, db, owner, rows, limit=300, total=len(rows) * 300)
+    await entries(tools, db, owner, rows, limit=300, total=None)
     for item in shown:
         tools.names.update(item.changes.get("attendees", item.event.attendees) or [])
     return {

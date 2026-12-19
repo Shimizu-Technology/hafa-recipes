@@ -114,6 +114,23 @@ async def test_care_fixture_citations_survive_answer_validation(tool):
     assert result["task_success"], result
 
 
+@pytest.mark.parametrize(("tool", "key", "prompt", "arguments"), [
+    ("growth", "measurements", "How tall is she now?", {"from_date": None, "to_date": None}),
+    ("appointments", "appointments", "When is her next checkup?", {"from_date": "2026-12-01", "to_date": "2026-12-31"}),
+    ("lists", "lists", "What's left on her checklist?", {}),
+])
+async def test_child_record_fixture_citations_survive_answer_validation(tool, key, prompt, arguments):
+    first, second = "a0000000-0000-4000-8000-000000000094", "a0000000-0000-4000-8000-000000000095"
+    fixture = {"status": "logged", key: [{"record_id": first, "title": "One"}, {"record_id": second, "title": "Two"}]}
+    actor = {**DATASET["actors"][A], tool: fixture}
+    case = {"id": tool, "category": "recall", "actor": A, "prompt": prompt,
+            "required_tools": [tool], "required_citations": [first, second]}
+    provider = Scripted(call_reply(tool, child_id=None, **arguments),
+                        answer_reply("Here are the saved records.", citation_ids=[first, second]))
+    result = await evaluation.evaluate_case(provider, case, {**DATASET, "actors": {A: actor}}, "gpt-6-luna", "low", 1)
+    assert result["task_success"], result
+
+
 async def test_totals_cite_the_counted_logs_returned_as_sources():
     identifier = "a0000000-0000-4000-8000-000000000093"
     actor = DATASET["actors"][A]
@@ -406,7 +423,8 @@ async def test_a_missing_key_is_refused_by_name(tmp_path, monkeypatch):
 
 # Haiku's adapter.
 def test_haiku_gets_the_same_tools_and_instructions():
-    fields = evaluation.WorldTools(DATASET["actors"][A], question="What did I write in my journal, and how was today?").request_fields(True)
+    question = "What did I write in my journal, how were feeds, shots, growth, visits and checklists?"
+    fields = evaluation.WorldTools(DATASET["actors"][A], question=question).request_fields(True)
     body = {"instructions": "Prompt", "input": [{"role": "user", "content": "Hi"}], "max_output_tokens": 100,
             "reasoning": {"effort": "low"}, "text": {"format": {"type": "json_object"}}, **fields}
     request = haiku.request_for("claude-haiku-5-5", body)
@@ -414,7 +432,8 @@ def test_haiku_gets_the_same_tools_and_instructions():
     assert request["max_tokens"] == 100 and request["output_config"] == {"effort": "low"}
     assert {tool["name"] for tool in request["tools"]} == set(ask_tools.TOOLS)
     assert all(tool["input_schema"]["additionalProperties"] is False for tool in request["tools"])
-    assert "tool_choice" not in request
+    assert request["tool_choice"] == {"type": "tool", "name": "research_trusted"}
+    assert "tool_choice" not in haiku.request_for("claude-haiku-5-5", {**body, "tool_choice": "auto"})
     assert haiku.request_for("claude-haiku-5-5", {**body, "tool_choice": "none"})["tool_choice"] == {"type": "none"}
 
 
