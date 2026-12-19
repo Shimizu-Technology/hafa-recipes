@@ -30,6 +30,7 @@ import {
   trackingStep,
   withSettled,
   withoutChain,
+  StaleChildRead,
   withoutRefusedRetry,
   queuedChain,
   laterChangesNotice,
@@ -955,39 +956,41 @@ describe("Discard, when a light pull took in a newer copy around its read (lib/c
     child = (state: ReturnType<typeof withoutTracking>) => state.bootstrap!.children[0],
     off = { id: "t", generation: 1, type: "child_tracking" as const, child_id: "baby", tracking: { diaper: false }, previous: { diaper: null } },
     birth = { id: "b", generation: 1, type: "child_birth" as const, child_id: "baby", birth_date: "2026-11-03", previous: null, name: "River", previous_name: "Mia", details: { weight_at_birth_g: 3200 }, previous_details: { weight_at_birth_g: null } };
-  it("keeps the newer baby for a switch, with only that switch taken from the read", () => {
-    // The pull's copy (revision 5) still shows the discarded switch on top, as every commit does while it's queued.
-    const held = baby(5, { name: "Renamed", details: { sex: "girl", tracking: { kicks: false, diaper: false } } }),
+  it("reads the baby again when the other phone changed the same switch after the read (CodeRabbit, #1281)", () => {
+    // Discard read diaper on at revision 4. A pull then took in revision 5, where the other phone turned it off; the
+    // queued switch also turns it off, so this phone's copy shows off either way, and can't say what revision 5 holds.
+    const held = baby(5, { details: { sex: "girl", tracking: { kicks: true, diaper: false } } }),
       read = baby(4, { details: { sex: "girl", tracking: { kicks: true, diaper: true } } });
-    expect(child(withoutTracking(boot(held), off, read))).toEqual({ ...held, details: { sex: "girl", tracking: { kicks: false, diaper: true } } });
-    // A read after the pull is taken as it is.
-    const later = baby(5, { name: "Renamed" });
-    expect(child(withoutTracking(boot(held), off, later))).toBe(later);
+    expect(() => withoutTracking(boot(held), off, read)).toThrow(StaleChildRead);
+    // Read again, revision 5 says what's true: off.
+    const reread = baby(5, { details: { sex: "girl", tracking: { kicks: true, diaper: false } } });
+    expect(child(withoutTracking(boot(held), off, reread))).toBe(reread);
   });
-  it("keeps the newer baby for a birth, with only the birth's own answers taken from the read", () => {
-    const held = baby(5, { name: "River", birth_date: "2026-11-03", due_date: "2026-11-20", details: { sex: "girl", weight_at_birth_g: 3200 } }),
+  it("reads the baby again for a birth the same way", () => {
+    const held = baby(5, { name: "River", birth_date: "2026-11-03", details: { sex: "girl", weight_at_birth_g: 3200 } }),
       read = baby(4, { birth_date: null, details: { sex: "girl" } });
-    expect(child(withoutBirth(boot(held), birth, read))).toEqual({ ...held, name: "Mia", birth_date: null, details: { sex: "girl" } });
-    const later = baby(6, { due_date: "2026-11-20" });
+    expect(() => withoutBirth(boot(held), birth, read)).toThrow(StaleChildRead);
+    const later = baby(5, { name: "River", birth_date: "2026-11-03", details: { sex: "girl", weight_at_birth_g: 3100 } });
     expect(child(withoutBirth(boot(held), birth, later))).toBe(later);
+  });
+  it("takes the read whole, hospital and all, once it's as new as this phone's copy", () => {
+    const hospital = { id: "h", generation: 1, type: "child_birth" as const, child_id: "baby", birth_date: "2026-11-03", previous: "2026-11-03", details: { hospital: { apgar_1: 8 } } },
+      held = baby(5, { birth_date: "2026-11-03", details: { sex: "girl", hospital: { place: "Guam Memorial", apgar_1: 8 } } }),
+      read = baby(5, { birth_date: "2026-11-03", details: { sex: "girl", hospital: { place: "Guam Memorial" } } });
+    expect(child(withoutBirth(boot(held), hospital, read))).toBe(read);
   });
   // Today's photos as a change from the feed keeps them (`mergeFeedChild`): only with Today shared, in the same space and generation.
   const shared = (child: object) => { const state = boot(child) as DeviceState; return { ...state, bootstrap: { ...state.bootstrap!, shared_today: true } } as DeviceState; };
-  it("keeps today's newer photos even when the baby's own revision is the same, adding no stray keys", () => {
+  it("keeps today's newer photos when the baby's own revision is the same, adding no stray keys", () => {
     const held = baby(4, { today_photos: ["two", "one"], today_revision: 2 }), read = baby(4, { today_photos: ["one"], today_revision: 1 });
     expect(child(withoutTracking(shared(held), off, read))).toStrictEqual({ ...read, today_photos: ["two", "one"], today_revision: 2 });
   });
   it("lets today's photos go when the read has none: she's a caregiver now, or Today isn't shared", () => {
     const held = baby(4, { today_photos: ["two", "one"], today_revision: 2 }), read = baby(4);
     expect(child(withoutTracking(shared(held), off, read))).toStrictEqual(read);
-    expect(child(withoutTracking(shared(baby(5, { today_photos: ["two"], today_revision: 2 })), off, read)).today_photos).toBeUndefined();
     // Each has a list, but Today isn't shared: the list is her own, and the read's stands.
     const listed = baby(4, { today_photos: ["one"], today_revision: 1 });
     expect(child(withoutTracking(boot(held), off, listed))).toStrictEqual(listed);
-  });
-  it("takes the read's newer photos even when this phone's baby is newer", () => {
-    const held = baby(5, { name: "Renamed", today_photos: ["one"], today_revision: 1 }), read = baby(4, { today_photos: ["two", "one"], today_revision: 2 });
-    expect(child(withoutTracking(shared(held), off, read))).toStrictEqual({ ...held, details: { sex: "girl", tracking: { kicks: true } }, today_photos: ["two", "one"], today_revision: 2 });
   });
   it("never keeps today's photos across a generation or space change", () => {
     const held = baby(4, { space_id: "f", generation: 1, today_photos: ["two", "one"], today_revision: 2 });
@@ -996,24 +999,12 @@ describe("Discard, when a light pull took in a newer copy around its read (lib/c
       expect(child(withoutTracking(shared(held), off, read))).toStrictEqual(read);
     }
   });
-  it("reads back only the hospital fields a birth change touched", () => {
-    const hospital = { id: "h", generation: 1, type: "child_birth" as const, child_id: "baby", birth_date: "2026-11-03", previous: "2026-11-03", details: { hospital: { apgar_1: 8 } } },
-      held = baby(5, { birth_date: "2026-11-03", details: { sex: "girl", hospital: { place: "Guam Memorial", apgar_1: 8 } } }),
-      read = baby(4, { birth_date: "2026-11-03", details: { sex: "girl", hospital: { place: "Older place", apgar_5: 9 } } });
-    expect(child(withoutBirth(boot(held), hospital, read)).details).toStrictEqual({ sex: "girl", hospital: { place: "Guam Memorial" } });
-    // With none of its fields left, there's no hospital at all.
-    const only = baby(5, { birth_date: "2026-11-03", details: { sex: "girl", hospital: { apgar_1: 8 } } });
-    expect(child(withoutBirth(boot(only), hospital, read)).details).toStrictEqual({ sex: "girl" });
-    // A hospital cleared whole comes back whole.
-    const cleared = { ...hospital, details: { hospital: null } };
-    expect(child(withoutBirth(boot(held), cleared, read)).details).toStrictEqual({ sex: "girl", hospital: { place: "Older place", apgar_5: 9 } });
-  });
   it("reads a missing revision and a null one the same way, on both sides", () => {
     for (const missing of [undefined, null]) {
       const read = { ...record(1), revision: missing } as unknown as BabyRecord;
       expect(withoutChain(holding(2), queued, read).records).toEqual([record(2)]);
-      const held = baby(5, { name: "Renamed" }), unread = { ...baby(4), revision: missing } as unknown as Child;
-      expect(child(withoutTracking(boot(held), off, unread)).name).toBe("Renamed");
+      const unread = { ...baby(4), revision: missing } as unknown as Child;
+      expect(() => withoutTracking(boot(baby(5)), off, unread)).toThrow(StaleChildRead);
       const unknown = { ...baby(5), name: "Unknown", revision: missing } as unknown as Child;
       expect(child(withoutTracking(boot(unknown), off, baby(0))).name).toBe("Mia");
     }

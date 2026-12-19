@@ -9,7 +9,7 @@ import { useBaby } from "@/lib/context";
 import { ApiError } from "@/lib/api";
 import { friendlyDate } from "@/lib/care-format";
 import { messageFor, pendingChanges, type BabyRecord, type Mutation } from "@/lib/models";
-import { diaperPhotosStopped, diaperWithoutPhotos, canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport, withoutOwnVisit } from "@/lib/outbox";
+import { diaperPhotosStopped, diaperWithoutPhotos, canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, StaleChildRead, staleChildReads, waitingForEarlier, waitingForImport, withoutOwnVisit } from "@/lib/outbox";
 import { exportDeviceBackup } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { falseAlarmLine, savedDetails, waterLine } from "../lib/saved-details";
@@ -63,8 +63,17 @@ export default function Sync() {
       });
       await b.discardQueued(m.id, row);
     } else if ((m.type === "child_birth" || m.type === "child_tracking") && m.sent) {
-      const fresh = await b.api.bootstrap().catch(() => { throw unread; });
-      await b.discardQueued(m.id, undefined, fresh.children.find((child) => child.id === m.child_id));
+      // A pull can take in a newer copy of the baby between this read and the Discard's write. What the other phone changed
+      // in it is only in the API's copy, so a read that's older by then is read again (`StaleChildRead`), a few times.
+      for (let read = 1; ; read++) {
+        const fresh = await b.api.bootstrap().catch(() => { throw unread; });
+        try {
+          await b.discardQueued(m.id, undefined, fresh.children.find((child) => child.id === m.child_id));
+          break;
+        } catch (failure) {
+          if (!(failure instanceof StaleChildRead) || read >= staleChildReads) throw failure;
+        }
+      }
     } else await b.discardQueued(m.id, remote[m.id]);
     // Other offline revisions may share these private original files. Explicit device cleanup clears them safely.
   }
