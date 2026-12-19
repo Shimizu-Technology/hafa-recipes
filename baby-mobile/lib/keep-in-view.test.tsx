@@ -255,6 +255,24 @@ describe("a note box on a Screen", () => {
     expect(mock.scrolls.at(-1)).toEqual({ y: 276 + 22, animated: false });
   });
 
+  it("measures again when it grows while the keyboard's scroll is still measuring", async () => {
+    await draw(<Field label="Notes" multiline value="" onChange={() => undefined} />);
+    await act(async () => box("Notes").props.onFocus());
+    mock.waiting = [];
+    await keyboardShows();
+    // A pasted line lands first: 22 taller.
+    mock.box = { y: 300, height: 172 };
+    await act(async () => box("Notes").props.onLayout());
+    await answer();
+    // Its end, 472, up to 318: as it is now, not as it was.
+    expect(mock.scrolls).toEqual([{ y: 100 + 154, animated: true }]);
+    // And it follows from there.
+    mock.waiting = undefined;
+    Object.assign(mock, { inner: { y: -254, height: 2000 }, box: { y: 146, height: 194 } });
+    await act(async () => box("Notes").props.onLayout());
+    expect(mock.scrolls.at(-1)).toEqual({ y: 254 + 22, animated: false });
+  });
+
   it("waits for the keyboard before following what it grows", async () => {
     await draw(<Field label="Notes" multiline value="" onChange={() => undefined} />);
     await act(async () => box("Notes").props.onFocus());

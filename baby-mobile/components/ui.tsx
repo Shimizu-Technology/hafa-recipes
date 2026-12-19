@@ -804,15 +804,18 @@ export function Field({
     setSizedFor(fontScale);
     setFocused(false);
   }
-  // `seen` is the box's height when last kept in view; `asked` counts asks, so only the latest one scrolls.
-  const seen = useRef<number | undefined>(undefined), asked = useRef(0), frame = useRef<number | undefined>(undefined);
+  // `seen` is the box's height when last kept in view; `asked` counts asks, so only the latest one scrolls; `asking`
+  // is whether the one on its way is for the focus, so a box laid out again meanwhile asks again with what it is now.
+  const seen = useRef<number | undefined>(undefined), asked = useRef(0), frame = useRef<number | undefined>(undefined),
+    asking = useRef<boolean | undefined>(undefined);
   const keep = (focusing: boolean) => {
     if (!keeps || !page) return;
-    const ask = ++asked.current;
+    const ask = ++asked.current, current = () => ask === asked.current;
+    asking.current = focusing;
     if (frame.current !== undefined) cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       frame.current = undefined;
-      void keepFieldInView(input.current, page, seen, focusing, () => ask === asked.current);
+      void keepFieldInView(input.current, page, seen, focusing, current).finally(() => { if (current()) asking.current = undefined; });
     });
   };
   const keepNow = useRef(keep);
@@ -826,7 +829,7 @@ export function Field({
       asked.current++;
       if (frame.current !== undefined) cancelAnimationFrame(frame.current);
       frame.current = undefined;
-      seen.current = undefined;
+      seen.current = asking.current = undefined;
     };
   }, [focused, keeps]);
   return (
@@ -844,9 +847,9 @@ export function Field({
         onChangeText={onChange}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        // Once it's grown: its content size is told before the box is laid out taller. Only after it was first kept in
-        // view, with the keyboard up: before that there's nothing to follow.
-        onLayout={keeps ? () => { if (focused && seen.current !== undefined) keep(false); } : undefined}
+        // Once it's grown: its content size is told before the box is laid out taller. Only once it's been kept in view
+        // with the keyboard up, or is about to be: before that there's nothing to follow.
+        onLayout={keeps ? () => { if (focused && (asking.current !== undefined || seen.current !== undefined)) keep(asking.current ?? false); } : undefined}
         placeholder={placeholder}
         placeholderTextColor={c.muted}
         // With a textContentType set, iOS drops a caret colour it was given before focus and goes back to system blue.
