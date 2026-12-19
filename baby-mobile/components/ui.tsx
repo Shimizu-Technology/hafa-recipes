@@ -434,7 +434,8 @@ export function Screen({
     [refreshing, setRefreshing] = useState(false);
   const hasFooter = !!footer, footerCover = useRef(0);
   // Over the page's bottom while the keyboard is up, the footer sits on top of it.
-  footerCover.current = hasFooter ? footerHeight : 0;
+  // A bar docked below the page (footerBelow) is already outside the scroll view: nothing of it covers the page.
+  footerCover.current = hasFooter && !footerBelow ? footerHeight : 0;
   const [mark] = useState(() => Object.freeze({ horizontal: false })), inner = useRef<View>(null),
     page = useMemo(() => ({ scroller, inner, top: nativeHeader ? safeArea.top + 44 : 0, footer: footerCover, mark }), [scroller, nativeHeader, safeArea.top, mark]);
   const focused = useScreenFocused();

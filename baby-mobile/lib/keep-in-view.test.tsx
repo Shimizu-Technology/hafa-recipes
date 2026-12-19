@@ -119,9 +119,9 @@ describe("a note box on a Screen", () => {
       waiting: undefined });
   });
   afterEach(async () => { if (drawn) await act(async () => drawn!.unmount()); drawn = undefined; vi.unstubAllGlobals(); });
-  const draw = async (fields: React.ReactNode, { nativeHeader = false, ui = { Button, Screen } } = {}) => {
+  const draw = async (fields: React.ReactNode, { nativeHeader = false, footerBelow = false, ui = { Button, Screen } } = {}) => {
     await act(async () => {
-      drawn = create(<ui.Screen title="Edit diaper" nativeHeader={nativeHeader} footer={<ui.Button title="Save changes" onPress={() => undefined} />}>{fields}</ui.Screen>,
+      drawn = create(<ui.Screen title="Edit diaper" nativeHeader={nativeHeader} footerBelow={footerBelow} footer={<ui.Button title="Save changes" onPress={() => undefined} />}>{fields}</ui.Screen>,
         { createNodeMock: (element) => (element.type as unknown) === "TextInput"
           ? { focus() {}, measureInWindow: (done: any) => done(16, mock.box.y, 343, mock.box.height) } : {} });
     });
@@ -160,6 +160,13 @@ describe("a note box on a Screen", () => {
     expect(mock.scrolls).toHaveLength(2);
   });
 
+  it("with the bar docked below the page, clears only the keyboard: the bar covers none of it", async () => {
+    await draw(<Field label="Notes" multiline value="" onChange={() => undefined} />, { footerBelow: true });
+    await act(async () => box("Notes").props.onFocus());
+    await keyboardShows();
+    // The page ends at the bar: the box's end goes 62 higher, to 400 - 12, not another bar's height.
+    expect(mock.scrolls).toEqual([{ y: 162, animated: true }]);
+  });
   it("scrolls at once when focused with the keyboard already up, without movement under Reduce Motion", async () => {
     mock.reduced = true;
     await draw(<Field label="Notes" multiline value="" onChange={() => undefined} />);
