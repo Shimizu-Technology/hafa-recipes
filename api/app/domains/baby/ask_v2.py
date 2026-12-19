@@ -4,6 +4,7 @@ import asyncio
 import json
 
 from app.config import get_settings
+from app.domains.baby import ask_timing
 from app.domains.baby.budget import QuestionBudget
 from app.domains.baby.provider import AnswerOutput
 
@@ -340,20 +341,21 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         while True:
             may_use_tools = count.tools_allowed
             count.start_round()
-            data = await provider.responses_call(
-                capability="baby_ask",
-                model=model,
-                prompt_version=PROMPT_VERSION,
-                body={
-                    "instructions": tools.instructions(BASE_INSTRUCTIONS),
-                    "input": items,
-                    "max_output_tokens": MAX_OUTPUT_TOKENS,
-                    "reasoning": {"effort": effort_for(model, effort)},
-                    "include": ["reasoning.encrypted_content"],
-                    "text": {"format": ANSWER_FORMAT},
-                    **tools.request_fields(may_use_tools),
-                },
-            )
+            with ask_timing.model_round():
+                data = await provider.responses_call(
+                    capability="baby_ask",
+                    model=model,
+                    prompt_version=PROMPT_VERSION,
+                    body={
+                        "instructions": tools.instructions(BASE_INSTRUCTIONS),
+                        "input": items,
+                        "max_output_tokens": MAX_OUTPUT_TOKENS,
+                        "reasoning": {"effort": effort_for(model, effort)},
+                        "include": ["reasoning.encrypted_content"],
+                        "text": {"format": ANSWER_FORMAT},
+                        **tools.request_fields(may_use_tools),
+                    },
+                )
             calls = [item for item in data.get("output", []) if item.get("type") == "function_call"]
             if not calls:
                 answer = AnswerOutput.model_validate_json(response_text(data))

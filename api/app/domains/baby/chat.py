@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import String, and_, case, cast, delete, func, or_, select
 
 from app.ai_governance import ai_request_context
+from app.domains.baby import ask_timing
 from app.domains.baby.access import access_for, touch
 from app.domains.baby.ask_child import (
     CHILD_SCOPE_KEY,
@@ -970,9 +971,16 @@ async def fixed_reply(body, user, db, generation, access, message, help_kind, *,
 
 
 async def answer_chat(body, user, db, generation, client, access, *, retries=2):
+    """One timing line per question, retries included, around the answer itself."""
+    with ask_timing.question():
+        return await _answer_chat(body, user, db, generation, client, access, retries=retries)
+
+
+async def _answer_chat(body, user, db, generation, client, access, *, retries=2):
     # After sign-in and access, and before anything that could say no: the AI being off, a limit, a budget, consent.
     urgent = classify(body.message, await child_names(db, access, user.id))
     if urgent:
+        ask_timing.refused("urgent")
         return await fixed_reply(body, user, db, generation, access, urgent.message, urgent.kind)
     from app.domains.baby.ask_gate import health_release_allowed
 
@@ -983,12 +991,15 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
         raise HTTPException(422, "Ask conversations belong in your personal Baby space")
     if not health_release_allowed(user.id):
         from app.domains.baby.ask_safety import CHECK_FAILED
+        ask_timing.refused("unavailable")
         return {"conversation_id": None, "message": cant_answer(CHECK_FAILED), "citations": [],
                 "proposal": None, "sources": [], "help": CANT_ANSWER}
     # Old conversations scoped to one area keep the search they began with.
     use_v2 = body.ask_v2 and body.scope == "all" and not legacy_client(client) and ask_v2_allowed(member.profile, user.id)
+    ask_timing.set_path("v2" if use_v2 else "v1")
     tracked = {"records": {}, "children": {}} if access.enabled or use_v2 else None
     if use_v2 and (limit := boundary(body.message)):
+        ask_timing.refused("boundary")
         return await fixed_reply(body, user, db, generation, access, cant_answer(limit), CANT_ANSWER)
     if not member.profile.get("ai_consent"):
         raise HTTPException(403, "Enable AI processing in settings before asking a question")
@@ -1019,6 +1030,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
         if answer:
             if access.enabled and not set(answer.context_space_ids or []).issubset({str(g.id) for g in readable.spaces}):
                 raise HTTPException(404, "Conversation context is no longer available")
+            ask_timing.replayed()
             return {
                 "conversation_id": answer.conversation_id, **public_answer_content(answer.content),
                 "citations": citations_for(
@@ -1122,6 +1134,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
         # Clarification still belongs to a conversation. Check ownership, replay
         # identity and access above before storing the local reply on this turn.
         await db.flush()
+        ask_timing.refused("choose_child")
         return await fixed_reply(original_body, user, db, generation, access, child_focus.reply, None, roster=True)
     zone = parent_zone(member.profile.get("timezone"))
     # Older unscoped replies could quote unassigned care. Only replay family answers with verified provenance.
@@ -1234,6 +1247,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     provider.gate = gate
     provider.old_path = not use_v2
     published = None
+    ask_timing.model_starting()
     try:
         with ai_request_context(
             request_id=str(body.request_id), user_id=user.id, job_id=None, route="/api/v1/baby/chat"
@@ -1246,8 +1260,10 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
                     question_reply,
                 )
 
-                published = await question_reply(provider, body.message)
+                with ask_timing.phase("question_check"):
+                    published = await question_reply(provider, body.message)
                 if published:
+                    ask_timing.refused("question_check")
                     result, context, displays = AnswerOutput(message=published["message"]), [], {}
                 else:
                     tools = AskTools(
@@ -1270,28 +1286,36 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
                         context_pack=pack, focus=focus,
                     )
                     context, displays = list(tools.citable.values()), tools.displays
-                    published = await checked_answer_reply(
-                        provider, body.message, result.model_copy(update={"message": clean_assistant_message(result.message)}), tools,
-                    )
+                    with ask_timing.phase("answer_check"):
+                        published = await checked_answer_reply(
+                            provider, body.message, result.model_copy(update={"message": clean_assistant_message(result.message)}), tools,
+                        )
+                    ask_timing.published_outcome(published, result)
             else:
                 from app.domains.baby import ask_v2
 
                 # Word lists can't catch every way of saying it, so the old path gets the question check too.
-                published = await ask_v2.old_path_reply(provider, body.message)
+                with ask_timing.phase("question_check"):
+                    published = await ask_v2.old_path_reply(provider, body.message)
                 if published:
+                    ask_timing.refused("question_check")
                     result, context, displays = AnswerOutput(message=published["message"]), [], {}
                 else:
-                    result = await provider.answer(
-                        message=body.message,
-                        context=context,
-                        history=history,
-                        now_local=now().astimezone(zone).isoformat(timespec="minutes"),
-                        context_pack=pack,
-                        requested_range=requested_range,
-                    )
-                    published = await ask_v2.checked_old_answer_reply(
-                        provider, body.message, result, child_names=pack_child_names
-                    )
+                    with ask_timing.model_round():
+                        result = await provider.answer(
+                            message=body.message,
+                            context=context,
+                            history=history,
+                            now_local=now().astimezone(zone).isoformat(timespec="minutes"),
+                            context_pack=pack,
+                            requested_range=requested_range,
+                        )
+                    with ask_timing.phase("answer_check"):
+                        published = await ask_v2.checked_old_answer_reply(
+                            provider, body.message, result, child_names=pack_child_names
+                        )
+                    ask_timing.published_outcome(published, result)
+        ask_timing.begin("publish")
         allowed = {item["id"]: item for item in context}
         if published:
             result = result.model_copy(update={"citation_ids": published["citation_ids"], "proposal": published["proposal"]})
@@ -1370,6 +1394,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
         await db.commit()
         return {"conversation_id": conversation_id, **payload}
     except Exception as failure:
+        ask_timing.failed(failure)
         await db.rollback()
         try:
             access = await access_for(db, user.id, client=client,
