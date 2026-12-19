@@ -1,7 +1,8 @@
 /**
  * The light pull: `/changes` alone, between the full 15-second passes, so what another phone logged shows here in seconds.
  * Brisk for a while after anything happens (a change queued here, one arriving from another phone, coming back to the
- * app), slower otherwise. It never runs in the background, and never on top of a pass or another pull.
+ * app), slower otherwise. It never runs in the background, and never on top of a pass or another pull. A pull that fails
+ * (a deploy, an outage, a timeout) doubles the wait before the next, up to a minute: one API serves every Håfa app.
  */
 import type { Bootstrap } from "./models";
 import { spacesLive } from "./spaces";
@@ -11,7 +12,14 @@ export const idlePullMs = 10_000;
 /** How long the brisk pace lasts after the last thing that happened. */
 export const briskForMs = 120_000;
 
-export const pullDelay = (briskUntil: number, now: number) => (now < briskUntil ? briskPullMs : idlePullMs);
+/** The longest wait between pulls while they keep failing. */
+export const maxPullBackoffMs = 60_000;
+
+/** The wait before the next pull: the pace, doubled for each pull in a row that failed, up to `maxPullBackoffMs`. */
+export const pullDelay = (briskUntil: number, now: number, failures = 0) => {
+  const pace = now < briskUntil ? briskPullMs : idlePullMs;
+  return failures > 0 ? Math.min(pace * 2 ** failures, maxPullBackoffMs) : pace;
+};
 
 /** Only an account still open with its families listed has a change feed to ask. Before that, Today's own timer looks. */
 export const pullsFor = (boot?: Pick<Bootstrap, "spaces" | "active"> | null) => !!boot && boot.active !== false && spacesLive(boot);
@@ -24,18 +32,20 @@ export type ChangePullDeps = {
   busy: () => boolean;
   /** Signed in, online, a bootstrap held and families live: the pull would have something to ask. */
   ready: () => boolean;
+  /** Rejects when the pull failed, so the next one waits longer. */
   pull: () => Promise<unknown>;
   /** After a pull, once it's no longer `pulling()`: run whatever pass asked to run meanwhile. */
   settled?: () => void;
 };
 
 export function changePuller(deps: ChangePullDeps) {
-  let timer: ReturnType<typeof setTimeout> | undefined, briskUntil = 0, running = false, closed = false, due = 0;
+  // `failures`: pulls in a row that failed. Capped well past where the wait stops growing.
+  let timer: ReturnType<typeof setTimeout> | undefined, briskUntil = 0, running = false, closed = false, due = 0, failures = 0;
   function schedule() {
     clearTimeout(timer);
     timer = undefined;
     if (closed || !deps.active()) return;
-    const delay = pullDelay(briskUntil, deps.now());
+    const delay = pullDelay(briskUntil, deps.now(), failures);
     due = deps.now() + delay;
     timer = setTimeout(() => void run(), delay);
   }
@@ -46,7 +56,11 @@ export function changePuller(deps: ChangePullDeps) {
     running = true;
     try {
       await deps.pull();
-    } catch { /* Quiet: the next pull, or the next pass, asks again from the same cursor. */ }
+      failures = 0;
+    } catch {
+      // Quiet: the next pull, or the next pass, asks again from the same cursor, after a longer wait.
+      failures = Math.min(failures + 1, 16);
+    }
     finally {
       running = false;
       deps.settled?.();
@@ -54,12 +68,17 @@ export function changePuller(deps: ChangePullDeps) {
     }
   }
   return {
-    /** Something happened: pull every few seconds for a while, starting from now. */
+    /** Something happened: pull every few seconds for a while, starting from now, whatever failed before. */
     brisk() {
       const now = deps.now();
       briskUntil = now + briskForMs;
+      failures = 0;
       // One already due as soon as a brisk one would be stays: a burst of taps doesn't keep putting the pull off.
       if (!running && !(timer !== undefined && due <= now + briskPullMs)) schedule();
+    },
+    /** A pass just asked `/changes` itself: the next pull waits its full delay from now, not straight after. */
+    rested() {
+      if (!running && timer !== undefined) schedule();
     },
     /** Going to the background, or this account closing: nothing more until `brisk`. */
     stop() {
@@ -76,5 +95,7 @@ export function changePuller(deps: ChangePullDeps) {
     pulling: () => running,
     /** For tests and diagnostics. */
     scheduled: () => timer !== undefined,
+    /** For tests and diagnostics: pulls in a row that failed. */
+    failures: () => failures,
   };
 }

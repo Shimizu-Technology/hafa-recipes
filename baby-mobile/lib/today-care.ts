@@ -81,6 +81,10 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     looking = useRef(false),
     // A change arrived while a look was out: that look may predate it, so one more follows.
     again = useRef(false),
+    // Which look is this view's: a baby or day switch, or leaving the view, moves it on, so an older look's end can't
+    // clear `looking` or start another for the new one.
+    lookToken = useRef(0),
+    latestLookAgain = useRef<() => void>(() => undefined),
     seenTick = useRef(tick),
     local = useRef({ key, ids: new Set<string>(), deleted: new Set<string>() });
   latest.current = b;
@@ -245,15 +249,19 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
   }
   /** A quiet look for what changed, never two at once: ticks while one is out make one more after it, however many there were. */
   function lookAgain() {
-    if (!active.current) return;
+    // Never in the background: coming back reads anyway.
+    if (!active.current || AppState.currentState !== "active") return;
     if (looking.current) { again.current = true; return; }
+    const token = ++lookToken.current;
     looking.current = true;
     again.current = false;
     void refresh({ quiet: true }).finally(() => {
+      if (lookToken.current !== token) return;
       looking.current = false;
-      if (again.current) lookAgain();
+      if (again.current) latestLookAgain.current();
     });
   }
+  latestLookAgain.current = lookAgain;
   useEffect(() => {
     if (seenTick.current === tick) return;
     seenTick.current = tick;
@@ -270,12 +278,9 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     void refresh();
     const timer = timed ? setInterval(() => {
       // Never in the background, and never on top of a look still under way.
-      if (AppState.currentState === "active" && !looking.current) {
-        looking.current = true;
-        void refresh({ quiet: true }).finally(() => { looking.current = false; });
-      }
+      if (!looking.current) latestLookAgain.current();
     }, carePollMs) : undefined;
-    return () => { active.current = false; request.current++; looking.current = false; again.current = false; clearInterval(timer); };
+    return () => { active.current = false; request.current++; lookToken.current++; looking.current = false; again.current = false; clearInterval(timer); };
   }, [key, timed, skip]));
   const ids = page?.key === key ? page.ids : null,
     // One past the limit shows whether this phone's own unsent rows pushed a read row off the end.

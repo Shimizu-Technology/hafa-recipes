@@ -139,6 +139,23 @@ describe("when another phone's changes arrive (changeTick)", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs * 2); });
     expect(careStats()).toHaveBeenCalledTimes(1);
   });
+  it("drops the waiting read when another read goes first, so the numbers aren't fetched twice", async () => {
+    await mount(seven);
+    await arrive(1);
+    await act(async () => { for (const listener of mock.listeners) listener("active"); });
+    await settle();
+    expect(careStats()).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs * 2); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+  });
+  it("drops the waiting read on leaving Stats", async () => {
+    await mount(seven);
+    await arrive(1);
+    await act(async () => renderer?.unmount());
+    renderer = undefined;
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs * 2); });
+    expect(careStats()).toHaveBeenCalledTimes(1);
+  });
   it("reads nothing with no range chosen", async () => {
     await mount(null);
     await act(async () => { renderer!.update(<Probe choice={null} />); });

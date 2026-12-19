@@ -24,7 +24,11 @@ export function useCareStats(choice: StatsChoice | null, childId: string | null)
     tick = b.changeTick ?? 0,
     seenTick = useRef(tick),
     shown = useRef(false),
+    // The read waiting for a burst of changes to settle. Any read meanwhile takes its place.
+    waiting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     read = useCallback(() => {
+      clearTimeout(waiting.current);
+      waiting.current = undefined;
       if (!choice) return Promise.resolve();
       const ticket = ++asked.current, fetchedAt = new Date();
       setReading(true);
@@ -49,16 +53,19 @@ export function useCareStats(choice: StatsChoice | null, childId: string | null)
     if (seenTick.current === tick) return;
     seenTick.current = tick;
     if (!shown.current || !choice) return;
-    const timer = setTimeout(() => { if (shown.current && AppState.currentState === "active") void latestRead.current(); }, statsChangeWaitMs);
-    return () => clearTimeout(timer);
+    clearTimeout(waiting.current);
+    waiting.current = setTimeout(() => {
+      waiting.current = undefined;
+      if (shown.current && AppState.currentState === "active") void latestRead.current();
+    }, statsChangeWaitMs);
   }, [tick]);
   useFocusEffect(useCallback(() => {
     void read();
+    if (!choice) return () => { asked.current++; };
     shown.current = true;
-    if (!choice) return () => { asked.current++; shown.current = false; };
     const timer = rolling ? setInterval(() => { if (AppState.currentState === "active") void read(); }, rollingPollMs) : undefined,
       back = AppState.addEventListener("change", (state) => { if (state === "active") void read(); });
-    return () => { asked.current++; shown.current = false; clearInterval(timer); back.remove(); };
+    return () => { asked.current++; shown.current = false; clearTimeout(waiting.current); waiting.current = undefined; clearInterval(timer); back.remove(); };
   }, [read, rolling]));
   const current = answer?.key === key ? answer : undefined;
   return { stats: current?.stats, queueCurrent: !reading && current?.queue === queue, fetchedAt: current?.fetchedAt, error: current?.error, loading: !!choice && !current, refresh: read };

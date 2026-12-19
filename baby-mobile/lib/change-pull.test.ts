@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { briskForMs, briskPullMs, changePuller, idlePullMs, pullDelay, pullsFor, type ChangePullDeps } from "./change-pull";
+import { briskForMs, briskPullMs, changePuller, idlePullMs, maxPullBackoffMs, pullDelay, pullsFor, type ChangePullDeps } from "./change-pull";
 
 const space = { id: "family", kind: "family", role: "parent", generation: 1, access_version: 1 } as never;
 let active: boolean, busy: boolean, ready: boolean, pull: ReturnType<typeof vi.fn<() => Promise<unknown>>>, settled: ReturnType<typeof vi.fn<() => void>>;
@@ -139,15 +139,80 @@ describe("the busy guard", () => {
     finishes.shift()!();
     pulls.close();
   });
-  it("carries on after a pull that failed", async () => {
+  it("carries on after a pull that failed, after a longer wait", async () => {
     pull.mockRejectedValueOnce(Error("offline"));
     const pulls = make();
     pulls.brisk();
     await wait(briskPullMs);
     expect(settled).toHaveBeenCalledTimes(1);
     await wait(briskPullMs);
+    expect(pull).toHaveBeenCalledTimes(1);
+    await wait(briskPullMs);
     expect(pull).toHaveBeenCalledTimes(2);
     pulls.close();
+  });
+});
+
+describe("backing off", () => {
+  it("doubles the wait for each failure in a row, up to a minute", () => {
+    const now = Date.now(), brisk = now + briskForMs;
+    expect([1, 2, 3, 4, 5, 6].map((failures) => pullDelay(brisk, now, failures))).toEqual([6_000, 12_000, 24_000, 48_000, 60_000, 60_000]);
+    expect([1, 2, 3, 30].map((failures) => pullDelay(0, now, failures))).toEqual([20_000, 40_000, 60_000, maxPullBackoffMs]);
+  });
+  it("waits longer after each failed pull, and goes back to its pace once one succeeds", async () => {
+    const start = Date.now(), at: number[] = [];
+    pull.mockImplementation(async () => { at.push(Date.now() - start); throw Error("503"); });
+    const pulls = make();
+    pulls.brisk();
+    await wait(briskPullMs + 6_000 + 12_000 + 24_000 + 48_000);
+    expect(at).toEqual([3_000, 9_000, 21_000, 45_000, 93_000]);
+    expect(pulls.failures()).toBe(5);
+    // An outage that outlasts the brisk two minutes: a pull a minute, never more often.
+    await wait(maxPullBackoffMs * 3);
+    expect(at.slice(5)).toEqual([153_000, 213_000, 273_000]);
+    // Back up: the next pull succeeds and the pace is the ordinary one again.
+    pull.mockImplementation(async () => { at.push(Date.now() - start); });
+    const before = at.length;
+    await wait(maxPullBackoffMs);
+    expect(at).toHaveLength(before + 1);
+    expect(pulls.failures()).toBe(0);
+    await wait(idlePullMs);
+    expect(at).toHaveLength(before + 2);
+    pulls.close();
+  });
+  it("starts over on a nudge: coming back to the app, or something queued here", async () => {
+    pull.mockRejectedValue(Error("timeout"));
+    const pulls = make();
+    pulls.brisk();
+    await wait(briskPullMs + 6_000 + 12_000);
+    expect(pull).toHaveBeenCalledTimes(3);
+    expect(pulls.failures()).toBe(3);
+    pulls.brisk();
+    expect(pulls.failures()).toBe(0);
+    await wait(briskPullMs);
+    expect(pull).toHaveBeenCalledTimes(4);
+    pulls.close();
+  });
+});
+
+describe("after a pass", () => {
+  it("waits its full delay from the pass's own `/changes`, not straight after it", async () => {
+    const pulls = make();
+    pulls.brisk();
+    await wait(briskPullMs - 500);
+    pulls.rested();
+    await wait(500);
+    expect(pull).not.toHaveBeenCalled();
+    await wait(briskPullMs - 500);
+    expect(pull).toHaveBeenCalledTimes(1);
+    pulls.close();
+  });
+  it("doesn't start a loop that was stopped", async () => {
+    const pulls = make();
+    pulls.brisk();
+    pulls.stop();
+    pulls.rested();
+    expect(pulls.scheduled()).toBe(false);
   });
 });
 

@@ -532,8 +532,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
       await commit((s) => ({ ...s, reminderPrefs: saved }), lease);
     } catch { /* Quiet: with the flag off or no signal, the switches stay where they were. */ }
   }
-  /** What other phones did. A failure is quiet: everything here stays as it is and the next pass asks from the same place. */
-  async function pullChanges() {
+  /**
+   * What other phones did. A failure is quiet: everything here stays as it is and the next pass asks from the same place.
+   * `report`: the light pull's own (lib/change-pull.ts) throws it instead, so its next pull waits longer.
+   */
+  async function pullChanges(report = false) {
     let lease = api.lease();
     // Whether the bootstrap was read again in this pull because an answer named a family it doesn't list.
     let askedBootstrap = false;
@@ -595,7 +598,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (sameChanges(ref.current.changes, held)) return false;
       }
       rerun.current = true;
-    } catch { /* The next pass carries on from the saved cursor. */ }
+    } catch (failure) {
+      // The next pass carries on from the saved cursor.
+      if (report) throw failure;
+    }
   }
   /**
    * Revalidates queued personal labor visit links in bounded sequential batches after `/changes` (#1114).
@@ -1248,7 +1254,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
       }
       // Before the releases: one that keeps failing mustn't stop the other phone's changes arriving.
-      if (spacesLive(latest) && await pullChanges()) await refreshLaborLinks();
+      if (spacesLive(latest)) {
+        const pulled = await pullChanges();
+        // `/changes` was just asked: the light pull waits its full delay from now instead of asking again straight after.
+        puller.current?.rested();
+        if (pulled) await refreshLaborLinks();
+      }
       await recheckDeletes();
       if (latest.reminders?.push) {
         await sendDismissals(api, commit, () => ref.current);
@@ -1434,7 +1445,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       active: () => alive.current && AppState.currentState === "active",
       busy: () => busy.current,
       ready: () => funcs.current.pullReady(),
-      pull: () => funcs.current.pullChanges(),
+      pull: () => funcs.current.pullChanges(true),
       settled: () => funcs.current.afterPull(),
     });
     puller.current = pulls;
@@ -1445,9 +1456,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
         void funcs.current.sync();
         pulls.brisk();
       }
-      else if (status === "background") {
+      else {
+        // `inactive` too (Control Center, the app switcher, a call): nothing to show it to until she's back.
         pulls.stop();
-        void funcs.current.release().catch(() => undefined);
+        if (status === "background") void funcs.current.release().catch(() => undefined);
       }
     });
     const net = NetInfo.addEventListener((network) => {
@@ -1564,6 +1576,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   }
   async function signOut() {
     closing.current = true;
+    puller.current?.stop();
     setReady(false);
     // Before anything that can fail: no picture, file type or token read as this person outlives her leaving.
     clearPhotoCaches();
@@ -1590,6 +1603,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   async function signInAgain() {
     if (!current() || closing.current || deleting.current || reauthenticating.current) return;
     reauthenticating.current = true;
+    puller.current?.stop();
     try {
       // Let a local save already in progress finish before Clerk unmounts this account.
       await serialized.current.catch(() => undefined);
@@ -1598,6 +1612,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
       if (current()) await clerk.signOut();
     } catch {
       reauthenticating.current = false;
+      // Still this account: the light pull goes on.
+      puller.current?.brisk();
       throw Error("Couldn’t open sign-in. Check your connection and try again. Your saved changes are still on this phone.");
     }
   }

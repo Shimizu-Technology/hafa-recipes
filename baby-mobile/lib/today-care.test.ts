@@ -539,6 +539,53 @@ describe("once the app fetches changes", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(carePollMs); });
     expect(transport).toHaveBeenCalledTimes(3);
   });
+  it("keeps an older baby's look from ending or repeating the new baby's", async () => {
+    const held: Array<() => void> = [];
+    const hold = () => new Promise<Response>((done) => { held.push(() => done(page([]))); });
+    const transport = vi.fn(async (_url: string) => page([]));
+    const account = setup(transport) as ReturnType<typeof setup> & { changeTick?: number };
+    Object.assign(account.state.bootstrap!, live);
+    account.state.selectedChild = "first";
+    await mount();
+    // The first baby's look is out, and another change arrives meanwhile.
+    transport.mockImplementationOnce(hold);
+    account.changeTick = 1;
+    await render();
+    account.changeTick = 2;
+    await render();
+    expect(transport).toHaveBeenCalledTimes(2);
+    // She switches baby: the new view reads, then its own look goes out.
+    account.state = { ...account.state, selectedChild: "second" };
+    await render();
+    expect(transport).toHaveBeenCalledTimes(3);
+    transport.mockImplementationOnce(hold);
+    account.changeTick = 3;
+    await render();
+    expect(transport).toHaveBeenCalledTimes(4);
+    // The first baby's look ends: the second's is still out, so nothing more starts, now or on the next change.
+    await act(async () => { held[0](); await vi.advanceTimersByTimeAsync(0); });
+    expect(transport).toHaveBeenCalledTimes(4);
+    account.changeTick = 4;
+    await render();
+    expect(transport).toHaveBeenCalledTimes(4);
+    // The second's ends: the change that arrived during it gets its one more look.
+    await act(async () => { held[1](); await vi.advanceTimersByTimeAsync(0); });
+    expect(transport).toHaveBeenCalledTimes(5);
+    expect(new URL(transport.mock.calls[4][0]).searchParams.get("child_id")).toBe("second");
+  });
+  it("doesn't look while the app isn't in front", async () => {
+    const transport = vi.fn(async (_url: string) => page([]));
+    const account = setup(transport) as ReturnType<typeof setup> & { changeTick?: number };
+    Object.assign(account.state.bootstrap!, live);
+    await mount();
+    scope.appState = "inactive";
+    try {
+      account.changeTick = 1;
+      await render();
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(transport).toHaveBeenCalledTimes(1);
+    } finally { scope.appState = "active"; }
+  });
   it("keeps its timer while the API doesn't list spaces", async () => {
     const transport = vi.fn(async (_url: string) => page([]));
     setup(transport);
