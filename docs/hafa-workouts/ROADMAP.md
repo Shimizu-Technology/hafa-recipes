@@ -82,13 +82,14 @@ never reloads the app while it is open, so a workout in progress is never
 interrupted. Builds made before this change can't receive updates.
 
 **What can go over the air:** JavaScript and assets, such as screens, copy,
-styles, images and bug fixes in `app/`, `components/` and `lib/`.
+styles, in-app images (not the app icon or splash, which need a build) and
+bug fixes in `app/`, `components/` and `lib/`.
 
 **What needs a new TestFlight build:** the watch app (`targets/watch/`), the
 share extension, Health and other entitlements, native modules (`modules/`),
 config plugins, new or upgraded native packages, `app.config.ts` changes and
 Expo SDK upgrades. The runtime version uses the `fingerprint` policy, and
-`fingerprint.config.js` adds `targets/watch/` to it, so an update only reaches
+`fingerprint.config.js` adds `targets/` to it, so an update only reaches
 builds whose native code matches. If a change touches native code, the
 update goes to a runtime no installed build has, and nobody receives it.
 
@@ -99,12 +100,30 @@ update goes to a runtime no installed build has, and nobody receives it.
    `npm run publish:update -- --channel preview --message "<what changed>"`.
    The script refuses a dirty tree or a HEAD that isn't `origin/main`, prints
    the runtime fingerprint and asks you to type the channel name. It publishes
-   once with `eas update --channel <c> --environment <c>`.
+   once with `eas update --channel <c> --environment <c>`. Add `--dry-run` to
+   see everything, including the env check, without publishing.
+
+   **Environment.** `eas update` loads only the EAS server variables for
+   `--environment <c>`; it never reads `build.<profile>.env` from `eas.json`.
+   The script drops every `EXPO_PUBLIC_*` key from your shell, then adds the
+   `env` of the one `eas.json` profile whose `channel` is `<c>` (so
+   `EXPO_PUBLIC_APP_ENV` matches the build), and refuses if no profile or more
+   than one uses that channel. A server variable with the same name wins over
+   `eas.json`. Before publishing it runs a read-only `eas env:list` and refuses
+   unless the EAS environment has `EXPO_PUBLIC_API_BASE_URL`,
+   `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, `EXPO_PUBLIC_CLERK_ENVIRONMENT` and
+   `EXPO_PUBLIC_WORKOUTS_WEBSITE_URL` with Plain text or Sensitive visibility
+   (`eas update` can't read Secret ones). It prints key names only, never
+   values. If the check can't run (offline, not logged in), it refuses unless
+   you pass `--skip-env-check`, after confirming those keys another way;
+   that flag never overrides a check that ran and found a missing key.
 3. Verify on an internal `preview` profile build: open the app, close it
    fully, open it again and check the change.
 4. Repeat with `--channel production`. TestFlight builds use the production channel.
 5. To roll back, run `eas update:rollback` (or republish the previous update
-   with `eas update:republish`), then close and reopen the app.
+   with `eas update:republish`). A phone needs two cold starts to pick it up:
+   the first downloads the rollback, the next applies it. Close the app fully
+   and reopen it twice.
 
 ## The goal
 
