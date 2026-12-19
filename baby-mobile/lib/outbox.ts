@@ -14,6 +14,7 @@ import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMes
 import { purgeFamilyContacts } from "./contacts";
 import type { BabyRecord, BabySpace, BirthDetails, Bootstrap, Child, ChildDetails, DeviceState, HospitalDelta, HospitalDetails, EditorDraft, ImportJob, Kind, Mutation, PhotoLimit, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
 import { withHospital } from "./birth";
+import { mergeChildToday, sharedToday } from "./child-today";
 import { birthAccessNotice, birthDraftHidden, sameBirthGrant, caregiverPhotoView, filterCallSheetSymptoms, filterCheckUnits } from "./family-access";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
@@ -135,10 +136,12 @@ export const laterChangesNotice = (later: number) =>
  */
 export function withoutChain(state: DeviceState, removed: Mutation, server?: BabyRecord | null): DeviceState {
   const gone = new Set(queuedChain(state.outbox, removed).map((m) => m.id)), id = mutationRecordId(removed),
-    made = server && removed.type !== "save" ? producedRevision(removed, server) : undefined;
+    made = server && removed.type !== "save" ? producedRevision(removed, server) : undefined,
+    // A pull can take in a newer copy between that read and this write (lib/change-pull.ts), its cursor already past it: that one stays.
+    newer = !!server && (state.records.find((r) => r.id === id)?.revision ?? -1) > (server.revision ?? -1);
   const noted = [...gone].reduce((next, change) => withSettled(next, change, change === removed.id && made !== undefined ? { made } : { discarded: true }), state);
   return queueRemovedUploads(state, { ...noted, outbox: state.outbox.filter((m) => !gone.has(m.id)),
-    ...(server ? { records: replaceRecord(state.records, server) } : server === null ? { records: state.records.filter((r) => r.id !== id) } : {}) });
+    ...(server && !newer ? { records: replaceRecord(state.records, server) } : server === null ? { records: state.records.filter((r) => r.id !== id) } : {}) });
 }
 /** A refused reread never changed the source revision. Keep edits made after it. */
 export function withoutRefusedRetry(state: DeviceState, id: string): DeviceState {
@@ -1120,11 +1123,35 @@ export function birthExtrasPending(server: Pick<Child, "name" | "details">, m: E
       ? value === null ? !!server.details?.hospital : Object.entries(value as HospitalDelta).some(([field, answer]) => !sameAnswer(server.details?.hospital?.[field as keyof HospitalDetails], answer))
       : !sameAnswer(server.details?.[key as keyof NonNullable<typeof m.details>], value));
 }
+/**
+ * A Discard's read of a baby that's older than the copy this phone took in since (a pull, lib/change-pull.ts, its cursor
+ * already past it). What that newer revision changed can't be told from this phone's copy, which shows every queued
+ * change on top, so the read can't stand in for it, nor can the copy: Discard reads again (app/sync.tsx).
+ */
+/** How many times Discard reads a baby before it gives up and says to try again: another phone that busy is rare. */
+export const staleChildReads = 3;
+export class StaleChildRead extends Error {
+  constructor() {
+    super("This baby changed on another phone while discarding. Try again.");
+    this.name = "StaleChildRead";
+  }
+}
+/**
+ * The API's copy of a baby, read for a Discard, as this phone keeps it: whole, as at least as new as this phone's (or
+ * `StaleChildRead`). Every commit lays the changes still queued back on top. Today's photos are kept as a change from
+ * the feed keeps them (`mergeFeedChild`): none when the read has none (she isn't its parent now, or Today isn't
+ * shared), never across a space or generation, and this phone's list only when it's newer.
+ */
+function discardedChild(shared: boolean, held: Child, read: Child): Child {
+  if ((held.revision ?? -1) > (read.revision ?? -1)) throw new StaleChildRead();
+  return mergeChildToday(held, read, shared);
+}
 /** What a removed birth change leaves behind: what the API said, or else what it saw before. */
 export function withoutBirth(state: DeviceState, m: Extract<Mutation, { type: "child_birth" }>, server?: Child): DeviceState {
   if (!state.bootstrap) return state;
+  const shared = sharedToday(state.bootstrap);
   return { ...state, bootstrap: { ...state.bootstrap,
-    children: state.bootstrap.children.map((child) => (child.id !== m.child_id ? child : server ?? { ...child, birth_date: m.previous,
+    children: state.bootstrap.children.map((child) => (child.id !== m.child_id ? child : server ? discardedChild(shared, child, server) : { ...child, birth_date: m.previous,
       // The birth flow's name and answers go back with it, as they were before.
       ...(m.name && m.previous_name !== undefined ? { name: m.previous_name } : {}),
       ...(m.previous_details ? { details: Object.fromEntries(Object.entries(withBirthDetails(child.details, m.previous_details)).filter(([, value]) => value !== null)) } : {}) })) } };
@@ -1161,7 +1188,7 @@ export function withoutTracking(state: DeviceState, m: Extract<Mutation, { type:
   if (!state.bootstrap) return state;
   return { ...state, bootstrap: { ...state.bootstrap, children: state.bootstrap.children.map((child) => {
     if (child.id !== m.child_id) return child;
-    if (server) return server;
+    if (server) return discardedChild(sharedToday(state.bootstrap), child, server);
     const tracking = { ...child.details?.tracking };
     for (const [key, was] of Object.entries(m.previous)) { if (was === null) delete tracking[key]; else tracking[key] = was; }
     return { ...child, details: { ...child.details, tracking } };
