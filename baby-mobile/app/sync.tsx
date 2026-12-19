@@ -9,7 +9,7 @@ import { useBaby } from "@/lib/context";
 import { ApiError } from "@/lib/api";
 import { friendlyDate } from "@/lib/care-format";
 import { messageFor, pendingChanges, type BabyRecord, type Mutation } from "@/lib/models";
-import { canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport, withoutOwnVisit } from "@/lib/outbox";
+import { diaperPhotosStopped, diaperWithoutPhotos, canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport, withoutOwnVisit } from "@/lib/outbox";
 import { exportDeviceBackup } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { falseAlarmLine, savedDetails, waterLine } from "../lib/saved-details";
@@ -193,6 +193,20 @@ export default function Sync() {
                 </>
               )}
               {m.error && <Notice error>{m.error}</Notice>}
+              {m.type === "save" && diaperPhotosStopped(b.state, m) && <Button secondary title="Send without photos" disabled={b.syncing || busy}
+                onPress={() => Alert.alert("Send this diaper without photos?", "The original time and details will still be sent. The photos will be removed from this queued entry.", [
+                  { text: "Cancel", style: "cancel" },
+                  { text: "Send without photos", onPress: () => void run(async () => {
+                    // A previous create may have succeeded before its reply was lost. Keep the same ID even after a 404.
+                    const saved = await b.api.record(m.record.id).catch(e => {
+                      if (e instanceof ApiError && !e.local && e.status === 404) return null;
+                      throw Error("Reconnect to check whether this diaper was already saved.");
+                    });
+                    if (saved) throw Error("This diaper is already saved. Check the saved entry before discarding this change.");
+                    await b.commit(s => diaperWithoutPhotos(s, m));
+                    await b.sync();
+                  }) },
+                ])} />}
               {m.type === "save" && !m.gone && (m.error === measureLinkMessage && m.record.kind === "growth" || m.error === shotLinkMessage && m.record.kind === "custom") && <Button secondary title="Keep without the visit link" disabled={b.syncing || busy} onPress={() => void run(async () => {
                 await b.commit((s) => { const held = s.outbox.find((row) => row.id === m.id); return held ? measuresWithoutVisit(s, held) : s; });
                 toast(m.record.kind === "custom" ? "Kept in Well visits & shots, without the visit link." : "Kept in Growth, without the visit link.");

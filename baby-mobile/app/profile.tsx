@@ -46,7 +46,7 @@ export default function ProfileDetails() {
     <Button title="Save" size="lg" busy={busy} onPress={() => void save()} />
   </View>;
   // Docked, in reach of a thumb. At large text it would take half the screen, so it goes at the end.
-  return <Screen title="Your details" back footer={fontScale < 1.5 ? action : undefined}>
+  return <Screen title="Your details" back footerBelow footer={fontScale < 1.5 ? action : undefined}>
     <Field label="Your name" capitalize="words" value={edited ?? profile.display_name} onChange={setEdited} maxLength={120} autoFocus={!profile.display_name}
       returnKeyType="done" onSubmit={() => void save()} />
     {familyOpen(b.state.bootstrap) && <Copy kind="small" tone="muted">Your family sees this on what you log.</Copy>}

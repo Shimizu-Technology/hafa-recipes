@@ -2323,20 +2323,47 @@ describe("a finished breastfeed", () => {
     expect(lastSave()).toMatchObject({ occurred_at: minutes(12), data: { side: "left", duration_minutes: 11 } });
   });
 
-  it("starts from the earlier time she already chose, and the timer sides say they'd time from then", async () => {
+  it("an earlier side opens a finished feed without starting a timer", async () => {
     setup();
     await mount();
     await press("Breastfeed");
     await press("Change time");
     await press("30 min ago");
-    expect(target("Left")?.props.accessibilityLabel).toBe("Left, Timer from 2:30 AM");
-    expect(target("Both")?.props.accessibilityLabel).toBe("Both");
-    await press("Log a finished feed");
+    await press("Left");
+    expect(saves()).toHaveLength(0);
     expect(picker().props.value).toBe(minutes(30));
     await press("Right");
     await press("20 minutes");
     await tapButton("Save feed");
     expect(lastSave()).toMatchObject({ occurred_at: minutes(30), data: { side: "right", duration_minutes: 20 } });
+  });
+
+  it("can explicitly start a live timer from an earlier time", async () => {
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Change time");
+    await press("30 min ago");
+    await press("Start left timer");
+    expect(lastSave()).toMatchObject({ occurred_at: minutes(30), data: { state: "running", side: "left" } });
+  });
+
+  it("calculates a completed feed from two times, keeping the chosen end as the start changes", async () => {
+    setup();
+    await open();
+    await press("Left");
+    await tapButton("Set when it started");
+    await pick(minutes(35));
+    await press("End time");
+    expect(button("Save feed").props.disabled).toBe(true);
+    const end = () => renderer!.root.findAll(n => String(n.type) === "DateField" && n.props.label === "Ended")[0];
+    await act(async () => end().props.onChange(minutes(30)));
+    expect(words("Copy")).toContain("Left · 2:25 AM to 2:30 AM · 5 min");
+    await pick(minutes(40));
+    expect(words("Copy")).toContain("Left · 2:20 AM to 2:30 AM · 10 min");
+    await tapButton("Save feed");
+    expect(lastSave()).toMatchObject({ occurred_at: minutes(40), data: { side: "left", duration_minutes: 10 } });
+    expect(lastSave().data.actions).toBeUndefined();
   });
 
   it("Both is one total", async () => {
@@ -2550,5 +2577,78 @@ describe("a finished breastfeed", () => {
     await open();
     for (const label of ["Left", "Right", "Both", "5 minutes", "45 minutes"]) expect(target(label)!.props.style.minHeight, label).toBeGreaterThanOrEqual(quickTarget);
     expect(target("Left")!.props.style.flexBasis).toBe("45%");
+  });
+});
+
+describe("a diaper with a photo: Add photo & details", () => {
+  beforeEach(() => { vi.mocked(router.push).mockClear(); });
+  const note = () => renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
+  const caregiving = (b: ReturnType<typeof setup>) => {
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, personal_space_id: "me", spaces: [
+      { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] as never,
+      children: [{ ...child, space_id: "fam" }] as never } };
+  };
+  it("sits under Pee, Poo, Both and Dry before anything saves, and opens one page for this baby at the time chosen", async () => {
+    const b = setup();
+    await mount();
+    await press("Diaper");
+    for (const label of ["Pee", "Poo", "Both", "Dry"]) expect(target(label), label).toBeDefined();
+    const details = target("Add photo & details")!;
+    expect(details.props.accessibilityLabel).toBe("Add photo & details, Photo, colour or a note, then Save");
+    expect(details.props.accessibilityHint).toBe("Nothing is saved until you tap Save");
+    expect(details.props.style.minHeight).toBeGreaterThanOrEqual(quickTarget);
+    await press("Change time, Now");
+    await press("15 min ago");
+    await press("Add photo & details");
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "diaper", details: "1", child: "baby",
+      when: new Date(start.getTime() - 15 * 60_000).toISOString() } });
+    // Nothing is logged here: the page it opens saves it once.
+    expect(b.state.outbox).toEqual([]);
+    // A second tap while the page is coming up doesn't open it twice.
+    await press("Add photo & details");
+    expect(router.push).toHaveBeenCalledOnce();
+  });
+  it("keeps a quick tap one tap, with Undo, and offers Add photo on what saved, which opens that same diaper", async () => {
+    const b = setup();
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    expect(saves()).toHaveLength(1);
+    expect(target("Undo Poo")).toBeDefined();
+    const id = saves()[0].record.id;
+    await act(async () => note().props.onFocus());
+    await act(async () => note().props.onChangeText("seedy, after the bottle"));
+    await press("Add photo");
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id } });
+    // Her note went with it, on the same diaper: one entry, never a second.
+    expect(pendingRecords(b.state)).toHaveLength(1);
+    expect(pendingRecords(b.state)[0]).toMatchObject({ id, body: "seedy, after the bottle", data: { type: "dirty" } });
+    expect(new Set(saves().map((m) => m.record.id))).toEqual(new Set([id]));
+  });
+  it("on another day asks for the time first, and opens nothing until she gives one", async () => {
+    setup();
+    const pastDay = { key: "2026-11-01", timezone: "Pacific/Guam" },
+      past = () => <QuickLog child={child} rows={[]} now={new Date()} pastDay={pastDay} />;
+    await act(async () => { renderer = create(past()); });
+    const tapPast = async (label: string) => { await act(async () => { await target(label)!.props.onPress(); }); await act(async () => renderer!.update(past())); };
+    await tapPast("Diaper");
+    await tapPast("Add photo & details");
+    expect(router.push).not.toHaveBeenCalled();
+    expect(texts()).toContain("Choose a time first.");
+    await tapPast("4 PM");
+    await tapPast("Add photo & details");
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "diaper", details: "1", child: "baby", when: "2026-11-01T06:00:00.000Z" } });
+  });
+  it("offers a caregiver the details without photos, and no Add photo on what saved", async () => {
+    const b = setup();
+    caregiving(b);
+    await mount();
+    await press("Diaper");
+    expect(target("Add photo & details")).toBeUndefined();
+    expect(target("Add details")?.props.accessibilityLabel).toBe("Add details, Colour or a note, then Save");
+    await press("Poo");
+    expect(target("Undo Poo")).toBeDefined();
+    expect(target("Add photo")).toBeUndefined();
+    expect(texts().some((text) => /photo/i.test(text))).toBe(false);
   });
 });

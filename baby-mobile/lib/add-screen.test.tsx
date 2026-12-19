@@ -227,6 +227,16 @@ describe("Add", () => {
     expect(saves()[0].files).toEqual([]);
     expect(scope.back).toHaveBeenCalledOnce();
   });
+  it("opens a diaper's photo and details in Add's place, so Save and Back land where she was before Add", async () => {
+    setup([newborn]);
+    await mount();
+    await press("Diaper");
+    await press("Add photo & details");
+    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "diaper", details: "1", child: "baby", when: now.toISOString() } });
+    expect(scope.push).not.toHaveBeenCalled();
+    expect(scope.back).not.toHaveBeenCalled();
+    expect(saves()).toEqual([]);
+  });
   it("on Everything, with a baby here and one on the way, logs a diaper for the baby in the same two taps (#970)", async () => {
     setup([expected, newborn]);
     await mount();

@@ -12,7 +12,7 @@ import { lockedKeychainRead, unlockDeviceMessage, birthSyncedFor, deviceVersion,
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
 import { purgeFamilyContacts } from "./contacts";
-import type { BabyRecord, BabySpace, BirthDetails, Bootstrap, Child, ChildDetails, DeviceState, HospitalDelta, HospitalDetails, EditorDraft, ImportJob, Kind, Mutation, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
+import type { BabyRecord, BabySpace, BirthDetails, Bootstrap, Child, ChildDetails, DeviceState, HospitalDelta, HospitalDetails, EditorDraft, ImportJob, Kind, Mutation, PhotoLimit, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
 import { withHospital } from "./birth";
 import { birthAccessNotice, birthDraftHidden, sameBirthGrant, caregiverPhotoView, filterCallSheetSymptoms, filterCheckUnits } from "./family-access";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
@@ -219,7 +219,8 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       ...filterCheckUnits(state, (_, scope) => kept(scope.space_id ?? undefined)),
       records: state.records.filter((row) => kept(row.space_id)),
       fileUploads: Object.fromEntries(Object.entries(state.fileUploads).filter(([id]) => fileIds.has(id))),
-      fileReleases: [],
+      // Her own space's releases went with it; a family she's still in keeps its own.
+      ...releasesKept(state, kept),
       drafts,
       ...(heldDrafts ? { heldDrafts } : {}),
       outbox,
@@ -252,6 +253,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       ...filterCallSheetSymptoms({ callSheetSymptoms }, (draft) => !gone(draft.space_id) && !goneBaby(draft.child_id)),
       ...filterCheckUnits(state, (_, scope) => !gone(scope.space_id ?? undefined)),
       records: state.records.filter((row) => !gone(row.space_id)),
+      ...releasesKept(state, (space) => !gone(space), true),
       ...(heldDrafts ? { heldDrafts: heldDrafts.filter((held) => !gone(held.draft.space_id)) } : {}),
       drafts: Object.fromEntries(Object.entries(state.drafts).filter(([, draft]) => !gone(draft.space_id))),
       // From what the purge left: it takes held work carrying the family's rows, whatever its own scope.
@@ -346,6 +348,40 @@ export const visitLinkWords = (kind: string) => (kind === "growth" ? measureLink
 const visitLinkStop = (error?: string) => error === visitLinkMessage || error === measureLinkMessage || error === shotLinkMessage;
 /** A stop Sync asks her to review: a baby or visit link that can't follow. Retrying alone never clears it. */
 export const reviewStop = (error?: string) => visitLinkStop(error) || !!error?.startsWith(privateBabyPrefix);
+/** A new diaper save that carries photos: the only change that can go on without them. */
+const newDiaperWithPhotos = (m: Mutation): m is Extract<Mutation, { type: "save" }> =>
+  m.type === "save" && m.record.kind === "diaper" && !m.record.revision && !m.gone && !m.left_space &&
+    !m.conflict && !m.localOnly && !m.draft_only && !!(m.files.length || m.record.data.attachment_ids?.length);
+/** A parent's offline diaper may still be waiting when they become a caregiver.
+ * Never remove the photos or send a different payload without an explicit choice. */
+export function blockedDiaperPhotos(state: DeviceState, m: Mutation): boolean {
+  return newDiaperWithPhotos(m) && !!m.space_id && familySpaces(state.bootstrap).some(space => space.id === m.space_id &&
+      space.role === "caregiver" && space.generation === m.generation);
+}
+/** What a new diaper's photo upload stopped with when the family's storage or today's uploads are used up. */
+export const photoLimitWords: Record<PhotoLimit, string> = {
+  baby_storage_full: "Baby file storage is full. Free up space and retry, or send the details without photos.",
+  baby_daily_files: "Today’s photo limit is reached. You can retry tomorrow or send the details without photos.",
+};
+/** The upload limit a new diaper with photos stopped on, if that's what stopped it. Other kinds and edits keep their own handling. */
+export const diaperPhotoLimit = (m: Mutation, status: number, code?: string): PhotoLimit | undefined =>
+  status === 429 && (code === "baby_storage_full" || code === "baby_daily_files") && newDiaperWithPhotos(m) ? code : undefined;
+/** A stopped diaper Sync may offer to send without its photos, only once she confirms. */
+export const diaperPhotosStopped = (state: DeviceState, m: Mutation) =>
+  newDiaperWithPhotos(m) && !!m.error && (!!m.photo_limit || blockedDiaperPhotos(state, m));
+
+export function diaperWithoutPhotos(state: DeviceState, reviewed: Mutation): DeviceState {
+  const m = state.outbox.find(row => row.id === reviewed.id);
+  const personal = state.bootstrap?.personal_space_id;
+  if (m?.type !== "save" || !same(m, reviewed) || !diaperPhotosStopped(state, m) ||
+      !state.bootstrap?.children.some(child => child.id === m.record.child_id && (child.space_id ?? personal) === (m.space_id ?? personal)) ||
+      state.records.some(row => row.id === m.record.id))
+    throw Error("This entry or your access changed. Check Sync again.");
+  const { attachment_ids: _, ...data } = m.record.data;
+  const details = { ...retryMutation(m), files: [], record: { ...m.record, data } };
+  return queueRemovedUploads(state, { ...state, outbox: state.outbox.map(row => row === m ? details : row) });
+}
+
 /** Measurements or a shot stopped by their visit link go on without it, and every queued change to them with them. */
 export function measuresWithoutVisit(state: DeviceState, change: Mutation): DeviceState {
   // Only while it's still stopped by its link: a link that resolved, or a family she left, is decided elsewhere.
@@ -737,16 +773,33 @@ export function uploadedReferences(state: DeviceState) {
       .filter((id): id is string => !!id)
   );
 }
+/** The pending releases a reset leaves: a family's where `keep` keeps its space, and her own only when `own` says so. */
+function releasesKept(state: DeviceState, keep: (space?: string) => boolean, own = false) {
+  const fences = state.fileReleaseFences ?? {},
+    fileReleases = (state.fileReleases ?? []).filter((id) => fences[id] ? keep(fences[id].space_id) : own),
+    kept = Object.fromEntries(Object.entries(fences).filter(([id]) => fileReleases.includes(id)));
+  return { fileReleases, fileReleaseFences: Object.keys(kept).length ? kept : undefined };
+}
 export function queueRemovedUploads(before: DeviceState, after: DeviceState): DeviceState {
-  const remaining = uploadedReferences(after);
+  const remaining = uploadedReferences(after), removed = [...uploadedReferences(before)].filter((id) => !remaining.has(id));
+  // A family's upload is let go in that family: asked of her own space, the API says it moved and it would never go.
+  const fences = { ...after.fileReleaseFences };
+  const holders = [
+    ...before.outbox.map((m) => ({ space_id: m.space_id, generation: m.generation, files: "files" in m ? m.files : [] })),
+    ...[...Object.values(before.drafts), ...(before.heldDrafts ?? []).map((held) => held.draft)].map((draft) =>
+      ({ space_id: draft.space_id, generation: draft.generation ?? generationOf(before.bootstrap, draft.space_id), files: draft.files })),
+    ...(before.heldDrafts ?? []).flatMap((held) => held.followups ?? []).map((m) => ({ space_id: m.space_id, generation: m.generation, files: "files" in m ? m.files : [] })),
+  ];
+  for (const { space_id, generation, files } of holders)
+    if (space_id && space_id !== before.bootstrap?.personal_space_id && generation !== undefined)
+      for (const file of files) {
+        const id = file.uploaded_id ?? before.fileUploads?.[file.id];
+        if (id && removed.includes(id)) fences[id] = { generation, space_id };
+      }
   return {
     ...after,
-    fileReleases: [
-      ...new Set([
-        ...(after.fileReleases ?? []),
-        ...[...uploadedReferences(before)].filter((id) => !remaining.has(id)),
-      ]),
-    ],
+    fileReleases: [...new Set([...(after.fileReleases ?? []), ...removed])],
+    ...(Object.keys(fences).length ? { fileReleaseFences: fences } : {}),
   };
 }
 export function searchLocal(record: BabyRecord, query: string) {
@@ -1038,7 +1091,7 @@ export function quickCare(change: Mutation) {
  */
 export const careFirst = (outbox: Mutation[]) => [...outbox.filter(quickCare), ...outbox];
 export function retryMutation<T extends Mutation>(change: T): T {
-  return change.draft_only ? change : { ...change, error: undefined, conflict: false, localOnly: false, left_space: undefined };
+  return change.draft_only ? change : { ...change, error: undefined, conflict: false, localOnly: false, left_space: undefined, photo_limit: undefined };
 }
 
 /** A pending birth date shows everywhere as soon as it's tapped, and stays through every refresh until it lands. */

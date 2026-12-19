@@ -131,10 +131,15 @@ export default function EventDetail() {
     {actions.length > 0 && <MenuButton label="More actions" onPress={() => setMenu(true)} />}
     {!parentsOnly && <EditButton onPress={() => repeating && !birthRecord ? setAsking(true) : edit()} />}
   </View>;
+  // On the page, not behind More actions, where nobody found it (#909 Q9). What goes, and what doesn't, under it.
+  const visitPage = medical && appointment, calendar = phoneCalendarAvailable() && <View style={{ gap: 6 }}>
+    <Button secondary icon="phone-portrait-outline" title="Add to my phone’s calendar" onPress={() => void addToPhone()} />
+    <Copy kind="small" tone="muted">{phoneEventLine(row, shown, today)}</Copy>
+  </View>;
   const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
   // A visit holds the questions field. On iOS 26 the keyboard scrolls it into view without the drag that settles a large
   // title, which then stops halfway under Back and Edit with no bar behind it, so a visit keeps the bar's own title.
-  return <Screen title={eventKindName(shown) || "Event"} back compactTitle={medical && appointment}
+  return <Screen title={eventKindName(shown) || "Event"} back compactTitle={visitPage}
     floating={askable && <AskButton hint="Opens Ask about this event, with a switch to everything"
       onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}>
     {/* Edit, in words, for whoever can change it. A caregiver on a birth record can't, and nothing to do shows no button.
@@ -164,27 +169,26 @@ export default function EventDetail() {
       {(!medicalVisit(row.data) || medical) && !appointment && !!row.body && <Copy>{row.body}</Copy>}
       {!!b.state.bootstrap!.reminders?.push && !!row.data.reminder_minutes?.length && <Copy kind="small" tone="muted">{`Reminder: ${row.data.reminder_minutes.map((minutes) => reminderName(minutes, shown.all_day)).join(", ")}`}</Copy>}
     </Card>
-    {/* On the page, not behind More actions, where nobody found it (#909 Q9). What goes, and what doesn't, under it. */}
-    {phoneCalendarAvailable() && <View style={{ gap: 6 }}>
-      <Button secondary icon="phone-portrait-outline" title="Add to my phone’s calendar" onPress={() => void addToPhone()} />
-      <Copy kind="small" tone="muted">{phoneEventLine(row, shown, today)}</Copy>
-    </View>}
+    {/* A visit has it last, under what she does before, at and after it, which it buried at the top. */}
+    {!visitPage && calendar}
     {theirs && <Copy kind="small" tone="muted">{parentsVisitLine(b.state.bootstrap, row.space_id)}</Copy>}
     {/* A visit's note from before the form stopped asking for one: read here, and changed from Edit while it has words. */}
     {medical && appointment && !!row.body.trim() && <View style={{ gap: 4 }}><Copy kind="label">Note</Copy><Copy>{row.body}</Copy></View>}
     {/* The birth record's papers, from the calendar too. A caregiver never sees them (VisitPapers). */}
     {row.data.birth_record === true && <VisitPapers event={row} on="birth" />}
-    {medical && (appointment ? <VisitSections detached={detached} visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }} /> : familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver" ? <EventNotes event={row} /> : <VisitLinks visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }} />)}
-    {/* After the visit, last on the page. */}
-    {appointment && medical && <View style={{ gap: 10 }}>
-      <Copy kind="heading">Next steps</Copy>
-      {!!row.data.follow_up?.trim() && <Card tone="soft" style={{ gap: 4 }}><Copy kind="label">Follow up</Copy><Copy>{row.data.follow_up}</Copy></Card>}
-      {(!detached || (!history && !row.child_id)) && <Button size="lg" icon="calendar-outline" title="Book next" onPress={() => router.push({ pathname: "/edit", params: { kind: "event", from: row.id, at: original } })} />}
-      {booked && <Row numericDetail title="Next visit" detail={eventWhen(booked, today, timezone)} icon="calendar-outline" onPress={() => openEvent(booked)} />}
-      {holdsSpace(b.state.bootstrap, row.space_id, row.generation) && <Button secondary size="lg" icon="arrow-redo-outline" title="Add a follow-up" onPress={() => void followUp(row).catch((e) => toast(messageFor(e)))} />}
-      {/* Under the button, so a new one adds a row below her finger. */}
-      {followUps.length > 0 && <Grouped>{followUps.map((item) => <Row key={item.event_id} numericDetail title={item.title} detail={eventWhen(item, today, timezone)} icon="arrow-redo-outline"
-        onPress={() => openEvent(item)} />)}</Grouped>}
-    </View>}
+    {medical && (appointment ? <VisitSections detached={detached} visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }}>
+      {/* Where these go depends on the visit's day: after the visit, straight under what was saved (VisitSections). */}
+      <View style={{ gap: 10 }}>
+        <Copy kind="heading">Next steps</Copy>
+        {!!row.data.follow_up?.trim() && <Card tone="soft" style={{ gap: 4 }}><Copy kind="label">Follow up</Copy><Copy>{row.data.follow_up}</Copy></Card>}
+        {(!detached || (!history && !row.child_id)) && <Button size="lg" icon="calendar-outline" title="Book next" onPress={() => router.push({ pathname: "/edit", params: { kind: "event", from: row.id, at: original } })} />}
+        {booked && <Row numericDetail title="Next visit" detail={eventWhen(booked, today, timezone)} icon="calendar-outline" onPress={() => openEvent(booked)} />}
+        {holdsSpace(b.state.bootstrap, row.space_id, row.generation) && <Button secondary size="lg" icon="arrow-redo-outline" title="Add a follow-up" onPress={() => void followUp(row).catch((e) => toast(messageFor(e)))} />}
+        {/* Under the button, so a new one adds a row below her finger. */}
+        {followUps.length > 0 && <Grouped>{followUps.map((item) => <Row key={item.event_id} numericDetail title={item.title} detail={eventWhen(item, today, timezone)} icon="arrow-redo-outline"
+          onPress={() => openEvent(item)} />)}</Grouped>}
+      </View>
+    </VisitSections> : familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver" ? <EventNotes event={row} /> : <VisitLinks visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }} />)}
+    {visitPage && calendar}
   </Screen>;
 }

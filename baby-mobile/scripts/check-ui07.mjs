@@ -9,11 +9,11 @@ import { fileURLToPath } from "node:url";
 /** Files allowed some, with how many and why. A new one anywhere else, or one more here, fails. */
 export const allowed = {
   scroll: {
-    "components/ui.tsx": [5, "Re-tapping a tab goes to the top; Show on the new-at-the-top toast; a chat follows its newest message; a chip row keeps the chosen chip in view (2)."],
+    "components/ui.tsx": [6, "Re-tapping a tab goes to the top; Show on the new-at-the-top toast; a chat follows its newest message; a chip row keeps the chosen chip in view (2); a note box she types in stays above the keyboard."],
     "components/tracker-day.tsx": [1, "The week strip pages sideways to the week on screen."],
     "components/stat-bars.tsx": [1, "Stats bars start at the newest, sideways."],
     "components/journal-composer.tsx": [2, "The composer keeps the caret and a new photo in view while she writes."],
-    "app/(tabs)/tracker/index.tsx": [2, "Opening a day from Calendar switches to Day, which starts at its top."],
+    "app/(tabs)/tracker/index.tsx": [1, "Opening a day from Calendar switches to Day, which starts at its top."],
     "app/child.tsx": [1, "A failed save keeps its message beside Save."],
     "components/select-drag.tsx": [1, "A slide to select held at the album's top or bottom edge scrolls it under her finger, as Photos does."],
   },

@@ -181,7 +181,15 @@ from app.domains.baby.today import (
     shared,
     today_lists,
 )
-from app.domains.baby.trash import TRASH_DAYS, entry_snapshot, file_snapshot, keep_entry, keep_files
+from app.domains.baby.trash import (
+    TRASH_DAYS,
+    entry_snapshot,
+    file_snapshot,
+    keep_entry,
+    keep_files,
+    keep_photos,
+    photos_kept,
+)
 from app.domains.baby.trash import available as trash_available
 from app.domains.baby.trash import router as trash_router
 from app.domains.baby.viewer_revisions import before as before_change
@@ -446,6 +454,15 @@ def corrected_by_hand(current, patch):
     if "duration_minutes" not in patch:
         return False
     return number_in(patch["duration_minutes"]) != number_in(current.get("duration_minutes"))
+
+
+def matches_feed_interval(start, end, minutes):
+    """Manual replacements have no pauses. The phone rounds to hundredths of a minute."""
+    duration = number_in(minutes)
+    if duration is None or not 0 < duration <= 1440:
+        return False
+    # Half a hundredth of a minute plus one millisecond for JS timestamp precision.
+    return abs((end - start).total_seconds() - duration * 60) <= 0.301
 
 
 def feed_patch_data(current, patch):
@@ -730,7 +747,7 @@ async def bootstrap_state(user, db, *, create, request):
         } for g in access.spaces if g.space.status == "active"], people={actor: name or "" for actor, name, *_ in people})
         if await trash_available(db):
             # Only from an API that keeps deletions, so a phone shows Recently Deleted only where there's one.
-            result["recently_deleted"] = {"days": TRASH_DAYS}
+            result["recently_deleted"] = {"days": TRASH_DAYS, "deleted_entry_photos": True}
         # Someone already in a family keeps its row, whatever the rehearsal's list says.
         if not families and not family_open_to(user.id):
             result["family_available"] = False
@@ -1831,7 +1848,19 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         raise HTTPException(403, "Only a parent can assign an older entry to a child")
     no_event_link_from_legacy(client, body.data)
     values = {key: deepcopy(getattr(row, key)) for key in RecordCreate.model_fields}
-    values.update(body.model_dump(exclude_unset=True, exclude={"revision"}))
+    values.update(body.model_dump(exclude_unset=True, exclude={"revision", "feed_end_at"}))
+    # Only a deliberate correction can replace a completed timer with an equal-length interval.
+    # Older servers reject this extra patch field instead of silently keeping the old end.
+    manual_time = "feed_end_at" in body.model_fields_set
+    if manual_time and (
+        row.kind != "feeding" or row.data.get("method") != "breast" or row.data.get("state") in {"running", "unknown_end"}
+        or not body.data or body.data.get("method") != "breast" or "duration_minutes" not in body.data
+        or not body.occurred_at
+        or (body.feed_end_at is None) != (body.data["duration_minutes"] is None)
+        or (body.feed_end_at and not body.occurred_at < body.feed_end_at <= now() + timedelta(minutes=1))
+        or (body.feed_end_at and not matches_feed_interval(body.occurred_at, body.feed_end_at, body.data["duration_minutes"]))
+    ):
+        raise HTTPException(422, "Check the finished feed times")
     if row.kind == "source" and isinstance(body.data, dict):
         values["data"] = source_patch_data(row.data, body.data)
     elif row.kind in PATCH_ADDITIONS and isinstance(body.data, dict):
@@ -1866,6 +1895,9 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         values["data"] = {**values["data"], "attachment_ids": deepcopy(row.data["attachment_ids"])}
     elif row.kind == "feeding" and isinstance(body.data, dict):
         values["data"] = feed_patch_data(row.data, body.data)
+        if manual_time:
+            values["data"].pop("actions", None)
+            values["data"].update(state="finished", end_at=body.feed_end_at.isoformat() if body.feed_end_at else None)
     elif row.kind in SESSION_KINDS and isinstance(body.data, dict):
         values["data"] = session_patch_data(row.data, kept_additions(row.data, body.data, SESSION_ADDITIONS.get(row.kind, ())))
     # Edited in the app: no longer the widget's to take back, whatever the edit sent or left out.
@@ -2231,6 +2263,13 @@ async def delete_record(
         await db.rollback()
         access = await access_for(db, access.actor, client=client, space_id=target_id,
                                   write=True, extra_space_ids=missing)
+    if row.kind == "event" and row.data.get("completed_test") and access.enabled and access.grant(row).role == "caregiver":
+        raise HTTPException(403, "Only a parent can remove a completed test")
+    if row.kind == "event" and row.data.get("birth_record") and access.enabled and access.grant(row).role == "caregiver":
+        raise HTTPException(403, "Only a parent can remove the birth record")
+    if not await photos_kept(db, access, row):
+        # Never erase a photo for good when Recently Deleted can't keep it (#1241). Nothing has changed yet.
+        raise HTTPException(409, {"code": "recovery_unavailable"})
     # Cancel processing before deleting the source, so completion cannot recreate it.
     for job in await db.scalars(
         select(BabyImport).where(
@@ -2256,10 +2295,6 @@ async def delete_record(
             }
             collection.revision, collection.updated_at = collection.revision + 1, now()
             await touch(collection, access.grant(collection) if access.enabled else None)
-    if row.kind == "event" and row.data.get("completed_test") and access.enabled and access.grant(row).role == "caregiver":
-        raise HTTPException(403, "Only a parent can remove a completed test")
-    if row.kind == "event" and row.data.get("birth_record") and access.enabled and access.grant(row).role == "caregiver":
-        raise HTTPException(403, "Only a parent can remove the birth record")
     if row.kind == "event":
         await let_go_of_visit(db, access, row, generation, keys=("event_id", "from_visit"))
     # Build 85's old mapping goes with the entry, in this transaction, so its retries can't bring it back (#1114).
@@ -2285,7 +2320,10 @@ async def delete_record(
     await release_arrival_anchors(db, access, row, anchors)
     await refresh_labor_media_access(db, row, previous_media)
     # A journal entry, milestone or question is wiped all the same, and kept for her in Recently Deleted.
-    if not await keep_entry(db, access, generation, row, snapshot, removed_attachments, unchanged=unchanged) and removed_attachments:
+    # Any other entry goes for good, but its photos are kept apart for the parents (#1241).
+    if not (await keep_entry(db, access, generation, row, snapshot, removed_attachments, unchanged=unchanged)
+            or await keep_photos(db, access, generation, row, snapshot, removed_attachments, unchanged=unchanged)
+            ) and removed_attachments:
         await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)
     if row.kind == "feeding":
         await settle_running_feeds(db, access, generation, child_id)

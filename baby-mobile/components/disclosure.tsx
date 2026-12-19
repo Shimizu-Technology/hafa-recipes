@@ -11,6 +11,8 @@ export function Disclosure({ title, detail, startOpen = false, children }: Props
     <View style={{ gap: 12 }}>
       <Pressable accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(". ")}
         accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}
+        // VoiceOver toggles it directly, never by touching its centre, which a docked bar could cover.
+        onAccessibilityTap={() => setOpen(!open)}
         style={({ pressed }) => ({ minHeight: 48, paddingVertical: 8, flexDirection: "row", alignItems: "center",
           justifyContent: "space-between", gap: 12, borderBottomWidth: 1, borderColor: c.border,
           opacity: pressed ? 0.6 : 1 })}>

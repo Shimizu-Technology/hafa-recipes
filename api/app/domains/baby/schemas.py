@@ -1308,6 +1308,7 @@ class RecordCreateRequest(RecordCreate):
 
 class RecordPatch(DomainModel):
     revision: Revision
+    feed_end_at: AwareDatetime | None = None
     title: str | None = Field(default=None, min_length=1, max_length=240)
     body: str | None = Field(default=None, max_length=100000)
     child_id: UUID | None = None

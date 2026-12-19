@@ -257,7 +257,14 @@ describe("the extra logs on the page", () => {
   it("lists a temperature with its unit and method, and a growth entry as a doctor says it", () => {
     const html = summaryHtml(page({ logs: found().logs }));
     expect(html).toContain("99.1 °F, armpit");
-    expect(html).toContain("7 lb 8 oz, 20 in, head 35 cm");
+    expect(html).toContain("Weight 7 lb 8 oz · Length 20 in · Head circumference 35 cm");
+  });
+  it("labels a single measurement in both preview and print without filling in missing values", () => {
+    const partial = page({ logs: [log("length", "growth", 4, "Growth", { length: 52, length_unit: "cm" })] });
+    const lines = summaryPreview(partial).sections.find(section => section.title === "Growth")!.lines;
+    expect(lines[0]).toContain("Length 52 cm");
+    expect(lines[0]).not.toMatch(/Weight|Head circumference/);
+    expect(summaryHtml(partial)).toContain("Length 52 cm");
   });
   it("adds up pumping by day, keeping oz and mL apart", () => {
     const html = summaryHtml(page({ logs: found().logs }));

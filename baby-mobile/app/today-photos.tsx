@@ -118,6 +118,7 @@ export default function TodayPhotos() {
   if (!child) return <Screen title="Photos for Today" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
   if (!canChangeToday(bootstrap, child)) return <Screen title="Photos for Today" back><Notice>Only a parent chooses Today’s photos.</Notice></Screen>;
   return <Screen title="Photos for Today" subtitle={child.name} back
+    footerBelow
     footer={<Button title="Save" busy={busy} onPress={() => void save()} />}>
     <Copy kind="small" tone="muted">The photos you choose take turns under the date on Today.</Copy>
     {/* Always here for a parent, above the count, so nothing it brings back moves it. */}

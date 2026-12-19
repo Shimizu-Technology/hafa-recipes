@@ -94,7 +94,7 @@ export default function PasteVisits() {
       setSaved(records); void b.sync();
     } catch (e) { setError(messageFor(e)); } finally { setBusy(false); }
   }
-  return <Screen title="Bring in pregnancy notes" back key={saved.length ? "saved" : reviewing ? "review" : "note"} footer={!saved.length ? items ? <Button title={saveLabel} disabled={!chosen.length || needsPregnancy || incompatibleVisit || yearPending || chosen.some((row) => !validDay(row.day) || !row.title.trim())} busy={busy} onPress={() => void confirm()} /> : <Button title="Review your note" disabled={!original.trim()} onPress={review} /> : undefined}>
+  return <Screen title="Bring in pregnancy notes" back key={saved.length ? "saved" : reviewing ? "review" : "note"} footerBelow footer={!saved.length ? items ? <Button title={saveLabel} disabled={!chosen.length || needsPregnancy || incompatibleVisit || yearPending || chosen.some((row) => !validDay(row.day) || !row.title.trim())} busy={busy} onPress={() => void confirm()} /> : <Button title="Review your note" disabled={!original.trim()} onPress={review} /> : undefined}>
     {!!error && <Notice error>{error}</Notice>}
     {saved.length ? <><Notice>Saved on this phone. You can find these in Journal.</Notice>{saved.map((row) => <Row key={row.id} title={b.records?.find((known) => known.id === row.id)?.title ?? row.title} onPress={() => router.push({ pathname: row.kind === "event" ? "/event/[id]" : "/record/[id]", params: { id: row.id } })} />)}</> : <>
       {!items ? <>
