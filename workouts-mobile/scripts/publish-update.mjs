@@ -12,15 +12,16 @@ export const CHANNELS = ["development", "preview", "production"];
 const PLATFORMS = ["ios", "android", "all"];
 const USAGE = "Usage: publish-update --channel <development|preview|production> [--message <text>] [--platform ios|android|all] [--yes] [--allow-off-main] [--skip-env-check] [--dry-run]";
 
-// Public keys the bundle reads (lib/config.ts, app/share.tsx, app/sharing-links.tsx,
-// app/+native-intent.tsx). EXPO_PUBLIC_APP_ENV comes from the eas.json profile instead.
-// EXPO_PUBLIC_SOURCE_PLAYBACK_MODE is optional: unset means embedded playback.
+// Public keys lib/config.ts reads; EXPO_PUBLIC_APP_ENV comes from the eas.json profile instead.
 export const REQUIRED_SERVER_KEYS = [
   "EXPO_PUBLIC_API_BASE_URL",
   "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
   "EXPO_PUBLIC_CLERK_ENVIRONMENT",
-  "EXPO_PUBLIC_WORKOUTS_WEBSITE_URL",
 ];
+// Read elsewhere with a fallback, so they're reported but never block a publish:
+// without the website URL, share links stay hafaworkouts:// links (app/share.tsx,
+// app/sharing-links.tsx, app/+native-intent.tsx); unset playback mode means embedded.
+export const OPTIONAL_SERVER_KEYS = ["EXPO_PUBLIC_WORKOUTS_WEBSITE_URL", "EXPO_PUBLIC_SOURCE_PLAYBACK_MODE"];
 
 export function parseArgs(argv) {
   const options = { channel: undefined, message: undefined, platform: "all", yes: false, allowOffMain: false, skipEnvCheck: false, dryRun: false };
@@ -95,11 +96,12 @@ export function parseEnvList(output, environment) {
   return { available, secret };
 }
 
-// Returns { present, missing } by name for the required keys.
-export function envCheck(listed, required = REQUIRED_SERVER_KEYS) {
-  const present = required.filter(key => listed.available.includes(key));
+// Returns key names only: required present/missing, and which optional keys are absent.
+export function envCheck(listed, required = REQUIRED_SERVER_KEYS, optional = OPTIONAL_SERVER_KEYS) {
+  const present = [...required, ...optional].filter(key => listed.available.includes(key));
   const missing = required.filter(key => !present.includes(key));
-  return { present, missing, secret: missing.filter(key => listed.secret.includes(key)) };
+  const absent = optional.filter(key => !present.includes(key));
+  return { present, missing, absent, secret: [...missing, ...absent].filter(key => listed.secret.includes(key)) };
 }
 
 export function easUpdateArgs({ channel, environment, message, platform }) {
@@ -133,15 +135,17 @@ function preflight(options, profile, env) {
   const { listed, error } = listServerEnv(options.environment, env);
   if (error) {
     if (!options.skipEnvCheck) {
-      throw new Error(`Refusing to publish: the EAS environment check could not run (${error}). Check eas login and network, or pass --skip-env-check after confirming ${REQUIRED_SERVER_KEYS.join(", ")} by hand.`);
+      throw new Error(`Refusing to publish: the EAS environment check could not run (${error}). Check eas login and network, or pass --skip-env-check after confirming ${REQUIRED_SERVER_KEYS.join(", ")} on EAS by hand.`);
     }
     console.log(`Env check:   NOT RUN (${error}); continuing because of --skip-env-check.`);
     return;
   }
-  const { present, missing, secret } = envCheck(listed);
+  const { present, missing, absent, secret } = envCheck(listed);
   console.log(`Env check:   EAS environment "${options.environment}" (names only)`);
   for (const key of present) console.log(`  present  ${key}`);
-  for (const key of missing) console.log(`  MISSING  ${key}${secret.includes(key) ? " (Secret visibility: eas update can't read it; make it Plain text or Sensitive)" : ""}`);
+  const why = key => (secret.includes(key) ? " (Secret visibility: eas update can't read it; make it Plain text or Sensitive)" : "");
+  for (const key of missing) console.log(`  MISSING  ${key}${why(key)}`);
+  for (const key of absent) console.log(`  absent   ${key} (optional: the app falls back without it)${why(key)}`);
   const overridden = Object.keys(profile.env).filter(key => listed.available.includes(key));
   for (const key of overridden) console.log(`  note     ${key} is also set on EAS, and the EAS value wins over eas.json "${profile.name}".`);
   if (missing.length) throw new Error(`Refusing to publish: the "${options.environment}" EAS environment is missing ${missing.join(", ")}. Add them with eas env:create first.`);

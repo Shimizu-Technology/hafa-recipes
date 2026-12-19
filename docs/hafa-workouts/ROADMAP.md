@@ -110,11 +110,13 @@ update goes to a runtime no installed build has, and nobody receives it.
    `EXPO_PUBLIC_APP_ENV` matches the build), and refuses if no profile or more
    than one uses that channel. A server variable with the same name wins over
    `eas.json`. Before publishing it runs a read-only `eas env:list` and refuses
-   unless the EAS environment has `EXPO_PUBLIC_API_BASE_URL`,
-   `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, `EXPO_PUBLIC_CLERK_ENVIRONMENT` and
-   `EXPO_PUBLIC_WORKOUTS_WEBSITE_URL` with Plain text or Sensitive visibility
-   (`eas update` can't read Secret ones). It prints key names only, never
-   values. If the check can't run (offline, not logged in), it refuses unless
+   unless the EAS environment has the keys `lib/config.ts` reads:
+   `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and
+   `EXPO_PUBLIC_CLERK_ENVIRONMENT`, with Plain text or Sensitive visibility
+   (`eas update` can't read Secret ones). It also reports the optional
+   `EXPO_PUBLIC_WORKOUTS_WEBSITE_URL` (without it, share links stay
+   `hafaworkouts://` links) and `EXPO_PUBLIC_SOURCE_PLAYBACK_MODE`. It prints
+   key names only, never values. If the check can't run (offline, not logged in), it refuses unless
    you pass `--skip-env-check`, after confirming those keys another way;
    that flag never overrides a check that ran and found a missing key.
 3. Verify on an internal `preview` profile build: open the app, close it

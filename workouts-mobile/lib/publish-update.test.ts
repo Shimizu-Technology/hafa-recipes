@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { confirmed, easUpdateArgs, envCheck, guardProblems, parseArgs, parseEnvList, profileForChannel, publishEnv, REQUIRED_SERVER_KEYS } from "../scripts/publish-update.mjs";
+import { confirmed, easUpdateArgs, envCheck, guardProblems, parseArgs, OPTIONAL_SERVER_KEYS, parseEnvList, profileForChannel, publishEnv, REQUIRED_SERVER_KEYS } from "../scripts/publish-update.mjs";
 
 const main = "a".repeat(40);
 
@@ -120,19 +120,26 @@ describe("publish-update env preflight", () => {
     expect(JSON.stringify(listed)).not.toContain("api.example.test");
   });
 
-  it("reports present and missing required keys by name", () => {
+  it("reports present, missing and absent optional keys by name", () => {
     expect(envCheck(parseEnvList(listing, "production")!)).toEqual({
       present: ["EXPO_PUBLIC_API_BASE_URL", "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY"],
-      missing: ["EXPO_PUBLIC_CLERK_ENVIRONMENT", "EXPO_PUBLIC_WORKOUTS_WEBSITE_URL"],
+      missing: ["EXPO_PUBLIC_CLERK_ENVIRONMENT"],
+      absent: [...OPTIONAL_SERVER_KEYS],
       secret: ["EXPO_PUBLIC_CLERK_ENVIRONMENT"],
     });
     const all = parseEnvList(["Environment: preview", ...REQUIRED_SERVER_KEYS.map(key => `${key}=*****`)].join("\n"), "preview")!;
-    expect(envCheck(all)).toEqual({ present: [...REQUIRED_SERVER_KEYS], missing: [], secret: [] });
+    expect(envCheck(all)).toEqual({ present: [...REQUIRED_SERVER_KEYS], missing: [], absent: [...OPTIONAL_SERVER_KEYS], secret: [] });
   });
 
   it("treats an empty environment as every key missing", () => {
     const listed = parseEnvList("\nEnvironment: preview\nNo variables found for this environment.\n", "preview")!;
     expect(envCheck(listed).missing).toEqual([...REQUIRED_SERVER_KEYS]);
+  });
+
+  it("never blocks on an optional key", () => {
+    const listed = parseEnvList(["Environment: production", ...REQUIRED_SERVER_KEYS.map(key => `${key}=*****`), "EXPO_PUBLIC_WORKOUTS_WEBSITE_URL=*****"].join("\n"), "production")!;
+    expect(envCheck(listed)).toMatchObject({ missing: [], absent: ["EXPO_PUBLIC_SOURCE_PLAYBACK_MODE"] });
+    expect(envCheck(listed).present).toContain("EXPO_PUBLIC_WORKOUTS_WEBSITE_URL");
   });
 
   it("returns null for output from another environment or an unrecognized format", () => {
@@ -141,7 +148,10 @@ describe("publish-update env preflight", () => {
     expect(parseEnvList("", "production")).toBeNull();
   });
 
-  it("requires the keys the bundle reads", () => {
-    expect([...REQUIRED_SERVER_KEYS].sort()).toEqual(["EXPO_PUBLIC_API_BASE_URL", "EXPO_PUBLIC_CLERK_ENVIRONMENT", "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", "EXPO_PUBLIC_WORKOUTS_WEBSITE_URL"]);
+  it("requires every EXPO_PUBLIC_* key lib/config.ts reads except APP_ENV, which eas.json sets", () => {
+    const config = readFileSync(new URL("./config.ts", import.meta.url), "utf8");
+    const read = [...new Set([...config.matchAll(/process\.env\.(EXPO_PUBLIC_[A-Z0-9_]+)/g)].map(match => match[1]))];
+    expect([...REQUIRED_SERVER_KEYS].sort()).toEqual(read.filter(key => key !== "EXPO_PUBLIC_APP_ENV").sort());
+    expect(read).toContain("EXPO_PUBLIC_APP_ENV");
   });
 });
