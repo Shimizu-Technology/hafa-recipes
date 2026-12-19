@@ -1,7 +1,7 @@
 import React from "react";
 import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { askDraftKey, askPatience, useAskSession, type AskContext } from "./use-ask-session";
+import { askDraftKey, askPatience, askUnreachable, pollDelay, useAskSession, type AskContext } from "./use-ask-session";
 import { ApiError, askWorking } from "./api";
 import { OfflineAccount, type OfflineSession } from "./offline-account";
 const reloadSaves = new Set<() => Promise<unknown>>();
@@ -662,16 +662,33 @@ it("shows her question at once as a working turn, keeping it saved until the ans
   expect(result.question).toBe("");
 });
 
+// No jitter unless a test asks for it: checks land at 6, 16, 31, 51, 71… seconds.
+const steady = () => vi.spyOn(Math, "random").mockReturnValue(0.5);
+/** When each chat went out, in seconds since the first. */
+function sentAt(account: ReturnType<typeof setup>, respond: () => Promise<never> | Promise<{ conversation_id: string; message: string; citations: never[] }>) {
+  const times: number[] = [];
+  account.api.chat.mockImplementation(() => { times.push(Date.now()); return respond(); });
+  return () => times.map((time) => (time - times[0]) / 1000);
+}
+
+it("checks gently, 6 then 10 then 15 then 20 seconds apart, each within 15% either way", () => {
+  const random = vi.spyOn(Math, "random");
+  random.mockReturnValue(0.5); expect([0, 1, 2, 3, 4, 9].map(pollDelay)).toEqual([6000, 10000, 15000, 20000, 20000, 20000]);
+  random.mockReturnValue(0); expect(pollDelay(0)).toBe(5100); expect(pollDelay(7)).toBe(17000);
+  random.mockReturnValue(0.9999999); expect(pollDelay(0)).toBe(6900); expect(pollDelay(7)).toBe(23000);
+});
+
 it("on the 45-second timeout says still working, then asks again with the same request until the answer arrives", async () => {
-  const account = setup();
+  steady(); const account = setup();
   account.api.chat.mockRejectedValueOnce(stillWorking()).mockRejectedValueOnce(stillWorking(409))
     .mockResolvedValueOnce({ conversation_id: "c", message: "Slow answer", citations: [] });
   await mount(); await question("A long one");
   let sending!: Promise<void>; await act(async () => { sending = result.send(); });
   expect(result.turn?.state).toBe("slow");
   expect(result.error).toBe("");
-  await wait(4000); expect(account.api.chat).toHaveBeenCalledTimes(2);
-  await wait(6000); await act(async () => { await sending; });
+  await wait(5999); expect(account.api.chat).toHaveBeenCalledTimes(1);
+  await wait(1); expect(account.api.chat).toHaveBeenCalledTimes(2);
+  await wait(10000); await act(async () => { await sending; });
   expect(account.api.chat).toHaveBeenCalledTimes(3);
   const bodies = account.api.chat.mock.calls.map(([body]) => body);
   expect(bodies[1]).toEqual(bodies[0]); expect(bodies[2]).toEqual(bodies[0]);
@@ -698,32 +715,126 @@ it("says offline at once only when the phone really is offline, keeping the ques
   expect(result.messages.map((m) => m.content)).toEqual(["Vitamin D?", "Answer"]);
 });
 
-it("tries a dropped connection again while the phone is online, then gives up honestly", async () => {
-  const account = setup();
+it("tries a dropped connection again while the phone is online, then says it couldn't reach Håfa Baby, not offline", async () => {
+  steady(); const account = setup();
   account.api.chat.mockRejectedValueOnce(offlineFailure()).mockResolvedValueOnce({ conversation_id: "c", message: "Got it", citations: [] });
   await mount(); await question("One");
   let sending!: Promise<void>; await act(async () => { sending = result.send(); });
   expect(result.turn?.state).toBe("working");
-  await wait(4000); await act(async () => { await sending; });
+  await wait(6000); await act(async () => { await sending; });
   expect(result.messages.map((m) => m.content)).toEqual(["One", "Got it"]);
   account.api.chat.mockRejectedValue(offlineFailure());
   await question("Two");
   await act(async () => { sending = result.send(); });
-  await wait(20000); await act(async () => { await sending; });
+  await wait(16000); await act(async () => { await sending; });
   expect(account.api.chat).toHaveBeenCalledTimes(5);
   expect(result.turn?.state).toBe("failed");
+  expect(result.error).toBe(askUnreachable);
+  expect(result.error).not.toContain("offline");
+  await wait(60000); expect(account.api.chat).toHaveBeenCalledTimes(5);
 });
 
-it("stops waiting after its patience runs out and offers Try again with the same request", async () => {
-  const account = setup();
-  account.api.chat.mockRejectedValue(stillWorking(409));
+it("stops checking safely inside the server's 3-minute lease, and only her tap asks again", async () => {
+  steady(); const account = setup(), times = sentAt(account, () => Promise.reject(stillWorking(409)));
   await mount(); await question("Never ends");
   let sending!: Promise<void>; await act(async () => { sending = result.send(); });
   await wait(askPatience + 15000); await act(async () => { await sending; });
+  expect(askPatience).toBeLessThanOrEqual(170000);
+  expect(times()).toEqual([0, 6, 16, 31, 51, 71, 91, 111, 131, 151, 169]);
   expect(result.turn).toMatchObject({ text: "Never ends", state: "failed" });
   expect(result.error).toContain("taking longer than usual");
+  expect(result.busy).toBe(false);
+  // Nothing more goes out on its own, past the lease or ever.
+  await wait(600000); expect(times()).toHaveLength(11);
   const ids = new Set(account.api.chat.mock.calls.map(([body]) => body.request_id));
   expect(ids.size).toBe(1);
+  // Her tap sends once. The server still working on the first send's run means this tap started none, so it doesn't wait on it.
+  await act(async () => { await result.send(); });
+  expect(times()).toHaveLength(12);
+  expect(account.api.chat.mock.calls[11][0].request_id).toBe(account.api.chat.mock.calls[0][0].request_id);
+  expect(result.turn?.state).toBe("failed");
+  await wait(600000); expect(times()).toHaveLength(12);
+});
+
+it("a tap that starts a new run waits on that run, from the tap", async () => {
+  steady(); const account = setup();
+  let reply: () => Promise<never> = () => Promise.reject(stillWorking(409));
+  const times = sentAt(account, () => reply());
+  await mount(); await question("Again");
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  await wait(askPatience); await act(async () => { await sending; });
+  expect(times()).toHaveLength(11);
+  await wait(30000);
+  // The 45-second timeout: the lease had run out, so this tap's send started a run of its own.
+  reply = () => Promise.reject(stillWorking(0));
+  await act(async () => { sending = result.send(); });
+  reply = () => Promise.reject(stillWorking(409));
+  await wait(askPatience); await act(async () => { await sending; });
+  const tap = times()[11];
+  expect(times().slice(11).map((at) => at - tap)).toEqual([0, 6, 16, 31, 51, 71, 91, 111, 131, 151, 169]);
+});
+
+it.each(["child", "leave", "unmount", "sign-out", "background"])("stops checking mid-wait on %s, and no answer lands in the wrong chat", async (change) => {
+  steady(); const account = setup();
+  let answerFor = "child A";
+  account.api.chat.mockRejectedValueOnce(stillWorking()).mockImplementation(async () => ({ conversation_id: "a", message: `Answer for ${answerFor}`, citations: [] }));
+  if (change === "leave") await act(async () => { renderer = TestRenderer.create(React.createElement(ScreenProbe, { name: "tab", focused: true })); });
+  else await mount();
+  const ask = () => change === "leave" ? screens.get("tab")! : result;
+  await act(async () => ask().setQuestion("About A"));
+  let sending!: Promise<void>; await act(async () => { sending = ask().send(); });
+  expect(account.api.chat).toHaveBeenCalledTimes(1);
+  await wait(3000);
+  if (change === "child") { account.state = { ...account.state, selectedChild: "child-b" }; answerFor = "child B"; await render(); }
+  if (change === "leave") await act(async () => renderer!.update(React.createElement(ScreenProbe, { name: "tab", focused: false })));
+  if (change === "unmount") { await act(async () => renderer!.unmount()); renderer = undefined; }
+  if (change === "sign-out") { const next = setup(); next.owner = "next-parent"; next.api.chat.mockImplementation(account.api.chat); await render(); }
+  if (change === "background") await act(async () => scope.foreground!("background"));
+  await wait(askPatience + 60000); await act(async () => { await sending; });
+  expect(account.api.chat).toHaveBeenCalledTimes(1);
+  if (change !== "unmount") expect(ask().messages.some((m) => m.content.startsWith("Answer for"))).toBe(false);
+  if (change === "background") {
+    // Back after the lease: no check goes out, and she can ask again herself.
+    await act(async () => scope.foreground!("active"));
+    expect(account.api.chat).toHaveBeenCalledTimes(1);
+    expect(result.turn?.state).toBe("failed");
+    expect(result.error).toContain("taking longer than usual");
+  }
+});
+
+it("pauses checks in the background, and checks once at once when she's back inside the lease", async () => {
+  steady(); const account = setup(), times = sentAt(account, () => Promise.reject(stillWorking()));
+  await mount(); await question("While away");
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  await act(async () => scope.foreground!("background"));
+  await wait(60000); expect(times()).toEqual([0]);
+  expect(result.turn?.state).toBe("slow");
+  account.api.chat.mockResolvedValue({ conversation_id: "c", message: "Here it is", citations: [] });
+  await act(async () => scope.foreground!("active"));
+  await act(async () => { await sending; await vi.advanceTimersByTimeAsync(0); });
+  expect(account.api.chat).toHaveBeenCalledTimes(2);
+  expect(account.api.chat.mock.calls[1][0]).toEqual(account.api.chat.mock.calls[0][0]);
+  expect(result.turn).toBeNull();
+  expect(result.messages.map((m) => m.content)).toEqual(["While away", "Here it is"]);
+});
+
+it("leaving Ask mid-wait and coming back keeps her question with the same request ID", async () => {
+  steady(); const account = setup();
+  account.api.chat.mockRejectedValueOnce(stillWorking());
+  const show = (focused: boolean) => React.createElement(ScreenProbe, { name: "tab", focused });
+  await act(async () => { renderer = TestRenderer.create(show(true)); });
+  await act(async () => screens.get("tab")!.setQuestion("Still mine"));
+  let sending!: Promise<void>; await act(async () => { sending = screens.get("tab")!.send(); });
+  const first = account.api.chat.mock.calls[0][0].request_id;
+  await act(async () => renderer!.update(show(false)));
+  await wait(30000); await act(async () => { await sending; });
+  await act(async () => renderer!.update(show(true)));
+  expect(screens.get("tab")!.question).toBe("Still mine");
+  expect(screens.get("tab")!.requestId).toBe(first);
+  expect(account.api.chat).toHaveBeenCalledTimes(1);
+  await act(async () => { await screens.get("tab")!.send(); });
+  expect(account.api.chat.mock.calls[1][0].request_id).toBe(first);
+  expect(screens.get("tab")!.messages.map((m) => m.content)).toEqual(["Still mine", "Answer"]);
 });
 
 it("keeps other failures visible without waiting", async () => {

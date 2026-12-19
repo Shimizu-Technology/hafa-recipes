@@ -1133,6 +1133,23 @@ describe("Ask's slow answers (PR 6)", () => {
     expect(other).toMatchObject({ status: 409, code: undefined });
     expect(other.message).not.toContain("still working");
   });
+  // chat.py's says_where_to_go adds this line to every refusal from /chat.
+  const wrapped = (detail: string) => `${detail} If this might be urgent, open Help or call 911.`;
+  it("reads the real wrapped still-processing 409 as still working", async () => {
+    const transport = vi.fn<typeof fetch>(async () =>
+        Response.json({ detail: wrapped("This answer is still processing; reopen the conversation shortly") }, { status: 409 })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.chat(ask, 1)).rejects.toMatchObject({ status: 409, code: askWorking });
+  });
+  it.each([
+    "Another answer is processing; let it finish before asking again",
+    "This question identity was used with different content",
+  ])("keeps the 409 %s a refusal, never waited on", async (detail) => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      vi.fn<typeof fetch>(async () => Response.json({ detail: wrapped(detail) }, { status: 409 })));
+    const failure = await api.chat(ask, 1).catch((error: ApiError) => error);
+    expect(failure).toMatchObject({ status: 409, code: undefined });
+  });
   it("still says offline when the network is gone", async () => {
     const api = createBabyApi("https://service.example", async () => "token", () => true, vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Network request failed")));
     await expect(api.chat(ask, 1)).rejects.toMatchObject({ status: 0, code: undefined, message: expect.stringContaining("offline") });

@@ -437,7 +437,9 @@ export function createBabyApi(
           // A new family baby checked against a list that changed, or sent without one: she reviews the family again.
           if (path === "/children" && method === "POST" && (detail.code === rosterChanged || detail.code === rosterReviewRequired))
             throw new ApiError("Your family’s babies changed. Check them again before saving.", 409, false, undefined, detail.code);
-          if (path === "/chat" && String(detail).startsWith("This answer is still processing")) throw askWorkingError(409);
+          const said: unknown = detail;
+          // Only this one: "Another answer is processing" and a request ID reused with other content are real refusals.
+          if (path === "/chat" && typeof said === "string" && said.startsWith("This answer is still processing")) throw askWorkingError(409);
           if (detail.code === "family_exit_required") throw new ApiError("Leave your family first. Your family’s data isn’t erased from here.", 409);
         }
         const safe = refusal || (

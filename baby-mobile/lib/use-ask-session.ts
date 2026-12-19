@@ -47,31 +47,65 @@ export async function lastAbout(account: Pick<Account, "api">, context: AskConte
  * (and the saved draft) until the answer lands, so a failure keeps it and Try again asks the server for the same one.
  */
 export interface AskTurn { text: string; state: "working" | "slow" | "failed"; started: number }
-/** How long Ask keeps asking for a slow answer: past the server's 3-minute lease, after which it answers or retries. */
-export const askPatience = 240000;
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/**
+ * How long Ask keeps checking on its own, counted from the send: safely inside the server's 3-minute lease
+ * (chat.py). A check after the lease ran out would start a second, paid AI run, so past this only her tap asks again.
+ */
+export const askPatience = 170000;
+/** The waits between checks: 6, 10, 15, then every 20 seconds. Each check costs the shared server real work. */
+export const askPollDelays = [6000, 10000, 15000, 20000] as const;
+/** ±15%, so phones that asked together don't check together. */
+export const pollDelay = (polls: number) => Math.round(askPollDelays[Math.min(polls, askPollDelays.length - 1)] * (0.85 + Math.random() * 0.3));
+const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
+  if (signal.aborted) return resolve();
+  const timer = setTimeout(done, ms);
+  function done() { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); }
+  signal.addEventListener("abort", done);
+});
+export const askTakingLonger = "Ask is taking longer than usual. Your question is kept here. Try again, or open History in a minute to see if the answer arrived.";
+/** Online, but the connection kept dropping: not the same as being offline. */
+export const askUnreachable = "Couldn’t reach Håfa Baby right now. Your question is kept here. Try again.";
+/**
+ * One tap's wait. `started` is when its checks are counted from. A tap whose first reply says an earlier send's answer is
+ * still processing (or is lost) started no run, so its checks count from that request's first send instead.
+ */
+export interface AskWindow { started: number; checked: boolean }
 /**
  * Ask's answer, waited for honestly. When the 45-second wait runs out or the server says it's still working, the same
  * request (same `request_id`) goes again: the server sends the saved answer, or says it's still working, until it
  * lands or `askPatience` runs out. A dropped connection while the phone is online is tried twice more. Offline is said
- * at once. `undefined` means the screen moved on.
+ * at once. `undefined` means the screen moved on, or `signal` stopped the wait (she left the app). `tapped: false` picks up
+ * a wait she started earlier, so even its first send waits for the lease.
  */
-export async function patiently<T>(ask: () => Promise<T>, { valid, online, slow }: { valid: () => boolean; online: () => boolean; slow: () => void }) {
-  const started = Date.now();
+export async function patiently<T>(ask: () => Promise<T>, { valid, online, slow, signal, window, since, tapped = true }: {
+  valid: () => boolean; online: () => boolean; slow: () => void; signal: AbortSignal; window: AskWindow; since: number; tapped?: boolean;
+}) {
+  const gone = () => !valid() || signal.aborted;
   for (let polls = 0, drops = 0; ; polls++) {
+    // Only her tap sends without looking at the clock. Every other send, a check or a pick-up after she came back, stays inside the lease.
+    if (!(tapped && polls === 0) && Date.now() >= window.started + askPatience) throw new ApiError(askTakingLonger, 0, false, undefined, askWorking);
     try { return await ask(); } catch (failure) {
-      if (!valid()) return undefined;
+      if (gone()) return undefined;
       const working = failure instanceof ApiError && failure.code === askWorking,
-        dropped = failure instanceof ApiError && failure.status === 0 && !failure.local && !failure.code && online() && ++drops <= 2;
-      if (working && Date.now() - started >= askPatience)
-        throw new ApiError("Ask is taking longer than usual. Your question is kept here. Try again, or open History in a minute to see if the answer arrived.", 0, false, undefined, askWorking);
+        dropped = failure instanceof ApiError && failure.status === 0 && !failure.local && !failure.code;
+      if (!window.checked) {
+        window.checked = true;
+        if (dropped || (working && failure.status === 409)) window.started = Math.min(window.started, since);
+      }
+      if (dropped && !online()) throw failure;
       if (!working && !dropped) throw failure;
+      if (dropped && ++drops > 2) throw new ApiError(askUnreachable, 0);
       if (working) slow();
-      await pause(Math.min(15000, 4000 + polls * 2000));
-      if (!valid()) return undefined;
+      // The last check goes a second before the cap, never after it.
+      const wait = Math.min(pollDelay(polls), window.started + askPatience - 1000 - Date.now());
+      if (wait <= 0) throw working ? new ApiError(askTakingLonger, 0, false, undefined, askWorking) : new ApiError(askUnreachable, 0);
+      await pause(wait, signal);
+      if (gone()) return undefined;
     }
   }
 }
+/** When each question was first sent, by request ID: the earliest an answer still processing for it can have started. */
+const firstSends = new Map<string, number>();
 const draftSessions = new WeakMap<object, Map<string, DraftSession>>();
 export function useAskSession(recordId?: string, active = true, focusDate?: string) {
   const [attempt, setAttempt] = useState(0);
@@ -84,7 +118,10 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     token = useRef(Symbol("Ask screen")),
     owned = useRef<{ entry: DraftSession; key: string; version: number } | undefined>(undefined),
     // What this screen was opened for, once it's known, and the conversation each side of the switch last showed.
-    focus = useRef<Parked | null>(null), parked = useRef<{ focus?: Parked; all?: Parked }>({});
+    focus = useRef<Parked | null>(null), parked = useRef<{ focus?: Parked; all?: Parked }>({}),
+    // The wait for an answer: stopped when she leaves, switches or sends again; paused while the app is in the background.
+    waiting = useRef<AbortController | undefined>(undefined), asleep = useRef(false), resumeLater = useRef<(() => void) | undefined>(undefined);
+  function stopWaiting() { waiting.current?.abort(); waiting.current = undefined; resumeLater.current = undefined; }
   const initial: Session = {
     context: { scope: "all", record_id: recordId ?? null, child_id: b.state.selectedChild, ...(focusDate ? { focus_date: focusDate } : {}) },
     messages: [], question: "", resolving: !!recordId,
@@ -166,6 +203,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
       ? { question: legacy.body } : { question: "" };
   }
   function ticket(advance = true) {
+    if (advance) stopWaiting();
     const account = live.current.b, capturedKey = live.current.key, lease = account.api.lease(),
       nonce = advance ? ++sequence.current : sequence.current, draftLease = owned.current;
     return {
@@ -187,6 +225,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     working.current = false; setBusy(false); setError(""); setTurn(null);
   }
   useEffect(() => {
+    stopWaiting();
     if (!active) {
       stash(); release(); sequence.current++; working.current = false; setBusy(false); setTurn(null);
       if (activeKey.current !== key) initialized.current = false;
@@ -249,12 +288,17 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
   }, active);
   useEffect(() => {
     mounted.current = true;
-    const listener = AppState.addEventListener("change", (state) => { if (state !== "active") stash(); });
-    return () => { stash(); release(); mounted.current = false; sequence.current++; listener.remove(); };
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state !== "active") stash();
+      // No checks while she's away; one fresh check when she's back, if it's still inside the lease.
+      if (state === "background") { asleep.current = true; waiting.current?.abort(); }
+      if (state === "active" && asleep.current) { asleep.current = false; const resume = resumeLater.current; resumeLater.current = undefined; resume?.(); }
+    });
+    return () => { stopWaiting(); stash(); release(); mounted.current = false; sequence.current++; listener.remove(); };
   }, []);
   function selectScope(scope: Scope) {
     if (!live.current.active) return;
-    stash(); sequence.current++;
+    stash(); stopWaiting(); sequence.current++;
     activate({ scope, record_id: null, child_id: live.current.b.state.selectedChild });
   }
   /**
@@ -266,7 +310,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     if (!live.current.active || !home || working.current || prior.resolving) return;
     const onEntry = sameFocus(prior.context, home.context), general = !prior.context.record_id && !prior.context.focus_date && prior.context.scope === "all";
     if ((to === "entry") === onEntry && (to === "entry" || general)) return;
-    stash(); sequence.current++;
+    stash(); stopWaiting(); sequence.current++;
     const next = to === "entry" ? parked.current.focus ?? home
       : parked.current.all ?? { context: { scope: "all", record_id: null, child_id: live.current.b.state.selectedChild }, messages: [] };
     activate(next.context, next.conversation, next.messages, next.title);
@@ -279,26 +323,51 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
       sent = { ...snapshot, question: text, requestId };
     setShowHistory(false);
     update(sent); working.current = true; setBusy(true); setError("");
-    setTurn({ text, state: "working", started: Date.now() });
+    const window: AskWindow = { started: Date.now(), checked: false };
+    if (!firstSends.has(requestId)) firstSends.set(requestId, window.started);
+    setTurn({ text, state: "working", started: window.started });
     try {
       await save(sent, account);
-      if (!operation.valid()) return;
+      if (!operation.valid()) return finish(operation);
       const { focus_date, ...context } = snapshot.context, v2 = askV2Active(account.state.bootstrap);
       // The same body every time: the server matches a repeat by its request ID and content.
       const body = { ...context, record_id: snapshot.context.record_id ?? undefined, conversation_id: snapshot.conversation,
         request_id: requestId, message: text, ...(v2 ? { ask_v2: true, ...(focus_date ? { focus_date } : {}) } : {}) };
-      const result = await patiently(() => account.api.chat(body, account.state.bootstrap!.generation), { valid: operation.valid,
+      await answer(operation, body, window, snapshot, text);
+    } catch (failure) { fail(operation, failure); }
+  }
+  function finish(operation: ReturnType<typeof ticket>) { if (operation.valid()) { working.current = false; setBusy(false); } }
+  function fail(operation: ReturnType<typeof ticket>, failure: unknown) {
+    // The screen says where to go with this, whatever the failure. Anything Ask recognized as urgent was already answered.
+    if (operation.valid()) { setError(messageFor(failure)); setTurn((now) => now && { ...now, state: "failed" }); }
+    finish(operation);
+  }
+  /** Waits for one sent question's answer, and lands it. Picked up again by a return to the app. */
+  async function answer(operation: ReturnType<typeof ticket>, body: Parameters<Account["api"]["chat"]>[0] & { request_id: string },
+    window: AskWindow, snapshot: Session, text: string, tapped = true) {
+    const account = operation.account, stop = new AbortController();
+    waiting.current?.abort(); waiting.current = stop;
+    try {
+      const result = await patiently(() => account.api.chat(body, account.state.bootstrap!.generation), { valid: operation.valid, signal: stop.signal,
+        window, since: firstSends.get(body.request_id) ?? window.started, tapped,
         online: () => live.current.b.online !== false, slow: () => setTurn((now) => now && { ...now, state: "slow" }) });
-      if (!result || !operation.valid()) return;
+      if (!result) {
+        // Paused by the app going to the background: still hers, so carry on when she's back.
+        if (stop.signal.aborted && operation.valid() && waiting.current === stop) {
+          const resume = () => void answer(operation, body, window, snapshot, text, false);
+          if (asleep.current) resumeLater.current = resume; else resume();
+          return;
+        }
+        return finish(operation);
+      }
+      if (!operation.valid()) return;
       await account.saveDraft(askDraftKey(snapshot.context, snapshot.conversation), null, operation.valid);
       if (!operation.valid()) return;
       const entry = owned.current!.entry; entry.question = ""; entry.requestId = undefined;
+      firstSends.delete(body.request_id);
       activate(snapshot.context, result.conversation_id ?? undefined, [...snapshot.messages, { role: "user", content: text },
         { role: "assistant", content: result.message, citations: result.citations, proposal: result.proposal, sources: result.sources, help: result.help }], snapshot.focusedTitle);
-    } catch (failure) {
-      // The screen says where to go with this, whatever the failure. Anything Ask recognized as urgent was already answered.
-      if (operation.valid()) { setError(messageFor(failure)); setTurn((now) => now && { ...now, state: "failed" }); }
-    } finally { if (operation.valid()) { working.current = false; setBusy(false); } }
+    } catch (failure) { fail(operation, failure); }
   }
   function setQuestion(question: string) {
     if (!live.current.active || owned.current?.entry.owner !== token.current || working.current || current.current.resolving) return;

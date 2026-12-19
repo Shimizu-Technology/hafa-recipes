@@ -3,7 +3,7 @@ import { AccessibilityInfo, Animated, Easing, Platform, Text, View, useWindowDim
 import * as Clipboard from "expo-clipboard";
 import type { AskTurn } from "@/lib/use-ask-session";
 import type { ChatMessage } from "@/lib/models";
-import { useReducedMotion } from "./motion";
+import { useAppActive, useReducedMotion } from "./motion";
 import { Copy, Icon, PressTarget, fonts, radii, useColors, useToast } from "./ui";
 
 const native = Platform.OS !== "web";
@@ -20,15 +20,15 @@ export function workingSummary(turn: Pick<AskTurn, "state">, phase: string) {
   return turn.state === "slow" ? "Still working. Your answer will appear here." : `Working on it. ${phase}.`;
 }
 
-/** The "now" step's ring: turning, or still under Reduce Motion (and until the system says which). */
+/** The "now" step's ring: turning, or still under Reduce Motion (and until the system says which), and while she's away. */
 function NowDot() {
-  const c = useColors(), reduced = useReducedMotion(), turn = useRef(new Animated.Value(0)).current;
+  const c = useColors(), reduced = useReducedMotion(), awake = useAppActive(), turn = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (reduced !== false) return;
+    if (reduced !== false || !awake) return;
     const spin = Animated.loop(Animated.timing(turn, { toValue: 1, duration: 1000, easing: Easing.linear, useNativeDriver: native }));
     spin.start();
     return () => spin.stop();
-  }, [reduced, turn]);
+  }, [reduced, awake, turn]);
   return <Animated.View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: c.accent,
     borderTopColor: reduced === false ? "transparent" : c.accent,
     transform: reduced === false ? [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] : [] }} />;
@@ -39,8 +39,15 @@ function NowDot() {
  * the card keeps its size as it moves on. Each change is announced once, politely, at most every two seconds.
  */
 export function AskWorking({ turn, child }: { turn: AskTurn; child?: string | null }) {
-  const c = useColors(), [now, setNow] = useState(() => Date.now()), said = useRef({ text: "", at: 0 });
-  useEffect(() => { const tick = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(tick); }, []);
+  const c = useColors(), [now, setNow] = useState(() => Date.now()), said = useRef({ text: "", at: 0 }),
+    awake = useAppActive(), { fontScale } = useWindowDimensions(), stacked = fontScale >= 1.5;
+  // The seconds rest while she's away, and catch up at once when she's back.
+  useEffect(() => {
+    if (!awake) return;
+    setNow(Date.now());
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [awake]);
   const phases = askPhases(child), seconds = Math.max(0, Math.floor((now - turn.started) / 1000)),
     phase = phaseAt(seconds), slow = turn.state === "slow", summary = workingSummary(turn, phases[phase]);
   useEffect(() => {
@@ -53,18 +60,19 @@ export function AskWorking({ turn, child }: { turn: AskTurn; child?: string | nu
     return () => clearTimeout(timer);
   }, [summary]);
   return <View style={{ backgroundColor: c.surface, borderRadius: radii.grouped, borderWidth: 1, borderColor: c.border, paddingVertical: 12, paddingHorizontal: 14, gap: 10 }}>
-    <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-      <Copy kind="small" tone="muted">{slow ? "Still working…" : "Working on it"}</Copy>
-      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><Copy kind="small" tone="muted" numeric>{`${seconds} s`}</Copy></View>
+    <View style={{ flexDirection: stacked ? "column" : "row", flexWrap: "wrap", justifyContent: "space-between", gap: stacked ? 2 : 8 }}>
+      <View style={{ flexShrink: 1 }}><Copy kind="small" tone="muted">{slow ? "Still working…" : "Working on it"}</Copy></View>
+      <View style={{ flexShrink: 0 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><Copy kind="small" tone="muted" numeric>{`${seconds} s`}</Copy></View>
     </View>
     <View accessible accessibilityLabel={summary} accessibilityLiveRegion="polite" style={{ gap: 10 }}>
       {phases.map((label, index) => {
         const done = index < phase, current = index === phase;
-        return <View key={index} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          {done ? <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: c.accentTint, alignItems: "center", justifyContent: "center" }}>
+        // The icon sits by the first line, so a label that wraps at large text doesn't leave it floating.
+        return <View key={index} style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+          <View style={{ marginTop: 1 }}>{done ? <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: c.accentTint, alignItems: "center", justifyContent: "center" }}>
             <Icon name="checkmark" size={14} color={c.accentText} />
           </View> : current ? <NowDot />
-            : <View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderStyle: "dashed", borderColor: c.outline }} />}
+            : <View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderStyle: "dashed", borderColor: c.outline }} />}</View>
           <View style={{ flex: 1 }}><Copy tone={done || current ? undefined : "muted"}>{label}</Copy></View>
         </View>;
       })}
@@ -82,7 +90,7 @@ export function AnswerActions({ text }: { text: string }) {
   return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
     <PressTarget accessibilityRole="button" accessibilityLabel="Copy answer"
       onPress={() => void Clipboard.setStringAsync(text).then((copied) => toast(copied ? "Answer copied." : "Couldn’t copy the answer."), () => toast("Couldn’t copy the answer."))}
-      style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, borderRadius: 22, backgroundColor: c.tile }}>
+      style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 22, backgroundColor: c.tile }}>
       <Icon name="copy-outline" size={18} color={c.accentText} />
       <Text key={fontScale} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.accentText }}>Copy</Text>
     </PressTarget>
@@ -91,13 +99,14 @@ export function AnswerActions({ text }: { text: string }) {
 
 /** One announcement when an answer she was waiting for arrives, never chunk by chunk. */
 export function useAnswerAnnouncement(turn: AskTurn | null, messages: ChatMessage[]) {
-  const waiting = useRef<string | null>(null);
+  const waiting = useRef<{ text: string; count: number } | null>(null);
   useEffect(() => {
-    if (turn && turn.state !== "failed") { waiting.current = turn.text; return; }
+    // How many messages were there when she asked, so the same question asked again isn't "answered" by the last reply.
+    if (turn && turn.state !== "failed") { waiting.current ??= { text: turn.text, count: messages.length }; return; }
     const asked = waiting.current;
     waiting.current = null;
     // Only her own question's answer: not a conversation opened from History in the meantime.
-    if (!turn && asked !== null && messages.at(-1)?.role === "assistant" && messages.at(-2)?.content === asked)
+    if (!turn && asked !== null && messages.length > asked.count && messages.at(-1)?.role === "assistant" && messages.at(-2)?.content === asked.text)
       AccessibilityInfo.announceForAccessibility("Answer ready.");
   }, [turn, messages]);
 }
