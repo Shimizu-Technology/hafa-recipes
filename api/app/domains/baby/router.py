@@ -502,6 +502,12 @@ def visible_to(row, client):
     return row
 
 
+def formula_bottle(data):
+    """A formula bottle a leftover can come from: not breast milk, not nursing, not a leftover itself."""
+    data = data if isinstance(data, dict) else {}
+    return data.get("method") == "bottle" and data.get("contents") == "formula" and not data.get("from_bottle")
+
+
 async def let_go_of_visit(db, access, event, generation, *also, keys=("event_id",)):
     """A question or note about a visit stays, and so does a follow-up; only its link to the event goes."""
     for linked in await db.scalars(
@@ -2030,6 +2036,7 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         ).values(access_version=BabySpaceMember.access_version + 1))
     previous_media = labor_media_ids(row)
     previous = before_change(row)
+    was_bottle = row.kind == "feeding" and formula_bottle(row.data)
 
     # Where a removed photo was, taken before this save can give the entry another baby or audience (#1239).
     before = file_snapshot(access, row) if removed_attachments and access.enabled else None
@@ -2050,6 +2057,9 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         # Nor is the moved bottle the leftover of anything the other baby drank.
         await let_go_of_visit(db, access, row, generation, BabyRecord.child_id.is_distinct_from(row.child_id),
                               keys=("from_bottle",))
+    if was_bottle and not formula_bottle(row.data):
+        # Changed into breast milk, nursing or a leftover itself: no longer anyone's bottle, so its leftovers let go.
+        await let_go_of_visit(db, access, row, generation, keys=("from_bottle",))
     # Files taken off an entry go to Recently Deleted, each on its own.
     if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments, before, unchanged=unchanged):
         await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)
