@@ -133,6 +133,31 @@ it("filters timing without changing the full bottle mix and collapses the previo
   await act(async () => all("StatBars")[0].props.onOpen("Midnight – 4 am"));
   expect(all("RecordRow").map(row => row.props.record)).toEqual([nursing]);
 });
+it("splits bottles by what was in them: Breast milk and Formula filter the bars and the logs", async () => {
+  // Guam is UTC+10: a, b and the nursing feed fall in Midnight – 4 am; c (unmarked) is 4 am.
+  const nursing = feed("2027-01-03T14:12:00Z", { method: "breast" });
+  m.rows = [nursing,b,a,c];
+  await mount();
+  expect(chips("Show by time").props.options).toEqual([
+    { value: "All", label: "All" }, { value: "Breast", label: "Nursing" }, { value: "Breast milk", label: "Breast milk" }, { value: "Formula", label: "Formula" }]);
+  const caps = () => all("StatBars")[0].props.bars.map((bar: { cap: string }) => bar.cap);
+  const open = async () => { await act(async () => all("StatBars")[0].props.onOpen("Midnight – 4 am")); };
+  expect(caps()).toEqual(["3", "1", "0", "0", "0", "0"]);
+
+  await act(async () => chips("Show by time").props.onChange("Breast milk"));
+  expect(caps()).toEqual(["1", "0", "0", "0", "0", "0"]);
+  expect(all("StatBars")[0].props.bars[0].spoken).toBe("Midnight to 4 am. 1 breast-milk bottle, on 1 day.");
+  await open();
+  expect(all("RecordRow").map(row => row.props.record)).toEqual([a]);
+
+  await act(async () => chips("Show by time").props.onChange("Formula"));
+  expect(caps()).toEqual(["1", "0", "0", "0", "0", "0"]);
+  expect(all("StatBars")[0].props.bars[0].spoken).toBe("Midnight to 4 am. 1 formula bottle, on 1 day.");
+  await open();
+  expect(all("RecordRow").map(row => row.props.record)).toEqual([b]);
+  // The bottle mix below still counts every bottle.
+  expect(all("SplitBar")[0].props.values).toEqual([30,60,10]);
+});
 
 const at = (day: string, hour: string, kind: string, data: RecordData = {}) =>
   ({ id: day + hour + kind, kind, child_id: "a", occurred_at: `2027-01-${day}T${hour}:00:00Z`, data } as BabyRecord);
@@ -166,6 +191,8 @@ it("draws six time-of-day bars with a real zero and a spoken count", () => {
   expect(nursing[2].spoken).toBe("8 am to Noon. 1 nursing session, on 1 day.");
   expect(timeBars(byTime([at("01", "11", "sleep")], "Pacific/Guam"), timeNoun("sleep", "All"))[5].spoken).toBe("8 pm to midnight. 1 sleep start, on 1 day.");
   expect(timeNoun("feeding", "Bottle")).toEqual(["bottle", "bottles"]);
+  expect(timeNoun("feeding", "Breast milk")).toEqual(["breast-milk bottle", "breast-milk bottles"]);
+  expect(timeNoun("feeding", "Formula")).toEqual(["formula bottle", "formula bottles"]);
   expect(timeNoun("diaper", "All")).toEqual(["diaper", "diapers"]);
 });
 // Sleeps that began before the range: Stats counts the part inside it, but they aren't starts in this range.

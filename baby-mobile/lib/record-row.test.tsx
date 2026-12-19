@@ -202,3 +202,32 @@ describe("#989: a journal entry's photo in the list", () => {
     expect((await thumb(row("diaper", { type: "dirty", attachment_ids: ["a"] }, "Diaper"))).held.thumb).toBeUndefined();
   });
 });
+
+describe("under a day's header on Stats' logs (#6)", () => {
+  // The day before `now`, with a sibling, so the row would otherwise say the day, the kind and the baby.
+  const bottle = { ...row("feeding", { method: "bottle", contents: "breast_milk", amount: 75, unit: "ml" }, "Bottle"), occurred_at: "2026-11-03T05:30:00.000Z" };
+  beforeEach(() => { m.children = [{ id: "baby", name: "Mia" }, { id: "koa", name: "Koa" }]; });
+  async function props(underDay: boolean) {
+    await act(async () => { renderer = create(<RecordRow record={bottle} now={now} underDay={underDay} />); });
+    const seen = renderer!.root.findByType("Row" as never).props as { title: string; detail: string };
+    await act(async () => renderer!.unmount());
+    return seen;
+  }
+  it("gives the time alone, without its day, kind or baby", async () => {
+    const elsewhere = await props(false), here = await props(true);
+    expect(elsewhere.detail).toBe("Bottle · Yesterday 3:30 PM · Mia");
+    expect(here).toEqual(expect.objectContaining({ title: elsewhere.title, detail: "3:30 PM" }));
+  });
+  it("leaves out a time it can't read instead of failing the row", async () => {
+    await act(async () => { renderer = create(<RecordRow record={{ ...bottle, occurred_at: "not a date" }} now={now} underDay />); });
+    expect((renderer!.root.findByType("Row" as never).props as { detail: string }).detail).toBe("");
+    await act(async () => renderer!.unmount());
+  });
+  it("shows a breastfeed as nursing, never a bottle (#14)", async () => {
+    await act(async () => { renderer = create(<RecordRow record={row("feeding", { method: "breast", side: "left" }, "Breastfeeding")} now={now} />); });
+    expect(renderer!.root.findByType("Row" as never).props.icon).toBe("care:mother-nurse");
+    await act(async () => renderer!.unmount());
+    await act(async () => { renderer = create(<RecordRow record={bottle} now={now} />); });
+    expect(renderer!.root.findByType("Row" as never).props.icon).toBe("care:baby-bottle-outline");
+  });
+});

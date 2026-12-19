@@ -8,6 +8,7 @@ const mock = vi.hoisted(() => ({
   timings: [] as { toValue: number; duration: number; useNativeDriver: boolean }[],
   baby: { online: true, unreachable: false, syncing: false, error: "", state: { outbox: [] as any[], feedNotices: undefined as string[] | undefined } }, push: vi.fn(),
   scrollToTop: [] as { current: { scrollToTop: () => void } }[],
+  appState: [] as ((state: string) => void)[],
 }));
 /** iOS header actions arrive as one custom item; render it like headerRight. */
 const headerElement = (options: any) => options?.headerRight?.() ?? options?.unstable_headerRightItems?.()[0]?.element ?? null;
@@ -18,6 +19,7 @@ vi.mock("react-native", () => ({
   useColorScheme: () => mock.scheme, useWindowDimensions: () => ({ fontScale: mock.fontScale }),
   AccessibilityInfo: { isReduceMotionEnabled: async () => mock.reduced, isScreenReaderEnabled: async () => false,
     addEventListener: (_: string, callback: (value: boolean) => void) => { mock.listener = callback; return { remove() {} }; } },
+  AppState: { currentState: "active", addEventListener: (_: string, callback: (state: string) => void) => { mock.appState.push(callback); return { remove() { mock.appState = mock.appState.filter((one) => one !== callback); } }; } },
   Easing: { bezier: vi.fn(), cubic: vi.fn(), out: (value: unknown) => value, in: (value: unknown) => value },
   Animated: {
     View: "AnimatedView",
@@ -41,7 +43,7 @@ vi.mock("@/components/ui", () => import("../components/ui"));
 
 import { View } from "react-native";
 import { HeaderAction } from "../components/ui";
-import { CareGlance } from "../components/care-glance";
+import { CareGlance, useMinuteClock } from "../components/care-glance";
 import { optimisticRecord } from "./models";
 import { HeaderSearch } from "../components/header-search";
 import { MedicalSource } from "../components/medical-source";
@@ -1183,4 +1185,24 @@ it("draws a record's Discard outlined and its Delete outlined in the error colou
   expect(pressables()[2].props).toMatchObject({ accessibilityLabel: "Delete feed", accessibilityState: { disabled: true, busy: true }, disabled: true });
   expect(pressables()[2].findByType("ActivityIndicator" as React.ElementType).props.color).toBe(palettes.light.error);
   expect(look(2)).toMatchObject({ minHeight: before.minHeight, paddingVertical: before.paddingVertical, borderWidth: 1.5 });
+});
+
+it("the minute clock catches up the moment the app comes back, since its timer doesn't run in the background", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    vi.setSystemTime(new Date("2026-11-04T10:00:00Z"));
+    const seen: Date[] = [];
+    function Clock() { seen.push(useMinuteClock()); return null; }
+    let clock: ReactTestRenderer | undefined;
+    await act(async () => { clock = create(<Clock />); });
+    vi.setSystemTime(new Date("2026-11-04T13:00:00Z"));
+    await act(async () => mock.appState.forEach((listener) => listener("background")));
+    expect(seen.at(-1)!.toISOString()).toBe("2026-11-04T10:00:00.000Z");
+    await act(async () => mock.appState.forEach((listener) => listener("active")));
+    expect(seen.at(-1)!.toISOString()).toBe("2026-11-04T13:00:00.000Z");
+    await act(async () => clock!.unmount());
+    expect(mock.appState).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

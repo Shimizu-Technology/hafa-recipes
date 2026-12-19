@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import or_, select
 
-from app.domains.baby import ask_records
+from app.domains.baby import ask_records, ask_timing
 from app.domains.baby.ask_care import latest_care, milestones, observe, range_totals
 from app.domains.baby.ask_child import (
     CATEGORY_LIMIT,
@@ -338,13 +338,15 @@ class AskTools:
                 outputs.append(self.output(call, unavailable("too_many_tool_calls")))
                 continue
             # A fresh look for each read: what was allowed a moment ago may not be now.
-            async with AsyncSessionLocal() as db:
-                owner = await self.scope(db)
-                await self.freeze_search(db, owner)
-                result = await self.call(db, owner, call)
+            with ask_timing.tool(call.get("name"), TOOLS):
+                async with AsyncSessionLocal() as db:
+                    owner = await self.scope(db)
+                    await self.freeze_search(db, owner)
+                    result = await self.call(db, owner, call)
             # Everything read is closed by now: nothing holds a session across a paid call.
             if isinstance(result, PendingResearch):
-                result = await self.research(result, count)
+                with ask_timing.phase("research"):
+                    result = await self.research(result, count)
             outputs.append(self.output(call, result))
         return outputs
 

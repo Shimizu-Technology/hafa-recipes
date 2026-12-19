@@ -110,5 +110,4 @@ export function OrderToggle({ newest, onFlip }: { newest: boolean; onFlip: () =>
   </PressTarget>;
 }
 
-export const dayTitle = (key: string, today: string) => key === today ? "Today" : key === addDays(today, -1) ? "Yesterday"
-  : keyDate(key).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+export { dayTitle } from "@/lib/tracker";

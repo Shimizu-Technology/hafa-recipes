@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Text, View, useWindowDimensions } from "react-native";
+import { AppState, Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import type { BabyRecord, Child } from "@/lib/models";
 import { feedTotals, runningLimit, type RunningFeed } from "../lib/feed-reducer";
@@ -7,12 +7,13 @@ import { duration, friendlyTime, timeAgo } from "@/lib/care-format";
 import { babyAge, careGlance, nextSide } from "@/lib/care-glance";
 import { Card, Copy, PressTarget, fonts, typeScale, useColors } from "./ui";
 
-/** Keep elapsed care times current while Today is open. */
+/** Keep elapsed care times current while Today is open, and the moment the app comes back: timers don't run in the background. */
 export function useMinuteClock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => setNow(new Date()), 30_000),
+      back = AppState.addEventListener("change", (state) => { if (state === "active") setNow(new Date()); });
+    return () => { clearInterval(timer); back.remove(); };
   }, []);
   return now;
 }
