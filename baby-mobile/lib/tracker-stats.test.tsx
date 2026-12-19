@@ -125,6 +125,33 @@ describe("the rules for honest numbers", () => {
     expect(flat()).toContain("based on 6 logged days of 7");
     expect(flat()).toContain("The paler bar is today so far");
   });
+  it("names each per-day tile for VoiceOver, and keeps section titles headings beside their View all button", async () => {
+    const stats = filled();
+    stats.diapers.average_per_day = 6; stats.diapers.days_logged = 6; stats.diapers.days_total = 7;
+    stats.sleep = { ...stats.sleep, total_minutes: 600, average_minutes_per_day: 600, days_logged: 1, days_total: 7 };
+    await mount(stats);
+    const labels = renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityRole === "button")
+      .map((n) => String(n.props.accessibilityLabel));
+    expect(labels.filter((l) => l.startsWith("Per day"))).toEqual([]);
+    expect(labels).toContain("Feeds per day: 9, based on 6 logged days of 7");
+    expect(labels).toContain("Diapers per day: 6, based on 6 logged days of 7");
+    expect(labels.find((l) => l.startsWith("Sleep per day: "))).toMatch(/^Sleep per day: 10/);
+    // Visible text stays short.
+    expect(renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.children === "Per day").length).toBe(3);
+    for (const title of ["Feeding", "Diapers", "Sleep"]) {
+      const heading = renderer!.root.find((n) => String(n.type) === "Copy" && n.props.kind === "heading" && n.props.children === title);
+      const row = heading.parent!;
+      // The row isn't one accessibility element, so the title (a header in Copy) is announced as a heading.
+      expect(row.props.accessible).toBe(false);
+      const button = row.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === `View all ${title}`);
+      expect(button).toHaveLength(1);
+      expect(button[0].props.accessibilityRole).toBe("button");
+      mock.push.mockClear(); row.props.onPress();
+      expect(mock.push).toHaveBeenCalledTimes(1);
+      mock.push.mockClear(); button[0].props.onPress();
+      expect(mock.push).toHaveBeenCalledTimes(1);
+    }
+  });
   it("the 24-hour range shows no daily averages", async () => {
     const stats = answer([day("2026-11-03", true, feeds(2)), day(today, true, feeds(3))], "24h");
     await mount(stats, { choice: { range: "24h" } });
