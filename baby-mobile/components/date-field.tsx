@@ -73,6 +73,10 @@ export function DateField({
     setMode(m);
   }
   const bounds = () => (typeof nudges === "function" ? nudges() : nudges);
+  const dateTitle = value
+      ? (timeZone && !dateOnly ? keyDate(recordDay(valid.toISOString(), timeZone)) : valid).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+      : "Choose date",
+    timeTitle = initialValue !== undefined && !value ? "Choose time" : clockIn(valid, timeZone);
   const showSteps = nudges && !dateOnly && value && (!hideUnavailableSteps || nudgeSteps.some(step => nudgeWorks(value, step, bounds())));
   return (
     <View style={{ gap: 8 }}>
@@ -81,11 +85,9 @@ export function DateField({
         <Button
           secondary
           numeric
-          title={
-            value
-              ? (timeZone && !dateOnly ? keyDate(recordDay(valid.toISOString(), timeZone)) : valid).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
-              : "Choose date"
-          }
+          title={dateTitle}
+          // Each button names its field: a sheet with Started and Ended has two of each, and the word above is read apart.
+          accessibilityLabel={dateOnly ? `${label}, ${dateTitle}` : `${label}, date, ${dateTitle}`}
           disabled={disabled}
           onPress={() => open("date")}
         />
@@ -93,7 +95,8 @@ export function DateField({
           <Button
             secondary
             numeric
-            title={initialValue !== undefined && !value ? "Choose time" : clockIn(valid, timeZone)}
+            title={timeTitle}
+            accessibilityLabel={`${label}, time, ${timeTitle}`}
             disabled={disabled}
             onPress={() => open("time")}
           />
