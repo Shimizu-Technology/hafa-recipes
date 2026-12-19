@@ -43,7 +43,7 @@ function Report({ child, name }: { child: string; name: string }) {
 
   function open(p: Pick<Period, "from" | "to">, filter: string) {
     router.push({ pathname: "/stat-details", params: { child, kind: read.kind, filter,
-      start: dayRange(p.from, zone).from, end: dayRange(p.to, zone).to,
+      start: dayRange(p.from, zone).from, end: dayRange(p.to, zone).to, part: "period",
       // Sleep looks back from the report's own start, as its hours were counted, so a long sleep from the earlier period still shows.
       ...(read.kind === "sleep" && periods ? { statsStart: dayRange(periods[1].from, zone).from } : {}) } });
   }
