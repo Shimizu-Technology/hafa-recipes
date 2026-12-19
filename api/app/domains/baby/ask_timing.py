@@ -11,8 +11,9 @@ import re
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import get_args
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 logger = logging.getLogger(__name__)
 EVENT = "baby_ask_timing"
@@ -191,16 +192,55 @@ def refused(reason):
     _quietly(mark)
 
 
+# A placeholder _REASON allows, where a name isn't the server's own.
+_UNNAMED = "_"
+
+
+def _models(annotation):
+    """The pydantic models a field's type holds, through Optional, list and dict."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return {annotation}
+    return {model for argument in get_args(annotation) for model in _models(argument)}
+
+
+def _named(title):
+    """Every model with this class name: the error carries only its title."""
+    found, waiting = set(), [BaseModel]
+    while waiting:
+        for model in waiting.pop().__subclasses__():
+            waiting.append(model)
+            if model.__name__ == title:
+                found.add(model)
+    return found
+
+
 def _validation_code(failure):
-    """The first broken field and how it broke, by the schema's own names: never the input that broke it."""
+    """The first broken field and how it broke, by the schema's own names: never the input that broke it.
+
+    A path segment is kept only while it is a field the schema declares, walking down from the model that failed. A key
+    the model added (``extra_forbidden``), a dict key, or anything past them is ``_``: those words are the model's.
+    """
     errors = failure.errors(include_url=False, include_context=False, include_input=False)
     if not errors:
         return None
     first = errors[0]
-    parts = [str(part) if _int(part) else part if isinstance(part, str) and _CODE.fullmatch(part) else "?"
-             for part in first.get("loc", ())[:4]]
     kind = first.get("type")
-    return ".".join([*parts, kind if isinstance(kind, str) and _CODE.fullmatch(kind) else "?"])
+    kind = kind if isinstance(kind, str) and _CODE.fullmatch(kind) else _UNNAMED
+    location = list(first.get("loc", ()))[:4]
+    models, parts = _named(failure.title), []
+    for index, part in enumerate(location):
+        if _int(part):
+            parts.append(str(part))
+            continue
+        extra = kind == "extra_forbidden" and index == len(location) - 1
+        fields = [model.model_fields[part] for model in models if isinstance(part, str) and part in model.model_fields]
+        if extra or not fields or not _CODE.fullmatch(part):
+            parts.append(_UNNAMED)
+            models = set()  # Below a name that isn't the schema's, nothing is.
+            continue
+        parts.append(part)
+        models = {model for field in fields for model in _models(field.annotation)}
+    return ".".join([*parts, kind])
 
 
 def failure_reason(failure):
@@ -210,6 +250,8 @@ def failure_reason(failure):
     ``ValidationError``, or a provider failure's ``ask_reason``, which is this same function's word for what it stood in for.
     """
     try:
+        from app.domains.workouts.budget import BudgetError
+
         kind = type(failure).__name__
         kind = kind if _CLASS.fullmatch(kind) else "Exception"
         code = None
@@ -217,8 +259,8 @@ def failure_reason(failure):
             code = _validation_code(failure)
         elif isinstance(getattr(failure, "ask_reason", None), str):
             code = failure.ask_reason if _REASON.fullmatch(failure.ask_reason) else None
-        elif isinstance(getattr(failure, "code", None), str) and _CODE.fullmatch(failure.code):
-            code = failure.code  # BudgetError: one of its fixed codes.
+        elif isinstance(failure, BudgetError) and isinstance(failure.code, str) and _CODE.fullmatch(failure.code):
+            code = failure.code  # One of its fixed codes.
         elif isinstance(getattr(failure, "detail", None), dict):
             detail_code = failure.detail.get("code")
             code = detail_code if isinstance(detail_code, str) and _CODE.fullmatch(detail_code) else None

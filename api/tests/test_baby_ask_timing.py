@@ -6,9 +6,11 @@ import logging
 import httpx
 import pytest
 from fastapi import HTTPException
+from pydantic import BaseModel, ValidationError
 
 from app.domains.baby import ask_timing, ask_tools, ask_v2
 from app.domains.baby.provider import AnswerOutput, ProviderUnavailable, provider_failure
+from app.domains.baby.schemas import RecordCreate
 from app.domains.workouts.budget import BudgetError
 from tests import test_baby_ask_v2 as v2_tests
 from tests import test_baby_integration as shared
@@ -361,6 +363,47 @@ def test_a_provider_failure_keeps_what_it_stood_in_for():
     broken = answer_failure("not json, private")
     assert ask_timing.failure_reason(broken) == "ProviderUnavailable:ValidationError:json_invalid"
     assert ask_timing.failure_reason(provider_failure(ValueError("Incomplete response"))) == "ProviderUnavailable:ValueError"
+
+
+class Tally(BaseModel):
+    counts: dict[str, int] = {}
+    by_day: dict[int, int] = {}
+
+
+def validation_failure(model, value):
+    try:
+        model.model_validate(value)
+    except ValidationError as failure:
+        return failure
+    raise AssertionError("the value was accepted")
+
+
+@pytest.mark.parametrize(("failure", "reason"), [
+    # A key the model added is the model's word: a name, a symptom. Its error type is the server's.
+    (validation_failure(AnswerOutput, {"message": "m", "baby_juniper_rash": "x"}), "ValidationError:_.extra_forbidden"),
+    (validation_failure(RecordCreate, {"kind": "journal", "title": "t", "occurred_at": "2026-12-19T00:00:00Z",
+                                       "baby_juniper_rash": 1}), "ValidationError:_.extra_forbidden"),
+    # A dict key is data too, whether its value or the key itself is what broke.
+    (validation_failure(Tally, {"counts": {"baby_juniper_rash": "many"}}), "ValidationError:counts._.int_parsing"),
+    (validation_failure(Tally, {"by_day": {"baby_juniper_rash": 1}}), "ValidationError:by_day._._.int_parsing"),
+    # A field the schema declares is still named, with its list index.
+    (validation_failure(AnswerOutput, {"message": "m", "citation_ids": ["a", 7]}), "ValidationError:citation_ids.1.string_type"),
+])
+def test_a_validation_reason_names_only_the_schemas_own_fields(caplog, failure, reason):
+    assert ask_timing.failure_reason(failure) == reason
+    assert ask_timing.failure_reason(provider_failure(failure)) == f"ProviderUnavailable:{reason}"
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    with pytest.raises(ValidationError), ask_timing.question():
+        raise failure
+    assert only_line(caplog)["reason"] == reason
+    assert_nothing_identifying(caplog, "juniper", "rash")
+
+
+def test_a_reason_names_a_code_only_from_a_budget_error():
+    class Odd(Exception):
+        code = "baby_juniper_rash"
+
+    assert ask_timing.failure_reason(Odd()) == "Odd"
 
 
 def test_a_reason_that_could_carry_content_is_left_out():

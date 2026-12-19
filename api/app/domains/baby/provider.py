@@ -102,13 +102,16 @@ class ExtractionOutput(DomainModel):
 
 
 # A recap of a busy day cites every entry it read: 13 care logs in 24 hours once failed the whole answer at 12.
-# Above any answer's sources (the old path reads at most 66 records), and only a bound on a runaway reply.
+# Above any answer's sources (the old path reads at most 66 records). An answer shows at most this many; chat.py cuts
+# the list only after every check has read all of it, so a bad ID late in a long list is still caught.
 MAX_CITATIONS = 100
+# Only a bound on a runaway reply: past it the reply fails, never a check.
+MAX_CITATIONS_READ = 1000
 
 
 class AnswerOutput(DomainModel):
     message: str = Field(min_length=1, max_length=12000)
-    citation_ids: list[str] = Field(default_factory=list, max_length=MAX_CITATIONS)
+    citation_ids: list[str] = Field(default_factory=list, max_length=MAX_CITATIONS_READ)
     safety: str | None = None
     proposal: dict | None = None
     quotes: list[dict] = Field(default_factory=list)
@@ -116,9 +119,9 @@ class AnswerOutput(DomainModel):
     @field_validator("citation_ids", mode="before")
     @classmethod
     def distinct_citations(cls, value):
-        """The same record cited twice is one citation, and a long list is cut, never the answer it supports."""
+        """The same record cited twice is one citation. Nothing is cut here: the checks read every one."""
         if isinstance(value, list) and all(isinstance(item, str) for item in value):
-            return list(dict.fromkeys(value))[:MAX_CITATIONS]
+            return list(dict.fromkeys(value))
         return value
 
     @field_validator("safety", mode="before")
