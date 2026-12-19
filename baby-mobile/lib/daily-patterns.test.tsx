@@ -39,6 +39,23 @@ it("uses local four-hour boundaries, median sizes and separate peaks", () => {
   expect(peak(byTime([a,c],"UTC"),"count")).toBeNull();
   expect(peak(byTime([a,feed("2027-01-01T15:00:00Z")],"Pacific/Guam"),"count")).toBeNull();
 });
+it("names a busiest or largest time only from two days or more, each guard on its own", () => {
+  // Guam is UTC+10: 15:00Z is 1 am (Midnight – 4 am), 23:00Z is 9 am (8 am – Noon).
+  const at = (day: string, hour: string, data: Partial<RecordData> = {}) => feed(`2027-01-${day}T${hour}:00:00Z`, data);
+  // Three in one window on a single day, one in another: more entries, but not a pattern yet.
+  expect(peak(byTime([at("01", "15"), at("01", "16"), at("01", "17"), at("01", "23")], "Pacific/Guam"), "count")).toBeNull();
+  // Feeds on two days, but bottle sizes from only one of them: no largest typical bottle.
+  const sizes = byTime([at("01", "15", { amount: 200 }), at("02", "15"), at("01", "23", { amount: 50 }), at("02", "23", { amount: 50 })], "Pacific/Guam");
+  expect(sizes[0]).toMatchObject({ days: 2, bottleDays: 1 });
+  expect(peak(sizes, "median")).toBeNull();
+});
+it("calls two bottles that read the same size a tie, whatever the float underneath", () => {
+  const at = (day: string, hour: string, data: Partial<RecordData>) => feed(`2027-01-${day}T${hour}:00:00Z`, data);
+  // 4.1 oz is 122.999… mL and shows as 123 mL, the same as a 123 mL bottle.
+  const groups = byTime([at("01", "15", { amount: 4.1, unit: "oz" }), at("02", "15", { amount: 4.1, unit: "oz" }),
+    at("01", "23", { amount: 123, unit: "ml" }), at("02", "23", { amount: 123, unit: "ml" })], "Pacific/Guam");
+  expect(peak(groups, "median")).toBeNull();
+});
 it("counts a mixed diaper once and both repeated hours on a fall-back day", () => {
   const diapers = ["05","06"].map(hour => ({ ...feed("2026-11-01T"+hour+":15:00Z"), kind: "diaper", data: { type: "both" } } as BabyRecord));
   const group = byTime(diapers, "America/New_York")[0];

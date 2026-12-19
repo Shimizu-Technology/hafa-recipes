@@ -5,8 +5,8 @@ import { recordDay, zoneParts } from "./tracker";
 export type PatternKind = "feeding" | "diaper" | "sleep";
 const times = ["Midnight", "4 am", "8 am", "Noon", "4 pm", "8 pm", "midnight"];
 
-function bottleMl({ data }: BabyRecord) {
-  if (data.method !== "bottle" || !data.amount || data.amount <= 0 || !Number.isFinite(data.amount)) return null;
+function bottleMl({ kind, data }: BabyRecord) {
+  if (kind !== "feeding" || data.method !== "bottle" || !data.amount || data.amount <= 0 || !Number.isFinite(data.amount)) return null;
   return data.amount * (data.unit === "oz" ? ozToMl : 1);
 }
 
@@ -24,12 +24,14 @@ export function milkMix(rows: BabyRecord[]) {
     values[contents === "formula" ? 0 : contents === "breast_milk" ? 1 : 2] += ml;
   }
   const total = values.reduce((a, b) => a + b, 0);
-  const items = ["Formula", "Breast milk", "Not marked"].flatMap((name, i) => {
+  const shares = ["Formula", "Breast milk", "Not marked"].flatMap((name, i) => {
     if (!total || (i === 2 && !values[i])) return [];
-    const pct = Math.round(1000 * values[i] / total) / 10;
-    return [`${name} · ${Math.round(values[i] * 10) / 10} mL · ${pct}%`];
+    return [{ name, ml: Math.round(values[i] * 10) / 10, pct: Math.round(1000 * values[i] / total) / 10 }];
   });
-  return { values, items, missing, nursing, converted };
+  const items = shares.map(({ name, ml, pct }) => `${name} · ${ml} mL · ${pct}%`),
+    // Read aloud with plain punctuation, like the bottle count's split.
+    spoken = shares.map(({ name, ml, pct }) => `${name}, ${ml} mL, ${pct}%`).join("; ");
+  return { values, items, spoken, missing, nursing, converted };
 }
 
 export function byTime(rows: BabyRecord[], zone?: string | null) {
@@ -58,7 +60,8 @@ export function byTime(rows: BabyRecord[], zone?: string | null) {
 
 // Don't single out a winner for a tie, a lone observation or one day's logs.
 export function peak(groups: ReturnType<typeof byTime>, metric: "count" | "median") {
-  const score = (group: typeof groups[number]) => metric === "count" ? group.records.length : group.median ?? 0;
+  // Sizes compare as shown (to 0.1 mL), so two bottles that read the same can't produce a winner from float drift.
+  const score = (group: typeof groups[number]) => metric === "count" ? group.records.length : Math.round((group.median ?? 0) * 10) / 10;
   const [first, next] = [...groups].sort((a, b) => score(b) - score(a));
   return first && next && score(next) > 0 && (metric === "count" ? first.days : first.bottleDays) >= 2 && score(first) > score(next) ? first.label : null;
 }

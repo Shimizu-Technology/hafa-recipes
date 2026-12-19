@@ -39,7 +39,7 @@ function Report({ child, name }: { child: string; name: string }) {
     <Copy kind="small" tone="muted">{date(first)} – {date(addDays(today, -1))} · Full days in {zone || "local time"}</Copy>
     {partial ? <>
       <Notice>{care.error || "Some logs may be missing."}{care.incomplete && size !== "3" ? " Try a shorter range." : ""}</Notice>
-      <Button secondary title="Try again" onPress={() => void care.refresh()} />
+      <Button secondary title="Try again" busy={care.loading} onPress={() => void care.refresh()} />
     </>
       : !care.read ? <Loading label="Loading logs…" />
       : !care.all.length ? <Copy>No entries logged on these days.</Copy>
@@ -56,7 +56,7 @@ function Milk({ rows }: { rows: BabyRecord[] }) {
   return <Card>
     <Copy kind="heading">By bottle volume</Copy>
     {mix.items.length ? <>
-      <SplitBar values={mix.values} colors={colors} label={mix.items.join(", ")} />
+      <SplitBar values={mix.values} colors={colors} label={mix.spoken} />
       <Legend colors={colors} items={mix.items} />
     </> : <Copy>No bottle amounts logged.</Copy>}
     {!!mix.missing && <Copy>{mix.missing} {mix.missing === 1 ? "bottle" : "bottles"} excluded because the amount was missing or zero.</Copy>}
@@ -72,7 +72,8 @@ function TimeReport({ rows, kind, child, from, to }: {
   const selected = statRows(rows, kind, child, b.owner, { from, to }, filter);
   return <>
     <Copy kind="heading">Time of day</Copy>
-    {kind !== "sleep" && <FilterChips wrap label="Show by time" value={filter} onChange={setFilter}
+    {/* One scrolling row, like the stat details' filter, so a larger text size never wraps it 3 + 1 (UI-01). */}
+    {kind !== "sleep" && <FilterChips label="Show by time" value={filter} onChange={setFilter}
       options={statFilters[kind].map(value => ({ value, label: value === "Breast" ? "Nursing" : value }))} />}
     {selected.length ? <Times key={filter} filter={filter} rows={selected} kind={kind} /> : <Copy>No matching entries on these days.</Copy>}
   </>;
@@ -93,7 +94,7 @@ function Times({ rows, kind, filter }: { filter: string; rows: BabyRecord[]; kin
     {groups.map(group => {
       const { label, records, days, amounts, median, total, pee, poo } = group, n = records.length;
       const details = [n === 1 ? "1 entry" : n + " entries", days === 1 ? "1 day" : days + " days"];
-      if (kind === "diaper") details.push(pee + " pee", poo + " poo");
+      if (kind === "diaper" && filter !== "Dry") details.push(pee + " pee", poo + " poo");
       if (median !== null) {
         details.push(amounts.length === 1 ? "1 bottle of " + ml(total) :
           `${ml(total)} across ${amounts.length} bottles · Typical ${ml(median)} (${ml(amounts[0])} to ${ml(amounts[amounts.length - 1])})`);
@@ -101,7 +102,7 @@ function Times({ rows, kind, filter }: { filter: string; rows: BabyRecord[]; kin
       if (!n) return <Card key={label}><Copy>{label} · None logged</Copy></Card>;
       const expanded = open === label;
       return <Card key={label}>
-        <QuietRow title={label} detail={details.join(" · ") + (expanded ? " · Hide logs" : " · View logs")}
+        <QuietRow title={label} expanded={expanded} detail={details.join(" · ") + (expanded ? " · Hide logs" : " · View logs")}
           onPress={() => { setOpen(expanded ? "" : label); show(10); }} />
         {expanded && <Grouped>{records.slice(0, limit).map(record => <RecordRow key={record.id} record={record} wrap
           pending={b.state.outbox.some(m => m.type === "save" && m.record.id === record.id)} />)}</Grouped>}
