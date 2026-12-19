@@ -361,3 +361,15 @@ it("opens all diapers or just poo for this baby and the exact rolling window, wi
   renderer!.root.find(n => String(n.type) === "Copy" && n.props.children === "View poo entries (2) ›").parent!.props.onPress();
   expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/stat-details", params: { ...params, filter: "Poo" } });
 });
+
+it("opens comparisons and growth for the child on Stats even before totals arrive", async () => {
+  await act(async () => {
+    renderer = create(<TrackerStats growth on={["diaper"]} answer={{ loading: true, refresh }} choice={{ range: "7d" }}
+      onChoose={onChoose} today={today} childId="shown" now={now} />);
+  });
+  const links = renderer!.root.findAll(n => String(n.type) === "QuietRow");
+  for (const [title, pathname] of [["Daily patterns", "/daily-patterns"], ["Compare days", "/care-trends"], ["Measurements & growth", "/growth"]]) {
+    links.find(n => n.props.title === title)!.props.onPress();
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname, params: { child: "shown" } });
+  }
+});

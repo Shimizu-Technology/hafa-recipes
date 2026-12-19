@@ -123,6 +123,14 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
   return <View style={{ gap: 16 }}>
     <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: childId ?? undefined,
       ...(days.length && days.length <= summaryMaxDays ? { from: days[0].date, to: days[days.length - 1].date } : {}) } })} />
+    {!!growth && childId && <>
+      <QuietRow title="Daily patterns" detail="Milk mix, bottle sizes and busy times"
+        onPress={() => router.push({ pathname: "/daily-patterns", params: { child: childId } })} />
+      <QuietRow title="Compare days" detail="Changes in feeds, bottle amounts and diapers"
+        onPress={() => router.push({ pathname: "/care-trends", params: { child: childId } })} />
+      <QuietRow title="Measurements & growth" detail="Latest readings and growth charts"
+        onPress={() => router.push({ pathname: "/growth", params: { child: childId } })} />
+    </>}
     <FilterChips label="Stats range" value={choice.range} onChange={pick} options={statsRanges} />
     {choice.range === "custom" && <View style={{ gap: 8 }}>
       <DateField dateOnly label="From" value={draft.from} onChange={(from) => edit({ ...draft, from })} />
@@ -153,7 +161,7 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
               <Legend colors={colors} items={[`Left ${stats.feeding.left}`, `Right ${stats.feeding.right}`, `Both ${stats.feeding.both}`]} />
             </View>}
             {!!milk && <View style={{ gap: 6 }}>
-              <Copy kind="label">Bottles</Copy>
+              <Copy kind="label">By bottle count</Copy>
               <SplitBar colors={colors} values={milk.values} label={milk.spoken} />
               <Legend colors={colors} items={milk.items} />
             </View>}
@@ -222,6 +230,5 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
       </StatSection>}
       {!!quiet && <Copy numeric kind="small" tone="muted">{quiet}</Copy>}
     </>}
-    {!!growth && <QuietRow title="Growth" detail="Your measurements on CDC’s WHO charts" onPress={() => router.push({ pathname: "/growth", params: { child: childId ?? undefined } })} />}
   </View>;
 }

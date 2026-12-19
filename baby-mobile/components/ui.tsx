@@ -1003,15 +1003,17 @@ export function Segmented({ options, value, onChange, label }: { options: { labe
   </View>;
 }
 /** A way somewhere that isn't what the page is about: small, with no tile or card. */
-export function QuietRow({ title, detail, disabled, onPress }: { title: string; detail?: string; disabled?: boolean; onPress: () => void }) {
+export function QuietRow({ title, detail, disabled, expanded, onPress }: { title: string; detail?: string; disabled?: boolean;
+  /** For a row that opens content under it: VoiceOver hears open or closed, and the chevron points down or up. */
+  expanded?: boolean; onPress: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
-  return <PressTarget accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(". ")} accessibilityState={disabled ? { disabled } : undefined} disabled={disabled} onPress={onPress}
+  return <PressTarget accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(". ")} accessibilityState={disabled || expanded !== undefined ? { ...disabled ? { disabled } : {}, ...expanded !== undefined ? { expanded } : {} } : undefined} disabled={disabled} onPress={onPress}
     style={{ minHeight: 44, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 8 }}>
     <View style={{ flex: 1, minWidth: 0 }}>
       <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, color: c.text }}>{title}</Text>
       {!!detail && <Text key={`d:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted }}>{detail}</Text>}
     </View>
-    <Icon name="chevron-forward" size={16} color={c.muted} />
+    <Icon name={expanded === undefined ? "chevron-forward" : expanded ? "chevron-up" : "chevron-down"} size={16} color={c.muted} />
   </PressTarget>;
 }
 export function Empty({

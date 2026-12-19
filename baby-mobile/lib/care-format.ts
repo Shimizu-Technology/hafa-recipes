@@ -1,6 +1,7 @@
 import { kindName, type Child, type Kind, type RecordData } from "./models";
 import { addDays, clockIn, keyDate, recordDay } from "./tracker";
 
+export const ozToMl = 30;
 const minute = 60_000;
 
 export type PoopColor = NonNullable<RecordData["color"]>;
