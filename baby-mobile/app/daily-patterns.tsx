@@ -2,7 +2,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { useTodayCare } from "@/lib/today-care";
+import { usePatternRecords } from "../lib/pattern-records";
 import { useMinuteClock } from "@/components/care-glance";
 import { Button, Card, Copy, FilterChips, Grouped, Loading, Notice, Screen, useColors } from "@/components/ui";
 import { RecordRow } from "@/components/record-row";
@@ -34,14 +34,8 @@ function Report({ child, name, kind, choose, size, resize }: {
 }) {
   const b = useBaby(), zone = b.state.bootstrap!.profile.timezone, today = recordDay(useMinuteClock().toISOString(), zone);
   const first = addDays(today, -Number(size)), start = dayRange(first, zone).from, end = dayRange(today, zone).from;
-  const read = (one: PatternKind) => ({ kinds: [one], child, occurred_from: start, occurred_to: end, pages: 10, limit: 1000, poll: false,
-    accepts: (row: BabyRecord) => row.kind === one && row.child_id === child && Date.parse(row.occurred_at) >= Date.parse(start) && Date.parse(row.occurred_at) < Date.parse(end) });
-  // All three, so Busiest times answers for everything and the chart switches without a new read. One read each keeps a
-  // week of one activity inside a single page, as before, so "another phone changed logs" only shows when it might apply.
-  const reads = [useTodayCare(read("feeding")), useTodayCare(read("diaper")), useTodayCare(read("sleep"))];
-  const care = { all: reads.flatMap(one => one.all), read: reads.every(one => one.read), loading: reads.some(one => one.loading),
-    error: reads.find(one => one.error)?.error ?? "", incomplete: reads.some(one => one.incomplete), stale: reads.some(one => one.stale),
-    multiPage: reads.some(one => one.multiPage), refresh: async () => { await Promise.all(reads.map(one => one.refresh())); } };
+  // All three, so Busiest times answers for everything and the chart switches without a new read.
+  const care = usePatternRecords(child, start, end);
   const partial = care.incomplete || care.error || care.stale, range = { from: Date.parse(start), to: Date.parse(end) };
   return <Screen title="Daily patterns" back onRefresh={care.refresh}>
     <Copy kind="heading">{name}</Copy>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
-import { basedOn, bottleSplit, customProblem, diaperColorsForDay, diaperStack, statsNote, waitingEntries } from "./care-stats";
+import { averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, diaperStack, feedingMix, perLoggedDay, statsNote, waitingEntries } from "./care-stats";
 import { answer, day } from "./care-stats-fixtures";
 
 const guam = "Pacific/Guam", now = new Date("2026-11-04T10:00:00Z"); // 8 PM on Nov 4 in Guam.
@@ -134,4 +134,27 @@ describe("diaper bars", () => {
     expect(diaperStack({ count: 6, pee: 3, poo: 2, dry: 1 })).toEqual({ values: [3, 2, 1], both: 0, spoken: "3 pee, 2 poo, 1 dry" });
     expect(diaperStack({ count: 0, pee: 0, poo: 0, dry: 0 }).values).toEqual([0, 0, 0]);
   });
+});
+
+describe("the feeding mix", () => {
+  const feeding = (changes: Partial<ReturnType<typeof answer>["feeding"]>) => ({ ...answer([day("2026-11-03")]).feeding, ...changes });
+  it("adds up to every feed, with other feeds and unmarked bottles together", () => {
+    const mix = feedingMix(feeding({ count: 12, bottle_count: 7, breast_count: 4, breast_milk_count: 3, formula_count: 3, other_count: 1 }))!;
+    expect(mix.values).toEqual([4, 3, 3, 2]);
+    expect(mix.items).toEqual(["Nursing 4 (33%)", "Breast milk 3 (25%)", "Formula 3 (25%)", "Other or not marked 2 (17%)"]);
+    expect(mix.spoken).toContain("Other or not marked, 2 feeds, 17%");
+  });
+  it("keeps a kind with none, so the colors stay with their names, and is nothing without the API's counts", () => {
+    expect(feedingMix(feeding({ count: 2, breast_count: 2 }))!.items).toEqual(["Nursing 2 (100%)", "Breast milk 0 (0%)", "Formula 0 (0%)"]);
+    expect(feedingMix(feeding({ count: 2 }))).toBeNull();
+    expect(feedingMix(feeding({ count: 0, breast_count: 0 }))).toBeNull();
+  });
+});
+
+it("averages over finished days with any of it logged, never today so far", () => {
+  const days = [day("2026-11-01", false, { diapers: { count: 0, pee: 0, poo: 0, dry: 0 } }), day("2026-11-02", false, { diapers: { count: 7, pee: 6, poo: 2, dry: 0 } }),
+    day("2026-11-03", false, { diapers: { count: 8, pee: 7, poo: 2, dry: 0 } }), day("2026-11-04", true, { diapers: { count: 3, pee: 3, poo: 0, dry: 0 } })];
+  expect(perLoggedDay(days, (one) => one.diapers.count > 0, (one) => one.diapers.pee)).toBe(6.5);
+  expect(perLoggedDay(days.slice(3), (one) => one.diapers.count > 0, (one) => one.diapers.pee)).toBeNull();
+  expect(averageNote(0, 3)).toBe("starts after a full day is logged");
 });
