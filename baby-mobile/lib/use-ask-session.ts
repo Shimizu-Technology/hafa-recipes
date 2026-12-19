@@ -69,7 +69,11 @@ export const askUnreachable = "Couldn’t reach Håfa Baby right now. Your quest
  * One tap's wait. `started` is when its checks are counted from. A tap whose first reply says an earlier send's answer is
  * still processing (or is lost) started no run, so its checks count from that request's first send instead.
  */
-export interface AskWindow { started: number; checked: boolean }
+export interface AskWindow {
+  started: number; checked: boolean;
+  /** Checks and dropped connections so far, kept across trips to the background so a return never resets the backoff or the retry limit. */
+  polls?: number; drops?: number;
+}
 /**
  * Ask's answer, waited for honestly. When the 45-second wait runs out or the server says it's still working, the same
  * request (same `request_id`) goes again: the server sends the saved answer, or says it's still working, until it
@@ -84,9 +88,9 @@ export async function patiently<T>(ask: () => Promise<T>, { valid, online, slow,
   /** Waits between checks. `false`: cut short or never started, because she's away or the screen moved on. */
   rest: (ms: number) => Promise<boolean>;
 }) {
-  for (let polls = 0, drops = 0; ; polls++) {
+  for (let first = true; ; first = false, window.polls = (window.polls ?? 0) + 1) {
     // Only her tap sends without looking at the clock. Every other send, a check or a pick-up after she came back, stays inside the lease.
-    if (!(tapped && polls === 0) && Date.now() >= window.started + askPatience) throw new ApiError(askTakingLonger, 0, false, undefined, askWorking);
+    if (!(tapped && first) && Date.now() >= window.started + askPatience) throw new ApiError(askTakingLonger, 0, false, undefined, askWorking);
     try { return await ask(); } catch (failure) {
       // Only a real move away (unmount, another chat, another send) drops the reply. Being in the background doesn't.
       if (!valid()) return undefined;
@@ -98,10 +102,10 @@ export async function patiently<T>(ask: () => Promise<T>, { valid, online, slow,
       }
       if (dropped && !online()) throw failure;
       if (!working && !dropped) throw failure;
-      if (dropped && ++drops > 2) throw new ApiError(askUnreachable, 0);
+      if (dropped && (window.drops = (window.drops ?? 0) + 1) > 2) throw new ApiError(askUnreachable, 0);
       if (working) slow();
       // The last check goes a second before the cap, never after it.
-      const wait = Math.min(pollDelay(polls), window.started + askPatience - 1000 - Date.now());
+      const wait = Math.min(pollDelay(window.polls ?? 0), window.started + askPatience - 1000 - Date.now());
       if (wait <= 0) throw working ? new ApiError(askTakingLonger, 0, false, undefined, askWorking) : new ApiError(askUnreachable, 0);
       // Paused: the next check waits until she's back.
       if (!(await rest(wait)) || !valid()) return undefined;

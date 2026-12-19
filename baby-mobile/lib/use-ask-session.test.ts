@@ -818,6 +818,26 @@ it("pauses checks in the background, and checks once at once when she's back ins
   expect(result.messages.map((m) => m.content)).toEqual(["While away", "Here it is"]);
 });
 
+it("keeps counting dropped connections across trips to the background, so coming back never buys more retries", async () => {
+  steady(); const account = setup();
+  account.api.chat.mockRejectedValue(offlineFailure());
+  await mount(); await question("Spotty");
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  expect(account.api.chat).toHaveBeenCalledTimes(1);
+  for (const calls of [2, 3]) {
+    await act(async () => scope.foreground!("background"));
+    await act(async () => scope.foreground!("active"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(account.api.chat).toHaveBeenCalledTimes(calls);
+  }
+  await act(async () => { await sending; await vi.advanceTimersByTimeAsync(0); });
+  expect(result.turn?.state).toBe("failed");
+  expect(result.error).toBe(askUnreachable);
+  await act(async () => scope.foreground!("background"));
+  await act(async () => scope.foreground!("active"));
+  await wait(60000); expect(account.api.chat).toHaveBeenCalledTimes(3);
+});
+
 it("leaving Ask mid-wait and coming back keeps her question with the same request ID", async () => {
   steady(); const account = setup();
   account.api.chat.mockRejectedValueOnce(stillWorking());
