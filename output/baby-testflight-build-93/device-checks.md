@@ -21,19 +21,19 @@ Some steps need both phones, signed in as Leon and as Kami. Use test entries. Ev
 
 These need a born baby. The usual bottle is saved with the baby, so setting it on one phone sets it for everyone who logs for that baby.
 
-64. **Set a usual bottle size.** Open Settings > Your little ones > the baby > Edit details. Find "Usual formula bottle: not set" and tap "Set usual bottle".
+64. **Set a usual bottle size.** Open Settings > Your little ones > the baby > Edit details. First note what "Usual formula bottle" says now (step 74a puts it back). If it says "not set", tap "Set usual bottle"; if a size is already set, tap "Change usual bottle".
     - Expected: a sheet "Usual formula bottle" with "How much formula you make per bottle, such as 1 scoop to 60 mL." Set 60 mL and tap Save.
     - Expected: "Saved. Formula bottles start at 60 mL." The line now reads "Usual formula bottle: 60 mL". On the other phone, after a sync, the same baby shows it too.
     - Optional: tap "Change usual bottle", then "Clear usual bottle". Expected: "Cleared usual bottle size." Set it back to 60 mL.
 
-65. **Log a formula bottle and watch Today.** Open Add > Bottle. Expected: "Made 60 mL" (with − and + to change it this once), Drank starting at 60 mL, and "Nothing left over". Set Drank to 35 mL. Expected: "Leaves 25 mL · good for 1 hour". Tap Formula to save.
+65. **Log a formula bottle and watch Today.** Open Add > Bottle. Expected: "Made 60 mL" (with − and + to change it this once). Drank starts at the last bottle's amount, or at 60 mL if this baby has no bottle logged yet; while Drank equals what was made, the line says "Nothing left over". Set Drank to 35 mL. Expected: "Leaves 25 mL · good for 1 hour". Tap Formula to save.
     - Expected: Today's Last fed card shows "Bottle good for 59 min · 25 mL left" (or 60), and it counts down by the minute.
     - The hour runs from the time of that feed, not from when you logged it: log one with the time set 20 minutes ago and the card starts near "40 min".
 
 66. **A leftover feed keeps the first bottle's hour.** About 10 minutes later, open Add > Bottle again.
-    - Expected: a Formula choice with "From the leftover, 25 mL" (picked) and "New bottle". The row says "25 mL in the bottle", Drank starts at 25 mL, and the line under it says "Leaves … · keeps its hour".
-    - Set Drank to 15 mL and tap Formula. Expected: Today shows "Bottle good for … min · 10 mL left", and the minutes keep counting from the first bottle's time. They don't start again at 60.
-    - Optional: open Add > Bottle and choose "New bottle". Expected: Drank starts again at 60 mL and the line says "good for 1 hour". Saving it replaces the old leftover, and Today counts down the new bottle.
+    - Expected: a Formula choice with "From the leftover, 25 mL" (picked) and "New bottle". The row says "25 mL in the bottle" and Drank starts at 25 mL, so the line under it says "Nothing left over".
+    - Set Drank to 15 mL. Expected: the line says "Leaves 10 mL · keeps its hour". Tap Formula. Expected: Today shows "Bottle good for … min · 10 mL left", and the minutes keep counting from the first bottle's time. They don't start again at 60.
+    - Optional: open Add > Bottle and choose "New bottle". Expected: "Made 60 mL" again, and Drank starts at the last feed's amount (15 mL here), so set it to what you want; with some left, the line says "good for 1 hour". Close the panel without saving to keep step 67 on the first bottle. (Saved, it replaces the old leftover, and step 67 then follows the new bottle's amount and hour.)
 
 67. **Let it pass the hour.** Leave the card from step 66 until its hour runs out.
     - Expected: right at the hour (not up to 30 seconds later), the line turns to "Bottle past 1 hour · Toss the 10 mL left". About 30 minutes after that it goes on its own. A new formula bottle makes it go at once. There is no notification.
@@ -56,8 +56,8 @@ These need a born baby. The usual bottle is saved with the baby, so setting it o
     - Expected: both log on this phone and Today counts down as online.
     - Turn Airplane Mode off and wait for a sync. Expected: the other phone shows one bottle and one leftover feed, not two and not refused, and the same countdown. Settings > Sync & recovery has nothing waiting.
 
-72. **A breast-milk bottle is unaffected.** Open Add > Bottle, set an amount and tap Breast milk.
-    - Expected: it saves as before. No "Made" row, no "Leaves …" line and no countdown. Nursing and "other" feeds don't count down either. A formula bottle already counting down keeps its line.
+72. **A breast-milk bottle is unaffected.** Open Add > Bottle. With a usual size set, the panel shows the "Made" and "Leaves" lines before you pick a milk; tapping a milk saves straight away. Set an amount and tap Breast milk.
+    - Expected: the saved breast-milk feed doesn't start a countdown or change one that's running: a formula bottle already counting down keeps its line and amount. Nursing and "other" feeds don't count down either.
 
 73. **Ask on a busy day.** On a day with more than 12 entries in the last 24 hours, open Ask and ask "Summarize the last 24 hours".
     - Expected: an answer, with its numbered references (it can now cite more than 12 entries).
@@ -69,20 +69,22 @@ These need a born baby. The usual bottle is saved with the baby, so setting it o
     - Open Add > Bottle a minute before a leftover's hour ends, leave "From the leftover" picked, and wait past the hour before tapping Formula. Expected: the choice doesn't vanish while the panel is open. It saves what she drank with no link, and Today shows no "good for" afterwards.
     - At a large text size, the countdown line and the panel's lines wrap instead of being cut off.
 
+74a. **Put the usual bottle back.** Open Settings > Your little ones > the baby > Edit details > "Change usual bottle". Set it back to what step 64 noted, or tap "Clear usual bottle" if it was "not set". It's shared with the baby, so this resets it for both phones.
+
 ## Also new in build 93
 
 75. **The Feeding widget.** On the medium home widget, with no feed running:
     - Expected: Bottle, Left and Right. The side to offer next is the filled button, and "Left next" (or "Right next") stays under the feed line.
     - Tap Bottle. Expected: Håfa Baby opens on Add with the Bottle panel open.
     - Tap Left. Expected: a breastfeed starts on the left, with Undo as before. While it runs: Pause/Resume on top, Switch and Stop below.
-    - Start a feed on the other phone, then tap Switch on this phone's widget. Expected: it switches, even with no Live Activity on this phone.
+    - Stop that feed. Then start a new feed on the other phone and wait until it shows on this phone's widget. Tap Switch on this phone's widget. Expected: it switches, even with no Live Activity on this phone.
 
 76. **One-tap logs reach the other phone quickly.** With the app open on both phones, log a wet diaper with one tap on Leon's phone.
     - Expected: it shows on Kami's phone within a few seconds, not after 10 to 25 seconds.
     - Tap Undo on Leon's phone. Expected: it goes on both phones.
     - Log another, change it on Kami's phone (for example add a note), then tap Undo on Leon's. Expected: "Changed on the other phone. Still delete?"
 
-77. **Stats opens on At a glance.** Open Tracker > Stats.
+77. **Stats opens on At a glance.** This needs a baby being logged for, with at least two full days of logs. Open Tracker > Stats and make sure the range is 7 days (the default after sign-in; a range picked earlier can stay, and at 24 hours Stats shows no daily averages and no Busiest times).
     - Expected: the first card is At a glance (feeds, wet diapers and sleep a day, each "based on N logged days of M"), then Busiest times. Doctor summary, Daily patterns, Compare days and Measurements & growth sit under More reports at the bottom.
     - Tap Wet diapers. Expected: its logs open with the Pee filter.
     - On the other phone, log a feed. Expected: Stats updates on its own without leaving the screen.
