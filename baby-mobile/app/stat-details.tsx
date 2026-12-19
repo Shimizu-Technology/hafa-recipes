@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useLocalSearchParams } from "expo-router";
+import { View } from "react-native";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
 import { assignmentLabel } from "../lib/spaces";
 import { recordDay, keyDate, clockIn } from "../lib/tracker";
 import { choiceWindow } from "../lib/stats-choice";
-import { matchesStat, sleepStart, type StatRange, statFilters, statRows, statTitles, statWindow, type StatKind } from "../lib/stat-details";
+import { feedExtras, filterLabel, matchesStat, sleepStart, type StatRange, statCount, statDays, statFilters, statRows, statTitles, statWindow, type StatKind } from "../lib/stat-details";
 import { Button, Copy, FilterChips, Grouped, Loading, Notice, Screen } from "@/components/ui";
 import { trackers } from "../lib/trackers";
 import { RecordRow } from "@/components/record-row";
@@ -33,7 +34,10 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
   const b = useBaby(), zone = b.state.bootstrap?.profile.timezone,
     // Starts as the window Stats opened, then follows the range she picks here, which Stats also shows on going back.
     [range, setRange] = useState(opened);
-  const choices = kind === "diaper" || kind === "feeding" ? statFilters[kind] : kind === "custom" ? ["All", ...trackers.flatMap(t => t.about === "her" && t.dataLabel ? [t.dataLabel] : [])] : [];
+  const choices = kind === "diaper" ? statFilters.diaper
+    // A link for all bottles (Compare days) keeps that choice as one more chip.
+    : kind === "feeding" ? [...statFilters.feeding, ...(initial && feedExtras.includes(initial) ? [initial] : [])]
+    : kind === "custom" ? ["All", ...trackers.flatMap(t => t.about === "her" && t.dataLabel ? [t.dataLabel] : [])] : [];
   const [filter, choose] = useState(initial && choices.includes(initial) ? initial : "All");
   const [limit, show] = useState(40);
   const care = useTodayCare({ kinds: [kind], child: kind === "custom" ? null : child, poll: false, pages: 50, limit: 5000,
@@ -42,25 +46,29 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
   // A background sync can supersede the initial request before a first page arrives.
   const offline = !care.read && (care.error || (care.stale && !care.loading));
   const rows = statRows(care.all, kind, child, b.owner, range, filter);
+  const today = recordDay(new Date().toISOString(), zone);
   const date = (at: number) => keyDate(recordDay(new Date(at).toISOString(), zone)).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   return <Screen title={statTitles[kind]} back onRefresh={care.refresh}>
     {kind !== "custom" && <Copy kind="label">{name}</Copy>}
-    <StatsRangePicker label="Date range" selected={!own} today={recordDay(new Date().toISOString(), zone)} onChoose={choice => {
+    <StatsRangePicker label="Date range" selected={!own} today={today} onChoose={choice => {
       const next = choiceWindow(choice, new Date(), zone);
       // The chips light up only with a window the list now shows.
       if (next) { leave(false); setRange(next); show(40); }
     }} />
     <Copy kind="small" tone="muted">{date(range.from)} {clockIn(new Date(range.from), zone)} – {date(range.to)} {clockIn(new Date(range.to), zone)}</Copy>
-    {!!choices.length && <FilterChips label="Show" value={filter} options={choices.map(value => ({ label: kind === "custom" ? trackers.find(t => t.dataLabel === value)?.label ?? value : value, value }))}
+    {!!choices.length && <FilterChips label="Show" value={filter} options={choices.map(value => ({ label: kind === "custom" ? trackers.find(t => t.dataLabel === value)?.label ?? value : filterLabel(value), value }))}
       onChange={value => { choose(value); show(40); }} />}
-    {care.read && <Copy kind="small" tone="muted">Logs load separately. If entries changed, refresh Stats to update the totals.</Copy>}
     {!!offline && <Notice error>{care.error || "Couldn’t refresh logs."} Only logs on this phone are shown.</Notice>}
     {care.incomplete ? <Notice>Some entries may be missing. Refresh or choose a shorter range.</Notice>
       : care.multiPage && <Notice>This list may miss logs changed while loading. Pull down to refresh.</Notice>}
     {!care.read && !offline ? <Loading label="Loading logs…" /> : rows.length ? <>
-      <Copy kind="small">{rows.length} {rows.length === 1 ? "entry" : "entries"} · Newest first</Copy>
-      <Grouped>{rows.slice(0, limit).map(record => <RecordRow key={record.id} record={record} wrap
-        pending={b.state.outbox.some(m => m.type === "save" && m.record.id === record.id)} />)}</Grouped>
+      <Copy kind="small">{statCount(rows.length, kind)} · Newest first</Copy>
+      {/* Each day under its own header with its count, so the rows need only their time (#6). */}
+      {statDays(rows, kind, today, zone, limit).map(day => <View key={day.key} style={{ gap: 8 }}>
+        <Copy numeric kind="label">{`${day.title} · ${day.count}`}</Copy>
+        <Grouped>{day.rows.map(record => <RecordRow key={record.id} record={record} wrap underDay
+          pending={b.state.outbox.some(m => m.type === "save" && m.record.id === record.id)} />)}</Grouped>
+      </View>)}
       {rows.length > limit && <Button secondary title="Show older entries" onPress={() => show(limit + 40)} />}
     </> : <Copy>{offline || care.incomplete ? "No matches in the available logs." : "No matching entries in this range."}</Copy>}
   </Screen>;

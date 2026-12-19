@@ -76,6 +76,7 @@ it("shows a born baby's photo, next visit, last growth, shots, firsts and Birth 
     // Her own visit on no baby isn't the baby's.
     ["Next visit", expect.stringMatching(/^2-week checkup\n/)],
     ["Measurements & growth", "7 lb 4 oz · 1-week checkup, Dec 5"],
+    ["Stats", "Feeds, diapers and sleep by day"],
     ["Shots", "1 shot · latest Hep B, Dec 1"],
     ["Firsts", "1 first · latest First smile, Dec 7"],
     ["Birth record", "Born Dec 1 · 7 lb 8 oz"],
@@ -83,7 +84,9 @@ it("shows a born baby's photo, next visit, last growth, shots, firsts and Birth 
   for (const row of rows()) await act(async () => row.onPress());
   expect(m.open).toHaveBeenCalledWith(m.upcoming[1]);
   expect(m.push.mock.calls.map(([to]) => to)).toEqual([
-    { pathname: "/growth", params: { child: "mia" } }, { pathname: "/well-visits", params: { child: "mia" } }, { pathname: "/milestones", params: { child: "mia" } },
+    // Stats opens over this page, on this baby, so Back comes here.
+    { pathname: "/growth", params: { child: "mia" } }, { pathname: "/day", params: { child: "mia", view: "stats" } },
+    { pathname: "/well-visits", params: { child: "mia" } }, { pathname: "/milestones", params: { child: "mia" } },
     { pathname: "/birth-record", params: { id: "mia" } }]);
   await act(async () => renderer!.root.findByProps({ accessibilityHint: "Opens Photos & papers" }).props.onPress());
   expect(m.push).toHaveBeenLastCalledWith({ pathname: "/photos", params: { child: "mia" } });
@@ -97,7 +100,7 @@ it("says what's missing on each card rather than leaving one out, and Add a visi
   setup(mia({ details: {} }));
   await mount(mia({ details: {} }));
   expect(renderer!.root.findByProps({ accessibilityHint: "Opens Photos & papers" }).props.accessibilityLabel).toBe("No photos yet");
-  expect(rows().map((row) => row.detail)).toEqual(["No visit booked\nAdd a visit", "Nothing measured yet", "None recorded yet", "None yet", "Born Dec 1"]);
+  expect(rows().map((row) => row.detail)).toEqual(["No visit booked\nAdd a visit", "Nothing measured yet", "Feeds, diapers and sleep by day", "None recorded yet", "None yet", "Born Dec 1"]);
   await act(async () => rows()[0].onPress());
   expect(m.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "event", day: "2026-12-09", child: "mia" } });
 });
@@ -139,7 +142,7 @@ describe("a caregiver", () => {
     setup(theirs, caregiverSpaces); filled();
     await mount(theirs);
     expect(renderer!.root.findByType("Screen" as never).props.action).toBeUndefined();
-    expect(rows().map((row) => row.title)).toEqual(["Next visit", "Measurements & growth", "Shots", "Firsts"]);
+    expect(rows().map((row) => row.title)).toEqual(["Next visit", "Measurements & growth", "Stats", "Shots", "Firsts"]);
   });
   it("sees only a photo a parent showed them as the latest, never a parent-only one or the hospital's papers", () => {
     const at = (day: number) => `2026-12-0${day}T02:00:00Z`,
@@ -198,7 +201,7 @@ it("draws every card from the start, so what arrives later moves nothing (UI-07)
   // Each row keeps its number of detail lines, empty or filled: the visit's name and time get one each.
   const lines = () => rows().map((row) => [row.detailLines, row.detail.split("\n").length]);
   const empty = lines();
-  expect(empty).toEqual([[2, 2], [1, 1], [1, 1], [1, 1], [1, 1]]);
+  expect(empty).toEqual([[2, 2], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1]]);
   await expectNothingAboveMoves(renderer!, birth, () => { filled(); renderer!.update(<BabyOverview child={mia()} />); }, { fixed: frame });
   expect(renderer!.root.findAll((n) => String(n.type) === "SavedThumb")).toHaveLength(1);
   expect(lines()).toEqual(empty);
@@ -207,7 +210,7 @@ it("draws every card from the start, so what arrives later moves nothing (UI-07)
 it("lets every line wrap at large text, where the rows stack, rather than cut a visit's time off", async () => {
   setup(mia()); filled(); m.fontScale = 2;
   await mount(mia());
-  expect(rows().map((row) => row.detailLines)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  expect(rows().map((row) => row.detailLines)).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
 });
 
 describe("one At birth everywhere (D7 review)", () => {
@@ -259,7 +262,7 @@ describe("each child's home (#1205)", () => {
   it("a newborn's page leads with growth and firsts, then every other place, each for this baby", async () => {
     setup(mia()); filled();
     await mount(mia());
-    expect(titles()).toEqual(["Next visit", "Measurements & growth", "Shots", "Firsts", "Birth record", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
+    expect(titles()).toEqual(["Next visit", "Measurements & growth", "Stats", "Shots", "Firsts", "Birth record", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
     for (const title of ["Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]) await act(async () => rows().find((row) => row.title === title)!.onPress());
     // Journal and lists open on this child too (#1206), so nothing she writes from them starts for a sibling.
     expect(m.push.mock.calls.map(([to]) => to)).toEqual([
@@ -282,7 +285,7 @@ describe("each child's home (#1205)", () => {
       milestone: [hers(brother, "bike", "milestone", "2026-11-20T02:00:00Z", { custom: true }, "Rode a bike")],
     };
     await mount(brother);
-    expect(titles()).toEqual(["Next visit", "Shots", "Visits & results", "Doctor summary", "Measurements & growth", "Firsts & memories", "Birth record", "Care logs", "Journal", "Lists & routines"]);
+    expect(titles()).toEqual(["Next visit", "Shots", "Visits & results", "Doctor summary", "Measurements & growth", "Stats", "Firsts & memories", "Birth record", "Care logs", "Journal", "Lists & routines"]);
     expect(line("Shots")).toBe("1 shot · latest DTaP, Aug 10, 2020");
     // His last measurement is from when he was a baby: shown as that, never carried forward.
     expect(line("Measurements & growth")).toBe("11 lb 0 oz · Aug 10, 2020");
@@ -299,7 +302,7 @@ describe("each child's home (#1205)", () => {
     await mount(theirs);
     expect(renderer!.root.findByType("Screen" as never).props.action).toBeUndefined();
     expect(chips()).toHaveLength(1);
-    expect(titles()).toEqual(["Next visit", "Measurements & growth", "Shots", "Firsts", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
+    expect(titles()).toEqual(["Next visit", "Measurements & growth", "Stats", "Shots", "Firsts", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
   });
 
   it("an expecting sibling has the cards that start at birth, and only the family's places below", async () => {
@@ -336,7 +339,7 @@ describe("each child's home (#1205)", () => {
     setup(mia()); m.baby.state.bootstrap.children.push(kai()); filled();
     await mount(mia());
     expect(chips()).toHaveLength(0);
-    expect(titles()).toEqual(["Next visit", "Measurements & growth", "Shots", "Firsts", "Birth record"]);
+    expect(titles()).toEqual(["Next visit", "Measurements & growth", "Stats", "Shots", "Firsts", "Birth record"]);
     expect(renderer!.root.findAll((n) => String(n.type) === "Grouped")).toHaveLength(1);
   });
 });

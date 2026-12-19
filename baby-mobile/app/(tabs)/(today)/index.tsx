@@ -213,8 +213,9 @@ export default function Today() {
       {timer ? <LegacyTimer />
         : child && showCare ? (!feedsShow && !running ? null : <CareGlance child={child} rows={latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}
           whoLogged={(row) => loggedWord(row, b.state.bootstrap, b.owner)} />) : null}
-      {showCare && !!todayWords && <PressTarget accessibilityRole="button" accessibilityLabel={todayLine} accessibilityHint="Opens today in Tracker"
-        onPress={() => router.navigate({ pathname: "/tracker", params: { day: dayKey(today), at: String(Date.now()) } })}
+      {showCare && !!todayWords && <PressTarget accessibilityRole="button" accessibilityLabel={todayLine} accessibilityHint="Opens Stats in Tracker"
+        // To the numbers behind the line. Today's own logs are the Tracker tab's first view, one tap away already (#11).
+        onPress={() => router.navigate({ pathname: "/tracker", params: { view: "stats", at: String(Date.now()) } })}
         style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 4 }}>
         <View style={{ flexShrink: 1 }}><Copy numeric kind="small" tone="muted">{todayLine}</Copy></View>
         <Icon name="chevron-forward" size={16} color={c.muted} />

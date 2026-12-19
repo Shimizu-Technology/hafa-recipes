@@ -12,7 +12,7 @@ import { datedOnly } from "../lib/well-visits";
 import { contractionDetail } from "../lib/contractions";
 import { kickDetail } from "../lib/kicks";
 import { journalName, journalPreview } from "../lib/journal-title";
-import { keyDate, recordDay } from "../lib/tracker";
+import { clockIn, keyDate, recordDay } from "../lib/tracker";
 import { useBaby } from "@/lib/context";
 import { Text, View } from "react-native";
 import { Image } from "expo-image";
@@ -41,7 +41,9 @@ export const kindIcon: Record<Kind, IconName> = {
   event: "calendar-outline",
 };
 /** Its tracker's icon. A shot has none, and keeps the medical cross. */
-export const recordIcon = (record: Pick<BabyRecord, "kind" | "data">): IconName => (record.kind === "custom" && trackerFor(record)?.icon) || (isConcern(record) ? "medical-outline" : isMoment(record) ? "sparkles-outline" : kindIcon[record.kind]);
+export const recordIcon = (record: Pick<BabyRecord, "kind" | "data">): IconName => (record.kind === "custom" && trackerFor(record)?.icon) || (isConcern(record) ? "medical-outline" : isMoment(record) ? "sparkles-outline"
+  // A breastfeed isn't a bottle.
+  : record.kind === "feeding" && record.data.method === "breast" ? "care:mother-nurse" : kindIcon[record.kind]);
 /** Journal entries and doctor questions lead with their date, not the same glyph on every row. Decorative: the row says the time. */
 export function DateBlock({ iso }: { iso: string }) {
   const c = useColors(), date = new Date(iso);
@@ -68,7 +70,8 @@ function JournalThumb({ saved, waiting, onKnown, journalOnly, label }: {
 }
 /** `now` lets a screen share one clock between rows and its summary so durations agree. */
 /** `onPress` replaces opening the entry, for a list that opens each one somewhere else (No child assigned opens its editor). */
-export function RecordRow({ record, pending = false, now, onPress, wrap }: { record: BabyRecord; wrap?: boolean; pending?: boolean; now?: Date; onPress?: () => void }) {
+/** `underDay`: a log under its day's header on one baby's page, so it gives the time alone, without its day, kind or baby. */
+export function RecordRow({ record, pending = false, now, onPress, wrap, underDay }: { record: BabyRecord; wrap?: boolean; pending?: boolean; now?: Date; onPress?: () => void; underDay?: boolean }) {
   // Bumped once a thumbnail learns an item's type, so a file it reads isn't an image becomes "1 paper" and is passed by.
   const [, learned] = useState(0);
   const baby = useBaby(), bootstrap = baby.state.bootstrap, children = bootstrap?.children ?? [],
@@ -83,7 +86,7 @@ export function RecordRow({ record, pending = false, now, onPress, wrap }: { rec
     // A concern or moment with only a photo has no words of its own, and goes by what it is.
     title = dated ? record.title : summary || record.data.label || (record.kind === "journal" ? journalName(record) || named : label) || kindWord(record.kind),
     // Whose, told apart from a sibling with the same name, and said when that profile is no longer here (#1206).
-    child = children.length > 1 && record.child_id ? ((one) => one ? assignmentLabel(one, bootstrap!) : "Profile no longer available")(children.find((c) => c.id === record.child_id)) : undefined,
+    child = !underDay && children.length > 1 && record.child_id ? ((one) => one ? assignmentLabel(one, bootstrap!) : "Profile no longer available")(children.find((c) => c.id === record.child_id)) : undefined,
     preview = record.kind === "journal" ? journalPreview(record) : "",
     waiting = waitingFiles(baby.state, record),
     savedPhoto = record.kind === "journal" ? record.data.attachment_ids?.find((id) => !knownNotPhoto(id)) : undefined,
@@ -93,7 +96,8 @@ export function RecordRow({ record, pending = false, now, onPress, wrap }: { rec
     onPress={() => router.push({ pathname: "/event/[id]", params: { id: record.id } })} />;
   const details = [
     dated ? record.data.label ?? kindWord(record.kind)
-      : quick ? label
+      // Under a day's header the summary says what it was ("Bottle · Breast milk · 75 mL"), so "Bottle" isn't said again.
+      : quick ? (underDay && summaryHoldsTitle(record.kind, record.title, summary) ? "" : label)
       : tracker ? (summaryHoldsTitle(record.kind, record.title, summary) || record.title === title ? "" : record.title)
       : named ? (title === named ? "" : named)
       : record.data.provenance === "clinician_instruction" ? "From your doctor" : preview ? "" : kindWord(record.kind),
@@ -102,7 +106,8 @@ export function RecordRow({ record, pending = false, now, onPress, wrap }: { rec
     photoWords(record, waiting),
     preview,
     !tracker || quick ? "" : record.kind === "contraction" ? contractionDetail(record, now) : record.kind === "kick_session" ? kickDetail(record, now) : record.body.trim().split("\n")[0],
-    dated ? keyDate(recordDay(record.occurred_at, bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }) : record.kind === "journal" || record.kind === "question" ? timeBesideDate(record.occurred_at, now, clock) : friendlyTime(record.occurred_at, now, clock),
+    dated ? keyDate(recordDay(record.occurred_at, bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
+      : underDay ? clockIn(new Date(record.occurred_at), clock) : record.kind === "journal" || record.kind === "question" ? timeBesideDate(record.occurred_at, now, clock) : friendlyTime(record.occurred_at, now, clock),
     whoseLog(record),
     child,
     visibilityWord(record, bootstrap),

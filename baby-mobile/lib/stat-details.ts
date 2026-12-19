@@ -1,7 +1,7 @@
 import type { BabyRecord } from "./models";
 import { hasPoo } from "./care-format";
 import { trackerFor } from "./trackers";
-import { dayRange } from "./tracker";
+import { dayRange, dayTitle, recordDay } from "./tracker";
 
 export const statTitles = {
   feeding: "Feeds", diaper: "Diapers", sleep: "Sleep", contraction: "Contractions", kick_session: "Kicks", custom: "Your logs",
@@ -9,8 +9,13 @@ export const statTitles = {
 export type StatKind = keyof typeof statTitles;
 export const statFilters = {
   diaper: ["All", "Poo", "Pee", "Dry"],
-  feeding: ["All", "Breast", "Bottle", "Other"],
+  // "Breast" is nursing, as older links say it. Breast milk and Formula are bottles.
+  feeding: ["All", "Breast", "Breast milk", "Formula"],
 };
+/** Filters a link can still open with (Compare days' bottles), shown as one more chip only then. */
+export const feedExtras = ["Bottle", "Other"];
+const filterWords: Record<string, string> = { Breast: "Nursing", Bottle: "All bottles", Other: "Other feeds" };
+export const filterLabel = (value: string) => filterWords[value] ?? value;
 
 // Clip partial days to the server's original interval, including a rolling 24 hours.
 export function statWindow(range: { start: string; end: string }, day?: string, zone?: string | null) {
@@ -39,10 +44,36 @@ export function matchesStat(row: BabyRecord, kind: StatKind, child: string | nul
   if (at < range.from) return kind === "sleep" && at >= sleepStart(range) && (!d.end_at || Date.parse(d.end_at) > range.from);
   if (filter === "All") return true;
   if (kind === "diaper") return filter === "Poo" ? hasPoo(d.type) : filter === "Pee" ? d.type === "wet" || d.type === "both" : d.type === "dry";
-  return kind === "feeding" && d.method === filter.toLowerCase();
+  if (kind !== "feeding") return false;
+  if (filter === "Breast milk" || filter === "Formula") return d.method === "bottle" && d.contents === (filter === "Formula" ? "formula" : "breast_milk");
+  return d.method === filter.toLowerCase();
 }
 
 export function statRows(rows: readonly BabyRecord[], kind: StatKind, child: string | null, owner: string,
   range: StatRange, filter: string) {
   return rows.filter(row => matchesStat(row, kind, child, owner, range, filter));
+}
+
+const nouns: Record<StatKind, [string, string]> = {
+  feeding: ["feed", "feeds"], diaper: ["diaper", "diapers"], sleep: ["sleep", "sleeps"], contraction: ["contraction", "contractions"],
+  kick_session: ["session", "sessions"], custom: ["entry", "entries"],
+};
+export const statCount = (n: number, kind: StatKind) => `${n} ${nouns[kind][n === 1 ? 0 : 1]}`;
+
+/**
+ * Rows under the day each happened on, in the family's zone and the order given: "Today · 6 feeds". Only the first `limit`
+ * rows are listed, but a day's count is all of its rows, so a day cut short by "Show older entries" still says its total.
+ */
+export function statDays(rows: readonly BabyRecord[], kind: StatKind, today: string, zone?: string | null, limit = Infinity) {
+  const days = new Map<string, BabyRecord[]>();
+  for (const row of rows) {
+    const key = recordDay(row.occurred_at, zone), list = days.get(key);
+    if (list) list.push(row); else days.set(key, [row]);
+  }
+  let left = limit;
+  return [...days].flatMap(([key, list]) => {
+    const shown = list.slice(0, Math.max(0, left));
+    left -= shown.length;
+    return shown.length ? [{ key, title: dayTitle(key, today), count: statCount(list.length, kind), rows: shown }] : [];
+  });
 }
