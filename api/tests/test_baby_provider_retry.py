@@ -132,6 +132,44 @@ async def test_no_try_starts_after_the_time_limit(harness, monkeypatch):
         await harness.old_answer()
     assert harness.tries == 1 and harness.slept == []
 
+async def test_waiting_only_for_the_checks_verdict_is_not_counted_against_the_retry_window(monkeypatch):
+    # The round waited for a passing verdict (no room beside the check), then its first try came back busy. The old
+    # sequential path started the retry clock after the verdict, so the next try still goes.
+    now = [0.0]
+    monkeypatch.setattr(provider, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(provider, "RETRY_DELAYS", (0.5, 1.5))
+    sleeps, tries = [], []
+
+    async def sleep(delay):
+        sleeps.append(delay)
+        now[0] += delay
+
+    monkeypatch.setattr(provider.asyncio, "sleep", sleep)
+
+    async def attempt():
+        tries.append(now[0])
+        if len(tries) == 1:
+            async with provider.waiting_for_verdict():
+                now[0] += 15  # The verdict wait.
+            now[0] += 6  # The try itself.
+            raise provider.ProviderBusy("busy")
+        return "answered"
+
+    assert await provider.with_retries("baby_ask", attempt) == "answered"
+    assert len(tries) == 2 and sleeps == [0.5]
+    # Real answer work still counts: past the window without any verdict wait, no try starts.
+    now[0], tries[:] = 0.0, []
+
+    async def slow():
+        tries.append(now[0])
+        now[0] += provider.RETRY_WINDOW_SECONDS
+        raise provider.ProviderBusy("busy")
+
+    with pytest.raises(provider.ProviderBusy):
+        await provider.with_retries("baby_ask", slow)
+    assert len(tries) == 1
+
+
 async def test_actual_call_reserves_all_output_and_settles_metered_invalid_result(harness, monkeypatch):
     tracker = Tracker()
     tracker.fail = Mock()

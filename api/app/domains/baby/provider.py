@@ -12,6 +12,7 @@ import logging
 import math
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -271,18 +272,37 @@ def provider_failure(failure):
     return error
 
 
+# Time a call's tries spent only waiting for the question check's verdict, which the sequential path spent before
+# its retry clock started: it isn't answer work, so it doesn't count against the window.
+_verdict_waited: ContextVar = ContextVar("baby_verdict_waited", default=None)
+
+
+@asynccontextmanager
+async def waiting_for_verdict():
+    paused, waited = time.monotonic(), _verdict_waited.get()
+    try:
+        yield
+    finally:
+        if waited is not None:
+            waited[0] += time.monotonic() - paused
+
+
 async def with_retries(capability, attempt):
     if capability not in RETRIED:
         return await attempt()
-    started = time.monotonic()
-    for delay in RETRY_DELAYS:
-        try:
-            return await attempt()
-        except ProviderBusy:
-            if time.monotonic() - started + delay > RETRY_WINDOW_SECONDS:
-                raise
-            await asyncio.sleep(delay)
-    return await attempt()
+    started, waited = time.monotonic(), [0.0]
+    token = _verdict_waited.set(waited)
+    try:
+        for delay in RETRY_DELAYS:
+            try:
+                return await attempt()
+            except ProviderBusy:
+                if time.monotonic() - started - waited[0] + delay > RETRY_WINDOW_SECONDS:
+                    raise
+                await asyncio.sleep(delay)
+        return await attempt()
+    finally:
+        _verdict_waited.reset(token)
 
 
 class BabyProvider:
@@ -335,7 +355,10 @@ class BabyProvider:
                     reservation = await reserve_ask(capability, call, consent_only=self.old_path, keep=beside.keep)
                 except NoRoomBeside:
                     # Someone took the room the check's retries need since the round was let start: wait, as before.
-                    await beside.wait()
+                    async with waiting_for_verdict():
+                        await beside.wait()
+                    # Consent or family access may have changed while it waited: ask again before reserving.
+                    await self.admitted(capability)
                     reservation = await reserve_ask(capability, call, consent_only=self.old_path)
             else:
                 reservation = await reserve_ask(capability, call, consent_only=self.old_path)
