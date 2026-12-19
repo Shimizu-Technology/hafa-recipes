@@ -2,7 +2,7 @@ import React from "react";
 import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { askDraftKey, askPatience, askUnreachable, pollDelay, useAskSession, type AskContext } from "./use-ask-session";
-import { ApiError, askWorking } from "./api";
+import { ApiError, askFailedMessage, askWorking } from "./api";
 import { OfflineAccount, type OfflineSession } from "./offline-account";
 const reloadSaves = new Set<() => Promise<unknown>>();
 const offlineSession: OfflineSession = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {},
@@ -889,7 +889,7 @@ type Reply = Awaited<ReturnType<ReturnType<typeof setup>["api"]["chat"]>>;
 it.each([
   ["a 403", () => new ApiError("This action is unavailable. Check your account and AI permission.", 403), "unavailable"],
   ["a 429", () => new ApiError("Please wait a moment before trying again.", 429), "wait a moment"],
-  ["a 503", () => new ApiError("Håfa Baby could not save this change. It is safe on this phone. Retry later.", 503), "Retry later"],
+  ["a 503", () => new ApiError(askFailedMessage, 503), "Try again in a minute"],
   ["a 409 refusal", () => new ApiError("Another answer is processing; let it finish before asking again", 409), "Another answer"],
   ["an offline reply", offlineFailure, "You’re offline"],
 ] as const)("shows %s that arrives while she's away when she's back, without sending again", async (name, failure, says) => {
