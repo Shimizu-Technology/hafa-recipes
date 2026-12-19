@@ -1,7 +1,7 @@
 """Content-free durable paid admission; no provider retry can evade the ceiling."""
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal
 from typing import NamedTuple
@@ -31,6 +31,7 @@ GLOBAL_DAILY_CAP = 10_000_000
 OWNER_DAILY_CAP = 6_000_000
 MAX_ATTEMPTS = 100
 LOCK_ID = 7340052
+SETTLE_LOCK_TIMEOUT = "5s"  # Settle's SET LOCAL lock_timeout: how long it waits for LOCK_ID.
 LEGACY_MAX_OUTPUT = 2400
 
 
@@ -215,6 +216,19 @@ class Reservation:
     owner: str
     amount: int
     model: str
+    # What the day had left once this was held: the owner's Ask attempts, the owner's dollars and everyone's dollars.
+    # Set by ``reserve_ask``, under the same lock as the reservation.
+    room: tuple[int, int, int] | None = None
+
+
+def leaves_room(reservation, *, retries, beside):
+    """Whether the day still had room, once reservation was held, for ``retries`` more tries of the same call and for
+    each call in ``beside``, given as its upper bound in micro-USD: an attempt each, and every dollar."""
+    if reservation.room is None:
+        return False
+    attempts, owner_microusd, global_microusd = reservation.room
+    need = retries * reservation.amount + sum(beside)
+    return attempts >= retries + len(beside) and min(owner_microusd, global_microusd) >= need
 
 
 async def settle(reservation, response, *, extra_cost=0, sessions=None):
@@ -265,6 +279,8 @@ async def settle(reservation, response, *, extra_cost=0, sessions=None):
                         + extra_cost).to_integral_value(rounding=ROUND_CEILING)))
     try:
         async with (sessions or AsyncSessionLocal)() as db:
+            # A held lock fails the settlement (and keeps the reservation) instead of stalling the request behind it.
+            await db.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": SETTLE_LOCK_TIMEOUT})
             await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK_ID})
             await db.execute(update(BabyAIAdmission).where(
                 BabyAIAdmission.id == reservation.id,
@@ -349,4 +365,6 @@ async def reserve_ask(capability, call, *, sessions=None, consent_only=False):
             )
         )
         await db.commit()
-    return reservation
+    return replace(reservation, room=(
+        ASK_MAX_ATTEMPTS - owner_count - 1, OWNER_DAILY_CAP - owner_total - amount, GLOBAL_DAILY_CAP - total - amount,
+    ))

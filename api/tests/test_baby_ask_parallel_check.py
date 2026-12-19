@@ -4,17 +4,21 @@ No paid call: the stub answers at the HTTP layer, and each call here waits for i
 """
 
 import asyncio
+import contextlib
 import gc
 import json
 import logging
+import time
+from uuid import uuid4
 
+import anyio
 import httpx
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app import ai_governance
-from app.domains.baby import ask_check, ask_timing, budget, provider
+from app.domains.baby import ask_check, ask_timing, ask_v2, budget, provider
 from app.domains.baby.ask_safety import (
     CANT_ANSWER,
     CHECK_FAILED,
@@ -248,7 +252,8 @@ async def test_the_timing_line_shows_the_check_and_the_round_overlapping(baby_ap
     # untimed steps between phases; half of it is left for those.
     others = sum(line[f"{phase}_ms"] or 0 for phase in ("pre_model", "answer_check", "publish"))
     window = line["total_ms"] - others
-    assert max(check, round_ms) <= window < check + round_ms - 500
+    # Each figure is rounded to whole milliseconds on its own, so the lower bound allows a few of them.
+    assert max(check, round_ms) - 5 <= window < check + round_ms - 500
 
 
 @pytest.mark.parametrize("where", ["settle", "record"])
@@ -365,3 +370,247 @@ async def test_a_client_that_leaves_cancels_both_and_the_paid_round_still_settle
     assert_ledger_matches(paced, admissions)
     assert ("cancelled", "check") in paced.events and paced.ended["check"].is_set() and release.is_set()
     assert await reported(loop_errors) == []
+
+
+@contextlib.contextmanager
+def loop_ticks():
+    """How many times the event loop runs its ready callbacks: a task that is woken again and again shows here."""
+    loop = asyncio.get_running_loop()
+    real, ticks = loop._run_once, [0]
+
+    def counted():
+        ticks[0] += 1
+        real()
+
+    loop._run_once = counted
+    try:
+        yield ticks
+    finally:
+        del loop._run_once
+
+
+async def slow_write(written, name, seconds=0.2):
+    await asyncio.sleep(seconds)  # A settlement or an invocation record, as long as a slow database makes it.
+    written.append(name)
+    return name
+
+
+# Each of these takes 200 ms of waiting. A task woken on every tick of the loop takes hundreds; an idle one, a few.
+TICKS_WHILE_WAITING = 40
+
+
+@pytest.mark.parametrize("how", ["cancel", "move_on_after"])
+async def test_an_anyio_cancel_during_the_bookkeeping_write_ends_its_own_scope_without_spinning(how):
+    written, leaked = [], None
+    with loop_ticks() as ticks:
+        try:
+            with anyio.move_on_after(0.05) if how == "move_on_after" else anyio.CancelScope() as scope:
+                if how == "cancel":
+                    asyncio.get_running_loop().call_later(0.05, scope.cancel)
+                await provider.finish_uncancelled(slow_write(written, "settle"))
+                pytest.fail("The cancel was lost")
+        except asyncio.CancelledError as raw:
+            leaked = raw
+    # The scope took back its own cancel: nothing raw got past it, as it would through Starlette's task group.
+    assert leaked is None and scope.cancelled_caught
+    assert written == ["settle"] and ticks[0] < TICKS_WHILE_WAITING
+
+
+@pytest.mark.parametrize("when", ["while_the_check_runs", "while_the_round_is_joined"])
+async def test_an_anyio_cancel_through_the_question_check_joins_both_writes_and_ends_its_scope(monkeypatch, when):
+    """A client that leaves (Starlette cancels the request's scope): while both calls are in flight, or while the
+    coordinator's finally is joining the round a flag cancelled."""
+    monkeypatch.setattr(ask_v2, "room_beside_check", lambda reservation: True)
+    written, leaked, at_return = [], None, None
+    held = budget.Reservation(uuid4(), "owner", 1, "gpt-6-luna")
+
+    async def paid_call(name, reply_after):
+        try:
+            await asyncio.sleep(reply_after)
+        finally:
+            await provider.finish_uncancelled(slow_write(written, name))  # Its bookkeeping, whatever ended it.
+
+    async def check():
+        provider.ask_call_admitted.get()(held)
+        if when == "while_the_check_runs":
+            await paid_call("check", 10)
+        await asyncio.sleep(0.02)
+        return {"message": "fixed reply"}
+
+    async def answer(checked):
+        await paid_call("round", 10)
+
+    with loop_ticks() as ticks:
+        try:
+            with anyio.CancelScope() as scope:
+                asyncio.get_running_loop().call_later(0.08, scope.cancel)
+                try:
+                    await ask_v2.alongside_question_check(check, answer)
+                finally:
+                    at_return = sorted(written)
+                pytest.fail("The cancel was lost")
+        except asyncio.CancelledError as raw:
+            leaked = raw
+    assert leaked is None and scope.cancelled_caught
+    # Both calls' writes were over before it returned.
+    assert at_return == (["check", "round"] if when == "while_the_check_runs" else ["round"])
+    assert ticks[0] < TICKS_WHILE_WAITING
+
+
+@pytest.mark.parametrize("how", ["task_cancel", "asyncio_timeout", "anyio_scope"])
+async def test_a_stalled_bookkeeping_write_is_cut_off_and_the_cancel_still_propagates(monkeypatch, how):
+    monkeypatch.setattr(provider, "BOOKKEEPING_SECONDS", 0.3)
+    abandoned, write_cancelled = [], asyncio.Event()
+
+    async def stalled_write():
+        try:
+            await asyncio.Event().wait()  # A database that never answers, a pool with no connection, a held lock.
+        except asyncio.CancelledError:
+            write_cancelled.set()
+            raise
+
+    def bookkeeping():
+        return provider.finish_uncancelled(stalled_write(), abandoned=lambda: abandoned.append(True))
+
+    async def call():
+        if how == "asyncio_timeout":
+            async with asyncio.timeout(0.05):
+                await bookkeeping()
+        elif how == "anyio_scope":
+            with anyio.CancelScope() as scope:
+                asyncio.get_running_loop().call_later(0.05, scope.cancel)
+                await bookkeeping()
+            return scope.cancelled_caught
+        else:
+            await bookkeeping()
+
+    started = time.monotonic()
+    task = asyncio.create_task(call())
+    if how == "task_cancel":
+        asyncio.get_running_loop().call_later(0.05, task.cancel)
+    done, _ = await asyncio.wait({task}, timeout=3)
+    assert task in done, "The stalled write held the cancel past its bound"
+    assert time.monotonic() - started < 2
+    # The cancel still came out as itself.
+    if how == "task_cancel":
+        assert task.cancelled()
+    elif how == "asyncio_timeout":
+        assert isinstance(task.exception(), TimeoutError)
+    else:
+        assert task.result() is True
+    await asyncio.wait_for(write_cancelled.wait(), 1)
+    assert abandoned == [True]
+
+
+def contend_settle(monkeypatch, paced, baby_api, *, holding=4):
+    """While the round settles, another transaction holds the budget lock, for ``holding`` seconds or until the
+    settlement gives up. Returns (inside, released)."""
+    inside, released = asyncio.Event(), asyncio.Event()
+    real_settle = provider.settle
+
+    async def contended(reservation, *args, **kwargs):
+        if paced.capabilities.get(reservation.id) != "baby_ask":
+            return await real_settle(reservation, *args, **kwargs)
+        try:
+            async with baby_api.sessions() as other:
+                await other.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": budget.LOCK_ID})
+                settling = asyncio.ensure_future(real_settle(reservation, *args, **kwargs))
+                inside.set()
+                try:
+                    await asyncio.wait({settling}, timeout=holding)
+                except asyncio.CancelledError:
+                    settling.cancel()  # Cut off: the settlement goes with it, before the lock is free.
+                    raise
+                finally:
+                    await other.rollback()
+                return await settling
+        finally:
+            released.set()
+
+    monkeypatch.setattr(provider, "settle", contended)
+    return inside, released
+
+
+async def test_a_settlement_behind_a_held_lock_gives_up_and_keeps_the_reservation(baby_api, stub, monkeypatch):
+    await enable(baby_api)
+    monkeypatch.setattr(budget, "SETTLE_LOCK_TIMEOUT", "200ms")
+    paced = Paced(stub, monkeypatch)
+    paced.cues = {"round": paced.after(paced.ended, "check", then=0.2)}
+    _, released = contend_settle(monkeypatch, paced, baby_api)
+    started = time.monotonic()
+    body, reply = await ask(baby_api)
+    assert reply["message"] == "Stub answer"
+    assert time.monotonic() - started < 3  # Not the 4 s the other transaction holds the lock.
+    await asyncio.wait_for(released.wait(), 3)
+    _, _, admissions, _ = await saved(baby_api, body)
+    paid = paced.reservation("baby_ask")
+    assert admissions[paid.id][1] == paid.amount  # Not settled, so not released: the whole reservation stays.
+    assert_ledger_matches(paced, admissions)
+
+
+@pytest.mark.parametrize("where", ["settle", "record"])
+async def test_a_flag_while_the_rounds_write_is_stalled_cuts_the_write_off_and_still_replies(
+    baby_api, stub, monkeypatch, caplog, where,
+):
+    caplog.set_level(logging.WARNING)
+    await enable(baby_api)
+    monkeypatch.setattr(provider, "BOOKKEEPING_SECONDS", 0.3)
+    stub.question_verdict = {"asks_dose": True}
+    paced = Paced(stub, monkeypatch)
+    if where == "settle":
+        inside, released = contend_settle(monkeypatch, paced, baby_api)
+    else:
+        inside, _ = hold_bookkeeping(monkeypatch, paced, "record")  # Never released.
+
+    async def flag_once_the_round_is_writing():
+        await asyncio.wait_for(inside.wait(), 3)
+
+    paced.cues = {"check": flag_once_the_round_is_writing}
+    started = time.monotonic()
+    body, reply = await ask(baby_api)
+    assert (reply["message"], reply["help"]) == (cant_answer(DOSE_REFUSAL), CANT_ANSWER)
+    assert time.monotonic() - started < 3
+    _, answers, admissions, invocations = await saved(baby_api, body)
+    assert [answer.content["message"] for answer in answers] == [cant_answer(DOSE_REFUSAL)]
+    paid = paced.reservation("baby_ask")
+    messages = [record.getMessage() for record in caplog.records]
+    if where == "settle":
+        await asyncio.wait_for(released.wait(), 3)
+        _, _, admissions, _ = await saved(baby_api, body)
+        assert admissions[paid.id][1] == paid.amount  # Cut off before it settled: the whole reservation stays.
+        assert "baby_ai_settle_abandoned" in messages and ("baby_ask", "success", None) in invocations
+    else:
+        assert 0 < admissions[paid.id][1] < paid.amount  # Settled before the record stalled.
+        assert not any(capability == "baby_ask" for capability, _, _ in invocations)
+        assert any('"event":"ai_provenance_write_failed"' in message for message in messages)
+    assert_ledger_matches(paced, admissions)
+
+
+async def test_with_room_only_for_the_checks_retry_it_runs_first_and_a_flag_is_not_a_429(baby_api, stub, monkeypatch):
+    await enable(baby_api)
+    monkeypatch.setattr(budget, "ASK_MAX_ATTEMPTS", 2)
+    stub.question_verdict = {"asks_dose": True}
+    paced = Paced(stub, monkeypatch)
+    tries, real_reply = [], stub.check_reply
+
+    def busy_first(body):
+        if body["instructions"] == ask_check.QUESTION_PROMPT and not tries:
+            tries.append("busy")
+            return httpx.Response(503, text="busy")
+        return real_reply(body)
+
+    monkeypatch.setattr(stub, "check_reply", busy_first)
+
+    async def first_try_waits_for_a_round():
+        if not tries:  # A round started beside the check would hold the second slot by the time the 503 comes back.
+            waiting = asyncio.ensure_future(paced.started["round"].wait())
+            await asyncio.wait({waiting}, timeout=0.3)
+            waiting.cancel()
+
+    paced.cues = {"check": first_try_waits_for_a_round}
+    body, reply = await ask(baby_api)
+    # The flagged question's fixed reply, as when the check ran first, and not a 429.
+    assert (reply["message"], reply["help"]) == (cant_answer(DOSE_REFUSAL), CANT_ANSWER)
+    assert tries == ["busy"] and stub.sent == [] and sorted(paced.capabilities.values()) == ["baby_safety", "baby_safety"]
+    _, _, admissions, _ = await saved(baby_api, body)
+    assert_ledger_matches(paced, admissions)

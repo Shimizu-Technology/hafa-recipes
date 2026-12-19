@@ -8,6 +8,7 @@ is gated and reserved again, so it can't get round consent or the ceilings.
 
 import asyncio
 import json
+import logging
 import math
 import time
 from contextvars import ContextVar
@@ -15,11 +16,14 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
 
+import anyio
+import anyio.lowlevel
 import httpx
 from fastapi import HTTPException
 from pydantic import Field, field_validator, model_validator
 
-from app.ai_governance import AIInvocationTracker
+from app import ai_governance
+from app.ai_governance import AIInvocationTracker, current_ai_context
 from app.config import get_settings
 from app.domains.baby import ask_timing
 from app.domains.baby.ask_safety import (
@@ -36,6 +40,8 @@ from app.domains.workouts.budget import BudgetError
 
 MAX_SOURCE_IMAGES = 35
 IMAGE_READING_DISCLOSURE = "AI read the images; text may be missed or condensed. Check the originals for full wording."
+
+logger = logging.getLogger(__name__)
 
 RESPONSES_URL = "https://api.openai.com/v1/responses"
 DAILY_LIMIT_CODE = "baby_ai_daily_limit"
@@ -57,29 +63,70 @@ class ProviderUnavailable(Exception):
     """Content-free operational failure."""
 
 
-# Set inside one task, it is called each time that task's next Ask call holds its budget slot
-# (``ask_v2.alongside_question_check`` starts the first round only once the question check holds its own).
+# Set inside one task, it is called with each reservation that task's Ask calls hold
+# (``ask_v2.alongside_question_check`` decides from the question check's whether a round may start beside it).
 ask_call_admitted: ContextVar = ContextVar("baby_ask_call_admitted", default=None)
 
+# How long a paid call's bookkeeping write may take once it can't be cancelled. Longer than the advisory lock
+# ``budget.settle`` waits for (``SETTLE_LOCK_TIMEOUT``), so a busy lock usually gives up on its own first.
+BOOKKEEPING_SECONDS = 6
+# Joining a cancelled call: its settlement, then its invocation record.
+JOIN_SECONDS = 2 * BOOKKEEPING_SECONDS + 1
 
-async def finish_uncancelled(awaitable):
-    """Run awaitable to the end even if this task is cancelled meanwhile, then raise the cancel.
+
+def _retrieved(task):
+    if not task.cancelled():
+        task.exception()  # Retrieved, so a failure here is never reported as unretrieved.
+
+
+async def finish_uncancelled(awaitable, *, seconds=None, abandoned=None):
+    """Run awaitable to the end, for at most ``seconds``, even if this task is cancelled meanwhile; then raise the cancel.
 
     For a paid call's bookkeeping: a cancel landing inside its database write would roll back the settlement or the
-    invocation record. Cancels that arrive while it runs (anyio can send more than one) are held until it ends.
+    invocation record. The write runs in its own task, which no cancel of this one reaches. The wait is shielded from
+    AnyIO's cancel scopes (Starlette's client disconnect, ``move_on_after``), which would otherwise send their cancel
+    again on every loop tick, and a plain asyncio cancel (``Task.cancel``, ``asyncio.timeout``) is caught and held.
+
+    A write still running after ``seconds`` (a stalled database, a full pool, a held lock) is cut off: its task is
+    cancelled and left to unwind, ``abandoned()`` is called, and this returns None. Either way, a cancel that arrived
+    is raised last: the first one caught, the same object, so ``asyncio.timeout`` and AnyIO each know their own; or
+    AnyIO's own, delivered at the checkpoint once the shield ends.
     """
+    seconds = BOOKKEEPING_SECONDS if seconds is None else seconds
     task = asyncio.ensure_future(awaitable)
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.wait({task})
-        except asyncio.CancelledError:
-            cancelled = True
-    if cancelled:
-        if not task.cancelled():
-            task.exception()  # Retrieved, so a failure here is never reported as unretrieved; the cancel wins.
-        raise asyncio.CancelledError()
-    return task.result()
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    caught = None
+    with anyio.CancelScope(shield=True):
+        while not task.done() and (left := deadline - loop.time()) > 0:
+            try:
+                await asyncio.wait({task}, timeout=left)
+            except asyncio.CancelledError as cancel:
+                caught = caught or cancel
+    finished = task.done()
+    if finished:
+        _retrieved(task)
+    else:
+        task.cancel()
+        task.add_done_callback(_retrieved)
+        if abandoned is not None:
+            abandoned()
+    if caught is not None:
+        raise caught
+    await anyio.lowlevel.checkpoint_if_cancelled()
+    return task.result() if finished else None
+
+
+def _settle_abandoned():
+    logger.warning("baby_ai_settle_abandoned")  # Its reservation stays whole, as when settle fails.
+
+
+def _record_abandoned():
+    ai_governance.logger.warning(json.dumps({
+        "event": "ai_provenance_write_failed",
+        "request_id": current_ai_context().request_id,
+        "error_code": "abandoned",
+    }, separators=(",", ":"), sort_keys=True))
 
 
 class _RecordedEvenIfCancelled:
@@ -92,7 +139,7 @@ class _RecordedEvenIfCancelled:
         return await self.tracker.__aenter__()
 
     async def __aexit__(self, *exc_info):
-        return await finish_uncancelled(self.tracker.__aexit__(*exc_info))
+        return await finish_uncancelled(self.tracker.__aexit__(*exc_info), abandoned=_record_abandoned)
 
 
 class ContextChanged(Exception):
@@ -242,7 +289,7 @@ class BabyProvider:
             raise
         await self.admitted(capability)
         if (notify := ask_call_admitted.get()) is not None:
-            notify()
+            notify(reservation)
         return reservation
 
     async def responses_call(self, *, capability, model, prompt_version, body, searches=0):
@@ -309,7 +356,8 @@ class BabyProvider:
             finally:
                 ask_timing.usage(data)
                 await finish_uncancelled(
-                    settle(reservation, metered_data, extra_cost=getattr(invocation, "extra_cost_microusd", 0))
+                    settle(reservation, metered_data, extra_cost=getattr(invocation, "extra_cost_microusd", 0)),
+                    abandoned=_settle_abandoned,
                 )
 
     async def json_call(self, *, capability, instructions, content, output_model, max_tokens=2400):
