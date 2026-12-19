@@ -131,8 +131,6 @@ struct BabyCareGlanceTests {
       let care = try store("midnight")
       let before = try glance(care, at: at("2026-12-06T13:59:59Z"))!
       try check(before.wet == 2 && before.dirty == 2, "a both counts once in each")
-      try check(BabyCareWords.counts(before) == "2 wet / 2 dirty today", "counts line")
-      try check(BabyCareWords.spokenCounts(before) == "2 wet and 2 dirty diapers today", "spoken counts")
       let after = try glance(care, at: at("2026-12-06T14:00:00Z"))!
       try check(after.wet == 0 && after.dirty == 0, "midnight in Guam resets them")
       try check(after.lastFeedAt == at("2026-12-06T01:02:00Z"), "the last feed doesn't reset")

@@ -323,6 +323,18 @@ describe("Håfa Baby care widget target", () => {
     expect(intents).toMatch(/case \.end\?: return await BabyTimerActivities\.end\(recordId, final: current\)/);
     expect(intents).toContain("await BabyTimerTaps.start(expected: binding, side: side)");
     expect(readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8")).toContain("StartFeedIntent(binding: glance.binding, side: side)");
+    // The medium widget's Switch and Stop name its baby; the Lock Screen's (and older archived taps) don't, and decode nil.
+    const widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
+    expect(widget).toContain("SwitchFeedSideIntent(recordId: record, from: side, binding: binding)");
+    expect(widget).toContain("StopFeedIntent(recordId: record, binding: binding)");
+    for (const intent of ["SwitchFeedSideIntent", "StopFeedIntent"]) {
+      const body = intents.slice(intents.indexOf(`struct ${intent}`), intents.indexOf("func perform", intents.indexOf(`struct ${intent}`)));
+      expect(body).toMatch(/@Parameter\(title: "Space"\) var spaceId: String\?/);
+      expect(body).toMatch(/@Parameter\(title: "Generation"\) var generation: Int\?/);
+    }
+    // With no card on this phone, Switch goes from the feed as the widget drew it, never the snapshot alone.
+    expect(intents).toContain("BabyTimerRequests.switchTarget(recordId: recordId, displayed: displayed, card: current, drawn: drawn)");
+    expect(intents).not.toContain("runningSide(");
   });
   it("sets the extension-only condition on the widget target and copies every shared source", () => {
     expect(SHARED_SOURCES).toEqual(["BabyCareShared.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"]);

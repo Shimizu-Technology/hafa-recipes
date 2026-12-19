@@ -970,7 +970,10 @@ final class BabyCareStore: @unchecked Sendable {
       let lastTransition = newer.last { $0.action == "pause" || $0.action == "resume" }?.action
         ?? accepted.last { $0.action == "pause" || $0.action == "resume" }?.action
         ?? app.map { $0.paused ? "pause" : "resume" }
-      if (transition && lastTransition == action) || (action == "switch" && lastTransition == "pause") { return nil }
+      if transition && lastTransition == action { return nil }
+      // No Switch on a paused feed, the other parent's pause on the snapshot included (as `runningFeed` layers it).
+      let pausedNow = lastTransition.map { $0 == "pause" } ?? (snapshot.running.first { $0.recordId == recordId }?.paused == true)
+      if action == "switch" && pausedNow { return nil }
       let repeated = !transition && newer.contains { tap in
         tap.action == action && BabyCareShared.instant(tap.at).map { abs($0.timeIntervalSince(now)) < BabyTimerRequests.repeatWindow } == true
       }
@@ -1052,6 +1055,46 @@ final class BabyCareStore: @unchecked Sendable {
       let app = state.appFeeds?.first { $0.binding == session.binding && $0.recordId == tap.recordId }
       if let app { return !app.included.contains(tap.actionId) && ids.contains(tap.actionId) }
       return (BabyCareShared.instant(tap.sentAt) ?? .distantPast) >= asOf
+    }
+  }
+
+  /// The running feed as this phone knows it now: the app's own view of it, the snapshot's, one started here and not yet
+  /// sent, or one the API took from here before the snapshot caught up (`sent`), with any Pause, Resume or Switch sent or
+  /// queued here applied, and none once its Stop is queued or sent. So a Start, Switch or Stop shows at once, offline too,
+  /// and a Start that went keeps showing Stop. The widget draws this (`BabyCareTimeline.content`), and a Switch with no
+  /// Live Activity on this phone goes from it (`runningFeed(now:)`).
+  static func runningFeed(snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap], sent: [BabyCareSentFeedTap] = [],
+                          fetched: Bool = false, appFeeds: [BabyAppFeed] = []) -> (recordId: String, side: String?, paused: Bool)? {
+    let projections = appFeeds.filter { $0.binding == snapshot.binding }
+    let actions = pending.compactMap(\.feedAction)
+    let stopped = Set(projections.filter { $0.side == nil }.map(\.recordId) + actions.filter { $0.action == "finish" }.map(\.recordId) + sent.filter { $0.action == "finish" }.map(\.recordId))
+    let known = snapshot.running.first { $0.kind == "feeding" && !stopped.contains($0.recordId) }.map { ($0.recordId, $0.currentSide) }
+    let started = pending.compactMap(\.feedStart).last { !stopped.contains($0.recordId) }.map { ($0.recordId, Optional($0.side)) }
+    let accepted = acceptedStarts(sent, snapshot: snapshot, fetched: fetched).last { !stopped.contains($0) }.map { ($0, String?.none) }
+    let app = projections.first { $0.side != nil && !stopped.contains($0.recordId) }
+    guard let (record, side) = app.map({ ($0.recordId, $0.side) }) ?? known ?? started ?? accepted else { return nil }
+    let running = snapshot.running.first { $0.recordId == record }
+    var paused = app?.paused ?? (running?.paused == true), current = side
+    for tap in sent where tap.recordId == record && app?.included.contains(tap.actionId) != true {
+      if tap.action == "pause" || tap.action == "resume" { paused = tap.action == "pause" }
+      if tap.action == "switch" && !paused { current = tap.side }
+    }
+    for tap in actions where tap.recordId == record && app?.included.contains(tap.actionId) != true {
+      if tap.action == "pause" || tap.action == "resume" { paused = tap.action == "pause" }
+      if tap.action == "switch" && !paused { current = tap.side }
+    }
+    return (record, current, paused)
+  }
+
+  /// `runningFeed` for this session's baby, from the files as they are now: what the medium widget drew its Switch from.
+  /// Nil signed out, or with a snapshot for another baby.
+  func runningFeed(now: Date = Date()) throws -> (recordId: String, side: String?, paused: Bool)? {
+    try withFileLock {
+      let state = try readState()
+      guard let session = state.session, let snapshot = state.snapshot, snapshot.binding == session.binding else { return nil }
+      let mine = try readPending().filter { $0.identity == session.identity && $0.binding == session.binding }
+      return Self.runningFeed(snapshot: snapshot, pending: mine, sent: Self.displayTaps(state, session, now: now),
+                              fetched: state.snapshotFetched == true, appFeeds: state.appFeeds ?? [])
     }
   }
 

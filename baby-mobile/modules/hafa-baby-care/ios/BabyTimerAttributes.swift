@@ -159,6 +159,17 @@ enum BabyTimerRequests {
     return current == "left" ? "right" : current == "right" ? "left" : nil
   }
 
+  /// Where a Switch on `recordId` goes, nil for nowhere. From the Live Activity's card when this phone has one; without
+  /// one (the other parent started the feed, Live Activities are off, or the card was dismissed) from the feed as the
+  /// widget drew it (`BabyCareStore.runningFeed`), so a Start or Switch from the widget the snapshot hasn't caught up
+  /// with counts. Nothing while it's paused, its side is unknown, or the tap was for another side than it's on now.
+  static func switchTarget(recordId: String, displayed: String?, card: BabyTimerAttributes.ContentState?,
+                           drawn: (recordId: String, side: String?, paused: Bool)?) -> String? {
+    let feed = card.map { (side: Optional($0.side), paused: $0.isPaused) } ?? drawn.flatMap { $0.recordId == recordId ? (side: $0.side, paused: $0.paused) : nil }
+    guard let feed, !feed.paused else { return nil }
+    return switchDestination(from: displayed, current: feed.side)
+  }
+
   /// The app's "Still feeding?" threshold (`runningLimit` in lib/feed-reducer.ts).
   static let stillFeedingAfter: TimeInterval = 60 * 60
   /// A second tap of the same kind on the same feed this soon is a double tap, not another one.

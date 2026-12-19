@@ -182,32 +182,11 @@ enum BabyCareTimeline {
     }.last
   }
 
-  /// The running feed as this phone knows it now: the snapshot's, one started here and not yet sent, or one the API took
-  /// from here before the snapshot caught up (`sent`), with any Switch queued here applied, and none once its Stop is
-  /// queued or sent. So a Start, Switch or Stop shows at once, offline too, and a Start that went keeps showing Stop.
+  /// The running feed as this phone knows it now (`BabyCareStore.runningFeed`, shared with the app's Switch).
   static func runningFeed(snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap], sent: [BabyCareSentFeedTap] = [],
                           fetched: Bool = false, appFeeds: [BabyAppFeed] = []) -> (recordId: String, side: String?, paused: Bool)? {
-    let projections = appFeeds.filter { $0.binding == snapshot.binding }
-    let actions = pending.compactMap(\.feedAction)
-    let stopped = Set(projections.filter { $0.side == nil }.map(\.recordId) + actions.filter { $0.action == "finish" }.map(\.recordId) + sent.filter { $0.action == "finish" }.map(\.recordId))
-    let known = snapshot.running.first { $0.kind == "feeding" && !stopped.contains($0.recordId) }.map { ($0.recordId, $0.currentSide) }
-    let started = pending.compactMap(\.feedStart).last { !stopped.contains($0.recordId) }.map { ($0.recordId, Optional($0.side)) }
-    let accepted = BabyCareStore.acceptedStarts(sent, snapshot: snapshot, fetched: fetched).last { !stopped.contains($0) }.map { ($0, String?.none) }
-    let app = projections.first { $0.side != nil && !stopped.contains($0.recordId) }
-    guard let (record, side) = app.map({ ($0.recordId, $0.side) }) ?? known ?? started ?? accepted else { return nil }
-    let running = snapshot.running.first { $0.recordId == record }
-    var paused = app?.paused ?? (running?.paused == true), current = side
-    for tap in sent where tap.recordId == record && app?.included.contains(tap.actionId) != true {
-      if tap.action == "pause" || tap.action == "resume" { paused = tap.action == "pause" }
-      if tap.action == "switch" && !paused { current = tap.side }
-    }
-    for tap in actions where tap.recordId == record && app?.included.contains(tap.actionId) != true {
-      if tap.action == "pause" || tap.action == "resume" { paused = tap.action == "pause" }
-      if tap.action == "switch" && !paused { current = tap.side }
-    }
-    return (record, current, paused)
+    BabyCareStore.runningFeed(snapshot: snapshot, pending: pending, sent: sent, fetched: fetched, appFeeds: appFeeds)
   }
-
 
   /// Wet and dirty for the profile's day that holds `date`. A both counts once in each. Taps still queued count until a
   /// snapshot has them, so a Wet tapped offline shows at once and isn't counted twice once it's sent.
@@ -417,12 +396,6 @@ enum BabyCareWords {
   static func spokenNext(_ glance: BabyCareGlance) -> String? {
     if glance.feeding { return nil }
     return side(glance.nextSide).map { "\($0) side next" }
-  }
-
-  static func counts(_ glance: BabyCareGlance) -> String { "\(glance.wet) wet / \(glance.dirty) dirty today" }
-
-  static func spokenCounts(_ glance: BabyCareGlance) -> String {
-    "\(glance.wet) wet and \(glance.dirty) dirty \(glance.wet + glance.dirty == 1 ? "diaper" : "diapers") today"
   }
 
   /// "as of 3:12 PM", with the date once it's another day. Nil while the snapshot is fresh.

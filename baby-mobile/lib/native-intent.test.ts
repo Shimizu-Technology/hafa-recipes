@@ -11,14 +11,20 @@ it("opens the contraction timer and the kick counter from the expecting widget, 
   expect(redirectSystemPath({ path: "hafababy://contractions", initial: true })).toBe("/contractions");
   expect(redirectSystemPath({ path: "hafababy://kicks", initial: false })).toBe("/kicks");
   expect(redirectSystemPath({ path: "hafababy://kicks/", initial: true })).toBe("/kicks");
-  for (const path of ["hafababy://settings", "hafababy://contractions/../settings", "hafababy://kicks?next=/settings", "hafababy://record/123", "https://example.test/contractions"])
+  for (const path of ["hafababy://settings", "hafababy://contractions/../settings", "hafababy://kicks?next=/settings", "hafababy://record/123", "https://example.test/contractions",
+    "//kicks", "hafababy://kicks#top", "hafababy://kicks:80", "hafababy://user@kicks", "hafababy://contractions//", "hafababy:kicks"])
     expect(redirectSystemPath({ path, initial: true })).not.toMatch(/^\/(contractions|kicks|settings|record)/);
 });
 
 it("opens Add's Bottle panel from the feeding widget's Bottle, and nothing else by that name", () => {
-  expect(redirectSystemPath({ path: "hafababy://bottle", initial: true })).toBe("/add?open=bottle");
-  expect(redirectSystemPath({ path: "hafababy://bottle/", initial: false })).toBe("/add?open=bottle");
-  for (const path of ["hafababy://bottle?open=diaper", "hafababy://bottle/../settings", "https://example.test/bottle"])
+  expect(redirectSystemPath({ path: "hafababy://bottle", initial: true })).toMatch(/^\/add\?open=bottle&link=\d+$/);
+  expect(redirectSystemPath({ path: "hafababy://bottle/", initial: false })).toMatch(/^\/add\?open=bottle&link=\d+$/);
+  // Each tap is its own, so an Add already open still opens the panel.
+  const now = vi.spyOn(Date, "now").mockReturnValueOnce(1).mockReturnValueOnce(2);
+  expect(redirectSystemPath({ path: "hafababy://bottle", initial: false })).not.toBe(redirectSystemPath({ path: "hafababy://bottle", initial: false }));
+  now.mockRestore();
+  for (const path of ["hafababy://bottle?open=diaper", "hafababy://bottle/../settings", "https://example.test/bottle",
+    "//bottle", "hafababy://bottle#panel", "hafababy://bottle:8081", "hafababy://user@bottle", "hafababy://user:pw@bottle"])
     expect(redirectSystemPath({ path, initial: true })).not.toMatch(/^\/add/);
 });
 

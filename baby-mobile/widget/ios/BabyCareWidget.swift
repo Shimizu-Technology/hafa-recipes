@@ -422,13 +422,13 @@ private struct MediumView: View {
             .accessibilityLabel(glance.paused ? "Resume the feed" : "Pause the feed")
             HStack(spacing: 8) {
               if !glance.paused, let side = glance.feedingSide, let other = BabyCareWords.otherSide(side) {
-                Button(intent: SwitchFeedSideIntent(recordId: record, from: side)) {
+                Button(intent: SwitchFeedSideIntent(recordId: record, from: side, binding: binding)) {
                   ButtonFace(title: "Switch", strong: false)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Switch to the \(other.lowercased()) side")
               }
-              Button(intent: StopFeedIntent(recordId: record)) {
+              Button(intent: StopFeedIntent(recordId: record, binding: binding)) {
                 ButtonFace(title: "Stop", strong: true)
               }
               .buttonStyle(.plain)
