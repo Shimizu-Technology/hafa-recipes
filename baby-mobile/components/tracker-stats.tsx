@@ -32,10 +32,12 @@ const averageNote = (logged: number, total: number) => (logged ? basedOn(logged,
 function StatSection({ title, open, children }: { title: string; open: () => void; children: React.ReactNode }) {
   // The whole row opens the list for a tap; VoiceOver hears the title as a heading and "View all" as the button.
   return <View style={{ gap: 10 }}>
-    <Pressable accessible={false} onPress={open}
+    {/* Not focusable, and unimportant on Android, or TalkBack folds the title into the row and loses the heading. */}
+    <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={open}
       style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, opacity: pressed ? 0.6 : 1 })}>
       <Copy kind="heading">{title}</Copy>
-      <Pressable accessibilityRole="button" accessibilityLabel={`View all ${title}`} onPress={open} style={{ minHeight: 44, justifyContent: "center" }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`View all ${title}`} onPress={open}
+        style={({ pressed }) => ({ minHeight: 44, justifyContent: "center", flexShrink: 1, opacity: pressed ? 0.6 : 1 })}>
         <Copy kind="label">View all ›</Copy>
       </Pressable>
     </Pressable>

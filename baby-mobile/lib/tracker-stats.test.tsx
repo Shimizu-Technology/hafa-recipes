@@ -143,6 +143,9 @@ describe("the rules for honest numbers", () => {
       const row = heading.parent!;
       // The row isn't one accessibility element, so the title (a header in Copy) is announced as a heading.
       expect(row.props.accessible).toBe(false);
+      expect(row.props.focusable).toBe(false);
+      expect(row.props.importantForAccessibility).toBe("no");
+      expect(row.props.accessibilityRole).toBeUndefined();
       const button = row.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === `View all ${title}`);
       expect(button).toHaveLength(1);
       expect(button[0].props.accessibilityRole).toBe("button");
@@ -151,6 +154,14 @@ describe("the rules for honest numbers", () => {
       mock.push.mockClear(); button[0].props.onPress();
       expect(mock.push).toHaveBeenCalledTimes(1);
     }
+  });
+  it("on the 24-hour range, names the sleep total for VoiceOver while it shows Total", async () => {
+    const stats = answer([day("2026-11-03", true, feeds(2)), day(today, true, feeds(3))], "24h");
+    stats.sleep = { ...stats.sleep, total_minutes: 300 };
+    await mount(stats, { choice: { range: "24h" } });
+    const tile = renderer!.root.find((n) => String(n.type) === "Pressable" && String(n.props.accessibilityLabel).startsWith("Total sleep: "));
+    expect(tile.props.accessibilityLabel).toBe("Total sleep: 5 h");
+    expect(tile.findAll((n) => String(n.type) === "Copy" && n.props.children === "Total")).toHaveLength(1);
   });
   it("the 24-hour range shows no daily averages", async () => {
     const stats = answer([day("2026-11-03", true, feeds(2)), day(today, true, feeds(3))], "24h");
