@@ -111,7 +111,8 @@ async def test_older_edits_keep_a_bottles_made_and_link_and_a_change_of_milk_dro
         assert (await patched(rest, revision, {"method": "bottle", "amount": 20, "unit": "ml"}, headers))["from_bottle"] == made["id"]
     # Breast milk or nursing has no leftover to time.
     assert "made" not in await patched(made, 3, {"method": "bottle", "amount": 40, "unit": "ml", "contents": "breast_milk"})
-    assert "from_bottle" not in await patched(rest, 3, {"method": "breast", "side": "left"})
+    # Its leftover let go of it then (revision 4), keeping what she drank.
+    assert "from_bottle" not in await patched(rest, 4, {"method": "breast", "side": "left"})
 
 
 @needs_database
@@ -239,6 +240,31 @@ async def test_deleting_a_bottle_or_giving_it_to_another_baby_lets_go_of_its_lef
     assert (await c.delete(f"{API}/records/{source['id']}?revision=1", headers=shared.GEN)).status_code == 204
     row = await stored(baby_api, rest["id"])
     assert row.deleted_at is None and "from_bottle" not in row.data and row.data["amount"] == 35
+
+
+@needs_database
+async def test_a_bottle_edited_out_of_being_a_formula_bottle_lets_go_of_its_leftovers(baby_api):
+    c = baby_api.client
+    one, _ = await two_children(c)
+    earlier = await saved(c, bottle(one, made=MADE))
+    for name, data in (("breast milk", {"method": "bottle", "amount": 35, "unit": "ml", "contents": "breast_milk"}),
+                       ("nursing", {"method": "breast", "side": "left"}),
+                       ("a leftover itself", {"method": "bottle", "amount": 35, "unit": "ml", "contents": "formula",
+                                              "made": None, "from_bottle": earlier["id"]})):
+        change = name
+        source = await saved(c, bottle(one, made=MADE))
+        leftover = await saved(c, bottle(one, amount=20, from_bottle=source["id"]))
+        edited = await c.patch(f"{API}/records/{source['id']}", headers=shared.GEN, json={"revision": 1, "data": data})
+        assert edited.status_code == 200, (change, edited.text)
+        row = await stored(baby_api, leftover["id"])
+        assert row.deleted_at is None and "from_bottle" not in row.data and row.data["amount"] == 20, change
+    # An edit that keeps it a formula bottle (a new amount) keeps its leftovers linked.
+    source = await saved(c, bottle(one, made=MADE))
+    leftover = await saved(c, bottle(one, amount=20, from_bottle=source["id"]))
+    edited = await c.patch(f"{API}/records/{source['id']}", headers=shared.GEN,
+                           json={"revision": 1, "data": {**source["data"], "amount": 40}})
+    assert edited.status_code == 200, edited.text
+    assert (await stored(baby_api, leftover["id"])).data["from_bottle"] == source["id"]
 
 
 @needs_database
