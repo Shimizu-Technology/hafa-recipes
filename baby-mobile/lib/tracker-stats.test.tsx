@@ -26,15 +26,15 @@ let renderer: ReactTestRenderer | undefined;
 const refresh = vi.fn(), fetchedAt = new Date("2026-11-04T04:14:00Z"); // 2:14 PM in Guam.
 async function mount(stats?: CareStats, { choice = { range: "7d" } as StatsChoice, expecting = false, error = undefined as string | undefined, on = undefined as string[] | undefined } = {}) {
   on ??= expecting ? ["kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"] : ["breast", "bottle", "diaper", "sleep"];
-  await act(async () => { renderer = create(<TrackerStats on={on} answer={{ stats, fetchedAt, error, loading: !stats && !error, refresh }} choice={choice} onChoose={onChoose} today={today} childId="baby" now={now} onOpen={onOpen} />); });
+  await act(async () => { renderer = create(<TrackerStats on={on} answer={{ stats, fetchedAt, error, loading: !stats && !error, refresh }} choice={choice} onChoose={onChoose} today={today} childId="baby" now={now} />); });
 }
 const flat = () => JSON.stringify(renderer!.toJSON());
-const bars = () => renderer!.root.findAll((n) => String(n.type) === "Pressable");
+const bars = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens this day");
 const feeds = (count: number) => ({ feeding: { ...day("x").feeding, count } });
 const week = () => [...["10-29", "10-30", "10-31", "11-01", "11-02", "11-03"].map((d) => day(`2026-${d}`)), day(today, true)];
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined);
-  onOpen.mockClear(); onChoose.mockClear(); refresh.mockClear(); mock.fontScale = 1;
+  mock.push.mockClear(); onOpen.mockClear(); onChoose.mockClear(); refresh.mockClear(); mock.fontScale = 1;
   mock.baby = { state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } } };
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -187,9 +187,10 @@ describe("the rules for honest numbers", () => {
 describe("what the charts do", () => {
   it("opens the day of the bar tapped", async () => {
     const days = week(); days[2] = day("2026-10-31", false, feeds(4));
-    await mount(answer(days));
+    const result = answer(days); result.range.start = "2026-10-29T00:00:00+10:00";
+    await mount(result);
     await act(async () => bars().find((bar) => String(bar.props.accessibilityLabel).includes("October 31"))!.props.onPress());
-    expect(onOpen).toHaveBeenCalledWith("2026-10-31");
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "feeding", child: "baby", start: "2026-10-30T14:00:00.000Z", end: "2026-10-31T14:00:00.000Z" } });
   });
   it("speaks each diaper day in words", async () => {
     const days = week(); days[5] = day("2026-11-03", false, { diapers: { count: 4, pee: 3, poo: 2, dry: 0 } });
@@ -200,7 +201,7 @@ describe("what the charts do", () => {
     const days = week(); days[5] = day("2026-11-03", false, { contractions: { count: 2, timed: 2, average_seconds: 45 }, kicks: { sessions: 1, movements: 7 } });
     const stats = answer(days); stats.contractions = { count: 2, timed: 2, average_seconds: 45 }; stats.kicks = { sessions: 1, movements: 7 };
     await mount(stats, { expecting: true });
-    const titles = renderer!.root.findAll((n) => String(n.type) === "Section").map((n) => n.props.title);
+    const titles = renderer!.root.findAll((n) => n.props.accessibilityLabel?.startsWith?.("View all ")).map((n) => n.props.accessibilityLabel.slice(9));
     expect(titles).toEqual(["Contractions", "Kicks"]);
     expect(flat()).toContain("45 sec");
   });
@@ -239,7 +240,7 @@ it("has one Doctor summary, reachable before any numbers have loaded", async () 
 });
 
 describe("following the stage", () => {
-  const sections = () => renderer!.root.findAll((n) => String(n.type) === "Section").map((n) => n.props.title);
+  const sections = () => renderer!.root.findAll((n) => n.props.accessibilityLabel?.startsWith?.("View all ")).map((n) => n.props.accessibilityLabel.slice(9));
   const empty = () => renderer!.root.findAll((n) => String(n.type) === "Empty")[0];
   const logged = (over: Partial<ReturnType<typeof day>> = {}) => { const days = week(); days[5] = day("2026-11-03", false, over); return days; };
   const kicked = () => { const stats = answer(logged({ kicks: { sessions: 2, movements: 21 } } as never)); stats.kicks = { sessions: 2, movements: 21 }; return stats; };
@@ -303,7 +304,7 @@ describe("following the stage", () => {
     expect(labels[0]).toContain("My weight");
     const bar = bars().find((n) => String(n.props.accessibilityLabel).includes("3 entries"))!;
     await act(async () => bar.props.onPress());
-    expect(onOpen).toHaveBeenCalledWith("2026-11-03");
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "custom", child: "baby", start: "2026-11-03T10:00:00.000Z", end: "2026-11-03T14:00:00.000Z" } });
   });
   it("never reads a number she typed", async () => {
     const stats = own(answer(logged())); stats.own!.logs[1].latest_title = "190/120";
@@ -341,4 +342,22 @@ describe("Bottles", () => {
     expect(flat()).not.toContain("Formula");
     expect(flat()).toContain("2 bottles: 4 oz");
   });
+});
+
+it("opens all diapers or just poo for this baby and the exact rolling window, with readable color and texture counts", async () => {
+  const stats = answer([day(today, true, { diapers: { count: 3, poo: 2, pee: 2, dry: 0, color_counts: { yellow: 2 }, texture_counts: { seedy: 1 } } })], "24h");
+  await mount(stats, { choice: { range: "24h" } });
+  expect(flat()).toContain("Yellow 2");
+  expect(flat()).toContain("Seedy 1");
+  const buttons = renderer!.root.findAll(n => String(n.type) === "Pressable");
+  buttons.find(n => n.props.accessibilityLabel === "View all Diapers")!.props.onPress();
+  const params = { kind: "diaper", child: "baby", start: "2026-11-03T10:00:00.000Z", end: "2026-11-04T10:00:00.000Z" };
+  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/stat-details", params });
+  const total = buttons.find(n => n.props.accessibilityLabel === "Diapers: 3")!;
+  expect(total.props.accessibilityRole).toBe("button");
+  mock.push.mockClear();
+  total.props.onPress();
+  expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params });
+  renderer!.root.find(n => String(n.type) === "Copy" && n.props.children === "View poo entries (2) ›").parent!.props.onPress();
+  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/stat-details", params: { ...params, filter: "Poo" } });
 });

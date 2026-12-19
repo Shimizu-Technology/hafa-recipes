@@ -1,13 +1,14 @@
 import { useState } from "react";
-import { Text, View, useWindowDimensions } from "react-native";
+import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { summaryMaxDays } from "@/lib/doctor-summary";
 import { basedOn, blankStats, bottleSplit, customProblem, diaperColorsForDay, nothingYet, ownLatest, statsNote, statsRanges, waitingEntries, type CareStats, type StatsChoice, type StatsDay } from "@/lib/care-stats";
-import { duration } from "@/lib/care-format";
+import { statWindow, type StatKind } from "../lib/stat-details";
+import { duration, textureOptions, diaperColorSwatches } from "@/lib/care-format";
 import { secondsWords } from "@/lib/contractions";
 import { addDays, clockIn, keyDate } from "@/lib/tracker";
-import { Button, Card, Copy, Empty, FilterChips, Notice, QuietRow, Section, fonts, useColors } from "./ui";
+import { Button, Card, Copy, Empty, FilterChips, Notice, QuietRow, fonts, useColors } from "./ui";
 import { DateField } from "./date-field";
 import { trackers } from "../lib/trackers";
 import { Legend, SplitBar, StatBars, useSeriesColors, type Bar } from "./stat-bars";
@@ -17,17 +18,43 @@ const words = (count: number, one: string, many = `${one}s`) => `${count} ${coun
 const shortHours = (minutes: number) => (minutes < 60 ? `${Math.round(minutes)}m` : `${(minutes / 60).toFixed(1).replace(/\.0$/, "")}h`);
 const nothing = "–";
 
-function Tile({ label, value, note }: { label: string; value: string; note?: string }) {
+function Tile({ label, value, note, open }: { open: () => void; label: string; value: string; note?: string }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
-  return <View accessible accessibilityLabel={[`${label}: ${value}`, note].filter(Boolean).join(", ")} style={{ flexGrow: 1, flexBasis: "40%", minWidth: 124 * Math.min(fontScale, 2), gap: 1 }}>
+  return <Pressable accessibilityRole="button" onPress={open} accessibilityLabel={[`${label}: ${value}`, note].filter(Boolean).join(", ")} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44, flexGrow: 1, flexBasis: "40%", minWidth: 124 * Math.min(fontScale, 2), gap: 1 })}>
     <Copy kind="small" tone="muted">{label}</Copy>
     <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 24, lineHeight: 30, color: c.text, fontVariant: ["tabular-nums"] }}>{value}</Text>
     {!!note && <Copy numeric kind="small" tone="muted">{note}</Copy>}
-  </View>;
+  </Pressable>;
 }
 /** What an average rests on. Before any finished day has a log, there's nothing yet to rest it on. */
 const averageNote = (logged: number, total: number) => (logged ? basedOn(logged, total) : "starts after a full day is logged");
-const Tiles = ({ children }: { children: React.ReactNode }) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>{children}</View>;
+function StatSection({ title, open, children }: { title: string; open: () => void; children: React.ReactNode }) {
+  return <View style={{ gap: 10 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={`View all ${title}`} onPress={open}
+      style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, opacity: pressed ? 0.6 : 1 })}>
+      <Copy kind="heading">{title}</Copy><Copy kind="label">View all ›</Copy>
+    </Pressable>
+    {children}
+  </View>;
+}
+const Tiles = ({ children }: { children: React.ReactNode }) =>
+  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>{children}</View>;
+
+function PooDetails({ days, count, open }: { days: StatsDay[]; count: number; open: () => void }) {
+  const counts = (items: readonly { value: string; label: string }[], field: "color_counts" | "texture_counts") =>
+    items.flatMap(({ value, label }) => {
+      const n = days.reduce((sum, day) => sum + ((day.diapers[field] as Record<string, number> | undefined)?.[value] ?? 0), 0);
+      return n ? [`${label} ${n}`] : [];
+    }).join(" · ");
+  const colors = counts(diaperColorSwatches, "color_counts"), textures = counts(textureOptions, "texture_counts");
+  return <Pressable accessibilityRole="button" onPress={open}
+    accessibilityLabel={[`View poo entries, ${count}`, colors && `Color, ${colors}`, textures && `Texture, ${textures}`].filter(Boolean).join(". ")}
+    style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, gap: 6, minHeight: 44, justifyContent: "center" })}>
+    <Copy kind="label">{`View poo entries (${count}) ›`}</Copy>
+    {!!colors && <Copy numeric kind="small">Color · {colors}</Copy>}
+    {!!textures && <Copy numeric kind="small">Texture · {textures}</Copy>}
+  </Pressable>;
+}
 
 function DiaperColors({ days }: { days: StatsDay[] }) {
   const c = useColors();
@@ -56,7 +83,7 @@ function DiaperColors({ days }: { days: StatsDay[] }) {
 }
 
 /** The Tracker's Stats: what was logged, by the API's numbers, and no opinion on any of them. */
-export function TrackerStats({ answer, choice, onChoose, today, childId, on, now, growth, onOpen }: {
+export function TrackerStats({ answer, choice, onChoose, today, childId, on, now, growth }: {
   answer: { stats?: CareStats; fetchedAt?: Date; error?: string; loading: boolean; refresh: () => void };
   choice: StatsChoice;
   onChoose: (choice: StatsChoice) => void;
@@ -67,7 +94,6 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
   now: Date;
   /** Whether there's a baby to have measurements. */
   growth?: boolean;
-  onOpen: (key: string) => void;
 }) {
   const b = useBaby(), c = useColors(), colors = useSeriesColors(), timezone = b.state.bootstrap!.profile.timezone, single = [c.progressFill],
     [draft, setDraft] = useState({ from: addDays(today, -13), to: today }),
@@ -82,6 +108,12 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
     bar = (day: StatsDay, values: number[], cap: string, spoken: string): Bar => ({ key: day.date, labels: labels(day.date), values, partial: day.partial && !rolling,
       cap: values.some(Boolean) ? cap : nothing, spoken: `${keyDate(day.date).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}. ${values.some(Boolean) ? spoken : "Nothing logged"}.` }),
     days = stats?.days ?? [];
+  function open(kind: StatKind, day?: string, filter?: string) {
+    const range = stats && statWindow(stats.range, day, timezone);
+    if (!range) return;
+    router.push({ pathname: "/stat-details", params: { kind, child: childId ?? "none", start: new Date(range.from).toISOString(),
+      end: new Date(range.to).toISOString(), ...(kind === "sleep" && day && stats ? { statsStart: stats.range.start } : {}), ...(filter ? { filter } : {}) } });
+  }
   const logged = stats ? stats.feeding.count + stats.diapers.count + stats.sleep.total_minutes + stats.sleep.open.length + stats.contractions.count + stats.kicks.sessions + (stats.own?.count ?? 0) > 0 : false,
     ownLogs = stats?.own?.logs ?? [], ownOrder = trackers.filter((tracker) => tracker.about === "her").map((tracker) => tracker.dataLabel),
     quiet = stats && logged ? nothingYet(stats, on, rolling) : "",
@@ -107,14 +139,14 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
       {!logged && (waiting ? <Empty icon="stats-chart-outline" title="Nothing has reached Håfa yet" body="What you’ve logged will add up here once it’s synced." />
         : <Empty icon="stats-chart-outline" title={rolling ? "Nothing logged in the last 24 hours" : "Nothing logged in these days"} body={blankStats(on)} />)}
       {logged && !rolling && days.some((day) => day.partial) && <Copy kind="small" tone="muted">The paler bar is today so far. It isn’t in the averages.</Copy>}
-      {stats.feeding.count > 0 && <Section title="Feeding">
+      {stats.feeding.count > 0 && <StatSection title="Feeding" open={() => open("feeding")}>
           <Card>
             <Tiles>
-              <Tile label="Feeds" value={String(stats.feeding.count)} />
-              {averages && <Tile label="Per day" value={stats.feeding.average_per_day === null ? nothing : String(stats.feeding.average_per_day)} note={averageNote(stats.feeding.days_logged, stats.feeding.days_total)} />}
-              {stats.feeding.average_gap_minutes !== null && <Tile label="Average gap" value={duration(stats.feeding.average_gap_minutes)} note="start to start" />}
+              <Tile open={() => open("feeding")} label="Feeds" value={String(stats.feeding.count)} />
+              {averages && <Tile open={() => open("feeding")} label="Per day" value={stats.feeding.average_per_day === null ? nothing : String(stats.feeding.average_per_day)} note={averageNote(stats.feeding.days_logged, stats.feeding.days_total)} />}
+              {stats.feeding.average_gap_minutes !== null && <Tile open={() => open("feeding")} label="Average gap" value={duration(stats.feeding.average_gap_minutes)} note="start to start" />}
             </Tiles>
-            <StatBars colors={single} onOpen={onOpen} bars={days.map((day) => bar(day, [day.feeding.count], String(day.feeding.count), words(day.feeding.count, "feed")))} />
+            <StatBars colors={single} onOpen={day => open("feeding", day)} bars={days.map((day) => bar(day, [day.feeding.count], String(day.feeding.count), words(day.feeding.count, "feed")))} />
             {stats.feeding.left + stats.feeding.right + stats.feeding.both > 0 && <View style={{ gap: 6 }}>
               <Copy kind="label">Sides</Copy>
               <SplitBar colors={colors} values={[stats.feeding.left, stats.feeding.right, stats.feeding.both]} label={`Left ${stats.feeding.left}, right ${stats.feeding.right}, both ${stats.feeding.both}`} />
@@ -129,66 +161,67 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
             {stats.feeding.timed_breast_feeds > 0 && <Copy numeric kind="small">{`Breastfeeding: ${duration(stats.feeding.breast_minutes)} over ${words(stats.feeding.timed_breast_feeds, "timed feed")}`}</Copy>}
             {stats.feeding.unknown_end_feeds > 0 && <Copy numeric kind="small" tone="muted">{`${words(stats.feeding.unknown_end_feeds, "feed")} with no end time ${stats.feeding.unknown_end_feeds === 1 ? "isn’t" : "aren’t"} in those minutes.`}</Copy>}
           </Card>
-        </Section>}
-      {stats.diapers.count > 0 && <Section title="Diapers">
+        </StatSection>}
+      {stats.diapers.count > 0 && <StatSection title="Diapers" open={() => open("diaper")}>
           <Card>
             <Tiles>
-              <Tile label="Diapers" value={String(stats.diapers.count)} />
-              {averages && <Tile label="Per day" value={stats.diapers.average_per_day === null ? nothing : String(stats.diapers.average_per_day)} note={averageNote(stats.diapers.days_logged, stats.diapers.days_total)} />}
+              <Tile open={() => open("diaper")} label="Diapers" value={String(stats.diapers.count)} />
+              {averages && <Tile open={() => open("diaper")} label="Per day" value={stats.diapers.average_per_day === null ? nothing : String(stats.diapers.average_per_day)} note={averageNote(stats.diapers.days_logged, stats.diapers.days_total)} />}
             </Tiles>
-            <StatBars colors={colors} onOpen={onOpen} bars={days.map((day) => bar(day, [day.diapers.pee, day.diapers.poo, day.diapers.dry], String(day.diapers.count), `${words(day.diapers.count, "diaper")}: ${day.diapers.pee} pee, ${day.diapers.poo} poo, ${day.diapers.dry} dry`))} />
+            <StatBars colors={colors} onOpen={day => open("diaper", day)} bars={days.map((day) => bar(day, [day.diapers.pee, day.diapers.poo, day.diapers.dry], String(day.diapers.count), `${words(day.diapers.count, "diaper")}: ${day.diapers.pee} pee, ${day.diapers.poo} poo, ${day.diapers.dry} dry`))} />
             <Legend colors={colors} items={[`Pee ${stats.diapers.pee}`, `Poo ${stats.diapers.poo}`, `Dry ${stats.diapers.dry}`]} />
             {bothDiapers && <Copy kind="small" tone="muted">A diaper with both is in pee and in poo. The number on top counts it once.</Copy>}
+            {stats.diapers.poo > 0 && <PooDetails days={days} count={stats.diapers.poo} open={() => open("diaper", undefined, "Poo")} />}
             <DiaperColors days={days} />
           </Card>
-        </Section>}
-      {stats.sleep.total_minutes + stats.sleep.open.length + stats.sleep.unusable > 0 && <Section title="Sleep">
+        </StatSection>}
+      {stats.sleep.total_minutes + stats.sleep.open.length + stats.sleep.unusable > 0 && <StatSection title="Sleep" open={() => open("sleep")}>
           <Card>
             <Tiles>
-              <Tile label={averages ? "Per day" : "Total"} value={averages ? (stats.sleep.average_minutes_per_day === null ? nothing : duration(stats.sleep.average_minutes_per_day)) : duration(stats.sleep.total_minutes)} note={averages ? averageNote(stats.sleep.days_logged, stats.sleep.days_total) : undefined} />
-              <Tile label="Longest stretch" value={stats.sleep.longest_minutes ? duration(stats.sleep.longest_minutes) : nothing} />
+              <Tile open={() => open("sleep")} label={averages ? "Per day" : "Total"} value={averages ? (stats.sleep.average_minutes_per_day === null ? nothing : duration(stats.sleep.average_minutes_per_day)) : duration(stats.sleep.total_minutes)} note={averages ? averageNote(stats.sleep.days_logged, stats.sleep.days_total) : undefined} />
+              <Tile open={() => open("sleep")} label="Longest stretch" value={stats.sleep.longest_minutes ? duration(stats.sleep.longest_minutes) : nothing} />
             </Tiles>
-            <StatBars colors={single} onOpen={onOpen} bars={days.map((day) => bar(day, [day.sleep.total_minutes], shortHours(day.sleep.total_minutes), `${duration(day.sleep.total_minutes)} of sleep`))} />
+            <StatBars colors={single} onOpen={day => open("sleep", day)} bars={days.map((day) => bar(day, [day.sleep.total_minutes], shortHours(day.sleep.total_minutes), `${duration(day.sleep.total_minutes)} of sleep`))} />
             {stats.sleep.open.length > 0 && <Copy numeric kind="small" tone="muted">{`${words(stats.sleep.open.length, "sleep")} still going will count once ${stats.sleep.open.length === 1 ? "it ends" : "they end"}.`}</Copy>}
             {stats.sleep.unusable > 0 && <Copy numeric kind="small" tone="muted">{`${words(stats.sleep.unusable, "sleep")} with an end before ${stats.sleep.unusable === 1 ? "its" : "their"} start ${stats.sleep.unusable === 1 ? "isn’t" : "aren’t"} counted.`}</Copy>}
           </Card>
-        </Section>}
-      {stats.contractions.count > 0 && <Section title="Contractions">
+        </StatSection>}
+      {stats.contractions.count > 0 && <StatSection title="Contractions" open={() => open("contraction")}>
         <Card>
           <Tiles>
-            <Tile label="Contractions" value={String(stats.contractions.count)} />
-            {stats.contractions.average_seconds !== null && <Tile label="Average length" value={secondsWords(stats.contractions.average_seconds)} />}
+            <Tile open={() => open("contraction")} label="Contractions" value={String(stats.contractions.count)} />
+            {stats.contractions.average_seconds !== null && <Tile open={() => open("contraction")} label="Average length" value={secondsWords(stats.contractions.average_seconds)} />}
           </Tiles>
-          <StatBars colors={single} onOpen={onOpen} bars={days.map((day) => bar(day, [day.contractions.count], String(day.contractions.count), [words(day.contractions.count, "contraction"), day.contractions.average_seconds !== null ? `about ${secondsWords(day.contractions.average_seconds)} long` : ""].filter(Boolean).join(", ")))} />
+          <StatBars colors={single} onOpen={day => open("contraction", day)} bars={days.map((day) => bar(day, [day.contractions.count], String(day.contractions.count), [words(day.contractions.count, "contraction"), day.contractions.average_seconds !== null ? `about ${secondsWords(day.contractions.average_seconds)} long` : ""].filter(Boolean).join(", ")))} />
         </Card>
-      </Section>}
-      {stats.kicks.sessions > 0 && <Section title="Kicks">
+      </StatSection>}
+      {stats.kicks.sessions > 0 && <StatSection title="Kicks" open={() => open("kick_session")}>
         <Card>
           <Tiles>
-            <Tile label="Sessions" value={String(stats.kicks.sessions)} />
-            <Tile label="Movements" value={String(stats.kicks.movements)} />
+            <Tile open={() => open("kick_session")} label="Sessions" value={String(stats.kicks.sessions)} />
+            <Tile open={() => open("kick_session")} label="Movements" value={String(stats.kicks.movements)} />
           </Tiles>
-          <StatBars colors={single} onOpen={onOpen} bars={days.map((day) => bar(day, [day.kicks.movements], String(day.kicks.movements), `${words(day.kicks.movements, "movement")} in ${words(day.kicks.sessions, "session")}`))} />
+          <StatBars colors={single} onOpen={day => open("kick_session", day)} bars={days.map((day) => bar(day, [day.kicks.movements], String(day.kicks.movements), `${words(day.kicks.movements, "movement")} in ${words(day.kicks.sessions, "session")}`))} />
         </Card>
-      </Section>}
-      {ownLogs.length > 0 && <Section title="Your logs">
+      </StatSection>}
+      {ownLogs.length > 0 && <StatSection title="Your logs" open={() => open("custom")}>
         <Card>
           {/* The newest word for word, and how many. Nothing here reads a number or compares it to anything. */}
           {[...ownLogs].sort((x, y) => ownOrder.indexOf(x.label) - ownOrder.indexOf(y.label)).map((log) => {
             const name = trackers.find((tracker) => tracker.dataLabel === log.label)?.label ?? log.label, latest = `Latest: ${ownLatest(log)}, ${labels(log.latest_at.slice(0, 10))[1]}`, count = words(log.count, "entry", "entries");
-            return <View key={log.label} accessible accessibilityLabel={`${name}: ${count}. ${latest}`} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 12 }}>
+            return <Pressable key={log.label} accessibilityRole="button" onPress={() => open("custom", undefined, log.label)} accessible accessibilityLabel={`${name}: ${count}. ${latest}`} style={({ pressed }) => ({ minHeight: 44, opacity: pressed ? 0.6 : 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 12 })}>
               <View style={{ flexShrink: 1 }}>
                 <Copy kind="label">{name}</Copy>
                 <Copy numeric kind="small" tone="muted">{latest}</Copy>
               </View>
               <Copy numeric kind="small">{count}</Copy>
-            </View>;
+            </Pressable>;
           })}
-          <StatBars colors={single} onOpen={onOpen} bars={days.map((day) => bar(day, [day.own?.count ?? 0], String(day.own?.count ?? 0), words(day.own?.count ?? 0, "entry", "entries")))} />
+          <StatBars colors={single} onOpen={day => open("custom", day)} bars={days.map((day) => bar(day, [day.own?.count ?? 0], String(day.own?.count ?? 0), words(day.own?.count ?? 0, "entry", "entries")))} />
         </Card>
-      </Section>}
+      </StatSection>}
       {!!quiet && <Copy numeric kind="small" tone="muted">{quiet}</Copy>}
     </>}
-    {!!growth && <QuietRow title="Growth" detail="Your measurements on CDC’s WHO charts" onPress={() => router.push("/growth")} />}
+    {!!growth && <QuietRow title="Growth" detail="Your measurements on CDC’s WHO charts" onPress={() => router.push({ pathname: "/growth", params: { child: childId ?? undefined } })} />}
   </View>;
 }
