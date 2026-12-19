@@ -431,6 +431,15 @@ export function withoutFollowedVisit<T extends { data: RecordData }>(record: T):
   const { from_visit: _, ...data } = record.data;
   return { ...record, data: { ...data, medical_visit: true } };
 }
+/**
+ * A leftover feed without the bottle it came from, for when that bottle is gone (deleted on the other phone, undone, or
+ * moved) before it synced. What she drank stays; the feed keeps no countdown of its own.
+ */
+export function withoutBottle<T extends { data: RecordData }>(record: T): T {
+  if (!("from_bottle" in record.data)) return record;
+  const { from_bottle: _, ...data } = record.data;
+  return { ...record, data };
+}
 /** Only personal-space writes can be recovered as private copies. */
 export function personalRecovery(state: DeviceState, change: Mutation) {
   const personal = (space?: string) => !space || space === state.bootstrap?.personal_space_id;
@@ -1074,10 +1083,23 @@ export function heldUntil(change: Mutation, now = Date.now()) {
   const until = batch?.stamp === change.hold_until ? batch.until : new Date(change.hold_until).getTime();
   return until > now ? until : 0;
 }
+/**
+ * Whether a change waits on one queued before it: on the same record, or, for a feed from a bottle's leftover, the save of
+ * that bottle, so the API has the bottle before the feed that links to it. That second wait isn't a chain: discarding or
+ * undoing the bottle never takes the feed with it, which then saves without its link (`withoutBottle`). It lasts through
+ * the bottle's Undo and its retries, not once the bottle's save has stopped (refused, in conflict, kept on this phone, or
+ * for a family she left): what the baby drank still goes, and the API keeps the link only if it has the bottle.
+ */
 export function waitingForEarlier(outbox: Mutation[], change: Mutation) {
-  const ids = mutationRecordIds(change);
-  return outbox.slice(0, outbox.findIndex((m) => m.id === change.id))
-    .some((m) => mutationRecordIds(m).some((id) => ids.includes(id)));
+  const ids = mutationRecordIds(change), bottle = change.type === "save" ? change.record.data.from_bottle : undefined,
+    earlier = outbox.slice(0, outbox.findIndex((m) => m.id === change.id));
+  // A leftover waits for its bottle's save, but only while that save can still go: from the first of the bottle's
+  // changes that stopped (refused, in conflict, kept on this phone, or for a family she left), its later edits queue
+  // behind that one for good, so the leftover goes on and saves without the link if the API can't keep it.
+  const stopped = bottle ? earlier.findIndex((m) => mutationRecordIds(m).includes(bottle) && (!!m.error || !!m.conflict || !!m.localOnly || !!m.left_space)) : -1,
+    live = bottle ? (stopped < 0 ? earlier : earlier.slice(0, stopped)) : [];
+  return earlier.some((m) => mutationRecordIds(m).some((id) => ids.includes(id))) ||
+    live.some((m) => m.type === "save" && m.record.id === bottle);
 }
 /**
  * A feed, sleep or diaper log, or a tap on a running one, without attached files: small, about one record only, and
