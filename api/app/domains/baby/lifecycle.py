@@ -154,6 +154,35 @@ async def validate_relations(db, owner, generation, child_id, data, *, record_id
         await owned(db, BabyRecord, owner, generation, UUID(str(identifier)))
 
 
+BOTTLE_LINK = "Choose a formula bottle for the same baby"
+
+
+async def check_from_bottle(db, owner, generation, child_id, data, *, record_id, stored=None):
+    """A leftover feed's bottle: a live formula bottle of the same baby, in the same space, that isn't itself a leftover.
+
+    Checked only when the link is new or changed, so a feed already saved from a bottle that was later deleted, moved or
+    changed still saves, from this build or an older one that sends the stored link back. Every refusal is the same 422.
+    """
+    link = data.get("from_bottle")
+    if not link or (stored is not None and str(link) == str(stored)):
+        return
+    try:
+        identifier = UUID(str(link))
+        if getattr(owner, "enabled", False):
+            source = await owner.row(db, BabyRecord, identifier)
+            if source.space_id != owner.target.id:
+                raise HTTPException(422, BOTTLE_LINK)
+        else:
+            source = await owned(db, BabyRecord, owner, generation, identifier)
+    except (HTTPException, ValueError):
+        raise HTTPException(422, BOTTLE_LINK) from None
+    source_data = source.data if isinstance(source.data, dict) else {}
+    if (str(source.id) == str(record_id) or source.kind != "feeding"
+            or str(source.child_id or "") != str(child_id or "") or source_data.get("method") != "bottle"
+            or source_data.get("contents") != "formula" or source_data.get("from_bottle")):
+        raise HTTPException(422, BOTTLE_LINK)
+
+
 async def personal_child_link(db, access, child_id, kind, attachment_ids=()):
     if (getattr(access, "enabled", False) and child_id and access.target.space.kind == "personal"
             and (kind in {"source", "collection"} or (kind in {"question", "import"} and attachment_ids))):

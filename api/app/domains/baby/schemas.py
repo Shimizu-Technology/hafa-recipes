@@ -351,11 +351,21 @@ def caregiver_child_details(details):
     return shown
 
 
+# The biggest bottle anyone makes, per unit: about a litre (34 oz). The app's steppers stop at the same numbers.
+BOTTLE_MAX = {"ml": 1000, "oz": 34}
+
+
 class BottleAmount(DomainModel):
     """A formula bottle's size, in the unit it was measured in. Never converted, so it reads back as it was typed."""
 
-    amount: float = Field(gt=0, le=10000)
+    amount: float = Field(strict=True, gt=0, le=BOTTLE_MAX["ml"])
     unit: Literal["ml", "oz"]
+
+    @model_validator(mode="after")
+    def fits_a_bottle(self):
+        if self.amount > BOTTLE_MAX[self.unit]:
+            raise ValueError(f"A bottle is at most {BOTTLE_MAX[self.unit]} {self.unit}")
+        return self
 
 
 class ChildDetails(BaseModel):
