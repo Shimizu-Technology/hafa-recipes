@@ -1,7 +1,8 @@
 import React from "react";
 import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { askDraftKey, useAskSession, type AskContext } from "./use-ask-session";
+import { askDraftKey, askPatience, useAskSession, type AskContext } from "./use-ask-session";
+import { ApiError, askWorking } from "./api";
 import { OfflineAccount, type OfflineSession } from "./offline-account";
 const reloadSaves = new Set<() => Promise<unknown>>();
 const offlineSession: OfflineSession = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {},
@@ -638,4 +639,109 @@ it("saves her half-typed question at once when Clerk is about to reload under it
   expect(account.saveDraft).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body: "Is this normal?" }), expect.any(Function));
   account.saveDraft.mockRejectedValueOnce(Error("disk full"));
   await expect(save()).rejects.toThrow("disk full");
+});
+
+// PR 6: her question shows at once, and a slow answer is waited for with the same request ID instead of called offline.
+const stillWorking = (status = 0) => new ApiError("Ask is still working on your question.", status, false, undefined, askWorking);
+const offlineFailure = () => new ApiError("Could not connect. You’re offline. Your work is saved on this phone and can retry when you reconnect.", 0);
+async function wait(ms: number) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
+
+it("shows her question at once as a working turn, keeping it saved until the answer lands", async () => {
+  const account = setup(), pending = held<Awaited<ReturnType<typeof account.api.chat>>>();
+  account.api.chat.mockReturnValueOnce(pending.promise);
+  await mount(); await question("How did she sleep?");
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  expect(result.turn).toMatchObject({ text: "How did she sleep?", state: "working" });
+  expect(result.messages).toEqual([]);
+  // Still the saved draft with its request ID, so a closed app can ask for the same answer again.
+  expect(result.question).toBe("How did she sleep?");
+  expect(account.state.drafts[askDraftKey(general)]?.data.request_id).toBe(result.requestId);
+  await act(async () => { pending.release({ conversation_id: "c", message: "Eleven hours", citations: [] }); await sending; });
+  expect(result.turn).toBeNull();
+  expect(result.messages.map((m) => m.content)).toEqual(["How did she sleep?", "Eleven hours"]);
+  expect(result.question).toBe("");
+});
+
+it("on the 45-second timeout says still working, then asks again with the same request until the answer arrives", async () => {
+  const account = setup();
+  account.api.chat.mockRejectedValueOnce(stillWorking()).mockRejectedValueOnce(stillWorking(409))
+    .mockResolvedValueOnce({ conversation_id: "c", message: "Slow answer", citations: [] });
+  await mount(); await question("A long one");
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  expect(result.turn?.state).toBe("slow");
+  expect(result.error).toBe("");
+  await wait(4000); expect(account.api.chat).toHaveBeenCalledTimes(2);
+  await wait(6000); await act(async () => { await sending; });
+  expect(account.api.chat).toHaveBeenCalledTimes(3);
+  const bodies = account.api.chat.mock.calls.map(([body]) => body);
+  expect(bodies[1]).toEqual(bodies[0]); expect(bodies[2]).toEqual(bodies[0]);
+  expect(result.turn).toBeNull();
+  expect(result.error).toBe("");
+  expect(result.messages.map((m) => m.content)).toEqual(["A long one", "Slow answer"]);
+});
+
+it("says offline at once only when the phone really is offline, keeping the question to retry with the same ID", async () => {
+  const account = setup();
+  (account as { online?: boolean }).online = false;
+  account.api.chat.mockRejectedValueOnce(offlineFailure());
+  await mount(); await question("Vitamin D?");
+  await act(async () => { await result.send(); });
+  expect(account.api.chat).toHaveBeenCalledTimes(1);
+  expect(result.error).toContain("You’re offline");
+  expect(result.turn).toMatchObject({ text: "Vitamin D?", state: "failed" });
+  expect(result.busy).toBe(false);
+  const first = account.api.chat.mock.calls[0][0].request_id;
+  (account as { online?: boolean }).online = true;
+  await act(async () => { await result.send(); });
+  expect(account.api.chat.mock.calls[1][0].request_id).toBe(first);
+  expect(result.turn).toBeNull();
+  expect(result.messages.map((m) => m.content)).toEqual(["Vitamin D?", "Answer"]);
+});
+
+it("tries a dropped connection again while the phone is online, then gives up honestly", async () => {
+  const account = setup();
+  account.api.chat.mockRejectedValueOnce(offlineFailure()).mockResolvedValueOnce({ conversation_id: "c", message: "Got it", citations: [] });
+  await mount(); await question("One");
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  expect(result.turn?.state).toBe("working");
+  await wait(4000); await act(async () => { await sending; });
+  expect(result.messages.map((m) => m.content)).toEqual(["One", "Got it"]);
+  account.api.chat.mockRejectedValue(offlineFailure());
+  await question("Two");
+  await act(async () => { sending = result.send(); });
+  await wait(20000); await act(async () => { await sending; });
+  expect(account.api.chat).toHaveBeenCalledTimes(5);
+  expect(result.turn?.state).toBe("failed");
+});
+
+it("stops waiting after its patience runs out and offers Try again with the same request", async () => {
+  const account = setup();
+  account.api.chat.mockRejectedValue(stillWorking(409));
+  await mount(); await question("Never ends");
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  await wait(askPatience + 15000); await act(async () => { await sending; });
+  expect(result.turn).toMatchObject({ text: "Never ends", state: "failed" });
+  expect(result.error).toContain("taking longer than usual");
+  const ids = new Set(account.api.chat.mock.calls.map(([body]) => body.request_id));
+  expect(ids.size).toBe(1);
+});
+
+it("keeps other failures visible without waiting", async () => {
+  const account = setup();
+  account.api.chat.mockRejectedValueOnce(new ApiError("Please wait a moment before trying again.", 429));
+  await mount(); await question("Busy?");
+  await act(async () => { await result.send(); });
+  expect(account.api.chat).toHaveBeenCalledTimes(1);
+  expect(result.turn?.state).toBe("failed");
+  // Typing a new question puts the unanswered one aside, with a fresh request ID.
+  await question("Something else");
+  expect(result.turn).toBeNull(); expect(result.error).toBe(""); expect(result.requestId).toBeUndefined();
+});
+
+it("sends a starter as soon as it's tapped", async () => {
+  const account = setup();
+  await mount();
+  await act(async () => { await result.ask("Summarize the last 24 hours."); });
+  expect(account.api.chat.mock.calls[0][0]).toMatchObject({ message: "Summarize the last 24 hours." });
+  expect(result.messages.map((m) => m.content)).toEqual(["Summarize the last 24 hours.", "Answer"]);
 });

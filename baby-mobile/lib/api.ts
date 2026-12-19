@@ -141,6 +141,12 @@ export const trashRefusals: Record<string, string> = {
   unverified_origin: "We can’t verify this older photo’s privacy settings. It stays in Recently Deleted until its expiry date.",
   stays_on_entry: "This file can only go back on its original entry.",
 };
+/**
+ * Ask hasn't answered yet, which isn't being offline: the 45-second wait ran out, or the server is still working on this
+ * `request_id` (chat.py's 409 while its lease runs). Sending the same question again picks up its answer.
+ */
+export const askWorking = "ask_working";
+const askWorkingError = (status: number) => new ApiError("Ask is still working on your question.", status, false, undefined, askWorking);
 /** The API's refusals of a new family baby (#1203): never answered by refreshing the list on her behalf. */
 export const rosterChanged = "roster_changed", rosterReviewRequired = "roster_review_required";
 export const rosterRefusal = (failure: unknown) =>
@@ -282,7 +288,7 @@ export function createBabyApi(
       "Could not connect. You’re offline. Your work is saved on this phone and can retry when you reconnect.",
       0
     );
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined, timedOut = false;
     async function send(options?: { skipCache: boolean }) {
       check();
       assertLease(captured);
@@ -311,7 +317,7 @@ export function createBabyApi(
         throw new ApiError("Birth day access changed. Retry this save after syncing.", 503);
       }
       const abort = new AbortController();
-      timer = setTimeout(() => abort.abort(), body instanceof FormData ? 90000 : 45000);
+      timer = setTimeout(() => { timedOut = true; abort.abort(); }, body instanceof FormData ? 90000 : 45000);
       const response = await transport(
         `${base.replace(/\/$/, "")}${path.startsWith("/api/") ? path : "/api/v1/baby" + path}`,
         {
@@ -431,6 +437,7 @@ export function createBabyApi(
           // A new family baby checked against a list that changed, or sent without one: she reviews the family again.
           if (path === "/children" && method === "POST" && (detail.code === rosterChanged || detail.code === rosterReviewRequired))
             throw new ApiError("Your family’s babies changed. Check them again before saving.", 409, false, undefined, detail.code);
+          if (path === "/chat" && String(detail).startsWith("This answer is still processing")) throw askWorkingError(409);
           if (detail.code === "family_exit_required") throw new ApiError("Leave your family first. Your family’s data isn’t erased from here.", 409);
         }
         const safe = refusal || (
@@ -513,6 +520,7 @@ export function createBabyApi(
     } catch (e) {
       check();
       if (e instanceof ApiError) throw e;
+      if (timedOut && path === "/chat") throw askWorkingError(0);
       throw offline();
     } finally {
       clearTimeout(timer);
