@@ -47,8 +47,8 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
     {kind !== "custom" && <Copy kind="label">{name}</Copy>}
     <StatsRangePicker label="Date range" selected={!own} today={recordDay(new Date().toISOString(), zone)} onChoose={choice => {
       const next = choiceWindow(choice, new Date(), zone);
-      leave(false);
-      if (next) { setRange(next); show(40); }
+      // The chips light up only with a window the list now shows.
+      if (next) { leave(false); setRange(next); show(40); }
     }} />
     <Copy kind="small" tone="muted">{date(range.from)} {clockIn(new Date(range.from), zone)} – {date(range.to)} {clockIn(new Date(range.to), zone)}</Copy>
     {!!choices.length && <FilterChips label="Show" value={filter} options={choices.map(value => ({ label: kind === "custom" ? trackers.find(t => t.dataLabel === value)?.label ?? value : value, value }))}

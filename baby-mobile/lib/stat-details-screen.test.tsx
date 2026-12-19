@@ -149,9 +149,14 @@ describe("changing the range on the logs page", () => {
   });
   it("goes back to 7 days and no dates of hers at a sign-in boundary", async () => {
     await act(async () => { screen = create(<StatsRangePicker today="2026-12-10" />); });
-    await act(async () => chips("Stats range").props.onChange("30d"));
+    await act(async () => chips("Stats range").props.onChange("custom"));
+    const from = () => screen.root.find(n => String(n.type) === "DateField" && n.props.label === "From");
+    await act(async () => from().props.onChange("2026-12-01"));
     await act(async () => clearStatsChoice());
     expect(chips("Stats range").props.value).toBe("7d");
+    // Her dates are gone too: Custom starts again at the default two weeks.
+    await act(async () => chips("Stats range").props.onChange("custom"));
+    expect(from().props.value).toBe("2026-11-27");
   });
   it("takes custom dates here and gives them to Stats", async () => {
     await act(async () => { screen = create(<><StatDetails /><StatsRangePicker today="2026-12-10" /></>); });
