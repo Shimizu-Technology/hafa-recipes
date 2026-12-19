@@ -161,5 +161,5 @@ it("converts a total into a unit chosen for a wider range, keeping what was logg
 });
 
 it("keeps a positive bar cap above zero, as a midnight sleep fragment", () => {
-  expect([shortHours(0), shortHours(0.3), shortHours(0.5), shortHours(40), shortHours(450)]).toEqual(["0m", "<1m", "1m", "40m", "7.5h"]);
+  expect([shortHours(0), shortHours(0.3), shortHours(0.9), shortHours(1), shortHours(40), shortHours(450)]).toEqual(["0m", "<1m", "<1m", "1m", "40m", "7.5h"]);
 });
