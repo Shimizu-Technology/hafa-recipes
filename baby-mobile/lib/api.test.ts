@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { sourceRefusalMessages } from "./import-status";
-import { ApiError, ContactsChanged, createBabyApi } from "./api";
+import { ApiError, ContactsChanged, askWorking, createBabyApi } from "./api";
 import { optimisticRecord } from "./models";
 const row = optimisticRecord({
   id: "record",
@@ -1105,5 +1105,64 @@ describe("Baby labor read capability negotiation and POST /labor/links/refresh (
       expect(err.status).toBe(status);
       expect(err.message).not.toContain("rec-synth-a");
     }
+  });
+});
+
+describe("Ask's slow answers (PR 6)", () => {
+  const hang: typeof fetch = (_input, init) => new Promise((_resolve, reject) => {
+    init!.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+  });
+  const ask = { request_id: "q1", message: "How did she sleep?" };
+  it("calls a chat that outlives the 45-second wait still working, not offline; anything else stays offline", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createBabyApi("https://service.example", async () => "token", () => true, vi.fn(hang));
+      const chat = expect(api.chat(ask, 1)).rejects.toMatchObject({ status: 0, code: askWorking, message: "Ask is still working on your question." });
+      await vi.advanceTimersByTimeAsync(45000); await chat;
+      const records = expect(api.records({})).rejects.toMatchObject({ status: 0, message: expect.stringContaining("offline") });
+      await vi.advanceTimersByTimeAsync(45000); await records;
+    } finally { vi.useRealTimers(); }
+  });
+  it("reads the server's still-processing answer for the same request as still working, and no other 409", async () => {
+    const transport = vi.fn<typeof fetch>()
+        .mockImplementationOnce(async () => Response.json({ detail: "This answer is still processing; reopen the conversation shortly" }, { status: 409 }))
+        .mockImplementationOnce(async () => Response.json({ detail: "Conversation context changed; start a new conversation" }, { status: 409 })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.chat(ask, 1)).rejects.toMatchObject({ status: 409, code: askWorking });
+    const other = await api.chat(ask, 1).catch((failure: ApiError) => failure);
+    expect(other).toMatchObject({ status: 409, code: undefined });
+    expect(other.message).not.toContain("still working");
+  });
+  // chat.py's says_where_to_go adds this line to every refusal from /chat.
+  const wrapped = (detail: string) => `${detail} If this might be urgent, open Help or call 911.`;
+  it("reads the real wrapped still-processing 409 as still working", async () => {
+    const transport = vi.fn<typeof fetch>(async () =>
+        Response.json({ detail: wrapped("This answer is still processing; reopen the conversation shortly") }, { status: 409 })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.chat(ask, 1)).rejects.toMatchObject({ status: 409, code: askWorking });
+  });
+  it.each([
+    "Another answer is processing; let it finish before asking again",
+    "This question identity was used with different content",
+  ])("keeps the 409 %s a refusal, never waited on", async (detail) => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      vi.fn<typeof fetch>(async () => Response.json({ detail: wrapped(detail) }, { status: 409 })));
+    const failure = await api.chat(ask, 1).catch((error: ApiError) => error);
+    expect(failure).toMatchObject({ status: 409, code: undefined });
+  });
+  it.each([
+    ["an object", { message: "This answer is still processing; reopen the conversation shortly" }],
+    ["an array", ["This answer is still processing; reopen the conversation shortly"]],
+  ])("keeps a 409 whose detail is %s a refusal, never waited on", async (_shape, detail) => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      vi.fn<typeof fetch>(async () => Response.json({ detail }, { status: 409 })));
+    const failure = await api.chat(ask, 1).catch((error: ApiError) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure).toMatchObject({ status: 409, code: undefined });
+    expect(failure.message).not.toContain("still working");
+  });
+  it("still says offline when the network is gone", async () => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true, vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Network request failed")));
+    await expect(api.chat(ask, 1)).rejects.toMatchObject({ status: 0, code: undefined, message: expect.stringContaining("offline") });
   });
 });
