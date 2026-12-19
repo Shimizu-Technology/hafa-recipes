@@ -20,6 +20,7 @@ from pydantic import Field, field_validator, model_validator
 
 from app.ai_governance import AIInvocationTracker
 from app.config import get_settings
+from app.domains.baby import ask_timing
 from app.domains.baby.ask_safety import (
     BABY_ROUTING_RULE,
     GENERAL_MOVEMENT_RULE,
@@ -263,6 +264,7 @@ class BabyProvider:
                 invocation.fail("baby_provider_failed", data)
                 raise provider_failure(failure) from None
             finally:
+                ask_timing.usage(data)
                 await settle(reservation, metered_data, extra_cost=getattr(invocation, "extra_cost_microusd", 0))
 
     async def json_call(self, *, capability, instructions, content, output_model, max_tokens=2400):
@@ -336,6 +338,7 @@ class BabyProvider:
                 invocation.fail("baby_provider_failed", data)
                 raise provider_failure(failure) from None
             finally:
+                ask_timing.usage(data)
                 await settle(reservation, data)
 
     async def extract(self, source, categories=None):
