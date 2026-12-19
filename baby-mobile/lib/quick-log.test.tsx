@@ -2925,6 +2925,33 @@ describe("bottle good for", () => {
     expect(texts()).toContain("Made 60 mL");
   });
 
+  it.each([["Now", false], ["a time she set", true]])("a bottle start corrected on the other phone moves the hour its leftover keeps, at %s, and keeps her source", async (_, timed) => {
+    setup();
+    const rows = [madeAgo(30)], corrected = [madeAgo(70)];
+    await mount(rows);
+    await press("Bottle", rows);
+    if (timed) { await press("Change time", rows); await press("5 min ago", rows); }
+    await act(async () => drankField().props.onChangeText("10"));
+    expect(texts()).toContain("Leaves 15 mL · keeps its hour");
+    await refresh(corrected);
+    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    expect(drankField().props.value).toBe("10");
+    expect(texts()).toContain("Leaves 15 mL · past 1 hour");
+  });
+  it("back to Now from a time she set, offers the bottle in hand now, not one the other phone replaced", async () => {
+    setup();
+    const first = [madeAgo(30, "first")],
+      replaced = [bottle("second", { amount: 20, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } }, new Date(start.getTime() - 10 * 60_000).toISOString())];
+    await mount(first);
+    await press("Bottle", first);
+    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    await press("Change time", first);
+    await press("5 min ago", replaced);
+    await press("Change time", replaced);
+    await press("Now", replaced);
+    expect(target("From the leftover, 25 mL")).toBeUndefined();
+    expect(chosen("From the leftover, 40 mL")).toBe(true);
+  });
   it("a time moved from one bottle's hour into another's starts Drank again from that bottle", async () => {
     setup();
     const older = bottle("older", { amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } }, new Date(start.getTime() - 90 * 60_000).toISOString()),

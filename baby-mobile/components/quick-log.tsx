@@ -503,10 +503,13 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     // Read once as it opens, against the time it really is (the screen's clock can be half a minute behind), so the choice
     // can't vanish under her thumb as the hour runs out (UI-07). The save checks it again (`formulaAdditions`): kept open
     // past the hour, what she drank saves with no bottle of its own and no new hour.
-    [opened] = useState(() => {
+    offer = () => {
       const left = day ? null : bottleLeftover(rows, new Date(), childId);
       return left && !left.expired ? left : null;
-    }),
+    },
+    [opened, setOpened] = useState(offer),
+    // Back to Now from a time she set, it's read again then: the bottle the other phone deleted or replaced meanwhile isn't offered.
+    [lastAt, setLastAt] = useState(at),
     // A time she sets is hers to change: the leftover is the one good then, if any, so a feed moved out of the bottle's
     // hour isn't offered it. It's read when she sets the time, not again as the rows refresh: the other phone deleting
     // the bottle never swaps her source (and what she typed) for a new bottle. The save checks it (`formulaAdditions`).
@@ -531,7 +534,9 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     left = fromLeft ? leftAfter({ amount: leftover!.amount, unit: leftover!.unit }, bottle) : made ? leftAfter(made, bottle) : 0,
     unit = fromLeft ? leftover!.unit : made?.unit ?? "ml",
     // When what it leaves stops being good: the leftover's own hour, or a new bottle's from its time. Ticked right then.
-    until = fromLeft ? Date.parse(leftover!.goodUntil) : time.getTime() + bottleGoodFor,
+    // Its bottle's start as the rows have it now: corrected on the other phone, the hour it keeps moves with it (the source doesn't).
+    kept = fromLeft ? rows.find((row) => row.id === leftover!.bottleId) : undefined,
+    until = fromLeft ? (kept && Number.isFinite(Date.parse(kept.occurred_at)) ? Date.parse(kept.occurred_at) + bottleGoodFor : Date.parse(leftover!.goodUntil)) : time.getTime() + bottleGoodFor,
     clock = useBoundaryClock(now, until),
     // A feed logged more than an hour back has nothing still good, whichever bottle it came from. On another day with no
     // time yet, it was then, not now: nothing it leaves is good now either.
@@ -544,6 +549,10 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
       <Icon name={direction > 0 ? "add" : "remove"} size={24} color={c.text} />
     </PressTarget>;
   if (timed.at !== at) setTimed({ at, left: leftAtTime });
+  if (lastAt !== at) {
+    setLastAt(at);
+    if (!at) setOpened(offer());
+  }
   if (shown !== drawn) {
     // Chosen, offered no longer for the time she set, or another bottle's for it: Drank starts again from that bottle.
     setShown(drawn);
