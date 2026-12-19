@@ -169,7 +169,7 @@ export function TrackerStats({ answer, choice, today, childId, on, now, growth, 
       {/* A baby's care only: contractions, kicks and her own logs have their own sections below. */}
       {care && <StatsGlance stats={stats} averages={averages} rolling={rolling} rows={rows} childId={childId} now={now} open={(kind, filter) => open(kind, undefined, filter)} />}
       {/* Not when these numbers are already too many to add up: its logs would be more again. */}
-      {care && stats.complete && !rolling && !!growth && !!childId && fullDays.length >= 2 && <StatsBusiest child={childId} days={fullDays.map((day) => day.date)} refresher={busiestRefresh} />}
+      {care && stats.complete && !rolling && !!growth && !!childId && fullDays.length >= 2 && <StatsBusiest child={childId} days={fullDays.map((day) => day.date)} today={today} refresher={busiestRefresh} />}
       {logged && !rolling && days.some((day) => day.partial) && <Copy kind="small" tone="muted">The paler bar is today so far. It isn’t in the averages.</Copy>}
       {stats.feeding.count > 0 && feedDetail && <StatSection title="Feeding" open={() => open("feeding")}>
           <Card>

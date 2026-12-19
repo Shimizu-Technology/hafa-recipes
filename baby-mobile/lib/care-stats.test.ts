@@ -178,5 +178,8 @@ describe("feeding mix percents", () => {
     }
     expect(wholePercents([1, 1, 1])).toEqual([34, 33, 33]);
     expect(wholePercents([0, 0])).toEqual([0, 0]);
+    // Every part loses 2/3 of a point: a tie, so the earlier parts get the two left over.
+    expect(wholePercents([1, 1, 4])).toEqual([17, 17, 66]);
+    expect(wholePercents([5])).toEqual([100]);
   });
 });

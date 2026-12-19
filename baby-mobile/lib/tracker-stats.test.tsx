@@ -630,6 +630,13 @@ describe("Busiest times, read with care", () => {
     expect(patterns.read).toHaveBeenLastCalledWith("baby", "2026-10-20T14:00:00.000Z", "2026-11-03T14:00:00.000Z");
     expect(flat()).toContain("Busiest times · last 14 days");
   });
+  it("over an earlier custom range names the days it read, not \"last 14 days\"", async () => {
+    const september = Array.from({ length: 30 }, (_, i) => day(`2026-09-${String(i + 1).padStart(2, "0")}`, false, i === 20 ? feeds(4) : {}));
+    await mount(answer(september, "custom"), { choice: { range: "custom", from: "2026-09-01", to: "2026-09-30" }, growth: true });
+    expect(patterns.read).toHaveBeenLastCalledWith("baby", "2026-09-16T14:00:00.000Z", "2026-09-30T14:00:00.000Z");
+    expect(flat()).toContain("Busiest times · Sep 17–Sep 30");
+    expect(flat()).not.toContain("last 14 days");
+  });
   it("reads nothing when Stats couldn't add up every log", async () => {
     const stats = answer(month(), "30d"); stats.complete = false;
     await mount(stats, { choice: { range: "30d" }, growth: true });

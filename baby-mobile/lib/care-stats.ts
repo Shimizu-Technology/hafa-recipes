@@ -60,9 +60,10 @@ export function bottleSplit(feeding: CareStats["feeding"]) {
 export function wholePercents(parts: readonly number[]) {
   const whole = parts.reduce((sum, n) => sum + n, 0);
   if (whole <= 0) return parts.map(() => 0);
-  const exact = parts.map((n) => (100 * n) / whole), shares = exact.map(Math.floor);
+  // What each part loses in rounding, kept as a whole-number remainder: fractions like 2/3 compare equal only that way.
+  const lost = parts.map((n) => (100 * n) % whole), shares = parts.map((n, i) => Math.round((100 * n - lost[i]) / whole));
   let left = 100 - shares.reduce((sum, n) => sum + n, 0);
-  for (const index of exact.map((n, i) => i).sort((x, y) => (exact[y] - shares[y]) - (exact[x] - shares[x]) || x - y)) {
+  for (const index of parts.map((n, i) => i).sort((x, y) => lost[y] - lost[x] || x - y)) {
     if (left <= 0) break;
     shares[index]++;
     left--;
