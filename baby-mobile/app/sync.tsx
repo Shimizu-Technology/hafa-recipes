@@ -194,7 +194,7 @@ export default function Sync() {
               )}
               {m.error && <Notice error>{m.error}</Notice>}
               {m.type === "save" && diaperPhotosStopped(b.state, m) && <Button secondary title="Send without photos" disabled={b.syncing || busy}
-                onPress={() => Alert.alert("Send this diaper without photos?", "The original time and details will be shared. The photos will be removed from this queued entry.", [
+                onPress={() => Alert.alert("Send this diaper without photos?", "The original time and details will still be sent. The photos will be removed from this queued entry.", [
                   { text: "Cancel", style: "cancel" },
                   { text: "Send without photos", onPress: () => void run(async () => {
                     // A previous create may have succeeded before its reply was lost. Keep the same ID even after a 404.

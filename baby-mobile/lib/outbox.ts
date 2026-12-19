@@ -359,7 +359,7 @@ export function blockedDiaperPhotos(state: DeviceState, m: Mutation): boolean {
 /** What a new diaper's photo upload stopped with when the family's storage or today's uploads are used up. */
 export const photoLimitWords: Record<PhotoLimit, string> = {
   baby_storage_full: "Baby file storage is full. Free up space and retry, or send the details without photos.",
-  baby_daily_files: "Today's photo limit is reached. You can retry tomorrow or send the details without photos.",
+  baby_daily_files: "Today’s photo limit is reached. You can retry tomorrow or send the details without photos.",
 };
 /** The upload limit a new diaper with photos stopped on, if that's what stopped it. Other kinds and edits keep their own handling. */
 export const diaperPhotoLimit = (m: Mutation, status: number, code?: string): PhotoLimit | undefined =>

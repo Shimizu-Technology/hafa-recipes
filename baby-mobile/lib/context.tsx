@@ -1196,7 +1196,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               ...(goneRecordId ? { records: s.records.filter((r) => r.id !== goneRecordId || (r.space_id ?? s.bootstrap?.personal_space_id) !== (next.space_id ?? s.bootstrap?.personal_space_id)) } : {}),
               outbox: s.outbox.map((m) =>
                 m.id === next.id && photoLimit ? { ...m, error: photoLimitWords[photoLimit], photo_limit: photoLimit }
-                : m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409 && !waitingForFeed,
+                : m.id === next.id ? { ...m, photo_limit: undefined, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409 && !waitingForFeed,
                   // A definite rejection settles only this attempt, never a previous lost reply.
                   ...(status < 500 && next.type === "save" && m.type === "save" && m.uncertainArrivalRevision !== undefined
                     ? { uncertainArrivalRevision: next.uncertainArrivalRevision,

@@ -277,7 +277,7 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
     const diaper = (id: string, revision = 0) => ({ ...visit, id, kind: "diaper" as const, title: "Diaper", data: { type: "dirty" }, revision });
     it.each([
       ["baby_storage_full", "Baby file storage is full. Free up space and retry, or send the details without photos."],
-      ["baby_daily_files", "Today's photo limit is reached. You can retry tomorrow or send the details without photos."],
+      ["baby_daily_files", "Today’s photo limit is reached. You can retry tomorrow or send the details without photos."],
     ])("stops only the new diaper with photos on %s, and says what Send without photos does", async (code, words) => {
       vi.mocked(uploadFile).mockRejectedValue(new ApiError("Refused", 429, false, undefined, code));
       const moment = { ...visit, id: "moment", kind: "journal", data: { moment: true }, revision: 0 };
@@ -297,6 +297,16 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
       expect(row("moment").photo_limit).toBeUndefined();
       if (code === "baby_daily_files") expect(row("moment")).toMatchObject({ attempts: 1, files: [file("c")] });
       else expect(row("moment")).toMatchObject({ error: "Refused", files: [file("c")] });
+    });
+    it("keeps a plain 429 without a limit code on the usual error, with no Send without photos", async () => {
+      vi.mocked(uploadFile).mockRejectedValue(new ApiError("Slow down", 429));
+      mock.saved = { ...emptyState(), bootstrap, outbox: [{ ...change, id: "new", record: diaper("new"), files: [file("a")], photo_limit: "baby_storage_full" }] } as unknown as DeviceState;
+      await mount();
+      await act(async () => { await baby.sync(); await settle(); });
+      const row = baby.state.outbox[0] as Extract<Mutation, { type: "save" }>;
+      expect(row.photo_limit).toBeUndefined();
+      expect(row.error).not.toMatch(/without photos/);
+      expect(mock.api.save).not.toHaveBeenCalled();
     });
     it("still sends the photos on a plain Retry once space is freed", async () => {
       vi.mocked(uploadFile).mockRejectedValue(new ApiError("Full", 429, false, undefined, "baby_storage_full"));

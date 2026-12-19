@@ -664,4 +664,28 @@ describe("a new diaper whose photos hit an upload limit", () => {
       expect(b.state.fileReleases ?? []).toEqual([]);
     }
   });
+
+  it.each([
+    ["the personal baby, saved without a space", { space_id: "me" }, {}, true],
+    ["the personal baby, saved to the personal space", { space_id: "me" }, { space_id: "me" }, true],
+    ["a baby that moved to a family", { space_id: "fam" }, {}, false],
+  ])("sends details alone only for the diaper's own baby space: %s", async (_, child, where, sends) => {
+    const queued = stopped("queued", where);
+    const b = setup([queued]);
+    b.state.bootstrap.personal_space_id = "me";
+    b.state.bootstrap.children = [{ id: "baby", ...child }];
+    b.commit = vi.fn(async (update: (s: DeviceState) => DeviceState) => { b.state = update(b.state); });
+    b.api.record = vi.fn(async () => { throw new ApiError("Missing", 404); });
+    await act(async () => { renderer = create(<Sync />); });
+    await act(async () => offered()[0].props.onPress());
+    expect(scope.alerts.at(-1)!.message).toBe("The original time and details will still be sent. The photos will be removed from this queued entry.");
+    await act(async () => { scope.alerts.at(-1)!.buttons[1].onPress!(); });
+    if (sends) {
+      expect(b.state.outbox[0]).toMatchObject({ files: [], error: undefined, photo_limit: undefined });
+      expect(b.sync).toHaveBeenCalledOnce();
+    } else {
+      expect(b.state.outbox[0]).toMatchObject({ error: storageWords, photo_limit: "baby_storage_full", files: [{ id: "local", uploaded_id: "upload" }] });
+      expect(b.sync).not.toHaveBeenCalled();
+    }
+  });
 });
