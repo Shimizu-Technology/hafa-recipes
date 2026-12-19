@@ -158,7 +158,10 @@ async def test_actual_call_reserves_all_output_and_settles_metered_invalid_resul
 async def test_incomplete_hosted_tool_response_keeps_full_reservation(harness, monkeypatch):
     ticket = object()
     settlement = AsyncMock()
-    monkeypatch.setattr(provider, "settle", settlement)
+    monkeypatch.setattr(provider, "record_settlement", settlement)
+    priced = []
+    real_price = provider.settled_amount
+    monkeypatch.setattr(provider, "settled_amount", lambda *a, **k: priced.append((a, k)) or real_price(*a, **k))
     monkeypatch.setattr(BabyProvider, "admit_ask_call", AsyncMock(return_value=ticket))
     response = {"status": "failed", "output": [], "usage": {"input_tokens": 10, "output_tokens": 1}}
     monkeypatch.setattr(harness, "body", lambda: response)
@@ -166,4 +169,6 @@ async def test_incomplete_hosted_tool_response_keeps_full_reservation(harness, m
     with pytest.raises(ProviderUnavailable):
         await BabyProvider().responses_attempt(capability="baby_ask", model="gpt-5.6-luna",
             prompt_version="test", body={"input": "fixture", "max_output_tokens": 100})
-    settlement.assert_awaited_once_with(ticket, None, extra_cost=0)
+    # Priced with no usage, so nothing is written: the whole reservation stays.
+    assert priced == [((ticket, None), {"extra_cost": 0})]
+    settlement.assert_not_awaited()
