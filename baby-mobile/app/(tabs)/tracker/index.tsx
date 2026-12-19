@@ -60,6 +60,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     [newest, setNewest] = useState(true),
     [chosenView, setView] = useState<string | null>(dayLink(params.day) ? "day" : viewLink(params.view)),
     scroller = useRef<ScrollView>(null),
+    // Busiest times on Stats reads its own logs. While it shows, pulling to refresh reads them again too.
+    busiestRefresh = useRef<(() => Promise<void>) | null>(null),
     // Shared with the logs a stat opens, so a range chosen there is the one here on coming back.
     { choice: statsChoice } = useStatsChoice(),
     day = picked ?? today,
@@ -129,7 +131,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     </>,
     quickLog = logging && !future ? <QuickLog key={day} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={fontScale < dockBelow} /> : null;
   return (
-    <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
+    <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh(), busiestRefresh.current?.()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
       {/* One search across notes, questions, visits and logs (D6). Saved keeps its own. */}
       <Stack.Screen options={{ title: "Tracker", ...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />) }} />
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? (child) => router.setParams({ child }) : undefined} />}
@@ -144,7 +146,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         </TrackerMonth>
         <ComingUp childId={scope} today={today} except={dayEvents} />
         <View>{reports}</View>
-      </> : view === "stats" ? <TrackerStats answer={stats} choice={statsChoice} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} /> : <>
+      </> : view === "stats" ? <TrackerStats answer={stats} choice={statsChoice} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} rows={recent.all} busiestRefresh={busiestRefresh} /> : <>
       <WeekStrip day={day} today={today} marked={marked} onPick={pick} />
       <View style={{ gap: 4 }}>
         {/* At the largest text its controls go under the day, rather than breaking the day mid-word beside them. */}

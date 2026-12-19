@@ -27,7 +27,9 @@ export interface CareStats {
   days: StatsDay[];
   feeding: { count: number; average_per_day: number | null; average_gap_minutes: number | null; longest_gap_minutes?: number | null; left: number; right: number; both: number; bottle_count: number; bottle_ml: number; bottle_oz: number;
     /** What was in the bottles that say. An older API leaves it out. */
-    bottle_contents?: Partial<Record<BottleContents, { count: number; ml: number; oz: number }>>; breast_minutes: number; timed_breast_feeds: number; unknown_end_feeds: number; days_logged: number; days_total: number };
+    bottle_contents?: Partial<Record<BottleContents, { count: number; ml: number; oz: number }>>;
+    /** Feeds by kind, adding up to the count. An older API leaves them out. */
+    breast_count?: number; formula_count?: number; breast_milk_count?: number; other_count?: number; breast_minutes: number; timed_breast_feeds: number; unknown_end_feeds: number; days_logged: number; days_total: number };
   diapers: { count: number; pee: number; poo: number; dry: number; average_per_day: number | null; days_logged: number; days_total: number };
   sleep: { total_minutes: number; average_minutes_per_day: number | null; longest_minutes: number; sleeps: number; open: { record_id: string; started_at: string }[]; unusable: number; days_logged: number; days_total: number };
   contractions: { count: number; timed: number; average_seconds: number | null };
@@ -49,6 +51,49 @@ export function bottleSplit(feeding: CareStats["feeding"]) {
     items: unmarked ? [...items, `Not marked ${unmarked}`] : items,
     spoken: [...parts.map((part) => [`${part.name} ${part.count === 1 ? "1 bottle" : `${part.count} bottles`}`, part.total?.spoken].filter(Boolean).join(", ")), unmarked ? `${unmarked} not marked` : ""].filter(Boolean).join("; "),
   };
+}
+
+/**
+ * Whole percents that add up to exactly 100: each part rounded down, then the points left over go to the parts that lost
+ * the most in rounding (the earlier part on a tie). Rounding each on its own gives 33 + 33 + 33 = 99.
+ */
+export function wholePercents(parts: readonly number[]) {
+  const whole = parts.reduce((sum, n) => sum + n, 0);
+  if (whole <= 0) return parts.map(() => 0);
+  // What each part loses in rounding, kept as a whole-number remainder: fractions like 2/3 compare equal only that way.
+  const lost = parts.map((n) => (100 * n) % whole), shares = parts.map((n, i) => Math.round((100 * n - lost[i]) / whole));
+  let left = 100 - shares.reduce((sum, n) => sum + n, 0);
+  for (const index of parts.map((n, i) => i).sort((x, y) => lost[y] - lost[x] || x - y)) {
+    if (left <= 0) break;
+    shares[index]++;
+    left--;
+  }
+  return shares;
+}
+/**
+ * Every feed by kind, counted: nursing, breast-milk bottles, formula, then the rest (other feeds, and bottles that
+ * didn't say what was in them). Nothing from an API that doesn't count nursing yet.
+ */
+export function feedingMix(feeding: CareStats["feeding"]) {
+  const { count, breast_count, breast_milk_count = 0, formula_count = 0, other_count = 0 } = feeding;
+  if (breast_count === undefined || !count) return null;
+  const unmarked = Math.max(0, feeding.bottle_count - formula_count - breast_milk_count),
+    rest = other_count + unmarked,
+    restName = other_count && unmarked ? "Other or not marked" : other_count ? "Other" : "Bottle not marked",
+    parts = [["Nursing", breast_count], ["Breast milk", breast_milk_count], ["Formula", formula_count], [restName, rest]] as const,
+    values = parts.map(([, n]) => n),
+    // Shared out over the parts themselves, so the percents shown always add up to 100.
+    percents = wholePercents(values),
+    shown = parts.map(([name, n], index) => ({ name, n, share: `${percents[index]}%` })).filter(({ n }, index) => n > 0 || index < 3),
+    items = shown.map(({ name, n, share }) => `${name} ${n} (${share})`),
+    spoken = `Feeding mix, by number of feeds: ${shown.map(({ name, n, share }) => `${name}, ${n === 1 ? "1 feed" : `${n} feeds`}, ${share}`).join("; ")}`;
+  return { values, items, spoken, rest: rest > 0 };
+}
+
+/** Per finished day with any of it logged, as the API works out its averages: to one decimal. Nothing before a full day is logged. */
+export function perLoggedDay(days: readonly StatsDay[], logged: (day: StatsDay) => boolean, value: (day: StatsDay) => number) {
+  const counted = days.filter((day) => !day.partial && logged(day));
+  return counted.length ? Math.round((10 * counted.reduce((sum, day) => sum + value(day), 0)) / counted.length) / 10 : null;
 }
 
 /**
@@ -77,6 +122,8 @@ const maxCustomDays = 92;
 
 /** "based on 6 logged days of 7". A day with nothing logged isn't a zero, so it's never in an average. */
 export const basedOn = (logged: number, total: number) => `based on ${logged} logged day${logged === 1 ? "" : "s"} of ${total}`;
+/** What an average rests on. Before any finished day has a log, there's nothing yet to rest it on. */
+export const averageNote = (logged: number, total: number) => (logged ? basedOn(logged, total) : "starts after a full day is logged");
 
 const andList = (names: readonly string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] ?? "");
 /** What Stats adds up, in words, for the ones with a button. */
