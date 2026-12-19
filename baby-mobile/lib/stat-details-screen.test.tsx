@@ -17,7 +17,7 @@ vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
 import StatDetails from "../app/stat-details";
 import { StatsRangePicker } from "../components/stats-range";
-import { setStatsChoice } from "./stats-choice";
+import { clearStatsChoice, setStatsChoice } from "./stats-choice";
 
 let screen: ReactTestRenderer;
 beforeEach(() => {
@@ -117,6 +117,34 @@ describe("changing the range on the logs page", () => {
     expect(chips("Date range").props.value).toBe("7d");
     expect(request()).toEqual(expect.objectContaining({ child: "a", occurred_from: "2026-12-02T14:00:00.000Z", occurred_to: now.toISOString() }));
     expect(chips("Show").props.value).toBe("Poo");
+  });
+  it("opened for one day, Custom with unfinished dates left from before starts again at two weeks, so Stats never asks for them", async () => {
+    mock.params = { ...mock.params, part: "day" };
+    setStatsChoice({ custom: { from: "2026-12-09", to: "2026-12-05" } });
+    await act(async () => { screen = create(<><StatDetails /><StatsRangePicker today="2026-12-10" /></>); });
+    await act(async () => chips("Date range").props.onChange("custom"));
+    expect(chips("Stats range").props.value).toBe("custom");
+    expect(request()).toEqual(expect.objectContaining({ child: "a", occurred_from: "2026-11-26T14:00:00.000Z", occurred_to: now.toISOString() }));
+    const from = screen.root.findAll(n => String(n.type) === "DateField" && n.props.label === "From");
+    expect(from.map(f => f.props.value)).toEqual(["2026-11-27", "2026-11-27"]);
+    expect(JSON.stringify(screen.toJSON())).not.toContain("Choose a start before the end");
+  });
+  it("tapping Custom again over an unfinished edit keeps Stats on dates the API takes", async () => {
+    await act(async () => { screen = create(<><StatDetails /><StatsRangePicker today="2026-12-10" /></>); });
+    await act(async () => chips("Date range").props.onChange("custom"));
+    const from = () => screen.root.findAll(n => String(n.type) === "DateField" && n.props.label === "From")[0];
+    await act(async () => from().props.onChange("2026-12-11"));
+    const before = request().occurred_from;
+    await act(async () => chips("Date range").props.onChange("custom"));
+    expect(from().props.value).toBe("2026-11-27");
+    expect(request().occurred_from).toBe("2026-11-26T14:00:00.000Z");
+    expect(before).toBe("2026-11-26T14:00:00.000Z");
+  });
+  it("goes back to 7 days and no dates of hers at a sign-in boundary", async () => {
+    await act(async () => { screen = create(<StatsRangePicker today="2026-12-10" />); });
+    await act(async () => chips("Stats range").props.onChange("30d"));
+    await act(async () => clearStatsChoice());
+    expect(chips("Stats range").props.value).toBe("7d");
   });
   it("takes custom dates here and gives them to Stats", async () => {
     await act(async () => { screen = create(<><StatDetails /><StatsRangePicker today="2026-12-10" /></>); });

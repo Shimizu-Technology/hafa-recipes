@@ -19,6 +19,10 @@ it("ends custom dates at the last day's midnight, or now when they run through t
   expect(choiceWindow({ range: "custom", from: "2026-12-11", to: "2026-12-12" }, now, zone)).toBeNull();
 });
 
+it("has nothing at the stroke of midnight for today only", () => {
+  expect(choiceWindow({ range: "custom", from: "2026-12-10", to: "2026-12-10" }, new Date("2026-12-09T14:00:00Z"), zone)).toBeNull();
+});
+
 it("starts custom dates at the last two weeks until she picks her own", () => {
   expect(customDraft(null, "2026-12-10")).toEqual({ from: "2026-11-27", to: "2026-12-10" });
   expect(customDraft({ from: "2026-12-01", to: "2026-12-02" }, "2026-12-10")).toEqual({ from: "2026-12-01", to: "2026-12-02" });

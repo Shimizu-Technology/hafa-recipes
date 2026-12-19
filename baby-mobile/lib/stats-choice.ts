@@ -19,6 +19,11 @@ export function setStatsChoice(next: Partial<SharedStatsChoice>) {
   watchers.forEach((told) => told());
 }
 export const useStatsChoice = () => useSyncExternalStore(watch, read, read);
+/** Back to 7 days and no dates of hers, at every sign-in boundary: one account's dates never open another's Stats. */
+export function clearStatsChoice() {
+  shared = { choice: { range: "7d" }, custom: null };
+  watchers.forEach((told) => told());
+}
 
 /** Two weeks to today until she picks her own dates. */
 export const customDraft = (custom: SharedStatsChoice["custom"], today: string) => custom ?? { from: addDays(today, -13), to: today };
@@ -35,6 +40,8 @@ export function choiceWindow(choice: StatsChoice, now: Date, zone?: string | nul
     return { from, to, statsFrom: from };
   }
   if (customProblem(choice.from, choice.to, today)) return null;
-  const from = Date.parse(dayRange(choice.from, zone).from);
-  return { from, to: choice.to < today ? Date.parse(dayRange(choice.to, zone).to) : to, statsFrom: from };
+  const from = Date.parse(dayRange(choice.from, zone).from), end = choice.to < today ? Date.parse(dayRange(choice.to, zone).to) : to;
+  // Today only, at the stroke of midnight, has nothing in it yet.
+  if (!Number.isFinite(from) || !Number.isFinite(end) || end <= from) return null;
+  return { from, to: end, statsFrom: from };
 }

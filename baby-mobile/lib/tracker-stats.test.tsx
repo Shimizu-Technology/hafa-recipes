@@ -19,6 +19,7 @@ const ui = vi.hoisted(() => ({ QuietRow: "QuietRow", Button: "Button", Card: "Ca
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 import { TrackerStats } from "../components/tracker-stats";
+import { clearStatsChoice } from "./stats-choice";
 import { StatBars } from "../components/stat-bars";
 
 const onOpen = vi.fn(), now = new Date("2026-11-04T10:00:00Z"), today = "2026-11-04";
@@ -33,7 +34,7 @@ const bars = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" 
 const feeds = (count: number) => ({ feeding: { ...day("x").feeding, count } });
 const week = () => [...["10-29", "10-30", "10-31", "11-01", "11-02", "11-03"].map((d) => day(`2026-${d}`)), day(today, true)];
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined);
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); clearStatsChoice(); vi.spyOn(console, "error").mockImplementation(() => undefined);
   mock.push.mockClear(); onOpen.mockClear(); refresh.mockClear(); mock.fontScale = 1;
   mock.baby = { state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } } };
 });
