@@ -3317,6 +3317,20 @@ describe("a family's protocol, through the sync loop", () => {
     expect(baby.state.fileReleases).toEqual([]);
     expect(baby.state.fileReleaseFences ?? {}).toEqual({});
   });
+  it.each([
+    ["a family she's left", { "gone-up": { generation: 1, space_id: "left" } }, undefined],
+    ["a family begun again", { "gone-up": { generation: 0, space_id: family } }, undefined],
+    ["a family that refuses it", { "gone-up": { generation: 1, space_id: family } }, 403],
+    ["a family whose data changed", { "gone-up": { generation: 1, space_id: family } }, 409],
+  ])("never lets a release for %s stop the sync, and lets it go", async (_, fences, refusal) => {
+    const releaseAttachment = vi.fn(async () => { if (refusal) throw new ApiError("Refused", refusal); });
+    setup(live, { fileReleases: ["gone-up"], fileReleaseFences: fences }, { releaseAttachment });
+    await mount(); await flush();
+    expect(releaseAttachment).toHaveBeenCalledTimes(refusal ? 1 : 0);
+    expect(baby.state.fileReleases).toEqual([]);
+    expect(baby.state.fileReleaseFences ?? {}).toEqual({});
+    expect(baby.error).toBe("");
+  });
 });
 describe("the recheck: drafts, removal proof and files", () => {
   const p = "p", f = "f", own = { id: p, kind: "personal", role: "parent", generation: 1, access_version: 1 }, fam = { id: f, kind: "family", role: "parent", generation: 1, access_version: 1 };

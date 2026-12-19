@@ -219,8 +219,8 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       ...filterCheckUnits(state, (_, scope) => kept(scope.space_id ?? undefined)),
       records: state.records.filter((row) => kept(row.space_id)),
       fileUploads: Object.fromEntries(Object.entries(state.fileUploads).filter(([id]) => fileIds.has(id))),
-      fileReleases: [],
-      fileReleaseFences: undefined,
+      // Her own space's releases went with it; a family she's still in keeps its own.
+      ...releasesKept(state, kept),
       drafts,
       ...(heldDrafts ? { heldDrafts } : {}),
       outbox,
@@ -253,6 +253,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       ...filterCallSheetSymptoms({ callSheetSymptoms }, (draft) => !gone(draft.space_id) && !goneBaby(draft.child_id)),
       ...filterCheckUnits(state, (_, scope) => !gone(scope.space_id ?? undefined)),
       records: state.records.filter((row) => !gone(row.space_id)),
+      ...releasesKept(state, (space) => !gone(space), true),
       ...(heldDrafts ? { heldDrafts: heldDrafts.filter((held) => !gone(held.draft.space_id)) } : {}),
       drafts: Object.fromEntries(Object.entries(state.drafts).filter(([, draft]) => !gone(draft.space_id))),
       // From what the purge left: it takes held work carrying the family's rows, whatever its own scope.
@@ -760,15 +761,28 @@ export function uploadedReferences(state: DeviceState) {
       .filter((id): id is string => !!id)
   );
 }
+/** The pending releases a reset leaves: a family's where `keep` keeps its space, and her own only when `own` says so. */
+function releasesKept(state: DeviceState, keep: (space?: string) => boolean, own = false) {
+  const fences = state.fileReleaseFences ?? {},
+    fileReleases = (state.fileReleases ?? []).filter((id) => fences[id] ? keep(fences[id].space_id) : own),
+    kept = Object.fromEntries(Object.entries(fences).filter(([id]) => fileReleases.includes(id)));
+  return { fileReleases, fileReleaseFences: Object.keys(kept).length ? kept : undefined };
+}
 export function queueRemovedUploads(before: DeviceState, after: DeviceState): DeviceState {
   const remaining = uploadedReferences(after), removed = [...uploadedReferences(before)].filter((id) => !remaining.has(id));
   // A family's upload is let go in that family: asked of her own space, the API says it moved and it would never go.
   const fences = { ...after.fileReleaseFences };
-  for (const m of before.outbox)
-    if ("files" in m && m.space_id)
-      for (const file of m.files) {
+  const holders = [
+    ...before.outbox.map((m) => ({ space_id: m.space_id, generation: m.generation, files: "files" in m ? m.files : [] })),
+    ...[...Object.values(before.drafts), ...(before.heldDrafts ?? []).map((held) => held.draft)].map((draft) =>
+      ({ space_id: draft.space_id, generation: draft.generation ?? generationOf(before.bootstrap, draft.space_id), files: draft.files })),
+    ...(before.heldDrafts ?? []).flatMap((held) => held.followups ?? []).map((m) => ({ space_id: m.space_id, generation: m.generation, files: "files" in m ? m.files : [] })),
+  ];
+  for (const { space_id, generation, files } of holders)
+    if (space_id && space_id !== before.bootstrap?.personal_space_id && generation !== undefined)
+      for (const file of files) {
         const id = file.uploaded_id ?? before.fileUploads?.[file.id];
-        if (id && removed.includes(id)) fences[id] = { generation: m.generation, space_id: m.space_id };
+        if (id && removed.includes(id)) fences[id] = { generation, space_id };
       }
   return {
     ...after,

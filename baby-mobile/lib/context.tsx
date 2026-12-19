@@ -1222,11 +1222,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       for (const id of ref.current.fileReleases ?? []) {
         if (uploadedReferences(ref.current).has(id)) continue;
-        try {
-          await api.releaseAttachment(id, ref.current.fileReleaseFences?.[id] ?? latest.generation);
+        const fence = ref.current.fileReleaseFences?.[id];
+        // A family she's left, or one begun again, isn't hers to tidy any more: asking would only be refused, every sync.
+        if (!fence || generationOf(latest, fence.space_id) === fence.generation) try {
+          await api.releaseAttachment(id, fence ?? latest.generation);
         } catch (failure) {
-          // It moved with its record, or was retired when someone left. Either way there's nothing here to release.
-          if (!(failure instanceof ApiError && !failure.local && (failure.status === 404 || failure instanceof MovedError))) throw failure;
+          // It moved with its record, or was retired when someone left. Either way there's nothing here to release. A
+          // family's that's refused (access ended, or the family changed since) is the same: never a stop for the pass.
+          if (!(failure instanceof ApiError && !failure.local && (failure.status === 404 || failure instanceof MovedError
+            || (!!fence && (failure.status === 403 || failure.status === 409))))) throw failure;
         }
         await commit((s) => ({
           ...s,
