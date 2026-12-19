@@ -310,6 +310,7 @@ No partition switching. One actor vault, as today.
 - If `access_version` changed, the client resets from a fresh snapshot. Removing an attachment reference also advances access versions: discard the old snapshot so formerly readable upload metadata is evicted without disclosing never-readable upload IDs.
 - **Baseline:** F3's rerun gives every existing row a positive `change_seq`, so a snapshot from 0 includes them. R1 ships only after every writer in F4 uses `touch()`.
 - Called every 15 seconds in the foreground, on open and on reconnect.
+- **One-tap logs go at once (E2, Leon, Dec 20):** a new diaper, bottle, feed, finished feed, sleep, medicine dose or tracker reading is sent as soon as it's tapped, no longer held while Undo shows. Undo shows just as long (8 s, 20 s with VoiceOver). It takes the log off the phone if its request hasn't begun (always the case offline). Otherwise it queues an ordinary delete behind the save, so the other phone may see the log for a moment. Care logs delete for good, so an undone log never shows in Recently Deleted. A feed's Done, a side switch and a sleep's End still wait while Undo shows, because the API treats an accepted finish as final.
 
 ### 7 Feeds
 

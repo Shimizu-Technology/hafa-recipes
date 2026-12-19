@@ -3,8 +3,8 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type Mutation } from "./models";
 
-const scope = vi.hoisted(() => ({ account: null as any, push: vi.fn(), toast: vi.fn(), logCare: vi.fn(), undo: vi.fn(), alert: vi.fn(), platform: { OS: "ios" }, realLog: false, fontScale: 1 }));
-vi.mock("react-native", () => ({ View: "View", Alert: { alert: scope.alert }, Platform: scope.platform, AccessibilityInfo: { isScreenReaderEnabled: async () => false },
+const scope = vi.hoisted(() => ({ account: null as any, push: vi.fn(), toast: vi.fn(), logCare: vi.fn(), undo: vi.fn(), alert: vi.fn(), platform: { OS: "ios" }, realLog: false, fontScale: 1, reader: false }));
+vi.mock("react-native", () => ({ View: "View", Alert: { alert: scope.alert }, Platform: scope.platform, AccessibilityInfo: { isScreenReaderEnabled: async () => scope.reader },
   useWindowDimensions: () => ({ fontScale: scope.fontScale }) }));
 vi.mock("../lib/running-feed", () => ({ undoShown: (reader: boolean) => (reader ? 20_000 : 8000), undoGrace: 500 }));
 vi.mock("expo-router", () => ({ router: { push: scope.push } }));
@@ -14,11 +14,11 @@ vi.mock("@/lib/medicine-checks", () => import("./medicine-checks"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-// The real hold; logCare is real only where a test asks for it.
+// logCare is real only where a test asks for it.
 vi.mock("@/lib/quick-care", async () => {
   const real = await import("./quick-care");
   return { careWrite: (kind: string, child_id: string, data: unknown) => ({ id: "new", kind, title: "Medicine", body: "", child_id, occurred_at: new Date().toISOString(), data }),
-    logCare: (...args: Parameters<typeof real.logCare>) => (scope.realLog ? real.logCare(...args) : scope.logCare(...args)), holdCreate: real.holdCreate };
+    logCare: (...args: Parameters<typeof real.logCare>) => (scope.realLog ? real.logCare(...args) : scope.logCare(...args)) };
 });
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", PressTarget: "PressTarget", tap: vi.fn(), useToast: () => scope.toast }));
 import { MedicineToday, medicineTextLimit } from "../components/medicine-today";
@@ -144,20 +144,35 @@ describe("on the web, where Alert never answers", () => {
   });
 });
 
-describe("a dose held while its Undo shows, with the provider's render-time state", () => {
-  it("waits from when its toast shows, after a slow write, though the card rendered before the dose existed", async () => {
+describe("a dose logged again, with the provider's render-time state", () => {
+  const mounted = async () => {
     scope.realLog = true;
     let live = { ...emptyState(), bootstrap: { generation: 1, children: [child], profile: { timezone: "UTC" }, personal_space_id: "p", people: { me: "Leon", them: "Kami" },
       spaces: [{ id: "p", kind: "personal", role: "parent" }, { id: family, kind: "family", role: "parent" }] } } as unknown as DeviceState;
+    const sync = vi.fn(async () => undefined);
     // What the card got when it rendered. Writes change what the phone holds, never this copy.
-    scope.account = { owner: "me", state: live, latest: () => live, sync: async () => undefined,
+    scope.account = { owner: "me", state: live, latest: () => live, sync,
       commit: async (change: (s: DeviceState) => DeviceState) => { live = change(live); },
-      queue: async (m: Mutation) => { vi.setSystemTime(Date.now() + 2000); live = { ...live, outbox: [...live.outbox, m] }; } };
+      queue: async (m: Mutation) => { vi.setSystemTime(Date.now() + 2000); live = { ...live, outbox: [...live.outbox, m] }; await sync(); } };
     await act(async () => { view = create(<MedicineToday child={child} rows={[given()]} now={now} />); });
     await act(async () => { buttons()[0].props.onPress(); });
-    const [, action] = scope.toast.mock.calls.at(-1)!;
+    return { outbox: () => live.outbox, sync, action: scope.toast.mock.calls.at(-1)![1] };
+  };
+  afterEach(() => { scope.reader = false; });
+  it("goes at once, with Undo shown from when its toast shows, after a slow write", async () => {
+    const { outbox, sync, action } = await mounted();
     expect(action.until).toBe(Date.now() + 8000);
-    expect(live.outbox[0]).toMatchObject({ type: "save", held_create: true, hold_until: new Date(action.until + 500).toISOString() });
+    expect(outbox()).toEqual([expect.objectContaining({ type: "save", held_create: true })]);
+    expect(outbox()[0]).not.toHaveProperty("hold_until");
+    expect(sync).toHaveBeenCalled();
+  });
+  it("keeps Undo up as long as before with VoiceOver on, and Undo takes back a dose that hasn't begun to send", async () => {
+    scope.reader = true;
+    const { outbox, action } = await mounted();
+    expect(action.until).toBe(Date.now() + 20_000);
+    await act(async () => { await action.onPress(); });
+    expect(outbox()).toEqual([]);
+    expect(scope.toast).toHaveBeenLastCalledWith("Undone.");
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { amendCare, bottleStart, careWrite, changeUnit, endAlreadySaved, holdCreate, holdLonger, releaseCreate, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, setEndChange, stepAmount, takeBack, undoSetEnd, withNewEnd } from "./quick-care";
-import { holdPhotoBatch, addMutation, advancePending, changedEndNotice, fencedState, noticeTitle, pendingRecords, producedRevision, rejectedAction, rejectedNotice, refusedEndNotice, removedEndNotice, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
+import { amendCare, bottleStart, careWrite, changeUnit, endAlreadySaved, holdLonger, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, setEndChange, stepAmount, takeBack, undoSetEnd, withNewEnd } from "./quick-care";
+import { heldUntil, holdPhotoBatch, addMutation, advancePending, changedEndNotice, fencedState, noticeTitle, pendingRecords, producedRevision, rejectedAction, rejectedNotice, refusedEndNotice, removedEndNotice, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
 import { withSessionAction } from "./session-actions";
 import { purgeEndedFamilies } from "./contacts";
 import { sanitizeFamilyAccess } from "./family-access";
@@ -270,14 +270,16 @@ describe("an End's reread, fenced like a delete's", () => {
   });
 });
 
-describe("a new log held on this phone while its Undo shows", () => {
+describe("a one-tap new log, sent at once (E2)", () => {
   const now = new Date("2026-10-20T10:00:00.000Z");
-  it("waits as long as Undo shows, and Undo takes it back whole, with what was added to it, before it goes", async () => {
+  it("goes at once, with no hold, and Undo takes it back whole, with what was added to it, while it hasn't begun to send", async () => {
     vi.useFakeTimers({ now });
     const b = account(), record = careWrite("diaper", "baby", { type: "dirty" });
     let undone = 0;
-    const undo = await logCare(b, record, undefined, (state) => { undone++; return state; }, 8500);
-    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "save", held_create: true, hold_until: new Date(now.getTime() + 8500).toISOString() })]);
+    const undo = await logCare(b, record, undefined, (state) => { undone++; return state; }, true);
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "save", held_create: true })]);
+    expect(b.state.outbox[0]).not.toHaveProperty("hold_until");
+    expect(heldUntil(b.state.outbox[0])).toBe(0);
     await amendCare(b, record.id, (row) => ({ data: { ...row.data, color: "yellow" } }));
     expect(b.state.outbox).toHaveLength(2);
     await undo();
@@ -289,25 +291,33 @@ describe("a new log held on this phone while its Undo shows", () => {
   it("once its request has begun, Undo deletes it instead, since the API may have it", async () => {
     vi.useFakeTimers({ now });
     const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
-    const undo = await logCare(b, record, undefined, undefined, 8500);
+    const undo = await logCare(b, record, undefined, undefined, true);
     b.state = { ...b.state, outbox: b.state.outbox.map((m) => ({ ...m, sent: true })) };
+    await undo();
+    expect(b.state.outbox.map((m) => m.type)).toEqual(["save", "delete"]);
+    // The delete waits behind the save; when the save lands the sync loop moves it to the revision the save made.
+    expect(b.state.outbox[1]).toMatchObject({ type: "delete", record: { id: record.id, revision: 0 } });
+    // The same Undo again, say a second tap, is the same delete: it's queued once.
     await undo();
     expect(b.state.outbox.map((m) => m.type)).toEqual(["save", "delete"]);
     vi.useRealTimers();
   });
-  it("waits longer when Undo's time starts again, never less, and not once it has gone", async () => {
-    vi.useFakeTimers({ now });
+  it("once synced, Undo deletes it at the revision this phone has, as a quick delete does", async () => {
     const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
-    await logCare(b, record, undefined, undefined, 8500);
-    const until = () => (b.state.outbox[0] as Extract<Mutation, { type: "save" }>).hold_until;
-    await holdCreate(b, record.id, now.getTime() + 20_000);
-    expect(until()).toBe(new Date(now.getTime() + 20_000).toISOString());
-    await holdCreate(b, record.id, now.getTime() + 9000);
-    expect(until()).toBe(new Date(now.getTime() + 20_000).toISOString());
-    b.state = { ...b.state, outbox: b.state.outbox.map((m) => ({ ...m, sent: true })) };
-    await holdCreate(b, record.id, now.getTime() + 30_000);
-    expect(until()).toBe(new Date(now.getTime() + 20_000).toISOString());
-    vi.useRealTimers();
+    const undo = await logCare(b, record, undefined, undefined, true);
+    b.state = { ...b.state, outbox: [], records: [{ ...record, revision: 2, created_at: "", updated_at: "" } as BabyRecord] };
+    await undo();
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ id: record.id, revision: 2 }) })]);
+    expect(b.state.outbox[0]).not.toHaveProperty("hold_until");
+  });
+  it("a refused or retried log isn't taken back: Undo deletes it, so a later retry can't bring it back", async () => {
+    for (const mark of [{ attempts: 1 }, { error: "Not sent" }]) {
+      const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
+      const undo = await logCare(b, record, undefined, undefined, true);
+      b.state = { ...b.state, outbox: b.state.outbox.map((m) => ({ ...m, ...mark })) };
+      await undo();
+      expect(b.state.outbox.map((m) => m.type)).toEqual(["save", "delete"]);
+    }
   });
   describe("in a family she loses", () => {
     const spaces = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }] as const;
@@ -411,13 +421,6 @@ it("doesn't hold again what's no longer held, say once leaving the app released 
   await holdLonger(b, ["end"], Date.now() + 8500);
   expect((b.state.outbox[0] as { hold_until?: string }).hold_until).toBe(released);
   vi.useRealTimers();
-});
-
-it("lets a held log go for a fix with no write and no sync when nothing for it is held", async () => {
-  const b = { ...account(), commit: vi.fn(async () => undefined), sync: vi.fn(async () => undefined) };
-  await releaseCreate(b, "nothing-held");
-  expect(b.commit).not.toHaveBeenCalled();
-  expect(b.sync).not.toHaveBeenCalled();
 });
 
 describe("a stopped contraction's new end, queued from Edit", () => {

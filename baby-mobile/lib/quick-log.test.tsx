@@ -1732,24 +1732,75 @@ describe("quick time fixes", () => {
   });
 });
 
-describe("a new log waits on this phone while Undo shows", () => {
-  it("holds a diaper for the Undo window, so Undo takes it back before it can reach the other phone", async () => {
+describe("a new log goes at once, and Undo still takes it back (E2)", () => {
+  const undoShowing = (label: string) => targets().some((n) => n.props.accessibilityLabel === `Undo ${label}`);
+  it("sends a diaper at once, and Undo takes it off this phone while its request hasn't begun", async () => {
     const b = setup();
     await mount();
     await press("Diaper");
     await press("Pee");
-    expect(saves()[0]).toMatchObject({ held_create: true, hold_until: new Date(start.getTime() + undoWindow(false)).toISOString() });
+    expect(saves()[0]).toMatchObject({ held_create: true });
+    // Nothing holds it: the sync loop sends it on its next pass, which queueing starts (context-routines.test.ts).
+    expect(saves()[0]).not.toHaveProperty("hold_until");
     await press("Undo Pee");
     expect(b.state.outbox).toEqual([]);
   });
-  it("waits longer when she changes something and Undo's time starts again", async () => {
+  it("deletes it once its request has begun, since the API may have it", async () => {
+    const b = setup();
+    await mount();
+    await press("Diaper");
+    await press("Pee");
+    b.state = { ...b.state, outbox: b.state.outbox.map((m: Mutation) => ({ ...m, sent: true })) };
+    await press("Undo Pee");
+    expect(b.state.outbox.map((m: Mutation) => m.type)).toEqual(["save", "delete"]);
+    expect(b.state.outbox[1]).toMatchObject({ type: "delete", record: { id: saves()[0].record.id } });
+  });
+  it("sends every one-tap start at once: a feed side and a sleep", async () => {
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    await press("Sleep");
+    await press("Start");
+    expect(saves().map((m) => [m.record.kind, m.held_create, m.hold_until])).toEqual([["feeding", true, undefined], ["sleep", true, undefined]]);
+  });
+  it("keeps Undo on screen as long as before: 8 seconds, counted again when she changes something", async () => {
     setup();
     await mount();
     await press("Diaper");
     await press("Poo");
     await act(async () => { vi.advanceTimersByTime(5000); });
     await press("Yellow");
-    expect(Date.parse(saves()[0].hold_until!)).toBe(Date.now() + undoWindow(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(7900); });
+    expect(undoShowing("Poo")).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await refresh();
+    expect(undoShowing("Poo")).toBe(false);
+    expect(saves()[0]).not.toHaveProperty("hold_until");
+  });
+  it("gives VoiceOver the same 20 seconds and the same announcement, though the log has already gone", async () => {
+    scope.reader = true;
+    setup();
+    await mount();
+    await press("Diaper");
+    await press("Pee");
+    expect(scope.announced).toContain("Pee saved. Undo available.");
+    expect(saves()[0]).not.toHaveProperty("hold_until");
+    await act(async () => { await vi.advanceTimersByTimeAsync(19_900); });
+    expect(undoShowing("Pee")).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await refresh();
+    expect(undoShowing("Pee")).toBe(false);
+  });
+  it("still holds what ends something: a feed's Done waits as long as Undo shows, VoiceOver's too", async () => {
+    scope.reader = true;
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    expect(saves()[0]).not.toHaveProperty("hold_until");
+    await press("Done");
+    expect(Date.parse(feedActions()[0].hold_until!) - Date.now()).toBe(undoWindow(true));
   });
 });
 
@@ -1851,8 +1902,8 @@ describe("It ended at…, saved once", () => {
   });
 });
 
-describe("a new log held open while she changes it", () => {
-  it("keeps waiting while she writes a note, so it never goes mid-note", async () => {
+describe("a new log kept open while she changes it", () => {
+  it("keeps Undo while she writes a note, though the log itself has already gone", async () => {
     setup();
     await mount();
     await press("Diaper");
@@ -1860,16 +1911,17 @@ describe("a new log held open while she changes it", () => {
     const note = renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
     await act(async () => note.props.onFocus());
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-    expect(Date.parse(saves()[0].hold_until!)).toBeGreaterThan(Date.now());
+    expect(target("Undo Poo")).toBeDefined();
+    expect(saves()[0]).not.toHaveProperty("hold_until");
   });
-  it("keeps waiting while she chooses a time", async () => {
+  it("keeps Undo while she chooses a time, past 30 seconds", async () => {
     setup();
     await mount();
     await press("Diaper");
     await press("Pee");
     await press("Change time");
-    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-    expect(Date.parse(saves()[0].hold_until!)).toBeGreaterThan(Date.now());
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+    expect(target("Undo Pee")).toBeDefined();
   });
 });
 
@@ -1914,7 +1966,7 @@ describe("a running sleep's start, moved from its card", () => {
 });
 
 describe("with the provider's render-time state, as on a phone", () => {
-  it("keeps a log held for as long as she writes its note, well past the first window", async () => {
+  it("keeps Undo for as long as she writes its note, well past the first window", async () => {
     scope.snapshots = true;
     setup();
     await mount();
@@ -1926,7 +1978,7 @@ describe("with the provider's render-time state, as on a phone", () => {
       // Still writing: a word every ten seconds.
       if (second % 10 === 0) await act(async () => renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!.props.onChangeText(`word ${second}`));
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(Date.parse(saves()[0].hold_until!)).toBeGreaterThan(Date.now());
+      expect(target("Undo Poo")).toBeDefined();
     }
   });
   it("offers no Undo on a Done once leaving the app has sent it", async () => {
@@ -1944,24 +1996,21 @@ describe("with the provider's render-time state, as on a phone", () => {
   });
 });
 
-describe("a log held open, and she leaves", () => {
-  const held = () => Date.parse(saves()[0].hold_until!) > Date.now();
+describe("a log kept open, and she leaves", () => {
   // Each runs once: a blur that ran doesn't run again on unmount.
   const leave = () => act(async () => { const blurs = [...scope.blurs]; scope.blurs.clear(); blurs.forEach((blur) => blur()); });
-  it("stops holding when she leaves the screen with the time choices open, and closes them", async () => {
+  it("closes the time choices when she leaves the screen with them open", async () => {
     setup();
     await mount();
     await press("Diaper");
     await press("Pee");
     await press("Change time");
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(held()).toBe(true);
     await leave();
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
-    expect(held()).toBe(false);
     expect(target("15 min ago")).toBeUndefined();
   });
-  it("sends what she wrote and lets the log go when she taps its words to fix it, so her fix doesn't wait behind it", async () => {
+  it("sends what she wrote when she taps its words to fix it, so Edit opens on it", async () => {
     const b = setup();
     await mount();
     await press("Diaper");
@@ -1973,28 +2022,12 @@ describe("a log held open, and she leaves", () => {
     const fix = targets().find((n) => String(n.props.accessibilityLabel).startsWith("Saved: Poo"))!;
     await act(async () => fix.props.onPress());
     expect(router.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: saves()[0].record.id } });
-    expect(held()).toBe(false);
     expect(pendingRecords(b.state)[0].body).toBe("seedy");
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    expect(held()).toBe(false);
-  });
-  it("stops holding a note left open with nothing typed for 30 seconds", async () => {
-    setup();
-    await mount();
-    await press("Diaper");
-    await press("Poo");
-    const note = () => renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
-    await act(async () => note().props.onFocus());
-    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
-    expect(held()).toBe(true);
-    await act(async () => { await vi.advanceTimersByTimeAsync(25_000); });
-    expect(held()).toBe(false);
   });
 });
 
 describe("round 5: what leaving, Undo and fixing send", () => {
   const note = () => renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
-  const held = () => Date.parse(saves()[0].hold_until!) > Date.now();
   it("sends no note when she types one and then undoes the log, though the row's screen effect cleans up as it goes", async () => {
     const b = setup();
     await mount();
@@ -2011,26 +2044,6 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     await act(async () => { void undo.props.onPress(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(200); });
     expect(b.state.outbox.map((m: Mutation) => m.type)).toEqual(["save", "delete"]);
-  });
-  it("keeps holding while the time choices stay open past 30 seconds", async () => {
-    setup();
-    await mount();
-    await press("Diaper");
-    await press("Pee");
-    await press("Change time");
-    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
-    expect(held()).toBe(true);
-  });
-  it("starts holding again when she types after a note sat idle", async () => {
-    setup();
-    await mount();
-    await press("Diaper");
-    await press("Poo");
-    await act(async () => note().props.onFocus());
-    await act(async () => { await vi.advanceTimersByTimeAsync(33_000); });
-    await act(async () => note().props.onChangeText("seedy"));
-    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
-    expect(held()).toBe(true);
   });
   it("opens Edit only once the note she wrote is written, with a write that lands a moment later, and once for a double tap", async () => {
     const b = setup(), commit = b.commit.getMockImplementation()!;
@@ -2552,13 +2565,14 @@ describe("a finished breastfeed", () => {
     expect(lastSave().data).toMatchObject({ side: "right", duration_minutes: 15 });
   });
 
-  it("is held on this phone while Undo shows, as every quick log is", async () => {
-    const b = setup();
+  it("goes at once, as every quick log does, and Undo can still take it back", async () => {
+    setup();
     await open();
     await press("Right");
     await press("20 minutes");
     await tapButton("Save feed");
-    expect(saves()[0]).toMatchObject({ held_create: true, hold_until: expect.any(String) });
+    expect(saves()[0]).toMatchObject({ held_create: true });
+    expect(saves()[0]).not.toHaveProperty("hold_until");
   });
 
   it("goes away when the baby changes, so a form open for one never saves for the other", async () => {

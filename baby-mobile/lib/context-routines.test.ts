@@ -1,6 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import legacy from "./fixtures/legacy-family-39-40.json";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation, type RecordPage } from "./models";
 const mock = vi.hoisted(() => ({
@@ -58,7 +58,7 @@ vi.mock("expo-secure-store", () => ({
   setItemAsync: async () => {},
   deleteItemAsync: async () => {},
 }));
-vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
+vi.mock("expo-crypto", () => ({ randomUUID: vi.fn(() => "uuid") }));
 const network = vi.hoisted(() => ({ listener: undefined as ((state: { isConnected: boolean; isInternetReachable: boolean }) => void) | undefined }));
 vi.mock("@react-native-community/netinfo", () => ({ default: { addEventListener: (listener: typeof network.listener) => { network.listener = listener; return () => {}; } } }));
 vi.mock("./config", () => ({ configuration: { clerkEnvironment: "test", clerkKey: "test", apiBase: "test" } }));
@@ -127,6 +127,7 @@ import { rememberPickedAsset, uploadAsset, uploadDigest } from "./upload-digests
 import { reminderNotificationData } from "./notification-route";
 import { routineSchedule } from "./routine-report";
 import { goingHomeWrite, hepBWrite } from "./birth-sync";
+import * as Crypto from "expo-crypto";
 let baby!: ReturnType<typeof useBaby>, renderer: ReactTestRenderer | undefined;
 function Probe() {
   baby = useBaby();
@@ -975,7 +976,7 @@ describe("a deleted log's Undo window in the sync loop", () => {
     expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
   });
 });
-describe("a new log held while its Undo shows, with the other phone reading the API", () => {
+describe("a one-tap new log, with the other phone reading the API", () => {
   // What the other phone can see: whatever the API holds.
   let server: Map<string, BabyRecord>;
   const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); }),
@@ -987,40 +988,64 @@ describe("a new log held while its Undo shows, with the other phone reading the 
     mock.api.save = vi.fn(async (r: BabyRecord) => { const row = { ...r, revision: (r.revision ?? 0) + 1, created_at: r.occurred_at, updated_at: r.occurred_at }; server.set(row.id, row); return row; });
     mock.api.remove = vi.fn(async (r: BabyRecord) => { server.delete(r.id); });
   });
-  it("never reaches the other phone when undone inside the window", async () => {
+  it("reaches the other phone at once, and Undo then deletes it there", async () => {
     await mount(); await flush();
     let undo!: () => Promise<unknown>;
-    await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, 8500); await settle(); });
+    await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, true); await settle(); });
     await flush();
-    expect(baby.records.find((r) => r.id === "diaper")).toBeDefined();
-    await act(async () => { await vi.advanceTimersByTimeAsync(8000); await settle(); });
-    expect(mock.api.save).not.toHaveBeenCalled();
-    await act(async () => { await undo(); await settle(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); await baby.sync(); await settle(); });
-    expect(mock.api.save).not.toHaveBeenCalled();
-    expect(mock.api.remove).not.toHaveBeenCalled();
-    expect(server.size).toBe(0);
-    expect(baby.state.outbox).toEqual([]);
-    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
-  });
-  it("reaches it once the window ends, marked sent before its request; a late Undo then deletes it there too", async () => {
-    let finish!: () => void;
-    const save = mock.api.save;
-    mock.api.save = vi.fn((r: BabyRecord) => new Promise((done) => { finish = () => done(save(r)); }));
-    await mount(); await flush();
-    let undo!: () => Promise<unknown>;
-    await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, 8500); await settle(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(8600); await settle(); });
     expect(mock.api.save).toHaveBeenCalledOnce();
-    expect(baby.state.outbox[0]).toMatchObject({ type: "save", held_create: true, sent: true });
-    await act(async () => { finish(); await settle(); });
-    await flush();
     expect(server.has("diaper")).toBe(true);
     expect(baby.state.outbox).toEqual([]);
     await act(async () => { await undo(); await settle(); });
     await flush();
     expect(mock.api.remove).toHaveBeenCalledOnce();
+    expect(mock.api.remove.mock.calls[0][0]).toMatchObject({ id: "diaper", revision: 1 });
     expect(server.size).toBe(0);
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+  it("Undo while the save is on its way: the save lands, then one delete at the revision it made, so nothing is left", async () => {
+    let finish!: () => void;
+    const save = mock.api.save;
+    mock.api.save = vi.fn((r: BabyRecord) => new Promise((done) => { finish = () => done(save(r)); }));
+    // The save and its delete each need their own id, as on a phone.
+    let ids = 0;
+    vi.mocked(Crypto.randomUUID).mockImplementation(() => `id-${ids++}` as ReturnType<typeof Crypto.randomUUID>);
+    onTestFinished(() => { vi.mocked(Crypto.randomUUID).mockImplementation(() => "uuid" as ReturnType<typeof Crypto.randomUUID>); });
+    await mount(); await flush();
+    let undo!: () => Promise<unknown>;
+    await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, true); await settle(); });
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    // Marked sent before its request, so Undo knows the API may have it.
+    expect(baby.state.outbox[0]).toMatchObject({ type: "save", held_create: true, sent: true });
+    // A second tap on the same Undo queues nothing more: it's the same delete.
+    await act(async () => { await undo(); await undo(); await settle(); });
+    expect(baby.state.outbox.map((m) => m.type)).toEqual(["save", "delete"]);
+    await act(async () => { finish(); await settle(); });
+    await flush();
+    await act(async () => { await baby.sync(); await settle(); });
+    await flush();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+    expect(mock.api.remove.mock.calls[0][0]).toMatchObject({ id: "diaper", revision: 1 });
+    expect(server.size).toBe(0);
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+  it("Undo with no signal takes it off this phone, so nothing is left to sync when signal comes back", async () => {
+    await mount(); await flush();
+    await act(async () => { network.listener!({ isConnected: false, isInternetReachable: false }); await settle(); });
+    let undo!: () => Promise<unknown>;
+    await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, true); await settle(); });
+    expect(baby.state.outbox).toHaveLength(1);
+    await act(async () => { await undo(); await settle(); });
+    expect(baby.state.outbox).toEqual([]);
+    await act(async () => { network.listener!({ isConnected: true, isInternetReachable: true }); await settle(); });
+    await flush();
+    expect(mock.api.save).not.toHaveBeenCalled();
+    expect(mock.api.remove).not.toHaveBeenCalled();
+    expect(server.size).toBe(0);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
   });
 });
 describe("a contraction's new end through the sync loop, with the other phone reading the API", () => {
@@ -1246,12 +1271,12 @@ describe("leaving the app inside an Undo window", () => {
     mock.api.save = vi.fn(async (r: BabyRecord) => { const row = { ...r, revision: (r.revision ?? 0) + 1, created_at: r.occurred_at, updated_at: r.occurred_at }; server.set(row.id, row); return row; });
     mock.api.remove = vi.fn(async (r: BabyRecord) => { server.delete(r.id); });
   });
-  it("sends a held new log and a held delete as the phone locks, so the other phone isn't kept waiting", async () => {
+  it("sends a held delete as the phone locks, so the other phone isn't kept waiting; a new log has already gone", async () => {
     await mount(); await flush();
-    await act(async () => { await logCare(baby, { ...careWrite("diaper", null, { type: "dirty" }), id: "new" }, undefined, undefined, 8500); await settle(); });
+    await act(async () => { await logCare(baby, { ...careWrite("diaper", null, { type: "dirty" }), id: "new" }, undefined, undefined, true); await settle(); });
     await act(async () => { await removeCare(baby, nap, 8500, "Diaper", "gone"); await settle(); });
     await flush();
-    expect(mock.api.save).not.toHaveBeenCalled();
+    expect(mock.api.save).toHaveBeenCalledOnce();
     expect(mock.api.remove).not.toHaveBeenCalled();
     await act(async () => { mock.foreground!("background"); await settle(); });
     await flush();
@@ -1297,7 +1322,7 @@ describe("leaving the app inside an Undo window", () => {
   it("leaves nothing behind that lets a later pass run in the background", async () => {
     await mount(); await flush();
     await act(async () => { network.listener!({ isConnected: false, isInternetReachable: false }); await settle(); });
-    await act(async () => { await logCare(baby, { ...careWrite("diaper", null, { type: "dirty" }), id: "new" }, undefined, undefined, 8500); await settle(); });
+    await act(async () => { await logCare(baby, { ...careWrite("diaper", null, { type: "dirty" }), id: "new" }, undefined, undefined, true); await settle(); });
     (AppState as { currentState: string }).currentState = "background";
     try {
       await act(async () => { mock.foreground!("background"); await settle(); });
@@ -1419,11 +1444,8 @@ describe("a care log behind a backlog of photos, with the other phone reading th
     mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [backlog] } as unknown as DeviceState;
     await mount(); await flush();
     expect(sends).toEqual(["upload p1", "upload p2"]);
-    await act(async () => { await logCare(baby, feed(), undefined, undefined, 8500); await settle(); });
-    // Undo still holds it for its whole window.
-    await act(async () => { await vi.advanceTimersByTimeAsync(8000); await settle(); });
+    await act(async () => { await logCare(baby, feed(), undefined, undefined, true); await settle(); });
     expect(server.has("feed")).toBe(false);
-    await act(async () => { await vi.advanceTimersByTimeAsync(600); await settle(); });
     await land("p1"); await land("p2"); await flush();
     expect(server.has("feed")).toBe(true);
     expect(sends.indexOf("save feed")).toBeLessThan(sends.indexOf("upload p3"));
@@ -1435,11 +1457,10 @@ describe("a care log behind a backlog of photos, with the other phone reading th
     expect(server.get("album")?.data.attachment_ids).toEqual(["server-p1", "server-p2", "server-p3", "server-p4"]);
     expect(baby.state.outbox).toEqual([]);
   });
-  it("sends a feed whose Undo already ended as the phone locks mid-backlog, not when the phone is next opened", async () => {
+  it("sends a feed logged mid-backlog as the phone locks, not when the phone is next opened", async () => {
     mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [backlog] } as unknown as DeviceState;
     await mount(); await flush();
-    await act(async () => { await logCare(baby, feed(), undefined, undefined, 8500); await settle(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(8600); await settle(); });
+    await act(async () => { await logCare(baby, feed(), undefined, undefined, true); await settle(); });
     expect(server.has("feed")).toBe(false);
     (AppState as { currentState: string }).currentState = "background";
     try {
@@ -1451,7 +1472,7 @@ describe("a care log behind a backlog of photos, with the other phone reading th
   it("sends ready care before saving an album when its final two uploads land", async () => {
     mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [{ ...backlog, files: backlog.files.slice(0, 2) }] } as unknown as DeviceState;
     await mount(); await flush();
-    await act(async () => { await logCare(baby, feed(), undefined, undefined, 8500); await vi.advanceTimersByTimeAsync(8600); });
+    await act(async () => { await logCare(baby, feed(), undefined, undefined, true); await settle(); });
     await land("p1"); await land("p2"); await flush();
     expect(sends).toEqual(["upload p1", "upload p2", "save feed", "save album"]);
   });
@@ -1469,14 +1490,14 @@ describe("a care log behind a backlog of photos, with the other phone reading th
     expect(server.has("feed")).toBe(true);
     expect(baby.state.outbox).toMatchObject([{ id: "photos", error: expect.any(String) }]);
   });
-  it("still holds a feed inside its Undo window while the backlog sends, and Undo keeps it off the API", async () => {
+  it("takes back a feed still waiting behind the backlog when she taps Undo, so it never reaches the API", async () => {
     mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [backlog] } as unknown as DeviceState;
     await mount(); await flush();
     let undo!: () => Promise<unknown>;
-    await act(async () => { undo = await logCare(baby, feed(), undefined, undefined, 8500); await settle(); });
-    await land("p1"); await land("p2"); await flush();
+    await act(async () => { undo = await logCare(baby, feed(), undefined, undefined, true); await settle(); });
     expect(server.has("feed")).toBe(false);
     await act(async () => { await undo(); await settle(); });
+    await land("p1"); await land("p2"); await flush();
     for (const id of ["p3", "p4"]) { await flush(); if (landing.has(id)) await land(id); }
     await act(async () => { await vi.advanceTimersByTimeAsync(9000); await settle(); });
     expect(mock.api.save.mock.calls.some(([r]: any[]) => r.id === "feed")).toBe(false);

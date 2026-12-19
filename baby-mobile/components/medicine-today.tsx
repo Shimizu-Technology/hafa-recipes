@@ -3,10 +3,10 @@ import { AccessibilityInfo, Alert, Platform, View, useWindowDimensions } from "r
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord, type Child, type RecordData } from "@/lib/models";
-import { careWrite, holdCreate, logCare } from "@/lib/quick-care";
+import { careWrite, logCare } from "@/lib/quick-care";
 import { againData, checkWords, medicineDetail, medicineLines, type MedicineLine } from "@/lib/medicine-checks";
 import { timeAgo } from "@/lib/care-format";
-import { undoGrace, undoShown } from "../lib/running-feed";
+import { undoShown } from "../lib/running-feed";
 import { Button, Card, Copy, PressTarget, tap, useToast } from "./ui";
 
 /** At large text the two buttons stack and stop at twice their size, so "Log again" and "Daily check" never break mid-word (#909). */
@@ -44,13 +44,12 @@ export function MedicineToday({ child, rows, now }: { child: Child; rows: BabyRe
     try {
       const at = new Date();
       if (line.last && at.getTime() - new Date(line.last.occurred_at).getTime() < doseRecheck && !(await anotherDose(line, line.last, at))) return;
-      // Held on this phone while Undo shows, so an Undo never reaches the other phone.
+      // It goes at once, so the other phone sees the dose in seconds. Undo takes it back, or deletes it once it's gone.
       const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)),
         record = { ...careWrite("medicine", child.id, againData(line) as unknown as RecordData), title: line.name },
-        undo = await logCare(b, record, undefined, undefined, shown + undoGrace),
-        // Undo's time starts when its toast shows, and the dose waits that long too.
+        undo = await logCare(b, record, undefined, undefined, true),
+        // Undo's time starts when its toast shows.
         until = Date.now() + shown;
-      await holdCreate(b, record.id, until + undoGrace);
       tap("success");
       toast(`${line.name} logged`, { label: "Undo", until, onPress: async () => {
         try { await undo(); toast("Undone."); } catch (failure) { toast(messageFor(failure)); }
