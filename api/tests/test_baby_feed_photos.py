@@ -4,7 +4,7 @@ import json
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.domains.baby.models import BabyAttachment, BabyRecord
 from app.domains.baby.trash import BabyTrash
@@ -12,14 +12,33 @@ from tests import test_baby_family_recheck as recheck
 from tests import test_baby_integration as shared
 
 baby_api, shared_privacy_api, privacy_api, fam = recheck.baby_api, recheck.shared_privacy_api, recheck.privacy_api, recheck.fam
-pytestmark = [recheck.pytestmark, pytest.mark.parametrize("baby_api", [72], indirect=True)]
+pytestmark = [recheck.pytestmark, pytest.mark.parametrize("baby_api", [77], indirect=True)]
 API = recheck.API
 BOTTLE = {"method": "bottle", "amount": 90, "unit": "ml", "contents": "breast_milk"}
 STORED = {**BOTTLE, "side": None, "duration_minutes": None}
 
 
-async def bottle(fam, headers=None, **data):
-    body = shared.payload("feeding", title="Bottle", body="Finished it slowly", data={**BOTTLE, **data})
+@pytest.fixture(autouse=True)
+async def viewer_revisions(fam, monkeypatch):
+    """At the current head migration, with #1240's caregiver revisions switched on as in production."""
+    import importlib
+
+    async with fam.api.sessions() as db:
+        for ddl in importlib.import_module("migrations.077_add_baby_viewer_revisions").DDL:
+            await db.execute(text(ddl))
+        await db.commit()
+    fam.api.settings.baby_viewer_revision_epoch = 1
+    monkeypatch.setattr("app.domains.baby.viewer_revisions.get_settings", lambda: fam.api.settings)
+
+
+async def child(fam, name="Sample Baby"):
+    made = await fam.c.post(API + "/children", headers=fam.h, json={"name": name})
+    assert made.status_code == 200, made.text
+    return made.json()["id"]
+
+
+async def bottle(fam, headers=None, child_id=None, **data):
+    body = shared.payload("feeding", title="Bottle", body="Finished it slowly", data={**BOTTLE, **data}, child_id=child_id)
     saved = await fam.c.post(API + "/records", headers=headers or fam.h, json=body)
     assert saved.status_code == 200, saved.text
     return saved.json()
@@ -115,8 +134,6 @@ async def test_both_parents_adding_at_once_lose_nothing(fam):
 
 
 async def test_a_caregiver_never_reaches_a_bottles_photos(fam):
-    from tests import test_baby_ask_tools as ask
-
     photo = await recheck.upload(fam.api, fam.family)
     feed = await bottle(fam, attachment_ids=[photo])
     reader = {**fam.hc, "X-Baby-Client": "3"}
@@ -140,9 +157,6 @@ async def test_a_caregiver_never_reaches_a_bottles_photos(fam):
     edited = await edit(fam, seen, fam.hc, **{**BOTTLE, "amount": 100}, attachment_ids=[])
     assert edited.status_code == 200 and "attachment_ids" not in edited.json()["data"]
     assert (await read(fam, feed))["data"]["attachment_ids"] == [photo]
-    # Ask reads the feed as words for a parent, never its photo.
-    tools = ask.make_tools("owner", personal=fam.personal, family_on=True)
-    assert photo not in json.dumps(await ask.run(fam.api, tools, "open_entry", record_id=feed["id"]))
     # Deleting it keeps the photo for the parents only, whoever deletes.
     fam.api.settings.baby_shared_photo_holds_enabled = True
     current = await read(fam, feed)
@@ -156,14 +170,121 @@ async def test_a_caregiver_never_reaches_a_bottles_photos(fam):
         assert (await db.get(BabyRecord, UUID(feed["id"]))).deleted_at is not None
 
 
-async def test_paused_recovery_refuses_a_caregivers_bottle_delete_alike_but_not_a_nursing_feed(fam):
-    fam.api.settings.baby_shared_photo_holds_enabled = False
+async def test_ask_reads_a_babys_bottle_without_its_photos(fam):
+    from app.domains.baby.chat import excerpt_for
+    from tests import test_baby_ask_care as care
+    from tests import test_baby_ask_tools as ask
+
+    baby = await child(fam)
     photo = await recheck.upload(fam.api, fam.family)
-    await fam.c.post(API + "/records", headers=fam.h, json=shared.payload("journal", data={"moment": True, "attachment_ids": [photo]}))
+    feed = await bottle(fam, child_id=baby, attachment_ids=[photo])
+    tools = care.chosen(ask.make_tools("owner", personal=fam.personal, family_on=True), baby, fam.personal)
+    opened = await ask.run(fam.api, tools, "open_entry", record_id=feed["id"])
+    # The feed itself is read: what she drank is there, and its photo never is (v1 and v2 read the same excerpt).
+    assert "Finished it slowly" in json.dumps(opened) and photo not in json.dumps(opened)
+    async with fam.api.sessions() as db:
+        assert photo not in excerpt_for(await db.get(BabyRecord, UUID(feed["id"])), ["bottle"])
+
+
+async def test_a_caregiver_never_changes_a_bottle_to_another_feed_whatever_its_photos(fam):
+    photo = await recheck.upload(fam.api, fam.family)
     pictured, plain = await bottle(fam, attachment_ids=[photo]), await bottle(fam)
+    nursing = {"method": "breast", "side": "left", "amount": None, "unit": None, "contents": None}
+    answers = []
     for record in (pictured, plain):
-        refused = await fam.c.delete(f"{API}/records/{record['id']}?revision=1", headers=fam.hc)
-        assert (refused.status_code, refused.json()["detail"]) == (409, {"code": "recovery_unavailable"})
+        seen = await read(fam, record, {**fam.hc, "X-Baby-Client": "3"})
+        answer = await edit(fam, seen, fam.hc, **nursing)
+        answers.append((answer.status_code, answer.json()["detail"]))
+    # The same answer for both, so it never says which bottle the parents pictured.
+    assert answers == [(403, "Only a parent can change a bottle to another feed")] * 2
+    assert (await read(fam, pictured))["data"]["attachment_ids"] == [photo]
+    # A caregiver still edits a bottle's amount, and a parent still turns a plain bottle into a nursing feed.
+    seen = await read(fam, plain, {**fam.hc, "X-Baby-Client": "3"})
+    assert (await edit(fam, seen, fam.hc, **{**BOTTLE, "amount": 60})).status_code == 200
+    changed = await edit(fam, await read(fam, plain), **nursing)
+    assert changed.status_code == 200 and changed.json()["data"]["method"] == "breast"
+
+
+async def test_a_removed_photo_never_goes_back_onto_a_feed_that_is_no_longer_a_bottle(fam):
+    photo = await recheck.upload(fam.api, fam.family)
+    feed = await bottle(fam, attachment_ids=[photo])
+    removed = await edit(fam, feed, **BOTTLE, attachment_ids=[])
+    assert removed.status_code == 200, removed.text
+    nursing = await edit(fam, removed.json(), method="breast", side="left")
+    assert nursing.status_code == 200, nursing.text
+    item, = await trash_items(fam)
+    refused = await fam.c.post(f"{API}/trash/{item.id}/restore", headers=fam.h, json={})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {"code": "restricted_only", "reason": "moved", "not_bottle": True}
+    # The feed is still a valid nursing feed that saves, and the photo comes back privately instead.
+    after = await read(fam, feed)
+    assert "attachment_ids" not in after["data"]
+    assert (await edit(fam, after, method="breast", side="right")).status_code == 200
+    private = await fam.c.post(f"{API}/trash/{item.id}/restore-choice", headers=fam.h, json={"to": "restricted"})
+    assert private.status_code == 200, private.text
+    async with fam.api.sessions() as db:
+        recovered = (await db.scalars(select(BabyRecord).where(BabyRecord.kind == "journal"))).all()
+    assert [row.data["private_recovery"] for row in recovered] == [True] and len(recovered[0].data["attachment_ids"]) == 1
+
+
+async def test_a_bottles_photo_never_goes_on_today_even_if_a_moment_also_holds_it(fam):
+    baby = await child(fam)
+    photo = await recheck.upload(fam.api, fam.family)
+    moment = await fam.c.post(API + "/records", headers=fam.h, json=shared.payload(
+        "journal", title="Walk", child_id=baby, data={"moment": True, "attachment_ids": [photo]}))
+    assert moment.status_code == 200, moment.text
+    other = await recheck.upload(fam.api, fam.family)
+    await fam.c.post(API + "/records", headers=fam.h, json=shared.payload(
+        "journal", title="Park", child_id=baby, data={"moment": True, "attachment_ids": [other]}))
+    await bottle(fam, child_id=baby, attachment_ids=[photo])
+    refused = await fam.c.post(f"{API}/children/{baby}/today-photos", headers=fam.h, json={"add": [photo]})
+    assert refused.status_code == 422, refused.text
+    added = await fam.c.post(f"{API}/children/{baby}/today-photos", headers=fam.h, json={"add": [other]})
+    assert added.status_code == 200 and added.json()["today_photos"] == [other], added.text
+
+
+async def test_another_family_or_no_sign_in_never_opens_a_bottles_photo(fam):
+    photo = await recheck.upload(fam.api, fam.family)
+    await bottle(fam, attachment_ids=[photo])
+    async with fam.api.sessions() as db:
+        db.add(recheck.AppUser(id="stranger"))
+        await db.commit()
+    assert (await fam.c.post(API + "/bootstrap", headers={"X-Test-Owner": "stranger"})).status_code == 200
+    stranger = {"X-Test-Owner": "stranger", "X-Baby-Client": "3", "X-Baby-Generation": "1"}
+    for suffix in ("", "/metadata", "?size=thumb"):
+        assert (await fam.c.get(f"{API}/attachments/{photo}{suffix}", headers=stranger)).status_code == 404
+        # Their own space named with the family's id is refused too.
+        assert (await fam.c.get(f"{API}/attachments/{photo}{suffix}",
+                                headers={**stranger, "X-Baby-Space": str(fam.family)})).status_code in (403, 404)
+    # And with no sign-in at all, nobody is asked for the photo.
+    from app.auth import get_current_user
+
+    app = fam.c._transport.app
+    identity = app.dependency_overrides.pop(get_current_user)
+    try:
+        for suffix in ("", "/metadata", "?size=thumb"):
+            assert (await fam.c.get(f"{API}/attachments/{photo}{suffix}", headers=fam.h)).status_code == 401
+    finally:
+        app.dependency_overrides[get_current_user] = identity
+
+
+@pytest.mark.parametrize("holds", [False, True])
+async def test_a_caregiver_deletes_any_bottle_alike_and_the_parents_keep_its_photos(fam, holds):
+    fam.api.settings.baby_shared_photo_holds_enabled = holds
+    lone, also = await recheck.upload(fam.api, fam.family), await recheck.upload(fam.api, fam.family)
+    moment = await fam.c.post(API + "/records", headers=fam.h, json=shared.payload(
+        "journal", data={"moment": True, "attachment_ids": [also]}))
+    assert moment.status_code == 200, moment.text
+    plain, pictured, linked = await bottle(fam), await bottle(fam, attachment_ids=[lone]), await bottle(fam, attachment_ids=[also])
+    # A quick log undone, a bottle the parents pictured, and one whose photo is also a moment's: all deleted alike.
+    for record in (plain, pictured, linked):
+        gone = await fam.c.delete(f"{API}/records/{record['id']}?revision=1", headers=fam.hc)
+        assert gone.status_code == 204, gone.text
+    kept = {tuple(item.attachment_ids): item for item in await trash_items(fam)}
+    # The lone photo is the parents' in Recently Deleted; the shared one stays on its moment either way.
+    assert kept[(lone,)].snapshot["parents"] is True
+    assert (await fam.c.get(f"{API}/records/{moment.json()['id']}", headers=fam.h)).json()["data"]["attachment_ids"] == [also]
+    assert (await fam.c.get(f"{API}/attachments/{also}", headers=fam.ho)).status_code == 200
+    assert (await fam.c.get(API + "/trash", headers={**fam.hc, "X-Baby-Client": "3"})).json()["items"] == []
     nursing = await bottle(fam, method="breast", side="left", amount=None, unit=None, contents=None)
     assert (await fam.c.delete(f"{API}/records/{nursing['id']}?revision=1", headers=fam.hc)).status_code == 204
-    assert (await read(fam, pictured))["data"]["attachment_ids"] == [photo]

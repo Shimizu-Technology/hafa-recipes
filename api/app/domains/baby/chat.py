@@ -241,8 +241,10 @@ def local_data(data, zone):
     if not isinstance(data, dict):
         return data
     # Each tap's identity, and a set end's, says nothing the count and times don't. How much a bottle was made with, and
-    # which bottle a leftover came from, would read as what she drank: `amount` is that.
-    shifted = {key: value for key, value in data.items() if key not in ("session_actions", "end_set", "made", "from_bottle")}
+    # which bottle a leftover came from, would read as what she drank: `amount` is that. A file's id is no words, and on a
+    # bottle feed or a diaper it names the parents' photos (#1242), which Ask never carries.
+    shifted = {key: value for key, value in data.items()
+               if key not in ("session_actions", "end_set", "made", "from_bottle", "attachment_ids")}
     if zone is None:
         return shifted
     for key in ("end_at", "reminder_at"):

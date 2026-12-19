@@ -1942,6 +1942,11 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         values["body"] = row.body
         values["data"] = {key: value for key, value in values["data"].items() if key not in VISIT_PRIVATE_FIELDS}
         values["data"].update({key: value for key, value in row.data.items() if key in VISIT_PRIVATE_FIELDS})
+    if (access.enabled and row.kind == "feeding" and row.data.get("method") == "bottle" and isinstance(values["data"], dict)
+            and "method" in values["data"] and values["data"]["method"] != "bottle" and access.grant(row).role == "caregiver"):
+        # Only a bottle holds photos, and a bottle's are the parents' (#1242). Refused for every bottle, pictured or not,
+        # so a caregiver's answer never says whether the parents added any.
+        raise HTTPException(403, "Only a parent can change a bottle to another feed")
     if (access.enabled and row.kind in HIDDEN_PHOTO_KINDS and access.grant(row).role == "caregiver"
             and isinstance(values["data"], dict)):
         # Everyone else's photos, and who they're shown to, stay as they were, whatever a caregiver's edit sent. Only on

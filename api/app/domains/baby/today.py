@@ -35,6 +35,7 @@ from pydantic import Field, ValidationError
 from sqlalchemy import ARRAY, Integer, String, any_, cast, column, func, select, table, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import aliased
 
 from app.domains.baby.access import (
     labor_linked_attachment,
@@ -135,7 +136,24 @@ def usable_query(wanted):
             BabyAttachment.state == "ready",
             BabyAttachment.mime_type.startswith("image/"),
             ~labor_linked_attachment(BabyAttachment),
+            ~on_a_feed(BabyAttachment),
         )
+    )
+
+
+def on_a_feed(attachment):
+    """A bottle's photos are the parents' (#1242), so one is never on Today, whatever other entry also holds it."""
+    feed = aliased(BabyRecord)
+    return (
+        select(feed.id)
+        .where(
+            feed.space_id == attachment.space_id,
+            feed.generation == attachment.generation,
+            feed.kind == "feeding",
+            feed.deleted_at.is_(None),
+            feed.data["attachment_ids"].contains(func.jsonb_build_array(cast(attachment.id, String))),
+        )
+        .exists()
     )
 
 
