@@ -26,8 +26,11 @@ function currentRevision(state: DeviceState, id: string, fallback = 0) {
 function ownRevision(state: DeviceState, created: string, mine: ReadonlySet<string>) {
   const queued = (id: string) => state.outbox.some((m) => m.id === id);
   if (queued(created)) return 0;
-  // A create always makes revision 1, even once `settled` has let it go.
-  return [...mine].reduce((made, id) => Math.max(made, queued(id) ? 0 : state.settled?.[id]?.made ?? 0), state.settled?.[created]?.made ?? 1);
+  // A create always makes revision 1, even once `settled` has let it go. Then only one step at a time, as the sync loop
+  // steps (`advancePending`): a change of its own that landed on top of the other phone's revision made a gap, and
+  // deleting past that gap would wipe their change without asking.
+  const made = [...mine].flatMap((id) => queued(id) ? [] : [state.settled?.[id]?.made]).filter((n): n is number => n !== undefined).sort((x, y) => x - y);
+  return made.reduce((rev, next) => next === rev + 1 ? next : rev, state.settled?.[created]?.made ?? 1);
 }
 
 /** Queue a change built from the state at the moment it is committed, then sync. */
@@ -75,24 +78,27 @@ export function undoSaved(b: Account, record: BabyRecord | RecordWrite, alongsid
   };
   const undo = async () => {
     if (done) return;
-    if (created) await write((state) => {
-      const queued = unsentCreate(state, created);
-      return queued ? (alongside ?? ((s: DeviceState) => s))(withoutChain(state, queued)) : null;
+    let deleting = false;
+    // One write either takes the unsent create back or queues the delete, so a failed write can't leave half of each.
+    await write((state) => {
+      const queued = created ? unsentCreate(state, created) : undefined,
+        next = (alongside ?? ((s: DeviceState) => s))(queued ? withoutChain(state, queued) : state);
+      if (queued) return next;
+      deleting = true;
+      return addMutation(next, {
+        id,
+        generation,
+        type: "delete",
+        label,
+        record: {
+          created_at: "",
+          updated_at: "",
+          ...record,
+          revision: created ? ownRevision(state, created, mine) : currentRevision(state, record.id, record.revision ?? 0),
+        } as BabyRecord,
+      });
     });
-    if (done) return;
-    await write((state) => addMutation((alongside ?? ((s: DeviceState) => s))(state), {
-      id,
-      generation,
-      type: "delete",
-      label,
-      record: {
-        created_at: "",
-        updated_at: "",
-        ...record,
-        revision: created ? ownRevision(state, created, mine) : currentRevision(state, record.id, record.revision ?? 0),
-      } as BabyRecord,
-    }));
-    void b.sync();
+    if (deleting && done) void b.sync();
   };
   return Object.assign(undo, { mine });
 }

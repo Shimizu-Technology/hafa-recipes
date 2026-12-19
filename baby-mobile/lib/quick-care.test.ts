@@ -335,6 +335,26 @@ describe("a one-tap new log, sent at once (E2)", () => {
     // Its note lands at 4: the delete, at 2, isn't one step behind it, so it doesn't follow, and the API asks.
     expect((advancePending(removed, note, { ...note.record, revision: 4 } as BabyRecord) as typeof removed).record.revision).toBe(2);
   });
+  it("never steps past the other phone's change, even once a change of its own built on it has landed", async () => {
+    const b = account(), record = careWrite("diaper", "baby", { type: "dirty" });
+    const undo = await logCare(b, record, undefined, undefined, true), created = b.state.outbox[0].id;
+    // The create landed at 1; the other phone's note made 2 and was pulled in; then a colour from the saved row, built on 2, landed at 3.
+    b.state = { ...b.state, outbox: [], settled: { [created]: { made: 1 } }, records: [{ ...record, revision: 2, created_at: "", updated_at: "" } as BabyRecord] };
+    undo.mine.add("colour");
+    await amendCare(b, record.id, (row) => ({ data: { ...row.data, color: "yellow" } }), "colour");
+    b.state = { ...b.state, outbox: [], settled: { ...b.state.settled, colour: { made: 3 } }, records: [{ ...record, revision: 3, created_at: "", updated_at: "" } as BabyRecord] };
+    await undo();
+    // At 1, not 3: the API answers 409 and "Still delete?" asks, rather than wiping their note.
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ revision: 1 }) })]);
+  });
+  it("steps through several of its own landed changes in a row", async () => {
+    const b = account(), record = careWrite("diaper", "baby", { type: "dirty" });
+    const undo = await logCare(b, record, undefined, undefined, true), created = b.state.outbox[0].id;
+    undo.mine.add("note"); undo.mine.add("colour");
+    b.state = { ...b.state, outbox: [], settled: { [created]: { made: 1 }, note: { made: 3 }, colour: { made: 2 } }, records: [{ ...record, revision: 3, created_at: "", updated_at: "" } as BabyRecord] };
+    await undo();
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ revision: 3 }) })]);
+  });
   it("runs once: a second Undo, or one while the first is still being written, neither queues a delete nor changes state again", async () => {
     for (const together of [false, true]) {
       const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
