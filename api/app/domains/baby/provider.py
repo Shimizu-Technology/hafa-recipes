@@ -11,8 +11,9 @@ import json
 import logging
 import math
 import time
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -34,7 +35,17 @@ from app.domains.baby.ask_safety import (
     POISON_MIXED_RULE,
     REDUCED_MOVEMENT_RULE,
 )
-from app.domains.baby.budget import SEARCH_CALL_MICROUSD, AskCall, reserve, reserve_ask, settle
+from app.domains.baby.budget import (
+    SEARCH_CALL_MICROUSD,
+    AskCall,
+    NoRoomBeside,
+    overran,
+    record_settlement,
+    reserve,
+    reserve_ask,
+    settle,
+    settled_amount,
+)
 from app.domains.baby.schemas import DomainModel, Evidence
 from app.domains.workouts.budget import BudgetError
 
@@ -66,6 +77,20 @@ class ProviderUnavailable(Exception):
 # Set inside one task, it is called with each reservation that task's Ask calls hold
 # (``ask_v2.alongside_question_check`` decides from the question check's whether a round may start beside it).
 ask_call_admitted: ContextVar = ContextVar("baby_ask_call_admitted", default=None)
+
+
+@dataclass(frozen=True)
+class BesideCheck:
+    """Set inside a round that started beside the question check (``ask_v2.answer_question``): until the check has
+    decided, each of the round's calls is admitted only if the day keeps ``keep`` (attempts, micro-USD) for the check's
+    retries and the round's other tries. Otherwise the call waits for the verdict (``wait``) and is admitted as usual."""
+
+    keep: tuple[int, int]
+    decided: Callable[[], bool]
+    wait: Callable[[], Awaitable[None]]
+
+
+ask_round_beside_check: ContextVar = ContextVar("baby_ask_round_beside_check", default=None)
 
 # How long a paid call's bookkeeping write may take once it can't be cancelled. Longer than the advisory lock
 # ``budget.settle`` waits for (``SETTLE_LOCK_TIMEOUT``), so a busy lock usually gives up on its own first.
@@ -282,8 +307,17 @@ class BabyProvider:
     async def admit_ask_call(self, capability, call):
         """Gate, reserve this one call, gate again: withdrawing consent stops the next call."""
         await self.admitted(capability)
+        beside = ask_round_beside_check.get()
         try:
-            reservation = await reserve_ask(capability, call, consent_only=self.old_path)
+            if beside is not None and not beside.decided():
+                try:
+                    reservation = await reserve_ask(capability, call, consent_only=self.old_path, keep=beside.keep)
+                except NoRoomBeside:
+                    # Someone took the room the check's retries need since the round was let start: wait, as before.
+                    await beside.wait()
+                    reservation = await reserve_ask(capability, call, consent_only=self.old_path)
+            else:
+                reservation = await reserve_ask(capability, call, consent_only=self.old_path)
         except BudgetError as failure:
             self.budget_error = failure
             raise
@@ -355,10 +389,13 @@ class BabyProvider:
                 raise provider_failure(failure) from None
             finally:
                 ask_timing.usage(data)
-                await finish_uncancelled(
-                    settle(reservation, metered_data, extra_cost=getattr(invocation, "extra_cost_microusd", 0)),
-                    abandoned=_settle_abandoned,
-                )
+                # Priced before the write, so an overrun is rejected even if the write is cut off.
+                amount = settled_amount(reservation, metered_data, extra_cost=getattr(invocation, "extra_cost_microusd", 0))
+                over = overran(reservation, amount)
+                if amount is not None:
+                    await finish_uncancelled(record_settlement(reservation, amount), abandoned=_settle_abandoned)
+                if over:
+                    raise BudgetError("workouts_ai_usage_invalid")
 
     async def json_call(self, *, capability, instructions, content, output_model, max_tokens=2400):
         return await with_retries(capability, lambda: self.json_attempt(

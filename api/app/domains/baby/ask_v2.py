@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 
 from app.config import get_settings
 from app.domains.baby import ask_timing
@@ -16,6 +17,8 @@ from app.domains.baby.budget import (
 )
 from app.domains.baby.provider import AnswerOutput
 from app.domains.workouts.budget import BudgetError
+
+logger = logging.getLogger(__name__)
 
 MAX_OUTPUT_TOKENS = 2_400
 MAX_QUOTES, QUOTE_CHARS = 3, 2000
@@ -207,22 +210,52 @@ class QuestionFlagged(Exception):
     """The question check said no, so the round that ran beside it is thrown away unused."""
 
 
-def room_beside_check(reservation):
-    """Whether the question check's reservation left the day room for its own retries and the first round's tries.
-
-    Otherwise the round could take what a retry of the check needs, and a check that would have answered (its fixed
-    reply, say) becomes a 429. The round is counted at its largest admissible request, since it isn't built yet.
-    """
-    tries = len(baby_provider.RETRY_DELAYS) + 1
+def _round_bound():
+    """A round counted at its largest admissible request, since it isn't built yet; None if it can't be priced."""
     try:
-        round_bound = ask_upper_bound(AskCall(
+        return ask_upper_bound(AskCall(
             model=get_settings().baby_ask_model,
             input_bytes=LONG_CONTEXT_TOKENS - FRAMING_TOKENS,
             max_output_tokens=MAX_OUTPUT_TOKENS,
         ))
     except BudgetError:
+        return None
+
+
+def room_beside_check(reservation):
+    """Whether the question check's reservation left the day room for its own retries and the first round's tries.
+
+    Otherwise the round could take what a retry of the check needs, and a check that would have answered (its fixed
+    reply, say) becomes a 429.
+    """
+    tries = len(baby_provider.RETRY_DELAYS) + 1
+    if (round_bound := _round_bound()) is None:
         return False
     return leaves_room(reservation, retries=tries - 1, beside=[round_bound] * tries)
+
+
+def kept_beside_round(reservation):
+    """What the day must still have once each of the round's tries is held, while the check hasn't decided: (attempts,
+    micro-USD) for the check's retries and the round's other tries. ``room_beside_check`` was a snapshot, so the round's
+    own admission checks this again under the budget lock (``budget.reserve_ask``)."""
+    tries = len(baby_provider.RETRY_DELAYS) + 1
+    round_bound = _round_bound() or 0
+    return 2 * (tries - 1), (tries - 1) * (reservation.amount + round_bound)
+
+
+class QuestionVerdict:
+    """What the round awaits before it uses anything: None once the check passes; ``QuestionFlagged`` if it said no."""
+
+    def __init__(self, checking, keep):
+        self.checking, self.keep = checking, keep
+
+    def decided(self):
+        return self.checking.done()
+
+    async def __call__(self):
+        # Shielded: a cancelled round must not cancel the check it was waiting for.
+        if await asyncio.shield(self.checking) is not None:
+            raise QuestionFlagged()
 
 
 async def alongside_question_check(check, answer):
@@ -242,7 +275,7 @@ async def alongside_question_check(check, answer):
 
     def on_admitted(reservation):
         if not admitted.is_set():
-            room.append(room_beside_check(reservation))
+            room.append(kept_beside_round(reservation) if room_beside_check(reservation) else None)
             admitted.set()
 
     async def checking_call():
@@ -250,39 +283,34 @@ async def alongside_question_check(check, answer):
         return await check()
 
     checking = asyncio.create_task(checking_call())
+    holding = asyncio.create_task(admitted.wait())
     answering = None
-
-    async def checked():
-        # Shielded: a cancelled round must not cancel the check it was waiting for.
-        if await asyncio.shield(checking) is not None:
-            raise QuestionFlagged()
-
     try:
-        holding = asyncio.create_task(admitted.wait())
-        try:
-            await asyncio.wait({checking, holding}, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            holding.cancel()
-            await asyncio.gather(holding, return_exceptions=True)
-        if not checking.done() and room == [True]:
-            answering = asyncio.create_task(answer(checked))
+        await asyncio.wait({checking, holding}, return_when=asyncio.FIRST_COMPLETED)
+        holding.cancel()  # Joined in the finally below, with the others.
+        if not checking.done() and room and room[0] is not None:
+            answering = asyncio.create_task(answer(QuestionVerdict(checking, room[0])))
         # Waited on, never awaited: a cancel of this task (AnyIO sends one every tick) must not reach into the calls
         # again and again. The finally below cancels each once.
         await asyncio.wait({checking})
         if (reply := checking.result()) is not None:
             return reply, None
         if answering is None:  # Nothing ran beside the check: it finished first, or there wasn't room.
-            answering = asyncio.create_task(answer(checked))
+            answering = asyncio.create_task(answer(QuestionVerdict(checking, None)))
         await asyncio.wait({answering})
         return None, answering.result()
     finally:
-        tasks = [task for task in (checking, answering) if task is not None]
+        tasks = [task for task in (checking, holding, answering) if task is not None]
         for task in tasks:
             task.cancel()
         # Joined as a paid call's bookkeeping is: shielded from AnyIO, bounded, and the cancel raised after.
         await baby_provider.finish_uncancelled(
-            asyncio.gather(*tasks, return_exceptions=True), seconds=baby_provider.JOIN_SECONDS,
+            asyncio.gather(*tasks, return_exceptions=True), seconds=baby_provider.JOIN_SECONDS, abandoned=_join_abandoned,
         )
+
+
+def _join_abandoned():
+    logger.warning("baby_ask_join_abandoned")  # A call outlived its own bookkeeping bound; it is left to unwind.
 
 
 async def old_path_reply(provider, question):
@@ -434,6 +462,19 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         message=message, now_local=now_local, context_pack=context_pack, history=history, focus=focus
     )
 
+    loop = asyncio.get_running_loop()
+
+    async def verdict():
+        # Time spent only waiting for the check's verdict doesn't count against the answer's own limit: run one after
+        # the other, the answer's limit started once the check was done. Time running a round still counts.
+        when, started = limit.when(), loop.time()
+        limit.reschedule(None)
+        try:
+            await checked()
+        finally:
+            if not limit.expired():
+                limit.reschedule(when + loop.time() - started)
+
     async def rounds():
         while True:
             may_use_tools = count.tools_allowed
@@ -454,7 +495,7 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
                     },
                 )
             if checked is not None:
-                await checked()  # Nothing from a round is used, and no tool runs, until the question check passes.
+                await verdict()  # Nothing from a round is used, and no tool runs, until the question check passes.
             calls = [item for item in data.get("output", []) if item.get("type") == "function_call"]
             if not calls:
                 answer = AnswerOutput.model_validate_json(response_text(data))
@@ -465,5 +506,14 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             items.extend(data["output"])
             items.extend(await tools.run(calls, count))
 
-    async with asyncio.timeout(QUESTION_SECONDS):
-        return await rounds()
+    async with asyncio.timeout(QUESTION_SECONDS) as limit:
+        if checked is None or getattr(checked, "keep", None) is None:
+            return await rounds()
+        # A round let start beside the check: its calls keep the check's room until the check decides.
+        token = baby_provider.ask_round_beside_check.set(
+            baby_provider.BesideCheck(keep=checked.keep, decided=checked.decided, wait=verdict),
+        )
+        try:
+            return await rounds()
+        finally:
+            baby_provider.ask_round_beside_check.reset(token)

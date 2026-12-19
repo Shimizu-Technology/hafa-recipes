@@ -9,6 +9,7 @@ import gc
 import json
 import logging
 import time
+import types
 from uuid import uuid4
 
 import anyio
@@ -94,7 +95,7 @@ def hold_bookkeeping(monkeypatch, paced, where):
     """
     inside, release = asyncio.Event(), asyncio.Event()
     if where == "settle":
-        real_settle = provider.settle
+        real_settle = provider.record_settlement
 
         async def held(reservation, *args, **kwargs):
             if paced.capabilities.get(reservation.id) == "baby_ask":
@@ -102,7 +103,7 @@ def hold_bookkeeping(monkeypatch, paced, where):
                 await release.wait()
             return await real_settle(reservation, *args, **kwargs)
 
-        monkeypatch.setattr(provider, "settle", held)
+        monkeypatch.setattr(provider, "record_settlement", held)
     else:
         real_record = ai_governance.record_ai_invocation
 
@@ -506,7 +507,7 @@ def contend_settle(monkeypatch, paced, baby_api, *, holding=4):
     """While the round settles, another transaction holds the budget lock, for ``holding`` seconds or until the
     settlement gives up. Returns (inside, released)."""
     inside, released = asyncio.Event(), asyncio.Event()
-    real_settle = provider.settle
+    real_settle = provider.record_settlement
 
     async def contended(reservation, *args, **kwargs):
         if paced.capabilities.get(reservation.id) != "baby_ask":
@@ -527,7 +528,7 @@ def contend_settle(monkeypatch, paced, baby_api, *, holding=4):
         finally:
             released.set()
 
-    monkeypatch.setattr(provider, "settle", contended)
+    monkeypatch.setattr(provider, "record_settlement", contended)
     return inside, released
 
 
@@ -614,3 +615,122 @@ async def test_with_room_only_for_the_checks_retry_it_runs_first_and_a_flag_is_n
     assert tries == ["busy"] and stub.sent == [] and sorted(paced.capabilities.values()) == ["baby_safety", "baby_safety"]
     _, _, admissions, _ = await saved(baby_api, body)
     assert_ledger_matches(paced, admissions)
+
+
+async def test_waiting_only_for_the_checks_verdict_does_not_count_against_the_answers_limit(baby_api, stub, monkeypatch):
+    """Scaled down from 130 s: round 1 is back at once, the check passes a second later, and the two later rounds
+    take 1.2 s. Run one after the other, the answer's limit started after the check, so they fit in 2 s."""
+    calls = stub_tool(monkeypatch)
+    await enable(baby_api)
+    monkeypatch.setattr(ask_v2, "QUESTION_SECONDS", 2)
+    stub.replies = [tool_call(), tool_call(call_id="call_2"), answered()]
+    paced = Paced(stub, monkeypatch)
+    rounds = []
+
+    async def later_rounds_take_time():
+        rounds.append(None)
+        if len(rounds) > 1:
+            await asyncio.sleep(0.6)
+
+    paced.cues = {"check": paced.after(paced.ended, "round", then=1), "round": later_rounds_take_time}
+    body, reply = await ask(baby_api)
+    assert reply["message"] == "Stub answer"
+    assert len(rounds) == 3 and len(calls) == 2
+    # The first round really was back before the verdict, so its wait was the check's alone.
+    assert paced.events.index(("end", "round")) < paced.events.index(("end", "check"))
+
+
+async def test_a_round_whose_room_was_taken_after_the_check_was_admitted_waits_for_the_verdict(baby_api, stub, monkeypatch):
+    await enable(baby_api)
+    paced = Paced(stub, monkeypatch)
+    reserve, taken = provider.reserve_ask, []
+
+    async def someone_else_spends_first(capability, *args, **kwargs):
+        if capability == "baby_ask" and not taken:
+            # Another person's call, admitted between the check's snapshot and this round: the day keeps room for
+            # this round's own tries, but no longer for the check's retries beside them.
+            async with baby_api.sessions() as db:
+                total, _, _ = await budget.spent(db, None, BabyAIAdmission.capability.in_(budget.ASK_CAPABILITIES))
+                row = BabyAIAdmission(app_user_id=None, generation=1, capability="baby_ask",
+                                      reserved_microusd=budget.GLOBAL_DAILY_CAP - total - 2 * ask_v2._round_bound(),
+                                      created_at=budget.now())
+                db.add(row)
+                await db.commit()
+                taken.append(row.id)
+        return await reserve(capability, *args, **kwargs)
+
+    monkeypatch.setattr(provider, "reserve_ask", someone_else_spends_first)
+
+    async def check_waits_a_little_for_a_round():
+        waiting = asyncio.ensure_future(paced.started["round"].wait())
+        await asyncio.wait({waiting}, timeout=0.3)
+        waiting.cancel()
+
+    paced.cues = {"check": check_waits_a_little_for_a_round}
+    body, reply = await ask(baby_api)
+    assert reply["message"] == "Stub answer" and taken
+    # Kept sequential, as when there wasn't room to begin with: the round went out once the check was done.
+    assert paced.events.index(("start", "round")) > paced.events.index(("end", "check"))
+    _, _, admissions, _ = await saved(baby_api, body)
+    # Nothing was reserved up front for the round that waited: one row per call that went out.
+    del admissions[taken[0]]
+    assert sorted(paced.capabilities.values()) == ["baby_ask", "baby_safety", "baby_safety"]
+    assert_ledger_matches(paced, admissions)
+
+
+async def test_an_overrun_is_rejected_even_when_its_settlement_write_is_cut_off(baby_api, stub, monkeypatch, caplog):
+    caplog.set_level(logging.WARNING)
+    await enable(baby_api)
+    monkeypatch.setattr(provider, "BOOKKEEPING_SECONDS", 0.3)
+    overrun = answered()
+    overrun["usage"] = {**overrun["usage"], "input_tokens": 1_000_000}  # Far past what the round reserved.
+    stub.replies = [overrun]
+    paced = Paced(stub, monkeypatch)
+    hold_bookkeeping(monkeypatch, paced, "settle")  # Never released: the write is cut off at the bound.
+    body = question()
+    started = time.monotonic()
+    response = await asyncio.wait_for(baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=body), 15)
+    assert time.monotonic() - started < 5
+    assert response.status_code != 200, response.text
+    _, answers, admissions, _ = await saved(baby_api, body)
+    assert answers == []
+    messages = [record.getMessage() for record in caplog.records]
+    assert "baby_ai_settle_abandoned" in messages
+    assert any(message.startswith("baby_ai_reservation_overrun") for message in messages)
+    paid = paced.reservation("baby_ask")
+    assert admissions[paid.id][1] == paid.amount  # Cut off: the whole reservation stays.
+
+
+def held(amount, room):
+    return budget.Reservation(uuid4(), "owner", amount, "gpt-6-luna", room=room)
+
+
+@pytest.mark.parametrize("attempts, owner_microusd, global_microusd, expected", [
+    (5, 0, 0, True),  # Exactly enough: two retries and three calls beside, need = 2 * 100 + 3 * 1000.
+    (4, 0, 0, False),
+    (5, -1, 0, False),
+    (5, 0, -1, False),
+], ids=["exact", "one_attempt_short", "owner_one_short", "global_one_short"])
+def test_leaves_room_at_its_exact_boundaries(attempts, owner_microusd, global_microusd, expected):
+    need = 2 * 100 + 3 * 1000
+    reservation = held(100, (attempts, need + owner_microusd, need + global_microusd))
+    assert budget.leaves_room(reservation, retries=2, beside=[1000] * 3) is expected
+
+
+@pytest.mark.parametrize("attempts, owner_microusd, global_microusd, expected", [
+    (5, 0, 0, True),
+    (4, 0, 0, False),
+    (5, -1, 0, False),
+    (5, 0, -1, False),
+], ids=["exact", "one_attempt_short", "owner_one_short", "global_one_short"])
+def test_room_beside_check_at_its_exact_boundaries(monkeypatch, attempts, owner_microusd, global_microusd, expected):
+    settings = types.SimpleNamespace(baby_ask_model="gpt-6-luna", ai_model_pricing={
+        "gpt-6-luna": {"input_per_million": 0.10, "cached_input_per_million": 0.01, "output_per_million": 0.50},
+    })
+    monkeypatch.setattr(ask_v2, "get_settings", lambda: settings)
+    monkeypatch.setattr(budget, "get_settings", lambda: settings)
+    bound = ask_v2._round_bound()
+    assert bound and len(provider.RETRY_DELAYS) == 2
+    need = 2 * 100 + 3 * bound  # The check's two retries and the round's three tries, each at its largest.
+    assert ask_v2.room_beside_check(held(100, (attempts, need + owner_microusd, need + global_microusd))) is expected
+    assert ask_v2.room_beside_check(held(100, None)) is False

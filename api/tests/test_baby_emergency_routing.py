@@ -69,6 +69,7 @@ async def test_model_check_route_agrees_without_a_generated_answer(baby_api, stu
     assert response.status_code == 200, response.text
     assert response.json()["message"] == message and response.json()["help"] == "baby_unwell"
     assert len(stub.sent) <= (1 if ask_v2 else 0)  # V2: at most the first round, sent beside the check and never used.
+    assert response.json()["citations"] == [] and response.json()["proposal"] is None
 
 
 def test_shipped_model_prompt_prioritizes_unresponsiveness_over_other_baby_signs():
