@@ -175,9 +175,16 @@ describe("the rules for honest numbers", () => {
     await mount(filled());
     expect(flat().toLowerCase()).not.toMatch(/normal|abnormal|too (few|many|low|high)|healthy|concern/);
   });
-  it("explains why a diaper with both makes a bar taller than its count", async () => {
-    await mount(filled());
-    expect(flat()).toContain("A diaper with both");
+  it("draws each diaper bar as tall as its count, and says how a diaper with both is drawn", async () => {
+    const days = week();
+    days[4] = day("2026-11-02", false, { diapers: { count: 8, pee: 8, poo: 3, dry: 0 } });
+    days[5] = day("2026-11-03", false, { diapers: { count: 8, pee: 6, poo: 4, dry: 0 } });
+    await mount(answer(days));
+    const chart = renderer!.root.findAllByType(StatBars).find((n) => n.props.bars.some((bar: { spoken: string }) => bar.spoken.includes("diaper")))!;
+    const heights = chart.props.bars.filter((bar: { cap: string }) => bar.cap === "8").map((bar: { values: number[] }) => bar.values.reduce((a, b) => a + b, 0));
+    expect(heights).toEqual([8, 8]);
+    expect(flat()).toContain("A diaper with both is drawn as poo, so each bar matches its number.");
+    expect(flat()).not.toContain("counts it once");
   });
   const queued = (id: string, occurred_at: string, changes = {}) => ({ id: `m${id}`, generation: 1, type: "save", files: [], record: { id, kind: "feeding", title: "", body: "", child_id: "baby", occurred_at, data: {}, ...changes } });
   const line = () => flat().match(/Showing numbers[^"]*/)?.[0];
@@ -202,7 +209,7 @@ describe("the rules for honest numbers", () => {
     mock.baby.state.records = [held];
     mock.baby.state.outbox = [queued("d", held.occurred_at, { kind: "diaper", data: { type: "dirty" }, revision: 1 })];
     await mount(range(filled()));
-    expect(bars().some((bar) => String(bar.props.accessibilityLabel).includes("November 3. 6 diapers: 5 pee, 2 poo, 0 dry"))).toBe(true);
+    expect(bars().some((bar) => String(bar.props.accessibilityLabel).includes("November 3. 6 diapers: 4 pee only, 1 poo only, 1 with both, 0 dry"))).toBe(true);
     expect(line()).toContain("1 entry is still waiting");
   });
   it("says nothing about a queued entry outside the stated days", async () => {
@@ -234,7 +241,7 @@ describe("what the charts do", () => {
   it("speaks each diaper day in words", async () => {
     const days = week(); days[5] = day("2026-11-03", false, { diapers: { count: 4, pee: 3, poo: 2, dry: 0 } });
     await mount(answer(days));
-    expect(bars().some((bar) => String(bar.props.accessibilityLabel).includes("4 diapers: 3 pee, 2 poo, 0 dry"))).toBe(true);
+    expect(bars().some((bar) => String(bar.props.accessibilityLabel).includes("4 diapers: 2 pee only, 1 poo only, 1 with both, 0 dry"))).toBe(true);
   });
   it("gives contractions and kicks their own sections before the birth, and leaves empty care out", async () => {
     const days = week(); days[5] = day("2026-11-03", false, { contractions: { count: 2, timed: 2, average_seconds: 45 }, kicks: { sessions: 1, movements: 7 } });
@@ -370,8 +377,13 @@ describe("Bottles", () => {
       const stats = answer(week()); Object.assign(stats.feeding, { count: 4, left: 1, bottle_count: 3, bottle_oz: 5, bottle_ml: 60,
         bottle_contents: { formula: { count: 2, ml: 0, oz: 5 }, breast_milk: { count: 1, ml: 60, oz: 0 } } });
       await mount(stats, { choice: { range } });
-      expect(legends()).toContainEqual(["Formula 2 · 5 oz", "Breast milk 1 · 60 mL"]);
-      expect(renderer!.root.findAll((n) => n.props.label === "Formula 2 bottles, 5 oz; Breast milk 1 bottle, 60 mL")).not.toHaveLength(0);
+      // Most of the milk was in oz, so every amount is in oz, with the mL as logged in brackets.
+      expect(legends()).toContainEqual(["Formula 2 · 5 oz", "Breast milk 1 · about 2 oz (60 mL)"]);
+      expect(renderer!.root.findAll((n) => n.props.label === "Formula 2 bottles, 5 ounces; Breast milk 1 bottle, about 2 ounces, or 60 milliliters")).not.toHaveLength(0);
+      expect(flat()).toContain("3 bottles: about 7 oz (210 mL)");
+      expect(flat()).not.toMatch(/\d oz and \d|\d mL and \d/);
+      expect(renderer!.root.findAll((n) => typeof n.type === "string" && n.props.accessibilityLabel === "3 bottles: about 7 ounces, or 210 milliliters")).toHaveLength(1);
+      expect(flat().split("so totals count 1 oz as about 30 mL").length - 1).toBe(1);
       await act(async () => renderer?.unmount()); renderer = undefined;
     }
   });
@@ -380,6 +392,7 @@ describe("Bottles", () => {
     await mount(stats);
     expect(flat()).not.toContain("Formula");
     expect(flat()).toContain("2 bottles: 4 oz");
+    expect(flat()).not.toContain("so totals count");
   });
 });
 
