@@ -533,6 +533,8 @@ export interface BabyRecord {
   labor_association?: LaborAssociation | null;
 }
 export type RecordWrite = Pick<BabyRecord, "preserve_running_feed" | "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
+  /** Explicit correction only. Omitted on ordinary timer edits, null for a cleared length. */
+  feed_end_at?: string | null;
   revision?: number;
   space_id?: string;
   generation?: number;
@@ -658,6 +660,7 @@ export interface HeldDraft {
  */
 export type HeldLaborAlert = import("./labor-rule").LaborAlert & { space_id?: string; generation?: number; through?: string };
 export interface EditorDraft {
+  feed_timing?: import("./feed-timing").FeedTimingInput;
   id: string;
   /** An existing entry's space, copied with it into the draft. */
   space_id?: string;

@@ -1,3 +1,5 @@
+import { FeedTiming } from "../components/feed-timing";
+import { feedInterval, prepareFeed, timingForEdit } from "../lib/feed-timing";
 import { PhotoPreview } from "../components/photo-preview";
 import { snapshotVisit, pregnancyForVisit, visitHasWeeks } from "../lib/prenatal";
 import { useSaveBeforeReload } from "../lib/offline-account";
@@ -897,7 +899,7 @@ export default function Edit() {
     });
   }
   async function persist(process: boolean, consented = false) {
-      const open = latest.current!, timezone = b.state.bootstrap!.profile.timezone,
+      const open = prepareFeed(latest.current!, new Date()), timezone = b.state.bootstrap!.profile.timezone,
         d = open.first && !firstHeld(b.state.bootstrap, open) ? { ...open, first: undefined } : open,
         // Checked for the baby it's saved for, the one About shows: a first as the milestone it's saved as.
         about = { ...d, child_id: fittingChild(b.state.bootstrap!, savedShape(b.state.bootstrap, d), b.records.find((row) => row.id === d.id)) ?? null },
@@ -1308,6 +1310,7 @@ export default function Edit() {
   const caregiverBox = draft && offersCaregivers(b.state.bootstrap, draft, b.records.find((row) => row.id === draft.id)) && <Choice label={caregiverChoice.label}
     detail={caregiverChoice.detail} selected={!!draft.data.caregivers} onPress={() => data({ caregivers: !draft.data.caregivers })} />;
   // A contraction the timer touched (see startLocked): its start stays as the timer set it; its end has its own action.
+  const finishedBreast = draft?.kind === "feeding" && draft.data.method === "breast" && !["running", "unknown_end"].includes(draft.data.state ?? "");
   const timesLocked = draft?.kind === "contraction" && startLocked(b.records.find((r) => r.id === draft.id));
   const notesField = draft && ((!["feeding", "sleep", "diaper"].includes(draft.kind) || showDetails) && (
         <Field
@@ -1541,7 +1544,9 @@ export default function Edit() {
               { label: "Bottle", value: "bottle" },
               { label: "Other", value: "other" },
             ]}
-            onChange={(method) => data({ method: method as RecordData["method"] })}
+            onChange={(method) => {
+              if (method !== draft.data.method) change({ feed_timing: undefined, data: { ...draft.data, method: method as RecordData["method"] } });
+            }}
           />
           {draft.data.method === "breast" ? (
             <>
@@ -1556,12 +1561,10 @@ export default function Edit() {
                 ]}
                 onChange={(side) => data({ side: side as RecordData["side"] })}
               />
-              <Field
-                label="Duration in minutes (optional)"
-                numeric
-                value={draft.data.duration_minutes?.toString() ?? ""}
-                onChange={(v) => data({ duration_minutes: v ? Number(v) : undefined })}
-              />
+              {finishedBreast && <FeedTiming editor input={timingForEdit(draft)} side={draft.data.side ?? "both"}
+                change={feed_timing => { setError(""); change({ feed_timing, occurred_at: feed_timing.start || draft.occurred_at }); }}
+                busy={busy} now={new Date()} timeZone={b.state.bootstrap!.profile.timezone} timerEnd={draft.data.actions?.length ? draft.data.end_at : undefined}
+                interval={feedInterval(timingForEdit(draft), new Date(), undefined, undefined, draft.data)} />}
             </>
           ) : (
             <>
@@ -1632,8 +1635,8 @@ export default function Edit() {
       {/* A milestone is kept by its day, at noon on the family's clock, as a checked CDC line is. */}
       {draft.kind === "milestone" && <DateField dateOnly label="Date" value={recordDay(draft.occurred_at, b.state.bootstrap!.profile.timezone)}
         onChange={(day) => change({ occurred_at: milestoneInstant(day, b.state.bootstrap!.profile.timezone).toISOString() })} />}
-      {draft.kind !== "collection" && draft.kind !== "milestone" && (!writing || showDetails) && !timesLocked && <DateField
-        label={draft.kind === "sleep" ? "Sleep started" : draft.kind === "contraction" ? "Started" : "Date and time"}
+      {draft.kind !== "collection" && draft.kind !== "milestone" && (!writing || showDetails) && !timesLocked && !finishedBreast && <DateField
+        label={draft.kind === "feeding" && draft.data.method === "breast" ? "Started" : draft.kind === "sleep" ? "Sleep started" : draft.kind === "contraction" ? "Started" : "Date and time"}
         value={draft.occurred_at}
         timeZone={isCare(draft.kind) || moreKinds.includes(draft.kind) ? b.state.bootstrap!.profile.timezone : undefined}
         onChange={(occurred_at) => change({ occurred_at })}

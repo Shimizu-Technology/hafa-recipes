@@ -675,11 +675,11 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
     if (name === "breast" && legacyTimer && !pastDay) return toast("A feeding timer is running. Finish it from the timer above.");
     flow.toggle(name);
   }
-  function side(choice: FeedSide | "both") {
+  function side(choice: FeedSide | "both", live = false) {
     const time = when();
     if (!time) return;
-    // On another day nothing runs, and how long it was is hers to say: the side opens the finished feed, ready to save.
-    if (pastDay) return setFinishing({ side: choice, start: time.toISOString() });
+    // Choosing a time means logging a past feed unless she explicitly starts a timer.
+    if (pastDay || (flow.at && !live)) return setFinishing({ side: choice, start: new Date(Math.floor(time.getTime() / 60_000) * 60_000).toISOString() });
     if (choice === "both") {
       const record = careWrite("feeding", child.id, { method: "breast", side: "both" }, time);
       return save("Both sides", () => startFeed(b, record, flow.hold()), { recordId: record.id, at: record.occurred_at });
@@ -836,17 +836,18 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
     {topDown && justSaved}
     {panel === "breast" && finishing && <FinishedFeed side={finishing.side} start={finishing.start} now={now} timeZone={timeZone} next={next} running={running ?? runningFeed(rows, child.id, now)} pastDay={!!pastDay}
       childId={child.id} rows={rows} dayRows={quick.dayRows} detail={whose} onCancel={() => { tap(); setFinishing(null); }} onSave={finished} />}
-    {panel === "breast" && !finishing && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
+    {panel === "breast" && !finishing && <Panel title={at || pastDay ? "Finished feed" : "Which side?"} detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {(["left", "right", "both"] as const).map((choice) => {
-          // An earlier time today still starts the timer, from then: said on the button, so it's never a surprise.
-          const from = !pastDay && at && choice !== "both" ? `Timer from ${friendlyTime(at, now, timeZone)}` : "",
-            detail = [choice === next ? "Next" : "", from].filter(Boolean).join(" · ");
+          const detail = choice === next ? "Next" : "";
           return <Option key={choice} label={word[choice]} strong={choice === next} detail={detail || undefined} twoColumns={twoColumns}
             onPress={() => void side(choice)} />;
         })}
       </View>
-      {!pastDay && <Option label="Log a finished feed" detail="Already over: side and how long, no timer" height={quickTarget} onPress={finish} />}
+      {!pastDay && (at ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {(["left", "right"] as const).map(choice => <Option key={choice} label={`Start ${choice} timer`}
+          detail={`Still feeding since ${friendlyTime(at, now, timeZone)}`} twoColumns onPress={() => void side(choice, true)} />)}
+      </View> : <Option label="Log a finished feed" detail="Start time and duration or end time" height={quickTarget} onPress={finish} />)}
     </Panel>}
     {panel === "bottle" && <BottlePanel start={bottleStart(rows, child.id, lastAmountUnit(pendingRecords(b.state)))} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change} onSave={(choice) => void bottle(choice)} twoColumns={twoColumns} />}
     {panel === "diaper" && <Panel title="Diaper" detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
