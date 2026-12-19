@@ -1,4 +1,4 @@
-import { Children, forwardRef, createContext, useContext, useEffect, useRef, useState, type PropsWithChildren, type RefObject } from "react";
+import { Children, forwardRef, createContext, useContext, useEffect, useMemo, useRef, useState, type Context, type PropsWithChildren, type RefObject } from "react";
 import { onHeldReleased } from "../lib/held-release";
 import {
   AccessibilityInfo,
@@ -22,6 +22,7 @@ import {
   type TextStyle,
   type ViewStyle,
   type ColorValue,
+  type HostInstance,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
@@ -33,6 +34,7 @@ import { inputTraits, type InputPurpose } from "@/lib/input-purpose";
 import { bodyLimit, overBy, tooLongWords } from "../lib/text-limits";
 import { BrandMark } from "./brand-mark";
 import { BannerShown } from "../lib/offline-account";
+import { keepInViewBy } from "../lib/keep-in-view";
 
 /**
  * Soft, Kami's Sand & Cocoa: sand behind the whole app (the light splash), the warm near-black splash ground at night,
@@ -121,6 +123,14 @@ const GroupedPageContext = createContext(false);
 const OnSurfaceContext = createContext(false);
 /** For fields on a panel the same colour as they are, so they still read as fields. */
 export const OnSurface = ({ children }: { children: React.ReactNode }) => <OnSurfaceContext.Provider value>{children}</OnSurfaceContext.Provider>;
+/** The page's scroll view, for a note box to keep itself in view while she types (iOS does it only for one-line fields). */
+type PageScroll = { scroller: RefObject<ScrollView | null>; top: number; footer: RefObject<number>; mark: object };
+const PageScrollContext = createContext<PageScroll | null>(null);
+/**
+ * ScrollView's own context (its JS has it; its types don't): every scroll view and modal sets it for what's inside. The
+ * page sets its own mark in it, so a box in a sheet, a modal or a scroll view of its own, which reset it, leaves the page be.
+ */
+const ScrollMark: Context<unknown> = (ScrollView as unknown as { Context?: Context<unknown> } | undefined)?.Context ?? createContext<unknown>(null);
 
 /** Gentle confirmation on deliberate choices, a firmer one when a long press opens something; skipped where the platform has no haptics. */
 export function tap(kind: "select" | "success" | "hold" = "select") {
@@ -409,7 +419,11 @@ export function Screen({
     [footerHeight, setFooterHeight] = useState(0),
     [keyboardVisible, setKeyboardVisible] = useState(false),
     [refreshing, setRefreshing] = useState(false);
-  const hasFooter = !!footer;
+  const hasFooter = !!footer, footerCover = useRef(0);
+  // Over the page's bottom while the keyboard is up, the footer sits on top of it.
+  footerCover.current = hasFooter ? footerHeight : 0;
+  const [mark] = useState(() => Object.freeze({ horizontal: false })),
+    page = useMemo(() => ({ scroller, top: nativeHeader ? safeArea.top + 44 : 0, footer: footerCover, mark }), [scroller, nativeHeader, safeArea.top, mark]);
   const focused = useScreenFocused();
   // Toasts float above the docked footer while this screen shows it; above the keyboard it is out of their way.
   const floatBottom = Math.max(16, insets.bottom + 4),
@@ -525,7 +539,7 @@ export function Screen({
             {/* Its own child of the scroll view, so the content under it is what iOS and Android hold in place when it grows. */}
             {leadApart && <View style={{ paddingHorizontal: space.gutter, paddingTop: lead ? space.header : 0, paddingBottom: lead ? space.section - space.header : 0,
               width: "100%", maxWidth: 720, alignSelf: "center" }}>{lead}</View>}
-            {content}
+            <PageScrollContext.Provider value={page}><ScrollMark.Provider value={mark}>{content}</ScrollMark.Provider></PageScrollContext.Provider>
           </ScrollView>
         ) : (
           content
@@ -703,6 +717,19 @@ export function KeyboardDone({ id, save }: { id: string; save?: { label: string;
     </InputAccessoryView>
   );
 }
+type Measurable = { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => void };
+const spanOf = (node: Measurable) => new Promise<{ y: number; height: number }>((resolve) => node.measureInWindow((_x, y, _width, height) => resolve({ y, height })));
+/** Scrolls the page so a note box shows above the keyboard and the docked bar; still, under Reduce Motion. */
+async function keepFieldInView(box: Measurable | null, page: PageScroll, grown: boolean) {
+  // `getInnerViewRef` is ScrollView's own (its JS has it; its types don't yet): the content, to read where the page is scrolled.
+  const scroller = page.scroller.current, frame = scroller?.getNativeScrollRef(),
+    content = (scroller as { getInnerViewRef?: () => HostInstance | null } | null)?.getInnerViewRef?.();
+  if (!box || !frame || !content) return;
+  const [view, inner, field, reduced] = await Promise.all([spanOf(frame), spanOf(content), spanOf(box),
+    AccessibilityInfo.isReduceMotionEnabled().catch(() => false)]);
+  const by = keepInViewBy({ box: field, page: view, top: page.top, keyboardTop: Keyboard.metrics()?.screenY, footer: page.footer.current, grown });
+  if (by > 0) scroller?.scrollTo({ y: view.y - inner.y + by, animated: !reduced });
+}
 export function Field({
   label,
   value,
@@ -746,6 +773,17 @@ export function Field({
     save = useContext(KeyboardSave),
     own = useRef<TextInput>(null), input = inputRef ?? own, [focused, setFocused] = useState(false),
     [accessory] = useState(() => `field-done-${++accessoryCount}`);
+  // A note box right on a Screen's page (not in a sheet or a scroll view of its own) keeps itself in view as she types.
+  const page = useContext(PageScrollContext), mark = useContext(ScrollMark), keeps = !!multiline && !!page && mark === page.mark;
+  const keep = (grown: boolean) => { if (keeps && page) requestAnimationFrame(() => void keepFieldInView(input.current, page, grown)); };
+  const keepNow = useRef(keep);
+  keepNow.current = keep;
+  useEffect(() => {
+    if (!focused || !keeps) return;
+    if (Keyboard.isVisible()) keepNow.current(false);
+    const shown = Keyboard.addListener("keyboardDidShow", () => keepNow.current(false));
+    return () => shown.remove();
+  }, [focused, keeps]);
   return (
     <View style={{ gap: 7, opacity: disabled ? 0.6 : 1 }}>
       {/* The word above the box focuses it too. VoiceOver reads it once, on the box. */}
@@ -761,6 +799,7 @@ export function Field({
         onChangeText={onChange}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
+        onContentSizeChange={keeps ? () => { if (focused) keep(true); } : undefined}
         placeholder={placeholder}
         placeholderTextColor={c.muted}
         // With a textContentType set, iOS drops a caret colour it was given before focus and goes back to system blue.
