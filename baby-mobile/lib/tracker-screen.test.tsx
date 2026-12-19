@@ -248,6 +248,34 @@ describe("Stats", () => {
     expect(mock.statsAsks.at(-1)).toEqual([{ range: "7d" }, "baby"]);
     expect(stats().props.childId).toBe("baby");
   });
+  it("opens on Stats from a link, from Today or a baby's page, and again from the next one (#11)", async () => {
+    mock.params = { view: "stats", at: "1" };
+    await mount();
+    expect(views().props.value).toBe("stats");
+    expect(mock.statsAsks.at(-1)).toEqual([{ range: "7d" }, "baby"]);
+    await act(async () => views().props.onChange("day"));
+    await act(async () => { mock.params = { view: "stats", at: "2" }; renderer!.update(<Tracker />); });
+    expect(views().props.value).toBe("stats");
+    // A day in the link still opens that day; a view it doesn't know changes nothing.
+    await act(async () => { mock.params = { view: "nonsense", at: "3" }; renderer!.update(<Tracker />); });
+    expect(views().props.value).toBe("stats");
+    await act(async () => { mock.params = { day: "2026-11-03", view: "stats", at: "4" }; renderer!.update(<Tracker />); });
+    expect(views().props.value).toBe("day");
+  });
+  it("opens a baby's Stats over their page, for that baby", async () => {
+    mock.baby.state.bootstrap.children.push({ id: "sister", name: "Noa", revision: 1, birth_date: "2026-10-25" });
+    mock.baby.state.selectedChild = "baby";
+    mock.baby.commit = vi.fn(async () => undefined);
+    mock.params = { child: "sister", view: "stats" };
+    mock.baby.state.records = mock.care;
+    await act(async () => { renderer = create(<Day />); });
+    expect(views().props.value).toBe("stats");
+    expect(stats().props.childId).toBe("sister");
+    // Over the baby's page, so Back returns there, and the selected baby stays who it was.
+    expect(screen().props.back).toBe(true);
+    expect(mock.baby.commit).not.toHaveBeenCalled();
+    expect(mock.baby.state.selectedChild).toBe("baby");
+  });
   it("leaving Stats and coming back finds the same range", async () => {
     await mount();
     await act(async () => views().props.onChange("stats"));
@@ -421,9 +449,11 @@ describe("each view has its own things, once", () => {
     expect(view().props.options.map((o: any) => o.label)).toEqual(["Day", "Calendar", "Stats"]);
     expect(view().props.label).toBe("Tracker view");
   });
-  it("puts Doctor summary above the Day content and opens it for this baby in one tap", async () => {
+  it("puts Measurements and Doctor summary below the day's logs, and opens each for this baby in one tap (#11)", async () => {
     await mount();
     expect(quiet()).toEqual(["Measurements & growth", "Doctor summary", "Mia", "Care logs", "Buttons & cards"]);
+    const order = renderer!.root.findAll((n) => ["Empty", "QuietRow"].includes(String(n.type))).map((n) => String(n.type) === "QuietRow" ? n.props.title : "Empty");
+    expect(order.slice(0, 3)).toEqual(["Empty", "Measurements & growth", "Doctor summary"]);
     const [growth, summary, overview] = renderer!.root.findAll((n) => String(n.type) === "QuietRow");
     await act(async () => growth.props.onPress());
     expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/growth", params: { child: "baby" } });

@@ -37,6 +37,8 @@ import { useStatsChoice } from "../../../lib/stats-choice";
 const dockBelow = 1.5;
 
 const dayLink = (day?: string) => (day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null);
+/** A link can open a view by name, `view=stats` from Today or a baby's page. A day in the link wins: it opens on Day. */
+const viewLink = (view?: string) => (view === "day" || view === "month" || view === "stats" ? view : null);
 
 export default function Tracker() { return <TrackerContent />; }
 
@@ -51,12 +53,12 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
 }
 
 function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: string }) {
-  const b = useBaby(), c = useColors(), now = useMinuteClock(), params = useLocalSearchParams<{ day?: string; at?: string; child?: string }>(),
+  const b = useBaby(), c = useColors(), now = useMinuteClock(), params = useLocalSearchParams<{ day?: string; at?: string; child?: string; view?: string }>(),
     timezone = b.state.bootstrap!.profile.timezone,
     today = dayKey(profileToday(now, timezone)),
     [picked, setPicked] = useState<string | null>(dayLink(params.day) === today ? null : dayLink(params.day)),
     [newest, setNewest] = useState(true),
-    [chosenView, setView] = useState<string | null>(dayLink(params.day) ? "day" : null),
+    [chosenView, setView] = useState<string | null>(dayLink(params.day) ? "day" : viewLink(params.view)),
     scroller = useRef<ScrollView>(null),
     // Shared with the logs a stat opens, so a range chosen there is the one here on coming back.
     { choice: statsChoice } = useStatsChoice(),
@@ -103,7 +105,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     // A link to one day, from Today or the calendar.
     const linked = dayLink(params.day);
     if (linked) { setPicked(linked === today ? null : linked); setView("day"); }
-  }, [params.day, params.at]);
+    else if (viewLink(params.view)) setView(viewLink(params.view));
+  }, [params.day, params.view, params.at]);
   // Search opens its places on the baby this Tracker shows, which can be another than Today's (#1206).
   const searchButton = <HeaderIconButton icon="search" label="Search everything" onPress={() => router.push(scope ? { pathname: "/search", params: { child: scope } } : "/search")} />;
   const addEvent = (key: string) => router.push({ pathname: "/edit", params: { kind: "event", day: key, ...(pushed && scope ? { child: scope } : {}) } }),
@@ -117,6 +120,13 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       if (child) return { title, body: "Add a due date or a birth date, and what you can log will show here.", action: <Button secondary title="Add a date" onPress={() => router.push({ pathname: "/child", params: { id: child.id } })} /> };
       return { title, body: "Set up your baby, and what you can log will show here.", action: <Button secondary title="Set up your baby" onPress={() => router.push("/child")} /> };
     })(),
+    // Below the day's logs and the calendar, so neither pushes what she came for down (#11). Stats has both too.
+    reports = <>
+      {logging && child && <QuietRow title="Measurements & growth" detail="Latest weight, length and head circumference"
+        onPress={() => router.push({ pathname: "/growth", params: { child: child.id } })} />}
+      <QuietRow title="Doctor summary" detail="One page to bring to an appointment"
+        onPress={() => router.push({ pathname: "/doctor-summary", params: { child: scope ?? undefined } })} />
+    </>,
     quickLog = logging && !future ? <QuickLog key={day} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={fontScale < dockBelow} /> : null;
   return (
     <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
@@ -128,15 +138,12 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         <SyncStatus reserve />
         <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
       </View>
-      {logging && child && view !== "stats" && <QuietRow title="Measurements & growth" detail="Latest weight, length and head circumference"
-        onPress={() => router.push({ pathname: "/growth", params: { child: child.id } })} />}
-      {view !== "stats" && <QuietRow title="Doctor summary" detail="One page to bring to an appointment"
-        onPress={() => router.push({ pathname: "/doctor-summary", params: { child: scope ?? undefined } })} />}
       {view === "month" ? <>
         <TrackerMonth today={today} day={day} childId={scope} birthDate={child?.birth_date} onPick={pick} onOpen={(key) => { pick(key); setView("day"); }}>
           <CalendarDay key={day} day={day} today={today} items={dayEvents} known={!events.failed && events.complete} logged={future ? undefined : dayWords} logs={rows.map(logRow)} onAdd={() => addEvent(day)} onOpen={future ? undefined : () => { setView("day"); scroller.current?.scrollTo({ y: 0, animated: false }); }} />
         </TrackerMonth>
         <ComingUp childId={scope} today={today} except={dayEvents} />
+        <View>{reports}</View>
       </> : view === "stats" ? <TrackerStats answer={stats} choice={statsChoice} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} /> : <>
       <WeekStrip day={day} today={today} marked={marked} onPick={pick} />
       <View style={{ gap: 4 }}>
@@ -174,6 +181,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       </View> : <Empty icon="calendar-outline" {...blank} />}
       {/* The logs, searched across every day. Today has it too. */}
       <View>
+        {reports}
         {/* Ask goes by the selected baby, so it can't be offered about a different one on screen. */}
         {!future && askV2Active(b.state.bootstrap) && (!pushed || scope === b.state.selectedChild) && <QuietRow title="Ask about this day" onPress={() => router.push({ pathname: "/ask-entry", params: { date: day } })} />}
         {elsewhere && <QuietRow title={`Switch to ${child!.name} for timers and more`} onPress={() => void b.commit((s) => ({ ...s, selectedChild: scope }))} />}

@@ -164,6 +164,14 @@ it("keeps Today's baby switcher to one row that scrolls sideways, so it never wr
   await show(false);
   expect(all("ChildFilter").map((n) => n.props.scroll)).toEqual([true]);
 });
+it("opens Stats in Tracker from Today's \"Today: …\" line, the numbers behind it (#11)", async () => {
+  setup([newborn]);
+  await show(false);
+  const line = all("Pressable").find((n) => String(n.props.accessibilityLabel ?? "").startsWith("Today: "))!;
+  expect(line.props).toMatchObject({ accessibilityRole: "button", accessibilityHint: "Opens Stats in Tracker" });
+  await act(async () => line.props.onPress());
+  expect(scope.push).toHaveBeenCalledWith({ pathname: "/tracker", params: { view: "stats", at: String(now.getTime()) } });
+});
 describe("Today while expecting, with each form in a sheet (UI-07)", () => {
   it("never moves the page: open, switch, save and close leave everything up to the tiles as it was, and nothing scrolls", async () => {
     setup([expecting]);
