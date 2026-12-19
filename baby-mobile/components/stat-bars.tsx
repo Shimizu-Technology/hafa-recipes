@@ -31,11 +31,13 @@ function barPath(x: number, top: number, bottom: number, rounded: boolean) {
 }
 
 /** Columns that open their day. Each slot is a 44pt target, or wider with large text, so a long range scrolls rather than shrinking them. */
-export function StatBars({ bars, colors, onOpen, hint = "Opens this day", selected, fromStart = false }: {
+export function StatBars({ bars, colors, onOpen, hint = "Opens this day", selectedHint, selected, fromStart = false }: {
   bars: Bar[]; colors: readonly string[]; onOpen: (key: string) => void;
   /** What a tap does, for VoiceOver. */
   hint?: string;
-  /** The bar whose details show below: its labels darken. */
+  /** What tapping the selected bar does instead, such as closing its details. */
+  selectedHint?: string;
+  /** The bar whose details show below: its column is tinted and outlined, and its labels turn semibold in the text colour. */
   selected?: string;
   /** Times of day read left to right, so a scrolling chart starts at midnight rather than the newest day. */
   fromStart?: boolean;
@@ -47,7 +49,11 @@ export function StatBars({ bars, colors, onOpen, hint = "Opens this day", select
     most = Math.max(1, ...bars.map((bar) => bar.values.reduce((total, value) => total + value, 0))),
     tall = (value: number) => (value / most) * plot,
     label = { fontFamily: fonts.regular, fontSize: 11, lineHeight: 14, color: c.muted, textAlign: "center" as const };
+  const chosen = bars.findIndex((bar) => bar.key === selected);
   const chart = <View style={{ width: slot * bars.length }}>
+    {/* Under the bars, so a 0 count still shows which time is open. */}
+    {chosen >= 0 && <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, left: chosen * slot + 2, width: slot - 4,
+      borderRadius: 10, borderWidth: 1, borderColor: c.outline, backgroundColor: c.accentTint }} />}
     <Svg width={slot * bars.length} height={height} style={{ position: "absolute", top: 0, left: 0 }} pointerEvents="none">
       {bars.flatMap((bar, index) => {
         const x = index * slot + (slot - barWidth) / 2, drawn = bar.values.map((value, series) => ({ value, series })).filter(({ value }) => value > 0);
@@ -63,7 +69,7 @@ export function StatBars({ bars, colors, onOpen, hint = "Opens this day", select
     <View style={{ flexDirection: "row" }}>
       {bars.map((bar) => {
         const total = bar.values.reduce((sum, value) => sum + value, 0);
-        return <Pressable key={bar.key} accessibilityRole="button" accessibilityLabel={bar.spoken} accessibilityHint={hint} accessibilityState={selected === undefined ? undefined : { selected: bar.key === selected }} onPress={() => onOpen(bar.key)}
+        return <Pressable key={bar.key} accessibilityRole="button" accessibilityLabel={bar.spoken} accessibilityHint={bar.key === selected && selectedHint ? selectedHint : hint} accessibilityState={selected === undefined ? undefined : { selected: bar.key === selected }} onPress={() => onOpen(bar.key)}
           style={({ pressed }) => ({ width: slot, opacity: pressed ? 0.6 : 1 })}>
           <View style={{ height }}>
             <Text key={fontScale} numberOfLines={1} maxFontSizeMultiplier={labelScale} style={{ position: "absolute", left: 0, right: 0, bottom: tall(total) + 2, fontFamily: fonts.semibold, fontSize: 12, lineHeight: 16, color: total ? c.text : c.muted, textAlign: "center", fontVariant: ["tabular-nums"] }}>{bar.cap}</Text>

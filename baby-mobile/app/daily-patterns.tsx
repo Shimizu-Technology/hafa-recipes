@@ -8,8 +8,8 @@ import { Button, Card, Copy, FilterChips, Grouped, Loading, Notice, Screen, useC
 import { RecordRow } from "@/components/record-row";
 import { ChildFilter } from "@/components/child-filter";
 import { Legend, SplitBar, StatBars, useSeriesColors } from "../components/stat-bars";
-import { busiest, byTime, milkMix, peak, timeBars, type PatternKind } from "../lib/daily-patterns";
-import { statFilters, statRows } from "../lib/stat-details";
+import { busiest, byTime, milkMix, patternRows, peak, timeBars, timeNoun, type PatternKind } from "../lib/daily-patterns";
+import { statFilters } from "../lib/stat-details";
 import { assignmentLabel } from "../lib/spaces";
 import { addDays, dayRange, keyDate, recordDay } from "../lib/tracker";
 import { ozToMl } from "../lib/care-format";
@@ -49,7 +49,8 @@ function Report({ child, name, kind, choose, size, resize }: {
     <FilterChips wrap label="Full days" options={sizes} value={size} onChange={resize} />
     <Copy kind="small" tone="muted">{date(first)} – {date(addDays(today, -1))} · Full days in {zone || "local time"}</Copy>
     {partial ? <>
-      <Notice>{care.error || "Some logs may be missing."}{care.incomplete && size !== "3" ? " Try a shorter range." : ""}</Notice>
+      {/* A shorter range only helps a read that ran out of pages, not a network error. */}
+      <Notice>{care.error || `Some logs may be missing.${care.incomplete && size !== "3" ? " Try a shorter range." : ""}`}</Notice>
       <Button secondary title="Try again" busy={care.loading} onPress={() => void care.refresh()} />
     </>
       : !care.read ? <Loading label="Loading logs…" />
@@ -59,7 +60,7 @@ function Report({ child, name, kind, choose, size, resize }: {
         <Busiest rows={care.all} child={child} range={range} />
         <FilterChips wrap label="Activity" options={topics} value={kind} onChange={value => choose(value as PatternKind)} />
         <TimeReport key={kind + start} rows={care.all} kind={kind} child={child} from={range.from} to={range.to} />
-        {kind === "feeding" && <Milk rows={care.all} />}
+        {kind === "feeding" && care.all.some(row => row.kind === "feeding") && <Milk rows={care.all} />}
       </>}
   </Screen>;
 }
@@ -95,7 +96,7 @@ function TimeReport({ rows, kind, child, from, to }: {
   rows: BabyRecord[]; kind: PatternKind; child: string; from: number; to: number;
 }) {
   const [filter, setFilter] = useState("All"), b = useBaby();
-  const selected = statRows(rows, kind, child, b.owner, { from, to }, filter);
+  const selected = patternRows(rows, kind, child, b.owner, { from, to }, filter);
   return <>
     <Copy kind="heading">Time of day</Copy>
     {/* One scrolling row, like the stat details' filter, so a larger text size never wraps it 3 + 1 (UI-01). */}
@@ -109,8 +110,7 @@ function Times({ rows, kind, filter }: { filter: string; rows: BabyRecord[]; kin
   const b = useBaby(), c = useColors(), [open, setOpen] = useState(""), [limit, show] = useState(10);
   const groups = byTime(rows, b.state.bootstrap!.profile.timezone), busiest = peak(groups, "count");
   const biggest = kind === "feeding" && peak(groups, "median");
-  const labels: Record<string, string> = { Breast: "nursing sessions", Bottle: "bottles", Other: "other feeds", Pee: "pee diapers", Poo: "poo diapers", Dry: "dry diapers" };
-  const noun = labels[filter] ?? (kind === "feeding" ? "feeds" : kind === "sleep" ? "sleep starts" : "diapers");
+  const noun = timeNoun(kind, filter), nouns = noun[1];
   const group = groups.find(one => one.label === open);
   let details: string[] = [];
   if (group?.records.length) {
@@ -123,9 +123,9 @@ function Times({ rows, kind, filter }: { filter: string; rows: BabyRecord[]; kin
     }
   }
   return <>
-    <Copy>{busiest ? `Most ${noun} logged · ${busiest}` : `No clear busiest time for ${noun} yet`}</Copy>
+    <Copy>{busiest ? `Most ${nouns} logged · ${busiest}` : `No clear busiest time for ${nouns} yet`}</Copy>
     <Card>
-      <StatBars fromStart bars={timeBars(groups, noun)} colors={[c.progressFill]} selected={open} hint="Shows this time’s logs below"
+      <StatBars fromStart bars={timeBars(groups, noun)} colors={[c.progressFill]} selected={open} hint="Shows this time’s logs below" selectedHint="Hides this time’s logs"
         onOpen={key => { setOpen(key === open ? "" : key); show(10); }} />
     </Card>
     {!!biggest && <Copy>Largest typical bottle · {biggest}</Copy>}

@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BabyRecord, RecordData } from "./models";
-import { busiest, byTime, milkMix, peak, timeBars } from "./daily-patterns";
+import { busiest, byTime, milkMix, peak, timeBars, timeNoun } from "./daily-patterns";
 
 const m = vi.hoisted(() => ({ child: "a", read: vi.fn(), setParams: vi.fn(), rows: [] as unknown[], flags: {} as Record<string, unknown> }));
 vi.mock("react-native", () => ({ View: "View" }));
@@ -100,13 +100,27 @@ it("does not fetch for a removed child", async () => {
   await mount();
   expect(m.read).not.toHaveBeenCalled();
 });
-it.each(["stale","incomplete","error"])("withholds conclusions when the read is %s", async flag => {
-  m.rows = [a,b]; m.flags = { [flag]: true };
+it.each([["stale", true], ["incomplete", true], ["error", "Could not connect."]])("withholds conclusions when the read is %s", async (flag, value) => {
+  m.rows = [a,b]; m.flags = { [flag]: value };
   await mount();
   expect(all("Notice")).toHaveLength(1);
   expect(all("SplitBar")).toHaveLength(0);
   expect(all("Button")[0].props.title).toBe("Try again");
   if (flag === "incomplete") expect(JSON.stringify(screen.toJSON())).toContain("shorter range");
+  if (flag === "error") expect(all("Notice")[0].props.children).toBe("Could not connect.");
+});
+const named = (name: string) => screen.root.findAll(n => (n.type as { name?: string }).name === name || String(n.type) === name);
+it("withholds every conclusion when one read failed, one is incomplete and one is still loading", async () => {
+  m.rows = week;
+  const flags: Record<string, object> = { feeding: { error: "Could not connect." }, diaper: { incomplete: true, stale: true }, sleep: { read: false, loading: true } };
+  const plain = m.read.getMockImplementation()!;
+  m.read.mockImplementation((q: { kinds: string[] }) => ({ ...plain(q), ...flags[q.kinds[0]] }));
+  await mount();
+  for (const name of ["Busiest", "StatBars", "SplitBar", "Milk", "Loading"]) expect(named(name)).toHaveLength(0);
+  // The network error alone: a shorter range wouldn't fix it.
+  expect(all("Notice").map(n => n.props.children)).toEqual(["Could not connect."]);
+  expect(text()).not.toContain("shorter range");
+  expect(all("Button")[0].props).toMatchObject({ title: "Try again", busy: true });
 });
 it("filters timing without changing the full bottle mix and collapses the previous logs", async () => {
   const nursing = feed("2027-01-03T14:12:00Z", { method: "breast" });
@@ -135,14 +149,45 @@ it("answers when each activity is busiest, in one line each, and says so when th
   ]);
   expect(lines[0].spoken).toBe("Feeds, busiest 8 pm to midnight");
   expect(lines[1].spoken).toBe("Pee diapers, No clear busiest time yet");
+  // Two blocks with the same count, each over two days: a tie, not a winner.
+  const tie = [at("01", "11", "feeding"), at("02", "11", "feeding"), at("01", "23", "feeding"), at("02", "23", "feeding")];
+  expect(busiest(tie, "a", "me", { from: Date.parse("2026-12-31T14:00:00Z"), to: Date.parse("2027-01-07T14:00:00Z") }, "Pacific/Guam")[0])
+    .toMatchObject({ at: null, answer: "No clear busiest time yet" });
   expect(busiest([], "a", "me", { from: 0, to: Date.parse("2028-01-01T00:00:00Z") }, "UTC")[3].answer).toBe("None logged");
 });
 it("draws six time-of-day bars with a real zero and a spoken count", () => {
-  const bars = timeBars(byTime(week.filter(r => r.kind === "feeding"), "Pacific/Guam"), "feeds");
+  const bars = timeBars(byTime(week.filter(r => r.kind === "feeding"), "Pacific/Guam"), timeNoun("feeding", "All"));
   expect(bars.map(bar => bar.cap)).toEqual(["0", "0", "1", "0", "0", "2"]);
   expect(bars[0].labels).toEqual(["12 am", "–4 am"]);
   expect(bars[5]).toMatchObject({ key: "8 pm – midnight", labels: ["8 pm", "–12 am"], values: [2], spoken: "8 pm to midnight. 2 feeds, on 2 days." });
   expect(bars[0].spoken).toBe("Midnight to 4 am. 0 feeds.");
+  expect(bars[2].spoken).toBe("8 am to Noon. 1 feed, on 1 day.");
+  const nursing = timeBars(byTime([at("01", "23", "feeding")], "Pacific/Guam"), timeNoun("feeding", "Breast"));
+  expect(nursing[2].spoken).toBe("8 am to Noon. 1 nursing session, on 1 day.");
+  expect(timeBars(byTime([at("01", "11", "sleep")], "Pacific/Guam"), timeNoun("sleep", "All"))[5].spoken).toBe("8 pm to midnight. 1 sleep start, on 1 day.");
+  expect(timeNoun("feeding", "Bottle")).toEqual(["bottle", "bottles"]);
+  expect(timeNoun("diaper", "All")).toEqual(["diaper", "diapers"]);
+});
+// Sleeps that began before the range: Stats counts the part inside it, but they aren't starts in this range.
+const lookback = [{ ...at("01", "00", "sleep"), id: "back1", occurred_at: "2026-12-30T11:00:00Z" },
+  { ...at("01", "00", "sleep"), id: "back2", occurred_at: "2026-12-31T11:00:00Z", data: { end_at: "2026-12-31T20:00:00Z" } }];
+const starts = [at("01", "11", "sleep"), at("02", "23", "sleep"), at("03", "23", "sleep")];
+it("counts only sleeps that started inside the range", () => {
+  const range = { from: Date.parse("2026-12-31T14:00:00Z"), to: Date.parse("2027-01-07T14:00:00Z") };
+  expect(busiest([...lookback, ...starts], "a", "me", range, "Pacific/Guam")[3].answer).toBe("8 am – Noon");
+});
+it("leaves a lookback sleep out of the time-of-day bars", async () => {
+  m.rows = [...lookback, ...starts];
+  await mount();
+  await act(async () => chips("Activity").props.onChange("sleep"));
+  expect(all("StatBars")[0].props.bars.map((bar: { cap: string }) => bar.cap)).toEqual(["0", "0", "2", "0", "0", "1"]);
+});
+it("shows no bottle card when no feeds were logged", async () => {
+  m.rows = week.filter(row => row.kind === "diaper");
+  await mount();
+  expect(chips("Activity").props.value).toBe("feeding");
+  expect(text()).toContain("No matching entries on these days.");
+  expect(text()).not.toContain("By bottle volume");
 });
 it("leads with busiest times for everything, then the chart, and opens a block's logs from its bar", async () => {
   m.rows = week;
@@ -152,7 +197,7 @@ it("leads with busiest times for everything, then the chart, and opens a block's
   expect(all("View").map(row => row.props.accessibilityLabel)).toEqual([
     "Feeds, busiest 8 pm to midnight", "Pee diapers, No clear busiest time yet", "Poo diapers, busiest 8 am to Noon", "Sleep starts, busiest 8 pm to midnight"]);
   const bars = all("StatBars")[0];
-  expect(bars.props).toMatchObject({ fromStart: true, selected: "", hint: "Shows this time’s logs below" });
+  expect(bars.props).toMatchObject({ fromStart: true, selected: "", hint: "Shows this time’s logs below", selectedHint: "Hides this time’s logs" });
   expect(bars.props.bars.map((bar: { cap: string }) => bar.cap)).toEqual(["0", "0", "1", "0", "0", "2"]);
   await act(async () => bars.props.onOpen("8 pm – midnight"));
   expect(all("StatBars")[0].props.selected).toBe("8 pm – midnight");

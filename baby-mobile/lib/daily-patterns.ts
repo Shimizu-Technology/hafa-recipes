@@ -77,9 +77,14 @@ export const busiestLines = [
   { kind: "sleep", filter: "All", label: "Sleep starts" },
 ] as const;
 
+/** Logs that started inside the range. Stats' sleep lookback is left out: a sleep that began before the range isn't a start in it. */
+export function patternRows(rows: readonly BabyRecord[], kind: PatternKind, child: string, owner: string, range: StatRange, filter: string) {
+  return statRows(rows, kind, child, owner, range, filter).filter(row => Date.parse(row.occurred_at) >= range.from);
+}
+
 export function busiest(rows: readonly BabyRecord[], child: string, owner: string, range: StatRange, zone?: string | null) {
   return busiestLines.map(line => {
-    const picked = statRows(rows, line.kind, child, owner, range, line.filter), at = peak(byTime(picked, zone), "count");
+    const picked = patternRows(rows, line.kind, child, owner, range, line.filter), at = peak(byTime(picked, zone), "count");
     const answer = at ?? (picked.length ? "No clear busiest time yet" : "None logged");
     return { ...line, at, answer, spoken: `${line.label}, ${at ? "busiest " + spokenTime(at) : answer}` };
   });
@@ -88,10 +93,21 @@ export function busiest(rows: readonly BabyRecord[], child: string, owner: strin
 const spokenTime = (label: string) => label.replace(" – ", " to ");
 const starts = ["12 am", "4 am", "8 am", "12 pm", "4 pm", "8 pm"];
 
+/** One and many, so VoiceOver says "1 feed" and "2 feeds". */
+export type Noun = readonly [one: string, many: string];
+const counted = (n: number, [one, many]: Noun) => `${n} ${n === 1 ? one : many}`;
+const filterNouns: Record<string, Noun> = {
+  Breast: ["nursing session", "nursing sessions"], Bottle: ["bottle", "bottles"], Other: ["other feed", "other feeds"],
+  Pee: ["pee diaper", "pee diapers"], Poo: ["poo diaper", "poo diapers"], Dry: ["dry diaper", "dry diapers"],
+};
+export function timeNoun(kind: PatternKind, filter: string): Noun {
+  return filterNouns[filter] ?? (kind === "feeding" ? ["feed", "feeds"] : kind === "sleep" ? ["sleep start", "sleep starts"] : ["diaper", "diapers"]);
+}
+
 /** Six bars, one per 4-hour block. Zero is a real count here, so an empty block says 0. */
-export function timeBars(groups: ReturnType<typeof byTime>, noun: string): Bar[] {
+export function timeBars(groups: ReturnType<typeof byTime>, noun: Noun): Bar[] {
   return groups.map(({ label, records, days }, i) => ({
     key: label, labels: [starts[i], "–" + starts[(i + 1) % 6]], values: [records.length], cap: String(records.length), partial: false,
-    spoken: `${spokenTime(label)}. ${records.length} ${noun}${records.length ? `, on ${days === 1 ? "1 day" : days + " days"}` : ""}.`,
+    spoken: `${spokenTime(label)}. ${counted(records.length, noun)}${records.length ? `, on ${counted(days, ["day", "days"])}` : ""}.`,
   }));
 }
