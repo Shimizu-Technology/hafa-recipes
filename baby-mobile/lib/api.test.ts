@@ -599,6 +599,12 @@ describe("feed actions on the wire", () => {
     // A sleep's end is not a feed's.
     await api.save({ ...write, kind: "sleep", data: { end_at: "2026-11-04T13:00:00Z" }, revision: 3 }, 2);
     expect(calls[2].body.data.end_at).toBe("2026-11-04T13:00:00Z");
+    expect(calls[1].body).not.toHaveProperty("feed_end_at");
+    for (const end of ["2026-11-04T12:15:00Z", null]) {
+      await api.save({ ...write, revision: 4, feed_end_at: end,
+        data: { method: "breast", side: "left", duration_minutes: end ? 15 : null } }, 2);
+      expect(calls.at(-1)!.body).toHaveProperty("feed_end_at", end);
+    }
   });
 });
 

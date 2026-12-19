@@ -61,9 +61,10 @@ export function FeedEnded({ record, timeZone, strong, label = "It ended at…", 
   }
   if (!at) return <Button secondary={!strong && !quiet} variant={quiet ? "ghost" : undefined} title={label} disabled={disabled} onPress={() => { setError(""); setAt(suggestedFeedEnd(record)); }} />;
   const cancel = () => { if (saving.current) return; setError(""); setAt(null); };
+  const bounds = () => ({ earliest: boundary || switchAtBound ? lastTap : new Date(lastTap.getTime() + 1), latest: new Date(), exact: true });
   return <Sheet visible title="When did the feed end?" busy={busy} onClose={cancel}>
-    <Copy kind="small">{`${since} Choose an end time ${boundary ? "at or after the last timer tap" : switchAtBound ? "at or after the last switch" : "after the start"} and no later than now. Only steps that fit are available.`}</Copy>
-    <DateField disabled={busy} label="It ended at" value={at} onChange={(iso) => setAt(exact(iso))} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ earliest: boundary || switchAtBound ? lastTap : new Date(lastTap.getTime() + 1), latest: new Date(), exact: true })} />
+    <Copy kind="small">{`${since} Choose an end time ${boundary ? "at or after the last timer tap" : switchAtBound ? "at or after the last switch" : "after the start"} and no later than now.`}</Copy>
+    <DateField disabled={busy} label="It ended at" value={at} onChange={(iso) => setAt(exact(iso))} timeZone={timeZone} maximumDate={new Date()} nudges={bounds} hideUnavailableSteps />
     {length != null && <Copy kind="label" numeric>{empty ? noLength : `Feed length: ${duration(length)}`}</Copy>}
     <Button title="Save end time" busy={busy} disabled={disabled || empty} onPress={() => void save()} />
     <SheetProblem>{error}</SheetProblem>
