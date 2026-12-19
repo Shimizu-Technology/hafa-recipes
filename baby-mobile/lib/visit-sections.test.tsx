@@ -794,10 +794,15 @@ describe("the visit page (D3a)", () => {
   const visit = { ...record("checkup", "event", { category: "appointment", timezone: guam }), child_id: "baby" };
   const order = () => renderer!.root.findAll((n) => ["VisitActions", "VisitMeasurements", "VisitShots", "VisitPapers", "Copy"].includes(String(n.type)))
     .map((n) => String(n.type) === "Copy" ? n.props.children : String(n.type)).filter((it) => typeof it !== "string" || /^(Visit|What they said|Questions for the doctor)/.test(it));
-  it("puts questions first, then the buttons, then what's saved under them, with no note box or Your own notes on the page", async () => {
+  const stages = () => renderer!.root.findAll((n) => ["VisitActions", "VisitMeasurements", "VisitShots", "VisitPapers", "Copy", "NextSteps"].includes(String(n.type)))
+    .map((n) => String(n.type) === "Copy" ? n.props.children : String(n.type)).filter((it) => typeof it !== "string" || /^(Visit|What they said|Questions for|At the visit|From the visit|NextSteps)/.test(it));
+  const at = (day: string) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(`${day}T00:00:00Z`)); };
+  afterEach(() => { vi.useRealTimers(); });
+  it("puts questions first before the day, then what opens at the visit, with no note box or Your own notes on the page", async () => {
+    at("2026-10-20");
     setup([visit, record("said", "journal", { event_id: "checkup", provenance: "clinician_instruction" }), { ...record("mine", "journal", { event_id: "checkup" }), created_by: "someone-else" }]);
-    await mount(<VisitSections visit={visit} />);
-    expect(order()).toEqual(["Questions for the doctor", "VisitActions", "VisitMeasurements", "VisitShots", "What they said", "VisitPapers"]);
+    await mount(<VisitSections visit={visit}>{React.createElement("NextSteps")}</VisitSections>);
+    expect(stages()).toEqual(["Questions for the doctor", "At the visit", "VisitActions", "VisitMeasurements", "VisitShots", "What they said", "VisitPapers", "NextSteps"]);
     expect(all("VisitActions")[0].props).toMatchObject({ visit: { id: "checkup" }, event: { id: "checkup" } });
     expect(all("VisitMeasurements")[0].props.adding).toBeFalsy();
     expect(all("VisitPapers")[0].props.adding).toBe(false);
@@ -805,6 +810,79 @@ describe("the visit page (D3a)", () => {
     // A note from before keeps showing, under What they said, and says whose it was.
     expect(row("mine").props.detail).toBe("A parent’s note");
     expect(row("said").props.detail).toBeUndefined();
+  });
+  it("moves the same question field and next steps across both midnight transitions", async () => {
+    at("2026-10-31");
+    setup([visit]);
+    const page = () => <VisitSections visit={visit}>{React.createElement("NextSteps")}</VisitSections>;
+    await mount(page());
+    const field = all("Field")[0], steps = all("NextSteps")[0];
+    expect(stages()[0]).toBe("Questions for the doctor");
+    for (const day of ["2026-11-01", "2026-11-02"]) {
+      vi.setSystemTime(new Date(day + "T02:00:00Z"));
+      await act(async () => renderer!.update(page()));
+      expect(stages()[0]).toBe(day.endsWith("01") ? "At the visit" : "From the visit");
+      expect(all("Field")[0]).toBe(field);
+      expect(all("NextSteps")[0]).toBe(steps);
+    }
+  });
+  it("on the visit's day, leads with the buttons for what happens at it, then the questions to ask", async () => {
+    // Nov 1 in Guam: the checkup's own day there, though it's still Oct 31 in UTC.
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-01T02:00:00Z"));
+    setup([visit]);
+    await mount(<VisitSections visit={visit}>{React.createElement("NextSteps")}</VisitSections>);
+    expect(stages()).toEqual(["At the visit", "VisitActions", "VisitMeasurements", "VisitShots", "VisitPapers", "Questions for the doctor", "NextSteps"]);
+  });
+  it("after the visit, leads with what was saved, then Next steps, with the questions last", async () => {
+    at("2026-11-08");
+    setup([visit]);
+    await mount(<VisitSections visit={visit}>{React.createElement("NextSteps")}</VisitSections>);
+    expect(stages()).toEqual(["From the visit", "VisitActions", "VisitMeasurements", "VisitShots", "VisitPapers", "NextSteps", "Questions for the doctor"]);
+  });
+  it("goes by the date shown on a repeating visit: an earlier date is after it while the next is still before", async () => {
+    at("2026-11-05");
+    const series = { ...visit, data: { ...visit.data, recurrence: { frequency: "weekly" } } } as BabyRecord;
+    setup([series]);
+    await mount(<VisitSections visit={series} />);
+    expect(stages()[0]).toBe("From the visit");
+    await act(async () => renderer!.update(<VisitSections visit={{ ...series, occurred_at: "2026-11-08T00:00:00Z" }} />));
+    expect(stages()[0]).toMatch(/^Questions for/);
+  });
+  describe("Growth chart from the visit", () => {
+    const mia = { id: "baby", name: "Mia", birth_date: "2026-09-01", space_id: "fam" };
+    const growth = () => all("Row").find((n) => n.props.title === "Growth chart");
+    it("opens this baby's own chart, beside the doctor summary, before the visit", async () => {
+      at("2026-10-20");
+      setup([{ ...visit, space_id: "fam" }]);
+      mock.baby.state.bootstrap.children = [mia, { id: "sib", name: "Kai", birth_date: "2025-01-01", space_id: "fam" }];
+      await mount(<VisitSections visit={{ ...visit, space_id: "fam" }} />);
+      expect(growth()!.props.detail).toBe("Mia’s weight, length and head circumference so far");
+      await act(async () => growth()!.props.onPress());
+      expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/growth", params: { child: "baby" } });
+    });
+    it.each([
+      ["a detached visit", { detached: true }, [mia]],
+      ["a visit for no child", { child_id: null }, [mia]],
+      ["a baby not born yet", {}, [{ ...mia, birth_date: undefined, due_date: "2027-03-01" }]],
+      ["a baby this account no longer sees", {}, []],
+      ["a baby in another family", { space_id: "other" }, [mia]],
+    ])("offers none on %s", async (_, change: Record<string, unknown>, children) => {
+      at("2026-10-20");
+      const { detached, ...rest } = change, shown = { ...visit, space_id: "fam", ...rest } as BabyRecord;
+      setup([shown]);
+      mock.baby.state.bootstrap.children = children;
+      await mount(<VisitSections visit={shown} detached={!!detached} />);
+      expect(growth()).toBeUndefined();
+    });
+  });
+  it("keeps a long list of saved questions to three, with the rest one tap away, so it never buries the buttons", async () => {
+    setup([visit, ...["one", "two", "three", "four", "five"].map((id) => ({ ...record(id, "question"), child_id: "baby" }))]);
+    await mount(<VisitSections visit={visit} />);
+    const saved = () => all("Row").filter((n) => n.props.icon === "add-circle-outline").map((n) => n.props.title);
+    expect(saved()).toHaveLength(3);
+    await act(async () => row("Show 2 more saved").props.onPress());
+    expect(saved()).toHaveLength(5);
+    expect(row("Show 2 more saved")).toBeUndefined();
   });
   it("adds what's saved below the buttons, so a save never moves them (UI-07)", async () => {
     const b = setup([visit]);

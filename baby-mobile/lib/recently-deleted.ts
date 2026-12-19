@@ -1,13 +1,47 @@
 import { friendlyDate } from "./care-format";
-import { kindName, type Bootstrap, type Child, type Kind, type TrashItem } from "./models";
+import { kindName, kindWord, type Bootstrap, type Child, type Kind, type TrashItem } from "./models";
 import { recordDay } from "./tracker";
 
-/** The entries an API with Recently Deleted keeps when they're deleted. Care logs, events and posts go at once. */
+/**
+ * The entries an API with Recently Deleted keeps when they're deleted. Care logs, events and posts go at once, but their
+ * photos stay there apart (#1241), for the parents or the personal owner to recover.
+ */
 export const keptKinds: readonly Kind[] = ["journal", "milestone", "question"];
 
 /** Whether deleting all of these puts them in Recently Deleted, so the toast can say so. */
 export const goesToRecentlyDeleted = (bootstrap: Pick<Bootstrap, "recently_deleted"> | undefined, kinds: readonly Kind[]) =>
   !!bootstrap?.recently_deleted && kinds.length > 0 && kinds.every((kind) => keptKinds.includes(kind));
+
+/** Whether deleting this kind goes for good but keeps its photos in Recently Deleted (#1241). */
+export const keepsPhotosApart = (bootstrap: Pick<Bootstrap, "recently_deleted"> | null | undefined, kind: Kind) =>
+  bootstrap?.recently_deleted?.deleted_entry_photos === true && !keptKinds.includes(kind);
+
+/** "feed", "diaper": what a deleted entry was, mid-sentence. Never a label she typed. A visit or appointment isn't
+ * an "event" to her, so those are an entry. */
+export const entryNoun = (kind: Kind) => kind === "feeding" ? "feed" : kind === "event" ? "entry" : kindWord(kind).toLowerCase();
+
+/** Another entry or import can still use a photo when the queued delete reaches the server. */
+export function keptPhotosNote(kind: Kind, days: number, saved: number, photos: number, family: boolean) {
+  if (!saved) return "";
+  const who = family ? "A parent" : "You";
+  return `The ${entryNoun(kind)} is deleted for good. Photos used elsewhere stay there. ` +
+    `${who} can recover unprotected photos saved only here from Recently Deleted for ${days} days.` +
+    (photos === saved ? "" : " Other files are deleted with it.");
+}
+
+/** "Deleted Dec 11 · 29 days left", for its row and its sheet. */
+export function trashWhen(item: TrashItem, now: number, timeZone?: string | null) {
+  return `Deleted ${friendlyDate(recordDay(item.deleted_at, timeZone))} · ${daysLeft(item.purge_after, now)}`;
+}
+
+/** The sheet's line for photos whose entry was deleted. It never says who deleted it, which may not be disclosed. */
+export function trashNote(item: TrashItem, now: number, timeZone?: string | null) {
+  const when = trashWhen(item, now, timeZone);
+  if (item.kind !== "file" || !item.entry.deleted) return when;
+  if (item.entry.original_only) return `The ${entryNoun(item.entry.kind)} was deleted. Protected photos can’t be recovered as a separate entry.\n${when}`;
+  const these = item.files.length === 1 ? "this photo" : "these photos";
+  return `The ${entryNoun(item.entry.kind)} was deleted. You can still recover ${these} as a private entry.\n${when}`;
+}
 
 /** "12 days left", counted in whole days up, so the last day still says "1 day left". */
 export function daysLeft(purgeAfter: string, now: number) {
@@ -69,7 +103,7 @@ export function placeLine(where: RestorePlace, children: readonly Pick<Child, "i
 }
 
 export const canRecoverApart = (item: TrashItem, question: RestoreQuestion) =>
-  item.kind === "file" && item.files.length > 0 &&
+  item.kind === "file" && !item.entry.original_only && item.files.length > 0 &&
   item.files.every(file => file.mime_type.startsWith("image/") || file.mime_type === "application/pdf") &&
   !(question.code === "confirm_destination" && question.original_only);
 

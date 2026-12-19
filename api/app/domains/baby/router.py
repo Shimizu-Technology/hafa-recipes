@@ -181,7 +181,15 @@ from app.domains.baby.today import (
     shared,
     today_lists,
 )
-from app.domains.baby.trash import TRASH_DAYS, entry_snapshot, file_snapshot, keep_entry, keep_files
+from app.domains.baby.trash import (
+    TRASH_DAYS,
+    entry_snapshot,
+    file_snapshot,
+    keep_entry,
+    keep_files,
+    keep_photos,
+    photos_kept,
+)
 from app.domains.baby.trash import available as trash_available
 from app.domains.baby.trash import router as trash_router
 from app.domains.baby.viewer_revisions import before as before_change
@@ -730,7 +738,7 @@ async def bootstrap_state(user, db, *, create, request):
         } for g in access.spaces if g.space.status == "active"], people={actor: name or "" for actor, name, *_ in people})
         if await trash_available(db):
             # Only from an API that keeps deletions, so a phone shows Recently Deleted only where there's one.
-            result["recently_deleted"] = {"days": TRASH_DAYS}
+            result["recently_deleted"] = {"days": TRASH_DAYS, "deleted_entry_photos": True}
         # Someone already in a family keeps its row, whatever the rehearsal's list says.
         if not families and not family_open_to(user.id):
             result["family_available"] = False
@@ -2231,6 +2239,13 @@ async def delete_record(
         await db.rollback()
         access = await access_for(db, access.actor, client=client, space_id=target_id,
                                   write=True, extra_space_ids=missing)
+    if row.kind == "event" and row.data.get("completed_test") and access.enabled and access.grant(row).role == "caregiver":
+        raise HTTPException(403, "Only a parent can remove a completed test")
+    if row.kind == "event" and row.data.get("birth_record") and access.enabled and access.grant(row).role == "caregiver":
+        raise HTTPException(403, "Only a parent can remove the birth record")
+    if not await photos_kept(db, access, row):
+        # Never erase a photo for good when Recently Deleted can't keep it (#1241). Nothing has changed yet.
+        raise HTTPException(409, {"code": "recovery_unavailable"})
     # Cancel processing before deleting the source, so completion cannot recreate it.
     for job in await db.scalars(
         select(BabyImport).where(
@@ -2256,10 +2271,6 @@ async def delete_record(
             }
             collection.revision, collection.updated_at = collection.revision + 1, now()
             await touch(collection, access.grant(collection) if access.enabled else None)
-    if row.kind == "event" and row.data.get("completed_test") and access.enabled and access.grant(row).role == "caregiver":
-        raise HTTPException(403, "Only a parent can remove a completed test")
-    if row.kind == "event" and row.data.get("birth_record") and access.enabled and access.grant(row).role == "caregiver":
-        raise HTTPException(403, "Only a parent can remove the birth record")
     if row.kind == "event":
         await let_go_of_visit(db, access, row, generation, keys=("event_id", "from_visit"))
     # Build 85's old mapping goes with the entry, in this transaction, so its retries can't bring it back (#1114).
@@ -2285,7 +2296,10 @@ async def delete_record(
     await release_arrival_anchors(db, access, row, anchors)
     await refresh_labor_media_access(db, row, previous_media)
     # A journal entry, milestone or question is wiped all the same, and kept for her in Recently Deleted.
-    if not await keep_entry(db, access, generation, row, snapshot, removed_attachments, unchanged=unchanged) and removed_attachments:
+    # Any other entry goes for good, but its photos are kept apart for the parents (#1241).
+    if not (await keep_entry(db, access, generation, row, snapshot, removed_attachments, unchanged=unchanged)
+            or await keep_photos(db, access, generation, row, snapshot, removed_attachments, unchanged=unchanged)
+            ) and removed_attachments:
         await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)
     if row.kind == "feeding":
         await settle_running_feeds(db, access, generation, child_id)

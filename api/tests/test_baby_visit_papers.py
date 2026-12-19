@@ -100,6 +100,7 @@ async def test_a_caregiver_never_sees_adds_or_takes_off_a_visits_papers(baby_api
 
 
 
+@pytest.mark.parametrize("baby_api", [72], indirect=True)
 async def test_a_shot_given_at_the_visit_is_linked_to_it_and_survives_an_older_builds_edit(baby_api, family, upload):  # noqa: F811
     c, mine = baby_api.client, records.headers(family)
     event, _ = await family_visit(baby_api, family, upload)

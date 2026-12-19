@@ -47,6 +47,7 @@ it("the first time, offers no names, only the box, focused once the sheet is sti
   setup([shot("other-baby", "Flu", { label: "Shot" }, undefined, "kai")]);
   await mount(undefined, event, true, false);
   expect(all("Button").map((n) => n.props.title)).toEqual(["Add shot"]);
+  expect(all("Copy")[0].props.children).toBe("For Mia");
   expect(m.focus).not.toHaveBeenCalled();
   await act(async () => { renderer!.update(<VisitShots visit={event} at={event.occurred_at} adding arrived onSaved={m.saved} />); });
   expect(m.focus).toHaveBeenCalledTimes(1);
@@ -91,6 +92,7 @@ it("offers the names this baby has had, newest first and once each, and saves on
     shot("dtap", "DTaP", { label: "Shot" }, "2026-11-02T02:00:00Z"), shot("note", "Fussy", { label: "Note" }), shot("kai", "Flu", { label: "Shot" }, undefined, "kai")]);
   await mount();
   expect(all("Button").map((n) => n.props.title)).toEqual(["DTaP", "hep b", "Add shot"]);
+  expect(all("Copy")[0].props.children).toBe("For Mia");
   expect(m.focus).not.toHaveBeenCalled();
   await act(async () => { await button("DTaP").props.onPress(); });
   expect(m.logged).toEqual([expect.objectContaining({ title: "DTaP", data: { label: "Shot", event_id: "visit" } })]);

@@ -128,6 +128,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         <SyncStatus reserve />
         <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
       </View>
+      {logging && child && view !== "stats" && <QuietRow title="Measurements & growth" detail="Latest weight, length and head circumference"
+        onPress={() => router.push({ pathname: "/growth", params: { child: child.id } })} />}
       {view !== "stats" && <QuietRow title="Doctor summary" detail="One page to bring to an appointment"
         onPress={() => router.push({ pathname: "/doctor-summary", params: { child: scope ?? undefined } })} />}
       {view === "month" ? <>
@@ -135,9 +137,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
           <CalendarDay key={day} day={day} today={today} items={dayEvents} known={!events.failed && events.complete} logged={future ? undefined : dayWords} logs={rows.map(logRow)} onAdd={() => addEvent(day)} onOpen={future ? undefined : () => { setView("day"); scroller.current?.scrollTo({ y: 0, animated: false }); }} />
         </TrackerMonth>
         <ComingUp childId={scope} today={today} except={dayEvents} />
-      </> : view === "stats" ? <TrackerStats answer={stats} choice={statsChoice} onChoose={setStatsChoice} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging}
-        // A bar can be far down the page, and the day has to start at its own title.
-        onOpen={(key) => { pick(key); setView("day"); scroller.current?.scrollTo({ y: 0, animated: false }); }} /> : <>
+      </> : view === "stats" ? <TrackerStats answer={stats} choice={statsChoice} onChoose={setStatsChoice} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} /> : <>
       <WeekStrip day={day} today={today} marked={marked} onPick={pick} />
       <View style={{ gap: 4 }}>
         {/* At the largest text its controls go under the day, rather than breaking the day mid-word beside them. */}

@@ -7,7 +7,7 @@ import { startCalendarRead } from "../lib/record-read";
 import { confirmedBirthRestore, isBirthEntry, readAccessKey, readStillFits } from "../lib/changes";
 import { ApiError } from "../lib/api";
 import { fileToken, peekFileToken, trashPhotoSource } from "../lib/photo-cache";
-import { canRecoverApart, daysLeft, needsProfileRefresh, restoreQuestion, restoreSheet, trashCaption, type RestoreQuestion } from "../lib/recently-deleted";
+import { canRecoverApart, daysLeft, needsProfileRefresh, restoreQuestion, restoreSheet, trashCaption, trashNote, trashWhen, type RestoreQuestion } from "../lib/recently-deleted";
 import { familySpaces } from "../lib/spaces";
 import { tileCell } from "../components/album-tile";
 import { ActionSheet } from "../components/detail-chrome";
@@ -242,7 +242,7 @@ function DeletedList() {
     } catch {
       // Leave the marker for ordered sync if confirmation failed.
     }
-  }, choice.to === "restricted" ? "Recovered as a private photo." : "Restored.", true, !!choice.confirm);
+  }, choice.to === "restricted" ? (item.files.length > 1 ? "Recovered as private photos." : "Recovered as a private photo.") : "Restored.", true, !!choice.confirm);
   // Deleting a separate photo can also change a milestone’s thumbnail.
   const deleteNow = (item: TrashItem) => Alert.alert("Delete now?", "This can’t be undone.", [
     { text: "Cancel", style: "cancel" },
@@ -279,8 +279,14 @@ function DeletedList() {
         {older === "failed" ? <Notice>Older items need a connection to load.</Notice> : null}
       </View>}
     <ActionSheet visible={!!chosen} onClose={() => setChosen(undefined)} title={chosen && trashCaption(chosen, bootstrap?.profile.timezone)}
+      message={chosen && trashNote(chosen, Date.now(), bootstrap?.profile.timezone)}
       actions={chosen ? [
-        { title: chosen.kind === "file" ? "Restore photo" : "Restore", icon: "arrow-undo-outline", disabled: busy, onPress: () => restore(chosen) },
+        // Its entry is gone for good (#1241): the photos come back only as a private entry, never as the diaper or visit.
+        ...(chosen.entry.original_only ? [] : [chosen.kind === "file" && chosen.entry.deleted && canRecoverApart(chosen, { code: "restricted_only", reason: "deleted" })
+          ? { title: chosen.files.length === 1 ? "Recover as a private photo" : "Recover as private photos", icon: "lock-closed-outline" as const,
+            detail: familySpaces(bootstrap).some((space) => space.id === chosen.space_id) ? "Seen only by parents, with no child assigned." : "Seen only by you, with no child assigned.",
+            disabled: busy, onPress: () => restore(chosen, { to: "restricted" }) }
+          : { title: chosen.kind === "file" ? "Restore photo" : "Restore", icon: "arrow-undo-outline" as const, disabled: busy, onPress: () => restore(chosen) }]),
         { title: "Delete now", icon: "trash-outline", destructive: true, disabled: busy, onPress: () => deleteNow(chosen) },
       ] : []} />
     <ActionSheet visible={!!asked} onClose={closeQuestion} title={sheet?.title} message={sheet?.message}
@@ -299,7 +305,8 @@ function DeletedList() {
 function DeletedTile({ item, timeZone, onPress }: { item: TrashItem; timeZone?: string; onPress: () => void }) {
   const b = useBaby(), c = useColors(), photo = item.files.find((file) => file.mime_type.startsWith("image/")),
     [token, setToken] = useState<string | null>(() => peekFileToken(b)), [broken, setBroken] = useState(false),
-    left = daysLeft(item.purge_after, Date.now());
+    // The strip shows its days left, shrunk to fit; VoiceOver and the sheet read the deletion date too.
+    left = daysLeft(item.purge_after, Date.now()), when = trashWhen(item, Date.now(), timeZone);
   useEffect(() => {
     let active = true;
     setBroken(false);
@@ -310,7 +317,7 @@ function DeletedTile({ item, timeZone, onPress }: { item: TrashItem; timeZone?: 
   }, [photo?.id, b.api]);
   const words = item.entry.title || item.entry.body || (item.files.length ? "File" : "Entry");
   return <View style={tileCell}>
-    <PressTarget accessibilityRole="button" accessibilityLabel={`${trashCaption(item, timeZone)}, ${left}`} onPress={onPress}
+    <PressTarget accessibilityRole="button" accessibilityLabel={`${trashCaption(item, timeZone)}, ${when}`} onPress={onPress}
       style={{ flex: 1, overflow: "hidden", backgroundColor: c.surface }}>
       {photo && !broken ? token && <Image cachePolicy="memory" contentFit="cover" style={{ flex: 1 }}
         source={trashPhotoSource(b, item.id, photo.id, token)} onError={() => setBroken(true)} />
@@ -319,7 +326,8 @@ function DeletedTile({ item, timeZone, onPress }: { item: TrashItem; timeZone?: 
           <Copy kind="small" lines={3}>{words}</Copy>
         </View>}
       <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 6, paddingVertical: 3, backgroundColor: "rgba(0,0,0,0.45)" }}>
-        <Text numberOfLines={1} maxFontSizeMultiplier={1.5} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: "#fff" }}>{left}</Text>
+        {/* One line that shrinks to fit at the largest text, so "30 days left" never ends in "l…". */}
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={1.5} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: "#fff" }}>{left}</Text>
       </View>
     </PressTarget>
   </View>;

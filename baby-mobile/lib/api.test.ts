@@ -774,6 +774,11 @@ describe("a 409 that says where a row went", () => {
   it("says so, with the row, as the API really sends it: the body itself, not under detail", async () => {
     await expect(on(409, moved).save(row, 1)).rejects.toMatchObject({ status: 409, moved: { space_id: "f", generation: 1, revision: 4 } });
   });
+  it("offers a retry without suggesting a caregiver's entry contains hidden photos", async () => {
+    await expect(on(409, { detail: { code: "recovery_unavailable" } }).remove(row, 1)).rejects.toMatchObject({
+      status: 409, code: "recovery_unavailable", message: "Recently Deleted is unavailable. This entry wasn’t deleted. Try again later.",
+    });
+  });
   it("reads other coded refusals from detail", async () => {
     await expect(on(409, { detail: { code: "phones_not_ready", ready: false, phones: [{ id: "p", state: "outdated", last_seen: null, this_phone: false }] } }).createInvite("parent", true, 1))
       .rejects.toMatchObject({ readiness: { phones: [{ id: "p" }] } });

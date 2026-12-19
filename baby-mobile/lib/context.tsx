@@ -815,7 +815,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               if (!(failure instanceof ApiError) || failure.local || failure instanceof MovedError || !current() || ![404, 409].includes(failure.status)) throw failure;
               // Gone already counts as done: a lost response, or the other phone deleted it too. A log the other phone
               // changed shows again with their change, and she's asked where she deleted it whether to still delete it.
-              if (failure.status === 409 && !undoableDelete(next.record)) throw failure;
+              if (failure.status === 409 && (failure.code === "recovery_unavailable" || !undoableDelete(next.record))) throw failure;
               const before = ref.current.bootstrap?.spaces,
                 server = failure.status === 404 ? null : await readRow(next.record.id);
               if (!current() || reauthenticating.current) return;
@@ -976,7 +976,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
                   outbox: s.outbox.map((m) => (m.id === next.id && "files" in m ? { ...m, files: m.files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f)) } : m)) };
                 return holds(s) || uploadedReferences(after).has(uploaded.id) ? after
                   : { ...after, fileReleases: [...new Set([...(after.fileReleases ?? []), uploaded.id])],
-                    ...(next.space_id ? { fileReleaseFences: { ...after.fileReleaseFences, [uploaded.id]: { generation: next.generation, space_id: next.space_id } } } : {}) };
+                    ...(next.space_id && next.space_id !== s.bootstrap?.personal_space_id ? { fileReleaseFences: { ...after.fileReleaseFences, [uploaded.id]: { generation: next.generation, space_id: next.space_id } } } : {}) };
               });
             }, { busy: (failure) => failure instanceof ApiError && !failure.local && failure.status === 429 && failure.code !== "baby_storage_full" && failure.code !== "baby_daily_files" });
             // Check again after the last pair, before starting the album request.
@@ -1188,6 +1188,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
           const waitingForFeed = e instanceof ApiError && e.code === "feed_running" && next.type === "save" &&
             next.record.kind === "feeding" && next.record.preserve_running_feed && !next.record.revision;
           const goneRecordId = gone && next.type === "save" ? next.record.id : undefined,
+            // Nothing changed elsewhere: the API couldn't keep its photos (#1241), so it's a Retry, not a review.
+            unkept = e instanceof ApiError && e.code === "recovery_unavailable",
             photoLimit = diaperPhotoLimit(next, status, e instanceof ApiError ? e.code : undefined);
           await commit((s) => {
             if (goneRecordId && (!s.outbox.some((m) => m.id === next.id && m.type === "save" && !m.left_space &&
@@ -1197,7 +1199,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               ...(goneRecordId ? { records: s.records.filter((r) => r.id !== goneRecordId || (r.space_id ?? s.bootstrap?.personal_space_id) !== (next.space_id ?? s.bootstrap?.personal_space_id)) } : {}),
               outbox: s.outbox.map((m) =>
                 m.id === next.id && photoLimit ? { ...m, error: photoLimitWords[photoLimit], photo_limit: photoLimit }
-                : m.id === next.id ? { ...m, photo_limit: undefined, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409 && !waitingForFeed,
+                : m.id === next.id ? { ...m, photo_limit: undefined, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409 && !waitingForFeed && !unkept,
                   // A definite rejection settles only this attempt, never a previous lost reply.
                   ...(status < 500 && next.type === "save" && m.type === "save" && m.uncertainArrivalRevision !== undefined
                     ? { uncertainArrivalRevision: next.uncertainArrivalRevision,
