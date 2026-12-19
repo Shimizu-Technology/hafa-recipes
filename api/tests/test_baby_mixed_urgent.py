@@ -72,7 +72,9 @@ async def test_model_question_check_routes_both_people_on_both_paths(baby_api, s
     assert response.status_code == 200, response.text
     assert response.json()["message"] == first + "\n\n" + second
     assert response.json()["help"] == ("baby_unwell" if route == "maternal_baby_emergency" else "urgent_maternal")
-    assert stub.sent == []  # No generation may replace the fixed guidance.
+    # No generation may replace the fixed guidance. V2 may have sent the first round, which runs beside the check.
+    assert len(stub.sent) <= (1 if v2 else 0)
+    assert response.json()["citations"] == [] and response.json()["proposal"] is None
     assert route in stub.checks[0]["text"]["format"]["schema"]["properties"]["urgent"]["enum"]
     assert "maternal_baby_unwell" in stub.checks[0]["instructions"]
 
@@ -196,5 +198,6 @@ async def test_every_poison_composite_preserves_exact_guidance_on_both_model_che
     assert response.status_code == 200, response.text
     assert response.json()["message"] == expected
     assert response.json()["help"] == help_kind
-    assert not stub.sent
+    assert len(stub.sent) <= (1 if v2 else 0)  # V2: at most the first round, sent beside the check and never used.
+    assert response.json()["citations"] == [] and response.json()["proposal"] is None
 

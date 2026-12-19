@@ -8,17 +8,24 @@ is gated and reserved again, so it can't get round consent or the ceilings.
 
 import asyncio
 import json
+import logging
 import math
 import time
-from dataclasses import replace
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Annotated, Any
 
+import anyio
+import anyio.lowlevel
 import httpx
 from fastapi import HTTPException
 from pydantic import Field, field_validator, model_validator
 
-from app.ai_governance import AIInvocationTracker
+from app import ai_governance
+from app.ai_governance import AIInvocationTracker, current_ai_context
 from app.config import get_settings
 from app.domains.baby import ask_timing
 from app.domains.baby.ask_safety import (
@@ -29,12 +36,24 @@ from app.domains.baby.ask_safety import (
     POISON_MIXED_RULE,
     REDUCED_MOVEMENT_RULE,
 )
-from app.domains.baby.budget import SEARCH_CALL_MICROUSD, AskCall, reserve, reserve_ask, settle
+from app.domains.baby.budget import (
+    SEARCH_CALL_MICROUSD,
+    AskCall,
+    NoRoomBeside,
+    overran,
+    record_settlement,
+    reserve,
+    reserve_ask,
+    settle,
+    settled_amount,
+)
 from app.domains.baby.schemas import DomainModel, Evidence
 from app.domains.workouts.budget import BudgetError
 
 MAX_SOURCE_IMAGES = 35
 IMAGE_READING_DISCLOSURE = "AI read the images; text may be missed or condensed. Check the originals for full wording."
+
+logger = logging.getLogger(__name__)
 
 RESPONSES_URL = "https://api.openai.com/v1/responses"
 DAILY_LIMIT_CODE = "baby_ai_daily_limit"
@@ -56,6 +75,99 @@ class ProviderUnavailable(Exception):
     """Content-free operational failure."""
 
     ask_reason = None  # What it stands in for, from ask_timing.failure_reason: a class and code, never content.
+
+
+# Set inside one task, it is called with each reservation that task's Ask calls hold
+# (``ask_v2.alongside_question_check`` decides from the question check's whether a round may start beside it).
+ask_call_admitted: ContextVar = ContextVar("baby_ask_call_admitted", default=None)
+
+
+@dataclass(frozen=True)
+class BesideCheck:
+    """Set inside a round that started beside the question check (``ask_v2.answer_question``): until the check has
+    decided, each of the round's calls is admitted only if the day keeps ``keep`` (attempts, micro-USD) for the check's
+    retries and the round's other tries. Otherwise the call waits for the verdict (``wait``) and is admitted as usual."""
+
+    keep: tuple[int, int]
+    decided: Callable[[], bool]
+    wait: Callable[[], Awaitable[None]]
+
+
+ask_round_beside_check: ContextVar = ContextVar("baby_ask_round_beside_check", default=None)
+
+# How long a paid call's bookkeeping write may take once it can't be cancelled. Longer than the advisory lock
+# ``budget.settle`` waits for (``SETTLE_LOCK_TIMEOUT``), so a busy lock usually gives up on its own first.
+BOOKKEEPING_SECONDS = 6
+# Joining a cancelled call: its settlement, then its invocation record.
+JOIN_SECONDS = 2 * BOOKKEEPING_SECONDS + 1
+
+
+def _retrieved(task):
+    if not task.cancelled():
+        task.exception()  # Retrieved, so a failure here is never reported as unretrieved.
+
+
+async def finish_uncancelled(awaitable, *, seconds=None, abandoned=None):
+    """Run awaitable to the end, for at most ``seconds``, even if this task is cancelled meanwhile; then raise the cancel.
+
+    For a paid call's bookkeeping: a cancel landing inside its database write would roll back the settlement or the
+    invocation record. The write runs in its own task, which no cancel of this one reaches. The wait is shielded from
+    AnyIO's cancel scopes (Starlette's client disconnect, ``move_on_after``), which would otherwise send their cancel
+    again on every loop tick, and a plain asyncio cancel (``Task.cancel``, ``asyncio.timeout``) is caught and held.
+
+    A write still running after ``seconds`` (a stalled database, a full pool, a held lock) is cut off: its task is
+    cancelled and left to unwind, ``abandoned()`` is called, and this returns None. Either way, a cancel that arrived
+    is raised last: the first one caught, the same object, so ``asyncio.timeout`` and AnyIO each know their own; or
+    AnyIO's own, delivered at the checkpoint once the shield ends.
+    """
+    seconds = BOOKKEEPING_SECONDS if seconds is None else seconds
+    task = asyncio.ensure_future(awaitable)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    caught = None
+    with anyio.CancelScope(shield=True):
+        while not task.done() and (left := deadline - loop.time()) > 0:
+            try:
+                await asyncio.wait({task}, timeout=left)
+            except asyncio.CancelledError as cancel:
+                caught = caught or cancel
+    finished = task.done()
+    if finished:
+        _retrieved(task)
+    else:
+        task.cancel()
+        task.add_done_callback(_retrieved)
+        if abandoned is not None:
+            abandoned()
+    if caught is not None:
+        raise caught
+    await anyio.lowlevel.checkpoint_if_cancelled()
+    return task.result() if finished else None
+
+
+def _settle_abandoned():
+    logger.warning("baby_ai_settle_abandoned")  # Its reservation stays whole, as when settle fails.
+
+
+def _record_abandoned():
+    ai_governance.logger.warning(json.dumps({
+        "event": "ai_provenance_write_failed",
+        "request_id": current_ai_context().request_id,
+        "error_code": "abandoned",
+    }, separators=(",", ":"), sort_keys=True))
+
+
+class _RecordedEvenIfCancelled:
+    """An ``AIInvocationTracker`` whose record is written in full even if a cancel arrives during the write."""
+
+    def __init__(self, tracker):
+        self.tracker = tracker
+
+    async def __aenter__(self):
+        return await self.tracker.__aenter__()
+
+    async def __aexit__(self, *exc_info):
+        return await finish_uncancelled(self.tracker.__aexit__(*exc_info), abandoned=_record_abandoned)
 
 
 class ContextChanged(Exception):
@@ -160,18 +272,37 @@ def provider_failure(failure):
     return error
 
 
+# Time a call's tries spent only waiting for the question check's verdict, which the sequential path spent before
+# its retry clock started: it isn't answer work, so it doesn't count against the window.
+_verdict_waited: ContextVar = ContextVar("baby_verdict_waited", default=None)
+
+
+@asynccontextmanager
+async def waiting_for_verdict():
+    paused, waited = time.monotonic(), _verdict_waited.get()
+    try:
+        yield
+    finally:
+        if waited is not None:
+            waited[0] += time.monotonic() - paused
+
+
 async def with_retries(capability, attempt):
     if capability not in RETRIED:
         return await attempt()
-    started = time.monotonic()
-    for delay in RETRY_DELAYS:
-        try:
-            return await attempt()
-        except ProviderBusy:
-            if time.monotonic() - started + delay > RETRY_WINDOW_SECONDS:
-                raise
-            await asyncio.sleep(delay)
-    return await attempt()
+    started, waited = time.monotonic(), [0.0]
+    token = _verdict_waited.set(waited)
+    try:
+        for delay in RETRY_DELAYS:
+            try:
+                return await attempt()
+            except ProviderBusy:
+                if time.monotonic() - started - waited[0] + delay > RETRY_WINDOW_SECONDS:
+                    raise
+                await asyncio.sleep(delay)
+        return await attempt()
+    finally:
+        _verdict_waited.reset(token)
 
 
 class BabyProvider:
@@ -217,12 +348,26 @@ class BabyProvider:
     async def admit_ask_call(self, capability, call):
         """Gate, reserve this one call, gate again: withdrawing consent stops the next call."""
         await self.admitted(capability)
+        beside = ask_round_beside_check.get()
         try:
-            reservation = await reserve_ask(capability, call, consent_only=self.old_path)
+            if beside is not None and not beside.decided():
+                try:
+                    reservation = await reserve_ask(capability, call, consent_only=self.old_path, keep=beside.keep)
+                except NoRoomBeside:
+                    # Someone took the room the check's retries need since the round was let start: wait, as before.
+                    async with waiting_for_verdict():
+                        await beside.wait()
+                    # Consent or family access may have changed while it waited: ask again before reserving.
+                    await self.admitted(capability)
+                    reservation = await reserve_ask(capability, call, consent_only=self.old_path)
+            else:
+                reservation = await reserve_ask(capability, call, consent_only=self.old_path)
         except BudgetError as failure:
             self.budget_error = failure
             raise
         await self.admitted(capability)
+        if (notify := ask_call_admitted.get()) is not None:
+            notify(reservation)
         return reservation
 
     async def responses_call(self, *, capability, model, prompt_version, body, searches=0):
@@ -243,14 +388,16 @@ class BabyProvider:
             searches=searches,
         )
         reservation = await self.admit_ask_call(capability, call)
-        async with AIInvocationTracker(
+        # Once the request is sent the call may be paid for, so its settlement and its record both finish even if the
+        # call is cancelled (a question check that flags, a client that leaves); the cancel is raised after them.
+        async with _RecordedEvenIfCancelled(AIInvocationTracker(
             capability=capability,
             primary_model=model,
             prompt_version=prompt_version,
             schema_version="baby-ask-v2",
             allow_canary=False,
             rollout_variant="primary",
-        ) as invocation:
+        )) as invocation:
             data = metered_data = None
             try:
                 async with httpx.AsyncClient(
@@ -286,7 +433,13 @@ class BabyProvider:
                 raise provider_failure(failure) from None
             finally:
                 ask_timing.usage(data)
-                await settle(reservation, metered_data, extra_cost=getattr(invocation, "extra_cost_microusd", 0))
+                # Priced before the write, so an overrun is rejected even if the write is cut off.
+                amount = settled_amount(reservation, metered_data, extra_cost=getattr(invocation, "extra_cost_microusd", 0))
+                over = overran(reservation, amount)
+                if amount is not None:
+                    await finish_uncancelled(record_settlement(reservation, amount), abandoned=_settle_abandoned)
+                if over:
+                    raise BudgetError("workouts_ai_usage_invalid")
 
     async def json_call(self, *, capability, instructions, content, output_model, max_tokens=2400):
         return await with_retries(capability, lambda: self.json_attempt(

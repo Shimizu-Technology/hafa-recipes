@@ -382,7 +382,8 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
     if fixed or limit:
         published = {"message": fixed.message if fixed else cant_answer(limit), "citation_ids": [], "sources": [], "help": fixed.kind if fixed else CANT_ANSWER, "proposal": None}
     else:
-        # The same safety check as production.
+        # The same safety check as production. It stays before the rounds here on purpose, where production (v2) runs
+        # it beside the first round: grades are the same, but this latency overstates v2's by about one check.
         published = await question_reply(checks, case["prompt"], model=check_model, effort=effort)
     if published is None:
         answer = await answer_question(

@@ -76,24 +76,27 @@ async def test_a_passing_failure_on_the_check_is_tried_again(baby_api, stub, sta
 
 
 async def test_three_failures_on_the_check_still_mean_no_answer(baby_api, stub):  # noqa: F811
-    from app.domains.baby.ask_safety import CANT_ANSWER
+    from app.domains.baby.ask_safety import CANT_ANSWER, CHECK_FAILED, cant_answer
 
     await enable(baby_api)
     passing_failures(stub, 503, 503, 503)
     body = (await ask(baby_api, message="Please tell me about this")).json()
-    assert body["help"] == CANT_ANSWER and stub.sent == [] and len(stub.checks) == 3
+    # At most the first round, which runs beside the check; the reply is the check's.
+    assert body["help"] == CANT_ANSWER and len(stub.sent) <= 1 and len(stub.checks) == 3
+    assert body["message"] == cant_answer(CHECK_FAILED)
 
 
 async def test_the_tries_all_fit_inside_the_checks_time_limit(baby_api, stub, monkeypatch):  # noqa: F811
     from app.domains.baby import ask_check, provider
-    from app.domains.baby.ask_safety import CANT_ANSWER
+    from app.domains.baby.ask_safety import CANT_ANSWER, CHECK_FAILED, cant_answer
 
     await enable(baby_api)
     monkeypatch.setattr(ask_check, "CHECK_SECONDS", 0.05)
     monkeypatch.setattr(provider, "RETRY_DELAYS", (5, 5))
     passing_failures(stub, 503)
     body = (await ask(baby_api, message="Please tell me about this")).json()
-    assert body["help"] == CANT_ANSWER and stub.sent == []
+    assert body["help"] == CANT_ANSWER and len(stub.sent) <= 1
+    assert body["message"] == cant_answer(CHECK_FAILED)
 
 
 @pytest.mark.parametrize("late", ["fails", "answers"])

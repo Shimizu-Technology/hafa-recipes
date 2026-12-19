@@ -1,7 +1,7 @@
 """Content-free durable paid admission; no provider retry can evade the ceiling."""
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal
 from typing import NamedTuple
@@ -31,6 +31,7 @@ GLOBAL_DAILY_CAP = 10_000_000
 OWNER_DAILY_CAP = 6_000_000
 MAX_ATTEMPTS = 100
 LOCK_ID = 7340052
+SETTLE_LOCK_TIMEOUT = "5s"  # Settle's SET LOCAL lock_timeout: how long it waits for LOCK_ID.
 LEGACY_MAX_OUTPUT = 2400
 
 
@@ -215,22 +216,36 @@ class Reservation:
     owner: str
     amount: int
     model: str
+    # What the day had left once this was held: the owner's Ask attempts, the owner's dollars and everyone's dollars.
+    # Set by ``reserve_ask``, under the same lock as the reservation.
+    room: tuple[int, int, int] | None = None
 
 
-async def settle(reservation, response, *, extra_cost=0, sessions=None):
-    """Release unused reservation only for validated, metered usage.
+def leaves_room(reservation, *, retries, beside):
+    """Whether the day still had room, once reservation was held, for ``retries`` more tries of the same call and for
+    each call in ``beside``, given as its upper bound in micro-USD: an attempt each, and every dollar."""
+    if reservation.room is None:
+        return False
+    attempts, owner_microusd, global_microusd = reservation.room
+    need = retries * reservation.amount + sum(beside)
+    return attempts >= retries + len(beside) and min(owner_microusd, global_microusd) >= need
 
-    Unknown usage, a cancelled request or a failed settlement keeps the whole
-    reservation. The same global lock serializes settlement with admissions.
-    """
+
+class NoRoomBeside(Exception):
+    """``reserve_ask(keep=...)``: the day no longer has that room left beside this call, so nothing was reserved."""
+
+
+def settled_amount(reservation, response, *, extra_cost=0):
+    """What a call's validated, metered usage cost in micro-USD, or None when it can't be priced (it keeps the whole
+    reservation). Worked out before anything is written, so an overrun is known whether or not the write finishes."""
     if not isinstance(reservation, Reservation) or response is None:
-        return
+        return None
     usage = extract_token_usage(response)
     incoming, outgoing = usage["input_tokens"], usage["output_tokens"]
     cached = usage["cached_input_tokens"] if usage["cached_input_tokens"] is not None else 0
     if (any(type(n) is not int or n < 0 for n in (incoming, outgoing, cached, extra_cost))
             or incoming == 0 or cached > incoming):
-        return
+        return None
     def value(item, key, default=None):
         return item.get(key, default) if isinstance(item, dict) else getattr(item, key, default)
     raw_usage = value(response, "usage")
@@ -240,14 +255,14 @@ async def settle(reservation, response, *, extra_cost=0, sessions=None):
     # maximum supported default (30m) write rate rather than release it as free.
     written = incoming - cached if written is None else written
     if type(written) is not int or not 0 <= written <= incoming - cached:
-        return
+        return None
     write_details = value(details, "cache_write_tokens_details")
     long_writes = value(write_details, "ttl_12h_tokens", 0)
     if type(long_writes) is not int or not 0 <= long_writes <= written:
-        return
+        return None
     prices = get_settings().ai_model_pricing.get(reservation.model)
     if not prices or reservation.model not in CACHED_INPUT_FLOORS:
-        return
+        return None
     if reservation.model in STANDARD_TOKEN_PRICES:
         input_floor, output_floor = STANDARD_TOKEN_PRICES[reservation.model]
     else:
@@ -263,8 +278,26 @@ async def settle(reservation, response, *, extra_cost=0, sessions=None):
                         + long_writes * input_rate * Decimal("2.5")
                         + outgoing * output_rate
                         + extra_cost).to_integral_value(rounding=ROUND_CEILING)))
+    return amount
+
+
+def overran(reservation, amount):
+    """Whether a call cost more than it reserved, which is logged at once: a pricing or usage bug, never a retry."""
+    if amount is None or amount <= reservation.amount:
+        return False
+    logger.error("baby_ai_reservation_overrun reserved_microusd=%d actual_microusd=%d", reservation.amount, amount)
+    return True
+
+
+async def record_settlement(reservation, amount, *, sessions=None):
+    """Write a call's settled amount in place of its reservation. A failed write keeps the whole reservation.
+
+    The same global lock serializes settlement with admissions.
+    """
     try:
         async with (sessions or AsyncSessionLocal)() as db:
+            # A held lock fails the settlement (and keeps the reservation) instead of stalling the request behind it.
+            await db.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": SETTLE_LOCK_TIMEOUT})
             await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK_ID})
             await db.execute(update(BabyAIAdmission).where(
                 BabyAIAdmission.id == reservation.id,
@@ -274,8 +307,20 @@ async def settle(reservation, response, *, extra_cost=0, sessions=None):
             await db.commit()
     except (SQLAlchemyError, OSError, TimeoutError):
         pass  # The original reservation remains; keep the completed result.
-    if amount > reservation.amount:
-        logger.error("baby_ai_reservation_overrun reserved_microusd=%d actual_microusd=%d", reservation.amount, amount)
+
+
+async def settle(reservation, response, *, extra_cost=0, sessions=None):
+    """Release unused reservation only for validated, metered usage.
+
+    Unknown usage, a cancelled request or a failed settlement keeps the whole reservation. A call that cost more than
+    it reserved is written as it cost, then rejected.
+    """
+    amount = settled_amount(reservation, response, extra_cost=extra_cost)
+    if amount is None:
+        return
+    over = overran(reservation, amount)
+    await record_settlement(reservation, amount, sessions=sessions)
+    if over:
         raise BudgetError("workouts_ai_usage_invalid")
 
 
@@ -315,10 +360,12 @@ async def reserve(capability, model, *, images=False, duration=None, max_output_
     return reservation
 
 
-async def reserve_ask(capability, call, *, sessions=None, consent_only=False):
+async def reserve_ask(capability, call, *, sessions=None, consent_only=False, keep=None):
     """Reserve one Ask call on its own ledger: same ceilings, per actor and global.
 
     consent_only is the old path's question check. It goes to the provider her AI permission already covers, so it needs no flag.
+    keep, (attempts, micro-USD), is room the day must still have once this call is held, checked under the same lock:
+    without it, this raises ``NoRoomBeside`` and reserves nothing (``ask_v2.alongside_question_check``).
     """
     context = current_ai_context()
     if not context.user_id or capability not in ASK_CAPABILITIES:
@@ -332,6 +379,10 @@ async def reserve_ask(capability, call, *, sessions=None, consent_only=False):
             raise BudgetError("workouts_ai_budget_unavailable")
         await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK_ID})
         total, owner_total, owner_count = await spent(db, context.user_id, BabyAIAdmission.capability.in_(ASK_CAPABILITIES))
+        room = (ASK_MAX_ATTEMPTS - owner_count - 1, OWNER_DAILY_CAP - owner_total - amount, GLOBAL_DAILY_CAP - total - amount)
+        # Before the ceilings: a call that may wait is told to wait, not refused, when the day is short.
+        if keep is not None and (room[0] < keep[0] or min(room[1], room[2]) < keep[1]):
+            raise NoRoomBeside()
         if (
             total + amount > GLOBAL_DAILY_CAP
             or owner_total + amount > OWNER_DAILY_CAP
@@ -349,4 +400,4 @@ async def reserve_ask(capability, call, *, sessions=None, consent_only=False):
             )
         )
         await db.commit()
-    return reservation
+    return replace(reservation, room=room)

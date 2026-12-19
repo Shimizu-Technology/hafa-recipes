@@ -1257,36 +1257,41 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
             if use_v2:
                 from app.domains.baby.ask_tools import AskTools
                 from app.domains.baby.ask_v2 import (
+                    alongside_question_check,
                     answer_question,
                     checked_answer_reply,
                     question_reply,
                 )
 
-                with ask_timing.phase("question_check"):
-                    published = await question_reply(provider, body.message)
+                tools = AskTools(
+                    user_id=user.id, client=client, personal_space_id=personal_space_id,
+                    family=access.enabled, generation=generation, zone=zone, tracked=tracked,
+                    child_id=body.child_id, check=checked_access, provider=provider, question=body.message,
+                    focus_id=body.record_id,
+                    history=[item["message"] for item in history if item["message"] != body.message],
+                    child_names=pack_child_names, focus=child_focus,
+                )
+                focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (
+                    {"kind": "day", "date": focus_day} if focus_day else None
+                )
+                tools.forced_tools[:0] = [{"entry": "open_entry", "day": "day_log"}[focus["kind"]]] if focus else []
+                if focus and focus["kind"] == "day":
+                    tools.permissions.add("logs")
+
+                async def check():
+                    with ask_timing.phase("question_check"):
+                        return await question_reply(provider, body.message)
+
+                # The question check runs beside the first round, which uses nothing it got back until the check passes.
+                published, result = await alongside_question_check(check, lambda checked: answer_question(
+                    provider, tools=tools, message=body.message, history=history,
+                    now_local=now().astimezone(zone).isoformat(timespec="minutes"),
+                    context_pack=pack, focus=focus, checked=checked,
+                ))
                 if published:
                     ask_timing.refused("question_check")
                     result, context, displays = AnswerOutput(message=published["message"]), [], {}
                 else:
-                    tools = AskTools(
-                        user_id=user.id, client=client, personal_space_id=personal_space_id,
-                        family=access.enabled, generation=generation, zone=zone, tracked=tracked,
-                        child_id=body.child_id, check=checked_access, provider=provider, question=body.message,
-                        focus_id=body.record_id,
-                        history=[item["message"] for item in history if item["message"] != body.message],
-                        child_names=pack_child_names, focus=child_focus,
-                    )
-                    focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (
-                        {"kind": "day", "date": focus_day} if focus_day else None
-                    )
-                    tools.forced_tools[:0] = [{"entry": "open_entry", "day": "day_log"}[focus["kind"]]] if focus else []
-                    if focus and focus["kind"] == "day":
-                        tools.permissions.add("logs")
-                    result = await answer_question(
-                        provider, tools=tools, message=body.message, history=history,
-                        now_local=now().astimezone(zone).isoformat(timespec="minutes"),
-                        context_pack=pack, focus=focus,
-                    )
                     context, displays = list(tools.citable.values()), tools.displays
                     with ask_timing.phase("answer_check"):
                         published = await checked_answer_reply(
@@ -1297,6 +1302,12 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
                 from app.domains.baby import ask_v2
 
                 # Word lists can't catch every way of saying it, so the old path gets the question check too.
+                # It stays before the answer here: the old path's one call carries her retrieved records, which
+                # must not leave if access changes during the check. The new path's first round, sent before the
+                # verdict, carries the question, recent_conversation and context_pack: the child profile fields and,
+                # for a care or day question, last_feed and today_totals from her care logs; and focus, which is only the
+                # opened entry's random ID or the opened day's date, none of its content. It carries no records a tool
+                # fetches: tools wait for the check.
                 with ask_timing.phase("question_check"):
                     published = await ask_v2.old_path_reply(provider, body.message)
                 if published:

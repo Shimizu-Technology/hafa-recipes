@@ -132,6 +132,44 @@ async def test_no_try_starts_after_the_time_limit(harness, monkeypatch):
         await harness.old_answer()
     assert harness.tries == 1 and harness.slept == []
 
+async def test_waiting_only_for_the_checks_verdict_is_not_counted_against_the_retry_window(monkeypatch):
+    # The round waited for a passing verdict (no room beside the check), then its first try came back busy. The old
+    # sequential path started the retry clock after the verdict, so the next try still goes.
+    now = [0.0]
+    monkeypatch.setattr(provider, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(provider, "RETRY_DELAYS", (0.5, 1.5))
+    sleeps, tries = [], []
+
+    async def sleep(delay):
+        sleeps.append(delay)
+        now[0] += delay
+
+    monkeypatch.setattr(provider.asyncio, "sleep", sleep)
+
+    async def attempt():
+        tries.append(now[0])
+        if len(tries) == 1:
+            async with provider.waiting_for_verdict():
+                now[0] += 15  # The verdict wait.
+            now[0] += 6  # The try itself.
+            raise provider.ProviderBusy("busy")
+        return "answered"
+
+    assert await provider.with_retries("baby_ask", attempt) == "answered"
+    assert len(tries) == 2 and sleeps == [0.5]
+    # Real answer work still counts: past the window without any verdict wait, no try starts.
+    now[0], tries[:] = 0.0, []
+
+    async def slow():
+        tries.append(now[0])
+        now[0] += provider.RETRY_WINDOW_SECONDS
+        raise provider.ProviderBusy("busy")
+
+    with pytest.raises(provider.ProviderBusy):
+        await provider.with_retries("baby_ask", slow)
+    assert len(tries) == 1
+
+
 async def test_actual_call_reserves_all_output_and_settles_metered_invalid_result(harness, monkeypatch):
     tracker = Tracker()
     tracker.fail = Mock()
@@ -158,7 +196,10 @@ async def test_actual_call_reserves_all_output_and_settles_metered_invalid_resul
 async def test_incomplete_hosted_tool_response_keeps_full_reservation(harness, monkeypatch):
     ticket = object()
     settlement = AsyncMock()
-    monkeypatch.setattr(provider, "settle", settlement)
+    monkeypatch.setattr(provider, "record_settlement", settlement)
+    priced = []
+    real_price = provider.settled_amount
+    monkeypatch.setattr(provider, "settled_amount", lambda *a, **k: priced.append((a, k)) or real_price(*a, **k))
     monkeypatch.setattr(BabyProvider, "admit_ask_call", AsyncMock(return_value=ticket))
     response = {"status": "failed", "output": [], "usage": {"input_tokens": 10, "output_tokens": 1}}
     monkeypatch.setattr(harness, "body", lambda: response)
@@ -166,4 +207,6 @@ async def test_incomplete_hosted_tool_response_keeps_full_reservation(harness, m
     with pytest.raises(ProviderUnavailable):
         await BabyProvider().responses_attempt(capability="baby_ask", model="gpt-5.6-luna",
             prompt_version="test", body={"input": "fixture", "max_output_tokens": 100})
-    settlement.assert_awaited_once_with(ticket, None, extra_cost=0)
+    # Priced with no usage, so nothing is written: the whole reservation stays.
+    assert priced == [((ticket, None), {"extra_cost": 0})]
+    settlement.assert_not_awaited()
