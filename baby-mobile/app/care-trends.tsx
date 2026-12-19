@@ -7,7 +7,7 @@ import { Button, Card, Copy, FilterChips, Loading, Notice, QuietRow, Screen, use
 import { StatBars } from "../components/stat-bars";
 import { useMinuteClock } from "@/components/care-glance";
 import { compareDays, countChange, dailyBottles, perDay, trendRange, type Period, type CountLabel } from "../lib/care-trends";
-import { duration, shortHours } from "../lib/care-format";
+import { bottleNote, duration, shortHours } from "../lib/care-format";
 import { addDays, dayRange, keyDate, recordDay } from "../lib/tracker";
 import { assignmentLabel } from "../lib/spaces";
 
@@ -60,7 +60,7 @@ function Report({ child, name }: { child: string; name: string }) {
       })} onOpen={day => open({ from: day, to: day }, "All")} />;
   }
 
-  function card(title: string, filter: string, value: (p: Period) => string, change?: string | null) {
+  function card(title: string, filter: string, value: (p: Period) => string, change?: string | null, spoken?: (p: Period) => string) {
     const chart = title === "Feeds" || title === "Diapers" || title === "Sleep";
     return <Card key={title}>
       {/* One line that shrinks at the largest text, so "Breastfeeding" never breaks mid-word. */}
@@ -68,7 +68,7 @@ function Report({ child, name }: { child: string; name: string }) {
       {!!change && <Copy kind="label" numeric>{change}</Copy>}
       {periods?.map((p, i) => <Fragment key={p.from}>
         <QuietRow title={`${i ? "Previous" : "Latest"} · ${date(p.from)} – ${date(p.to)}`}
-          detail={value(p)} onPress={() => open(p, filter)} />
+          detail={value(p)} spokenDetail={spoken?.(p)} onPress={() => open(p, filter)} />
         {chart && bars(title, p, !!i)}
       </Fragment>)}
     </Card>;
@@ -96,8 +96,14 @@ function Report({ child, name }: { child: string; name: string }) {
           p[coverage] ? average(p[coverage], p.count(label), String) : "No logs",
         !note && answer.queueCurrent ? countChange(periods, label) : null))}
         {topic === "Sleep" && card("Sleep", "All", p => p.sleepDays ? time(p.sleepDays, p.sleep) : "No sleep logged")}
-        {feeding && periods.some(p => p.bottles) && card("Bottle amounts", "Bottle", p =>
-          p.bottles ? `${dailyBottles(p)} per day · ${basedOn(p.feedingDays, size)}` : "No amount logged")}
+        {feeding && periods.some(p => p.bottles) && card("Bottle amounts", "Bottle", p => {
+          const daily = dailyBottles(p);
+          return daily ? `${daily.text} per day · ${basedOn(p.feedingDays, size)}` : "No amount logged";
+        }, null, p => {
+          const daily = dailyBottles(p);
+          return daily ? `${daily.spoken} per day, ${basedOn(p.feedingDays, size)}` : "No amount logged";
+        })}
+        {feeding && periods.some(p => dailyBottles(p)?.converted) && <Copy kind="small" tone="muted">{bottleNote}</Copy>}
         {feeding && periods.some(p => p.nursing) && card("Breastfeeding time", "Breast", p =>
           p.nursing ? time(p.feedingDays, p.nursing) : "No time logged")}
         <Copy kind="small" tone="muted">{feeding ? "Amounts and times include only what was recorded."

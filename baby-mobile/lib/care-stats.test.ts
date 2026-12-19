@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
-import { basedOn, bottleSplit, customProblem, diaperColorsForDay, statsNote, waitingEntries } from "./care-stats";
+import { basedOn, bottleSplit, customProblem, diaperColorsForDay, diaperStack, statsNote, waitingEntries } from "./care-stats";
 import { answer, day } from "./care-stats-fixtures";
 
 const guam = "Pacific/Guam", now = new Date("2026-11-04T10:00:00Z"); // 8 PM on Nov 4 in Guam.
@@ -94,13 +94,19 @@ describe("the one line under the range", () => {
 });
 
 describe("formula and breast milk", () => {
-  const feeding = (bottle_count: number, bottle_contents?: NonNullable<ReturnType<typeof answer>["feeding"]["bottle_contents"]>) => ({ ...answer([day("2026-11-04", true)]).feeding, bottle_count, bottle_contents });
-  it("gives each a count and an amount, and the older bottles that don't say", () => {
-    expect(bottleSplit(feeding(6, { formula: { count: 3, ml: 90, oz: 5.5 }, breast_milk: { count: 2, ml: 60, oz: 0 } }))).toEqual({
+  const feeding = (bottle_count: number, bottle_contents?: NonNullable<ReturnType<typeof answer>["feeding"]["bottle_contents"]>, totals = { bottle_ml: 0, bottle_oz: 0 }) => ({ ...answer([day("2026-11-04", true)]).feeding, bottle_count, bottle_contents, ...totals });
+  it("gives each a count and an amount in the range's unit, and the older bottles that don't say", () => {
+    expect(bottleSplit(feeding(6, { formula: { count: 3, ml: 90, oz: 5.5 }, breast_milk: { count: 2, ml: 160, oz: 0 } }, { bottle_ml: 250, bottle_oz: 5.5 }))).toEqual({
       values: [3, 2, 1],
-      items: ["Formula 3 · 5.5 oz and 90 mL", "Breast milk 2 · 60 mL", "Not marked 1"],
-      spoken: "Formula 3 bottles, 5.5 oz and 90 mL; Breast milk 2 bottles, 60 mL; 1 not marked",
+      items: ["Formula 3 · about 255 mL (8.5 oz)", "Breast milk 2 · 160 mL", "Not marked 1"],
+      spoken: "Formula 3 bottles, about 255 milliliters, or 8.5 ounces; Breast milk 2 bottles, 160 milliliters; 1 not marked",
     });
+  });
+  it("puts a part logged only in the other unit into the range's unit, keeping what was logged in brackets", () => {
+    expect(bottleSplit(feeding(2, { formula: { count: 1, ml: 0, oz: 4 }, breast_milk: { count: 1, ml: 0, oz: 4.5 } }, { bottle_ml: 0, bottle_oz: 8.5 }))?.items)
+      .toEqual(["Formula 1 · 4 oz", "Breast milk 1 · 4.5 oz"]);
+    expect(bottleSplit(feeding(3, { formula: { count: 2, ml: 300, oz: 0 }, breast_milk: { count: 1, ml: 0, oz: 2.5 } }, { bottle_ml: 300, bottle_oz: 2.5 }))?.items)
+      .toEqual(["Formula 2 · 300 mL", "Breast milk 1 · about 75 mL (2.5 oz)"]);
   });
   it("leaves out an amount nobody entered, and Not marked when every bottle says", () => {
     expect(bottleSplit(feeding(1, { formula: { count: 0, ml: 0, oz: 0 }, breast_milk: { count: 1, ml: 0, oz: 0 } }))?.items).toEqual(["Formula 0", "Breast milk 1"]);
@@ -108,5 +114,24 @@ describe("formula and breast milk", () => {
   it("shows nothing when no bottle says, or the API is older", () => {
     expect(bottleSplit(feeding(2, { formula: { count: 0, ml: 0, oz: 0 }, breast_milk: { count: 0, ml: 0, oz: 0 } }))).toBeNull();
     expect(bottleSplit(feeding(2))).toBeNull();
+  });
+});
+
+describe("diaper bars", () => {
+  const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+  it("stack to the day's count when a diaper has both, drawing it once as poo", () => {
+    // 8 diapers: 4 pee only, 2 poo only, 2 with both. The API counts both in pee and in poo.
+    const stack = diaperStack({ count: 8, pee: 6, poo: 4, dry: 0 });
+    expect(stack.values).toEqual([4, 4, 0]);
+    expect(sum(stack.values)).toBe(8);
+    expect(stack.both).toBe(2);
+    expect(stack.spoken).toBe("4 pee only, 2 poo only, 2 with both, 0 dry");
+  });
+  it("draws two days with the same count at the same height", () => {
+    expect(sum(diaperStack({ count: 8, pee: 8, poo: 3, dry: 0 }).values)).toBe(sum(diaperStack({ count: 8, pee: 5, poo: 3, dry: 0 }).values));
+  });
+  it("leaves a day with no mixed diapers as it was", () => {
+    expect(diaperStack({ count: 6, pee: 3, poo: 2, dry: 1 })).toEqual({ values: [3, 2, 1], both: 0, spoken: "3 pee, 2 poo, 1 dry" });
+    expect(diaperStack({ count: 0, pee: 0, poo: 0, dry: 0 }).values).toEqual([0, 0, 0]);
   });
 });
