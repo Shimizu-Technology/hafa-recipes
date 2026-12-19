@@ -67,6 +67,8 @@ export const laborPhotoDetail = "Birth day photos can’t go on Today. Choose an
 const familyFileDetail = "A child entry uses a Birth day file. Remove the file from the child entry before starting a family";
 export const familyFileMessage = `${familyFileDetail}.`;
 export const seriesLimitMessage = `${seriesLimit}. Delete one you no longer need, or save this one without repeating.`;
+/** The API's one refusal of a leftover feed's `from_bottle` (lifecycle.BOTTLE_LINK). */
+export const bottleLinkDetail = "Choose a formula bottle for the same baby";
 /** Fixed server-owned 422 messages that tell the parent what to do next. Any other detail stays private. */
 const knownDetails = new Set([
   "Add the birth date to see what is relevant now",
@@ -115,7 +117,7 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly local = false,
-    readonly reason?: "related_space" | "parents_visit",
+    readonly reason?: "related_space" | "parents_visit" | "bottle_link",
     /** The API's own `detail.code`, for the answers a screen acts on (Recently Deleted's, `trashRefusals`). */
     readonly code?: string,
     /** For a Recently Deleted question (`restoreQuestion`), the API's `detail`, which that screen reads field by field. */
@@ -146,6 +148,8 @@ export const trashRefusals: Record<string, string> = {
  * `request_id` (chat.py's 409 while its lease runs). Sending the same question again picks up its answer.
  */
 export const askWorking = "ask_working";
+// Ask saves nothing she wrote when it fails, so the "safe on this phone" wording for a failed save doesn't fit.
+export const askFailedMessage = "Ask couldn’t answer just now. Try again in a minute.";
 const askWorkingError = (status: number) => new ApiError("Ask is still working on your question.", status, false, undefined, askWorking);
 /** The API's refusals of a new family baby (#1203): never answered by refreshing the list on her behalf. */
 export const rosterChanged = "roster_changed", rosterReviewRequired = "roster_review_required";
@@ -369,7 +373,7 @@ export function createBabyApi(
         if (response.status === 401) reportSignIn(true);
         // Only this exact server-owned code selects a fixed local message.
         // Never reflect arbitrary backend/provider detail into private screens.
-        let dailyLimit = false, relatedSpace = false, parentsVisit = false,
+        let dailyLimit = false, relatedSpace = false, parentsVisit = false, bottleLink = false,
           known = "", refusal = "", code = "", question: unknown;
         const trash = path.startsWith("/trash/") && [403, 409, 410, 429].includes(response.status);
         if (trash) {
@@ -393,6 +397,8 @@ export function createBabyApi(
                 error.detail.some((issue: { type?: string; loc?: string[] }) => issue?.type === "extra_forbidden" && ["after", "automatic"].includes(issue.loc?.at(-1) ?? "")))
               throw new ApiError("Today’s photos can’t be changed on this server version. Try again later.", 409, true);
             relatedSpace = error?.detail === "Related items must be in the same Baby space";
+            // A leftover feed's bottle that's gone, moved or no longer a formula bottle (#1289): the outbox saves it without the link.
+            bottleLink = error?.detail === bottleLinkDetail;
             known = knownDetails.has(error?.detail) ? error.detail : "";
             refusal = sourceRefusalMessages[error?.detail?.code] ?? "";
           } catch (failure) {
@@ -479,9 +485,11 @@ export function createBabyApi(
                           : response.status >= 500
                             ? path === "/attachments"
                               ? "Håfa Baby could not upload this attachment. It is safe on this phone. Retry the upload later."
-                              : "Håfa Baby could not save this change. It is safe on this phone. Retry later."
+                              : path === "/chat"
+                                ? askFailedMessage
+                                : "Håfa Baby could not save this change. It is safe on this phone. Retry later."
                             : "Håfa Baby could not accept this change. Review its details before retrying.");
-        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : undefined, code || undefined, question);
+        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : bottleLink ? "bottle_link" : undefined, code || undefined, question);
       }
       if (response.status === 204) {
         reportSignIn(false);

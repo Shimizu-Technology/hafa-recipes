@@ -104,6 +104,7 @@ import {
   withEndReread,
   withoutOwnVisit,
   withoutFollowedVisit,
+  withoutBottle,
 } from "./outbox";
 import { keepTakenOff } from "./visit-papers";
 import { revokeShareSession } from "./share-session-state";
@@ -1063,11 +1064,20 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 // A follow-up's visit, deleted or moved to the other space before it synced, goes the same way.
                 const refused = failure instanceof ApiError && !failure.local && !(failure instanceof MovedError),
                   strip = refused && (value.kind === "journal" || herLog(value)) && "own_event_id" in value.data && failure.status === 422 && failure.reason !== "related_space" ? withoutOwnVisit
-                    : refused && value.kind === "event" && "from_visit" in value.data && (failure.status === 422 && failure.reason === "related_space" || failure.status === 404) ? withoutFollowedVisit : undefined,
-                  bare = strip && current()
-                    ? await api.save(feedEdit(strip(value)), fenceOf(next)).catch((again) => {
-                      throw again instanceof ApiError && !again.local && !(again instanceof MovedError) && (again.status === 422 || strip === withoutFollowedVisit && again.status === 404) ? failure : again;
-                    }) : undefined;
+                    : refused && value.kind === "event" && "from_visit" in value.data && (failure.status === 422 && failure.reason === "related_space" || failure.status === 404) ? withoutFollowedVisit
+                    // A leftover feed whose bottle is gone (the other phone deleted it, Undo took it back, or it moved) saves
+                    // without the link, as what she drank, rather than sitting refused for good.
+                    : refused && value.kind === "feeding" && "from_bottle" in value.data && failure.status === 422 && failure.reason === "bottle_link" ? withoutBottle : undefined;
+                // A gone bottle never comes back for this feed, so the feed without it is what the queue keeps, before it's
+                // sent: if that lands and the reply is lost, the next pass sends the same thing and it settles, rather than
+                // the linked original meeting its own saved copy as a conflict.
+                if (strip === withoutBottle && current())
+                  await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.type === "save" && m.record.id === value.id ? { ...m, record: withoutBottle(m.record) } : m)) }));
+                // The bottle link is already gone from what's queued, so a refusal of the feed without it is that refusal.
+                const bare = strip && current()
+                  ? await api.save(feedEdit(strip(value)), fenceOf(next)).catch((again) => {
+                    throw again instanceof ApiError && !again.local && !(again instanceof MovedError) && (again.status === 422 || strip === withoutFollowedVisit && again.status === 404) && strip !== withoutBottle ? failure : again;
+                  }) : undefined;
                 if (bare) {
                   result = bare;
                   await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.type === "save" && m.record.id === value.id ? { ...m, record: strip!(m.record) } : m)) }));

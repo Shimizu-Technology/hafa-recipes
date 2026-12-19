@@ -276,6 +276,35 @@ async def test_a_real_answer_cites_what_the_tools_read(baby_api, stub):  # noqa:
     assert bad.status_code == 200 and bad.json()["citations"] == [] and other not in bad.text and "Bad" not in bad.text
 
 
+async def a_busy_library(baby_api, stub):  # noqa: F811
+    """Fourteen saved posts across two searches: more than the old 12-citation cap, and all of them readable."""
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    posts = [await add(baby_api, HEADERS, kind="source", title=f"{word} {index}", data={"source_text": f"{word} tips {index}"})
+             for word in ("nursing", "swaddle") for index in range(7)]
+    searches = [tool_call("search_saved", '{"query": "nursing"}', "call_1"), tool_call("search_saved", '{"query": "swaddle"}', "call_2")]
+    return posts, searches
+
+
+async def test_a_v2_recap_may_cite_more_than_twelve_records(baby_api, stub):  # noqa: F811
+    posts, searches = await a_busy_library(baby_api, stub)
+    stub.replies = [*searches, answered("Here is all of it", citation_ids=[*posts, posts[0]])]
+    result = await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS,
+                                        json={"request_id": str(uuid4()), "message": "nursing and swaddle tips?", "ask_v2": True})
+    assert result.status_code == 200, result.text
+    assert result.json()["message"].startswith("Here is all of it")
+    assert [item["id"] for item in result.json()["citations"]] == posts
+
+
+async def test_a_long_citation_list_with_someone_elses_record_is_refused_as_before(baby_api, stub):  # noqa: F811
+    posts, searches = await a_busy_library(baby_api, stub)
+    other = await add(baby_api, OTHER, kind="source", title="Theirs", data={"source_text": "nursing"})
+    stub.replies = [*searches, answered("Bad", citation_ids=[*posts, other])]
+    bad = await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS,
+                                     json={"request_id": str(uuid4()), "message": "nursing and swaddle tips?", "ask_v2": True})
+    assert bad.status_code == 200 and bad.json()["citations"] == [] and other not in bad.text and "Bad" not in bad.text
+
+
 # What a question may read is settled from her own words, before anything untrusted is read.
 @pytest.mark.parametrize(
     ("question", "expected"),

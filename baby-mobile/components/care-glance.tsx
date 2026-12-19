@@ -5,7 +5,9 @@ import type { BabyRecord, Child } from "@/lib/models";
 import { feedTotals, runningLimit, type RunningFeed } from "../lib/feed-reducer";
 import { duration, friendlyTime, timeAgo } from "@/lib/care-format";
 import { babyAge, careGlance, nextSide } from "@/lib/care-glance";
+import { bottleLeftover, expiredShowsFor, leftoverLine, leftoverRoom, leftoverSpoken, type BottleLeftover } from "../lib/bottle-leftover";
 import { Card, Copy, PressTarget, fonts, typeScale, useColors } from "./ui";
+import { HeldLine } from "./held-line";
 
 /** Keep elapsed care times current while Today is open, and the moment the app comes back: timers don't run in the background. */
 export function useMinuteClock() {
@@ -18,6 +20,24 @@ export function useMinuteClock() {
   return now;
 }
 
+/**
+ * `now`, moved on to `at` the moment it arrives, so a line that changes there (a bottle's hour running out) changes on time
+ * rather than at the minute clock's next tick, up to 30 s later. Before `at`, or once `now` has passed it, it's `now`.
+ */
+export function useBoundaryClock(now: Date, at: number | null) {
+  const [reached, setReached] = useState<number | null>(null);
+  useEffect(() => {
+    if (at === null || !(at > now.getTime())) return;
+    const timer = setTimeout(() => setReached(at), Math.max(0, at - Date.now()));
+    return () => clearTimeout(timer);
+  }, [at, now]);
+  return reached !== null && reached === at && reached > now.getTime() ? new Date(reached) : now;
+}
+
+/** When the leftover's line next changes on its own: the hour's end while it's good, and when it goes after that. */
+export const leftoverBoundary = (left: BottleLeftover | null) =>
+  !left ? null : Date.parse(left.goodUntil) + (left.expired ? expiredShowsFor : 0);
+
 const sideWord = { left: "Left", right: "Right", both: "Both sides" } as const;
 
 /** Readable from across a dark room: when she last fed, and which side is next, with no tap. */
@@ -28,6 +48,12 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
   whoLogged?: (row: BabyRecord) => string }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
     feed = careGlance(rows, child.id, now, timeZone).lastFeed,
+    // The leftover formula, counting down by the minute with this card's clock, and changing right on the hour, never after
+    // it (`useBoundaryClock`). No notification: it's here when she looks.
+    ticked = bottleLeftover(rows, now, child.id), bottleNow = useBoundaryClock(now, leftoverBoundary(ticked)),
+    bottle = bottleNow === now ? ticked : bottleLeftover(rows, bottleNow, child.id),
+    // Its line's room is kept while a usual bottle is set, so a bottle logged, running out or going never moves the card (UI-07).
+    bottleRoom = !!bottle || !!child.details?.bottle,
     // Only with nothing running: "Feeding now Right, Next side Right" reads like a contradiction.
     next = running || !sides ? undefined : nextSide(rows, child.id),
     // With nursing on its room is always kept, empty while there's no side to suggest (a feed running, the very first
@@ -59,6 +85,7 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
           {!Number.isFinite(elapsed) ? "Time not recorded" : elapsed < 1 ? "Just now" : <>{value} <Text style={{ fontSize: typeScale.footnote.fontSize, color: c.muted }}>ago</Text></>}
         </Text> : <Copy kind="heading">No recent feed</Copy>}
       <Copy numeric kind="small" tone="muted">{side ? `Started ${friendlyTime(running!.started_at, now, timeZone)} · ${active} active` : detail}</Copy>
+      {bottleRoom && <HeldLine text={bottle ? leftoverLine(bottle) : ""} room={leftoverRoom} tone={bottle?.expired ? "accent" : undefined} />}
     </View>
     {/* At most half the row, so its caption never squeezes "Last fed" out of sight. */}
     {(!!next || held) && <View accessibilityElementsHidden={!next} importantForAccessibility={next ? "auto" : "no-hide-descendants"} style={{ opacity: next ? 1 : 0, gap: 2, alignItems: stacked ? "flex-start" : "flex-end", paddingLeft: stacked ? 0 : 14, flexShrink: 1, maxWidth: stacked ? undefined : "50%",
@@ -74,7 +101,7 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
       </View>
     </View>}
   </Card>;
-  const spoken = `${side ? `${status}, ${side} side, started ${friendlyTime(running!.started_at, now, timeZone)}, ${active} active.` : feed ? `Last fed ${timeAgo(feed.occurred_at, now)}. ${detail}.` : "No feed logged yet."}${next ? ` Next side ${next}.` : ""}`;
+  const spoken = `${side ? `${status}, ${side} side, started ${friendlyTime(running!.started_at, now, timeZone)}, ${active} active.` : feed ? `Last fed ${timeAgo(feed.occurred_at, now)}. ${detail}.` : "No feed logged yet."}${next ? ` Next side ${next}.` : ""}${bottle ? ` ${leftoverSpoken(bottle)}` : ""}`;
   // The card names the running feed when there is one, which may not be the newest record (a bottle top-up can be newer).
   const opens = side ? running!.record.id : feed?.id;
   return opens ? <PressTarget accessibilityRole="button" accessibilityLabel={spoken} accessibilityHint="Opens this feeding entry"

@@ -594,6 +594,115 @@ describe("from the review of #543: when the queue meets a failure", () => {
         expect(bare).toBe(refusal.reason ? 0 : 1);
       });
   });
+  describe("a feed from a bottle's leftover (#1291)", () => {
+    const feed = (id: string, data: Record<string, unknown>, at = "2026-11-04T02:00:00.000Z") =>
+      ({ id: `m-${id}`, generation: 1, type: "save" as const, files: [], record: { id, kind: "feeding" as const, title: "Feeding", body: "", child_id: "baby", occurred_at: at,
+        data: { method: "bottle", amount: 30, unit: "ml", contents: "formula", ...data } } });
+    const bottle = feed("bottle", { made: { amount: 60, unit: "ml" } }), leftover = feed("leftover", { from_bottle: "bottle" }, "2026-11-04T02:20:00.000Z"),
+      again = { ...leftover, id: "m-leftover-2", record: { ...leftover.record, data: { ...leftover.record.data, amount: 20 } } };
+    // The API as #1289 has it: a leftover's bottle must already be there, or it's refused with this one 422.
+    const server = (refuse?: ApiError) => {
+      const kept = new Set<string>();
+      return { ...base(), save: vi.fn(async (value: any) => {
+        if (value.data.from_bottle && !kept.has(value.data.from_bottle)) throw refuse ?? new ApiError("Choose a formula bottle for the same baby.", 422, false, "bottle_link");
+        kept.add(value.id);
+        return { ...optimisticRecord(value), revision: 1 };
+      }) };
+    };
+    const sent = () => mock.api.save.mock.calls.map(([value]: any) => [value.id, value.data.from_bottle ?? null]);
+    it("goes again without the bottle when its bottle is gone, and only for that refusal", async () => {
+      // Any other refusal keeps the link, and says so.
+      mock.api = server(new ApiError("Unprocessable", 422));
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [leftover] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(baby.state.outbox.map((m) => (m as any).record.data.from_bottle)).toEqual(["bottle"]);
+      expect(baby.state.outbox[0].error).toBeTruthy();
+      await act(async () => renderer!.unmount());
+      // Its bottle deleted on the other phone before this synced: what she drank saves, with no link, and so does the queued edit.
+      mock.api = server();
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [leftover, again] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(baby.state.outbox).toEqual([]);
+      expect(sent()).toEqual([["leftover", "bottle"], ["leftover", null], ["leftover", null]]);
+      expect(baby.state.records.find((row) => row.id === "leftover")!.data).not.toHaveProperty("from_bottle");
+    });
+    it.each([["held for its Undo", {}], ["backing off after a server error", { attempts: 1 }]])("waits for its bottle's save while that's %s, then goes after it with its link", async (_, extra) => {
+      mock.api = server();
+      const held = { ...bottle, ...extra, hold_until: new Date(Date.now() + 10_000).toISOString() };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [held, leftover] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(mock.api.save).not.toHaveBeenCalled();
+      expect(baby.state.outbox.map((m) => m.id)).toEqual(["m-bottle", "m-leftover"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(11_000); await settle(); });
+      await act(async () => { await baby.sync(); await settle(); });
+      expect(sent()).toEqual([["bottle", null], ["leftover", "bottle"]]);
+      expect(baby.state.outbox).toEqual([]);
+    });
+    it("keeps the feed without its link before resending it, so a lost reply settles on the next pass with no conflict", async () => {
+      // The API as it checks a create's id first: the same content again settles, different content is a conflict.
+      const stored = new Map<string, string>();
+      let lose = true;
+      mock.api = { ...base(), save: vi.fn(async (value: any) => {
+        const content = JSON.stringify(value.data);
+        if (stored.has(value.id)) {
+          if (stored.get(value.id) !== content) throw new ApiError("This save identity was already used with different content", 409);
+          return { ...optimisticRecord(value), revision: 1 };
+        }
+        if (value.data.from_bottle) throw new ApiError("Choose a formula bottle for the same baby.", 422, false, "bottle_link");
+        stored.set(value.id, content);
+        if (lose) { lose = false; throw new ApiError("Could not connect. You’re offline.", 0); }
+        return { ...optimisticRecord(value), revision: 1 };
+      }) };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [leftover] } as unknown as DeviceState;
+      await mount(); await flush();
+      // Saved on the server, its reply lost: what's queued is already the feed without the link.
+      expect(stored.has("leftover")).toBe(true);
+      expect(baby.state.outbox.map((m) => (m as any).record.data)).toEqual([expect.not.objectContaining({ from_bottle: expect.anything() })]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); await settle(); });
+      await act(async () => { await baby.sync(); await settle(); });
+      expect(baby.state.outbox).toEqual([]);
+      expect(sent().at(-1)).toEqual(["leftover", null]);
+    });
+    it.each([["refused", { error: "Some details need review." }], ["in conflict", { conflict: true, error: "Changed" }], ["kept on this phone", { localOnly: true }], ["for a family she left", { space_id: "fam", left_space: "fam", error: "Not sent." }]])(
+      "stops waiting once its bottle's save is %s: what she drank goes, without a link the API can't keep", async (_, stopped) => {
+        mock.api = server();
+        mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [{ ...bottle, ...stopped }, leftover] } as unknown as DeviceState;
+        await mount(); await flush();
+        expect(sent()).toEqual([["leftover", "bottle"], ["leftover", null]]);
+        expect(baby.state.outbox.map((m) => m.id)).toEqual(["m-bottle"]);
+      });
+    it("stops waiting behind a later edit of a bottle whose save stopped, since that edit queues behind it for good", async () => {
+      mock.api = server();
+      const edit = { ...bottle, id: "m-bottle-2", record: { ...bottle.record, data: { ...bottle.record.data, amount: 40 } } };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [{ ...bottle, error: "Some details need review." }, edit, leftover] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(sent()).toEqual([["leftover", "bottle"], ["leftover", null]]);
+      expect(baby.state.outbox.map((m) => m.id)).toEqual(["m-bottle", "m-bottle-2"]);
+    });
+    it("shows the refusal of the feed without its bottle, not the bottle refusal that came first", async () => {
+      mock.api = { ...base(), save: vi.fn(async (value: any) => {
+        throw value.data.from_bottle ? new ApiError("Choose a formula bottle for the same baby.", 422, false, "bottle_link") : new ApiError("Amount is too large.", 422);
+      }) };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [leftover] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(sent()).toEqual([["leftover", "bottle"], ["leftover", null]]);
+      expect(baby.state.outbox[0].error).toContain("Amount is too large.");
+      expect((baby.state.outbox[0] as any).record.data).not.toHaveProperty("from_bottle");
+    });
+    it("Undo on the bottle never takes the leftover feed with it: that saves without its link", async () => {
+      mock.api = server();
+      const held = { ...bottle, hold_until: new Date(Date.now() + 10_000).toISOString() };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [held, leftover] } as unknown as DeviceState;
+      await mount(); await flush();
+      let taken = false;
+      await act(async () => { taken = await takeBack(baby, ["m-bottle"]); await settle(); });
+      expect(taken).toBe(true);
+      expect(baby.state.outbox.map((m) => m.id)).toEqual(["m-leftover"]);
+      await act(async () => { await baby.sync(); await settle(); });
+      expect(sent()).toEqual([["leftover", "bottle"], ["leftover", null]]);
+      expect(baby.state.outbox).toEqual([]);
+    });
+  });
   describe("a caregiver's change to a parent's own visit, which the API refuses for good (Dec 10)", () => {
     const visit = { ...optimisticRecord({ id: "visit", kind: "event", title: "Kami's checkup", body: "", child_id: null, occurred_at: "2026-11-04T00:00:00.000Z",
       data: { timezone: "UTC", category: "appointment" } }), revision: 2 };

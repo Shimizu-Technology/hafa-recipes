@@ -12,9 +12,12 @@ it cancelled or threw away, in ``rounds``, ``round_ms`` and ``model_calls``.
 
 import json
 import logging
+import re
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+
+from pydantic import BaseModel, RootModel, ValidationError
 
 logger = logging.getLogger(__name__)
 EVENT = "baby_ask_timing"
@@ -26,6 +29,10 @@ REASONS = frozenset({
 })
 PHASES = ("pre_model", "question_check", "answer_check", "research", "publish")
 UNKNOWN_TOOL = "unknown"
+# Words the server chose, so a failure's reason can never carry what a person or model wrote.
+_CLASS = re.compile(r"[A-Z][A-Za-z0-9_]{0,63}")
+_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_REASON = re.compile(r"[A-Za-z0-9_.:]{1,160}")
 _current: ContextVar["AskTiming | None"] = ContextVar("baby_ask_timing", default=None)
 
 
@@ -38,10 +45,18 @@ def _int(value):
 
 
 class AskTiming:
+    """One question's line.
+
+    On an ``error`` or ``timeout``, ``status`` is the HTTP status the phone got, and ``reason`` is what failed first,
+    from ``failure_reason``: the exception's class and its code, such as ``BudgetError:workouts_ai_usage_invalid`` or
+    ``ProviderUnavailable:ValidationError:citation_ids.too_long``. On a ``refused`` outcome ``reason`` is one of
+    ``REASONS``. Neither ever holds what a person or model wrote.
+    """
+
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.started = clock()
-        self.path = self.outcome = self.reason = self.status = None
+        self.path = self.outcome = self.reason = self.status = self.failure = None
         self.attempts = 1
         self.phases, self.open = {}, {}
         self.rounds, self.tools = [], []
@@ -53,7 +68,7 @@ class AskTiming:
     def restart(self):
         """A retry after the library changed: the same question, so the clock runs on, but its outcome is the retry's."""
         self.attempts += 1
-        self.outcome = self.reason = self.status = None
+        self.outcome = self.reason = self.status = self.failure = None
         self.close()
         now = self.clock()
         self.reached_model(now)  # A first attempt that never reached a model keeps its time.
@@ -95,6 +110,8 @@ class AskTiming:
             fields["reason"] = self.reason
         if fields["outcome"] == "error" and _int(self.status):
             fields["status"] = self.status
+        if fields["outcome"] in {"error", "timeout"} and isinstance(self.failure, str) and _REASON.fullmatch(self.failure):
+            fields["reason"] = self.failure
         if self.usage_seen:
             fields["input_tokens"] = self.input_tokens
             fields["cached_tokens"] = self.cached_tokens
@@ -179,9 +196,91 @@ def refused(reason):
     _quietly(mark)
 
 
+# A placeholder _REASON allows, where a name isn't the server's own.
+_UNNAMED = "_"
+
+
+def _named(title):
+    """Every model with this class name: the error carries only its title."""
+    found, waiting = set(), [BaseModel]
+    while waiting:
+        for model in waiting.pop().__subclasses__():
+            waiting.append(model)
+            if model.__name__ == title:
+                found.add(model)
+    return found
+
+
+def _declared(models, name):
+    """Whether ``name`` is plainly a field every model with that title declares: by its own name, with no other field
+    aliased to it, and not a ``RootModel``'s ``root``, which wraps data rather than naming it."""
+    return bool(models) and isinstance(name, str) and bool(_CODE.fullmatch(name)) and all(
+        not issubclass(model, RootModel) and name in model.model_fields
+        and not any(other != name and name in (field.alias, field.validation_alias) for other, field in model.model_fields.items())
+        for model in models)
+
+
+def _validation_code(failure):
+    """The broken top-level field and how it broke, by the schema's own names: never the input that broke it.
+
+    Only the first path segment can be named, and only when it is plainly a field the failing model declares. Everything
+    below it (a list index, a dict key, a word or a number such as a date or a phone number, a key the model added) is
+    ``_``, however the schema nests: the error type says how it broke, and the field says where.
+    """
+    errors = failure.errors(include_url=False, include_context=False, include_input=False)
+    if not errors:
+        return None
+    first = errors[0]
+    kind = first.get("type")
+    kind = kind if isinstance(kind, str) and _CODE.fullmatch(kind) else _UNNAMED
+    location = list(first.get("loc", ()))[:4]
+    if not location:
+        return kind
+    extra = kind == "extra_forbidden" and len(location) == 1
+    head = location[0] if not extra and _declared(_named(failure.title), location[0]) else _UNNAMED
+    return ".".join([head, *[_UNNAMED] * (len(location) - 1), kind])
+
+
+def failure_reason(failure):
+    """What failed, as ``Class`` or ``Class:code``: never a message, which may quote a person, a record or a model.
+
+    The code is a ``BudgetError``'s, an ``HTTPException`` detail's own ``code``, the field and error type of a
+    ``ValidationError``, or a provider failure's ``ask_reason``, which is this same function's word for what it stood in for.
+    """
+    try:
+        from fastapi import HTTPException
+
+        from app.domains.workouts.budget import BudgetError
+
+        kind = type(failure).__name__
+        kind = kind if _CLASS.fullmatch(kind) else "Exception"
+        code = None
+        if isinstance(failure, ValidationError):
+            code = _validation_code(failure)
+        elif isinstance(getattr(failure, "ask_reason", None), str):
+            code = failure.ask_reason if _REASON.fullmatch(failure.ask_reason) else None
+        elif isinstance(failure, BudgetError) and isinstance(failure.code, str) and _CODE.fullmatch(failure.code):
+            code = failure.code  # One of its fixed codes.
+        elif isinstance(failure, HTTPException) and isinstance(failure.detail, dict):
+            detail_code = failure.detail.get("code")
+            code = detail_code if isinstance(detail_code, str) and _CODE.fullmatch(detail_code) else None
+        elif _int(status := getattr(getattr(failure, "response", None), "status_code", None)):
+            code = f"http_{status}"  # httpx.HTTPStatusError: the provider's status, never its body.
+        reason = f"{kind}:{code}" if code else kind
+        return reason if _REASON.fullmatch(reason) else kind
+    except Exception:  # noqa: BLE001 - a reason is a nicety; the line still goes out.
+        return None
+
+
 def failed(failure):
-    """Called where the failure is still itself, before it becomes a generic 503."""
+    """Called where the failure is still itself, before it becomes a generic 503.
+
+    The status is the last one recorded, which is what the phone got. The reason is the first, which is what went wrong:
+    the generic 503 that follows never replaces it.
+    """
     def mark(timing):
+        if timing.failure is None:
+            timing.failure = failure_reason(failure)
         if isinstance(failure, TimeoutError):
             timing.outcome = "timeout"
             return

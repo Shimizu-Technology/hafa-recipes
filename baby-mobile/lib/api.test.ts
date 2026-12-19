@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { sourceRefusalMessages } from "./import-status";
-import { ApiError, ContactsChanged, askWorking, createBabyApi } from "./api";
+import { ApiError, ContactsChanged, askFailedMessage, askWorking, createBabyApi } from "./api";
 import { optimisticRecord } from "./models";
 const row = optimisticRecord({
   id: "record",
@@ -398,6 +398,14 @@ describe("daily AI limit privacy boundary", () => {
     const api = createBabyApi("https://service.example", async () => "token", () => true, transport);
     await expect(api.chat({ request_id: "question", message: "Saved?", scope: "all" }, 1))
       .rejects.toMatchObject({ status: 429, message: "Daily AI limit reached. Your originals and available text are saved. Try again later." });
+  });
+  it("says Ask couldn't answer, not that a change is safe on the phone, when the server fails a question", async () => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json(
+      { detail: "AI could not finish. Your question is saved; please retry." }, { status: 503 }));
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.chat({ request_id: "question", message: "Saved?", scope: "all" }, 1))
+      .rejects.toMatchObject({ status: 503, message: askFailedMessage });
+    await expect(api.save(row, 1)).rejects.toMatchObject({ status: 503, message: expect.stringContaining("could not save this change") });
   });
   it.each([
     { detail: "private response" },
@@ -882,6 +890,13 @@ it.each(["Related items must be in the same Baby space", "Unrelated validation",
   const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ detail }, { status: 422 })), api = createBabyApi("https://service.example", async () => "token", () => true, transport);
   const error = await api.save(row, 1).catch((error) => error);
   expect(error.reason).toBe(detail === "Related items must be in the same Baby space" ? "related_space" : undefined);
+  expect(error.message).not.toContain("provider text");
+});
+
+it.each(["Choose a formula bottle for the same baby", "Choose a visit for the same baby", "Choose a formula bottle for the same baby: provider text"])("marks only the exact leftover-bottle refusal: %s", async (detail) => {
+  const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ detail }, { status: 422 })), api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+  const error = await api.save(row, 1).catch((error) => error);
+  expect(error.reason).toBe(detail === "Choose a formula bottle for the same baby" ? "bottle_link" : undefined);
   expect(error.message).not.toContain("provider text");
 });
 

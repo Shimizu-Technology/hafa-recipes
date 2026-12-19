@@ -29,6 +29,9 @@ vi.mock("@/components/ui", () => ({
 }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/expecting-ask", () => ({ ExpectingProfile: "ExpectingProfile" }));
+// Only which baby, so nothing else of the baby's shows up in the rendered tree.
+vi.mock("@/components/usual-bottle", async () => { const { createElement } = await import("react");
+  return { UsualBottle: ({ child }: { child: Child }) => createElement("UsualBottle", { childId: child.id }) }; });
 vi.mock("@/components/stage-options", () => ({ StageOptions: "StageOptions" }));
 vi.mock("@/components/baby-overview", () => ({ BabyOverview: "BabyOverview" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: (props: { startOpen?: boolean; children: React.ReactNode }) => props.startOpen ? props.children : null }));
@@ -1167,4 +1170,15 @@ describe("switching between child homes (#1205)", () => {
     expect(button("Save profile")).toHaveLength(0);
     expect(f.child).not.toHaveBeenCalled();
   });
+});
+
+it("offers the usual formula bottle on a born baby's profile, saved apart from Save profile", async () => {
+  f.children = [saved({ birth_date: "2026-11-01" }), saved({ id: "due", name: "Bean", due_date: "2027-03-01" })];
+  f.params = { edit: "1", id: "kid" };
+  await open();
+  expect(view.root.findAll((n) => (n.type as unknown) === "UsualBottle").map((n) => n.props.childId)).toEqual(["kid"]);
+  act(() => view.unmount());
+  f.params = { edit: "1", id: "due" };
+  await open();
+  expect(view.root.findAll((n) => (n.type as unknown) === "UsualBottle")).toHaveLength(0);
 });

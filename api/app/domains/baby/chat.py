@@ -45,6 +45,7 @@ from app.domains.baby.lifecycle import digest, now, owned
 from app.domains.baby.models import BabyChild, BabyConversation, BabyMessage, BabyRecord
 from app.domains.baby.provider import (
     DAILY_LIMIT_CODE,
+    MAX_CITATIONS,
     AnswerOutput,
     BabyProvider,
     ContextChanged,
@@ -1340,7 +1341,8 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
                 "excerpt": displays[identifier],
                 "kind": allowed[identifier]["kind"],
             }
-            for identifier in dict.fromkeys(result.citation_ids)
+            # Every one was checked above; a long list is only cut for showing.
+            for identifier in list(dict.fromkeys(result.citation_ids))[:MAX_CITATIONS]
         ]
         proposal = offered_proposal(result.proposal) if use_v2 else legacy_proposal(result.proposal)
         payload = {

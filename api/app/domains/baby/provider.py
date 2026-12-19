@@ -73,6 +73,8 @@ def budget_failure_message(failure):
 class ProviderUnavailable(Exception):
     """Content-free operational failure."""
 
+    ask_reason = None  # What it stands in for, from ask_timing.failure_reason: a class and code, never content.
+
 
 # Set inside one task, it is called with each reservation that task's Ask calls hold
 # (``ask_v2.alongside_question_check`` decides from the question check's whether a round may start beside it).
@@ -210,12 +212,28 @@ class ExtractionOutput(DomainModel):
     suggested_category: Any = None
 
 
+# A recap of a busy day cites every entry it read: 13 care logs in 24 hours once failed the whole answer at 12.
+# Above any answer's sources (the old path reads at most 66 records). An answer shows at most this many; chat.py cuts
+# the list only after every check has read all of it, so a bad ID late in a long list is still caught.
+MAX_CITATIONS = 100
+# Only a bound on a runaway reply: past it the reply fails, never a check.
+MAX_CITATIONS_READ = 1000
+
+
 class AnswerOutput(DomainModel):
     message: str = Field(min_length=1, max_length=12000)
-    citation_ids: list[str] = Field(default_factory=list, max_length=12)
+    citation_ids: list[str] = Field(default_factory=list, max_length=MAX_CITATIONS_READ)
     safety: str | None = None
     proposal: dict | None = None
     quotes: list[dict] = Field(default_factory=list)
+
+    @field_validator("citation_ids", mode="before")
+    @classmethod
+    def distinct_citations(cls, value):
+        """The same record cited twice is one citation. Nothing is cut here: the checks read every one."""
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            return list(dict.fromkeys(value))
+        return value
 
     @field_validator("safety", mode="before")
     @classmethod
@@ -247,7 +265,10 @@ RETRY_WINDOW_SECONDS = 20
 def provider_failure(failure):
     message = "AI could not finish; your original information is saved"
     status = failure.response.status_code if isinstance(failure, httpx.HTTPStatusError) else None
-    return ProviderBusy(message) if status == 429 or (status and status >= 500) else ProviderUnavailable(message)
+    error = ProviderBusy(message) if status == 429 or (status and status >= 500) else ProviderUnavailable(message)
+    # The cause is dropped (``from None``) so nothing it quotes travels on; the timing line keeps its name.
+    error.ask_reason = ask_timing.failure_reason(failure)
+    return error
 
 
 async def with_retries(capability, attempt):

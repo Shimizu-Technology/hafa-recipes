@@ -6,8 +6,12 @@ import logging
 import httpx
 import pytest
 from fastapi import HTTPException
+from pydantic import BaseModel, Field, RootModel, ValidationError
 
 from app.domains.baby import ask_timing, ask_tools, ask_v2
+from app.domains.baby.provider import AnswerOutput, ProviderUnavailable, provider_failure
+from app.domains.baby.schemas import RecordCreate
+from app.domains.workouts.budget import BudgetError
 from tests import test_baby_ask_v2 as v2_tests
 from tests import test_baby_integration as shared
 
@@ -109,13 +113,13 @@ async def test_a_timeout_stays_a_timeout_after_it_becomes_a_503(caplog):
     assert line["outcome"] == "timeout" and "status" not in line
 
 
-async def test_an_error_keeps_only_its_status(caplog):
+async def test_an_error_keeps_its_status_and_code_but_never_its_message(caplog):
     caplog.set_level(logging.WARNING, logger=LOGGER)
     with pytest.raises(HTTPException), ask_timing.question():
         raise HTTPException(429, {"code": "limit", "message": "secret detail"})
     line = only_line(caplog)
-    assert (line["outcome"], line["status"]) == ("error", 429)
-    assert_nothing_identifying(caplog, "secret detail", "limit")
+    assert (line["outcome"], line["status"], line["reason"]) == ("error", 429, "HTTPException:limit")
+    assert_nothing_identifying(caplog, "secret detail")
 
 
 def test_helpers_do_nothing_outside_a_question(caplog):
@@ -309,3 +313,151 @@ async def test_asking_the_same_question_again_logs_a_replay(baby_api, stub, capl
     assert [(line["outcome"], line["model_calls"] > 0) for line in timing_lines(caplog)] == [
         ("answered", True), ("replayed", False),
     ]
+
+
+# Why an Ask failed, without what anyone wrote. 2026-12-19 17:31Z: the line said status 503 and nothing else.
+
+
+def answer_failure(content):
+    try:
+        AnswerOutput.model_validate_json(content)
+    except Exception as failure:  # noqa: BLE001
+        return provider_failure(failure)
+    raise AssertionError("the answer was accepted")
+
+
+async def test_an_error_logs_the_first_failure_not_the_generic_503_it_became(caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    private = "Juniper fed at 3:15 from the left side"
+    failure = answer_failure('{"message": "%s", "safety": "%s"}' % (private, private))
+    with pytest.raises(HTTPException), ask_timing.question():
+        ask_timing.failed(failure)  # Where chat.py catches it, still itself.
+        raise HTTPException(503, "AI could not finish. Your question is saved; please retry.")
+    line = only_line(caplog)
+    assert (line["outcome"], line["status"]) == ("error", 503)  # The status is what the phone got.
+    assert line["reason"] == "ProviderUnavailable:ValidationError:safety.value_error"
+    assert_nothing_identifying(caplog, private, "Juniper", "left side")
+
+
+@pytest.mark.parametrize(("failure", "reason"), [
+    (BudgetError("workouts_ai_usage_invalid"), "BudgetError:workouts_ai_usage_invalid"),
+    (BudgetError("workouts_ai_attempt_cap_exceeded"), "BudgetError:workouts_ai_attempt_cap_exceeded"),
+    (HTTPException(503, "AI is temporarily unavailable; your library and journal remain available"), "HTTPException"),
+    (HTTPException(403, {"code": "Not A Code", "message": "private"}), "HTTPException"),
+    (ProviderUnavailable("AI processing is unavailable"), "ProviderUnavailable"),
+    (ValueError("Unsupported citation 0f0e1d2c private words"), "ValueError"),
+    (TimeoutError(), "TimeoutError"),
+])
+async def test_a_failure_is_named_by_its_class_and_code_only(caplog, failure, reason):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    with pytest.raises(type(failure)), ask_timing.question():
+        raise failure
+    line = only_line(caplog)
+    assert line["reason"] == reason
+    assert_nothing_identifying(caplog, "private", "0f0e1d2c", "library")
+
+
+def test_a_provider_failure_keeps_what_it_stood_in_for():
+    request = httpx.Request("POST", "https://api.openai.com/v1/responses")
+    busy = provider_failure(httpx.HTTPStatusError("private", request=request, response=httpx.Response(503, text="private")))
+    assert ask_timing.failure_reason(busy) == "ProviderBusy:HTTPStatusError:http_503"
+    broken = answer_failure("not json, private")
+    assert ask_timing.failure_reason(broken) == "ProviderUnavailable:ValidationError:json_invalid"
+    assert ask_timing.failure_reason(provider_failure(ValueError("Incomplete response"))) == "ProviderUnavailable:ValueError"
+
+
+class Entry(BaseModel):
+    title: str = ""
+    count: int = 0
+
+
+class Tally(BaseModel):
+    counts: dict[str, int] = {}
+    by_day: dict[int, int] = {}
+    by_name: dict[str, dict[int, str]] = {}
+    entries: dict[str, Entry] = {}
+    rows: list[Entry] | None = None
+    pair: tuple[list[int], dict[int, int]] = ([], {})
+    mixed: tuple[Entry, dict[str, int]] = (Entry(), {})
+    shown: list[int] = Field(default=[], alias="hidden")
+    hidden: dict[int, int] = Field(default={}, alias="shown")
+
+
+class RootDict(RootModel[dict[str, int]]):
+    pass
+
+
+def validation_failure(model, value):
+    try:
+        model.model_validate(value)
+    except ValidationError as failure:
+        return failure
+    raise AssertionError("the value was accepted")
+
+
+@pytest.mark.parametrize(("failure", "reason"), [
+    # A key the model added is the model's word: a name, a symptom. Its error type is the server's.
+    (validation_failure(AnswerOutput, {"message": "m", "baby_juniper_rash": "x"}), "ValidationError:_.extra_forbidden"),
+    (validation_failure(RecordCreate, {"kind": "journal", "title": "t", "occurred_at": "2026-12-19T00:00:00Z",
+                                       "baby_juniper_rash": 1}), "ValidationError:_.extra_forbidden"),
+    # A dict key is data too, whether its value or the key itself is what broke.
+    (validation_failure(Tally, {"counts": {"baby_juniper_rash": "many"}}), "ValidationError:counts._.int_parsing"),
+    (validation_failure(Tally, {"by_day": {"baby_juniper_rash": 1}}), "ValidationError:by_day._._.int_parsing"),
+    # A number key is data as much as a word: a date, a phone number. Negative or not, below a word key or not.
+    (validation_failure(Tally, {"by_day": {20260415: "many"}}), "ValidationError:by_day._.int_parsing"),
+    (validation_failure(Tally, {"by_day": {6715551234: "many"}}), "ValidationError:by_day._.int_parsing"),
+    (validation_failure(Tally, {"by_day": {-1: "many"}}), "ValidationError:by_day._.int_parsing"),
+    (validation_failure(Tally, {"by_name": {"baby_juniper": {20260415: 999}}}), "ValidationError:by_name._._.string_type"),
+    # A dict key that happens to be a field name of what the dict holds is still a key.
+    (validation_failure(Tally, {"entries": {"title": {"title": "ok", "count": "bad"}}}), "ValidationError:entries._._.int_parsing"),
+    # A list the schema declares, through Optional, keeps its index and the field below it.
+    (validation_failure(Tally, {"rows": [{"count": 1}, {"count": "bad"}]}), "ValidationError:rows._._.int_parsing"),
+    # A fixed tuple, a field another one is aliased to, and a RootModel's wrapped dict all stay unnamed below the top.
+    (validation_failure(Tally, {"pair": ([1], {20260415: "bad"})}), "ValidationError:pair._._.int_parsing"),
+    (validation_failure(Tally, {"mixed": ({"title": "a"}, {"title": "bad"})}), "ValidationError:mixed._._.int_parsing"),
+    (validation_failure(Tally, {"shown": {20260415: "bad"}}), "ValidationError:_._.int_parsing"),
+    (validation_failure(RootDict, {"root": "bad"}), "ValidationError:_.int_parsing"),
+    # A field the schema declares is still named; its list index is not.
+    (validation_failure(AnswerOutput, {"message": "m", "citation_ids": ["a", 7]}), "ValidationError:citation_ids._.string_type"),
+    # What failed on Dec 19: a field and its error type, which is all a reason needs.
+    (validation_failure(AnswerOutput, {"message": "m", "citation_ids": [f"id{i}" for i in range(1001)]}), "ValidationError:citation_ids.too_long"),
+])
+def test_a_validation_reason_names_only_the_schemas_own_fields(caplog, failure, reason):
+    assert ask_timing.failure_reason(failure) == reason
+    assert ask_timing.failure_reason(provider_failure(failure)) == f"ProviderUnavailable:{reason}"
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    with pytest.raises(ValidationError), ask_timing.question():
+        raise failure
+    assert only_line(caplog)["reason"] == reason
+    assert_nothing_identifying(caplog, "juniper", "rash")
+
+
+def test_a_reason_names_a_code_only_from_a_budget_error():
+    class Odd(Exception):
+        code = "baby_juniper_rash"
+
+    assert ask_timing.failure_reason(Odd()) == "Odd"
+
+    class OddDetail(Exception):
+        detail = {"code": "baby_juniper_rash"}
+
+    assert ask_timing.failure_reason(OddDetail()) == "OddDetail"
+
+
+def test_a_reason_that_could_carry_content_is_left_out():
+    failure = ProviderUnavailable("x")
+    failure.ask_reason = "said: Juniper fed"
+    assert ask_timing.failure_reason(failure) == "ProviderUnavailable"
+    odd = BudgetError("workouts_ai_usage_invalid")
+    odd.code = "Juniper fed"
+    assert ask_timing.failure_reason(odd) == "BudgetError"
+
+
+async def test_a_retry_logs_its_own_failure_not_the_first_attempts(caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    with pytest.raises(HTTPException), ask_timing.question():
+        ask_timing.failed(BudgetError("workouts_ai_budget_unavailable"))
+        with ask_timing.question():
+            ask_timing.failed(ProviderUnavailable("x"))
+            raise HTTPException(503)
+    assert only_line(caplog)["reason"] == "ProviderUnavailable"
