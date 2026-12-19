@@ -316,6 +316,24 @@ describe("Gentle auto-turn on Today's big photo (Leon, Dec 11, after build 77)",
     expect(badge()).toBe("3 of 3");
   });
 
+  it("opens the second photo from VoiceOver's double tap on it, and stays stopped after the viewer closes (review, #1265)", async () => {
+    vi.useFakeTimers();
+    setup("parent", pick("milestone", "moment", "journal"));
+    await mount(<Today />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs); });
+    expect(badge()).toBe("2 of 3");
+    await act(async () => { pages()[1].props.onAccessibilityTap(); });
+    const viewer = renderer!.root.find((n) => n.props.testID === "photo-viewer");
+    expect(viewer.props.initialScrollIndex).toBe(1);
+    expect(viewer.props.data[1].key).toBe("moment-file");
+    await act(async () => { renderer!.root.find((n) => n.props.accessibilityLabel === "Close").props.onPress(); });
+    expect(renderer!.root.findAll((n) => n.props.testID === "photo-viewer")).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 3); });
+    expect(badge()).toBe("2 of 3");
+    expect(mock.scrollToOffset).toHaveBeenCalledTimes(1);
+  });
+
   it("is off when Reduce Motion or a screen reader is on, and stops immediately when a screen reader turns on", async () => {
     vi.useFakeTimers();
     mock.reduced = true;
