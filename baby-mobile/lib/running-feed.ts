@@ -26,8 +26,8 @@ function checkLockScreen(b: Account, recordId: string) {
 /** How long the saved row offers Undo. VoiceOver needs longer to reach it and read it. */
 export const undoShown = (reader: boolean) => (reader ? 20_000 : 8000);
 /**
- * How long a feed tap stays on this phone before it syncs, so Undo can take it back: as long as Undo is on
- * screen, and a little more. The finish a server has accepted is terminal, by contract. It is durable the moment it's
+ * How long a feed's finish, a switch or a sleep's end stays on this phone before it syncs, so Undo can take it back: as
+ * long as Undo is on screen, and a little more. A new log isn't held (`logCare`). The finish a server has accepted is terminal, by contract. It is durable the moment it's
  * tapped, and keeps the time she tapped.
  */
 export const undoWindow = (reader: boolean) => undoShown(reader) + undoGrace;
@@ -79,8 +79,9 @@ function noTimer(state: DeviceState, childId: string | null) {
   if (activeTimer(state)?.child_id === childId) throw Error("A feeding timer is running. Finish it from the timer above.");
   return state;
 }
-export function startFeed(b: Account, record: ReturnType<typeof careWrite>, hold?: number) {
-  return logCare(b, record, (state) => noTimer(state, record.child_id), undefined, hold);
+/** A one-tap start: it goes at once, and Undo deletes it (`logCare`). Done, a switch and "It ended at…" still wait for Undo. */
+export function startFeed(b: Account, record: ReturnType<typeof careWrite>) {
+  return logCare(b, record, (state) => noTimer(state, record.child_id), undefined, true);
 }
 
 export type FeedControl = Exclude<FeedAction["action"], "start">;

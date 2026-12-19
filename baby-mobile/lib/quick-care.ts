@@ -16,6 +16,23 @@ function currentRevision(state: DeviceState, id: string, fallback = 0) {
   return state.records.find((row) => row.id === id)?.revision ?? fallback;
 }
 
+/**
+ * The revision Undo of a one-tap log deletes at: the last one its own changes made (the create, then any change from its
+ * saved row, `mine`), as `settled` remembers them. Never the row this phone has now: the other phone, the Lock Screen
+ * widget or a feed finished elsewhere may have changed it since, and deleting at their revision would wipe their change
+ * without asking. Then the API answers 409, and "Still delete?" asks her. While the create is still queued it's 0, and
+ * the sync loop steps the delete through the create and every change queued after it as each lands (`advancePending`).
+ */
+function ownRevision(state: DeviceState, created: string, mine: ReadonlySet<string>) {
+  const queued = (id: string) => state.outbox.some((m) => m.id === id);
+  if (queued(created)) return 0;
+  // A create always makes revision 1, even once `settled` has let it go. Then only one step at a time, as the sync loop
+  // steps (`advancePending`): a change of its own that landed on top of the other phone's revision made a gap, and
+  // deleting past that gap would wipe their change without asking.
+  const made = [...mine].flatMap((id) => queued(id) ? [] : [state.settled?.[id]?.made]).filter((n): n is number => n !== undefined).sort((x, y) => x - y);
+  return made.reduce((rev, next) => next === rev + 1 ? next : rev, state.settled?.[created]?.made ?? 1);
+}
+
 /** Queue a change built from the state at the moment it is committed, then sync. */
 async function queueLatest(b: Account, build: (state: DeviceState) => Mutation, alongside = (state: DeviceState) => state) {
   await b.commit((state) => addMutation(alongside(state), build(state)));
@@ -23,54 +40,67 @@ async function queueLatest(b: Account, build: (state: DeviceState) => Mutation, 
 }
 
 /**
- * A held new log, with whatever is queued after it on that log (a colour, a note, a new time), taken off this phone in one
- * write. Only while it's unsent: the sync loop marks it sent before its request begins, so until then it has reached nobody.
+ * A one-tap new log Undo can still take off this phone, with whatever is queued after it on that log (a colour, a note, a
+ * new time), in one write (`withoutChain`). Only while it's unsent: the sync loop marks it sent before its request begins,
+ * so until then it has reached nobody. Offline nothing begins, so there it's always taken back, and nothing is left to sync.
  */
-async function takeBackCreate(b: Pick<Account, "commit">, id: string, alongside = (state: DeviceState) => state) {
-  let taken = false;
-  await b.commit((state) => {
-    const queued = state.outbox.find((m) => m.id === id);
-    taken = queued?.type === "save" && !!queued.held_create && !queued.sent && !queued.attempts && !queued.conflict && !queued.error;
-    return taken ? alongside(withoutChain(state, queued!)) : state;
-  });
-  return taken;
+function unsentCreate(state: DeviceState, id: string) {
+  const queued = state.outbox.find((m) => m.id === id);
+  return queued?.type === "save" && !!queued.held_create && !queued.sent && !queued.attempts && !queued.conflict && !queued.error ? queued : undefined;
 }
 
-/** Undo's time on screen started again: the held log waits as long, so it still can't reach the other phone first. */
-export async function holdCreate(b: Pick<Account, "commit" | "state"> & { latest?: () => DeviceState }, recordId: string, until: number) {
-  const longer = (m: Mutation): m is Extract<Mutation, { type: "save" }> => m.type === "save" && !!m.held_create && m.record.id === recordId && !m.sent && !m.attempts && !!heldUntil(m) && heldUntil(m) < until;
-  // What this phone holds now, not the copy a screen rendered with: a log saved since, or a hold already extended, is in it.
-  if (!(b.latest?.() ?? b.state).outbox.some(longer)) return;
-  await b.commit((state) => (state.outbox.some(longer) ? { ...state, outbox: state.outbox.map((m) => (longer(m) ? { ...m, hold_until: new Date(until).toISOString() } : m)) } : state));
-}
+/** Undo of a saved log. `mine` takes the ids of changes its saved row queues on it, so its delete can follow them (`ownRevision`). */
+export type SavedUndo = (() => Promise<void>) & { mine: Set<string> };
 
-/** A held log goes now, though its Undo still shows: she's fixing it, and what she saves would otherwise wait behind it. */
-export async function releaseCreate(b: Pick<Account, "commit" | "state" | "sync"> & { latest?: () => DeviceState }, recordId: string) {
-  const held = (m: Mutation) => m.type === "save" && !!m.held_create && m.record.id === recordId && !m.sent && !!heldUntil(m);
-  if (!(b.latest?.() ?? b.state).outbox.some(held)) return;
-  await b.commit((state) => ({ ...state, outbox: state.outbox.map((m) => (held(m) ? { ...m, hold_until: new Date().toISOString() } : m)) }));
-  void b.sync();
-}
-
-/** Undo takes back a held save (`held`) that hasn't gone yet. Otherwise it queues an ordinary delete after the save. The outbox
- * applies them in order, so an unsynced save and its undo cancel locally and a synced one is removed at its current revision. */
-export function undoSaved(b: Account, record: BabyRecord | RecordWrite, alongside?: (state: DeviceState) => DeviceState, held?: string) {
+/**
+ * Undo takes a one-tap save (`created`) off this phone if its request hasn't begun. Otherwise it queues an ordinary delete
+ * after the save. The outbox sends them in order, so a save still on its way lands first and is then removed at the
+ * revision it made: no log is left behind, and it's deleted once. It runs once: a second tap, or one while the first is
+ * still being written, does nothing, so it can't queue a delete for a log already taken back, or change `alongside` twice.
+ * `label` names the log in "Still delete?".
+ */
+export function undoSaved(b: Account, record: BabyRecord | RecordWrite, alongside?: (state: DeviceState) => DeviceState, created?: string,
+  label = record.title?.trim() || kindName[record.kind]): SavedUndo {
   const id = Crypto.randomUUID(),
-    generation = b.state.bootstrap!.generation;
-  return async () => {
-    if (held && (await takeBackCreate(b, held, alongside))) return;
-    await queueLatest(b, (state) => ({
-      id,
-      generation,
-      type: "delete",
-      record: {
-        created_at: "",
-        updated_at: "",
-        ...record,
-        revision: currentRevision(state, record.id, record.revision ?? 0),
-      } as BabyRecord,
-    }), alongside);
+    generation = b.state.bootstrap!.generation,
+    mine = new Set<string>();
+  // Set in the write itself, so an Undo queued behind this one already knows. A write that fails leaves it as it was.
+  let done = false;
+  const write = async (change: (state: DeviceState) => DeviceState | null) => {
+    let ours = false;
+    try {
+      await b.commit((state) => {
+        const next = done ? null : change(state);
+        if (next) done = ours = true;
+        return next ?? state;
+      });
+    } catch (e) { if (ours) done = false; throw e; }
   };
+  const undo = async () => {
+    if (done) return;
+    let deleting = false;
+    // One write either takes the unsent create back or queues the delete, so a failed write can't leave half of each.
+    await write((state) => {
+      const queued = created ? unsentCreate(state, created) : undefined,
+        next = (alongside ?? ((s: DeviceState) => s))(queued ? withoutChain(state, queued) : state);
+      if (queued) return next;
+      deleting = true;
+      return addMutation(next, {
+        id,
+        generation,
+        type: "delete",
+        label,
+        record: {
+          created_at: "",
+          updated_at: "",
+          ...record,
+          revision: created ? ownRevision(state, created, mine) : currentRevision(state, record.id, record.revision ?? 0),
+        } as BabyRecord,
+      });
+    });
+    if (deleting && done) void b.sync();
+  };
+  return Object.assign(undo, { mine });
 }
 
 export function careWrite(kind: Kind, childId: string | null, data: RecordData, occurredAt = new Date()): RecordWrite {
@@ -87,13 +117,14 @@ export function careWrite(kind: Kind, childId: string | null, data: RecordData, 
 
 /** Save a care entry in one tap and return its undo. `alongside` changes device state in the
  * same write (a feeding timer), so the entry and that change land or fail together; `undone` does the same for its undo.
- * With `hold`, it waits on this phone that long, as long as its Undo shows, so Undo never reaches the other phone. */
-export async function logCare(b: Account, record: RecordWrite, alongside?: (state: DeviceState) => DeviceState, undone?: (state: DeviceState) => DeviceState, hold?: number) {
+ * It goes at once, so the other phone has it in seconds (E2, Leon, Dec 20). `oneTap` marks it as Undo's to take back while
+ * its request hasn't begun; after that Undo deletes it, so the other phone may see it briefly before it goes. */
+export async function logCare(b: Account, record: RecordWrite, alongside?: (state: DeviceState) => DeviceState, undone?: (state: DeviceState) => DeviceState, oneTap?: boolean): Promise<SavedUndo> {
   const mutation: Mutation = { id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: [],
-    ...(hold ? { hold_until: new Date(Date.now() + hold).toISOString(), held_create: true } : {}) };
+    ...(oneTap ? { held_create: true } : {}) };
   if (alongside) await queueLatest(b, () => mutation, alongside);
   else await b.queue(mutation);
-  return undoSaved(b, record, undone, hold ? mutation.id : undefined);
+  return undoSaved(b, record, undone, oneTap ? mutation.id : undefined);
 }
 
 /** End or End both found the running sleeps changed under it, so it ended none. The toast is read out with VoiceOver on. */
@@ -225,8 +256,10 @@ export function keepChanged(b: Pick<Account, "commit">, id: string) {
  * Change a saved entry's time, note or details. Built inside the write from the newest local copy, queued changes
  * included, so changes made seconds apart all land rather than each undoing the one before.
  */
-export async function amendCare(b: Account, id: string, change: (record: BabyRecord) => Partial<Pick<BabyRecord, "body" | "occurred_at" | "data">>) {
-  const mutation = Crypto.randomUUID(), generation = b.state.bootstrap!.generation;
+export async function amendCare(b: Account, id: string, change: (record: BabyRecord) => Partial<Pick<BabyRecord, "body" | "occurred_at" | "data">>,
+  /** Its id, known before it's queued, so a saved row's Undo can follow it (`SavedUndo.mine`). */
+  mutation = Crypto.randomUUID()) {
+  const generation = b.state.bootstrap!.generation;
   await b.commit((state) => {
     const record = pendingRecords(state).find((row) => row.id === id);
     // Files still waiting to upload go with it, so this save, now the latest, doesn't drop a photo she hasn't taken off.
