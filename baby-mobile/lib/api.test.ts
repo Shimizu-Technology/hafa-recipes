@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { sourceRefusalMessages } from "./import-status";
 import { ApiError, ContactsChanged, createBabyApi } from "./api";
-import { optimisticRecord } from "./models";
+import { ASK_ACTIONS_WORDING, optimisticRecord } from "./models";
 const row = optimisticRecord({
   id: "record",
   kind: "journal",
@@ -696,7 +696,7 @@ describe("the client level", () => {
     const queued = () => {
       const pending: ((response: Response) => void)[] = [];
       const api = createBabyApi("https://api.test", async () => "token", () => true, () => new Promise<Response>((resolve) => pending.push(resolve)), () => live as never);
-      const answer = async (index: number, value: object) => { await vi.waitFor(() => expect(pending.length).toBeGreaterThan(index)); pending[index](Response.json(value)); };
+      const answer = async (index: number, value: object, status = 200) => { await vi.waitFor(() => expect(pending.length).toBeGreaterThan(index)); pending[index](Response.json(value, { status })); };
       return { api, answer };
     };
     it("of two bootstraps, drops the earlier-sent one's answer if it lands after the later one's, so a taken-back grant can't return", async () => {
@@ -746,6 +746,224 @@ describe("the client level", () => {
       const after = api.bootstrap();
       await reply(2, answer([]));
       expect(api.bootstrapOrder(await after)).toBe(3);
+    });
+    describe("Ask's reviewed changes (#1214)", () => {
+      const granted = { consent_version: 1, granted: true, offered: true, state: "1.1.1" };
+      it.each(["1.1.2", "1.1.3"])("an older read at %s cannot replace a paused withdrawal before a queued grant saves", async state => {
+        const { api, answer: send } = queued();
+        const initial = api.bootstrap();
+        await send(0, { ...answer([]), ask_actions: { ...granted, granted: false } });
+        await initial;
+        const grant = api.grantAskActions("1.1.1", 1);
+        await send(1, { ...granted, state: "1.1.2" });
+        await grant;
+        const earlier = api.readBootstrap(), paused = api.bootstrap();
+        await send(3, answer([]));
+        await paused;
+        const count = api.bootstrapsAnswered();
+        await send(2, { ...answer([]), ask_actions: { ...granted, state } });
+        await expect(earlier).rejects.toMatchObject({ status: 410, local: true });
+        expect(api.observedConsent()).toBeUndefined();
+        if (state === "1.1.2") expect(api.bootstrapsAnswered()).toBe(count);
+      });
+      it.each([true, false])("keeps the higher server revision across overlapping reads (revocation arrives first %s)", async first => {
+        const { api, answer: send } = queued();
+        const initial = api.bootstrap();
+        await send(0, { ...answer([]), ask_actions: granted });
+        await initial;
+        const a = api.bootstrap(), b = api.bootstrap();
+        const revoked = { ...answer([]), ask_actions: { ...granted, state: "1.1.2", granted: false } };
+        if (first) {
+          await send(1, revoked);
+          await a;
+          await send(2, { ...answer([]), ask_actions: granted });
+          await expect(b).rejects.toMatchObject({ code: "consent_reread" });
+        } else {
+          await send(2, { ...answer([]), ask_actions: granted });
+          const pending = await b;
+          await send(1, revoked);
+          // Reread the whole account instead of trusting older membership data.
+          await send(3, revoked);
+          await expect(a).resolves.toMatchObject({ ask_actions: revoked.ask_actions });
+          expect(api.consentOrdered(pending)).toBe(false);
+        }
+      });
+      it.each([
+        ["a grant", (api: ReturnType<typeof createBabyApi>) => api.grantAskActions("1.1.0", 1), granted],
+        ["a revoke", (api: ReturnType<typeof createBabyApi>) => api.revokeAskActions(1), { granted: false }],
+        ["AI turned off", (api: ReturnType<typeof createBabyApi>) => api.profile({ ai_consent: false, auto_process_shares: false }, 1), { ai_consent: false }],
+      ])("drops a bootstrap sent before %s that answers after it, so a delayed sync can't undo it on this phone", async (_, write, reply) => {
+        const { api, answer: send } = queued();
+        const initial = api.bootstrap();
+        await send(0, answer([]));
+        await initial;
+        const sentBefore = api.bootstrap(), saving = write(api);
+        await send(2, reply);
+        await saving;
+        await send(1, { ...answer([]), ask_actions: { ...granted, granted: reply !== granted, state: "1.1.0" } });
+        await expect(sentBefore).rejects.toMatchObject({ status: 410, local: true, code: "consent_reread" });
+        // Consent's own fence: a family's removal fence (and with it labor and access) is untouched.
+        expect(api.bootstrapFence()).toBe(0);
+        const after = api.bootstrap();
+        await send(3, answer([]));
+        expect(api.bootstrapOrder(await after)).toBe(3);
+      });
+      it.each([
+        ["revoked on another phone after it", "1.1.2", true],
+        ["read before it landed", "1.1.0", false],
+      ])("keeps a bootstrap sent while a grant was out only if its state isn't older: %s", async (_, state, kept) => {
+        const { api, answer: send } = queued();
+        const initial = api.bootstrap();
+        await send(0, answer([]));
+        await initial;
+        const grant = api.grantAskActions("1.1.0", 1), during = api.bootstrap();
+        await send(1, granted);
+        await grant;
+        await send(2, { ...answer([]), ask_actions: { ...granted, granted: false, state } });
+        if (kept) await expect(during).resolves.toMatchObject({ ask_actions: { granted: false, state } });
+        else await expect(during).rejects.toMatchObject({ status: 410, local: true, code: "consent_reread" });
+        expect(api.bootstrapsAnswered()).toBe(kept ? 2 : 1);
+      });
+      it.each([["the grant answers first", true], ["the bootstrap answers first", false]])(
+        "keeps a bootstrap sent before a grant but read after a revoke on another phone: %s", async (_, grantFirst) => {
+          const { api, answer: send } = queued();
+          const initial = api.bootstrap();
+          await send(0, answer([]));
+          await initial;
+          // Sent before the grant, its read held up until after the grant and another phone's revoke.
+          const delayed = api.bootstrap(), grant = api.grantAskActions("1.1.0", 1);
+          const revoked = { ...answer([]), ask_actions: { ...granted, granted: false, state: "1.1.2" } };
+          if (grantFirst) {
+            await send(2, granted);
+            await grant;
+            await send(1, revoked);
+          } else {
+            await send(1, revoked);
+            await send(2, granted);
+            await grant;
+          }
+          await expect(delayed).resolves.toMatchObject({ ask_actions: { granted: false, state: "1.1.2" } });
+          expect(api.consentOrdered(await delayed)).toBe(true);
+        });
+      it.each([
+        ["leaves out Ask's changes (paused, then revoked)", { ...answer([]) }],
+        ["holds no state to compare", { ...answer([]), ask_actions: { consent_version: 1, granted: false } }],
+      ])("rereads, never guesses, a bootstrap sent before a grant answered that %s", async (_, reply) => {
+        const { api, answer: send } = queued();
+        const delayed = api.bootstrap(), grant = api.grantAskActions("1.1.0", 1);
+        await send(1, granted);
+        await grant;
+        await send(0, reply);
+        await expect(delayed).rejects.toMatchObject({ status: 410, local: true, code: "consent_reread" });
+        const fresh = api.bootstrap();
+        await send(2, reply);
+        await expect(fresh).resolves.toMatchObject({ generation: 1 });
+      });
+      it("tells a merge already under way that a consent change answered since its bootstrap was taken", async () => {
+        const { api, answer: send } = queued();
+        const taken = api.bootstrap();
+        await send(0, { ...answer([]), ask_actions: { ...granted, granted: false, state: "1.1.0" } });
+        const merging = await taken;
+        expect(api.consentOrdered(merging)).toBe(true);
+        const off = api.profile({ ai_consent: false, auto_process_shares: false }, 1);
+        await send(1, { ai_consent: false });
+        await off;
+        expect(api.consentOrdered(merging)).toBe(false);
+      });
+      it("fences on a consent change that failed too, since it may have landed", async () => {
+        const { api, answer: send } = queued();
+        const sentBefore = api.bootstrap(), off = api.profile({ ai_consent: false }, 1);
+        await send(1, { detail: "boom" }, 500);
+        await expect(off).rejects.toMatchObject({ status: 500 });
+        await send(0, answer([]));
+        await expect(sentBefore).rejects.toMatchObject({ code: "consent_reread" });
+      });
+      it.each([
+        [422, "Review the current permission for changes before accepting it", "ask_actions_review", /Review Ask’s answers permission first/],
+        [403, { code: "ask_actions_unavailable" }, "ask_actions_unavailable", /can’t prepare changes for this account right now/],
+      ])("says what to do when a grant is refused with %s", async (status, detail, code, words) => {
+        const api = createBabyApi("https://api.test", async () => "token", () => true, async () =>
+          Response.json({ detail }, { status }), () => live as never);
+        const refused = api.grantAskActions("1.1.0", 1);
+        await expect(refused).rejects.toMatchObject({ status, local: false, code });
+        await expect(api.grantAskActions("1.1.0", 1)).rejects.toThrow(words);
+      });
+      it("leaves bootstraps alone for any other profile save", async () => {
+        const { api, answer: send } = queued();
+        const sentBefore = api.bootstrap(), saving = api.profile({ display_name: "Kai" }, 1);
+        await send(1, { display_name: "Kai" });
+        await saving;
+        await send(0, answer([]));
+        await expect(sentBefore).resolves.toMatchObject({ generation: 1 });
+      });
+      it.each([[{ ai_consent: true }], [{ auto_process_shares: true }]])("orders AI turned on, or shares processed automatically, like AI off: %o", async (change) => {
+        const { api, answer: send } = queued();
+        const sentBefore = api.bootstrap(), saving = api.profile(change, 1);
+        await send(1, change);
+        await saving;
+        await send(0, answer([]));
+        await expect(sentBefore).rejects.toMatchObject({ code: "consent_reread" });
+      });
+      it("does not trust a grant after the overlapping AI-off reply arrived first", async () => {
+        const { api, answer: send } = queued();
+        const delayed = api.bootstrap(), off = api.profile({ ai_consent: false }, 1);
+        const grant = api.grantAskActions("1.1.0", 1);
+        await send(1, { ai_consent: false });
+        await expect(off).rejects.toMatchObject({ code: "ask_actions_superseded" });
+        await send(2, granted);
+        await expect(grant).rejects.toMatchObject({ code: "ask_actions_superseded" });
+        await send(0, { ...answer([]), ask_actions: granted });
+        await expect(delayed).rejects.toMatchObject({ code: "consent_reread" });
+      });
+      it.each([200, 503])("a late AI-off response (%s) retires a concurrent grant's bootstrap proof", async status => {
+        const { api, answer: send } = queued();
+        const delayed = api.bootstrap();
+        const off = api.profile({ ai_consent: false, auto_process_shares: false }, 1);
+        const grant = api.grantAskActions("1.1.0", 1);
+        await send(2, granted);
+        await grant;
+        await send(1, { ai_consent: false }, status);
+        await expect(off).rejects.toMatchObject({ code: "ask_actions_superseded" });
+        await send(0, { ...answer([]), ask_actions: granted });
+        await expect(delayed).rejects.toMatchObject({ code: "consent_reread" });
+      });
+      it("rejects an AI-off reply arriving after a later AI-on reply", async () => {
+        const { api, answer: send } = queued();
+        const off = api.profile({ ai_consent: false }, 1), on = api.profile({ ai_consent: true }, 1);
+        await send(1, { ai_consent: true });
+        await expect(on).resolves.toMatchObject({ ai_consent: true });
+        await send(0, { ai_consent: false });
+        await expect(off).rejects.toMatchObject({ code: "ask_actions_superseded" });
+      });
+      it("sets aside a grant's answer that lands after a later revoke's, rather than turning it back on here", async () => {
+        const { api, answer: send } = queued();
+        const grant = api.grantAskActions("1.1.0", 1), revoke = api.revokeAskActions(1);
+        await send(1, { granted: false });
+        await expect(revoke).resolves.toEqual({ granted: false });
+        await send(0, granted);
+        await expect(grant).rejects.toMatchObject({ local: true, code: "ask_actions_superseded" });
+      });
+      it("accepts only its own bundled wording, against the state the disclosure opened on, and names it as its capability", async () => {
+        const sent: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
+        const api = createBabyApi("https://api.test", async () => "token", () => true, async (url, init) => {
+          sent.push({ url, method: init?.method, headers: init!.headers as Record<string, string>, body: init?.body as string });
+          return Response.json(granted);
+        }, () => live as never);
+        await api.grantAskActions("7.3.2", 1);
+        expect(sent[0].method).toBe("PUT");
+        expect(sent[0].headers["X-Baby-Ask-Actions"]).toBe(String(ASK_ACTIONS_WORDING));
+        expect(JSON.parse(sent[0].body!)).toEqual({ acknowledge_version: ASK_ACTIONS_WORDING, state: "7.3.2" });
+        await api.bootstrap();
+        expect(sent[1].headers["X-Baby-Ask-Actions"]).toBe(String(ASK_ACTIONS_WORDING));
+        await api.records({});
+        expect(sent[2].headers["X-Baby-Ask-Actions"]).toBeUndefined();
+      });
+      it("says when the permission changed since the disclosure opened", async () => {
+        const api = createBabyApi("https://api.test", async () => "token", () => true, async () =>
+          Response.json({ detail: { code: "ask_actions_changed", message: "server words" } }, { status: 409 }), () => live as never);
+        await expect(api.grantAskActions("1.1.0", 1)).rejects.toMatchObject({ status: 409, local: false, code: "ask_actions_changed",
+          message: "This permission changed. Review it again before allowing changes." });
+      });
     });
     it("refuses an answer naming a space at an older access_version than one already seen at that generation", async () => {
       const { api, answers } = wire(() => live);

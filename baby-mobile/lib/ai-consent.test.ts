@@ -1,26 +1,42 @@
+import { Platform } from "react-native";
 import { beforeEach, expect, it, vi } from "vitest";
 
 type Button = { text: string; onPress?: () => void };
-const alert = vi.hoisted(() => ({ calls: [] as { buttons: Button[]; options?: { onDismiss?: () => void } }[] }));
+const alert = vi.hoisted(() => ({ calls: [] as { title: string; body: string; buttons: Button[]; options?: { onDismiss?: () => void } }[] }));
 vi.mock("react-native", () => ({
-  Alert: { alert: (_title: string, _body: string, buttons: Button[], options?: { onDismiss?: () => void }) => {
-    alert.calls.push({ buttons, options });
+  Platform: { OS: "ios" },
+  Alert: { alert: (title: string, body: string, buttons: Button[], options?: { onDismiss?: () => void }) => {
+    alert.calls.push({ title, body, buttons, options });
   } },
 }));
 
-import { AI_CONSENT_BODY, ASK_CONSENT_BODY, acknowledgeAsk, consentCopy, ensureAiConsent, needsAskAcknowledgment } from "./ai-consent";
+import { confirmAiConsent, commitConsent, ASK_ACTIONS_BODY, ASK_ACTIONS_TITLE, confirmAskActions, AI_CONSENT_BODY, ASK_CONSENT_BODY, acknowledgeAsk, consentCopy, ensureAiConsent, needsAskAcknowledgment } from "./ai-consent";
 
 function baby(consent: boolean, profileSave = vi.fn(async (value: { ai_consent: boolean }) => ({ ...value }))) {
   const state = { bootstrap: { generation: 3, profile: { ai_consent: consent, display_name: "Kai" } } };
   return {
     state,
-    api: { profile: profileSave },
+    api: { profile: profileSave, lease: () => 0, bootstrapsAnswered: () => 0 },
+    current: () => true,
+    sync: vi.fn(async () => undefined),
     commit: vi.fn(async (change: (s: typeof state) => typeof state) => { Object.assign(state, change(state)); }),
   } as never as Parameters<typeof ensureAiConsent>[0] & { state: typeof state; api: { profile: typeof profileSave } };
 }
 const press = (label: string) => alert.calls.at(-1)!.buttons.find((button) => button.text === label)!.onPress!();
 
 beforeEach(() => { alert.calls = []; });
+
+it.each(["Allow changes", "Keep off", "dismiss"])("asks separately before allowing record changes: %s", async choice => {
+  const result = confirmAskActions();
+  expect(alert.calls).toHaveLength(1);
+  expect(alert.calls[0]).toMatchObject({ title: ASK_ACTIONS_TITLE, body: ASK_ACTIONS_BODY });
+  expect(alert.calls[0].body).toContain("Nothing is saved until");
+  // Who sees a confirmed change, caregivers included, before anyone grants it.
+  expect(alert.calls[0].body).toContain("as do caregivers for the entries they can see");
+  if (choice === "dismiss") alert.calls[0].options!.onDismiss!();
+  else press(choice);
+  await expect(result).resolves.toBe(choice === "Allow changes");
+});
 
 it("proceeds without asking when permission already exists", async () => {
   const b = baby(true);
@@ -116,4 +132,48 @@ it("turning AI on while the new Ask is on counts as seeing its words, and not be
   press("Allow processing");
   await plain;
   expect(off.api.profile).toHaveBeenCalledWith(expect.not.objectContaining({ acknowledge_ai_consent_version: expect.anything() }), 3);
+});
+
+it("retires the old action state and requests a fresh one when Ask enables AI", async () => {
+  const b = baby(false);
+  Object.assign(b.state.bootstrap, { ask_actions: { consent_version: 1, state: "3.0.0", granted: false } });
+  const on = ensureAiConsent(b);
+  press("Allow processing");
+  await expect(on).resolves.toBe(true);
+  expect(b.state.bootstrap.ask_actions?.state).toBeUndefined();
+  expect(b.sync).toHaveBeenCalledOnce();
+});
+
+it.each(["3.1.3", undefined])("skips a queued grant when a newer read has answered but hasn't persisted (%s)", async state => {
+  const b = baby(true);
+  Object.assign(b.state.bootstrap, { ask_actions: { state: "3.1.1", granted: false } });
+  let answered = 0;
+  Object.assign(b.api, { bootstrapsAnswered: () => answered, observedConsent: () => state });
+  const commit = b.commit;
+  b.commit = async (...args) => {
+    answered++;
+    return commit(...args);
+  };
+  const applied = await commitConsent(b, 3, async () => ({ state: "3.1.2", consent_version: 1, granted: true }),
+    (now, result) => ({ ...now, ask_actions: result }), result => result.state);
+  expect(applied).toBe(false);
+  expect(b.state.bootstrap.ask_actions?.granted).toBe(false);
+  expect(b.sync).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])("settles both web disclosures without waiting on native alerts (%s)", async accepted => {
+  const dialog = vi.fn(() => accepted);
+  vi.stubGlobal("confirm", dialog);
+  const os = Platform.OS;
+  try {
+    Object.assign(Platform, { OS: "web" });
+    await expect(confirmAskActions()).resolves.toBe(accepted);
+    await expect(confirmAiConsent(ASK_CONSENT_BODY)).resolves.toBe(accepted);
+    expect(dialog).toHaveBeenNthCalledWith(1, expect.stringContaining(ASK_ACTIONS_BODY));
+    expect(dialog).toHaveBeenNthCalledWith(2, expect.stringContaining(ASK_CONSENT_BODY));
+    expect(alert.calls).toHaveLength(0);
+  } finally {
+    Object.assign(Platform, { OS: os });
+    vi.unstubAllGlobals();
+  }
 });

@@ -1124,3 +1124,15 @@ describe("labor_association cache sanitization and device text backup (#1114)", 
     expect(backup.drafts.own).toEqual(ownDraft);
   });
 });
+
+it("drops stale action permission when any profile save reports AI off or re-enables it", () => {
+  const state = phone([personal, family]);
+  const off = { ...state.bootstrap!, ask_actions: { consent_version: 1, granted: true, state: "before" } };
+  const on = { ...off, profile: { ...off.profile, ai_consent: true } };
+  const saved = sanitizeFamilyAccess({ ...state, bootstrap: off }, { previous: { ...state, bootstrap: on } });
+  expect(saved.bootstrap!.ask_actions?.granted).toBe(false);
+  const previous = { ...state, bootstrap: off };
+  expect(sanitizeFamilyAccess({ ...state, bootstrap: on }, { previous }).bootstrap!.ask_actions?.granted).toBe(false);
+  const fresh = { ...on, ask_actions: { ...on.ask_actions, state: "new" } };
+  expect(sanitizeFamilyAccess({ ...state, bootstrap: fresh }, { previous }).bootstrap!.ask_actions?.granted).toBe(true);
+});

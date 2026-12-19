@@ -115,6 +115,13 @@ export function filterCallSheetSymptoms(
 
 /** Filter the proposed state before any caller can publish or persist it. */
 export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptions): DeviceState {
+  // Every profile save passes here, including shares and chat. Turning AI
+  // back on cannot restore a grant carried over from the old profile.
+  const current = state.bootstrap, prior = options?.previous?.bootstrap;
+  if (current?.ask_actions?.granted && (!current.profile.ai_consent ||
+      (prior && !prior.profile.ai_consent && prior.ask_actions?.state === current.ask_actions.state))) {
+    state = { ...state, bootstrap: { ...current, ask_actions: { ...current.ask_actions, granted: false } } };
+  }
   // A reset mark means something only with spaces listed: without them (the feature off) nothing is coming back, so it goes.
   if ((state.changes?.resync || state.changes?.more) && !spacesLive(state.bootstrap)) {
     const { resync, more, moreSpaces, ...changes } = state.changes;

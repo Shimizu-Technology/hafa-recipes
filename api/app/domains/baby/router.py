@@ -36,7 +36,15 @@ from app.domains.baby.access import (
     shown_to_caregivers,
     touch,
 )
-from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_on
+from app.domains.baby.ask_gate import (
+    ASK_ACTIONS_KEY,
+    ASK_CONSENT_VERSION,
+    ask_actions_grant_refusal,
+    ask_actions_revoked,
+    ask_actions_state,
+    ask_actions_with_grant,
+    ask_v2_on,
+)
 from app.domains.baby.attachments import retire_unreferenced_attachments, upload_router
 from app.domains.baby.attachments import router as attachments_router
 from app.domains.baby.chat import router as chat_router
@@ -134,6 +142,7 @@ from app.domains.baby.schemas import (
     NEW_KINDS,
     SERVER_PROFILE_FIELDS,
     V1_KINDS,
+    AskActionsConsent,
     CareContactsChange,
     CareContactsPatch,
     ChildCreate,
@@ -700,6 +709,10 @@ async def bootstrap_state(user, db, *, create, request):
         # Present only while the new Ask is on: the disclosure version the app must show.
         "ask_consent_version": ASK_CONSENT_VERSION if ask_v2_on(user.id) else None,
     }
+    if (actions := ask_actions_state(member, user.id, request)) is not None:
+        # Only to a build that shows the action disclosure, while Leon's action decision is on (#1214). Never in the
+        # answers' ask_consent_version, so builds 32 and 88 never see or accept it.
+        result["ask_actions"] = actions
     if push_enabled():
         # Only with the flag on, so a phone reads nothing else about it and asks nothing of it until then.
         from app.domains.baby.push import device_routines_ready
@@ -926,7 +939,12 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
                     source.revision, source.updated_at = source.revision + 1, now()
                     await touch(source, job_access.grant(source) if access.enabled else None)
     # Anything a later release stored stays, so rolling back to this one and saving loses none of it.
+    withdrawn = not profile.ai_consent and (bool(member.profile.get("ai_consent")) or ASK_ACTIONS_KEY in member.profile)
     member.profile, member.updated_at = {**member.profile, **profile.model_dump()}, now()
+    if withdrawn:
+        # Turning AI off stops Ask's changes too, from any build, and a disclosure opened before it can't grant after it.
+        # Turning it back on never restores them.
+        member.profile = ask_actions_revoked(member.profile)
     if not profile.auto_process_shares:
         from app.domains.baby.share_models import BabyShareCapture
         from app.domains.baby.share_router import share_schema_available
@@ -991,6 +1009,55 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
         await touch(personal.space, personal)
     await db.commit()
     return Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
+
+
+async def personal_consent_member(db, access, generation):
+    # A family generation never authorizes a change to individual consent.
+    if access.enabled and access.target.id != access.personal_space_id:
+        raise HTTPException(403, "Ask permission belongs to your personal Baby space")
+    access.check_generation(generation)
+    member = await db.get(BabyMembership, access.member.app_user_id, with_for_update=True, populate_existing=True)
+    if member is None or generation != member.generation:
+        raise HTTPException(409, "Baby data changed; refresh before saving")
+    return member
+
+
+@router.put("/ask/actions/consent")
+async def grant_ask_actions(body: AskActionsConsent, user: User, db: Database, generation: Generation,
+                            request: Request, access: Access = None):
+    """Reviewed record changes from Ask (#1214): their own permission, accepted only on a build that shows it.
+
+    Bound to the exact state the disclosure was opened against, read under the account's lock: a request delayed past a
+    revoke, AI turned off or on, or another grant is refused, and the phone asks again rather than retrying.
+    """
+    member = await personal_consent_member(db, access, generation)
+    if refusal := ask_actions_grant_refusal(member, user.id, request, body.acknowledge_version, body.state):
+        raise HTTPException(*refusal)
+    member.profile, member.updated_at = ask_actions_with_grant(member), now()
+    await ask_actions_touch(access, member)
+    await db.commit()
+    return ask_actions_state(member, user.id, request)
+
+
+@router.delete("/ask/actions/consent")
+async def revoke_ask_actions(user: User, db: Database, generation: Generation, request: Request,
+                             access: Access = None):
+    """Taking it back always works, from any build and with the flag off. Answers and manual logging stay as they are.
+
+    It always raises the revision, granted or not, so a grant still on its way from an earlier disclosure can't land after it.
+    """
+    member = await personal_consent_member(db, access, generation)
+    member.profile, member.updated_at = ask_actions_revoked(member.profile), now()
+    await ask_actions_touch(access, member)
+    await db.commit()
+    return ask_actions_state(member, user.id, request) or {"granted": False}
+
+
+async def ask_actions_touch(access, member):
+    # The other phones' next sync rereads bootstrap, as after a profile save.
+    if access.enabled:
+        personal = next(g for g in access.member_spaces if g.id == member.personal_space_id)
+        await touch(personal.space, personal)
 
 
 @router.get("/children")

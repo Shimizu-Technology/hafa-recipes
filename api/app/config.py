@@ -288,6 +288,11 @@ class Settings(BaseSettings):
     baby_ai_enabled: bool = False
     baby_ai_model: str = ""
     baby_ask_v2_enabled: bool = False
+    # Reviewed record changes from Ask (#1214), separate from answers. Off, or a marker that isn't the reviewed one, stops
+    # actions and leaves informational Ask as it is. Stable application user IDs only; empty denies everyone.
+    baby_ask_actions_enabled: bool = False
+    baby_ask_actions_reviewed_version: str = ""
+    baby_ask_actions_users: str = ""
     # Off: with more than one child, Ask reads no child's records. It never widens what Ask may read.
     baby_ask_child_reads_enabled: bool = True
     # Required for public/paid use; private family use has the recorded agent review.

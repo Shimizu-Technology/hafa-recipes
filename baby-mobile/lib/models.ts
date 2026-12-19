@@ -174,6 +174,32 @@ export interface BabySpace {
   /** A family's active parents, from an API that sends them: who changes a parent's own visit (Dec 10). */
   parents?: string[];
 }
+/**
+ * The action disclosure this build bundles (ai-consent's ASK_ACTIONS_BODY): the only version it sends, as its capability and
+ * when accepting. Change it with that wording, never from what the API says.
+ */
+export const ASK_ACTIONS_WORDING = 1 as const;
+/** Ask may prepare changes for review (#1214). Separate from answers: taking this back leaves Ask's answers on. */
+export interface AskActions {
+  consent_version: number;
+  granted: boolean;
+  /** Whether this phone may grant it now. False while a saved grant shows only so it can be taken back. */
+  offered?: boolean;
+  /** What the disclosure was opened against. A grant sends it back, and the API refuses one made against anything since. */
+  state?: string;
+}
+/**
+ * Whether review state `a` comes after `b`. Each is the API's `generation.epoch.revision`, and every grant, revoke and AI
+ * change raises one of them, so the later of two answers is the one with the larger state, whichever arrived first.
+ */
+export function askActionsNewer(a: string | undefined, b: string | undefined) {
+  const parts = (state: string | undefined) => /^\d+\.\d+\.\d+$/.test(state ?? "") ? state!.split(".").map(Number) : undefined;
+  const x = parts(a), y = parts(b);
+  if (!x || !y) return false;
+  const at = x.findIndex((n, i) => n !== y[i]);
+  return at >= 0 && x[at] > y[at];
+}
+
 export interface Bootstrap {
   profile: Profile;
   children: Child[];
@@ -206,6 +232,8 @@ export interface Bootstrap {
   recently_deleted?: { days: number };
   /** Set only while the new Ask is on: the disclosure version to show and acknowledge. */
   ask_consent_version?: number | null;
+  /** Only while Leon's action decision is on, to a build that shows it: Ask's reviewed changes, a permission of their own. */
+  ask_actions?: AskActions;
   /** Always there from an API that keeps these. An older one doesn't send it, and the app hides them. With `care_contacts`, this is her own profile copy, which builds before #875 show; this one shows `care_contacts.contacts`. */
   contacts?: CareContacts;
   /** What a save goes against: an API that sends it keeps an after-hours number, and saves only at /care-contacts. Until then this phone offers neither. */

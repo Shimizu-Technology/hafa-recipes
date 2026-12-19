@@ -263,6 +263,13 @@ class Profile(DomainModel):
 SERVER_PROFILE_FIELDS = {"family_disclosures", "family_phones", "older_client_at", "older_client_confirmed_at", "contacts", "contacts_revision"}
 
 
+class AskActionsConsent(DomainModel):
+    # The action disclosure version this phone just showed. Only PUT /ask/actions/consent reads it (#1214).
+    acknowledge_version: Annotated[int, Field(strict=True, ge=1)]
+    # The bootstrap `ask_actions.state` read when the disclosure opened. A grant against any other state is refused.
+    state: str = Field(min_length=1, max_length=80)
+
+
 class ProfilePatch(DomainModel):
     family_disclosures: object = Field(default=None, exclude=True)
     auto_process_epoch: object = Field(default=None, exclude=True)
