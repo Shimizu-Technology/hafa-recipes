@@ -351,6 +351,13 @@ def caregiver_child_details(details):
     return shown
 
 
+class BottleAmount(DomainModel):
+    """A formula bottle's size, in the unit it was measured in. Never converted, so it reads back as it was typed."""
+
+    amount: float = Field(gt=0, le=10000)
+    unit: Literal["ml", "oz"]
+
+
 class ChildDetails(BaseModel):
     """Optional setup answers. Unknown keys are ignored, so a newer client can't fail an older API."""
 
@@ -374,6 +381,8 @@ class ChildDetails(BaseModel):
     labor_rule: LaborRule | None = None
     # From the hospital papers. Parents only: a caregiver's copy of the baby leaves it out (`child_response`).
     hospital: HospitalDetails | None = None
+    # How much formula the family makes per bottle, shared by both parents' phones. A new formula bottle starts from it.
+    bottle: BottleAmount | None = None
 
     @field_validator("length_at_birth_cm")
     @classmethod
@@ -602,6 +611,11 @@ class FeedingData(DomainModel):
     contents: Literal["breast_milk", "formula"] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # A new formula bottle: how much was made. `amount` stays what she drank, so totals never count what was made.
+    # What's left is good for an hour from this feed's start (the app's `bottleLeftover`).
+    made: BottleAmount | None = Field(default=None, exclude_if=lambda value: value is None)
+    # A formula feed from the leftover of an earlier bottle: that feed's id. It takes from that bottle and keeps its hour.
+    from_bottle: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def amount_requires_unit(self):
@@ -619,6 +633,11 @@ class FeedingData(DomainModel):
             self.state, self.actions, self.end_at = None, [], None
         if self.method != "bottle":
             self.contents = None
+        # Only a formula bottle has a leftover; a change to breast milk or nursing drops what no longer applies.
+        if self.contents != "formula":
+            self.made, self.from_bottle = None, None
+        if self.made is not None and self.from_bottle is not None:
+            raise ValueError("A bottle is either new or from the leftover, not both")
         return self
 
 

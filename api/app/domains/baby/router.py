@@ -256,6 +256,7 @@ CHILD_DETAIL_ERRORS = {
     "expecting_confirmed": "Say whether who's expecting is confirmed",
     "labor_rule": "Choose contractions 2 to 15 minutes apart, lasting 1 to 3 minutes, for 1 to 4 hours",
     "hospital": "Check what you copied from the hospital papers. Apgar is 0 to 10, and a weight 100 g to 10 kg",
+    "bottle": "Enter how much you make per bottle, in mL or oz",
 }
 
 
@@ -471,7 +472,7 @@ def feed_patch_data(current, patch):
     Changing a side or duration by hand is the exception: the parent knows better than the
     taps, so the feed becomes a plain finished entry that a late tap cannot overwrite.
     """
-    data = kept_additions(current, patch, ("state", "end_at", "contents"))
+    data = kept_additions(current, patch, ("state", "end_at", "contents", "made", "from_bottle"))
     data.pop("actions", None)
     if not current.get("actions"):
         return data
