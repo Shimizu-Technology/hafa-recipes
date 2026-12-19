@@ -3076,7 +3076,8 @@ describe("fetching the other phone's changes", () => {
     mock.saved!.changes = { cursor: { p: 2 }, access: { p: 1 } };
     mock.api.changes.mockResolvedValueOnce({ ...quiet, spaces: [{ ...quiet.spaces[0], items: [{ ...diaper, seq: 3, entity: "record" }] }] });
     await mount(); await flush();
-    expect(mock.api.changes.mock.calls[0]).toEqual([{ p: 2 }, { p: 1 }]);
+    // A full pass's, so with no light pull's signal.
+    expect(mock.api.changes.mock.calls[0]).toEqual([{ p: 2 }, { p: 1 }, undefined]);
     expect(baby.state.records.map((row) => row.id)).toContain("theirs");
     expect(baby.state.changes?.cursor.p).toBe(3);
     expect(baby.changeTick).toBe(1);
@@ -4362,9 +4363,14 @@ describe("the light pull between passes (lib/change-pull.ts)", () => {
     await wait(0);
     expect(mock.api.remove).toHaveBeenCalledOnce();
     expect(baby.state.outbox).toEqual([]);
+    const cursor = baby.state.changes?.cursor;
     // What the pull it let go of answers afterwards is dropped: the next pull asks again from the same cursor.
     await answerIt();
     expect(baby.state.records.map((row) => row.id)).not.toContain("late");
+    expect(baby.state.changes?.cursor).toEqual(cursor);
+    expect(baby.state.changes?.cursor?.p).not.toBe(4);
+    // It was sent the signal it let go of, so the API client stopped the request itself.
+    expect(mock.api.changes.mock.calls.some((call: unknown[]) => (call[2] as AbortSignal | undefined)?.aborted)).toBe(true);
     expect(mock.api.remove).toHaveBeenCalledOnce();
   });
   it("asks for no more pages once the app leaves the front mid-pull, even only inactive", async () => {

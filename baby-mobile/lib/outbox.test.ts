@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import type { BabyRecord, DeviceState } from "./models";
+import type { BabyRecord, Child, DeviceState } from "./models";
 import { withFeedAction } from "./feed-reducer";
 import {
   replaceRecord,
@@ -971,8 +971,51 @@ describe("Discard, when a light pull took in a newer copy around its read (lib/c
     const later = baby(6, { due_date: "2026-11-20" });
     expect(child(withoutBirth(boot(held), birth, later))).toBe(later);
   });
-  it("keeps today's newer photos even when the baby's own revision is the same", () => {
+  // Today's photos as a change from the feed keeps them (`mergeFeedChild`): only with Today shared, in the same space and generation.
+  const shared = (child: object) => { const state = boot(child) as DeviceState; return { ...state, bootstrap: { ...state.bootstrap!, shared_today: true } } as DeviceState; };
+  it("keeps today's newer photos even when the baby's own revision is the same, adding no stray keys", () => {
     const held = baby(4, { today_photos: ["two", "one"], today_revision: 2 }), read = baby(4, { today_photos: ["one"], today_revision: 1 });
-    expect(child(withoutTracking(boot(held), off, read))).toEqual({ ...read, today_photos: ["two", "one"], today_more: undefined, today_revision: 2 });
+    expect(child(withoutTracking(shared(held), off, read))).toStrictEqual({ ...read, today_photos: ["two", "one"], today_revision: 2 });
+  });
+  it("lets today's photos go when the read has none: she's a caregiver now, or Today isn't shared", () => {
+    const held = baby(4, { today_photos: ["two", "one"], today_revision: 2 }), read = baby(4);
+    expect(child(withoutTracking(shared(held), off, read))).toStrictEqual(read);
+    expect(child(withoutTracking(shared(baby(5, { today_photos: ["two"], today_revision: 2 })), off, read)).today_photos).toBeUndefined();
+    // Each has a list, but Today isn't shared: the list is her own, and the read's stands.
+    const listed = baby(4, { today_photos: ["one"], today_revision: 1 });
+    expect(child(withoutTracking(boot(held), off, listed))).toStrictEqual(listed);
+  });
+  it("takes the read's newer photos even when this phone's baby is newer", () => {
+    const held = baby(5, { name: "Renamed", today_photos: ["one"], today_revision: 1 }), read = baby(4, { today_photos: ["two", "one"], today_revision: 2 });
+    expect(child(withoutTracking(shared(held), off, read))).toStrictEqual({ ...held, details: { sex: "girl", tracking: { kicks: true } }, today_photos: ["two", "one"], today_revision: 2 });
+  });
+  it("never keeps today's photos across a generation or space change", () => {
+    const held = baby(4, { space_id: "f", generation: 1, today_photos: ["two", "one"], today_revision: 2 });
+    for (const moved of [{ generation: 2 }, { space_id: "g" }]) {
+      const read = baby(4, { space_id: "f", generation: 1, today_photos: ["new"], today_revision: 1, ...moved });
+      expect(child(withoutTracking(shared(held), off, read))).toStrictEqual(read);
+    }
+  });
+  it("reads back only the hospital fields a birth change touched", () => {
+    const hospital = { id: "h", generation: 1, type: "child_birth" as const, child_id: "baby", birth_date: "2026-11-03", previous: "2026-11-03", details: { hospital: { apgar_1: 8 } } },
+      held = baby(5, { birth_date: "2026-11-03", details: { sex: "girl", hospital: { place: "Guam Memorial", apgar_1: 8 } } }),
+      read = baby(4, { birth_date: "2026-11-03", details: { sex: "girl", hospital: { place: "Older place", apgar_5: 9 } } });
+    expect(child(withoutBirth(boot(held), hospital, read)).details).toStrictEqual({ sex: "girl", hospital: { place: "Guam Memorial" } });
+    // With none of its fields left, there's no hospital at all.
+    const only = baby(5, { birth_date: "2026-11-03", details: { sex: "girl", hospital: { apgar_1: 8 } } });
+    expect(child(withoutBirth(boot(only), hospital, read)).details).toStrictEqual({ sex: "girl" });
+    // A hospital cleared whole comes back whole.
+    const cleared = { ...hospital, details: { hospital: null } };
+    expect(child(withoutBirth(boot(held), cleared, read)).details).toStrictEqual({ sex: "girl", hospital: { place: "Older place", apgar_5: 9 } });
+  });
+  it("reads a missing revision and a null one the same way, on both sides", () => {
+    for (const missing of [undefined, null]) {
+      const read = { ...record(1), revision: missing } as unknown as BabyRecord;
+      expect(withoutChain(holding(2), queued, read).records).toEqual([record(2)]);
+      const held = baby(5, { name: "Renamed" }), unread = { ...baby(4), revision: missing } as unknown as Child;
+      expect(child(withoutTracking(boot(held), off, unread)).name).toBe("Renamed");
+      const unknown = { ...baby(5), name: "Unknown", revision: missing } as unknown as Child;
+      expect(child(withoutTracking(boot(unknown), off, baby(0))).name).toBe("Mia");
+    }
   });
 });

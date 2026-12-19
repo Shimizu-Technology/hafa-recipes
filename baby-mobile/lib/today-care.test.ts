@@ -573,6 +573,43 @@ describe("once the app fetches changes", () => {
     expect(transport).toHaveBeenCalledTimes(5);
     expect(new URL(transport.mock.calls[4][0]).searchParams.get("child_id")).toBe("second");
   });
+  it("lets the new baby's look clear its spinner and show, when the old baby's look ends after it (#1281)", async () => {
+    const held: Array<() => void> = [];
+    const rows = (url: string) => page(new URL(url).searchParams.get("child_id") === "second" ? [care("second-care", "second")] : []);
+    const hold = (url: string) => new Promise<Response>((done) => { held.push(() => done(rows(url))); });
+    const transport = vi.fn(async (url: string) => rows(url));
+    const account = setup(transport) as ReturnType<typeof setup> & { changeTick?: number };
+    Object.assign(account.state.bootstrap!, live);
+    account.state.selectedChild = "first";
+    await mount();
+    // The first baby's quiet look is out.
+    transport.mockImplementationOnce(hold);
+    account.changeTick = 1;
+    await render();
+    // She switches baby: its first read is out, spinner showing. With live spaces there's no timer to rescue it.
+    transport.mockImplementationOnce(hold);
+    account.state = { ...account.state, selectedChild: "second" };
+    await render();
+    expect(result.loading).toBe(true);
+    // Two changes arrive: the new baby's own look goes out (taking over from its first read), and one more is owed after it.
+    transport.mockImplementationOnce(hold);
+    account.changeTick = 2;
+    await render();
+    account.changeTick = 3;
+    await render();
+    expect(transport).toHaveBeenCalledTimes(4);
+    // The first baby's look ends: it neither looks again for the old view nor takes over from the new one's.
+    await act(async () => { held[0](); await vi.advanceTimersByTimeAsync(0); });
+    expect(transport).toHaveBeenCalledTimes(4);
+    // The new baby's look answers: its spinner clears and what it read shows, then the look it owed follows, for that baby.
+    await act(async () => { held[2](); await vi.advanceTimersByTimeAsync(0); });
+    expect(result.loading).toBe(false);
+    expect(result.rows.map((row) => row.id)).toEqual(["second-care"]);
+    expect(transport).toHaveBeenCalledTimes(5);
+    expect(new URL(transport.mock.calls[4][0]).searchParams.get("child_id")).toBe("second");
+    await act(async () => { held[1](); await vi.advanceTimersByTimeAsync(0); });
+    expect(result.loading).toBe(false);
+  });
   it("doesn't look while the app isn't in front", async () => {
     const transport = vi.fn(async (_url: string) => page([]));
     const account = setup(transport) as ReturnType<typeof setup> & { changeTick?: number };

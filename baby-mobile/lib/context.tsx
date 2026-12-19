@@ -547,7 +547,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         // A long first snapshot doesn't carry on once she's left, or under another account.
         if (!current() || closing.current || deleting.current || AppState.currentState === "background" || light?.aborted) return;
         const start = ref.current, arrivalVersion = start.laborArrivalVersion;
-        const held = start.changes, answer = await abandonable(api.changes(held?.cursor ?? {}, held?.access ?? {}), light);
+        const held = start.changes, answer = await abandonable(api.changes(held?.cursor ?? {}, held?.access ?? {}, light), light);
         // An answer that names a family this phone's bootstrap doesn't list (one just made or joined, mid-pass) is held back whole (`applyChanges`): nothing of it is taken in, and
         // nothing is committed. Read the bootstrap again, once, and ask again from the same place. If it still doesn't list it, this pull ends, never taking in half an answer, and the
         // next timed pass tries again (no rerun: that would spin). /bootstrap and /changes read the same membership, so a family that stays unlisted is a server fault: after three
@@ -560,13 +560,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
           }
           askedBootstrap = true;
           if (light?.aborted) return;
-          const fresh = await abandonable(api.bootstrap(), light);
+          // Its signal too: one let go of changes nothing in the API client, so a pass's bootstrap sent since isn't stopped by it.
+          const fresh = await abandonable(api.bootstrap(light), light);
           if (!(await mergeBootstrap(fresh))) return;
           // No pass follows a light pull to tell the widgets, and an inactive account stops every later one before it would.
           if (light && fresh.active === false) return void widgetsInactive();
           lease = api.lease();
           continue;
         }
+        if (light?.aborted) return;
         heldAnswers.current = { pass: -1, count: 0 };
         let result: ReturnType<typeof applyChanges> | undefined, removedDuringRestore = false;
         let kept: Set<string> | undefined;
