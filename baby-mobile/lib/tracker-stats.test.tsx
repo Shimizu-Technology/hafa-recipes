@@ -228,7 +228,7 @@ describe("what the charts do", () => {
     const result = answer(days); result.range.start = "2026-10-29T00:00:00+10:00";
     await mount(result);
     await act(async () => bars().find((bar) => String(bar.props.accessibilityLabel).includes("October 31"))!.props.onPress());
-    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "feeding", child: "baby", start: "2026-10-30T14:00:00.000Z", end: "2026-10-31T14:00:00.000Z" } });
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "feeding", child: "baby", start: "2026-10-30T14:00:00.000Z", end: "2026-10-31T14:00:00.000Z", part: "day" } });
   });
   it("speaks each diaper day in words", async () => {
     const days = week(); days[5] = day("2026-11-03", false, { diapers: { count: 4, pee: 3, poo: 2, dry: 0 } });
@@ -342,7 +342,7 @@ describe("following the stage", () => {
     expect(labels[0]).toContain("My weight");
     const bar = bars().find((n) => String(n.props.accessibilityLabel).includes("3 entries"))!;
     await act(async () => bar.props.onPress());
-    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "custom", child: "baby", start: "2026-11-03T10:00:00.000Z", end: "2026-11-03T14:00:00.000Z" } });
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "custom", child: "baby", start: "2026-11-03T10:00:00.000Z", end: "2026-11-03T14:00:00.000Z", part: "day" } });
   });
   it("never reads a number she typed", async () => {
     const stats = own(answer(logged())); stats.own!.logs[1].latest_title = "190/120";

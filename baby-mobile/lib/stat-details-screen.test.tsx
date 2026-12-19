@@ -107,6 +107,17 @@ describe("changing the range on the logs page", () => {
     expect(chips("Stats range").props.value).toBe("7d");
   });
 
+  it("opened for one tapped day, shows no range as chosen until she picks one, then reads that whole range", async () => {
+    mock.params = { ...mock.params, part: "day" };
+    await act(async () => { screen = create(<><StatDetails /><StatsRangePicker today="2026-12-10" /></>); });
+    expect(chips("Date range").props.value).toBe("");
+    expect(chips("Stats range").props.value).toBe("7d");
+    expect(request()).toEqual(expect.objectContaining({ occurred_from: mock.params.start, occurred_to: mock.params.end }));
+    await act(async () => chips("Date range").props.onChange("7d"));
+    expect(chips("Date range").props.value).toBe("7d");
+    expect(request()).toEqual(expect.objectContaining({ child: "a", occurred_from: "2026-12-02T14:00:00.000Z", occurred_to: now.toISOString() }));
+    expect(chips("Show").props.value).toBe("Poo");
+  });
   it("takes custom dates here and gives them to Stats", async () => {
     await act(async () => { screen = create(<><StatDetails /><StatsRangePicker today="2026-12-10" /></>); });
     await act(async () => chips("Date range").props.onChange("custom"));

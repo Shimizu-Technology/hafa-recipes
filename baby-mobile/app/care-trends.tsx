@@ -37,7 +37,7 @@ function Report({ child, name }: { child: string; name: string }) {
 
   function open(p: Pick<Period, "from" | "to">, filter: string) {
     router.push({ pathname: "/stat-details", params: { child, kind: feeding ? "feeding" : "diaper", filter,
-      start: dayRange(p.from, zone).from, end: dayRange(p.to, zone).to } });
+      start: dayRange(p.from, zone).from, end: dayRange(p.to, zone).to, part: "period" } });
   }
 
   function card(title: string, filter: string, value: (p: Period) => string, change?: string | null) {
