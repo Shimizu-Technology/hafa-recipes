@@ -107,6 +107,16 @@ it("keeps the period on the correct child when changing size, and opens bottle l
   expect(JSON.stringify(screen.toJSON())).not.toContain("70 mL");
 });
 
+it("keeps every card heading on one shrinking line, so a long word never breaks mid-word", async () => {
+  const stats = sample();
+  stats.days[13].feeding.breast_minutes = 25;
+  m.read.mockReturnValue({ stats });
+  await mount();
+  const headings = all("Copy").filter(n => n.props.kind === "heading" && n.parent && String(n.parent.type) === "Card");
+  expect(headings.map(n => n.props.children)).toContain("Breastfeeding time");
+  expect(headings.every(n => n.props.fit === true)).toBe(true);
+});
+
 it("waits for the post-sync totals before comparing days", async () => {
   m.read.mockReturnValue({ stats: sample(), queueCurrent: false });
   await mount();

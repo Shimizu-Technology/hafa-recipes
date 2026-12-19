@@ -42,7 +42,8 @@ function Report({ child, name }: { child: string; name: string }) {
 
   function card(title: string, filter: string, value: (p: Period) => string, change?: string | null) {
     return <Card key={title}>
-      <Copy kind="heading">{title}</Copy>
+      {/* One line that shrinks at the largest text, so "Breastfeeding" never breaks mid-word. */}
+      <Copy kind="heading" fit>{title}</Copy>
       {!!change && <Copy kind="label" numeric>{change}</Copy>}
       {stats && (title === "Feeds" || title === "Diapers") && <StatBars key={title + size} colors={colors}
         bars={stats.days.map(day => {
