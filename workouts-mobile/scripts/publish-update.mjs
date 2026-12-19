@@ -87,8 +87,9 @@ export function publishEnv(parentEnv, profileEnv) {
 export const VALUE_CHECKS = {
   production: {
     EXPO_PUBLIC_CLERK_ENVIRONMENT: value => value === "production",
-    EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: value => value.startsWith("pk_live_"),
-    EXPO_PUBLIC_API_BASE_URL: value => isPublicHttpsUrl(value),
+    // The raw value reaches the bundle as is, so a stray space fails rather than being trimmed away.
+    EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: value => /^pk_live_\S+$/.test(value),
+    EXPO_PUBLIC_API_BASE_URL: value => value === value.trim() && isPublicHttpsUrl(value),
   },
 };
 

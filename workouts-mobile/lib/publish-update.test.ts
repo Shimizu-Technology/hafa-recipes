@@ -251,6 +251,9 @@ describe("publish-update env preflight", () => {
     ["test publishable key", replace(goodProduction, "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", { value: `pk_test_${SENTINEL}` }), /EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY has a value that fails/],
     ["http API", replace(goodProduction, "EXPO_PUBLIC_API_BASE_URL", { value: `http://api.${SENTINEL}.example.com` }), /EXPO_PUBLIC_API_BASE_URL has a value that fails/],
     ["localhost API", replace(goodProduction, "EXPO_PUBLIC_API_BASE_URL", { value: `https://localhost:8000/${SENTINEL}` }), /EXPO_PUBLIC_API_BASE_URL has a value that fails/],
+    ["space-padded API", replace(goodProduction, "EXPO_PUBLIC_API_BASE_URL", { value: ` https://api.${SENTINEL}.example.com` }), /EXPO_PUBLIC_API_BASE_URL has a value that fails/],
+    ["bare pk_live_ key", replace(goodProduction, "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", { value: "pk_live_" }), /EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY has a value that fails/],
+    ["space-padded live key", replace(goodProduction, "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", { value: `pk_live_${SENTINEL} ` }), /EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY has a value that fails/],
   ];
   for (const [label, variables, message] of unusable) {
     it(`refuses a ${label} required key, even with skipEnvCheck`, () => {
