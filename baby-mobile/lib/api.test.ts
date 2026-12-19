@@ -599,6 +599,12 @@ describe("feed actions on the wire", () => {
     // A sleep's end is not a feed's.
     await api.save({ ...write, kind: "sleep", data: { end_at: "2026-11-04T13:00:00Z" }, revision: 3 }, 2);
     expect(calls[2].body.data.end_at).toBe("2026-11-04T13:00:00Z");
+    expect(calls[1].body).not.toHaveProperty("feed_end_at");
+    for (const end of ["2026-11-04T12:15:00Z", null]) {
+      await api.save({ ...write, revision: 4, feed_end_at: end,
+        data: { method: "breast", side: "left", duration_minutes: end ? 15 : null } }, 2);
+      expect(calls.at(-1)!.body).toHaveProperty("feed_end_at", end);
+    }
   });
 });
 
@@ -773,6 +779,11 @@ describe("a 409 that says where a row went", () => {
   const row = { id: "a", kind: "diaper", title: "", body: "", child_id: null, occurred_at: "2026-11-05T00:00:00Z", data: {} } as never;
   it("says so, with the row, as the API really sends it: the body itself, not under detail", async () => {
     await expect(on(409, moved).save(row, 1)).rejects.toMatchObject({ status: 409, moved: { space_id: "f", generation: 1, revision: 4 } });
+  });
+  it("offers a retry without suggesting a caregiver's entry contains hidden photos", async () => {
+    await expect(on(409, { detail: { code: "recovery_unavailable" } }).remove(row, 1)).rejects.toMatchObject({
+      status: 409, code: "recovery_unavailable", message: "Recently Deleted is unavailable. This entry wasn’t deleted. Try again later.",
+    });
   });
   it("reads other coded refusals from detail", async () => {
     await expect(on(409, { detail: { code: "phones_not_ready", ready: false, phones: [{ id: "p", state: "outdated", last_seen: null, this_phone: false }] } }).createInvite("parent", true, 1))

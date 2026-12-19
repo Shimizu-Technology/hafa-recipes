@@ -645,7 +645,7 @@ it("#977: keeps a new diaper's photo behind its details, shows an existing one's
   await act(async () => button("Add a photo, label or note").props.onPress());
   expect(photos()).toHaveLength(1);
   // Photos only, from the library or the camera: no files for a diaper.
-  expect(["Photos", "Camera"].every((title) => photos()[0].findAll((node) => node.props.title === title).length)).toBe(true);
+  expect(["Take photo", "Choose photos"].every((title) => photos()[0].findAll((node) => node.props.title === title).length)).toBe(true);
   expect(photos()[0].findAll((node) => node.props.title === "Files")).toHaveLength(0);
   await act(async () => renderer!.unmount());
   const diaper = entry({ id: "d", kind: "diaper", title: "Diaper", body: "", child_id: "baby", data: { type: "dirty", attachment_ids: ["p1"] } });
@@ -902,7 +902,7 @@ it("#977 round 1: offers a caregiver no diaper photo controls, in a family's dia
   scope.params = { id: "d", kind: "diaper" };
   await open();
   expect(photos()).toHaveLength(0);
-  expect(renderer!.root.findAll((node) => String(node.type) === "Button" && ["Photos", "Camera", "Files"].includes(node.props.title))).toHaveLength(0);
+  expect(renderer!.root.findAll((node) => String(node.type) === "Button" && ["Photos", "Camera", "Take photo", "Choose photos", "Files"].includes(node.props.title))).toHaveLength(0);
   // Her copy holds no photo list, so her edit sends none: if she's a parent by the time it syncs, the parents' photo stays (#996).
   const footer = renderer!.root.findAll((node) => String(node.type) === "Screen")[0].props.footer;
   await act(async () => footer.props.onPress());

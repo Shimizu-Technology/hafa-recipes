@@ -65,6 +65,9 @@ export function visitParts(children: readonly Child[], visit: Visit, visitDay: s
     hers = !!owner && !visit.child_id && visitMember(visit, owner) === owner;
   return { ahead: !!baby && visitDay > today, parts: theirs ? ["numbers", "shots", "said", "paper"] : hers ? ["numbers", "said", "paper"] : ["said", "paper"] };
 }
+/** Where the visit shown is, by its own day: still to come, today, or over. A repeating visit goes by the date shown. */
+export type VisitStage = "before" | "day" | "after";
+export const visitStage = (visitDay: string, today: string): VisitStage => visitDay > today ? "before" : visitDay === today ? "day" : "after";
 /** A family's active parents, as the form names them, from its members list. */
 export const parentsFrom = (members: readonly Pick<FamilyMember, "app_user_id" | "role" | "status" | "display_name">[]) =>
   members.filter((one) => one.role === "parent" && one.status === "active").map((one) => ({ id: one.app_user_id, name: one.display_name.trim() }));

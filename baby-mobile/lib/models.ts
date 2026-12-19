@@ -203,7 +203,7 @@ export interface Bootstrap {
   /** Today's photos are each baby's, shared by its parents (`Child.today_photos`). An older API, or one rolled back, keeps her own in the profile. */
   shared_today?: boolean;
   /** Only from an API that keeps deletions for 30 days (Recently Deleted, migration 072); none means it doesn't. */
-  recently_deleted?: { days: number };
+  recently_deleted?: { days: number; deleted_entry_photos?: boolean };
   /** Set only while the new Ask is on: the disclosure version to show and acknowledge. */
   ask_consent_version?: number | null;
   /** Always there from an API that keeps these. An older one doesn't send it, and the app hides them. With `care_contacts`, this is her own profile copy, which builds before #875 show; this one shows `care_contacts.contacts`. */
@@ -533,6 +533,8 @@ export interface BabyRecord {
   labor_association?: LaborAssociation | null;
 }
 export type RecordWrite = Pick<BabyRecord, "preserve_running_feed" | "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
+  /** Explicit correction only. Omitted on ordinary timer edits, null for a cleared length. */
+  feed_end_at?: string | null;
   revision?: number;
   space_id?: string;
   generation?: number;
@@ -658,6 +660,7 @@ export interface HeldDraft {
  */
 export type HeldLaborAlert = import("./labor-rule").LaborAlert & { space_id?: string; generation?: number; through?: string };
 export interface EditorDraft {
+  feed_timing?: import("./feed-timing").FeedTimingInput;
   id: string;
   /** An existing entry's space, copied with it into the draft. */
   space_id?: string;
@@ -684,6 +687,8 @@ export interface EditorDraft {
   /** The birth date a new photo of the baby was put on (#1017), so a corrected date moves it along while it's unfinished. Never sent. */
   born_on?: string;
 }
+/** The API's codes for a photo upload refused because storage or today's allowance is used up. */
+export type PhotoLimit = "baby_storage_full" | "baby_daily_files";
 export type Mutation = {
   /** Local display only. An arrival edit or delete retains the access version it was queued under. */
   arrivalAccessVersion?: number;
@@ -731,6 +736,8 @@ export type Mutation = {
       gone?: boolean;
       /** Written by the Birth record's reconcile (`lib/birth-sync.ts`), not typed by her: a 409 or 410 settles quietly. */
       birth_sync?: boolean;
+      /** A new diaper's photo upload stopped on this limit. Sync can offer to send the details without the photos. */
+      photo_limit?: PhotoLimit;
     }
   | { id: string; generation: number; type: "delete"; record: BabyRecord; hold_until?: string; attempts?: number; error?: string; conflict?: boolean;
       /** Its request has begun, so the API may have it and Undo can no longer take it back. */
@@ -981,6 +988,8 @@ export interface DeviceState {
   routine_sync?: { owner: string; generation: number; complete: boolean; managed_ids: string[] };
   fileUploads: Record<string, string>;
   fileReleases?: string[];
+  /** Where a released upload lives, by its id, when it was held by a queued change to a family. Missing means her own space. */
+  fileReleaseFences?: Record<string, { generation: number; space_id: string }>;
   /** Local attachment URIs whose delete failed after access ended; retried on later commits/launches. */
   pendingFileDeletes?: string[];
   bootstrap?: Bootstrap;
@@ -1178,6 +1187,7 @@ export interface TrashItem {
   record_id: string;
   deleted_at: string;
   purge_after: string;
-  entry: { kind: Kind; occurred_at: string | null; child_id: string | null; title?: string; body?: string; moment?: boolean; concern?: boolean };
+  /** `deleted` marks photos whose entry was deleted (#1241); nothing ever says who deleted it. */
+  entry: { kind: Kind; occurred_at: string | null; child_id: string | null; title?: string; body?: string; moment?: boolean; concern?: boolean; deleted?: boolean; original_only?: boolean };
   files: { id: string; name: string; mime_type: string }[];
 }

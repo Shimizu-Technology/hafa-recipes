@@ -578,3 +578,114 @@ it("hides a recovered Birth day note until membership catches up to a link refre
   await act(async () => renderer!.update(<Sync />));
   expect(JSON.stringify(renderer!.toJSON())).toContain("Unsynced words");
 });
+
+it.each(["missing", "already saved", "offline", "role changed", "edited"])("checks a caregiver's queued diaper before sending details alone: %s", async situation => {
+  const record = { id: "d", kind: "diaper", title: "Poo", body: "note", child_id: "baby", occurred_at: "2026-11-05T00:00:00Z", data: { type: "dirty", color: "yellow", attachment_ids: ["upload"] } };
+  const queued = save("queued", "d", { record, space_id: "family", error: "Only parents can add photos", files: [{ id: "local", uploaded_id: "upload" }] });
+  const b = setup([queued]);
+  b.state.bootstrap.spaces = [{ kind: "family", id: "family", generation: 1, role: "caregiver" }];
+  b.state.bootstrap.children = [{ id: "baby", space_id: "family" }];
+  b.commit = vi.fn(async (update: (s: DeviceState) => DeviceState) => { b.state = update(b.state); });
+  b.api.record = vi.fn(async () => {
+    if (situation === "already saved") return record;
+    if (situation === "offline") throw new ApiError("Offline", 0);
+    if (situation === "role changed") b.state.bootstrap.spaces[0].role = "parent";
+    if (situation === "edited") b.state.outbox = [{ ...queued, files: [] }];
+    throw new ApiError("Missing", 404);
+  });
+  await act(async () => { renderer = create(<Sync />); });
+  await act(async () => renderer!.root.findAll(n => String(n.type) === "Button" && n.props.title === "Send without photos")[0].props.onPress());
+  expect(b.api.record).not.toHaveBeenCalled();
+  await act(async () => { scope.alerts.at(-1)!.buttons[1].onPress!(); });
+  expect(b.api.record).toHaveBeenCalledWith("d");
+  if (situation === "missing") {
+    expect(b.state.outbox).toHaveLength(1);
+    expect(b.state.outbox[0]).toMatchObject({ id: "queued", files: [], record: { ...record, data: { type: "dirty", color: "yellow" } } });
+    expect(b.state.outbox[0].record.data.attachment_ids).toBeUndefined();
+    expect(b.state.outbox[0].error).toBeUndefined();
+    expect(b.state.fileReleases).toContain("upload");
+    expect(b.sync).toHaveBeenCalledOnce();
+  } else {
+    expect(b.sync).not.toHaveBeenCalled();
+    expect(b.state.outbox[0].error).toBeTruthy();
+    expect(b.state.fileReleases ?? []).toEqual([]);
+  }
+});
+
+describe("a new diaper whose photos hit an upload limit", () => {
+  const storageWords = "Baby file storage is full. Free up space and retry, or send the details without photos.";
+  const record = (over: object = {}) => ({ id: "d", kind: "diaper", title: "Poo", body: "note", child_id: "baby", occurred_at: "2026-11-05T00:00:00Z", data: { type: "dirty", color: "yellow", attachment_ids: ["upload"] }, ...over });
+  const stopped = (id: string, over: object = {}) => save(id, "d", { record: record(), error: storageWords, photo_limit: "baby_storage_full", files: [{ id: "local", uploaded_id: "upload" }], ...over });
+  const offered = () => renderer!.root.findAll(n => String(n.type) === "Button" && n.props.title === "Send without photos");
+
+  it("offers Send without photos only on a new diaper with photos that a limit stopped", async () => {
+    setup([
+      stopped("new"),
+      stopped("edit", { record: record({ revision: 2 }) }),
+      stopped("bare", { record: record({ data: { type: "wet" } }), files: [] }),
+      stopped("moment", { record: record({ kind: "journal", data: { moment: true } }) }),
+      stopped("other error", { photo_limit: undefined, error: "Something else" }),
+      stopped("queued again", { error: undefined }),
+    ]);
+    await act(async () => { renderer = create(<Sync />); });
+    expect(notices()).toContain(storageWords);
+    expect(offered()).toHaveLength(1);
+    await act(async () => offered()[0].props.onPress());
+    expect(scope.alerts.at(-1)!.buttons.map(button => button.text)).toEqual(["Cancel", "Send without photos"]);
+  });
+
+  it.each([
+    ["baby_storage_full", "missing"], ["baby_daily_files", "missing"], ["baby_storage_full", "already saved"], ["baby_daily_files", "offline"],
+  ])("checks a %s diaper before sending details alone: %s", async (code, situation) => {
+    const queued = stopped("queued", { photo_limit: code });
+    const b = setup([queued]);
+    b.state.bootstrap.children = [{ id: "baby" }];
+    b.commit = vi.fn(async (update: (s: DeviceState) => DeviceState) => { b.state = update(b.state); });
+    b.api.record = vi.fn(async () => {
+      if (situation === "already saved") return record();
+      if (situation === "offline") throw new ApiError("Offline", 0);
+      throw new ApiError("Missing", 404);
+    });
+    await act(async () => { renderer = create(<Sync />); });
+    await act(async () => offered()[0].props.onPress());
+    expect(b.api.record).not.toHaveBeenCalled();
+    await act(async () => { scope.alerts.at(-1)!.buttons[1].onPress!(); });
+    expect(b.api.record).toHaveBeenCalledWith("d");
+    if (situation === "missing") {
+      expect(b.state.outbox).toHaveLength(1);
+      expect(b.state.outbox[0]).toMatchObject({ id: "queued", files: [], record: { id: "d", data: { type: "dirty", color: "yellow" } } });
+      expect(b.state.outbox[0].record.data.attachment_ids).toBeUndefined();
+      expect(b.state.outbox[0]).toMatchObject({ error: undefined, photo_limit: undefined });
+      expect(b.state.fileReleases).toContain("upload");
+      expect(b.sync).toHaveBeenCalledOnce();
+    } else {
+      expect(b.sync).not.toHaveBeenCalled();
+      expect(b.state.outbox[0]).toMatchObject({ error: storageWords, photo_limit: code, files: [{ id: "local", uploaded_id: "upload" }] });
+      expect(b.state.fileReleases ?? []).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["the personal baby, saved without a space", { space_id: "me" }, {}, true],
+    ["the personal baby, saved to the personal space", { space_id: "me" }, { space_id: "me" }, true],
+    ["a baby that moved to a family", { space_id: "fam" }, {}, false],
+  ])("sends details alone only for the diaper's own baby space: %s", async (_, child, where, sends) => {
+    const queued = stopped("queued", where);
+    const b = setup([queued]);
+    b.state.bootstrap.personal_space_id = "me";
+    b.state.bootstrap.children = [{ id: "baby", ...child }];
+    b.commit = vi.fn(async (update: (s: DeviceState) => DeviceState) => { b.state = update(b.state); });
+    b.api.record = vi.fn(async () => { throw new ApiError("Missing", 404); });
+    await act(async () => { renderer = create(<Sync />); });
+    await act(async () => offered()[0].props.onPress());
+    expect(scope.alerts.at(-1)!.message).toBe("The original time and details will still be sent. The photos will be removed from this queued entry.");
+    await act(async () => { scope.alerts.at(-1)!.buttons[1].onPress!(); });
+    if (sends) {
+      expect(b.state.outbox[0]).toMatchObject({ files: [], error: undefined, photo_limit: undefined });
+      expect(b.sync).toHaveBeenCalledOnce();
+    } else {
+      expect(b.state.outbox[0]).toMatchObject({ error: storageWords, photo_limit: "baby_storage_full", files: [{ id: "local", uploaded_id: "upload" }] });
+      expect(b.sync).not.toHaveBeenCalled();
+    }
+  });
+});

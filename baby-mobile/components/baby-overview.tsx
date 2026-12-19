@@ -5,13 +5,13 @@ import { useBaby } from "../lib/context";
 import { useTodayCare } from "../lib/today-care";
 import { useUpcomingEvents } from "../lib/use-events";
 import { useGallery } from "../lib/use-gallery";
-import { useVisitTitles } from "../lib/visit-titles";
+import { useVisitInfo } from "../lib/visit-titles";
 import { eventWhen, nextEvent } from "../lib/events";
 import { profileToday, todayStage } from "../lib/timing";
 import { babyAge } from "../lib/care-glance";
 import { growthWords } from "../lib/care-format";
 import { dayKey, keyDate, recordDay } from "../lib/tracker";
-import { birthEntries, birthWords } from "../lib/growth-chart";
+import { birthEntries, birthWords, measurementDay } from "../lib/growth-chart";
 import { isGoingHome } from "../lib/birth-sync";
 import { recordedShots } from "../lib/well-visits";
 import { checkedMilestones, customFirsts, keepsakes } from "../lib/milestones";
@@ -47,17 +47,20 @@ export function atBirthWords(rows: readonly BabyRecord[], child: Child, timeZone
  * The newest measurement and where it's from: the birth, going home, the checkup it was taken at, or only its day. With
  * none logged, what setup says the baby measured at birth.
  */
-export function lastGrowth(rows: readonly BabyRecord[], child: Child, today: string, timeZone?: string | null, visitTitle: (id: string) => string | undefined = () => undefined) {
-  const latest = rows.filter((row) => row.kind === "growth" && row.child_id === child.id && growthWords(row.data))
-    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))[0];
+export function lastGrowth(rows: readonly BabyRecord[], child: Child, today: string, timeZone?: string | null, visitInfo?: ReturnType<typeof useVisitInfo>, now = new Date()) {
+  const dated = rows.filter(row => row.kind === "growth" && row.child_id === child.id && Date.parse(row.occurred_at) <= now.getTime() && growthWords(row.data))
+    .map(row => ({ row, day: measurementDay(row, recordDay(row.occurred_at, timeZone), timeZone, visitInfo) }))
+    .filter(({ day }) => !child.birth_date || day >= child.birth_date)
+    .sort((a, b) => b.day.localeCompare(a.day) || Date.parse(b.row.occurred_at) - Date.parse(a.row.occurred_at));
+  const latest = dated[0]?.row;
   if (!latest) {
-    const words = atBirthWords(rows, child, timeZone);
+    const words = atBirthWords([], child, timeZone);
     return words.length && child.birth_date ? `${words.join(", ")} · At birth, ${shortDay(child.birth_date, today)}` : null;
   }
   const visit = latest.data.event_id as string | undefined,
-    from = isGoingHome(latest) ? "Going home" : visit ? visitTitle(visit) ?? "At a visit"
+    from = isGoingHome(latest) ? "Going home" : visit ? visitInfo?.(visit)?.title ?? "At a visit"
       : birthEntries(rows, child, timeZone).some((row) => row.id === latest.id) ? "At birth" : "";
-  return `${growthWords(latest.data)} · ${[from, shortDay(recordDay(latest.occurred_at, timeZone), today)].filter(Boolean).join(", ")}`;
+  return `${growthWords(latest.data)} · ${[from, shortDay(dated[0].day, today)].filter(Boolean).join(", ")}`;
 }
 
 /** The baby's next visit: an appointment on their calendar, never one of hers on no baby. */
@@ -95,7 +98,7 @@ export function BabyOverview({ child }: { child: Child }) {
     // Notes share this kind, so every page is read, as Well visits & shots does: a shot mustn't fall off behind them.
     custom = useTodayCare({ kinds: ["custom"], pages: 50, limit: 5000, poll: false, child: child.id }),
     milestone = useTodayCare({ kinds: ["milestone"], limit: 500, pages: 2, poll: false, child: child.id }),
-    visitTitle = useVisitTitles(b, growth.all.map((row) => row.data.event_id as string | undefined)),
+    visitInfo = useVisitInfo(b, growth.all.map((row) => row.data.event_id as string | undefined), growth.answer?.seq),
     // A file that turns out not to be a photo (a PDF on a journal entry) drops out, and the next photo takes the frame.
     [, setKnown] = useState(0),
     photo = latestPhoto(gallery), visit = nextVisit(upcoming, child, now, timeZone),
@@ -105,7 +108,7 @@ export function BabyOverview({ child }: { child: Child }) {
     { key: "visit", title: "Next visit", icon: "medkit-outline", lines: 2,
       detail: visit ? `${visit.title}\n${eventWhen(visit, todayKey, timeZone)}` : "No visit booked\nAdd a visit",
       open: () => visit ? openEvent(visit) : router.push({ pathname: "/edit", params: { kind: "event", day: todayKey, child: child.id } }) },
-    { key: "growth", title: "Last growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitTitle) ?? "Nothing measured yet" : later,
+    { key: "growth", title: "Measurements & growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitInfo, now) ?? "Nothing measured yet" : later,
       open: () => router.push({ pathname: "/growth", params: { child: child.id } }) },
     { key: "shots", title: "Shots", icon: "bandage-outline", detail: born ? counted(recordedShots(custom.all, child.id, timeZone), "shot", "shots", todayKey, timeZone) ?? "None recorded yet" : later,
       open: () => router.push({ pathname: "/well-visits", params: { child: child.id } }) },

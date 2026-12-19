@@ -68,7 +68,7 @@ function JournalThumb({ saved, waiting, onKnown, journalOnly, label }: {
 }
 /** `now` lets a screen share one clock between rows and its summary so durations agree. */
 /** `onPress` replaces opening the entry, for a list that opens each one somewhere else (No child assigned opens its editor). */
-export function RecordRow({ record, pending = false, now, onPress }: { record: BabyRecord; pending?: boolean; now?: Date; onPress?: () => void }) {
+export function RecordRow({ record, pending = false, now, onPress, wrap }: { record: BabyRecord; wrap?: boolean; pending?: boolean; now?: Date; onPress?: () => void }) {
   // Bumped once a thumbnail learns an item's type, so a file it reads isn't an image becomes "1 paper" and is passed by.
   const [, learned] = useState(0);
   const baby = useBaby(), bootstrap = baby.state.bootstrap, children = bootstrap?.children ?? [],
@@ -115,6 +115,7 @@ export function RecordRow({ record, pending = false, now, onPress }: { record: B
     <Row
       title={title}
       detail={details}
+      wrap={wrap}
       numericTitle={!!summary}
       numericDetail
       icon={recordIcon(record)}

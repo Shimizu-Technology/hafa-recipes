@@ -5,7 +5,7 @@ import { kindName } from "./models";
 import { instant, newestFirst } from "./feed-reducer";
 import { addMutation, heldAsBefore, inheritedFiles, heldUntil, pendingRecords, same, undoable, withoutBirth, withoutChain, withoutEnd, withoutQueued } from "./outbox";
 import { withTimerEnd } from "./contractions";
-import { isCare } from "./care-format";
+import { isCare, ozToMl } from "./care-format";
 import { moreKinds } from "./trackers";
 
 type Account = Pick<ReturnType<typeof useBaby>, "commit" | "queue" | "state" | "sync">;
@@ -332,7 +332,6 @@ export function queueSessionAction(b: Pick<Account, "queue" | "state">, recordId
   return b.queue({ id, generation: b.state.bootstrap!.generation, type: "session_action", record_id: recordId, action: { ...action, id } }).then(() => id);
 }
 
-const ozToMl = 30;
 const bottleStep = { oz: 0.5, ml: 5 } as const;
 /** Where a first bottle starts, before there is a last time to copy. */
 const firstAmount = { oz: 3, ml: 90 } as const;

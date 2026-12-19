@@ -5,6 +5,7 @@ import { useBaby } from "@/lib/context";
 import { acceptableDay, dayOfRecord, milestoneInstant } from "@/lib/milestones";
 import { messageFor } from "@/lib/models";
 import { careWrite, logCare } from "@/lib/quick-care";
+import { assignmentLabel } from "../lib/spaces";
 import { profileToday } from "@/lib/timing";
 import { dayKey, dayRange } from "@/lib/tracker";
 import { heldDrafts, holdDraft, measuredBaby, checkupZone, visitDayOf, type Visit } from "@/lib/visits";
@@ -68,6 +69,7 @@ export function VisitShots({ visit, at, adding = false, arrived = true, onSaved 
       onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />)}</Grouped>
   </View>;
   return <View style={{ gap: 10 }}>
+    <Copy kind="heading">{`For ${assignmentLabel(child!, b.state.bootstrap!)}`}</Copy>
     {chips.length > 0 && <>
       <Copy kind="small" tone="muted">{`Given to ${child!.name.trim() || "this baby"} before. Tap one to add it.`}</Copy>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

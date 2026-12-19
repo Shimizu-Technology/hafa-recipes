@@ -273,6 +273,56 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
     await act(async () => { await baby.sync(); await settle(); });
     expect(baby.state.outbox[0]).toMatchObject({ error: "Free up space", files: [file("a")] });
   });
+  describe("a new diaper whose photos hit an upload limit", () => {
+    const diaper = (id: string, revision = 0) => ({ ...visit, id, kind: "diaper" as const, title: "Diaper", data: { type: "dirty" }, revision });
+    it.each([
+      ["baby_storage_full", "Baby file storage is full. Free up space and retry, or send the details without photos."],
+      ["baby_daily_files", "Today’s photo limit is reached. You can retry tomorrow or send the details without photos."],
+    ])("stops only the new diaper with photos on %s, and says what Send without photos does", async (code, words) => {
+      vi.mocked(uploadFile).mockRejectedValue(new ApiError("Refused", 429, false, undefined, code));
+      const moment = { ...visit, id: "moment", kind: "journal", data: { moment: true }, revision: 0 };
+      mock.saved = { ...emptyState(), bootstrap, outbox: [
+        { ...change, id: "new", record: diaper("new"), files: [file("a")] },
+        { ...change, id: "edit", record: diaper("edit", 3), files: [file("b")] },
+        { ...change, id: "moment", record: moment, files: [file("c")] },
+      ] } as unknown as DeviceState;
+      await mount();
+      await act(async () => { await baby.sync(); await settle(); });
+      const row = (id: string) => baby.state.outbox.find(m => m.id === id) as Extract<Mutation, { type: "save" }>;
+      expect(row("new")).toMatchObject({ error: words, photo_limit: code, files: [file("a")], record: { id: "new", data: { type: "dirty" } } });
+      expect(mock.api.save).not.toHaveBeenCalled();
+      // An edit keeps the API's words, and a journal moment its own daily retry or manual stop.
+      expect(row("edit")).toMatchObject({ error: "Refused" });
+      expect(row("edit").photo_limit).toBeUndefined();
+      expect(row("moment").photo_limit).toBeUndefined();
+      if (code === "baby_daily_files") expect(row("moment")).toMatchObject({ attempts: 1, files: [file("c")] });
+      else expect(row("moment")).toMatchObject({ error: "Refused", files: [file("c")] });
+    });
+    it("keeps a plain 429 without a limit code on the usual error, with no Send without photos", async () => {
+      vi.mocked(uploadFile).mockRejectedValue(new ApiError("Slow down", 429));
+      mock.saved = { ...emptyState(), bootstrap, outbox: [{ ...change, id: "new", record: diaper("new"), files: [file("a")], photo_limit: "baby_storage_full" }] } as unknown as DeviceState;
+      await mount();
+      await act(async () => { await baby.sync(); await settle(); });
+      const row = baby.state.outbox[0] as Extract<Mutation, { type: "save" }>;
+      expect(row.photo_limit).toBeUndefined();
+      expect(row.error).not.toMatch(/without photos/);
+      expect(mock.api.save).not.toHaveBeenCalled();
+    });
+    it("still sends the photos on a plain Retry once space is freed", async () => {
+      vi.mocked(uploadFile).mockRejectedValue(new ApiError("Full", 429, false, undefined, "baby_storage_full"));
+      mock.saved = { ...emptyState(), bootstrap, outbox: [{ ...change, id: "new", record: diaper("new"), files: [file("a")] }] } as unknown as DeviceState;
+      await mount();
+      await act(async () => { await baby.sync(); await settle(); });
+      expect(baby.state.outbox[0]).toMatchObject({ photo_limit: "baby_storage_full" });
+      vi.mocked(uploadFile).mockReset().mockImplementation(async (_: unknown, f: { id: string }) => ({ id: `server-${f.id}` }) as never);
+      await act(async () => { await baby.commit(s => ({ ...s, outbox: s.outbox.map(retryMutation) })); });
+      expect(baby.state.outbox[0]).toMatchObject({ error: undefined, photo_limit: undefined });
+      await act(async () => { await baby.sync(); await settle(); });
+      expect(mock.api.save).toHaveBeenCalledOnce();
+      expect(mock.api.save.mock.calls[0][0]).toMatchObject({ id: "new", data: { type: "dirty", attachment_ids: ["server-a"] } });
+      expect(baby.state.outbox).toEqual([]);
+    });
+  });
   it("pauses the other photo parts on one account quota response", async () => {
     const record = { ...visit, kind: "journal", data: { moment: true }, revision: 0 };
     vi.mocked(uploadFile).mockRejectedValue(new ApiError("Daily limit", 429, false, undefined, "baby_daily_files"));
@@ -1381,6 +1431,16 @@ describe("a deleted log that the API answers awkwardly", () => {
     expect(mock.api.remove).toHaveBeenCalledTimes(2);
     expect(baby.state.outbox).toEqual([]);
     expect(baby.state.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+  it("keeps an unavailable recovery retryable without asking about a change on another phone", async () => {
+    const message = "Recently Deleted is unavailable. This entry wasn’t deleted. Try again later.";
+    mock.api.remove = vi.fn(async () => { throw new ApiError(message, 409, false, undefined, "recovery_unavailable"); });
+    mock.api.record = vi.fn(async () => theirs);
+    await mount(); await flush();
+    await deleted();
+    expect(mock.api.record).not.toHaveBeenCalledWith("diaper");
+    expect(baby.state.outbox).toMatchObject([{ type: "delete", conflict: false, error: message }]);
+    expect(baby.state.outbox[0]).not.toMatchObject({ changed_elsewhere: true });
   });
   it("shows a log the other phone changed again, asks, and Delete sends it again at their revision", async () => {
     let calls = 0;
@@ -3152,6 +3212,16 @@ describe("a family's protocol, through the sync loop", () => {
     expect(saveCall).toHaveBeenCalledTimes(1);
     expect(baby.state.outbox).toEqual([]);
   });
+  it("stops a new diaper before uploading photos when the parent is now a caregiver", async () => {
+    const save = vi.fn(), queued = { id: "q", generation: 1, space_id: family, type: "save", files: [{ id: "pic", uri: "file:///photo.jpg", mime_type: "image/jpeg" }],
+      record: { id: "d", kind: "diaper", title: "Poo", body: "note", child_id: "baby", occurred_at: "2026-11-05T00:00:00.000Z", data: { type: "dirty" } } };
+    vi.mocked(uploadFile).mockClear();
+    setup({ ...live, spaces: [spaces[0], { ...spaces[1], role: "caregiver", access_version: 2 }] }, { bootstrap: live, outbox: [queued] } as never, { save });
+    await mount(); await flush();
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(baby.state.outbox[0]).toMatchObject({ id: "q", files: queued.files, error: expect.stringContaining("without photos") });
+  });
   it("on removal purges the family's rows and queue, and leaves the rest working", async () => {
     const shared = feed(3, family), save = vi.fn(async (value: any) => ({ ...optimisticRecord(value), revision: 1 })), mine = { id: "mine", generation: 1, space_id: personal, type: "save" as const, files: [], record: { id: "mine", kind: "diaper" as const, title: "", body: "", child_id: null, occurred_at: "2026-11-05T00:00:00.000Z", data: {} } };
     const queued = { ...tap, space_id: family };
@@ -3247,6 +3317,28 @@ describe("a family's protocol, through the sync loop", () => {
     await mount(); await flush();
     expect(baby.state.fileReleases).toEqual([]);
     expect(mock.api.changes).toHaveBeenCalled();
+    expect(baby.error).toBe("");
+  });
+  it("lets go of a family's upload in that family, and of her own in her own space", async () => {
+    const releaseAttachment = vi.fn(async () => undefined);
+    setup(live, { fileReleases: ["fam-up", "own-up"], fileReleaseFences: { "fam-up": { generation: 1, space_id: family } } }, { releaseAttachment });
+    await mount(); await flush();
+    expect(releaseAttachment.mock.calls).toEqual([["fam-up", { generation: 1, space_id: family }], ["own-up", live.generation]]);
+    expect(baby.state.fileReleases).toEqual([]);
+    expect(baby.state.fileReleaseFences ?? {}).toEqual({});
+  });
+  it.each([
+    ["a family she's left", { "gone-up": { generation: 1, space_id: "left" } }, undefined],
+    ["a family begun again", { "gone-up": { generation: 0, space_id: family } }, undefined],
+    ["a family that refuses it", { "gone-up": { generation: 1, space_id: family } }, 403],
+    ["a family whose data changed", { "gone-up": { generation: 1, space_id: family } }, 409],
+  ])("never lets a release for %s stop the sync, and lets it go", async (_, fences, refusal) => {
+    const releaseAttachment = vi.fn(async () => { if (refusal) throw new ApiError("Refused", refusal); });
+    setup(live, { fileReleases: ["gone-up"], fileReleaseFences: fences }, { releaseAttachment });
+    await mount(); await flush();
+    expect(releaseAttachment).toHaveBeenCalledTimes(refusal ? 1 : 0);
+    expect(baby.state.fileReleases).toEqual([]);
+    expect(baby.state.fileReleaseFences ?? {}).toEqual({});
     expect(baby.error).toBe("");
   });
 });

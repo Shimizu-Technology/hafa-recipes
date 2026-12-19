@@ -19,6 +19,8 @@ import { LogFields, sideWords } from "./log-fields";
 import { AmountStepper, Option, Panel, SavedRow, keepPlace, usePlaceBackOnLeaving, type useLogFlow } from "./quick-log";
 import type { PastDay } from "./quick-time";
 import { babyLabel } from "../lib/spaces";
+import { leadingGrowth } from "../lib/growth-chart";
+import { useVisitInfo } from "../lib/visit-titles";
 import { feelingWhere, noteWhere } from "../lib/writing-places";
 
 type Flow = ReturnType<typeof useLogFlow<string>>;
@@ -167,7 +169,11 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
     who = baby ? `For ${baby}` : undefined,
     panelProps = { at: flow.at, now, day: pastDay, timeZone, needTime: flow.needTime, onTime: (iso: string | null) => flow.change(notAhead(iso)) },
     // Kept whole, so a narrow chip can't leave "3" on one line and "h ago" on the next.
-    lastWords = (at: string) => `Last ${friendlyTime(at, now, timeZone)} · ${timeAgo(at, now).replace(/ /g, "\u00a0")}`;
+    lastWords = (at: string) => `Last ${friendlyTime(at, now, timeZone)} · ${timeAgo(at, now).replace(/ /g, "\u00a0")}`,
+    // A visit's measurement follows its clinic calendar, as on the growth screen.
+    visitInfo = useVisitInfo(b, id === "growth" ? rows.map((row) => row.data.event_id as string | undefined) : [], care.answer?.seq),
+    // This render's one instant, so a reading that just arrived is both counted and labelled against the same now.
+    current = new Date();
   function log(data: RecordData, title: string, label: string, body = "") {
     const time = flow.when();
     if (!time) return;
@@ -180,7 +186,9 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
     const data = dataFrom(id, form);
     return void log(data, logTitle(id, form), label(data as Record<string, any>));
   };
-  const start = startForm(id, rows, childId), last = lastLog(rows, id, childId);
+  // A future measurement, or one dated before birth, supplies neither the last reading nor the units for this one.
+  const history = id === "growth" ? leadingGrowth(rows, current, child, timeZone, visitInfo) : rows;
+  const start = startForm(id, history, childId), last = lastLog(history, id, childId);
   return <>
     {behind && <OnThisPhone />}
     {id === "temperature" && <>
@@ -222,6 +230,6 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
     : id === "temperature" ? <FormPanel id={id} title={tracker.label} detail={who} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, (data) => `${data.value} °${data.unit === "c" ? "C" : "F"}`)} />
     : id === "my_weight" ? <FormPanel id={id} title={tracker.label} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, (data) => `${data.value} ${data.unit}`)} />
     : id === "blood_pressure" ? <FormPanel id={id} title={tracker.label} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, () => logTitle(id, form))} />
-    : <FormPanel id={id} title={tracker.label} detail={[who, last && `Last: ${friendlyTime(last.occurred_at, now, timeZone)}`].filter(Boolean).join(" · ") || undefined} start={start} panelProps={panelProps} saveAs={(form) => saveForm(form, () => tracker.label)} />}
+    : <FormPanel id={id} title={tracker.label} detail={[who, last && `Last: ${friendlyTime(last.occurred_at, id === "growth" ? current : now, timeZone)}`].filter(Boolean).join(" · ") || undefined} start={start} panelProps={panelProps} saveAs={(form) => saveForm(form, () => tracker.label)} />}
   </>;
 }

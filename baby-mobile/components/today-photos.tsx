@@ -342,7 +342,10 @@ function Pager({ childId, chosen, waiting, removal, midChange }: { childId: stri
               else setViewing(one.key);
             }}
             onPressIn={stopAuto}
-            onPress={() => { stopAuto(); setViewing(one.key); }} delayLongPress={350}
+            onPress={() => { stopAuto(); setViewing(one.key); }}
+            // VoiceOver's double-tap opens it directly (its "activate" action doesn't route a double-tap), never by
+            // touching its centre, which the quick-log dock could cover.
+            onAccessibilityTap={() => { stopAuto(); setViewing(one.key); }} delayLongPress={350}
             onLongPress={one.item ? () => { if (dragging.current) return; stopAuto(); tap("hold"); setPeek({ id: one.key, open: true }); } : undefined}
             style={({ pressed }) => ({ width: side, height: tall, backgroundColor: c.soft, opacity: pressed ? 0.88 : 1 })}>
             {small && <Image accessibilityIgnoresInvertColors cachePolicy={one.file ? "none" : "memory"} contentFit="cover" source={small} style={{ flex: 1 }}

@@ -424,6 +424,8 @@ export function createBabyApi(
           if (detail.code === "phones_not_ready") throw new PhonesNotReady({ ready: false, phones: detail.phones ?? [], older_client_at: detail.older_client_at });
           if (detail.code === "feed_running")
             throw new ApiError("A feed is running for this baby. Your earlier feed is saved on this phone. Check the times before retrying.", 409, false, undefined, detail.code);
+          if (detail.code === "recovery_unavailable")
+            throw new ApiError("Recently Deleted is unavailable. This entry wasn’t deleted. Try again later.", 409, false, undefined, detail.code);
           if (detail.code === "not_born") throw new NotBornYet();
           if (detail.code === "contacts_changed") throw new ContactsChanged(detail as unknown as ConstructorParameters<typeof ContactsChanged>[0]);
           // A new family baby checked against a list that changed, or sent without one: she reviews the family again.
@@ -663,7 +665,7 @@ export function createBabyApi(
       // A feed's actions only ever change through feed-action. An edit from an older copy must not put them back.
       if (revision && kind === "feeding") {
         const { actions: _a, state: _s, end_at: _e, ...edit } = payloadData;
-        return request<BabyRecord>(`/records/${id}`, "PATCH", { title, body, child_id, occurred_at, data: edit, revision }, g);
+        return request<BabyRecord>(`/records/${id}`, "PATCH", { title, body, child_id, occurred_at, data: edit, revision, feed_end_at: value.feed_end_at }, g);
       }
       // Only the header changes for a family birth step: the same id, child, body and fence go either way.
       return request<BabyRecord>(

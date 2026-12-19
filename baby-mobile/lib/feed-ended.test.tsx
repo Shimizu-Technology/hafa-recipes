@@ -55,15 +55,15 @@ it("offers only minute fixes that move the end by exactly what they say", async 
   await act(async () => { view = create(<FeedEnded record={feed} timeZone="UTC" />); });
   await act(async () => button("It ended at…").props.onPress());
   // 25 minutes in, last switch at 20: 5 earlier would land a hair before that switch, so none fits, and +5 is past now.
-  for (const label of ["30 minutes earlier", "15 minutes earlier", "5 minutes earlier", "5 minutes later"]) expect(button(label).props.disabled, label).toBe(true);
+  for (const label of ["30 minutes earlier", "15 minutes earlier", "5 minutes earlier", "5 minutes later"]) expect(button(label), label).toBeUndefined();
 });
 
-it("on a 69-second timer, greys every fix, and won't save an end at its start", async () => {
+it("on a 69-second timer, hides unusable steps, and won't save an end at its start", async () => {
   const record = { ...feed, id: "short", data: { method: "breast", side: "left", state: "running", actions: [{ id: "s1", action: "start", at: start.toISOString(), side: "left" }] } } as BabyRecord;
   vi.setSystemTime(start.getTime() + 69_000);
   await act(async () => { view = create(<FeedEnded record={record} timeZone="UTC" />); });
   await act(async () => button("It ended at…").props.onPress());
-  for (const label of ["30 minutes earlier", "15 minutes earlier", "5 minutes earlier", "5 minutes later"]) expect(button(label).props.disabled, label).toBe(true);
+  for (const label of ["30 minutes earlier", "15 minutes earlier", "5 minutes earlier", "5 minutes later"]) expect(button(label), label).toBeUndefined();
   expect(view!.root.findAll((n) => String(n.type) === "Copy").map((n) => String(n.props.children)).join(" ")).toContain("Started Left: 5:00 PM.");
   await act(async () => picker().props.onChange(start.toISOString()));
   expect(button("Save end time").props.disabled).toBe(true);
@@ -78,7 +78,8 @@ it.each([5, 15, 30])("does not offer a step that erases all %i minutes", async (
   vi.setSystemTime(start.getTime() + minutes * 60_000);
   await act(async () => { view = create(<FeedEnded record={record} timeZone="UTC" />); });
   await act(async () => button("It ended at…").props.onPress());
-  expect(button(`${minutes} minutes earlier`).props.disabled).toBe(true);
+  if (minutes === 5) expect(button("5 minutes earlier")).toBeUndefined();
+  else expect(button(`${minutes} minutes earlier`).props.disabled).toBe(true);
 });
 
 it("on a 20-minute timer, −30 is greyed and −15 moves exactly 15", async () => {
@@ -103,4 +104,15 @@ it("shows the corrected start when it is later than the last switch", async () =
   await act(async () => { view = create(<FeedEnded record={record} timeZone="UTC" />); });
   await act(async () => button("It ended at…").props.onPress());
   expect(view!.root.findAll(n => String(n.type) === "Copy").map(n => n.props.children).join(" ")).toContain("Started Left: 5:25 PM.");
+});
+
+it("hides every step when an eight-minute timer is moved to its midpoint", async () => {
+  const record = { ...feed, data: { ...feed.data, actions: feed.data.actions!.slice(0, 1) } };
+  vi.setSystemTime(start.getTime() + 8 * 60_000);
+  await act(async () => { view = create(<FeedEnded record={record} timeZone="UTC" />); });
+  await act(async () => button("It ended at…").props.onPress());
+  expect(button("5 minutes earlier")).toBeDefined();
+  await act(async () => picker().props.onChange(new Date(start.getTime() + 4 * 60_000).toISOString()));
+  expect(button("5 minutes earlier")).toBeUndefined();
+  expect(button("5 minutes later")).toBeUndefined();
 });

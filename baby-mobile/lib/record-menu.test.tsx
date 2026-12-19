@@ -20,7 +20,7 @@ vi.mock("@/components/ui", () => ({ useToast: () => scope.toast, Button: "Button
 vi.mock("@/components/tab-stack", () => ({ headerActions: (element: React.ReactNode) => ({ element }), CareActions: ({ action }: { action?: React.ReactNode }) => action ?? null, HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton" }));
 vi.mock("../components/detail-chrome", () => ({ MenuButton: "MenuButton", ActionSheet: "ActionSheet" }));
 import { DeleteQuestions, HeldDeletes, RecordMenu, deleteWithUndo } from "../components/record-menu";
-import { deletable, screensToLeave, useDeleteEntry } from "../components/delete-entry";
+import { deletable, deleteDetail, screensToLeave, useDeleteEntry } from "../components/delete-entry";
 import { withDeleteQuestion } from "./outbox";
 import { undoableDelete } from "./quick-care";
 import { rememberAttachmentType } from "./concerns";
@@ -462,7 +462,7 @@ it("says Edit at the top right, in a word, not a \"⋯\", and folds to a pencil 
 
 describe("Recently Deleted (review, Dec 11)", () => {
   /** An API that keeps deletes: bootstrap says how long. */
-  const keeping = (b: ReturnType<typeof setup>, days = 30) => { b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, recently_deleted: { days } } }; return b; };
+  const keeping = (b: ReturnType<typeof setup>, days = 30) => { b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, recently_deleted: { days, deleted_entry_photos: true } } }; return b; };
   it("deletes a moment from its editor with Undo, says it and its photos move there for the API's days, and says where it went", async () => {
     ["p1", "p2"].forEach((id) => rememberAttachmentType(id, "image/jpeg"));
     const moment = { ...row("journal", "moment"), data: { moment: true, attachment_ids: ["p1", "p2"] } } as BabyRecord;
@@ -491,6 +491,30 @@ describe("Recently Deleted (review, Dec 11)", () => {
     await remove(row("diaper"));
     expect(scope.alert).toHaveBeenLastCalledWith("Delete this entry?", "You can undo this right after.", expect.any(Array));
     expect(scope.toast.mock.calls[0][0]).toBe("Diaper deleted.");
+  });
+  it("deletes a photographed diaper for good and limits the recovery promise to photos saved only here (#1241)", async () => {
+    const diaper = { ...row("diaper"), data: { type: "dirty", attachment_ids: ["d1", "d2"] } } as BabyRecord;
+    keeping(setup([diaper]));
+    await remove(diaper);
+    expect(scope.alert).toHaveBeenLastCalledWith("Delete this entry and its 2 files?",
+      "The diaper is deleted for good. Photos used elsewhere stay there. You can recover unprotected photos saved only here from Recently Deleted for 30 days. You can undo this right after.", expect.any(Array));
+  });
+  it("names a family's parents, keeps papers' rules and says nothing of photos a caregiver can't see", () => {
+    rememberAttachmentType("v1", "image/jpeg");
+    rememberAttachmentType("v2", "application/pdf");
+    const bootstrap = { recently_deleted: { days: 30, deleted_entry_photos: true }, spaces: [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }] } as any;
+    const visit = { ...row("event"), space_id: "fam", data: { attachment_ids: ["v1", "v2"] } } as BabyRecord;
+    expect(deleteDetail(visit, bootstrap)).toBe("The entry is deleted for good. Photos used elsewhere stay there. A parent can recover unprotected photos saved only here from Recently Deleted for 30 days. Other files are deleted with it.");
+    expect(deleteDetail(visit, bootstrap, [{ mime_type: "image/png" }])).toContain("Files that haven’t finished uploading may be lost.");
+    const paper = { ...visit, data: { attachment_ids: ["v2"] } } as BabyRecord;
+    expect(deleteDetail(paper, bootstrap)).toBe("This entry and its files are deleted for good.");
+    const pending = { ...row("source"), data: {} } as BabyRecord;
+    expect(deleteDetail(pending, bootstrap, [{ mime_type: "image/png" }])).toMatch(/deleted for good.*uploading/);
+    // A caregiver's phone never holds the parents' diaper photos, so its words are the same with or without them.
+    const seen = { ...row("diaper"), space_id: "fam", data: { type: "wet" } } as BabyRecord;
+    expect(deleteDetail(seen, { ...bootstrap, spaces: [{ ...bootstrap.spaces[0], role: "caregiver" }] })).toBe("You can undo this right after.");
+    // Without Recently Deleted the API refuses it, and nothing here promises recovery.
+    expect(deleteDetail(visit, { spaces: bootstrap.spaces })).not.toMatch(/Recently Deleted/);
   });
   it("reads the bootstrap as it is now, not as it was when the screen drew", async () => {
     const b = setup([row("milestone")]);

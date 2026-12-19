@@ -33,6 +33,12 @@ describe("DateField", () => {
   const mount = async (props: { onChange: (iso: string) => void; maximumDate?: Date; value?: string; dateOnly?: boolean; timeZone?: string }) => {
     await act(async () => { view = create(<DateField label="Day and time" value="2026-12-08T13:40:00.000Z" timeZone="Pacific/Guam" {...props} />); });
   };
+  it("names its field on each button, so Started and Ended on one sheet aren't two bare times", async () => {
+    await mount({ onChange: vi.fn() });
+    expect(all("Button").slice(0, 2).map((n) => n.props.accessibilityLabel)).toEqual(["Day and time, date, Dec 8, 2026", "Day and time, time, 11:40 PM"]);
+    await act(async () => { view = create(<DateField label="Birthday" value="2026-12-08" dateOnly onChange={vi.fn()} />); });
+    expect(all("Button")[0].props.accessibilityLabel).toBe("Birthday, Dec 8, 2026");
+  });
   it("changing the day on iOS keeps 11:40 PM", async () => {
     const onChange = vi.fn();
     await mount({ onChange });
