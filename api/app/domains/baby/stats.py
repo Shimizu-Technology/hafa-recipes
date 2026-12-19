@@ -28,6 +28,10 @@ MAX_CUSTOM_DAYS = 92
 ROW_LIMIT = 5000  # Over 50 logs a day across the longest range; beyond it the result says so.
 # How far before a range to look for a sleep still running into it.
 SLEEP_LOOKBACK = timedelta(hours=48)
+# Feeds by kind, which add up to the count: nursing, bottles (split by what was in them when the log
+# says), and the rest, which is "other" or a method an older or malformed row does not name.
+# Stats and its checkup details only: the calendar summary keeps its keys.
+MIX_KEYS = ("breast_count", "bottle_count", "formula_count", "breast_milk_count", "other_count")
 
 
 class StatsRange(NamedTuple):
@@ -364,6 +368,7 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
             "feeding": {
                 "count": 0, "left": 0, "right": 0, "both": 0,
                 "bottle_ml": 0, "bottle_oz": 0, "breast_minutes": 0,
+                **dict.fromkeys(MIX_KEYS, 0),
             },
             "diapers": {"count": 0, "pee": 0, "poo": 0, "dry": 0},
             "sleep": {"total_minutes": 0, "longest_minutes": 0},
@@ -373,15 +378,19 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
     if checkup:
         for day in days.values():
             day["diapers"].update(color_counts={}, texture_counts={})
-    feed_times, bottles, timed, unusable, open_sleeps, slept_spans = [], 0, 0, 0, [], []
+    feed_times, timed, unusable, open_sleeps, slept_spans = [], 0, 0, [], []
     # What was in the bottle, when the log says. Older bottles never did, and count in neither.
     milk = {contents: {"count": 0, "ml": 0, "oz": 0} for contents in ("formula", "breast_milk")}
     unknown_ends = 0
+    # Days with a care log that began on them. A sleep carried over from the night before is not one.
+    logged_days = set()
     for row in rows:
         data = row.data if isinstance(row.data, dict) else {}
         at = row.occurred_at.astimezone(UTC)
         if at >= end:
             continue
+        if start <= at:
+            logged_days.add(at.astimezone(zone).date())
         if row.kind == "sleep":
             stop = sleep_end(data)
             if stop is None:
@@ -417,6 +426,7 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
         totals, method = day["feeding"], text_in(data, "method")
         totals["count"] += 1
         if method == "breast":
+            totals["breast_count"] += 1
             side = text_in(data, "side")
             if side in {"left", "right", "both"}:
                 totals[side] += 1
@@ -428,16 +438,20 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
                 totals["breast_minutes"] += duration
                 timed += 1
         elif method == "bottle":
-            bottles += 1
+            totals["bottle_count"] += 1
             amount = number_in(data.get("amount"))
             # Stored amounts with no unit are shown as mL by the app.
             unit = "oz" if text_in(data, "unit") == "oz" else "ml"
             if amount:
                 totals[f"bottle_{unit}"] += amount
-            held = milk.get(text_in(data, "contents"))
+            contents = text_in(data, "contents")
+            held = milk.get(contents)
             if held is not None:
                 held["count"] += 1
                 held[unit] += amount or 0
+                totals[f"{contents}_count"] += 1
+        else:
+            totals["other_count"] += 1
     # Two parents can log the same nap; time asleep is counted once.
     spans = merged_spans(slept_spans)
     for span in spans:
@@ -452,7 +466,10 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
     def logged(category, key):
         return [day for day in finished if day[category][key]]
 
-    fed, changed, slept = logged("feeding", "count"), logged("diapers", "count"), logged("sleep", "total_minutes")
+    mix = {key: total("feeding", key) for key in MIX_KEYS}
+    fed, changed = logged("feeding", "count"), logged("diapers", "count")
+    # Minutes alone do not make a sleep day: last night's sleep running past midnight would count a day nobody logged.
+    slept = [day for day in logged("sleep", "total_minutes") if date.fromisoformat(day["date"]) in logged_days]
     # Summed before each day is rounded, then rounded once, as the formula and breast milk split is.
     bottle_totals = {key: rounded(total("feeding", key)) for key in ("bottle_ml", "bottle_oz")}
     for day in days.values():
@@ -476,7 +493,7 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
             "left": total("feeding", "left"),
             "right": total("feeding", "right"),
             "both": total("feeding", "both"),
-            "bottle_count": bottles,
+            "bottle_count": mix["bottle_count"],
             **bottle_totals,
             "bottle_contents": {
                 contents: {**counts, "ml": rounded(counts["ml"]), "oz": rounded(counts["oz"])}
@@ -509,6 +526,7 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
         },
     }
     if checkup:
+        result["feeding"] |= mix
         result["feeding"]["longest_gap_minutes"] = rounded(max(gaps)) if gaps else None
         for _, key, _ in POO_DETAILS:
             totals_by_value = {}
@@ -516,6 +534,10 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
                 for value, count in day["diapers"][key].items():
                     totals_by_value[value] = totals_by_value.get(value, 0) + count
             result["diapers"][key] = totals_by_value
+    else:
+        for day in days.values():
+            for key in MIX_KEYS:
+                del day["feeding"][key]
     return result
 
 

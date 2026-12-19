@@ -197,6 +197,71 @@ def test_bottles_split_formula_from_breast_milk_in_every_range():
     assert feeding["bottle_count"] == 6 and feeding["bottle_oz"] == 10.5 and feeding["left"] == 1
 
 
+MIX = ("breast_count", "bottle_count", "formula_count", "breast_milk_count", "other_count")
+
+
+def test_feeds_count_by_kind_each_day_and_in_total():
+    rows = [
+        breast(guam(11, 2, 6), "left", 15),
+        breast(guam(11, 2, 9)),
+        row("feeding", guam(11, 2, 12), method="bottle", amount=3, unit="oz", contents="formula"),
+        row("feeding", guam(11, 3, 6), method="bottle", amount=60, unit="ml", contents="breast_milk"),
+        bottle(guam(11, 3, 9), 2, "oz"),  # Not marked: a bottle, but neither milk.
+        row("feeding", guam(11, 3, 10), method="bottle", contents="juice"),  # Unknown contents: the same.
+        row("feeding", guam(11, 3, 12), method="other"),
+        row("feeding", guam(11, 3, 15)),  # An older row with no method.
+        row("feeding", guam(11, 3, 18), method=[]),  # A malformed one.
+    ]
+    result = summarize(rows, last_days(7, GUAM, AT), GUAM, checkup=True)
+    days = {day["date"]: day["feeding"] for day in result["days"]}
+    assert {key: days["2026-11-02"][key] for key in MIX} == {
+        "breast_count": 2, "bottle_count": 1, "formula_count": 1, "breast_milk_count": 0, "other_count": 0,
+    }
+    assert {key: days["2026-11-03"][key] for key in MIX} == {
+        "breast_count": 0, "bottle_count": 3, "formula_count": 0, "breast_milk_count": 1, "other_count": 3,
+    }
+    assert {key: days["2026-11-04"][key] for key in MIX} == dict.fromkeys(MIX, 0)
+    feeding = result["feeding"]
+    assert {key: feeding[key] for key in MIX} == {
+        "breast_count": 2, "bottle_count": 4, "formula_count": 1, "breast_milk_count": 1, "other_count": 3,
+    }
+    # Nursing, bottles and the rest add up to every feed, each day and in total.
+    for totals in (feeding, *days.values()):
+        assert totals["breast_count"] + totals["bottle_count"] + totals["other_count"] == totals["count"]
+    # The split by milk agrees with the bottle_contents counts that were already there.
+    assert feeding["formula_count"] == feeding["bottle_contents"]["formula"]["count"]
+    assert feeding["breast_milk_count"] == feeding["bottle_contents"]["breast_milk"]["count"]
+    # The calendar summary and Today's totals keep the keys they had.
+    plain = summarize(rows, last_days(7, GUAM, AT), GUAM)
+    assert not set(MIX) - {"bottle_count"} & set(plain["feeding"])
+    assert all(not set(MIX) & set(day["feeding"]) for day in plain["days"])
+    assert plain["feeding"]["bottle_count"] == 4
+
+
+def test_a_day_counts_for_sleep_only_when_a_log_began_on_it():
+    rows = [
+        sleep(guam(10, 31, 22), guam(11, 1, 6)),  # Oct 31 120 min; Nov 1 360 min, and nothing else on Nov 1.
+        sleep(guam(11, 2, 23), guam(11, 3, 5)),  # Nov 2 60 min; Nov 3 300 min.
+        diaper(guam(11, 3, 8), "wet"),  # Nov 3 has a log of its own.
+        breast(guam(11, 1, 8), "left"),  # Before the custom range below starts.
+    ]
+    result = summarize(rows[:3], last_days(7, GUAM, AT), GUAM)
+    sleeping = result["sleep"]
+    # Nov 1's minutes still count in the total, but Nov 1 is not a logged sleep day.
+    assert sleeping["total_minutes"] == 840
+    assert sleeping["days_logged"] == 3 and sleeping["days_total"] == 7
+    assert sleeping["average_minutes_per_day"] == 160.0  # (120 + 60 + 300) over 3 days, not 840 over 4.
+    # Feeds and diapers are unchanged by this: they only ever counted days with their own logs.
+    assert result["diapers"]["days_logged"] == 1
+    # Any care log of its own makes the day count, even one that is not a sleep.
+    with_feed = summarize(rows, last_days(7, GUAM, AT), GUAM)["sleep"]
+    assert with_feed["days_logged"] == 4 and with_feed["average_minutes_per_day"] == 210.0
+    # A sleep started before a range does not make the range's first day count.
+    first_day = summarize(rows[:1], custom_days(date(2026, 11, 1), date(2026, 11, 2), GUAM, AT), GUAM)["sleep"]
+    assert first_day["total_minutes"] == 360
+    assert first_day["days_logged"] == 0 and first_day["average_minutes_per_day"] is None
+
+
 def test_bottle_totals_and_the_split_round_once_so_they_agree():
     # 1.04 + 1.04 is 2.08: rounding each day first would say 2.0 here and 2.1 in the split.
     rows = [
@@ -379,8 +444,16 @@ async def test_stats_split_saved_bottles_by_what_was_in_them(baby_api, frozen):
     await log(baby_api, "feeding", "2026-11-04T08:00:00+10:00", method="bottle", amount=3, unit="oz", contents="formula")
     await log(baby_api, "feeding", "2026-11-04T11:00:00+10:00", method="bottle", amount=80, unit="ml", contents="breast_milk")
     await log(baby_api, "feeding", "2026-11-04T14:00:00+10:00", method="bottle", amount=2, unit="oz")
-    feeding = (await range_stats(baby_api))["feeding"]
+    await log(baby_api, "feeding", "2026-11-04T16:00:00+10:00", method="breast", side="left", duration_minutes=10)
+    await log(baby_api, "feeding", "2026-11-04T18:00:00+10:00", method="other")
+    result = await range_stats(baby_api)
+    feeding = result["feeding"]
     assert feeding["bottle_count"] == 3
+    expected_mix = {
+        "breast_count": 1, "bottle_count": 3, "formula_count": 1, "breast_milk_count": 1, "other_count": 1,
+    }
+    assert {key: feeding[key] for key in MIX} == expected_mix
+    assert {key: by_date(result)["2026-11-04"]["feeding"][key] for key in MIX} == expected_mix
     assert feeding["bottle_contents"] == {
         "formula": {"count": 1, "ml": 0, "oz": 3},
         "breast_milk": {"count": 1, "ml": 80, "oz": 0},
