@@ -325,15 +325,19 @@ describe("Håfa Baby care widget target", () => {
     expect(readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8")).toContain("StartFeedIntent(binding: glance.binding, side: side)");
     // The medium widget's Switch and Stop name its baby; the Lock Screen's (and older archived taps) don't, and decode nil.
     const widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
-    expect(widget).toContain("SwitchFeedSideIntent(recordId: record, from: side, binding: binding)");
+    expect(widget).toContain("SwitchFeedSideIntent(recordId: record, from: side, binding: binding, widget: true)");
     expect(widget).toContain("StopFeedIntent(recordId: record, binding: binding)");
     for (const intent of ["SwitchFeedSideIntent", "StopFeedIntent"]) {
       const body = intents.slice(intents.indexOf(`struct ${intent}`), intents.indexOf("func perform", intents.indexOf(`struct ${intent}`)));
       expect(body).toMatch(/@Parameter\(title: "Space"\) var spaceId: String\?/);
       expect(body).toMatch(/@Parameter\(title: "Generation"\) var generation: Int\?/);
     }
-    // With no card on this phone, Switch goes from the feed as the widget drew it, never the snapshot alone.
-    expect(intents).toContain("BabyTimerRequests.switchTarget(recordId: recordId, displayed: displayed, card: current, drawn: drawn)");
+    // With no card on this phone, or from the widget, Switch goes from the feed as the widget drew it, never the snapshot alone.
+    expect(intents).toContain("let drawn = current == nil || widget ? (try? store.runningFeed(now: now)) ?? nil : nil");
+    expect(intents).toContain("BabyTimerRequests.switchPlan(recordId: recordId, displayed: displayed, card: current, drawn: drawn,");
+    // The Lock Screen's Switch (and one archived before the widget said so) decodes nil and keeps going by its card.
+    expect(intents).toMatch(/@Parameter\(title: "From widget"\) var fromWidget: Bool\?/);
+    expect(intents).toContain("widget: fromWidget == true");
     expect(intents).not.toContain("runningSide(");
   });
   it("sets the extension-only condition on the widget target and copies every shared source", () => {

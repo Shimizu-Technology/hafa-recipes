@@ -467,6 +467,28 @@ describe("Add", () => {
       await act(async () => renderer!.update(<Add />));
       expect(panelAt()).toBeGreaterThan(-1);
     });
+    it("keeps the amount she's set when the link comes while she has the switched-off Bottle open", async () => {
+      setup([{ ...newborn, details: { tracking: { bottle: false } } }]);
+      await mount();
+      await press("Bottle");
+      await press("More");
+      const amount = () => renderer!.root.findByProps({ accessibilityLabel: "Amount in oz" }).props.value;
+      expect(amount()).toBe("3.5");
+      const at = shown().indexOf("Bottle");
+      scope.params = { open: "bottle", link: "1" };
+      await act(async () => renderer!.update(<Add />));
+      // Left open where she opened it, under its own group, rather than moved to the top with a fresh amount.
+      expect(amount()).toBe("3.5");
+      expect(shown().indexOf("Bottle")).toBe(at);
+      expect(shown().indexOf("For Mia")).toBeLessThan(at);
+      expect(panelAt()).toBeGreaterThan(at);
+      // A later link, after she's closed it, opens it again.
+      await press("Bottle");
+      expect(panelAt()).toBe(-1);
+      scope.params = { open: "bottle", link: "2" };
+      await act(async () => renderer!.update(<Add />));
+      expect(panelAt()).toBeGreaterThan(-1);
+    });
     it("with an expecting sibling chosen, opens nothing until she picks the baby who's born", async () => {
       scope.params = { open: "bottle", link: "1" };
       const b = setup([newborn, expected], "due");

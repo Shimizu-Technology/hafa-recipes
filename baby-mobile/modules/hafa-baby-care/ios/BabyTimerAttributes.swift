@@ -87,6 +87,16 @@ struct BabyTimerAttributes: Codable, Hashable {
       return next
     }
 
+    /// This card brought to the feed as the widget drew it, after another parent's Switch or Resume this phone's card
+    /// hasn't had: the time so far stays on the card's side, and the drawn side runs from `date`. The next snapshot or the
+    /// app's reconcile puts in the real totals.
+    func reconciled(side drawn: String?, paused: Bool, at date: Date) -> ContentState {
+      guard endedAt == nil else { return self }
+      let next = settingPaused(paused, at: date)
+      guard let drawn, drawn != next.side else { return next }
+      return next.switched(at: date)
+    }
+
     /// After a Stop at `date`: the final content, which no longer counts.
     func ended(at date: Date) -> ContentState {
       var next = self, (left, right) = seconds(at: date)
@@ -168,6 +178,20 @@ enum BabyTimerRequests {
     let feed = card.map { (side: Optional($0.side), paused: $0.isPaused) } ?? drawn.flatMap { $0.recordId == recordId ? (side: $0.side, paused: $0.paused) : nil }
     guard let feed, !feed.paused else { return nil }
     return switchDestination(from: displayed, current: feed.side)
+  }
+
+  /// A Switch tap's destination, and the card it applies to (nil with no card here). The Lock Screen's tap goes by
+  /// `switchTarget`. The medium widget's goes by the feed as the widget drew it, even with a card here: another parent's
+  /// Switch reaches the widget's snapshot but not this phone's card, so the card is first brought to the drawn side.
+  /// The displayed-side check still applies, so a late second delivery of the same tap does nothing.
+  static func switchPlan(recordId: String, displayed: String?, card: BabyTimerAttributes.ContentState?,
+                         drawn: (recordId: String, side: String?, paused: Bool)?, widget: Bool = false,
+                         at date: Date) -> (side: String, card: BabyTimerAttributes.ContentState?)? {
+    if widget, let card, let drawn, drawn.recordId == recordId {
+      guard let side = switchTarget(recordId: recordId, displayed: displayed, card: nil, drawn: drawn) else { return nil }
+      return (side, card.reconciled(side: drawn.side, paused: drawn.paused, at: date))
+    }
+    return switchTarget(recordId: recordId, displayed: displayed, card: card, drawn: drawn).map { ($0, card) }
   }
 
   /// The app's "Still feeding?" threshold (`runningLimit` in lib/feed-reducer.ts).

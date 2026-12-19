@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { View, useWindowDimensions } from "react-native";
 import { Copy, QuietRow, Row, Screen, tap, useToast } from "@/components/ui";
@@ -45,6 +45,7 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
     // Note and Custom aren't here: Save has Note, and Custom is switched on in Buttons & cards.
     listed = offeredTrackers(b.state.bootstrap, child, stage).filter(inAdd),
     panel = quick.flow.panel;
+  const [arrival, setArrival] = useState({ key: openKey, opening, stays: false });
   function open(tracker: Tracker) {
     if (tracker.opens === "quick-log") return quick.toggle(tracker.id as Parameters<typeof quick.toggle>[0]);
     quick.flow.close();
@@ -56,10 +57,17 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
   const hasTile = (tracker: Tracker) => trackerOn(tracker, stage, child.details) || !otherStage(tracker, stage) || (tracker.id === "sleep" && !!quick.openSleep),
     asked = opening ? trackerById(opening) : undefined,
     // Only one this baby has a tile for, so a panel never opens with nowhere to show: before the birth there's no Bottle.
-    linked = asked && listed.includes(asked) && hasTile(asked) ? asked : undefined,
-    // Sent here for one that's switched off (Bottle while she's nursing, say): with the main ones for this visit, so its
-    // panel opens at the top rather than under Save, off screen.
-    on = listed.filter((tracker) => trackerOn(tracker, stage, child.details) || tracker === linked),
+    linked = asked && listed.includes(asked) && hasTile(asked) ? asked : undefined;
+  // A link that finds its panel already open where she opened it herself (a switched-off Bottle, under its group) leaves
+  // it there: moving it would draw the panel anew and lose what she's set in it, an amount say. Worked out as the link
+  // arrives, before anything is drawn, from where the last one left it.
+  if (arrival.key !== openKey) {
+    const lifted = arrival.opening === opening && !arrival.stays;
+    setArrival({ key: openKey, opening, stays: !!asked && panel === asked.id && !lifted });
+  }
+  // Sent here for one that's switched off (Bottle while she's nursing, say): with the main ones for this visit, so its
+  // panel opens at the top rather than under Save, off screen.
+  const on = listed.filter((tracker) => trackerOn(tracker, stage, child.details) || (tracker === linked && !arrival.stays)),
     rest = listed.filter((tracker) => !on.includes(tracker) && hasTile(tracker)),
     tile = (tracker: Tracker, big: boolean) => <TrackerTile key={tracker.id} tracker={tracker} big={big} {...(tracker.opens === "quick-log" ? quickFace(quick, tracker) : {})}
       open={tracker.opens === "quick-log" ? panel === tracker.id : undefined} onPress={() => open(tracker)} />,
