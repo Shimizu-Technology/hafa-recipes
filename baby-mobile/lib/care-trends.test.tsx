@@ -168,6 +168,13 @@ it("draws each period under its own row, on one scale, in the Stats feed colour"
   expect([latest.props.top, previous.props.top]).toEqual([14, 14]);
   expect(latest.props.colors).toEqual(["rust"]);
 });
+it("says a few minutes of breastfeeding over a week as under 1 min a day, never 0 min", async () => {
+  const stats = sample();
+  stats.days[10].feeding.breast_minutes = 2;
+  m.read.mockReturnValue({ stats });
+  await mount();
+  expect(all("QuietRow").map(n => n.props.detail)).toEqual(expect.arrayContaining([expect.stringMatching(/^under 1 min per day/)]));
+});
 it("compares sleep a day and opens its logs", async () => {
   const stats = sample();
   stats.days.forEach((d, i) => { d.sleep.total_minutes = i < 7 ? (i === 0 ? 0 : 540) : 600; });
@@ -178,7 +185,12 @@ it("compares sleep a day and opens its logs", async () => {
   expect(rows.map(n => n.props.detail)).toEqual([`${duration(600)} per day · based on 7 logged days of 7`, `${duration(540)} per day · based on 6 logged days of 7`]);
   rows[1].props.onPress();
   expect(m.push).toHaveBeenLastCalledWith({ pathname: "/stat-details", params: { child: "a", kind: "sleep", filter: "All",
-    start: "2026-12-24T14:00:00.000Z", end: "2026-12-31T14:00:00.000Z" } });
+    start: "2026-12-24T14:00:00.000Z", end: "2026-12-31T14:00:00.000Z", statsStart: "2026-12-24T14:00:00.000Z" } });
+  // The Latest period and its day bars look back from the report's start too, so a sleep begun days before still lists.
+  rows[0].props.onPress();
+  expect(m.push.mock.lastCall![0].params).toMatchObject({ start: "2026-12-31T14:00:00.000Z", statsStart: "2026-12-24T14:00:00.000Z" });
+  all("StatBars")[0].props.onOpen(all("StatBars")[0].props.bars[3].key);
+  expect(m.push.mock.lastCall![0].params.statsStart).toBe("2026-12-24T14:00:00.000Z");
   const bar = all("StatBars")[1].props.bars[0];
   expect([bar.cap, bar.spoken]).toEqual(["–", "Dec 25, Sleep, none logged"]);
   expect(all("StatBars")[0].props.bars[0].cap).toBe("10h");

@@ -43,7 +43,9 @@ function Report({ child, name }: { child: string; name: string }) {
 
   function open(p: Pick<Period, "from" | "to">, filter: string) {
     router.push({ pathname: "/stat-details", params: { child, kind: read.kind, filter,
-      start: dayRange(p.from, zone).from, end: dayRange(p.to, zone).to } });
+      start: dayRange(p.from, zone).from, end: dayRange(p.to, zone).to,
+      // Sleep looks back from the report's own start, as its hours were counted, so a long sleep from the earlier period still shows.
+      ...(read.kind === "sleep" && periods ? { statsStart: dayRange(periods[1].from, zone).from } : {}) } });
   }
 
   /** Each period's days under its own row, on one scale, the earlier paler: a week fits a phone without scrolling. */
@@ -73,7 +75,9 @@ function Report({ child, name }: { child: string; name: string }) {
   }
   /** The average a day and what it rests on, the way Stats says it. */
   const average = (days: number, total: number, say: (n: number) => string) =>
-    `${say(perDay(total, days)!)} per day · ${basedOn(days, size)}`;
+    `${say(perDay(total, days)!)} per day · ${basedOn(days, size)}`,
+    // Times keep their own rounding, so a few minutes over a week reads "under 1 min", never "0 min".
+    time = (days: number, total: number) => `${duration(total / days)} per day · ${basedOn(days, size)}`;
 
   return <Screen title="Compare days" back onRefresh={answer.refresh}>
     <Copy kind="heading">{name}</Copy>
@@ -91,11 +95,11 @@ function Report({ child, name }: { child: string; name: string }) {
         {labels.map(label => card(label, label === "Pee" || label === "Poo" ? label : "All", p =>
           p[coverage] ? average(p[coverage], p.count(label), String) : "No logs",
         !note && answer.queueCurrent ? countChange(periods, label) : null))}
-        {topic === "Sleep" && card("Sleep", "All", p => p.sleepDays ? average(p.sleepDays, p.sleep, n => duration(Math.round(n))) : "No sleep logged")}
+        {topic === "Sleep" && card("Sleep", "All", p => p.sleepDays ? time(p.sleepDays, p.sleep) : "No sleep logged")}
         {feeding && periods.some(p => p.bottles) && card("Bottle amounts", "Bottle", p =>
           p.bottles ? `${dailyBottles(p)} per day · ${basedOn(p.feedingDays, size)}` : "No amount logged")}
         {feeding && periods.some(p => p.nursing) && card("Breastfeeding time", "Breast", p =>
-          p.nursing ? average(p.feedingDays, p.nursing, n => duration(Math.round(n))) : "No time logged")}
+          p.nursing ? time(p.feedingDays, p.nursing) : "No time logged")}
         <Copy kind="small" tone="muted">{feeding ? "Amounts and times include only what was recorded."
           : topic === "Sleep" ? "Only finished sleeps count. A sleep past midnight counts on both days."
           : "A mixed diaper counts once in Diapers and appears in both Pee and Poo."}</Copy>

@@ -131,7 +131,7 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
     {!!growth && childId && <>
       <QuietRow title="Daily patterns" detail="Milk mix, bottle sizes and busy times"
         onPress={() => router.push({ pathname: "/daily-patterns", params: { child: childId } })} />
-      <QuietRow title="Compare days" detail="Changes in feeds, bottle amounts and diapers"
+      <QuietRow title="Compare days" detail="Changes in feeds, bottle amounts, diapers and sleep"
         onPress={() => router.push({ pathname: "/care-trends", params: { child: childId } })} />
       <QuietRow title="Measurements & growth" detail="Latest readings and growth charts"
         onPress={() => router.push({ pathname: "/growth", params: { child: childId } })} />
