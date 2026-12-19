@@ -1,19 +1,26 @@
 """Bottle good for (Dec 19): the usual bottle size rides with the baby, and a formula feed can say how much was made or
 which bottle it came from. Older builds can't lose either, and totals still count what she drank."""
+import json
+from datetime import UTC, datetime
+from importlib import import_module
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
 
 from app.domains.baby.ask_care import feed_details
-from app.domains.baby.models import BabyChild, BabyRecord
+from app.domains.baby.chat import excerpt_for
+from app.domains.baby.models import BabyChild, BabyMembership, BabyRecord, BabySpaceMember
 from app.domains.baby.schemas import RecordCreate
 from app.domains.baby.stats import rolling_24h, summarize
+from tests import test_baby_access as foundation
 from tests import test_baby_child_details as details
+from tests import test_baby_family_records as records
 from tests import test_baby_integration as shared
 from tests import test_baby_stats as stats
 
-baby_api = shared.baby_api
+baby_api, family = shared.baby_api, foundation.family
 needs_database = pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
 API, CHILDREN = "/api/v1/baby", details.CHILDREN
 MADE = {"amount": 60, "unit": "ml"}
@@ -38,10 +45,29 @@ def test_a_new_formula_bottle_keeps_what_was_made_and_a_leftover_feed_its_bottle
     {"made": {"amount": 0, "unit": "ml"}}, {"made": {"amount": 60}}, {"made": {"amount": 60, "unit": "cup"}},
     {"made": {"amount": 60, "unit": "ml", "scoops": 1}}, {"made": 60}, {"made": {"amount": 10001, "unit": "ml"}},
     {"from_bottle": "not-an-id"}, {"made": MADE, "from_bottle": str(uuid4())},
+    # A real bottle's size, as a number: no switch or typed text, and no more than a litre (34 oz).
+    {"made": {"amount": True, "unit": "ml"}}, {"made": {"amount": "60", "unit": "ml"}},
+    {"made": {"amount": 1001, "unit": "ml"}}, {"made": {"amount": 34.5, "unit": "oz"}},
 ])
 def test_a_bottle_that_cant_be_read_is_refused(bad):
     with pytest.raises(ValidationError):
         feed(**bad)
+
+
+def test_the_biggest_bottle_is_a_litre_or_34_oz_and_a_feed_can_still_say_more_than_was_made():
+    assert feed(made={"amount": 1000, "unit": "ml"})["made"] == {"amount": 1000, "unit": "ml"}
+    assert feed(made={"amount": 34, "unit": "oz"})["made"] == {"amount": 34, "unit": "oz"}
+    # Older builds can log more than was made, or in the other unit: what's left reads as none, never a refusal.
+    assert feed(amount=90, made=MADE)["amount"] == 90
+    assert feed(amount=2, unit="oz", made=MADE)["made"] == MADE
+
+
+def test_ask_reads_what_she_drank_never_what_was_made_or_which_bottle():
+    for data in ({"made": MADE}, {"from_bottle": str(uuid4())}):
+        row = SimpleNamespace(kind="feeding", title="Feed", body="", data=feed(**data))
+        excerpt = excerpt_for(row, [])
+        assert '"amount": 35' in excerpt and "made" not in excerpt and "from_bottle" not in excerpt
+        assert "60" not in excerpt and json.dumps(data.get("from_bottle", "none")) not in excerpt
 
 
 @pytest.mark.parametrize("change", [{"contents": "breast_milk"}, {"contents": None}, {"method": "breast", "amount": None, "unit": None}])
@@ -99,9 +125,172 @@ async def test_usual_bottle_is_kept_replaced_whole_checked_and_cleared(baby_api)
     assert kept.status_code == 200 and kept.json()["details"]["bottle"] == MADE
     changed = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 2, "details": {"bottle": {"amount": 2.5, "unit": "oz"}}})
     assert changed.status_code == 200 and changed.json()["details"]["bottle"] == {"amount": 2.5, "unit": "oz"}
-    for bad in ({"amount": 0, "unit": "ml"}, {"amount": 60}, {"amount": 60, "unit": "cup"}, {"amount": 60, "unit": "ml", "x": 1}, "60 mL"):
+    for bad in ({"amount": 0, "unit": "ml"}, {"amount": 60}, {"amount": 60, "unit": "cup"}, {"amount": 60, "unit": "ml", "x": 1}, "60 mL",
+                {"amount": True, "unit": "oz"}, {"amount": "60", "unit": "ml"}, {"amount": 1001, "unit": "ml"}, {"amount": 35, "unit": "oz"}):
         refused = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 3, "details": {"bottle": bad}})
         assert refused.status_code == 422, bad
         assert refused.json()["detail"] == "Enter how much you make per bottle, in mL or oz"
     cleared = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 3, "details": {"bottle": None}})
     assert cleared.status_code == 200 and "bottle" not in cleared.json()["details"]
+
+
+def bottle(child_id, **data):
+    return shared.payload("feeding", child_id=child_id,
+                          data={"method": "bottle", "amount": 35, "unit": "ml", "contents": "formula", **data})
+
+
+async def saved(c, body, headers=shared.GEN, status=200):
+    response = await c.post(f"{API}/records", headers=headers, json=body)
+    assert response.status_code == status, response.text
+    return response.json()
+
+
+async def stored(api, identifier):
+    async with api.sessions() as db:
+        return await db.get(BabyRecord, UUID(str(identifier)))
+
+
+async def deleted_without_unlinking(api, identifier):
+    """As a bottle deleted before this, or by a path that leaves its leftovers' links."""
+    async with api.sessions() as db:
+        (await db.get(BabyRecord, UUID(str(identifier)))).deleted_at = datetime.now(UTC)
+        await db.commit()
+
+
+async def two_children(c, headers=shared.GEN):
+    ids = []
+    for name in ("Synthetic one", "Synthetic two"):
+        made = await c.post(CHILDREN, headers=headers, json={"id": str(uuid4()), "name": name})
+        assert made.status_code == 200, made.text
+        ids.append(made.json()["id"])
+    return ids
+
+
+@needs_database
+async def test_a_leftover_comes_only_from_a_live_formula_bottle_of_the_same_baby(baby_api):
+    c = baby_api.client
+    one, two = await two_children(c)
+    source = await saved(c, bottle(one, made=MADE))
+    leftover = await saved(c, bottle(one, from_bottle=source["id"]))
+    refused = "Choose a formula bottle for the same baby"
+
+    async def refuses(body, headers=shared.GEN):
+        response = await c.post(f"{API}/records", headers=headers, json=body)
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == refused
+
+    await refuses(bottle(two, from_bottle=source["id"]))  # another baby's bottle
+    await refuses(bottle(None, from_bottle=source["id"]))  # no baby at all
+    await refuses(bottle(one, from_bottle=leftover["id"]))  # a leftover of a leftover
+    await refuses(bottle(one, from_bottle=str(uuid4())))  # nothing there
+    for other in (bottle(one, contents="breast_milk"), shared.payload("feeding", child_id=one, data={"method": "breast", "side": "left"}),
+                  shared.payload("diaper", child_id=one, data={"type": "wet"})):
+        await refuses(bottle(one, from_bottle=(await saved(c, other))["id"]))
+    # Its own id, on the save that makes it.
+    itself = bottle(one)
+    await refuses({**itself, "data": {**itself["data"], "from_bottle": itself["id"]}})
+    # Someone else's bottle, even with its id.
+    others = {**shared.GEN, "X-Test-Owner": "other"}
+    theirs = await c.post(CHILDREN, headers=others, json={"id": str(uuid4()), "name": "Theirs"})
+    assert theirs.status_code == 200, theirs.text
+    await refuses(bottle(one, from_bottle=(await saved(c, bottle(theirs.json()["id"], made=MADE), others))["id"]))
+    # A bottle deleted since the other phone read it.
+    gone = await saved(c, bottle(one, made=MADE))
+    assert (await c.delete(f"{API}/records/{gone['id']}?revision=1", headers=shared.GEN)).status_code == 204
+    await refuses(bottle(one, from_bottle=gone["id"]))
+
+    # An edit that sets the link is checked the same way: here, to itself.
+    plain = await saved(c, bottle(one))
+    edited = await c.patch(f"{API}/records/{plain['id']}", headers=shared.GEN,
+                           json={"revision": 1, "data": {**plain["data"], "from_bottle": plain["id"]}})
+    assert edited.status_code == 422 and edited.json()["detail"] == refused
+    edited = await c.patch(f"{API}/records/{plain['id']}", headers=shared.GEN,
+                           json={"revision": 1, "data": {**plain["data"], "from_bottle": source["id"]}})
+    assert edited.status_code == 200 and edited.json()["data"]["from_bottle"] == source["id"]
+
+    # A link saved before its bottle went isn't checked again: this build sends it back, an older one leaves it out.
+    await deleted_without_unlinking(baby_api, source["id"])
+    for revision, data in ((1, leftover["data"]), (2, {"method": "bottle", "amount": 30, "unit": "ml"})):
+        kept = await c.patch(f"{API}/records/{leftover['id']}", headers=shared.GEN, json={"revision": revision, "data": data})
+        assert kept.status_code == 200, kept.text
+        assert kept.json()["data"]["from_bottle"] == source["id"]
+
+
+@needs_database
+async def test_deleting_a_bottle_or_giving_it_to_another_baby_lets_go_of_its_leftovers(baby_api):
+    c = baby_api.client
+    one, two = await two_children(c)
+    source = await saved(c, bottle(one, made=MADE))
+    first = await saved(c, bottle(one, amount=10, from_bottle=source["id"]))
+    second = await saved(c, bottle(one, amount=10, from_bottle=source["id"]))
+    # A leftover logged on the wrong baby goes over without its link.
+    moved = await c.patch(f"{API}/records/{first['id']}", headers=shared.GEN, json={"revision": 1, "child_id": two})
+    assert moved.status_code == 200, moved.text
+    assert "from_bottle" not in moved.json()["data"] and moved.json()["data"]["amount"] == 10
+    # The bottle itself on the wrong baby: what this baby drank from it stays, unlinked.
+    moved = await c.patch(f"{API}/records/{source['id']}", headers=shared.GEN, json={"revision": 1, "child_id": two})
+    assert moved.status_code == 200 and moved.json()["data"]["made"] == MADE
+    row = await stored(baby_api, second["id"])
+    assert row.deleted_at is None and "from_bottle" not in row.data and row.data["amount"] == 10 and row.revision == 2
+
+    # Deleting a bottle keeps every feed from it.
+    source = await saved(c, bottle(one, made=MADE))
+    rest = await saved(c, bottle(one, from_bottle=source["id"]))
+    assert (await c.delete(f"{API}/records/{source['id']}?revision=1", headers=shared.GEN)).status_code == 204
+    row = await stored(baby_api, rest["id"])
+    assert row.deleted_at is None and "from_bottle" not in row.data and row.data["amount"] == 35
+
+
+@needs_database
+async def test_create_family_keeps_a_leftovers_bottle_and_drops_one_that_is_gone(baby_api):
+    baby_api.settings.baby_family_enabled = baby_api.settings.baby_invites_enabled = True
+    await import_module("migrations.058_contract_baby_spaces").run_migration(
+        configured=baby_api.settings, migration_engine=baby_api.engine)
+    async with baby_api.sessions() as db:
+        personal = (await db.get(BabyMembership, "owner")).personal_space_id
+    c, h = baby_api.client, records.headers(personal, generation=1)
+    one, _ = await two_children(c, h)
+    source = await saved(c, bottle(one, made=MADE), h)
+    kept = await saved(c, bottle(one, from_bottle=source["id"]), h)
+    gone = await saved(c, bottle(one, made=MADE), h)
+    dangling = await saved(c, bottle(one, from_bottle=gone["id"]), h)
+    await deleted_without_unlinking(baby_api, gone["id"])
+    made = await c.post("/api/v1/baby/family/invites", headers=h, json={"publish_shared": True, "disclosure_version": 1})
+    assert made.status_code == 201, made.text
+    assert (await stored(baby_api, kept["id"])).data["from_bottle"] == source["id"]
+    row = await stored(baby_api, dangling["id"])
+    assert str(row.space_id) == made.json()["space_id"] and "from_bottle" not in row.data
+
+
+@needs_database
+async def test_family_bottles_link_only_within_their_space(baby_api, family):
+    c = baby_api.client
+    async with baby_api.sessions() as db:
+        personal = (await db.get(BabyMembership, "owner")).personal_space_id
+    h, mine = records.headers(family), records.headers(personal, generation=1)
+    (one, _), (own, _) = await two_children(c, h), await two_children(c, mine)
+    source = await saved(c, bottle(one, made=MADE), h)
+    # The other parent's phone takes from it.
+    assert (await saved(c, bottle(one, from_bottle=source["id"]), records.headers(family, "other")))["data"]["from_bottle"] == source["id"]
+    private = await saved(c, bottle(own, made=MADE), mine)
+    response = await c.post(f"{API}/records", headers=h, json=bottle(one, from_bottle=private["id"]))
+    assert response.status_code == 422 and response.json()["detail"] == "Choose a formula bottle for the same baby"
+
+
+@needs_database
+async def test_a_parent_sets_the_usual_bottle_and_a_caregiver_reads_it(baby_api, family):
+    c = baby_api.client
+    identifier = await details.born_with_details(baby_api, records.headers(family), {"sex": "girl"})
+    changed = await c.patch(f"{CHILDREN}/{identifier}", headers=records.headers(family, "other"),
+                            json={"revision": 1, "details": {"bottle": MADE}})
+    assert changed.status_code == 200 and changed.json()["details"]["bottle"] == MADE
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "other"))).role = "caregiver"
+        await db.commit()
+    caregiver = records.headers(family, "other")
+    listed = {row["id"]: row for row in (await c.get(CHILDREN, headers=caregiver)).json()["items"]}
+    assert listed[identifier]["details"]["bottle"] == MADE
+    refused = await c.patch(f"{CHILDREN}/{identifier}", headers=caregiver, json={"revision": 2, "details": {"bottle": None}})
+    assert refused.status_code == 403
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyChild, UUID(identifier))).details["bottle"] == MADE

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { sourceRefusalMessages } from "./import-status";
-import { ApiError, ContactsChanged, createBabyApi } from "./api";
+import { ApiError, ContactsChanged, askWorking, createBabyApi } from "./api";
 import { optimisticRecord } from "./models";
 const row = optimisticRecord({
   id: "record",
@@ -753,6 +753,41 @@ describe("the client level", () => {
       await reply(2, answer([]));
       expect(api.bootstrapOrder(await after)).toBe(3);
     });
+    it("lets a light pull's bootstrap it let go of change nothing, so a pass's bootstrap sent since still lands", async () => {
+      const pending: ((response: Response) => void)[] = [];
+      const api = createBabyApi("https://api.test", async () => "token", () => true, () => new Promise<Response>((resolve) => pending.push(resolve)), () => live as never);
+      const reply = async (index: number, value: object) => { await vi.waitFor(() => expect(pending.length).toBeGreaterThan(index)); pending[index](Response.json(value)); };
+      const initial = api.bootstrap();
+      await reply(0, answer([familySpace()]));
+      await initial;
+      const lease = api.lease(), light = new AbortController();
+      const abandoned = api.bootstrap(light.signal), pass = api.bootstrap();
+      // Both are out when the light pull lets go, and the one it let go of answers first.
+      await vi.waitFor(() => expect(pending).toHaveLength(3));
+      light.abort();
+      // A new generation of the family: taken in, it would end the lease the pass's bootstrap was sent under.
+      await reply(1, answer([familySpace(2)]));
+      await expect(abandoned).rejects.toMatchObject({ status: 0, local: true });
+      expect(api.lease()).toBe(lease);
+      await reply(2, answer([familySpace()]));
+      expect(api.bootstrapOrder(await pass)).toBe(3);
+      expect(api.lease()).toBe(lease);
+    });
+    it("stops a light pull's request on abort, and its late answer is let go", async () => {
+      const inits: RequestInit[] = [], pending: ((response: Response) => void)[] = [];
+      const api = createBabyApi("https://api.test", async () => "token", () => true, (_, init) => { inits.push(init!); return new Promise<Response>((resolve) => pending.push(resolve)); }, () => live as never);
+      const light = new AbortController(), reading = api.changes({}, {}, light.signal);
+      await vi.waitFor(() => expect(pending).toHaveLength(1));
+      light.abort();
+      expect(inits[0].signal?.aborted).toBe(true);
+      pending[0](Response.json({ spaces: [], cursor: {}, has_more: false, removed_space_ids: [] }));
+      await expect(reading).rejects.toMatchObject({ status: 0, local: true });
+      // Without a signal, nothing changes.
+      const plain = api.changes({}, {});
+      await vi.waitFor(() => expect(pending).toHaveLength(2));
+      pending[1](Response.json({ spaces: [], cursor: {}, has_more: false, removed_space_ids: [] }));
+      await expect(plain).resolves.toMatchObject({ has_more: false });
+    });
     it("refuses an answer naming a space at an older access_version than one already seen at that generation", async () => {
       const { api, answers } = wire(() => live);
       answers(answer([{ ...familySpace(), role: "caregiver", access_version: 3 }]));
@@ -1105,5 +1140,64 @@ describe("Baby labor read capability negotiation and POST /labor/links/refresh (
       expect(err.status).toBe(status);
       expect(err.message).not.toContain("rec-synth-a");
     }
+  });
+});
+
+describe("Ask's slow answers (PR 6)", () => {
+  const hang: typeof fetch = (_input, init) => new Promise((_resolve, reject) => {
+    init!.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+  });
+  const ask = { request_id: "q1", message: "How did she sleep?" };
+  it("calls a chat that outlives the 45-second wait still working, not offline; anything else stays offline", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createBabyApi("https://service.example", async () => "token", () => true, vi.fn(hang));
+      const chat = expect(api.chat(ask, 1)).rejects.toMatchObject({ status: 0, code: askWorking, message: "Ask is still working on your question." });
+      await vi.advanceTimersByTimeAsync(45000); await chat;
+      const records = expect(api.records({})).rejects.toMatchObject({ status: 0, message: expect.stringContaining("offline") });
+      await vi.advanceTimersByTimeAsync(45000); await records;
+    } finally { vi.useRealTimers(); }
+  });
+  it("reads the server's still-processing answer for the same request as still working, and no other 409", async () => {
+    const transport = vi.fn<typeof fetch>()
+        .mockImplementationOnce(async () => Response.json({ detail: "This answer is still processing; reopen the conversation shortly" }, { status: 409 }))
+        .mockImplementationOnce(async () => Response.json({ detail: "Conversation context changed; start a new conversation" }, { status: 409 })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.chat(ask, 1)).rejects.toMatchObject({ status: 409, code: askWorking });
+    const other = await api.chat(ask, 1).catch((failure: ApiError) => failure);
+    expect(other).toMatchObject({ status: 409, code: undefined });
+    expect(other.message).not.toContain("still working");
+  });
+  // chat.py's says_where_to_go adds this line to every refusal from /chat.
+  const wrapped = (detail: string) => `${detail} If this might be urgent, open Help or call 911.`;
+  it("reads the real wrapped still-processing 409 as still working", async () => {
+    const transport = vi.fn<typeof fetch>(async () =>
+        Response.json({ detail: wrapped("This answer is still processing; reopen the conversation shortly") }, { status: 409 })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.chat(ask, 1)).rejects.toMatchObject({ status: 409, code: askWorking });
+  });
+  it.each([
+    "Another answer is processing; let it finish before asking again",
+    "This question identity was used with different content",
+  ])("keeps the 409 %s a refusal, never waited on", async (detail) => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      vi.fn<typeof fetch>(async () => Response.json({ detail: wrapped(detail) }, { status: 409 })));
+    const failure = await api.chat(ask, 1).catch((error: ApiError) => error);
+    expect(failure).toMatchObject({ status: 409, code: undefined });
+  });
+  it.each([
+    ["an object", { message: "This answer is still processing; reopen the conversation shortly" }],
+    ["an array", ["This answer is still processing; reopen the conversation shortly"]],
+  ])("keeps a 409 whose detail is %s a refusal, never waited on", async (_shape, detail) => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      vi.fn<typeof fetch>(async () => Response.json({ detail }, { status: 409 })));
+    const failure = await api.chat(ask, 1).catch((error: ApiError) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure).toMatchObject({ status: 409, code: undefined });
+    expect(failure.message).not.toContain("still working");
+  });
+  it("still says offline when the network is gone", async () => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true, vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Network request failed")));
+    await expect(api.chat(ask, 1)).rejects.toMatchObject({ status: 0, code: undefined, message: expect.stringContaining("offline") });
   });
 });

@@ -141,6 +141,12 @@ export const trashRefusals: Record<string, string> = {
   unverified_origin: "We can’t verify this older photo’s privacy settings. It stays in Recently Deleted until its expiry date.",
   stays_on_entry: "This file can only go back on its original entry.",
 };
+/**
+ * Ask hasn't answered yet, which isn't being offline: the 45-second wait ran out, or the server is still working on this
+ * `request_id` (chat.py's 409 while its lease runs). Sending the same question again picks up its answer.
+ */
+export const askWorking = "ask_working";
+const askWorkingError = (status: number) => new ApiError("Ask is still working on your question.", status, false, undefined, askWorking);
 /** The API's refusals of a new family baby (#1203): never answered by refreshing the list on her behalf. */
 export const rosterChanged = "roster_changed", rosterReviewRequired = "roster_review_required";
 export const rosterRefusal = (failure: unknown) =>
@@ -263,9 +269,18 @@ export function createBabyApi(
     idempotencyKey?: string,
     extraHeaders?: Record<string, string>,
     laborRead = false,
-    laborWrite = false
+    laborWrite = false,
+    /**
+     * Once it aborts, the request lets go: its fetch stops, and whatever it answers changes nothing here (no bootstrap
+     * order, generations or epoch), so an answer that comes late can't stop requests sent since (`assertLease`).
+     */
+    signal?: AbortSignal
   ): Promise<T> {
     check();
+    const letGo = () => {
+      if (signal?.aborted) throw new ApiError("This request was let go.", 0, true);
+    };
+    letGo();
     // A bootstrap under way may take back what the last one granted, so writes wait for its answer.
     if (path === "/bootstrap") laborWrites = undefined;
     let reportSignIn = signInReporter();
@@ -282,16 +297,20 @@ export function createBabyApi(
       "Could not connect. You’re offline. Your work is saved on this phone and can retry when you reconnect.",
       0
     );
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined, inFlight: AbortController | undefined, timedOut = false;
+    const stop = () => inFlight?.abort();
+    signal?.addEventListener("abort", stop);
     async function send(options?: { skipCache: boolean }) {
       check();
       assertLease(captured);
+      letGo();
       let token: string | null;
       try {
         token = await getToken(options);
       } catch (error) {
         check();
         assertLease(captured);
+        letGo();
         // Clerk refusing the session outright isn't being offline: she needs to sign in again, and Settings and Sync only offer that then.
         if (clerkRefused(error)) {
           reportSignIn(true);
@@ -301,6 +320,7 @@ export function createBabyApi(
       }
       check();
       assertLease(captured);
+      letGo();
       if (token === null) {
         reportSignIn(true);
         throw new ApiError("Sign in again to continue.", 401);
@@ -310,8 +330,8 @@ export function createBabyApi(
       if (laborWrite && sendLabor !== canWriteLabor(known(), fence)) {
         throw new ApiError("Birth day access changed. Retry this save after syncing.", 503);
       }
-      const abort = new AbortController();
-      timer = setTimeout(() => abort.abort(), body instanceof FormData ? 90000 : 45000);
+      const abort = inFlight = new AbortController();
+      timer = setTimeout(() => { timedOut = true; abort.abort(); }, body instanceof FormData ? 90000 : 45000);
       const response = await transport(
         `${base.replace(/\/$/, "")}${path.startsWith("/api/") ? path : "/api/v1/baby" + path}`,
         {
@@ -334,6 +354,7 @@ export function createBabyApi(
       );
       check();
       assertLease(captured);
+      letGo();
       return response;
     }
     try {
@@ -431,6 +452,9 @@ export function createBabyApi(
           // A new family baby checked against a list that changed, or sent without one: she reviews the family again.
           if (path === "/children" && method === "POST" && (detail.code === rosterChanged || detail.code === rosterReviewRequired))
             throw new ApiError("Your family’s babies changed. Check them again before saving.", 409, false, undefined, detail.code);
+          const said: unknown = detail;
+          // Only this one: "Another answer is processing" and a request ID reused with other content are real refusals.
+          if (path === "/chat" && typeof said === "string" && said.startsWith("This answer is still processing")) throw askWorkingError(409);
           if (detail.code === "family_exit_required") throw new ApiError("Leave your family first. Your family’s data isn’t erased from here.", 409);
         }
         const safe = refusal || (
@@ -466,6 +490,7 @@ export function createBabyApi(
       const value = (await response.json()) as T;
       check();
       assertLease(captured);
+      letGo();
       reportSignIn(false);
       if (path === "/bootstrap" || path === "/enroll") {
         const answer = value as Bootstrap, generation = answer.generation, stale = new ApiError("An older account response was stopped.", 410, true);
@@ -512,10 +537,13 @@ export function createBabyApi(
       return value;
     } catch (e) {
       check();
+      letGo();
       if (e instanceof ApiError) throw e;
+      if (timedOut && path === "/chat") throw askWorkingError(0);
       throw offline();
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
     }
   }
   function query(values: Record<string, string | number | boolean | readonly string[] | undefined | null>) {
@@ -583,7 +611,8 @@ export function createBabyApi(
     onboard: (installationId: string) => request<{ status: "created" | "existing"; app_user_id: string }>(
       "/api/auth/clerk-transition/onboard", "POST", { installation_id: installationId, intent: "create_account" }),
     readBootstrap: () => request<Bootstrap>("/bootstrap", "GET"),
-    bootstrap: () => request<Bootstrap>("/bootstrap", "POST", {}),
+    /** `signal`: the light pull's (lib/change-pull.ts). Aborted, the answer changes nothing here. */
+    bootstrap: (signal?: AbortSignal) => request<Bootstrap>("/bootstrap", "POST", {}, undefined, undefined, undefined, false, false, signal),
     /** When a bootstrap was sent, among this client's: a later one's answer is newer. 0 for one this client didn't fetch. */
     bootstrapOrder: (answer: Bootstrap) => bootstrapOrder.get(answer) ?? 0,
     /**
@@ -743,8 +772,8 @@ export function createBabyApi(
     conversations: () => request<{ items: Conversation[] }>("/conversations"),
     conversation: (id: string) => request<Conversation>(`/conversations/${id}`),
     /** What's changed in each space since these cursors. A bigger access version than the last means start again. */
-    changes: (cursor: Record<string, number>, access: Record<string, number>) =>
-      request<ChangesAnswer>("/changes?" + query({ cursor: JSON.stringify(cursor), access_version: JSON.stringify(access) }), "GET", undefined, undefined, undefined, undefined, true),
+    changes: (cursor: Record<string, number>, access: Record<string, number>, signal?: AbortSignal) =>
+      request<ChangesAnswer>("/changes?" + query({ cursor: JSON.stringify(cursor), access_version: JSON.stringify(access) }), "GET", undefined, undefined, undefined, undefined, true, false, signal),
     /** Read-only bounded refresh of author-only labor associations for personal originals (#1114). */
     refreshLaborLinks: async (recordIds: readonly string[], personalGeneration: number): Promise<LaborLinkRefreshReply> => {
       if (!canReadLaborLinks(known())) {

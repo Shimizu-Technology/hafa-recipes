@@ -3076,7 +3076,8 @@ describe("fetching the other phone's changes", () => {
     mock.saved!.changes = { cursor: { p: 2 }, access: { p: 1 } };
     mock.api.changes.mockResolvedValueOnce({ ...quiet, spaces: [{ ...quiet.spaces[0], items: [{ ...diaper, seq: 3, entity: "record" }] }] });
     await mount(); await flush();
-    expect(mock.api.changes.mock.calls[0]).toEqual([{ p: 2 }, { p: 1 }]);
+    // A full pass's, so with no light pull's signal.
+    expect(mock.api.changes.mock.calls[0]).toEqual([{ p: 2 }, { p: 1 }, undefined]);
     expect(baby.state.records.map((row) => row.id)).toContain("theirs");
     expect(baby.state.changes?.cursor.p).toBe(3);
     expect(baby.changeTick).toBe(1);
@@ -4290,5 +4291,222 @@ describe("a photo taken off in the album, held while its Undo shows (Neon, #1038
     await act(async () => { finish(); await settle(); });
     await flush();
     expect(baby.state.outbox).toEqual([]);
+  });
+});
+
+describe("the light pull between passes (lib/change-pull.ts)", () => {
+  const family = { id: "f", kind: "family", role: "parent", generation: 1, access_version: 1 },
+    live = { ...bootstrap, active: true, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, family] },
+    space = (id: string, cursor = 3, items: object[] = [], extra: object = {}) => ({ id, generation: 1, access_version: 1, cursor, has_more: false, reset: false, items, ...extra }),
+    quiet = { spaces: [space("p"), space("f")], cursor: { p: 3, f: 3 }, has_more: false, removed_space_ids: [] as string[] },
+    diaper = (id: string, space_id = "p") => ({ ...optimisticRecord({ id, kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { type: "wet" } }), revision: 1, space_id }),
+    // One more after the pass at opening: the 15-second passes come at 15, 30, ... and the light pull every 3 seconds between.
+    wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); await settle(); }),
+    passes = () => mock.api.bootstrap.mock.calls.length,
+    pulls = () => mock.api.changes.mock.calls.length;
+  /** The next `/changes` stays out until the returned function answers it. */
+  const holdNextPull = (answer: object = quiet) => {
+    let answerIt!: () => void;
+    mock.api.changes.mockImplementationOnce(() => new Promise((done) => { answerIt = () => done(answer); }));
+    return () => act(async () => { answerIt(); await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); });
+  };
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.api = { ...mock.api, bootstrap: vi.fn(async () => live), changes: vi.fn(async () => quiet), familyMembers: vi.fn(async () => ({ items: [] })) };
+    mock.saved = { ...emptyState(), bootstrap: live, records: [diaper("mine"), diaper("theirs", "f")] } as unknown as DeviceState;
+  });
+  afterEach(() => { (AppState as { currentState: string }).currentState = "active"; });
+  /** Open, let the opening pass finish, then hold the first light pull out. */
+  async function pullOut(answer?: object) {
+    await mount(); await wait(0);
+    const answerIt = holdNextPull(answer), before = pulls();
+    await wait(3_000);
+    expect(pulls()).toBe(before + 1);
+    return answerIt;
+  }
+  it("pulls only `/changes` every few seconds between passes", async () => {
+    await mount(); await wait(0);
+    const opened = passes(), asked = pulls();
+    await wait(9_000);
+    expect(pulls()).toBe(asked + 3);
+    expect(passes()).toBe(opened);
+  });
+  it("holds a pass asked for while it's out, and runs it once the pull answers", async () => {
+    const answerIt = await pullOut(), before = passes();
+    await act(async () => { void baby.sync(); await settle(); });
+    expect(passes()).toBe(before);
+    await answerIt();
+    expect(passes()).toBe(before + 1);
+  });
+  it("holds the 15-second pass the same way", async () => {
+    await mount(); await wait(0);
+    // The light pull at 12 seconds is still out when the pass at 15 comes due.
+    await wait(11_000);
+    const answerIt = holdNextPull();
+    await wait(1_000);
+    const before = passes();
+    await wait(3_000);
+    expect(passes()).toBe(before);
+    await answerIt();
+    expect(passes()).toBe(before + 1);
+  });
+  it("sends what was held for Undo when she leaves mid-pull straight away, letting go of the pull, in case iOS suspends the app before it answers", async () => {
+    mock.api.remove = vi.fn(async () => undefined);
+    await mount(); await wait(0);
+    await act(async () => { await removeCare(baby, diaper("mine"), 30_000); await settle(); });
+    await wait(0);
+    const answerIt = holdNextPull({ ...quiet, cursor: { p: 4, f: 3 }, spaces: [space("p", 4, [{ ...diaper("late"), seq: 4, entity: "record" }]), space("f")] });
+    await wait(3_000);
+    expect(mock.api.remove).not.toHaveBeenCalled();
+    (AppState as { currentState: string }).currentState = "background";
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await wait(0);
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+    expect(baby.state.outbox).toEqual([]);
+    const cursor = baby.state.changes?.cursor;
+    // What the pull it let go of answers afterwards is dropped: the next pull asks again from the same cursor.
+    await answerIt();
+    expect(baby.state.records.map((row) => row.id)).not.toContain("late");
+    expect(baby.state.changes?.cursor).toEqual(cursor);
+    expect(baby.state.changes?.cursor?.p).not.toBe(4);
+    // It was sent the signal it let go of, so the API client stopped the request itself.
+    expect(mock.api.changes.mock.calls.some((call: unknown[]) => (call[2] as AbortSignal | undefined)?.aborted)).toBe(true);
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+  });
+  it("asks for no more pages once the app leaves the front mid-pull, even only inactive", async () => {
+    const answerIt = await pullOut({ ...quiet, has_more: true, cursor: { p: 4, f: 3 }, spaces: [space("p", 4, [], { has_more: true }), space("f")] });
+    const before = pulls();
+    (AppState as { currentState: string }).currentState = "inactive";
+    await act(async () => { mock.foreground!("inactive"); await settle(); });
+    await answerIt();
+    await wait(0);
+    expect(pulls()).toBe(before);
+  });
+  it("tells the widgets when a light pull's bootstrap finds Baby data erased on another phone", async () => {
+    // An answer naming a family this phone doesn't list sends the pull to the bootstrap, which says the account is closed.
+    const answerIt = await pullOut({ ...quiet, cursor: { ...quiet.cursor, g: 3 }, spaces: [...quiet.spaces, space("g")] });
+    mock.api.bootstrap.mockResolvedValueOnce({ ...live, active: false });
+    care.publish.mockClear();
+    await answerIt();
+    expect(mock.api.bootstrap).toHaveBeenCalled();
+    expect(baby.state.bootstrap).toMatchObject({ active: false });
+    expect(care.publish).toHaveBeenCalled();
+    expect(care.publish.mock.calls.at(-1)![0].bootstrap).toMatchObject({ active: false });
+    expect(care.publish.mock.calls.at(-1)![4]).toBeInstanceOf(Date);
+  });
+  it.each([
+    ["the pull takes in a newer copy between Discard's read and its write", 1],
+    ["Discard's read comes after the pull took the newer copy in", 2],
+  ])("keeps the newer entry when %s", async (_, readRevision) => {
+    const queued = { id: "q", generation: 1, space_id: "p", type: "save", files: [], sent: true, record: { ...diaper("mine"), title: "Mine, edited" } };
+    mock.saved = { ...mock.saved!, outbox: [queued] } as unknown as DeviceState;
+    mock.api.save = vi.fn(async () => { throw new ApiError("Unavailable", 503); });
+    const newer = { ...diaper("mine"), revision: 2, title: "From the other phone" },
+      answerIt = await pullOut({ ...quiet, cursor: { p: 4, f: 3 }, spaces: [space("p", 4, [{ ...newer, seq: 4, entity: "record" }]), space("f")] });
+    // What Discard read from the API, before or after the pull took the newer copy in.
+    const read = readRevision === 1 ? diaper("mine") : newer;
+    await answerIt();
+    expect(baby.state.records.find((row) => row.id === "mine")).toMatchObject({ revision: 2 });
+    await act(async () => { await baby.discardQueued("q", read as never); await settle(); });
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.records.find((row) => row.id === "mine")).toMatchObject({ revision: 2, title: "From the other phone" });
+  });
+  it("lets her discard a queued change while it's out", async () => {
+    const queued = { id: "q", generation: 1, space_id: "p", type: "save", files: [], record: diaper("new") };
+    mock.saved = { ...mock.saved!, outbox: [queued] } as unknown as DeviceState;
+    // Not sent yet: it's waiting to try again.
+    mock.api.save = vi.fn(async () => { throw new ApiError("Unavailable", 503); });
+    const answerIt = await pullOut();
+    expect(baby.state.outbox).toHaveLength(1);
+    await act(async () => { await baby.discardQueued("q"); await settle(); });
+    expect(baby.state.outbox).toEqual([]);
+    await answerIt();
+  });
+  it("lets her discard a held draft while it's out", async () => {
+    const draft = { id: "entry", kind: "journal", title: "Draft", body: "words", child_id: null, occurred_at: "2026-11-04T12:00:00Z", data: {}, space_id: "p", files: [] };
+    mock.saved = { ...mock.saved!, heldDrafts: [{ id: "held", draft }] } as unknown as DeviceState;
+    const answerIt = await pullOut();
+    expect(baby.state.heldDrafts).toHaveLength(1);
+    await act(async () => { await baby.discardHeld("held"); await settle(); });
+    expect(baby.state.heldDrafts).toEqual([]);
+    await answerIt();
+  });
+  it("tells screens to read again when another phone's change arrives, and looks again briskly", async () => {
+    // Two quiet minutes: the pace has slowed to every 10 seconds.
+    await mount(); await wait(0);
+    await wait(120_000);
+    const tick = baby.changeTick, before = pulls();
+    // The next light pull, at 130 seconds (the pass at 120 asked just now), brings the other phone's diaper.
+    mock.api.changes.mockResolvedValueOnce({ ...quiet, cursor: { p: 4, f: 3 }, spaces: [space("p", 4, [{ ...diaper("other"), seq: 4, entity: "record" }]), space("f")] });
+    await wait(10_000);
+    expect(pulls()).toBe(before + 1);
+    expect(baby.changeTick).toBe(tick + 1);
+    expect(baby.state.records.map((row) => row.id)).toContain("other");
+    // Brisk again: the next look is 3 seconds on, before the pass at 135.
+    await wait(3_000);
+    expect(pulls()).toBe(before + 2);
+  });
+  it("doesn't, when the pull brings nothing", async () => {
+    await mount(); await wait(0);
+    await wait(120_000);
+    const tick = baby.changeTick, before = pulls();
+    await wait(10_000);
+    expect(pulls()).toBe(before + 1);
+    await wait(3_000);
+    expect(pulls()).toBe(before + 1);
+    expect(baby.changeTick).toBe(tick);
+  });
+  it.each([
+    ["she's no longer in the family", { ...quiet, spaces: [space("p")], cursor: { p: 3 }, removed_space_ids: ["f"] }],
+    ["her access to it was reset", { ...quiet, spaces: [space("p"), space("f", 0, [], { access_version: 2, reset: true })] }],
+  ])("takes away a family's rows when %s, from a light pull", async (_, answer) => {
+    const answerIt = await pullOut(answer);
+    expect(baby.state.records.map((row) => row.id)).toContain("theirs");
+    await answerIt();
+    expect(baby.state.records.map((row) => row.id)).not.toContain("theirs");
+    expect(baby.state.records.map((row) => row.id)).toContain("mine");
+  });
+  it("stops while the app isn't in front, even only inactive, and starts again on coming back", async () => {
+    await mount(); await wait(0);
+    const before = pulls();
+    (AppState as { currentState: string }).currentState = "inactive";
+    await act(async () => { mock.foreground!("inactive"); await settle(); });
+    await wait(14_000);
+    expect(pulls()).toBe(before);
+    (AppState as { currentState: string }).currentState = "active";
+    await act(async () => { mock.foreground!("active"); await settle(); });
+    const back = pulls();
+    await wait(3_000);
+    expect(pulls()).toBe(back + 1);
+  });
+  it("waits longer after each pull that fails, so an outage isn't asked every 3 seconds", async () => {
+    await mount(); await wait(0);
+    mock.api.changes.mockImplementation(async () => { throw new ApiError("Unavailable", 503); });
+    const before = pulls();
+    // Without backing off: at 3, 6, 9 and 12 seconds. With it: 3, then 6 seconds on, then 12 (past the pass at 15).
+    await wait(14_000);
+    expect(pulls()).toBe(before + 2);
+    expect(baby.error).toBe("");
+    // Something queued here starts it over at the brisk pace.
+    await act(async () => { await baby.queue({ id: "q", generation: 1, space_id: "p", type: "save", files: [], record: diaper("new") } as never); await settle(); });
+    const queued = pulls();
+    await wait(3_000);
+    expect(pulls()).toBeGreaterThan(queued);
+  });
+  it("stops on signing out", async () => {
+    await mount(); await wait(0);
+    mock.signOut.mockImplementation(() => new Promise(() => undefined));
+    await act(async () => { void baby.signOut(); await settle(); });
+    const before = pulls();
+    await wait(30_000);
+    expect(pulls()).toBe(before);
+  });
+  it("stops when the account closes here", async () => {
+    await mount(); await wait(0);
+    const before = pulls();
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+    await wait(30_000);
+    expect(pulls()).toBe(before);
   });
 });

@@ -11,7 +11,8 @@ import { ApiError } from "./api";
 
 /** A successful scoped response replaces cached matches; private cached care is
  * a fallback only before the first response or while offline. Local saves and
- * deletes still win, including saves that finish syncing while Today is open. */
+ * deletes still win, including saves that finish syncing while Today is open.
+ * `arrived`: a row the change feed brought after that response, shown before Today reads again. */
 export function todayCareRows(
   state: DeviceState,
   childId: string | null,
@@ -20,7 +21,8 @@ export function todayCareRows(
   retainedDeleted: readonly string[] = [],
   limit = 3,
   kinds: readonly Kind[] = careKinds,
-  accepts?: (row: BabyRecord) => boolean
+  accepts?: (row: BabyRecord) => boolean,
+  arrived?: (row: BabyRecord) => boolean
 ) {
   const remote = ids === null ? null : new Set(ids),
     deleted = new Set(retainedDeleted),
@@ -32,12 +34,24 @@ export function todayCareRows(
     .filter((row) => kinds.includes(row.kind) && (!accepts || accepts(row)))
     .filter((row) => !deleted.has(row.id))
     .filter((row) => !childId || !row.child_id || row.child_id === childId)
-    .filter((row) => remote === null || remote.has(row.id) || local.has(row.id))
+    .filter((row) => remote === null || remote.has(row.id) || local.has(row.id) || !!arrived?.(row))
     .sort(newestFirst)
     .slice(0, limit);
 }
 /** The server's `server_now`, only when it's a time that can be read. An older API, or anything garbled, is none. */
 const serverNow = (value: unknown) => (typeof value === "string" && Number.isFinite(new Date(value).getTime()) ? value : null);
+/** Inside a read's `occurred_from`/`occurred_to`, either of which may be open. */
+const inWindow = (row: BabyRecord, from?: string, to?: string) =>
+  (!from || Date.parse(row.occurred_at) >= Date.parse(from)) && (!to || Date.parse(row.occurred_at) < Date.parse(to));
+/**
+ * Rows the server changed after this view's last read (by the server's own clock, `server_now`), in its window. Only the
+ * change feed can have put those here, so they show at once instead of after Today's next read. None without a server time.
+ */
+export function arrivedSince(serverAt: string | null | undefined, from?: string, to?: string) {
+  const since = serverAt ? Date.parse(serverAt) : NaN;
+  if (!Number.isFinite(since)) return undefined;
+  return (row: BabyRecord) => Date.parse(row.updated_at) > since && inWindow(row, from, to);
+}
 const queuedSave = (state: DeviceState, id: string) => state.outbox.some((change) => change.type === "save" && change.record.id === id);
 /** Enough recent care for today's totals at newborn frequency (about 30 entries a day per baby). */
 export const glanceLimit = 100;
@@ -65,6 +79,12 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     request = useRef(0),
     answers = useRef(0),
     looking = useRef(false),
+    // A change arrived while a look was out: that look may predate it, so one more follows.
+    again = useRef(false),
+    // Which look is this view's: a baby or day switch, or leaving the view, moves it on, so an older look's end can't
+    // clear `looking` or start another for the new one.
+    lookToken = useRef(0),
+    latestLookAgain = useRef<() => void>(() => undefined),
     seenTick = useRef(tick),
     local = useRef({ key, ids: new Set<string>(), deleted: new Set<string>() });
   latest.current = b;
@@ -133,7 +153,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       // Without change-fetching nothing else tells this phone another phone deleted a contraction. A complete answer (nothing more to read)
       // does: one the API doesn't have, that this phone isn't sending and that was saved before the API answered, is gone. (An alert's
       // retraction depends on it, #979.)
-      const cutoff = serverAt ? Date.parse(serverAt) : NaN, window = (row: BabyRecord) => (!occurred_from || Date.parse(row.occurred_at) >= Date.parse(occurred_from)) && (!occurred_to || Date.parse(row.occurred_at) < Date.parse(occurred_to)),
+      const cutoff = serverAt ? Date.parse(serverAt) : NaN, window = (row: BabyRecord) => inWindow(row, occurred_from, occurred_to),
         answered = new Set(items.map((row) => row.id)),
         sweeps = (state: DeviceState) => !accepts && !overlapped && !response.has_more && Number.isFinite(cutoff) && typeof childId === "string" && !spacesLive(state.bootstrap) && kinds.includes("contraction"),
         missing = (state: DeviceState, row: BabyRecord) => row.kind === "contraction" && row.child_id === childId && window(row) && !answered.has(row.id) && !local.current.ids.has(row.id) && !queuedSave(state, row.id) && Date.parse(row.updated_at) <= cutoff,
@@ -227,13 +247,25 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       if (valid()) setLoading(false);
     }
   }
+  /** A quiet look for what changed, never two at once: ticks while one is out make one more after it, however many there were. */
+  function lookAgain() {
+    // Never in the background: coming back reads anyway.
+    if (!active.current || AppState.currentState !== "active") return;
+    if (looking.current) { again.current = true; return; }
+    const token = ++lookToken.current;
+    looking.current = true;
+    again.current = false;
+    void refresh({ quiet: true }).finally(() => {
+      if (lookToken.current !== token) return;
+      looking.current = false;
+      if (again.current) latestLookAgain.current();
+    });
+  }
+  latestLookAgain.current = lookAgain;
   useEffect(() => {
     if (seenTick.current === tick) return;
     seenTick.current = tick;
-    if (active.current && !looking.current) {
-      looking.current = true;
-      void refresh({ quiet: true }).finally(() => { looking.current = false; });
-    }
+    lookAgain();
   }, [tick]);
   useFocusEffect(useCallback(() => {
     if (skip) return;
@@ -246,17 +278,15 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     void refresh();
     const timer = timed ? setInterval(() => {
       // Never in the background, and never on top of a look still under way.
-      if (AppState.currentState === "active" && !looking.current) {
-        looking.current = true;
-        void refresh({ quiet: true }).finally(() => { looking.current = false; });
-      }
+      if (!looking.current) latestLookAgain.current();
     }, carePollMs) : undefined;
-    return () => { active.current = false; request.current++; looking.current = false; clearInterval(timer); };
+    return () => { active.current = false; request.current++; lookToken.current++; looking.current = false; again.current = false; clearInterval(timer); };
   }, [key, timed, skip]));
   const ids = page?.key === key ? page.ids : null,
     // One past the limit shows whether this phone's own unsent rows pushed a read row off the end.
     // Skipped, it reads and works out nothing: the timer's older-days read sits skipped on every render until she asks.
-    merged = skip ? noRows : todayCareRows(b.state, childId, ids, [...local.current.ids], [...local.current.deleted], limit + 1, kinds, accepts),
+    arrived = page?.key === key ? arrivedSince(page.serverAt, occurred_from, occurred_to) : undefined,
+    merged = skip ? noRows : todayCareRows(b.state, childId, ids, [...local.current.ids], [...local.current.deleted], limit + 1, kinds, accepts, arrived),
     all = merged.slice(0, limit);
   let absentFeeds = page?.key === key ? page.absentFeeds : undefined;
   // On offline open or refocus there is no server page. Only the displayed care

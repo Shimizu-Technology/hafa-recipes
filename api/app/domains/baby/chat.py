@@ -239,8 +239,9 @@ def local_data(data, zone):
     """Care times the model reads in the parent's own timezone, so answers quote local clock times."""
     if not isinstance(data, dict):
         return data
-    # Each tap's identity, and a set end's, says nothing the count and times don't.
-    shifted = {key: value for key, value in data.items() if key not in ("session_actions", "end_set")}
+    # Each tap's identity, and a set end's, says nothing the count and times don't. How much a bottle was made with, and
+    # which bottle a leftover came from, would read as what she drank: `amount` is that.
+    shifted = {key: value for key, value in data.items() if key not in ("session_actions", "end_set", "made", "from_bottle")}
     if zone is None:
         return shifted
     for key in ("end_at", "reminder_at"):
@@ -1404,9 +1405,11 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
             _, private = chat_scopes(access) if access.enabled else (user.id, user.id)
             if current.consent_epoch == epoch:
                 prior = await owned(db, BabyMessage, private, generation, body.request_id)
-                prior.content = {**prior.content, "status": "failed", "lease_until": None}
-                await touch(prior, access.target)
-                await db.commit()
+                # A run that outlived its lease must not end a newer run's lease: the next check would start another.
+                if prior.content.get("lease_until") == answer_lease:
+                    prior.content = {**prior.content, "status": "failed", "lease_until": None}
+                    await touch(prior, access.target)
+                    await db.commit()
         except HTTPException:
             await db.rollback()
         if isinstance(failure, ContextChanged):
