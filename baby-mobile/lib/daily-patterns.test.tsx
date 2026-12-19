@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BabyRecord, RecordData } from "./models";
 import { busiest, byTime, milkMix, peak, timeBars } from "./daily-patterns";
 
-const m = vi.hoisted(() => ({ child: "a", read: vi.fn(), setParams: vi.fn() }));
+const m = vi.hoisted(() => ({ child: "a", read: vi.fn(), setParams: vi.fn(), rows: [] as unknown[], flags: {} as Record<string, unknown> }));
 vi.mock("react-native", () => ({ View: "View" }));
 vi.mock("expo-router", () => ({ useLocalSearchParams: () => ({ child: m.child }), router: { setParams: m.setParams } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ owner: "me", state: { outbox: [], bootstrap: {
@@ -71,24 +71,28 @@ const chips = (label: string) => all("FilterChips").find(n => n.props.label === 
 const text = () => JSON.stringify(screen.toJSON());
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  m.child = "a"; m.setParams.mockReset(); m.read.mockReset().mockReturnValue({ read: true, all: [b,a,c] });
+  m.child = "a"; m.setParams.mockReset(); m.flags = {}; m.rows = [b,a,c];
+  // Each read answers for its own kind, as the vault does.
+  m.read.mockReset().mockImplementation((q: { kinds: string[] }) => ({ read: true, ...m.flags, all: (m.rows as BabyRecord[]).filter(row => q.kinds.includes(row.kind)) }));
 });
 afterEach(async () => { await act(async () => screen?.unmount()); vi.unstubAllGlobals(); });
 it("limits vault reads to the chosen child, kind and completed days and reveals only that window", async () => {
   await mount();
+  // One read per activity, so a week of one activity stays in one page.
+  expect(m.read.mock.calls.slice(0, 3).map(([q]) => q.kinds)).toEqual([["feeding"], ["diaper"], ["sleep"]]);
   const query = m.read.mock.calls[0][0];
-  expect(query).toMatchObject({ child: "a", kinds: ["feeding", "diaper", "sleep"], occurred_from: "2026-12-31T14:00:00.000Z", occurred_to: "2027-01-07T14:00:00.000Z" });
+  expect(query).toMatchObject({ child: "a", occurred_from: "2026-12-31T14:00:00.000Z", occurred_to: "2027-01-07T14:00:00.000Z" });
   expect(query.accepts(feed(query.occurred_from))).toBe(true);
   expect(query.accepts(feed(query.occurred_to))).toBe(false);
   expect(query.accepts({ ...a, child_id: "b" })).toBe(false);
-  expect(query.accepts({ ...a, kind: "sleep" })).toBe(true);
-  expect(query.accepts({ ...a, kind: "growth" })).toBe(false);
+  expect(query.accepts({ ...a, kind: "sleep" })).toBe(false);
+  expect(m.read.mock.calls[2][0].accepts({ ...a, kind: "sleep" })).toBe(true);
   await act(async () => all("StatBars")[0].props.onOpen("Midnight – 4 am"));
   expect(all("RecordRow").map(r => r.props.record)).toEqual([b,a]);
   // Switching the chart's activity reuses the same read and shows only that activity.
   const reads = m.read.mock.calls.length;
   await act(async () => chips("Activity").props.onChange("sleep"));
-  expect(m.read.mock.calls.slice(reads).every(([q]) => q.kinds.length === 3)).toBe(true);
+  expect(m.read.mock.calls.slice(reads).map(([q]) => q.kinds[0])).toEqual(["feeding", "diaper", "sleep"]);
   expect(all("RecordRow")).toHaveLength(0);
 });
 it("does not fetch for a removed child", async () => {
@@ -97,7 +101,7 @@ it("does not fetch for a removed child", async () => {
   expect(m.read).not.toHaveBeenCalled();
 });
 it.each(["stale","incomplete","error"])("withholds conclusions when the read is %s", async flag => {
-  m.read.mockReturnValue({ read: true, all: [a,b], [flag]: true });
+  m.rows = [a,b]; m.flags = { [flag]: true };
   await mount();
   expect(all("Notice")).toHaveLength(1);
   expect(all("SplitBar")).toHaveLength(0);
@@ -106,7 +110,7 @@ it.each(["stale","incomplete","error"])("withholds conclusions when the read is 
 });
 it("filters timing without changing the full bottle mix and collapses the previous logs", async () => {
   const nursing = feed("2027-01-03T14:12:00Z", { method: "breast" });
-  m.read.mockReturnValue({ read: true, all: [nursing,b,a] });
+  m.rows = [nursing,b,a];
   await mount();
   await act(async () => all("StatBars")[0].props.onOpen("Midnight – 4 am"));
   await act(async () => chips("Show by time").props.onChange("Breast"));
@@ -141,7 +145,7 @@ it("draws six time-of-day bars with a real zero and a spoken count", () => {
   expect(bars[0].spoken).toBe("Midnight to 4 am. 0 feeds.");
 });
 it("leads with busiest times for everything, then the chart, and opens a block's logs from its bar", async () => {
-  m.read.mockReturnValue({ read: true, all: week });
+  m.rows = week;
   await mount();
   const order = screen.root.findAll(n => ["Busiest", "StatBars", "Milk"].includes((n.type as { name?: string }).name ?? String(n.type)));
   expect(order.map(n => (n.type as { name?: string }).name ?? String(n.type))).toEqual(["Busiest", "StatBars", "Milk"]);
@@ -162,7 +166,7 @@ it("leads with busiest times for everything, then the chart, and opens a block's
   expect(text()).not.toContain("By bottle volume");
 });
 it("switches babies on the screen and keeps the activity and range", async () => {
-  m.read.mockReturnValue({ read: true, all: week });
+  m.rows = week;
   await mount();
   const filter = all("ChildFilter")[0];
   expect(filter.props.only).toBe("a");
@@ -175,4 +179,15 @@ it("switches babies on the screen and keeps the activity and range", async () =>
   expect(m.read).toHaveBeenLastCalledWith(expect.objectContaining({ child: "b" }));
   expect(chips("Activity").props.value).toBe("sleep");
   expect(chips("Full days").props.value).toBe("14");
+});
+it("notes changed logs only when one activity's read spanned pages", async () => {
+  m.rows = week;
+  await mount();
+  expect(text()).not.toContain("another phone");
+  await act(async () => screen.unmount());
+  const plain = m.read.getMockImplementation()!;
+  m.read.mockImplementation((q: { kinds: string[] }) => ({ ...plain(q), multiPage: q.kinds[0] === "diaper" }));
+  await mount();
+  expect(all("Notice")).toHaveLength(1);
+  expect(text()).toContain("another phone");
 });
