@@ -1073,9 +1073,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 // the linked original meeting its own saved copy as a conflict.
                 if (strip === withoutBottle && current())
                   await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.type === "save" && m.record.id === value.id ? { ...m, record: withoutBottle(m.record) } : m)) }));
+                // The bottle link is already gone from what's queued, so a refusal of the feed without it is that refusal.
                 const bare = strip && current()
                   ? await api.save(feedEdit(strip(value)), fenceOf(next)).catch((again) => {
-                    throw again instanceof ApiError && !again.local && !(again instanceof MovedError) && (again.status === 422 || strip === withoutFollowedVisit && again.status === 404) ? failure : again;
+                    throw again instanceof ApiError && !again.local && !(again instanceof MovedError) && (again.status === 422 || strip === withoutFollowedVisit && again.status === 404) && strip !== withoutBottle ? failure : again;
                   }) : undefined;
                 if (bare) {
                   result = bare;

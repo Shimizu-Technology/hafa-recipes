@@ -663,7 +663,7 @@ describe("from the review of #543: when the queue meets a failure", () => {
       expect(baby.state.outbox).toEqual([]);
       expect(sent().at(-1)).toEqual(["leftover", null]);
     });
-    it.each([["refused", { error: "Some details need review." }], ["in conflict", { conflict: true, error: "Changed" }], ["kept on this phone", { localOnly: true }]])(
+    it.each([["refused", { error: "Some details need review." }], ["in conflict", { conflict: true, error: "Changed" }], ["kept on this phone", { localOnly: true }], ["for a family she left", { space_id: "fam", left_space: "fam", error: "Not sent." }]])(
       "stops waiting once its bottle's save is %s: what she drank goes, without a link the API can't keep", async (_, stopped) => {
         mock.api = server();
         mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [{ ...bottle, ...stopped }, leftover] } as unknown as DeviceState;
@@ -671,6 +671,24 @@ describe("from the review of #543: when the queue meets a failure", () => {
         expect(sent()).toEqual([["leftover", "bottle"], ["leftover", null]]);
         expect(baby.state.outbox.map((m) => m.id)).toEqual(["m-bottle"]);
       });
+    it("stops waiting behind a later edit of a bottle whose save stopped, since that edit queues behind it for good", async () => {
+      mock.api = server();
+      const edit = { ...bottle, id: "m-bottle-2", record: { ...bottle.record, data: { ...bottle.record.data, amount: 40 } } };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [{ ...bottle, error: "Some details need review." }, edit, leftover] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(sent()).toEqual([["leftover", "bottle"], ["leftover", null]]);
+      expect(baby.state.outbox.map((m) => m.id)).toEqual(["m-bottle", "m-bottle-2"]);
+    });
+    it("shows the refusal of the feed without its bottle, not the bottle refusal that came first", async () => {
+      mock.api = { ...base(), save: vi.fn(async (value: any) => {
+        throw value.data.from_bottle ? new ApiError("Choose a formula bottle for the same baby.", 422, false, "bottle_link") : new ApiError("Amount is too large.", 422);
+      }) };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [leftover] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(sent()).toEqual([["leftover", "bottle"], ["leftover", null]]);
+      expect(baby.state.outbox[0].error).toContain("Amount is too large.");
+      expect((baby.state.outbox[0] as any).record.data).not.toHaveProperty("from_bottle");
+    });
     it("Undo on the bottle never takes the leftover feed with it: that saves without its link", async () => {
       mock.api = server();
       const held = { ...bottle, hold_until: new Date(Date.now() + 10_000).toISOString() };

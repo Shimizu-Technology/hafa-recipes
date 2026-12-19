@@ -1091,10 +1091,15 @@ export function heldUntil(change: Mutation, now = Date.now()) {
  * for a family she left): what the baby drank still goes, and the API keeps the link only if it has the bottle.
  */
 export function waitingForEarlier(outbox: Mutation[], change: Mutation) {
-  const ids = mutationRecordIds(change), bottle = change.type === "save" ? change.record.data.from_bottle : undefined;
-  return outbox.slice(0, outbox.findIndex((m) => m.id === change.id))
-    .some((m) => mutationRecordIds(m).some((id) => ids.includes(id)) ||
-      (!!bottle && m.type === "save" && m.record.id === bottle && !m.error && !m.conflict && !m.localOnly && !m.left_space));
+  const ids = mutationRecordIds(change), bottle = change.type === "save" ? change.record.data.from_bottle : undefined,
+    earlier = outbox.slice(0, outbox.findIndex((m) => m.id === change.id));
+  // A leftover waits for its bottle's save, but only while that save can still go: from the first of the bottle's
+  // changes that stopped (refused, in conflict, kept on this phone, or for a family she left), its later edits queue
+  // behind that one for good, so the leftover goes on and saves without the link if the API can't keep it.
+  const stopped = bottle ? earlier.findIndex((m) => mutationRecordIds(m).includes(bottle) && (!!m.error || !!m.conflict || !!m.localOnly || !!m.left_space)) : -1,
+    live = bottle ? (stopped < 0 ? earlier : earlier.slice(0, stopped)) : [];
+  return earlier.some((m) => mutationRecordIds(m).some((id) => ids.includes(id))) ||
+    live.some((m) => m.type === "save" && m.record.id === bottle);
 }
 /**
  * A feed, sleep or diaper log, or a tap on a running one, without attached files: small, about one record only, and
