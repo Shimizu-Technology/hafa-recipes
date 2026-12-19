@@ -4,7 +4,7 @@ import { useBaby } from "@/lib/context";
 import { summaryMaxDays } from "@/lib/doctor-summary";
 import { basedOn, blankStats, bottleSplit, diaperColorsForDay, diaperStack, nothingYet, ownLatest, statsNote, waitingEntries, type CareStats, type StatsChoice, type StatsDay } from "@/lib/care-stats";
 import { statWindow, type StatKind } from "../lib/stat-details";
-import { bottleNote, bottleTotal, duration, textureOptions, diaperColorSwatches } from "@/lib/care-format";
+import { bottleNote, bottleTotal, duration, shortHours, textureOptions, diaperColorSwatches } from "@/lib/care-format";
 import { secondsWords } from "@/lib/contractions";
 import { clockIn, keyDate } from "@/lib/tracker";
 import { Button, Card, Copy, Empty, Notice, QuietRow, fonts, useColors } from "./ui";
@@ -13,8 +13,6 @@ import { trackers } from "../lib/trackers";
 import { Legend, SplitBar, StatBars, useSeriesColors, type Bar } from "./stat-bars";
 
 const words = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-/** "7.5h" or "40m", short enough for a bar's cap. */
-const shortHours = (minutes: number) => (minutes < 60 ? `${Math.round(minutes)}m` : `${(minutes / 60).toFixed(1).replace(/\.0$/, "")}h`);
 const nothing = "–";
 
 /** `spoken` names the tile out of its section, for labels like "Per day" that repeat across sections. */
@@ -129,7 +127,7 @@ export function TrackerStats({ answer, choice, today, childId, on, now, growth }
     {!!growth && childId && <>
       <QuietRow title="Daily patterns" detail="Milk mix, bottle sizes and busy times"
         onPress={() => router.push({ pathname: "/daily-patterns", params: { child: childId } })} />
-      <QuietRow title="Compare days" detail="Changes in feeds, bottle amounts and diapers"
+      <QuietRow title="Compare days" detail="Changes in feeds, bottle amounts, diapers and sleep"
         onPress={() => router.push({ pathname: "/care-trends", params: { child: childId } })} />
       <QuietRow title="Measurements & growth" detail="Latest readings and growth charts"
         onPress={() => router.push({ pathname: "/growth", params: { child: childId } })} />

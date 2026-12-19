@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { birthMeasureLines, bothUnits, bottleNote, bottleTotal, bottleUnit, careSummary, defaultChild, duration, friendlyDate, friendlyTime, timeAgo } from "./care-format";
+import { birthMeasureLines, bothUnits, bottleNote, bottleTotal, bottleUnit, careSummary, defaultChild, duration, friendlyDate, friendlyTime, shortHours, timeAgo } from "./care-format";
 
 const now = new Date(2026, 9, 20, 18, 30);
 const at = (day: number, hour: number, min = 0) => new Date(2026, 9, day, hour, min).toISOString();
@@ -143,6 +143,9 @@ it("keeps a newborn's tenth of a mL as logged, and ties mL and oz in whole tenth
   expect(bottleTotal({ ml: 1234.5, oz: 0 })?.text).toBe("1,234.5 mL");
   // Converted mL stay whole.
   expect(bottleTotal({ ml: 0, oz: 3.3 }, "mL")?.text).toBe("about 99 mL (3.3 oz)");
+  // Some milk never reads as 0 after converting.
+  expect(bottleTotal({ ml: 1.4, oz: 0 }, "oz")?.text).toBe("about 0.1 oz (1.4 mL)");
+  expect(bottleTotal({ ml: 0.1, oz: 0.01 }, "mL")?.text).toBe("about 1 mL (0.1 oz)");
   expect(bottleUnit({ ml: 249, oz: 8.3 })).toBe("mL");
   expect(bottleUnit({ ml: 9, oz: 0.1 + 0.2 })).toBe("mL");
 });
@@ -155,4 +158,8 @@ it("keeps a bottle total logged in one unit exact, with nothing to bracket", () 
 it("converts a total into a unit chosen for a wider range, keeping what was logged in brackets", () => {
   expect(bottleTotal({ ml: 0, oz: 18 }, "mL")).toEqual({ text: "about 540 mL (18 oz)", spoken: "about 540 milliliters, or 18 ounces", converted: true });
   expect(bottleNote).toBe("Some bottles were in oz and some in mL, so totals count 1 oz as about 30 mL.");
+});
+
+it("keeps a positive bar cap above zero, as a midnight sleep fragment", () => {
+  expect([shortHours(0), shortHours(0.3), shortHours(0.5), shortHours(40), shortHours(450)]).toEqual(["0m", "<1m", "1m", "40m", "7.5h"]);
 });

@@ -21,14 +21,32 @@ function period(days: StatsDay[], unit: BottleUnit) {
     from: days[0].date, to: days[days.length - 1].date, size: days.length,
     feedingDays: days.filter(d => d.feeding.count > 0).length,
     diaperDays: days.filter(d => d.diapers.count > 0).length,
+    sleepDays: days.filter(d => d.sleep.total_minutes > 0).length,
+    sleep: sum(d => d.sleep.total_minutes),
+    ml, oz,
     count: (label: CountLabel) => sum(counts[label]),
     nursing: sum(d => d.feeding.breast_minutes),
     // One unit for both periods, so they compare by eye. A missing unit bucket isn't a zero-volume bottle.
-    bottles: bottleTotal({ ml, oz }, unit),
+    bottles: bottleTotal({ ml, oz }, unit), unit,
   };
 }
 
 export type Period = ReturnType<typeof period>;
+
+/** An average over the days something was logged, so a period with gaps isn't read as one that went quiet. */
+export const perDay = (total: number, days: number) => (days ? Math.round(total / days * 10) / 10 : null);
+
+/** Bottle amounts a day, in the one unit both periods share. Feed days are the base, so a nursing-only day counts as no bottle. */
+export function dailyBottles(p: Period) {
+  const days = p.feedingDays;
+  if (!days || !p.bottles) return null;
+  const ml = p.ml / days, oz = p.oz / days;
+  // Anything in the other unit converts once, from the unrounded average. mL shown beside oz are whole from 10 mL, as elsewhere.
+  if (p.unit === "mL" ? oz > 0 : ml > 0) return bottleTotal({ ml: !oz && ml >= 10 ? Math.round(ml) : ml, oz }, p.unit);
+  // One unit is shown as is: whole mL, with a tenth under 10 mL and for oz, and never rounded away to nothing.
+  const tenth = (n: number) => (n > 0 ? Math.max(0.1, Math.round(n * 10) / 10) : 0);
+  return bottleTotal({ ml: ml >= 10 ? Math.round(ml) : tenth(ml), oz: tenth(oz) }, p.unit);
+}
 
 /** A single child-scoped response keeps both periods on the same snapshot. */
 export function compareDays(stats: CareStats, today: string, size: number) {
