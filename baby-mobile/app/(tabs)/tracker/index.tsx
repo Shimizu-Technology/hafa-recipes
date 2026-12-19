@@ -31,7 +31,7 @@ import { TrackerMonth } from "@/components/tracker-month";
 import { CalendarDay } from "@/components/calendar-day";
 import { TrackerStats } from "@/components/tracker-stats";
 import { useCareStats } from "@/lib/use-care-stats";
-import type { StatsChoice } from "@/lib/care-stats";
+import { useStatsChoice } from "../../../lib/stats-choice";
 
 /** The docked log covers too much of the screen at the largest text sizes, so it scrolls with the page there. */
 const dockBelow = 1.5;
@@ -58,8 +58,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     [newest, setNewest] = useState(true),
     [chosenView, setView] = useState<string | null>(dayLink(params.day) ? "day" : null),
     scroller = useRef<ScrollView>(null),
-    // Kept here, so opening a day from a bar and coming back finds the same range.
-    [statsChoice, setStatsChoice] = useState<StatsChoice>({ range: "7d" }),
+    // Shared with the logs a stat opens, so a range chosen there is the one here on coming back.
+    { choice: statsChoice } = useStatsChoice(),
     day = picked ?? today,
     range = dayRange(day, timezone),
     children = b.state.bootstrap!.children,
@@ -137,7 +137,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
           <CalendarDay key={day} day={day} today={today} items={dayEvents} known={!events.failed && events.complete} logged={future ? undefined : dayWords} logs={rows.map(logRow)} onAdd={() => addEvent(day)} onOpen={future ? undefined : () => { setView("day"); scroller.current?.scrollTo({ y: 0, animated: false }); }} />
         </TrackerMonth>
         <ComingUp childId={scope} today={today} except={dayEvents} />
-      </> : view === "stats" ? <TrackerStats answer={stats} choice={statsChoice} onChoose={setStatsChoice} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} /> : <>
+      </> : view === "stats" ? <TrackerStats answer={stats} choice={statsChoice} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} /> : <>
       <WeekStrip day={day} today={today} marked={marked} onPick={pick} />
       <View style={{ gap: 4 }}>
         {/* At the largest text its controls go under the day, rather than breaking the day mid-word beside them. */}

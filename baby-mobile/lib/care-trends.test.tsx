@@ -91,11 +91,11 @@ it("opens the precise child, day and filtered period in the family time zone", a
   expect(m.read).toHaveBeenCalledWith({ range: "custom", from: "2026-12-25", to: "2027-01-07" }, "a");
   all("StatBars")[0].props.onOpen("2027-01-03");
   expect(m.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { child: "a", kind: "feeding", filter: "All",
-    start: "2027-01-02T14:00:00.000Z", end: "2027-01-03T14:00:00.000Z" } });
+    start: "2027-01-02T14:00:00.000Z", end: "2027-01-03T14:00:00.000Z", part: "period" } });
   await act(async () => all("FilterChips")[0].props.onChange("Diapers"));
   all("QuietRow")[4].props.onPress();
   expect(m.push).toHaveBeenLastCalledWith({ pathname: "/stat-details", params: { child: "a", kind: "diaper", filter: "Poo",
-    start: "2026-12-31T14:00:00.000Z", end: "2027-01-07T14:00:00.000Z" } });
+    start: "2026-12-31T14:00:00.000Z", end: "2027-01-07T14:00:00.000Z", part: "period" } });
 });
 it("never switches to a sibling when the linked child disappears", async () => {
   m.child = "gone";
