@@ -16,7 +16,7 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/growth-chart", () => import("./growth-chart"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/trackers", () => import("./trackers"));
-const ui = vi.hoisted(() => ({ undoSettle: 0, Button: "Button", Chips: "Chips", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", fonts: {}, tap: () => undefined, useColors: () => ({ muted: "m", accent: "a", outline: "o", surface: "s" }) }));
+const ui = vi.hoisted(() => ({ undoSettle: 0, Button: "Button", Chips: "Chips", Copy: "Copy", Empty: "Empty", PressTarget: "PressTarget", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", fonts: {}, tap: () => undefined, useColors: () => ({ muted: "m", accent: "a", outline: "o", surface: "s" }) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
@@ -31,12 +31,12 @@ function setup(sex?: string | null) {
     bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "kid", name: "Isla", birth_date: "2026-12-10", revision: 1, ...(sex === undefined ? {} : { details: { sex } as ChildDetails }) }], profile: { display_name: "K", timezone: "Pacific/Guam", ai_consent: false } } };
   m.account = { state, commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { m.account.state = change(m.account.state); }) };
 }
-const mount = async () => { await act(async () => { renderer = create(<Growth />); }); };
+const mount = async () => { vi.useFakeTimers({ toFake: ["Date"], now: m.now }); await act(async () => { renderer = create(<Growth />); }); };
 const rows = () => renderer!.root.findAll((n) => String(n.type) === "Row").map((n) => n.props);
 const words = () => JSON.stringify(renderer!.toJSON());
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.push.mockReset(); m.focus = []; m.params = {}; });
-afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("draws no chart and gives no percentile until a chart is chosen, and still lists what was measured", async () => {
   setup();
@@ -45,6 +45,25 @@ it("draws no chart and gives no percentile until a chart is chosen, and still li
   expect(renderer!.root.findAll((n) => String(n.type) === "Svg")).toEqual([]);
   expect(rows()[0].title).toBe("7 lb 8 oz");
   expect(rows()[0].detail).not.toContain("percentile");
+});
+
+it("shows the last known value per measure before choosing a chart and keeps siblings and future rows out", async () => {
+  setup();
+  m.rows = [
+    row({ length: 48, length_unit: "cm" }, "2026-12-17T02:00:00Z"),
+    row({ weight: 2.87, weight_unit: "kg" }, "2027-01-10T02:00:00Z"),
+    { ...row({ length: 80, length_unit: "cm" }, "2027-01-11T02:00:00Z"), child_id: "other" },
+    row({ weight: 6, weight_unit: "kg" }, "2027-04-10T02:00:00Z"),
+  ];
+  await mount();
+  const choices = renderer!.root.findAllByProps({ accessibilityRole: "radio" });
+  expect(choices.map(n => n.props.accessibilityLabel)).toEqual([
+    expect.stringMatching(/^Weight, 2.87 kg, .*2027/), expect.stringMatching(/^Length, 48 cm, .*2026/), "Head circumference, Not recorded",
+  ]);
+  expect(rows().map(r => r.title)).not.toContain("6 kg");
+  await act(async () => choices[1].props.onPress());
+  expect(rows().map(r => r.title)).toEqual(["48 cm"]);
+  expect(choices[1].props.accessibilityState.checked).toBe(true);
 });
 
 it("opens the baby a growth log or record names, whoever Today shows", async () => {
@@ -78,6 +97,19 @@ it("shows the hand-checked percentile for a baby's measurement, and says it to V
   expect(rows()[0]).toMatchObject({ title: "7 lb 8 oz" });
   expect(rows()[0].detail).toContain("64th percentile");
   expect(renderer!.root.findByProps({ accessibilityRole: "image" }).props.accessibilityLabel).toBe("Weight chart. 1 measurement. The latest is 7 lb 8 oz, 64th percentile.");
+});
+
+it("compares the latest of the chosen measure with the one before, in one unit, and names a newer entry that left it out", async () => {
+  setup("girl");
+  m.rows = [row({ weight: 7.5, weight_unit: "lb", head: 35, head_unit: "cm" }, "2026-12-20T02:00:00.000Z"), row({ weight: 3.9, weight_unit: "kg", head: 14, head_unit: "in" }, "2027-01-10T02:00:00.000Z"),
+    row({ weight: 4.2, weight_unit: "kg" }, "2027-01-24T02:00:00.000Z")];
+  await mount();
+  const compared = () => renderer!.root.findAll((n) => String(n.type) === "Section" && n.props.title === "Change since last measurement").flatMap((n) => n.findAll((c) => String(c.type) === "Copy").map((c) => c.props.children));
+  const day = (key: string) => new Date(`${key}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  expect(compared()).toEqual([`Latest: 4.2 kg (${day("2027-01-24")}, Logged)`, `Before: 3.9 kg (${day("2027-01-10")}, Logged)`, "Up 0.3 kg over 14 days"]);
+  await act(async () => renderer!.root.findByProps({ accessibilityLabel: `Head circumference, 14 in, ${day("2027-01-10")}` }).props.onPress());
+  expect(compared()).toEqual([`Latest: 14 in (${day("2027-01-10")}, Logged)`, `Before: 13.78 in, saved as 35 cm (${day("2026-12-20")}, Logged)`, "Up 0.22 in over 21 days",
+    `The ${day("2027-01-24")} entry has no head circumference, so it isn’t compared.`]);
 });
 
 it("reads nothing into a measurement, even far off the chart: no alarm, no judgement, no colour of its own", async () => {
@@ -196,6 +228,23 @@ describe("Add a measurement (UI-07)", () => {
     expect(rows()).toHaveLength(listed + 1);
     expect(above()).toEqual(before);
   });
+});
+
+it("shows a fresh save before the next clock tick while excluding even a near-future reading", async () => {
+  setup("girl");
+  m.rows = [row({ weight: 4.2, weight_unit: "kg" }, "2027-01-20T00:00:00Z")];
+  await mount();
+  // Closing the sheet updates the rows, but the mounted screen's clock hasn't ticked.
+  vi.setSystemTime(m.now.getTime() + 5000);
+  m.rows.push(row({ weight: 4.6, weight_unit: "kg" }, new Date().toISOString()),
+    row({ weight: 6.1, weight_unit: "kg" }, new Date(Date.now() + 1000).toISOString()));
+  await act(async () => renderer!.update(<Growth />));
+  expect(rows().map(r => r.title)).toEqual(["4.6 kg", "4.2 kg"]);
+  expect(words()).toContain("Weight, 4.6 kg");
+  expect(words()).toContain("Latest: 4.6 kg");
+  expect(words()).not.toContain("6.1 kg");
+  await act(async () => renderer!.root.findByProps({ accessibilityRole: "image" }).props.onLayout({ nativeEvent: { layout: { width: 340 } } }));
+  expect(renderer!.root.findAll(n => String(n.type) === "Circle")).toHaveLength(2);
 });
 
 it("plots every dot in the chart's unit, whichever unit it was saved in", async () => {
@@ -330,4 +379,18 @@ it("refreshes an uncached checkup after a successful lookup when the clinician d
   m.seq++;
   await act(async () => renderer!.update(<Growth />));
   expect(rows()[0].detail).toContain("Dec 19, 2026");
+});
+
+it("keeps a pre-birth reading available to correct without treating it as the latest weight", async () => {
+  setup();
+  m.account.state.bootstrap.children[0].details = { weight_at_birth_g: 3400 };
+  const early = row({ weight: 3.3, weight_unit: "kg" }, "2026-12-09T02:00:00Z");
+  m.rows = [early];
+  await mount();
+  expect(rows().map(r => r.title)).toEqual(["3.4 kg", "3.3 kg"]);
+  expect(rows()[1].detail).toContain("Outside this chart");
+  expect(words()).toContain("Weight, 3.4 kg");
+  expect(words()).toContain("No earlier weight to compare with.");
+  await act(async () => rows()[1].onPress());
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: early.id } });
 });

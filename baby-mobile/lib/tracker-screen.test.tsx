@@ -419,12 +419,13 @@ describe("each view has its own things, once", () => {
   });
   it("puts Doctor summary above the Day content and opens it for this baby in one tap", async () => {
     await mount();
-    expect(quiet()).toEqual(["Doctor summary", "Mia", "Care logs", "Buttons & cards"]);
-    const summary = renderer!.root.findAll((n) => String(n.type) === "QuietRow")[0];
+    expect(quiet()).toEqual(["Measurements & growth", "Doctor summary", "Mia", "Care logs", "Buttons & cards"]);
+    const [growth, summary, overview] = renderer!.root.findAll((n) => String(n.type) === "QuietRow");
+    await act(async () => growth.props.onPress());
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/growth", params: { child: "baby" } });
     await act(async () => summary.props.onPress());
-    expect(mock.push).toHaveBeenCalledWith({ pathname: "/doctor-summary", params: { child: "baby" } });
-    // The baby's name opens their overview (D7).
-    await act(async () => renderer!.root.findAll((n) => String(n.type) === "QuietRow")[1].props.onPress());
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/doctor-summary", params: { child: "baby" } });
+    await act(async () => overview.props.onPress());
     expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/child", params: { id: "baby" } });
     expect(buttons()).not.toContain("Add event");
     expect(renderer!.root.findAll((n) => String(n.type) === "Row")).toHaveLength(0);
@@ -622,7 +623,7 @@ it("goes straight to the day and the log once she's born, with nothing else to c
   await act(async () => renderer!.update(<Tracker />));
   expect(renderer!.root.findAll((n) => String(n.type) === "TrackerMonth")).toHaveLength(0);
   expect(screen().props.footer).toBeTruthy();
-  expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow").map((n) => n.props.title)).toEqual(["Doctor summary", "Mia", "Care logs", "Buttons & cards"]);
+  expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow").map((n) => n.props.title)).toEqual(["Measurements & growth", "Doctor summary", "Mia", "Care logs", "Buttons & cards"]);
 });
 
 describe("Tracker follows the trackers", () => {

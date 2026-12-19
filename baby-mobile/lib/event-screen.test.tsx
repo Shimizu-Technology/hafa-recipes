@@ -1481,12 +1481,14 @@ describe("editing a diaper", () => {
 
 describe("Next steps on a visit (D3a)", () => {
   const types = () => renderer!.root.findAll((n) => ["VisitSections", "Button"].includes(String(n.type))).map((n) => n.props.title ?? String(n.type));
-  it("comes last, after what happened at the visit, with Book next and Add a follow-up", async () => {
+  it("goes to the visit's sections, which place it by the visit's day, with the phone's calendar under everything", async () => {
     setup([visit()]);
     mock.params = { id: "class" };
     await mount(EventDetail);
-    // Add to my phone's calendar sits under the visit's card; Next steps stay last.
-    expect(types()).toEqual(["Add to my phone’s calendar", "VisitSections", "Book next", "Add a follow-up"]);
+    // The calendar no longer sits between the visit's card and what to do before, at and after it.
+    expect(types()).toEqual(["VisitSections", "Book next", "Add a follow-up", "Add to my phone’s calendar"]);
+    const sections = renderer!.root.findAll((n) => String(n.type) === "VisitSections")[0];
+    expect(sections.findAll((n) => String(n.type) === "Button").map((n) => n.props.title)).toEqual(["Book next", "Add a follow-up"]);
   });
   it("makes a follow-up an all-day reminder from this visit, reminding that morning once reminders are on, and Save keeps the link", async () => {
     const row = { ...event({ category: "appointment", recurrence: null }, "checkup"), title: "2 month checkup", child_id: "baby" };

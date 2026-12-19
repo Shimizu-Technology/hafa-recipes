@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-import { ageMonths, chartFromChild, curve, plottedIn, growthNotes, lmsAt, measuredOn, normalCdf, percentile, percentileWords, visibleGrowthNotes, whoGrowth, zScore, type ChartSex, type Measure } from "./growth-chart";
+import { ageMonths, chartFromChild, leadingGrowth, curve, latestChange, plottedIn, growthNotes, lmsAt, measuredOn, normalCdf, percentile, percentileWords, visibleGrowthNotes, whoGrowth, zScore, type ChartSex, type Measure } from "./growth-chart";
 import type { BabyRecord } from "./models";
 
 const row = (data: Record<string, unknown>, at: string, child = "baby") =>
@@ -191,5 +191,86 @@ describe("birth point changes", () => {
   it("never uses a second baby's same-day measure to suppress this baby's point", () => {
     const points = measuredOn([row({ weight: 4, weight_unit: "kg" }, "2026-11-01T02:00:00.000Z", "other")], birth, "girls", "weight", "Pacific/Guam");
     expect(points).toHaveLength(1); expect(points[0].atBirth).toBe(true);
+  });
+});
+
+describe("the latest beside the one before", () => {
+  const child = { id: "baby", birth_date: "2026-12-10" }, tz = "Pacific/Guam", now = new Date("2027-02-10T02:00:00.000Z");
+  const compare = (rows: BabyRecord[], measure: Measure, details?: { weight_at_birth_g?: number }) =>
+    latestChange(measuredOn(rows, { ...child, details: details as never }, null, measure, tz), measure, { child, entries: rows, now, timeZone: tz,
+      source: (point) => (point.atBirth ? "At birth" : point.record?.data.event_id ? "2-month checkup" : "Logged"), dateWords: (day) => day })?.lines;
+  it("says how much and over how long, in the latest one's unit, with each one's date and source", () => {
+    expect(compare([row({ weight: 7.5, weight_unit: "lb" }, "2027-01-10T02:00:00.000Z"), row({ weight: 9.25, weight_unit: "lb", event_id: "visit" }, "2027-02-09T23:00:00.000Z")], "weight")).toEqual([
+      "Latest: 9 lb 4 oz (2027-02-10, 2-month checkup)", "Before: 7 lb 8 oz (2027-01-10, Logged)", "Up 1 lb 12 oz over 31 days"]);
+    expect(compare([row({ length: 20, length_unit: "in" }, "2027-01-10T02:00:00.000Z"), row({ length: 21.5, length_unit: "in" }, "2027-01-24T02:00:00.000Z")], "length")).toEqual([
+      "Latest: 21.5 in (2027-01-24, Logged)", "Before: 20 in (2027-01-10, Logged)", "Up 1.5 in over 14 days"]);
+  });
+  it("reads one saved in another unit in the latest one's, and says what it was saved as", () => {
+    expect(compare([row({ head: 35, head_unit: "cm" }, "2027-01-10T02:00:00.000Z"), row({ head: 14, head_unit: "in" }, "2027-02-01T02:00:00.000Z")], "head")).toEqual([
+      "Latest: 14 in (2027-02-01, Logged)", "Before: 13.78 in, saved as 35 cm (2027-01-10, Logged)", "Up 0.22 in over 22 days"]);
+    expect(compare([row({ weight: 7.5, weight_unit: "lb" }, "2027-01-10T02:00:00.000Z"), row({ weight: 3.2, weight_unit: "kg" }, "2027-01-11T02:00:00.000Z")], "weight")).toEqual([
+      "Latest: 3.2 kg (2027-01-11, Logged)", "Before: 3.4 kg, saved as 7 lb 8 oz (2027-01-10, Logged)", "Down 0.2 kg over 1 day"]);
+  });
+  it("says no change for the same number, and no earlier one when there's only one", () => {
+    expect(compare([row({ weight: 4, weight_unit: "kg" }, "2027-01-10T02:00:00.000Z"), row({ weight: 4, weight_unit: "kg" }, "2027-01-10T05:00:00.000Z")], "weight")!.at(-1)).toBe("No change on the same day");
+    expect(compare([row({ head: 35, head_unit: "cm" }, "2027-01-10T02:00:00.000Z")], "head")).toEqual(["Latest: 35 cm (2027-01-10, Logged)", "No earlier head circumference to compare with."]);
+    expect(compare([], "head")).toBeUndefined();
+  });
+  it("keeps the direction of changes smaller than the displayed precision", () => {
+    for (const [unit, start, end, text] of [["kg", 3.4, 3.404, "Up less than 0.01 kg"], ["lb", 8, 7.999, "Down less than 0.1 oz"]] as const) {
+      expect(compare([row({ weight: start, weight_unit: unit }, "2027-01-10T02:00:00Z"),
+        row({ weight: end, weight_unit: unit }, "2027-01-11T02:00:00Z")], "weight")!.at(-1)).toBe(text + " over 1 day");
+    }
+  });
+  it("keeps pre-birth entries out of the comparison beside a birth weight", () => {
+    const rows = [row({ weight: 3.3, weight_unit: "kg" }, "2026-12-09T02:00:00Z")];
+    expect(compare(rows, "weight", { weight_at_birth_g: 3400 })).toEqual([
+      "Latest: 3.4 kg (2026-12-10, At birth)", "No earlier weight to compare with."]);
+    expect(compare(rows, "weight")).toBeUndefined();
+  });
+  it("orders measurements and omitted values by the same clinic and profile calendar days", () => {
+    const visitInfo = () => ({ child_id: child.id, occurred_at: "2027-01-11T01:00:00Z", data: { completed_test: true, timezone: "America/Los_Angeles" } });
+    const entries = [row({ weight: 4, weight_unit: "kg", event_id: "visit" }, "2027-01-11T01:00:00Z"),
+      row({ weight: 5, weight_unit: "kg" }, "2027-01-10T23:00:00Z"),
+      row({ length: 55, length_unit: "cm", event_id: "visit" }, "2027-01-11T02:00:00Z")];
+    const points = measuredOn(entries, child, null, "weight", tz, undefined, visitInfo);
+    expect(latestChange(points, "weight", { child, entries, now, timeZone: tz, visitInfo, source: () => "", dateWords: day => day })?.lines)
+      .toEqual(["Latest: 5 kg (2027-01-11)", "Before: 4 kg (2027-01-10)", "Up 1 kg over 1 day"]);
+  });
+  it("names a newer entry that left this measure out, rather than reading it as no change", () => {
+    const rows = [row({ weight: 4, weight_unit: "kg", head: 35, head_unit: "cm" }, "2027-01-10T02:00:00.000Z"), row({ weight: 4.5, weight_unit: "kg", head: 36, head_unit: "cm" }, "2027-01-20T02:00:00.000Z"),
+      row({ weight: 5, weight_unit: "kg" }, "2027-02-01T02:00:00.000Z")];
+    expect(compare(rows, "head")).toEqual(["Latest: 36 cm (2027-01-20, Logged)", "Before: 35 cm (2027-01-10, Logged)", "Up 1 cm over 10 days", "The 2027-02-01 entry has no head circumference, so it isn’t compared."]);
+    expect(compare(rows, "weight")).toHaveLength(3);
+  });
+  it("counts only this baby's, and only what has happened", () => {
+    const rows = [row({ weight: 4, weight_unit: "kg" }, "2027-01-10T02:00:00.000Z"), row({ weight: 4.5, weight_unit: "kg" }, "2027-01-20T02:00:00.000Z"),
+      row({ weight: 9, weight_unit: "kg" }, "2027-01-30T02:00:00.000Z", "other"), row({ length: 60, length_unit: "cm" }, "2027-02-01T02:00:00.000Z", "other"),
+      row({ weight: 6, weight_unit: "kg" }, "2027-03-01T02:00:00.000Z")];
+    expect(compare(rows, "weight")).toEqual(["Latest: 4.5 kg (2027-01-20, Logged)", "Before: 4 kg (2027-01-10, Logged)", "Up 0.5 kg over 10 days"]);
+  });
+  it("compares with the birth measurement from setup, marked as such", () => {
+    expect(compare([row({ weight: 4, weight_unit: "kg" }, "2027-01-10T02:00:00.000Z")], "weight", { weight_at_birth_g: 3400 })).toEqual([
+      "Latest: 4 kg (2027-01-10, Logged)", "Before: 3.4 kg (2026-12-10, At birth)", "Up 0.6 kg over 31 days"]);
+  });
+});
+
+
+describe("leadingGrowth", () => {
+  const row = (id: string, occurred_at: string, extra: Record<string, unknown> = {}) => ({ id, kind: "growth", title: "Growth", body: "", child_id: "baby",
+    occurred_at, data: { weight: 4, weight_unit: "kg", ...extra }, revision: 1, created_at: "", updated_at: "" }) as unknown as BabyRecord;
+  const now = new Date("2026-12-19T00:00:00Z"), child = { birth_date: "2026-12-10" };
+  it("keeps readings already taken since birth, and drops future and pre-birth ones", () => {
+    const rows = [row("past", "2026-12-12T00:00:00Z"), row("future", "2026-12-22T00:00:00Z"), row("before", "2026-12-08T00:00:00Z")];
+    expect(leadingGrowth(rows, now, child, "Pacific/Guam").map((one) => one.id)).toEqual(["past"]);
+    // Without a birth date nothing is pre-birth; the future still is.
+    expect(leadingGrowth(rows, now, {}, "Pacific/Guam").map((one) => one.id)).toEqual(["past", "before"]);
+  });
+  it("dates a completed clinic visit's measurement by the clinic's calendar, so one on the birth day isn't pre-birth", () => {
+    // 10:00 Dec 10 in Guam is Dec 9 in Los Angeles, the profile's zone.
+    const visit = { child_id: "baby", occurred_at: "2026-12-10T00:00:00Z", data: { completed_test: true, timezone: "Pacific/Guam" } };
+    const reading = row("clinic", "2026-12-10T00:00:00Z", { event_id: "visit" });
+    expect(leadingGrowth([reading], now, child, "America/Los_Angeles").map((one) => one.id)).toEqual([]);
+    expect(leadingGrowth([reading], now, child, "America/Los_Angeles", (id) => id === "visit" ? visit as never : undefined).map((one) => one.id)).toEqual(["clinic"]);
   });
 });
