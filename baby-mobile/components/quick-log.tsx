@@ -1,3 +1,4 @@
+import * as Crypto from "expo-crypto";
 import { FeedEnded } from "./feed-ended";
 import { FinishedFeed, type FinishedChoice } from "./finished-feed";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -40,7 +41,9 @@ export const undoClearance = 16;
 export const statusTextLimit = 2;
 const rowGap = 10;
 
-export type Saved = { key: number; label: string; undo?: () => Promise<unknown>; recordId?: string; at?: string; follow?: "note" | "color";
+export type Saved = { key: number; label: string;
+  /** `mine` takes what its row changes on the entry, so a delete from Undo follows those and nothing else (`undoSaved`). */
+  undo?: (() => Promise<unknown>) & { mine?: Set<string> }; recordId?: string; at?: string; follow?: "note" | "color";
   /** A held tap: Undo goes at this moment, whatever else happens on screen, so it never outlasts the hold. */
   until?: number;
   /** What a held tap queued. Undo shows only while all of it can still be taken back (`undoable`). */
@@ -333,7 +336,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
       </View>
     </>,
     undo = !!saved.undo && <PressTarget accessibilityRole="button" accessibilityLabel={`Undo ${saved.label}`}
-      onPress={() => { if (!settled()) return; undone.current = true; stopFix.current?.(); onUndo(); }}
+      onPress={() => { if (!settled() || undone.current) return; undone.current = true; stopFix.current?.(); onUndo(); }}
       // Whatever sits beside it that takes a tap (the words, or the time) stays a full clearance away, on either side.
       style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center",
         ...(stacked ? {} : saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
@@ -356,6 +359,8 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     opening.current = false;
     // She undid it while it was being written, or the row is gone: there's nothing here to fix.
     if (undone.current || gone.current) return;
+    // What she changes in Edit, photos too, isn't this row's to undo: its Undo goes as she leaves, so coming back can't delete it.
+    onGone();
     router.push({ pathname: "/edit", params: { id: saved.recordId! } });
   }
   const words = saved.recordId && !saved.faded
@@ -559,7 +564,11 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
   /** A follow-up to what just saved. It is its own queued change, so it works offline and Undo still removes the entry. */
   /** Returns when it's written, for anything that must wait for it. */
   function amend(change: Parameters<typeof amendCare>[2]) {
-    return saved?.recordId ? amendCare(b, saved.recordId, change).catch((e) => toast(messageFor(e))) : undefined;
+    if (!saved?.recordId) return undefined;
+    // Undo's delete follows this change, as its own, before it's queued.
+    const id = Crypto.randomUUID();
+    saved.undo?.mine?.add(id);
+    return amendCare(b, saved.recordId, change, id).catch((e) => toast(messageFor(e)));
   }
   async function undo() {
     if (!saved?.undo) return;

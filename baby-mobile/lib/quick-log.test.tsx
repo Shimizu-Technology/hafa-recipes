@@ -1081,6 +1081,47 @@ it("drops a half-written note when the entry itself is undone, and doesn't bring
   expect(b.state.outbox).toEqual([]);
 });
 
+it("two taps on Undo in one frame take the entry back once, and queue no delete for a log that never left", async () => {
+  const b = setup();
+  await mount();
+  await press("Diaper");
+  await press("Pee");
+  const undo = target("Undo Pee")!;
+  await act(async () => { undo.props.onPress(); undo.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
+  await refresh();
+  expect(pendingRecords(b.state)).toEqual([]);
+  expect(b.state.outbox).toEqual([]);
+});
+
+it("Tap to fix ends the row's Undo as Edit opens, so coming back can't delete what she changes there", async () => {
+  setup();
+  vi.mocked(router.push).mockClear();
+  await mount();
+  await press("Diaper");
+  await press("Poo");
+  const id = lastSave().id;
+  await press("Saved: Poo");
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  await refresh();
+  expect(router.push).toHaveBeenCalledWith({ pathname: "/edit", params: { id } });
+  // Back from Edit: no Undo left to delete the entry and what she changed in it.
+  expect(target("Undo Poo")).toBeUndefined();
+});
+
+it("a colour from the saved row is Undo's own: its delete follows it", async () => {
+  const b = setup();
+  await mount();
+  await press("Diaper");
+  await press("Poo");
+  await press("Green");
+  const colour = b.state.outbox.at(-1)!.id;
+  // Both have gone; the API made revisions 1 and 2. The other phone then changed it again.
+  const create = b.state.outbox[0].id, record = { ...lastSave(), revision: 3, created_at: "", updated_at: "" } as BabyRecord;
+  b.state = { ...b.state, outbox: [], settled: { [create]: { made: 1 }, [colour]: { made: 2 } }, records: [record] };
+  await press("Undo Poo");
+  expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ revision: 2 }) })]);
+});
+
 it("keeps a one-word tile label whole, and lets a longer one wrap between its words", async () => {
   setup();
   const tile = (id: string, label: string) => ({ id, label, icon: "thermometer-outline", opens: "/more" }) as unknown as Tracker;
@@ -2060,7 +2101,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     expect(opened).toEqual(["seedy"]);
     vi.mocked(router.push).mockReset();
   });
-  it("opens Edit anyway after 3 seconds when what it writes first never settles, and a later tap still opens it (#946)", async () => {
+  it("opens Edit anyway after 3 seconds when what it writes first never settles, and the row's Undo goes with it (#946, E2 review)", async () => {
     const b = setup();
     await mount();
     await press("Diaper");
@@ -2076,8 +2117,10 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(router.push).toHaveBeenCalledOnce();
     expect(router.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: saves()[0].record.id } });
-    await act(async () => { void fix.props.onPress(); await vi.advanceTimersByTimeAsync(3000); });
-    expect(router.push).toHaveBeenCalledTimes(2);
+    // Edit is open on it, so the row has gone: back from Edit, no Undo is left to delete what she changed there.
+    await refresh();
+    expect(target("Undo Poo")).toBeUndefined();
+    expect(targets().find((n) => String(n.props.accessibilityLabel).startsWith("Saved: Poo"))).toBeUndefined();
   });
   it("doesn't open Edit when the row goes away while Tap to fix is still writing (#946)", async () => {
     const b = setup();

@@ -174,6 +174,22 @@ describe("a dose logged again, with the provider's render-time state", () => {
     expect(outbox()).toEqual([]);
     expect(scope.toast).toHaveBeenLastCalledWith("Undone.");
   });
+  it("Undo tapped twice takes the dose back once, and queues no delete for a dose that never left", async () => {
+    const { outbox, action } = await mounted();
+    await act(async () => { await Promise.all([action.onPress(), action.onPress()]); });
+    await act(async () => { await action.onPress(); });
+    expect(outbox()).toEqual([]);
+  });
+  it("opening the dose just logged ends its Undo, so coming back can't delete what she changes there", async () => {
+    const dismiss = vi.fn();
+    scope.toast.mockReturnValueOnce(dismiss);
+    await mounted();
+    await act(async () => { view.update(<MedicineToday child={child} rows={[given(), given({ id: "new", occurred_at: now.toISOString() })]} now={now} />); });
+    const card = view.root.findAll((n) => String(n.type) === "PressTarget" && n.props.accessibilityHint === "Opens this entry")[0];
+    await act(async () => { card.props.onPress(); });
+    expect(dismiss).toHaveBeenCalledOnce();
+    expect(scope.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "new" } });
+  });
 });
 
 it("at the largest text stacks Log again over Daily check and stops them at twice their size, so neither breaks mid-word (#909)", async () => {

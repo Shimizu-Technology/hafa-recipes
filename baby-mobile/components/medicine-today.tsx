@@ -35,7 +35,9 @@ export function MedicineToday({ child, rows, now }: { child: Child; rows: BabyRe
     lines = medicineLines(rows, child.id, b.state.medicineChecks, now, timeZone),
     [busy, setBusy] = useState(""),
     // A ref, not state, so two taps in the same frame cannot both log a dose.
-    writing = useRef(false);
+    writing = useRef(false),
+    /** The dose just logged, while its Undo shows. */
+    logged = useRef<{ id: string; dismiss: () => void }>(undefined);
   if (!lines.length) return null;
   async function again(line: MedicineLine) {
     if (writing.current) return;
@@ -51,9 +53,9 @@ export function MedicineToday({ child, rows, now }: { child: Child; rows: BabyRe
         // Undo's time starts when its toast shows.
         until = Date.now() + shown;
       tap("success");
-      toast(`${line.name} logged`, { label: "Undo", until, onPress: async () => {
+      logged.current = { id: record.id, dismiss: toast(`${line.name} logged`, { label: "Undo", until, onPress: async () => {
         try { await undo(); toast("Undone."); } catch (failure) { toast(messageFor(failure)); }
-      } });
+      } }) };
     } catch (failure) {
       toast(messageFor(failure));
     } finally {
@@ -68,7 +70,12 @@ export function MedicineToday({ child, rows, now }: { child: Child; rows: BabyRe
       return <Card key={line.name} style={{ gap: 12, padding: 18 }}>
         <PressTarget accessibilityRole="button" accessibilityLabel={[line.name, detail, check].filter(Boolean).join(". ")}
           accessibilityHint={line.last ? "Opens this entry" : "Opens the daily check"} style={{ gap: 2, minHeight: 44 }}
-          onPress={() => (line.last ? router.push({ pathname: "/record/[id]", params: { id: line.last.id } }) : settings(line))}>
+          onPress={() => {
+            if (!line.last) return settings(line);
+            // Opening the dose just logged ends its Undo, so coming back can't delete what she changes there.
+            if (logged.current?.id === line.last.id) { logged.current.dismiss(); logged.current = undefined; }
+            router.push({ pathname: "/record/[id]", params: { id: line.last.id } });
+          }}>
           <Copy kind="label">{line.name}</Copy>
           <Copy numeric kind="small" tone="muted">{detail}</Copy>
           {!!check && <Copy kind="small">{check}</Copy>}

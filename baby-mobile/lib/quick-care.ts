@@ -16,6 +16,20 @@ function currentRevision(state: DeviceState, id: string, fallback = 0) {
   return state.records.find((row) => row.id === id)?.revision ?? fallback;
 }
 
+/**
+ * The revision Undo of a one-tap log deletes at: the last one its own changes made (the create, then any change from its
+ * saved row, `mine`), as `settled` remembers them. Never the row this phone has now: the other phone, the Lock Screen
+ * widget or a feed finished elsewhere may have changed it since, and deleting at their revision would wipe their change
+ * without asking. Then the API answers 409, and "Still delete?" asks her. While the create is still queued it's 0, and
+ * the sync loop steps the delete through the create and every change queued after it as each lands (`advancePending`).
+ */
+function ownRevision(state: DeviceState, created: string, mine: ReadonlySet<string>) {
+  const queued = (id: string) => state.outbox.some((m) => m.id === id);
+  if (queued(created)) return 0;
+  // A create always makes revision 1, even once `settled` has let it go.
+  return [...mine].reduce((made, id) => Math.max(made, queued(id) ? 0 : state.settled?.[id]?.made ?? 0), state.settled?.[created]?.made ?? 1);
+}
+
 /** Queue a change built from the state at the moment it is committed, then sync. */
 async function queueLatest(b: Account, build: (state: DeviceState) => Mutation, alongside = (state: DeviceState) => state) {
   await b.commit((state) => addMutation(alongside(state), build(state)));
@@ -23,42 +37,64 @@ async function queueLatest(b: Account, build: (state: DeviceState) => Mutation, 
 }
 
 /**
- * A one-tap new log, with whatever is queued after it on that log (a colour, a note, a new time), taken off this phone in
- * one write. Only while it's unsent: the sync loop marks it sent before its request begins, so until then it has reached
- * nobody. Offline nothing begins, so there it's always taken back, and nothing is left to sync.
+ * A one-tap new log Undo can still take off this phone, with whatever is queued after it on that log (a colour, a note, a
+ * new time), in one write (`withoutChain`). Only while it's unsent: the sync loop marks it sent before its request begins,
+ * so until then it has reached nobody. Offline nothing begins, so there it's always taken back, and nothing is left to sync.
  */
-async function takeBackCreate(b: Pick<Account, "commit">, id: string, alongside = (state: DeviceState) => state) {
-  let taken = false;
-  await b.commit((state) => {
-    const queued = state.outbox.find((m) => m.id === id);
-    taken = queued?.type === "save" && !!queued.held_create && !queued.sent && !queued.attempts && !queued.conflict && !queued.error;
-    return taken ? alongside(withoutChain(state, queued!)) : state;
-  });
-  return taken;
+function unsentCreate(state: DeviceState, id: string) {
+  const queued = state.outbox.find((m) => m.id === id);
+  return queued?.type === "save" && !!queued.held_create && !queued.sent && !queued.attempts && !queued.conflict && !queued.error ? queued : undefined;
 }
+
+/** Undo of a saved log. `mine` takes the ids of changes its saved row queues on it, so its delete can follow them (`ownRevision`). */
+export type SavedUndo = (() => Promise<void>) & { mine: Set<string> };
 
 /**
  * Undo takes a one-tap save (`created`) off this phone if its request hasn't begun. Otherwise it queues an ordinary delete
  * after the save. The outbox sends them in order, so a save still on its way lands first and is then removed at the
- * revision it made, and a synced one is removed at its current revision: no log is left behind, and it's deleted once.
+ * revision it made: no log is left behind, and it's deleted once. It runs once: a second tap, or one while the first is
+ * still being written, does nothing, so it can't queue a delete for a log already taken back, or change `alongside` twice.
+ * `label` names the log in "Still delete?".
  */
-export function undoSaved(b: Account, record: BabyRecord | RecordWrite, alongside?: (state: DeviceState) => DeviceState, created?: string) {
+export function undoSaved(b: Account, record: BabyRecord | RecordWrite, alongside?: (state: DeviceState) => DeviceState, created?: string,
+  label = record.title?.trim() || kindName[record.kind]): SavedUndo {
   const id = Crypto.randomUUID(),
-    generation = b.state.bootstrap!.generation;
-  return async () => {
-    if (created && (await takeBackCreate(b, created, alongside))) return;
-    await queueLatest(b, (state) => ({
+    generation = b.state.bootstrap!.generation,
+    mine = new Set<string>();
+  // Set in the write itself, so an Undo queued behind this one already knows. A write that fails leaves it as it was.
+  let done = false;
+  const write = async (change: (state: DeviceState) => DeviceState | null) => {
+    let ours = false;
+    try {
+      await b.commit((state) => {
+        const next = done ? null : change(state);
+        if (next) done = ours = true;
+        return next ?? state;
+      });
+    } catch (e) { if (ours) done = false; throw e; }
+  };
+  const undo = async () => {
+    if (done) return;
+    if (created) await write((state) => {
+      const queued = unsentCreate(state, created);
+      return queued ? (alongside ?? ((s: DeviceState) => s))(withoutChain(state, queued)) : null;
+    });
+    if (done) return;
+    await write((state) => addMutation((alongside ?? ((s: DeviceState) => s))(state), {
       id,
       generation,
       type: "delete",
+      label,
       record: {
         created_at: "",
         updated_at: "",
         ...record,
-        revision: currentRevision(state, record.id, record.revision ?? 0),
+        revision: created ? ownRevision(state, created, mine) : currentRevision(state, record.id, record.revision ?? 0),
       } as BabyRecord,
-    }), alongside);
+    }));
+    void b.sync();
   };
+  return Object.assign(undo, { mine });
 }
 
 export function careWrite(kind: Kind, childId: string | null, data: RecordData, occurredAt = new Date()): RecordWrite {
@@ -77,7 +113,7 @@ export function careWrite(kind: Kind, childId: string | null, data: RecordData, 
  * same write (a feeding timer), so the entry and that change land or fail together; `undone` does the same for its undo.
  * It goes at once, so the other phone has it in seconds (E2, Leon, Dec 20). `oneTap` marks it as Undo's to take back while
  * its request hasn't begun; after that Undo deletes it, so the other phone may see it briefly before it goes. */
-export async function logCare(b: Account, record: RecordWrite, alongside?: (state: DeviceState) => DeviceState, undone?: (state: DeviceState) => DeviceState, oneTap?: boolean) {
+export async function logCare(b: Account, record: RecordWrite, alongside?: (state: DeviceState) => DeviceState, undone?: (state: DeviceState) => DeviceState, oneTap?: boolean): Promise<SavedUndo> {
   const mutation: Mutation = { id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: [],
     ...(oneTap ? { held_create: true } : {}) };
   if (alongside) await queueLatest(b, () => mutation, alongside);
@@ -214,8 +250,10 @@ export function keepChanged(b: Pick<Account, "commit">, id: string) {
  * Change a saved entry's time, note or details. Built inside the write from the newest local copy, queued changes
  * included, so changes made seconds apart all land rather than each undoing the one before.
  */
-export async function amendCare(b: Account, id: string, change: (record: BabyRecord) => Partial<Pick<BabyRecord, "body" | "occurred_at" | "data">>) {
-  const mutation = Crypto.randomUUID(), generation = b.state.bootstrap!.generation;
+export async function amendCare(b: Account, id: string, change: (record: BabyRecord) => Partial<Pick<BabyRecord, "body" | "occurred_at" | "data">>,
+  /** Its id, known before it's queued, so a saved row's Undo can follow it (`SavedUndo.mine`). */
+  mutation = Crypto.randomUUID()) {
+  const generation = b.state.bootstrap!.generation;
   await b.commit((state) => {
     const record = pendingRecords(state).find((row) => row.id === id);
     // Files still waiting to upload go with it, so this save, now the latest, doesn't drop a photo she hasn't taken off.

@@ -114,9 +114,9 @@ import { clearFiles, uploadFile, removeLocal } from "./files";
 import { runningFeed } from "./feed-reducer";
 import { switchFeed } from "./running-feed";
 import { AppState } from "react-native";
-import { careWrite, deleteAnyway, logCare, queueSleepEnds, keepChanged, removeCare, takeBack, undoDelete, withNewEnd } from "./quick-care";
+import { amendCare, careWrite, deleteAnyway, logCare, queueSleepEnds, keepChanged, removeCare, takeBack, undoDelete, withNewEnd } from "./quick-care";
 import { withTimerEnd } from "./contractions";
-import { addMutation, changedEndNotice, noticeTitle, refusedEndNotice } from "./outbox";
+import { addMutation, changedEndNotice, noticeTitle, refusedEndNotice, replaceRecord } from "./outbox";
 import { parentsVisitLine } from "./visits";
 import { withoutWaitingPaper } from "./visit-papers";
 import { endSetKnows, withSessionAction } from "./session-actions";
@@ -1021,9 +1021,8 @@ describe("a one-tap new log, with the other phone reading the API", () => {
     // A second tap on the same Undo queues nothing more: it's the same delete.
     await act(async () => { await undo(); await undo(); await settle(); });
     expect(baby.state.outbox.map((m) => m.type)).toEqual(["save", "delete"]);
+    // The delete goes on its own once the save lands, in the same pass: nothing else has to start a sync.
     await act(async () => { finish(); await settle(); });
-    await flush();
-    await act(async () => { await baby.sync(); await settle(); });
     await flush();
     expect(mock.api.save).toHaveBeenCalledOnce();
     expect(mock.api.remove).toHaveBeenCalledOnce();
@@ -1044,6 +1043,168 @@ describe("a one-tap new log, with the other phone reading the API", () => {
     await flush();
     expect(mock.api.save).not.toHaveBeenCalled();
     expect(mock.api.remove).not.toHaveBeenCalled();
+    expect(server.size).toBe(0);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+});
+describe("Undo of a one-tap log through the sync loop, with an API that checks revisions (E2 review)", () => {
+  // What the other phone can see: whatever the API holds. A change at a stale revision is refused, as on the API.
+  let server: Map<string, BabyRecord>;
+  const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); }),
+    diaper = () => ({ ...careWrite("diaper", null, { type: "wet" }, new Date("2026-11-04T12:09:00.000Z")), id: "diaper" }),
+    /** The other phone changes it on the API, and this phone's next pull brings their change. */
+    theyChange = async () => {
+      const theirs: BabyRecord = { ...server.get("diaper")!, revision: server.get("diaper")!.revision + 1, data: { type: "both" } };
+      server.set("diaper", theirs);
+      await act(async () => { await baby.commit((s) => ({ ...s, records: replaceRecord(s.records, theirs) })); await settle(); });
+      return theirs;
+    },
+    /** What reached the API, in order. */
+    order: string[] = [];
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.saved = { ...emptyState(), bootstrap } as DeviceState;
+    server = new Map();
+    order.length = 0;
+    mock.api.save = vi.fn(async (r: BabyRecord) => {
+      const known = server.get(r.id);
+      order.push(`save:${r.revision ?? 0}`);
+      // A create sent again after a lost answer is a replay: the API answers with what it has.
+      if (!r.revision && known) return known;
+      if (r.revision && known?.revision !== r.revision) throw new ApiError("Changed", 409);
+      const row = { ...r, revision: (r.revision ?? 0) + 1, created_at: r.occurred_at, updated_at: r.occurred_at };
+      server.set(row.id, row);
+      return row;
+    });
+    mock.api.remove = vi.fn(async (r: BabyRecord) => {
+      const known = server.get(r.id);
+      order.push(`remove:${r.revision}`);
+      if (!known) throw new ApiError("Not found", 404);
+      if (known.revision !== r.revision) throw new ApiError("Changed", 409);
+      server.delete(r.id);
+    });
+    mock.api.record = vi.fn(async (id: string) => { const known = server.get(id); if (!known) throw new ApiError("Not found", 404); return known; });
+    // The save, its follow-ups and the delete each need their own id, as on a phone.
+    let ids = 0;
+    vi.mocked(Crypto.randomUUID).mockImplementation(() => `id-${ids++}` as ReturnType<typeof Crypto.randomUUID>);
+    onTestFinished(() => { vi.mocked(Crypto.randomUUID).mockImplementation(() => "uuid" as ReturnType<typeof Crypto.randomUUID>); });
+  });
+  describe("a save whose answer was lost (status 0), then Undo, then the retry", () => {
+    const lost = (committed: boolean) => {
+      const save = mock.api.save;
+      let first = true;
+      mock.api.save = vi.fn(async (r: BabyRecord) => {
+        if (!first) return save(r);
+        first = false;
+        if (committed) await save(r);
+        throw new ApiError("Lost", 0);
+      });
+    };
+    for (const committed of [false, true]) it(committed ? "the API had it: the retry is a replay, then the delete at revision 1" : "the API never had it: the retry makes it, then the delete at revision 1", async () => {
+      lost(committed);
+      await mount(); await flush();
+      let undo!: () => Promise<unknown>;
+      await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, true); await settle(); });
+      await flush();
+      // Still marked sent: the API may have it.
+      expect(baby.state.outbox[0]).toMatchObject({ type: "save", sent: true });
+      expect(server.has("diaper")).toBe(committed);
+      // Its request began, so Undo deletes it rather than taking it back. Undo's own sync pass sends the save again, then the delete.
+      await act(async () => { await undo(); await settle(); });
+      await flush();
+      // Sent twice, and what reached the API: the replay finds the row there, and the delete goes at the revision the create made.
+      expect(mock.api.save).toHaveBeenCalledTimes(2);
+      expect(order).toEqual(committed ? ["save:0", "save:0", "remove:1"] : ["save:0", "remove:1"]);
+      expect(server.size).toBe(0);
+      expect(baby.state.outbox).toEqual([]);
+      expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+    });
+    it("the API had it and the other phone changed it before the retry: the delete goes at 1, and she's asked", async () => {
+      lost(true);
+      await mount(); await flush();
+      let undo!: () => Promise<unknown>;
+      await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, true); await settle(); });
+      await flush();
+      const theirs = await theyChange();
+      await act(async () => { await undo(); await settle(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); await baby.sync(); await settle(); });
+      await flush();
+      expect(order.filter((one) => one.startsWith("remove"))).toEqual(["remove:1"]);
+      expect(server.get("diaper")).toEqual(theirs);
+      expect(baby.state.outbox).toEqual([expect.objectContaining({ type: "delete", label: "Diaper", changed_elsewhere: true, error: "Changed on the other phone. Still delete?" })]);
+      expect(baby.records.find((r) => r.id === "diaper")).toEqual(theirs);
+    });
+  });
+  it("a save on its way with a colour queued behind it, then Undo: save, colour, then the delete at the colour's revision", async () => {
+    let finish!: () => void;
+    const save = mock.api.save;
+    mock.api.save = vi.fn((r: BabyRecord) => (r.revision ? save(r) : new Promise((done) => { finish = () => done(save(r)); })));
+    await mount(); await flush();
+    let undo!: Awaited<ReturnType<typeof logCare>>;
+    await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, true); await settle(); });
+    expect(baby.state.outbox[0]).toMatchObject({ type: "save", sent: true });
+    // The saved row's colour, as `amend` queues it: Undo knows it as its own.
+    await act(async () => { undo.mine.add("colour"); await amendCare(baby, "diaper", (row) => ({ data: { ...row.data, color: "yellow" } }), "colour"); await settle(); });
+    await act(async () => { await undo(); await settle(); });
+    expect(baby.state.outbox.map((m) => m.id)).toEqual([expect.any(String), "colour", expect.any(String)]);
+    await act(async () => { finish(); await settle(); });
+    await flush();
+    await flush();
+    expect(order).toEqual(["save:0", "save:1", "remove:2"]);
+    expect(server.size).toBe(0);
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+    // Nothing brings it back on the next pass.
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); await baby.sync(); await settle(); });
+    expect(server.size).toBe(0);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+  it("a colour from its saved row that landed, then the other phone's change: Undo deletes at the colour's revision, and she's asked", async () => {
+    await mount(); await flush();
+    let undo!: Awaited<ReturnType<typeof logCare>>;
+    await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, true); await settle(); });
+    await flush();
+    await act(async () => { undo.mine.add("colour"); await amendCare(baby, "diaper", (row) => ({ data: { ...row.data, color: "yellow" } }), "colour"); await settle(); });
+    await flush();
+    expect(server.get("diaper")?.revision).toBe(2);
+    const theirs = await theyChange();
+    await act(async () => { await undo(); await settle(); });
+    await flush();
+    expect(order).toEqual(["save:0", "save:1", "remove:2"]);
+    expect(server.get("diaper")).toEqual(theirs);
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ type: "delete", changed_elsewhere: true })]);
+  });
+  it("a synced log the other phone changed: Undo's delete gets a 409, she's asked, and Delete removes their version", async () => {
+    await mount(); await flush();
+    let undo!: () => Promise<unknown>;
+    await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, true); await settle(); });
+    await flush();
+    expect(server.get("diaper")?.revision).toBe(1);
+    const theirs = await theyChange();
+    await act(async () => { await undo(); await settle(); });
+    await flush();
+    expect(order).toEqual(["save:0", "remove:1"]);
+    expect(server.get("diaper")).toEqual(theirs);
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ type: "delete", label: "Diaper", conflict: true, changed_elsewhere: true })]);
+    expect(baby.records.find((r) => r.id === "diaper")).toEqual(theirs);
+    await act(async () => { await deleteAnyway(baby, baby.state.outbox[0].id); await settle(); });
+    await flush();
+    expect(order).toEqual(["save:0", "remove:1", "remove:2"]);
+    expect(server.size).toBe(0);
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("Undo twice with no signal takes it back once: nothing is queued, and nothing is sent when signal comes back", async () => {
+    await mount(); await flush();
+    await act(async () => { network.listener!({ isConnected: false, isInternetReachable: false }); await settle(); });
+    let undo!: () => Promise<unknown>, timers = 0;
+    await act(async () => { undo = await logCare(baby, diaper(), undefined, (state) => { timers++; return state; }, true); await settle(); });
+    await act(async () => { await undo(); await undo(); await settle(); });
+    await act(async () => { await Promise.all([undo(), undo()]); await settle(); });
+    expect(baby.state.outbox).toEqual([]);
+    expect(timers).toBe(1);
+    await act(async () => { network.listener!({ isConnected: true, isInternetReachable: true }); await settle(); });
+    await flush();
+    expect(order).toEqual([]);
     expect(server.size).toBe(0);
     expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
   });
