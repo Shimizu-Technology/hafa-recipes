@@ -1404,9 +1404,11 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
             _, private = chat_scopes(access) if access.enabled else (user.id, user.id)
             if current.consent_epoch == epoch:
                 prior = await owned(db, BabyMessage, private, generation, body.request_id)
-                prior.content = {**prior.content, "status": "failed", "lease_until": None}
-                await touch(prior, access.target)
-                await db.commit()
+                # A run that outlived its lease must not end a newer run's lease: the next check would start another.
+                if prior.content.get("lease_until") == answer_lease:
+                    prior.content = {**prior.content, "status": "failed", "lease_until": None}
+                    await touch(prior, access.target)
+                    await db.commit()
         except HTTPException:
             await db.rollback()
         if isinstance(failure, ContextChanged):
