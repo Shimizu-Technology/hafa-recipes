@@ -939,7 +939,8 @@ describe("Discard, when a light pull took in a newer copy around its read (lib/c
     holding = (revision: number) => ({ ...emptyState(), records: [record(revision)], outbox: [queued] });
   it("keeps the newer record the pull took in between the read and the discard", () => {
     const pulled = holding(2), read = record(1);
-    expect(withoutChain(pulled, queued, read).records).toEqual([record(2)]);
+    // The same record object: `optimisticRecord` stamps the clock, so a second `record(2)` can be a millisecond later.
+    expect(withoutChain(pulled, queued, read).records).toEqual(pulled.records);
     expect(withoutChain(pulled, queued, read).outbox).toEqual([]);
   });
   it("takes the read when it came after the pull, so it's at least as new", () => {
@@ -1002,7 +1003,8 @@ describe("Discard, when a light pull took in a newer copy around its read (lib/c
   it("reads a missing revision and a null one the same way, on both sides", () => {
     for (const missing of [undefined, null]) {
       const read = { ...record(1), revision: missing } as unknown as BabyRecord;
-      expect(withoutChain(holding(2), queued, read).records).toEqual([record(2)]);
+      const pulled = holding(2);
+      expect(withoutChain(pulled, queued, read).records).toEqual(pulled.records);
       const unread = { ...baby(4), revision: missing } as unknown as Child;
       expect(() => withoutTracking(boot(baby(5)), off, unread)).toThrow(StaleChildRead);
       const unknown = { ...baby(5), name: "Unknown", revision: missing } as unknown as Child;
