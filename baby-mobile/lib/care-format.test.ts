@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { birthMeasureLines, bothUnits, careSummary, defaultChild, duration, friendlyDate, friendlyTime, timeAgo } from "./care-format";
+import { birthMeasureLines, bothUnits, bottleNote, bottleTotal, bottleUnit, careSummary, defaultChild, duration, friendlyDate, friendlyTime, timeAgo } from "./care-format";
 
 const now = new Date(2026, 9, 20, 18, 30);
 const at = (day: number, hour: number, min = 0) => new Date(2026, 9, day, hour, min).toISOString();
@@ -127,4 +127,22 @@ it("leaves out what wasn't measured, and works out nothing for a unit it doesn't
   expect(birthMeasureLines({ length: 51, length_unit: "cm" })).toEqual(["About 20.1 in · 51 cm"]);
   expect(birthMeasureLines({ weight: 0, weight_unit: "lb", head: null })).toEqual([]);
   expect(bothUnits("head", 13, "mm")).toBe("Head 13 mm");
+});
+
+it("writes a bottle total in one unit, the one used most, with the other in brackets", () => {
+  expect(bottleTotal({ ml: 2580, oz: 20 })).toEqual({ text: "about 3,180 mL (106 oz)", spoken: "about 3,180 milliliters, or 106 ounces", converted: true });
+  expect(bottleTotal({ ml: 60, oz: 18 })).toEqual({ text: "about 20 oz (600 mL)", spoken: "about 20 ounces, or 600 milliliters", converted: true });
+  expect(bottleUnit({ ml: 2580, oz: 20 })).toBe("mL");
+  expect(bottleUnit({ ml: 60, oz: 18 })).toBe("oz");
+  expect(bottleUnit({ ml: 30, oz: 1 })).toBe("mL");
+});
+it("keeps a bottle total logged in one unit exact, with nothing to bracket", () => {
+  expect(bottleTotal({ ml: 2580, oz: 0 })).toEqual({ text: "2,580 mL", spoken: "2,580 milliliters", converted: false });
+  expect(bottleTotal({ ml: 0, oz: 4.5 })).toEqual({ text: "4.5 oz", spoken: "4.5 ounces", converted: false });
+  expect(bottleTotal({ ml: 0, oz: 1 })?.spoken).toBe("1 ounce");
+  expect(bottleTotal({ ml: 0, oz: 0 })).toBeNull();
+});
+it("converts a total into a unit chosen for a wider range, keeping what was logged in brackets", () => {
+  expect(bottleTotal({ ml: 0, oz: 18 }, "mL")).toEqual({ text: "about 540 mL (18 oz)", spoken: "about 540 milliliters, or 18 ounces", converted: true });
+  expect(bottleNote).toBe("Some bottles were in oz and some in mL, so totals count 1 oz as about 30 mL.");
 });
