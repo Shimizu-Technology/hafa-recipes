@@ -986,7 +986,18 @@ export function Chips({
   /** How far the labels grow with text size. By default as far as she's set it. */
   limit?: number;
 }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale } = useWindowDimensions(), scroller = useRef<ScrollView>(null),
+    frames = useRef<Record<string, Frame>>({}), view = useRef({ x: 0, width: 0 }), shown = useRef(false);
+  // A sideways row shows the chosen chip: at once when it first lays out, so a long name that's chosen never opens half
+  // off the edge, and gliding to one chosen later. Visible ones stay still.
+  const reveal = (animated: boolean) => {
+    const to = chipScroll(frames.current[value], view.current, 0, 0);
+    if (to === undefined) return;
+    shown.current = true;
+    if (to !== null) scroller.current?.scrollTo({ x: to, animated });
+  };
+  const laidOut = () => { if (scroll && !shown.current) reveal(false); };
+  useEffect(() => { if (scroll && shown.current) reveal(true); }, [value]);
   const choices = (
     <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", flexWrap: scroll ? "nowrap" : "wrap", gap: 8 }}>
       {options.map((o) => {
@@ -994,6 +1005,7 @@ export function Chips({
         return (
           <PressTarget
             key={o.value}
+            onLayout={scroll ? (event) => { const { x, width } = event.nativeEvent.layout; frames.current[o.value] = { x, width }; laidOut(); } : undefined}
             accessibilityRole="radio"
             accessibilityLabel={o.label}
             accessibilityState={{ selected: on, checked: on, ...(disabled ? { disabled } : {}) }}
@@ -1031,8 +1043,21 @@ export function Chips({
       })}
     </View>
   );
-  return scroll ? <ScrollView horizontal showsHorizontalScrollIndicator={false}
+  return scroll ? <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false}
+    onLayout={(event) => { view.current.width = event.nativeEvent.layout.width; laidOut(); }} scrollEventThrottle={64}
+    onScroll={(event) => { view.current.x = event.nativeEvent.contentOffset.x; }}
     contentContainerStyle={{ paddingBottom: 2 }} keyboardShouldPersistTaps="handled">{choices}</ScrollView> : choices;
+}
+type Frame = { x: number; width: number };
+/**
+ * Where a sideways chip row scrolls to show the chosen chip, with 48pt of the row on the side it comes from: null when
+ * it shows already, undefined until the row and the chip have laid out. `inset` is the row's leading padding, `fade`
+ * what covers its trailing edge.
+ */
+function chipScroll(frame: Frame | undefined, view: Frame, inset: number, fade: number) {
+  if (!frame || !view.width) return undefined;
+  const left = frame.x + inset, right = left + frame.width;
+  return left < view.x ? Math.max(0, left - 48) : right > view.x + view.width - fade ? right - view.width + 48 : null;
 }
 export interface FilterChip { label: string; value: string; icon?: IconName; dot?: ColorValue }
 /**
@@ -1045,15 +1070,12 @@ export function FilterChips({ options, value, onChange, label, wrap = false, max
   /** Caps how far the labels grow with the text size, for a switch that must stay compact. Unlimited by default. */
   maxFontSizeMultiplier?: number }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), scroller = useRef<ScrollView>(null),
-    frames = useRef<Record<string, { x: number; width: number }>>({}), view = useRef({ x: 0, width: 0 });
+    frames = useRef<Record<string, Frame>>({}), view = useRef({ x: 0, width: 0 });
   // Bring a chip chosen elsewhere (Today's "See all", a category row) into view; leave visible ones still.
   useEffect(() => {
-    const frame = frames.current[value], { x, width } = view.current;
-    if (!frame || !width) return;
-    // Chip x is inside the 16pt content padding; keep 48pt of context on the side it comes from.
-    const left = frame.x + 16, right = left + frame.width;
-    if (left < x) scroller.current?.scrollTo({ x: Math.max(0, left - 48), animated: true });
-    else if (right > x + width - 32) scroller.current?.scrollTo({ x: right - width + 48, animated: true });
+    // Chip x is inside the 16pt content padding, and the trailing fade covers the last 32pt.
+    const to = chipScroll(frames.current[value], view.current, 16, 32);
+    if (typeof to === "number") scroller.current?.scrollTo({ x: to, animated: true });
   }, [value]);
   const chips = options.map((option) => {
     const on = value === option.value, ink = on ? c.onAction : c.text;

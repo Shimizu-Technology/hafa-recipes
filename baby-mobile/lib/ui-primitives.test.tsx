@@ -307,6 +307,25 @@ it.each([false, true])("keeps long choices wrapping or horizontally intrinsic (s
   expect(scrollers).toHaveLength(scroll ? 1 : 0);
   if (scroll) expect(scrollers[0].props.horizontal).toBe(true);
 });
+it("opens a sideways chip row with the chosen chip in view, and glides only to one chosen later", async () => {
+  const scrollTo = vi.fn(), layout = (x: number, width: number) => ({ nativeEvent: { layout: { x, y: 0, width, height: 44 } } });
+  const row = (value: string) => <Chips scroll label="Baby" value={value} onChange={() => {}}
+    options={[{ label: "Everything", value: "" }, { label: "Maria Guadalupe", value: "a" }, { label: "Bo", value: "b" }]} />;
+  await act(async () => { renderer = create(row("a"), { createNodeMock: () => ({ scrollTo }) }); });
+  const chips = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
+  // At the largest text the chosen name starts at 200pt and runs 260pt, half past a 320pt row.
+  await act(async () => { chips.forEach((chip, i) => chip.props.onLayout(layout([0, 200, 468][i], [190, 260, 36][i]))); });
+  expect(scrollTo).not.toHaveBeenCalled();
+  await act(async () => renderer!.root.findByType("ScrollView" as React.ElementType).props.onLayout(layout(0, 320)));
+  // At once on arrival, not animated, with 48pt of the row before it.
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ x: 188, animated: false });
+  await act(async () => renderer!.root.findByType("ScrollView" as React.ElementType).props.onScroll({ nativeEvent: { contentOffset: { x: 188 } } }));
+  // One already in view stays still; one off the leading edge glides back.
+  await act(async () => renderer!.update(row("b")));
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+  await act(async () => renderer!.update(row("")));
+  expect(scrollTo).toHaveBeenLastCalledWith({ x: 0, animated: true });
+});
 
 it.each([1, 3.1])("keeps Undo above the native tab bar through a live fontScale change to %s", async fontScale => {
   mock.fontScale = 1;

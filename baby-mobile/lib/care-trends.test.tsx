@@ -49,6 +49,48 @@ it("separates missing logs from zero poo and adds bottle amounts in one unit", (
   expect(periods[0].bottles?.text).toBe("about 165 mL (5.5 oz)");
   expect(periods[0].nursing).toBe(22);
 });
+describe("Compare days sleep days, as the API counts them", () => {
+  // Guam, one day a period: Jan 6 is Previous, Jan 7 is Latest. Spans are the API's pieces, cut at each midnight.
+  const span = (record_id: string, from: string, to: string) => ({ record_id, from, to });
+  function nights(first: ReturnType<typeof span>[], second: ReturnType<typeof span>[], minutes: [number, number]) {
+    const from = trendRange(today, 1).from, stats = answer([first, second].map((spans, i) =>
+      day(addDays(from, i), false, { sleep: { total_minutes: minutes[i], longest_minutes: minutes[i], spans } })), "custom");
+    stats.range.start = "2027-01-06T00:00:00+10:00";
+    return stats;
+  }
+  // 8 PM Jan 6 to 6 AM Jan 7: four hours on the 6th, six carried over into the 7th.
+  const overnight = [span("night", "2027-01-06T10:00:00+00:00", "2027-01-06T14:00:00+00:00"),
+    span("night", "2027-01-06T14:00:00+00:00", "2027-01-06T20:00:00+00:00")] as const;
+
+  it("doesn't count a day whose only sleep carried over from the night before", () => {
+    const [latest, previous] = compareDays(nights([overnight[0]], [overnight[1]], [240, 360]), today, 1)!;
+    expect([previous.sleepDays, previous.sleep]).toEqual([1, 240]);
+    // Six hours on the 7th, but nothing began on it: no sleep day, and its minutes stay out of the average, as the API's do.
+    expect([latest.sleepDays, latest.sleep]).toEqual([0, 0]);
+  });
+  it("counts that day once anything began on it: a feed, a diaper or a nap", () => {
+    const fed = nights([overnight[0]], [overnight[1]], [240, 360]);
+    fed.days[1].feeding.count = 1;
+    expect(compareDays(fed, today, 1)![0]).toMatchObject({ sleepDays: 1, sleep: 360 });
+    const changed = nights([overnight[0]], [overnight[1]], [240, 360]);
+    changed.days[1].diapers = { count: 1, pee: 1, poo: 0, dry: 0 };
+    expect(compareDays(changed, today, 1)![0].sleepDays).toBe(1);
+    const nap = nights([overnight[0]], [overnight[1], span("nap", "2027-01-07T03:00:00+00:00", "2027-01-07T04:00:00+00:00")], [240, 420]);
+    expect(compareDays(nap, today, 1)![0]).toMatchObject({ sleepDays: 1, sleep: 420 });
+  });
+  it("doesn't count the first day for a sleep begun before the report", () => {
+    // From 9 PM Jan 5, cut at the report's start.
+    const early = nights([span("before", "2027-01-05T14:00:00+00:00", "2027-01-05T20:00:00+00:00")], [], [360, 0]);
+    expect(compareDays(early, today, 1)![1].sleepDays).toBe(0);
+    const begun = nights([span("first", "2027-01-05T15:00:00+00:00", "2027-01-05T20:00:00+00:00")], [], [300, 0]);
+    expect(compareDays(begun, today, 1)![1].sleepDays).toBe(1);
+  });
+  it("counts every day with minutes from an API that sends no spans", () => {
+    const old = nights([], [], [240, 360]);
+    old.days.forEach(d => { delete d.sleep.spans; });
+    expect(compareDays(old, today, 1)!.map(p => p.sleepDays)).toEqual([1, 1]);
+  });
+});
 function bottleDays(bottles: { ml: number; oz: number }[]) {
   const from = trendRange(today, bottles.length / 2).from;
   return answer(bottles.map(({ ml, oz }, i) => day(addDays(from, i), false, { feeding: { ...day("x").feeding, count: 1, bottle_ml: ml, bottle_oz: oz } })));

@@ -14,15 +14,32 @@ const counts = {
 };
 export type CountLabel = keyof typeof counts;
 
-function period(days: StatsDay[], unit: BottleUnit) {
+/**
+ * The days a care log began on, as the API counts sleep days: a feed, a diaper, or a sleep that started that day. A
+ * sleep's pieces share its record, so one that also lies on the day before carried over from it; on the report's first
+ * day, one cut at the report's start did. An API without pieces counts every day with sleep minutes, as it did then.
+ */
+function loggedOn(stats: CareStats) {
+  const start = Date.parse(stats.range.start);
+  return stats.days.map((day, i) => {
+    if (day.feeding.count > 0 || day.diapers.count > 0) return true;
+    if (!day.sleep.spans) return day.sleep.total_minutes > 0;
+    const before = new Set(stats.days[i - 1]?.sleep.spans?.map(span => span.record_id));
+    return day.sleep.spans.some(span => !before.has(span.record_id) && (i > 0 || Date.parse(span.from) > start));
+  });
+}
+
+function period(days: StatsDay[], logged: boolean[], unit: BottleUnit) {
   const sum = (read: (day: StatsDay) => number) => Math.round(days.reduce((n, day) => n + read(day), 0) * 10) / 10;
-  const ml = sum(d => d.feeding.bottle_ml), oz = sum(d => d.feeding.bottle_oz);
+  const ml = sum(d => d.feeding.bottle_ml), oz = sum(d => d.feeding.bottle_oz),
+    slept = days.filter((d, i) => d.sleep.total_minutes > 0 && logged[i]);
   return {
     from: days[0].date, to: days[days.length - 1].date, size: days.length,
     feedingDays: days.filter(d => d.feeding.count > 0).length,
     diaperDays: days.filter(d => d.diapers.count > 0).length,
-    sleepDays: days.filter(d => d.sleep.total_minutes > 0).length,
-    sleep: sum(d => d.sleep.total_minutes),
+    // A day whose only sleep ran on from the night before isn't a sleep day, and its minutes stay out of the average.
+    sleepDays: slept.length,
+    sleep: sum(d => (slept.includes(d) ? d.sleep.total_minutes : 0)),
     ml, oz,
     count: (label: CountLabel) => sum(counts[label]),
     nursing: sum(d => d.feeding.breast_minutes),
@@ -54,7 +71,8 @@ export function compareDays(stats: CareStats, today: string, size: number) {
   if (!stats.complete || stats.days.length !== size * 2 ||
     stats.days.some((day, i) => day.partial || day.date !== addDays(first, i))) return null;
   const unit = bottleUnit(stats.days.reduce((all, day) => ({ ml: all.ml + day.feeding.bottle_ml, oz: all.oz + day.feeding.bottle_oz }), { ml: 0, oz: 0 }));
-  return [period(stats.days.slice(size), unit), period(stats.days.slice(0, size), unit)] as const;
+  const logged = loggedOn(stats);
+  return [period(stats.days.slice(size), logged.slice(size), unit), period(stats.days.slice(0, size), logged.slice(0, size), unit)] as const;
 }
 
 export function countChange([recent, earlier]: readonly [Period, Period], label: CountLabel) {
