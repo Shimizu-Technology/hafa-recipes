@@ -753,6 +753,41 @@ describe("the client level", () => {
       await reply(2, answer([]));
       expect(api.bootstrapOrder(await after)).toBe(3);
     });
+    it("lets a light pull's bootstrap it let go of change nothing, so a pass's bootstrap sent since still lands", async () => {
+      const pending: ((response: Response) => void)[] = [];
+      const api = createBabyApi("https://api.test", async () => "token", () => true, () => new Promise<Response>((resolve) => pending.push(resolve)), () => live as never);
+      const reply = async (index: number, value: object) => { await vi.waitFor(() => expect(pending.length).toBeGreaterThan(index)); pending[index](Response.json(value)); };
+      const initial = api.bootstrap();
+      await reply(0, answer([familySpace()]));
+      await initial;
+      const lease = api.lease(), light = new AbortController();
+      const abandoned = api.bootstrap(light.signal), pass = api.bootstrap();
+      // Both are out when the light pull lets go, and the one it let go of answers first.
+      await vi.waitFor(() => expect(pending).toHaveLength(3));
+      light.abort();
+      // A new generation of the family: taken in, it would end the lease the pass's bootstrap was sent under.
+      await reply(1, answer([familySpace(2)]));
+      await expect(abandoned).rejects.toMatchObject({ status: 0, local: true });
+      expect(api.lease()).toBe(lease);
+      await reply(2, answer([familySpace()]));
+      expect(api.bootstrapOrder(await pass)).toBe(3);
+      expect(api.lease()).toBe(lease);
+    });
+    it("stops a light pull's request on abort, and its late answer is let go", async () => {
+      const inits: RequestInit[] = [], pending: ((response: Response) => void)[] = [];
+      const api = createBabyApi("https://api.test", async () => "token", () => true, (_, init) => { inits.push(init!); return new Promise<Response>((resolve) => pending.push(resolve)); }, () => live as never);
+      const light = new AbortController(), reading = api.changes({}, {}, light.signal);
+      await vi.waitFor(() => expect(pending).toHaveLength(1));
+      light.abort();
+      expect(inits[0].signal?.aborted).toBe(true);
+      pending[0](Response.json({ spaces: [], cursor: {}, has_more: false, removed_space_ids: [] }));
+      await expect(reading).rejects.toMatchObject({ status: 0, local: true });
+      // Without a signal, nothing changes.
+      const plain = api.changes({}, {});
+      await vi.waitFor(() => expect(pending).toHaveLength(2));
+      pending[1](Response.json({ spaces: [], cursor: {}, has_more: false, removed_space_ids: [] }));
+      await expect(plain).resolves.toMatchObject({ has_more: false });
+    });
     it("refuses an answer naming a space at an older access_version than one already seen at that generation", async () => {
       const { api, answers } = wire(() => live);
       answers(answer([{ ...familySpace(), role: "caregiver", access_version: 3 }]));

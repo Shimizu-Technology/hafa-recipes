@@ -138,6 +138,7 @@ import { rememberUploadDigest, uploadAsset } from "./upload-digests";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 import { bootstrapChildren, withSavedChild } from "./child-today";
 import { parentsVisitLine, readParents } from "./visits";
+import { abandonable, changePuller, pullsFor } from "./change-pull";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
 interface BabyContext {
   api: BabyApi;
@@ -280,6 +281,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     restoringRoutines = useRef<Promise<void> | null>(null),
     heldSync = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     initializing = useRef(false),
+    // The light `/changes` pull between passes (lib/change-pull.ts), for this account while it's open.
+    puller = useRef<ReturnType<typeof changePuller> | null>(null),
     initializer = useRef<() => Promise<void>>(async () => {});
   const commit = (change: (s: DeviceState) => DeviceState, lease = api.lease()): Promise<void> => {
     const next = serialized.current
@@ -425,6 +428,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
     setReady(true);
     return true;
   }
+  /** Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot. */
+  function widgetsInactive() {
+    if (storageReady.current && !reauthenticating.current)
+      void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
+        () => current() && !closing.current && !deleting.current, new Date());
+  }
   function noteFailure(e: unknown) {
     if (!current() || reauthenticating.current) return;
     setUnreachable(e instanceof ApiError && e.status === 0);
@@ -436,12 +445,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     const old = ref.current.bootstrap?.generation;
     if (!(await mergeBootstrap(fresh))) return null;
     setError("");
-    if (fresh.active === false) {
-      // Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot.
-      if (storageReady.current && !reauthenticating.current)
-        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
-          () => current() && !closing.current && !deleting.current, new Date());
-    }
+    if (fresh.active === false) widgetsInactive();
     if (old !== undefined && old !== fresh.generation) await clearReminders(ownerRef.current);
     return fresh;
   }
@@ -529,17 +533,21 @@ export function BabyProvider({ children }: PropsWithChildren) {
       await commit((s) => ({ ...s, reminderPrefs: saved }), lease);
     } catch { /* Quiet: with the flag off or no signal, the switches stay where they were. */ }
   }
-  /** What other phones did. A failure is quiet: everything here stays as it is and the next pass asks from the same place. */
-  async function pullChanges() {
+  /**
+   * What other phones did. A failure is quiet: everything here stays as it is and the next pass asks from the same place.
+   * `light`: the light pull's own (lib/change-pull.ts). It throws a failure instead, so its next pull waits longer, and
+   * lets go as soon as the signal aborts (the app left the front), so the pass for leaving needn't wait for its request.
+   */
+  async function pullChanges(light?: AbortSignal) {
     let lease = api.lease();
     // Whether the bootstrap was read again in this pull because an answer named a family it doesn't list.
     let askedBootstrap = false;
     try {
       for (let page = 0; page < changePagesPerPass; page++) {
         // A long first snapshot doesn't carry on once she's left, or under another account.
-        if (!current() || closing.current || deleting.current || AppState.currentState === "background") return;
+        if (!current() || closing.current || deleting.current || AppState.currentState === "background" || light?.aborted) return;
         const start = ref.current, arrivalVersion = start.laborArrivalVersion;
-        const held = start.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
+        const held = start.changes, answer = await abandonable(api.changes(held?.cursor ?? {}, held?.access ?? {}, light), light);
         // An answer that names a family this phone's bootstrap doesn't list (one just made or joined, mid-pass) is held back whole (`applyChanges`): nothing of it is taken in, and
         // nothing is committed. Read the bootstrap again, once, and ask again from the same place. If it still doesn't list it, this pull ends, never taking in half an answer, and the
         // next timed pass tries again (no rerun: that would spin). /bootstrap and /changes read the same membership, so a family that stays unlisted is a server fault: after three
@@ -551,10 +559,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
             return;
           }
           askedBootstrap = true;
-          if (!(await mergeBootstrap(await api.bootstrap()))) return;
+          if (light?.aborted) return;
+          // Its signal too: one let go of changes nothing in the API client, so a pass's bootstrap sent since isn't stopped by it.
+          const fresh = await abandonable(api.bootstrap(light), light);
+          if (!(await mergeBootstrap(fresh))) return;
+          // No pass follows a light pull to tell the widgets, and an inactive account stops every later one before it would.
+          if (light && fresh.active === false) return void widgetsInactive();
           lease = api.lease();
           continue;
         }
+        if (light?.aborted) return;
         heldAnswers.current = { pass: -1, count: 0 };
         let result: ReturnType<typeof applyChanges> | undefined, removedDuringRestore = false;
         let kept: Set<string> | undefined;
@@ -580,7 +594,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
           return result.state;
         }, lease);
         if (!result?.unknown && current()) reportRemovals(api, answer, kept);
-        if ((removedDuringRestore || result?.changed) && current()) setChangeTick((tick) => tick + 1);
+        if ((removedDuringRestore || result?.changed) && current()) {
+          setChangeTick((tick) => tick + 1);
+          // Another phone is busy: look again every few seconds for a while.
+          puller.current?.brisk();
+        }
         // An answer that says there's more without moving on would only ask the same thing forever.
         // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.
         if (!result || result.unknown?.length) return false;
@@ -588,7 +606,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (sameChanges(ref.current.changes, held)) return false;
       }
       rerun.current = true;
-    } catch { /* The next pass carries on from the saved cursor. */ }
+    } catch (failure) {
+      // The next pass carries on from the saved cursor.
+      if (light) throw failure;
+    }
   }
   /**
    * Revalidates queued personal labor visit links in bounded sequential batches after `/changes` (#1114).
@@ -683,10 +704,25 @@ export function BabyProvider({ children }: PropsWithChildren) {
   function sync() {
     return pass(false);
   }
+  /** Whether a light pull has anything to ask: the same stops as a pass, and only once families are live. */
+  function pullReady() {
+    return !deleting.current && !closing.current && !reauthenticating.current && !initializing.current && !offlineRef.current &&
+      !needsSignIn && current() && onlineRef.current && pullsFor(ref.current.bootstrap);
+  }
+  /** After a light pull: a pass asked for while it ran (the 15-second timer, a queued change, leaving the app) runs now. */
+  function afterPull() {
+    if (!rerun.current || !alive.current) return;
+    const leaving = rerunLeaving.current;
+    rerun.current = false;
+    rerunLeaving.current = false;
+    void funcs.current.pass(leaving);
+  }
   /** One pass. `leavingNow`: the app is going to the background with held changes just released, so it runs anyway. */
   async function pass(leavingNow: boolean) {
-    // A change queued mid-sync (for example Undo right after a quick log) runs on the next pass.
-    if (busy.current) {
+    // A change queued mid-sync (for example Undo right after a quick log) runs on the next pass. So does one asked for
+    // while a light pull is out (lib/change-pull.ts): the pull's end runs it.
+    const pulling = !!puller.current?.pulling();
+    if (busy.current || pulling) {
       rerun.current = true;
       if (leavingNow) rerunLeaving.current = true;
     }
@@ -696,6 +732,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       reauthenticating.current ||
       initializing.current ||
       busy.current ||
+      pulling ||
       offlineRef.current ||
       !current() ||
       !onlineRef.current ||
@@ -1225,7 +1262,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
       }
       // Before the releases: one that keeps failing mustn't stop the other phone's changes arriving.
-      if (spacesLive(latest) && await pullChanges()) await refreshLaborLinks();
+      if (spacesLive(latest)) {
+        const pulled = await pullChanges();
+        // `/changes` was just asked: the light pull waits its full delay from now instead of asking again straight after.
+        puller.current?.rested();
+        if (pulled) await refreshLaborLinks();
+      }
       await recheckDeletes();
       if (latest.reminders?.push) {
         await sendDismissals(api, commit, () => ref.current);
@@ -1326,8 +1368,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     } else if (!readyCare(ref.current.bootstrap)) return;
     await pass(true);
   }
-  const funcs = useRef({ refresh, sync, release, pass });
-  funcs.current = { refresh, sync, release, pass };
+  const funcs = useRef({ refresh, sync, release, pass, pullChanges, pullReady, afterPull });
+  funcs.current = { refresh, sync, release, pass, pullChanges, pullReady, afterPull };
   useLayoutEffect(() => {
     alive.current = true;
     // Another account, or none: no picture, file type or token read as this one is kept for the next.
@@ -1404,12 +1446,29 @@ export function BabyProvider({ children }: PropsWithChildren) {
     };
     initializer.current = initialize;
     void initialize();
+    // Between the 15-second passes: `/changes` alone. It never starts while a pass is `busy`, and a pass asked for while it's
+    // out waits for it, so the two never overlap. Discarding a queued change isn't held up by it: a pull sends nothing.
+    const pulls = changePuller({
+      now: Date.now,
+      active: () => alive.current && AppState.currentState === "active",
+      busy: () => busy.current,
+      ready: () => funcs.current.pullReady(),
+      pull: (signal) => funcs.current.pullChanges(signal),
+      settled: () => funcs.current.afterPull(),
+    });
+    puller.current = pulls;
+    pulls.brisk();
     const app = AppState.addEventListener("change", (status) => {
       if (status === "active") {
         setForeground(n => n + 1);
         void funcs.current.sync();
+        pulls.brisk();
       }
-      else if (status === "background") void funcs.current.release().catch(() => undefined);
+      else {
+        // `inactive` too (Control Center, the app switcher, a call): nothing to show it to until she's back.
+        pulls.stop();
+        if (status === "background") void funcs.current.release().catch(() => undefined);
+      }
     });
     const net = NetInfo.addEventListener((network) => {
       const on = network.isConnected !== false && network.isInternetReachable !== false;
@@ -1430,6 +1489,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
       net();
       clearInterval(timer);
       clearTimeout(heldSync.current);
+      pulls.close();
+      if (puller.current === pulls) puller.current = null;
     };
   }, [binding]);
   // Sign-in is back for this account: what waited goes now, with a fresh token. A sync pass reads the bootstrap, sends and
@@ -1523,6 +1584,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   }
   async function signOut() {
     closing.current = true;
+    puller.current?.stop();
     setReady(false);
     // Before anything that can fail: no picture, file type or token read as this person outlives her leaving.
     clearPhotoCaches();
@@ -1549,6 +1611,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   async function signInAgain() {
     if (!current() || closing.current || deleting.current || reauthenticating.current) return;
     reauthenticating.current = true;
+    puller.current?.stop();
     try {
       // Let a local save already in progress finish before Clerk unmounts this account.
       await serialized.current.catch(() => undefined);
@@ -1557,6 +1620,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
       if (current()) await clerk.signOut();
     } catch {
       reauthenticating.current = false;
+      // Still this account: the light pull goes on.
+      puller.current?.brisk();
       throw Error("Couldn’t open sign-in. Check your connection and try again. Your saved changes are still on this phone.");
     }
   }
@@ -1618,6 +1683,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         queue: async (m) => {
           await commit((s) => addMutation(s, m));
           void funcs.current.sync();
+          // The other phone may answer it (a feed switched, a diaper logged back): look again every few seconds for a while.
+          puller.current?.brisk();
         },
         saveDraft: async (key, draft, valid) => {
           if (valid && !valid()) return;

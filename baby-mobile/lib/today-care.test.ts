@@ -5,7 +5,7 @@ import { replaceRecord } from "./outbox";
 import { currentListRows } from "./changes";
 import { createBabyApi } from "./api";
 import { emptyState, optimisticRecord, type DeviceState } from "./models";
-import { carePollMs, todayCareRows, useTodayCare } from "./today-care";
+import { arrivedSince, carePollMs, todayCareRows, useTodayCare } from "./today-care";
 
 const scope = vi.hoisted(() => ({ account: null as unknown, focused: true, appState: "active" }));
 vi.mock("./context", () => ({ useBaby: () => scope.account }));
@@ -505,6 +505,124 @@ describe("once the app fetches changes", () => {
     await render();
     expect(transport).toHaveBeenCalledTimes(2);
   });
+  it("shows a row the change feed brought since its last read at once, before reading again", async () => {
+    const transport = vi.fn(async (_url: string) => Response.json({ items: [], total: 0, has_more: false, server_now: "2026-10-19T01:00:00Z" }));
+    const account = setup(transport) as ReturnType<typeof setup> & { changeTick?: number };
+    Object.assign(account.state.bootstrap!, live);
+    await mount();
+    expect(result.all).toEqual([]);
+    // Held: Today's own read hasn't answered yet.
+    transport.mockImplementation(() => new Promise(() => undefined));
+    const fromFeed = { ...care("other-phone"), revision: 1, updated_at: "2026-10-19T01:00:05Z" },
+      older = { ...care("gone-before"), revision: 1, updated_at: "2026-10-19T00:59:00Z" };
+    account.state = { ...account.state, records: [fromFeed, older] };
+    account.changeTick = 1;
+    await render();
+    expect(result.all.map((row) => row.id)).toEqual(["other-phone"]);
+  });
+  it("reads once more after a look a change arrived during, however many arrived", async () => {
+    let finish!: () => void;
+    const transport = vi.fn(async (_url: string) => page([]));
+    const account = setup(transport) as ReturnType<typeof setup> & { changeTick?: number };
+    Object.assign(account.state.bootstrap!, live);
+    await mount();
+    transport.mockImplementationOnce(() => new Promise((done) => { finish = () => done(page([])); }));
+    account.changeTick = 1;
+    await render();
+    account.changeTick = 2;
+    await render();
+    account.changeTick = 3;
+    await render();
+    expect(transport).toHaveBeenCalledTimes(2);
+    await act(async () => { finish(); await vi.advanceTimersByTimeAsync(0); });
+    expect(transport).toHaveBeenCalledTimes(3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(carePollMs); });
+    expect(transport).toHaveBeenCalledTimes(3);
+  });
+  it("keeps an older baby's look from ending or repeating the new baby's", async () => {
+    const held: Array<() => void> = [];
+    const hold = () => new Promise<Response>((done) => { held.push(() => done(page([]))); });
+    const transport = vi.fn(async (_url: string) => page([]));
+    const account = setup(transport) as ReturnType<typeof setup> & { changeTick?: number };
+    Object.assign(account.state.bootstrap!, live);
+    account.state.selectedChild = "first";
+    await mount();
+    // The first baby's look is out, and another change arrives meanwhile.
+    transport.mockImplementationOnce(hold);
+    account.changeTick = 1;
+    await render();
+    account.changeTick = 2;
+    await render();
+    expect(transport).toHaveBeenCalledTimes(2);
+    // She switches baby: the new view reads, then its own look goes out.
+    account.state = { ...account.state, selectedChild: "second" };
+    await render();
+    expect(transport).toHaveBeenCalledTimes(3);
+    transport.mockImplementationOnce(hold);
+    account.changeTick = 3;
+    await render();
+    expect(transport).toHaveBeenCalledTimes(4);
+    // The first baby's look ends: the second's is still out, so nothing more starts, now or on the next change.
+    await act(async () => { held[0](); await vi.advanceTimersByTimeAsync(0); });
+    expect(transport).toHaveBeenCalledTimes(4);
+    account.changeTick = 4;
+    await render();
+    expect(transport).toHaveBeenCalledTimes(4);
+    // The second's ends: the change that arrived during it gets its one more look.
+    await act(async () => { held[1](); await vi.advanceTimersByTimeAsync(0); });
+    expect(transport).toHaveBeenCalledTimes(5);
+    expect(new URL(transport.mock.calls[4][0]).searchParams.get("child_id")).toBe("second");
+  });
+  it("lets the new baby's look clear its spinner and show, when the old baby's look ends after it (#1281)", async () => {
+    const held: Array<() => void> = [];
+    const rows = (url: string) => page(new URL(url).searchParams.get("child_id") === "second" ? [care("second-care", "second")] : []);
+    const hold = (url: string) => new Promise<Response>((done) => { held.push(() => done(rows(url))); });
+    const transport = vi.fn(async (url: string) => rows(url));
+    const account = setup(transport) as ReturnType<typeof setup> & { changeTick?: number };
+    Object.assign(account.state.bootstrap!, live);
+    account.state.selectedChild = "first";
+    await mount();
+    // The first baby's quiet look is out.
+    transport.mockImplementationOnce(hold);
+    account.changeTick = 1;
+    await render();
+    // She switches baby: its first read is out, spinner showing. With live spaces there's no timer to rescue it.
+    transport.mockImplementationOnce(hold);
+    account.state = { ...account.state, selectedChild: "second" };
+    await render();
+    expect(result.loading).toBe(true);
+    // Two changes arrive: the new baby's own look goes out (taking over from its first read), and one more is owed after it.
+    transport.mockImplementationOnce(hold);
+    account.changeTick = 2;
+    await render();
+    account.changeTick = 3;
+    await render();
+    expect(transport).toHaveBeenCalledTimes(4);
+    // The first baby's look ends: it neither looks again for the old view nor takes over from the new one's.
+    await act(async () => { held[0](); await vi.advanceTimersByTimeAsync(0); });
+    expect(transport).toHaveBeenCalledTimes(4);
+    // The new baby's look answers: its spinner clears and what it read shows, then the look it owed follows, for that baby.
+    await act(async () => { held[2](); await vi.advanceTimersByTimeAsync(0); });
+    expect(result.loading).toBe(false);
+    expect(result.rows.map((row) => row.id)).toEqual(["second-care"]);
+    expect(transport).toHaveBeenCalledTimes(5);
+    expect(new URL(transport.mock.calls[4][0]).searchParams.get("child_id")).toBe("second");
+    await act(async () => { held[1](); await vi.advanceTimersByTimeAsync(0); });
+    expect(result.loading).toBe(false);
+  });
+  it("doesn't look while the app isn't in front", async () => {
+    const transport = vi.fn(async (_url: string) => page([]));
+    const account = setup(transport) as ReturnType<typeof setup> & { changeTick?: number };
+    Object.assign(account.state.bootstrap!, live);
+    await mount();
+    scope.appState = "inactive";
+    try {
+      account.changeTick = 1;
+      await render();
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(transport).toHaveBeenCalledTimes(1);
+    } finally { scope.appState = "active"; }
+  });
   it("keeps its timer while the API doesn't list spaces", async () => {
     const transport = vi.fn(async (_url: string) => page([]));
     setup(transport);
@@ -706,4 +824,14 @@ it("merges a page once while preserving newer revisions and equal-time ordering"
   await mount();
   expect(account.state.records).toEqual(expected);
   expect(account.state.records.find(row => row.id === "prior")?.revision).toBe(4);
+});
+
+it("lets in only rows the server changed after the read, inside its window, and none without a server time", () => {
+  const row = (updated_at: string, occurred_at = "2026-10-19T00:30:00Z") => ({ ...care("row", null, occurred_at), updated_at });
+  const after = arrivedSince("2026-10-19T01:00:00Z", "2026-10-19T00:00:00Z", "2026-10-20T00:00:00Z")!;
+  expect(after(row("2026-10-19T01:00:01Z"))).toBe(true);
+  expect(after(row("2026-10-19T01:00:00Z"))).toBe(false);
+  expect(after(row("2026-10-19T01:00:01Z", "2026-10-18T23:59:00Z"))).toBe(false);
+  expect(arrivedSince(null)).toBeUndefined();
+  expect(arrivedSince("garbled")).toBeUndefined();
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import type { BabyRecord, DeviceState } from "./models";
+import type { BabyRecord, Child, DeviceState } from "./models";
 import { withFeedAction } from "./feed-reducer";
 import {
   replaceRecord,
@@ -26,9 +26,11 @@ import {
   withPendingBirths,
   withPendingTracking,
   withoutTracking,
+  withoutBirth,
   trackingStep,
   withSettled,
   withoutChain,
+  StaleChildRead,
   withoutRefusedRetry,
   queuedChain,
   laterChangesNotice,
@@ -928,5 +930,85 @@ describe("careFirst (Build 86)", () => {
     const diaper = { ...feedPhoto, record: rec("d", "diaper"), files: [{ ...photo.files[0], uploaded_id: "server-f" }] };
     expect(careFirst([photo, diaper] as never).map(m => m.id)).toEqual(["p", "cp"]);
     expect(quickCare(note as never)).toBe(false);
+  });
+});
+
+describe("Discard, when a light pull took in a newer copy around its read (lib/change-pull.ts)", () => {
+  const record = (revision: number, side = "left") => ({ ...optimisticRecord({ id: "feed", kind: "feeding", title: "Feed", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { side } as never }), revision }),
+    queued = { id: "q", generation: 1, type: "save", files: [], record: record(1, "right") } as unknown as Mutation,
+    holding = (revision: number) => ({ ...emptyState(), records: [record(revision)], outbox: [queued] });
+  it("keeps the newer record the pull took in between the read and the discard", () => {
+    const pulled = holding(2), read = record(1);
+    // The same record object: `optimisticRecord` stamps the clock, so a second `record(2)` can be a millisecond later.
+    expect(withoutChain(pulled, queued, read).records).toEqual(pulled.records);
+    expect(withoutChain(pulled, queued, read).outbox).toEqual([]);
+  });
+  it("takes the read when it came after the pull, so it's at least as new", () => {
+    const read = { ...record(2), title: "Read" };
+    expect(withoutChain(holding(2), queued, read).records).toEqual([read]);
+    expect(withoutChain(holding(1), queued, read).records).toEqual([read]);
+  });
+  it("still takes a record the read says is gone off this phone", () => {
+    expect(withoutChain(holding(2), queued, null).records).toEqual([]);
+  });
+
+  const baby = (revision: number, extra: object = {}) => ({ id: "baby", name: "Mia", revision, details: { sex: "girl" as const, tracking: { kicks: true } }, ...extra }),
+    boot = (child: object) => ({ ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [child], profile: { display_name: "", timezone: "UTC", ai_consent: false } } }) as never,
+    child = (state: ReturnType<typeof withoutTracking>) => state.bootstrap!.children[0],
+    off = { id: "t", generation: 1, type: "child_tracking" as const, child_id: "baby", tracking: { diaper: false }, previous: { diaper: null } },
+    birth = { id: "b", generation: 1, type: "child_birth" as const, child_id: "baby", birth_date: "2026-11-03", previous: null, name: "River", previous_name: "Mia", details: { weight_at_birth_g: 3200 }, previous_details: { weight_at_birth_g: null } };
+  it("reads the baby again when the other phone changed the same switch after the read (CodeRabbit, #1281)", () => {
+    // Discard read diaper on at revision 4. A pull then took in revision 5, where the other phone turned it off; the
+    // queued switch also turns it off, so this phone's copy shows off either way, and can't say what revision 5 holds.
+    const held = baby(5, { details: { sex: "girl", tracking: { kicks: true, diaper: false } } }),
+      read = baby(4, { details: { sex: "girl", tracking: { kicks: true, diaper: true } } });
+    expect(() => withoutTracking(boot(held), off, read)).toThrow(StaleChildRead);
+    // Read again, revision 5 says what's true: off.
+    const reread = baby(5, { details: { sex: "girl", tracking: { kicks: true, diaper: false } } });
+    expect(child(withoutTracking(boot(held), off, reread))).toBe(reread);
+  });
+  it("reads the baby again for a birth the same way", () => {
+    const held = baby(5, { name: "River", birth_date: "2026-11-03", details: { sex: "girl", weight_at_birth_g: 3200 } }),
+      read = baby(4, { birth_date: null, details: { sex: "girl" } });
+    expect(() => withoutBirth(boot(held), birth, read)).toThrow(StaleChildRead);
+    const later = baby(5, { name: "River", birth_date: "2026-11-03", details: { sex: "girl", weight_at_birth_g: 3100 } });
+    expect(child(withoutBirth(boot(held), birth, later))).toBe(later);
+  });
+  it("takes the read whole, hospital and all, once it's as new as this phone's copy", () => {
+    const hospital = { id: "h", generation: 1, type: "child_birth" as const, child_id: "baby", birth_date: "2026-11-03", previous: "2026-11-03", details: { hospital: { apgar_1: 8 } } },
+      held = baby(5, { birth_date: "2026-11-03", details: { sex: "girl", hospital: { place: "Guam Memorial", apgar_1: 8 } } }),
+      read = baby(5, { birth_date: "2026-11-03", details: { sex: "girl", hospital: { place: "Guam Memorial" } } });
+    expect(child(withoutBirth(boot(held), hospital, read))).toBe(read);
+  });
+  // Today's photos as a change from the feed keeps them (`mergeFeedChild`): only with Today shared, in the same space and generation.
+  const shared = (child: object) => { const state = boot(child) as DeviceState; return { ...state, bootstrap: { ...state.bootstrap!, shared_today: true } } as DeviceState; };
+  it("keeps today's newer photos when the baby's own revision is the same, adding no stray keys", () => {
+    const held = baby(4, { today_photos: ["two", "one"], today_revision: 2 }), read = baby(4, { today_photos: ["one"], today_revision: 1 });
+    expect(child(withoutTracking(shared(held), off, read))).toStrictEqual({ ...read, today_photos: ["two", "one"], today_revision: 2 });
+  });
+  it("lets today's photos go when the read has none: she's a caregiver now, or Today isn't shared", () => {
+    const held = baby(4, { today_photos: ["two", "one"], today_revision: 2 }), read = baby(4);
+    expect(child(withoutTracking(shared(held), off, read))).toStrictEqual(read);
+    // Each has a list, but Today isn't shared: the list is her own, and the read's stands.
+    const listed = baby(4, { today_photos: ["one"], today_revision: 1 });
+    expect(child(withoutTracking(boot(held), off, listed))).toStrictEqual(listed);
+  });
+  it("never keeps today's photos across a generation or space change", () => {
+    const held = baby(4, { space_id: "f", generation: 1, today_photos: ["two", "one"], today_revision: 2 });
+    for (const moved of [{ generation: 2 }, { space_id: "g" }]) {
+      const read = baby(4, { space_id: "f", generation: 1, today_photos: ["new"], today_revision: 1, ...moved });
+      expect(child(withoutTracking(shared(held), off, read))).toStrictEqual(read);
+    }
+  });
+  it("reads a missing revision and a null one the same way, on both sides", () => {
+    for (const missing of [undefined, null]) {
+      const read = { ...record(1), revision: missing } as unknown as BabyRecord;
+      const pulled = holding(2);
+      expect(withoutChain(pulled, queued, read).records).toEqual(pulled.records);
+      const unread = { ...baby(4), revision: missing } as unknown as Child;
+      expect(() => withoutTracking(boot(baby(5)), off, unread)).toThrow(StaleChildRead);
+      const unknown = { ...baby(5), name: "Unknown", revision: missing } as unknown as Child;
+      expect(child(withoutTracking(boot(unknown), off, baby(0))).name).toBe("Mia");
+    }
   });
 });
