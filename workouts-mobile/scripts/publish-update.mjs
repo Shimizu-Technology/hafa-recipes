@@ -4,6 +4,7 @@
 //   npm run publish:update -- --channel preview --message "Fix rest timer label"
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -107,7 +108,9 @@ const ENV_LIST_FIELDS = ["ID", "Name", "Value", "Scope", "Visibility", "Environm
 const ENV_LIST_REQUIRED_FIELDS = ["Name", "Value", "Visibility", "Environments", "type"];
 const VISIBILITY_LABEL = { PUBLIC: "Plain text", SENSITIVE: "Sensitive", SECRET: "Secret" };
 
-// True for an https: URL whose host is not a loopback, unspecified or .local address.
+// True for an https: URL on a public DNS name. Any IP literal is refused outright (loopback,
+// unspecified, IPv4-mapped, link-local and private ranges all hide in IP forms), as are
+// single-label hosts and local-only suffixes. The production API is always a DNS name.
 export function isPublicHttpsUrl(value) {
   let url;
   try {
@@ -115,9 +118,9 @@ export function isPublicHttpsUrl(value) {
   } catch {
     return false;
   }
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  const local = ["localhost", "127.0.0.1", "::1", "0.0.0.0"].includes(host) || host.endsWith(".local") || host.endsWith(".localhost");
-  return url.protocol === "https:" && host !== "" && !local;
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (url.protocol !== "https:" || host === "" || isIP(host) || !host.includes(".")) return false;
+  return !["localhost", "local", "localdomain", "internal", "lan", "home.arpa"].some(suffix => host === suffix || host.endsWith(`.${suffix}`));
 }
 
 // One `--format long` block -> { Name, Value, ... }, or null if any line is not a known field.
@@ -125,7 +128,7 @@ function parseEnvListBlock(lines) {
   const labels = lines.map(line => ENV_LIST_FIELDS.find(label => line.startsWith(`${label}  `) || line === label));
   if (labels.some(label => !label)) return null;
   const width = Math.max(...labels.map(label => label.length)) + 2;
-  const fields = {};
+  const fields = Object.create(null);
   for (const [i, line] of lines.entries()) {
     const padded = line.padEnd(width);
     if (padded.slice(labels[i].length, width).trim() !== "" || labels[i] in fields) return null;
@@ -154,7 +157,7 @@ export function parseEnvList(output, environment) {
     if (/^—+$/.test(line.trim())) blocks.push([]);
     else blocks[blocks.length - 1].push(line);
   }
-  const variables = {};
+  const variables = Object.create(null);
   for (const block of blocks) {
     const fields = parseEnvListBlock(block);
     if (!fields || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(fields.Name)) return null;
@@ -177,7 +180,7 @@ function classifyEnvVariable({ Value: value, Visibility: visibility, type }) {
   if (visibility === "SENSITIVE") return { ...entry, usable: true };
   if (visibility !== "PUBLIC") return { ...entry, reason: "has an unknown visibility" };
   // A Plain text value is shown as is; an empty one is shown as *****, and eas update drops it.
-  if (value === "" || value.startsWith("*****")) return { ...entry, reason: "is empty (eas update drops empty values)" };
+  if (value.trim() === "" || value.startsWith("*****")) return { ...entry, reason: "is empty (eas update drops empty values)" };
   return { ...entry, usable: true, value };
 }
 
@@ -275,7 +278,7 @@ function fingerprint(platform, env) {
 function listServerEnv(environment, env) {
   const result = spawnSync("eas", ["env:list", "--environment", environment, "--format", "long"], { cwd: appRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   if (result.error) return { error: `could not run eas (${result.error.code ?? "unknown error"})` };
-  if (result.status !== 0) return { error: `eas env:list exited with status ${result.status}` };
+  if (result.status !== 0) return { error: result.signal ? `eas env:list was stopped by ${result.signal}` : `eas env:list exited with status ${result.status}` };
   return { stdout: result.stdout };
 }
 
@@ -310,7 +313,11 @@ async function main() {
   if (options.dryRun) return console.log("Dry run: nothing was published.");
 
   if (!options.yes) {
-    if (!process.stdin.isTTY) throw new Error("No terminal to confirm in. Pass --yes to publish without a prompt.");
+    if (!process.stdin.isTTY) {
+      throw new Error(options.skipEnvCheck
+        ? "No terminal to confirm in. A publish with --skip-env-check always needs the typed channel name."
+        : "No terminal to confirm in. Pass --yes to publish without a prompt.");
+    }
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
     let answer;
     try {

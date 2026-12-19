@@ -309,10 +309,26 @@ describe("publish-update env preflight", () => {
     expect(logs.join("\n")).toMatch(/unused +EXPO_PUBLIC_WORKOUTS_WEBSITE_URL is Secret/);
   });
 
+  it("treats a whitespace-only Plain text value as empty on every channel", () => {
+    const blank = goodProduction.map(v => (v.name === "EXPO_PUBLIC_API_BASE_URL" ? { ...v, value: "   " } : v));
+    const { error } = run({ stdout: listing("preview", blank) }, { environment: "preview", profileName: "preview", profileEnv: { EXPO_PUBLIC_APP_ENV: "preview" } });
+    expect(error?.message).toMatch(/EXPO_PUBLIC_API_BASE_URL is empty/);
+  });
+
+  it("reads variables named like Object properties as ordinary names", () => {
+    const variables = parseEnvList(listing("production", [...goodProduction, { name: "constructor", value: "x" }, { name: "__proto__", value: "y" }]), "production")!;
+    expect(variables.constructor).toMatchObject({ usable: true });
+    expect(Object.keys(variables)).toEqual(expect.arrayContaining(["constructor", "__proto__"]));
+  });
+
   it("accepts only public https API hosts", () => {
     expect(isPublicHttpsUrl("https://api.example.com")).toBe(true);
     expect(isPublicHttpsUrl("https://api.example.com/v1/")).toBe(true);
-    for (const url of ["http://api.example.com", "https://localhost", "https://LOCALHOST.:443", "https://127.0.0.1:8000", "https://[::1]/", "https://0.0.0.0", "https://mac.local", "https://x.localhost", "api.example.com", "", "not a url"]) {
+    expect(isPublicHttpsUrl("https://api.example.com./")).toBe(true);
+    for (const url of ["http://api.example.com", "https://localhost", "https://LOCALHOST.:443", "https://localhost..", "https://127.0.0.1:8000", "https://127.0.0.2:8000",
+      "https://[::1]/", "https://[::]:8000", "https://[::ffff:127.0.0.1]:8000", "https://[::ffff:7f00:1]", "https://0.0.0.0", "https://169.254.169.254", "https://[fe80::1]:8000",
+      "https://10.0.0.5", "https://172.16.0.1", "https://192.168.1.50:8000", "https://[fc00::1]", "https://8.8.8.8", "https://devbox", "https://mac.local", "https://x.localhost",
+      "https://api.internal", "https://box.lan", "https://box.home.arpa", "api.example.com", "", "not a url"]) {
       expect(isPublicHttpsUrl(url)).toBe(false);
     }
   });
