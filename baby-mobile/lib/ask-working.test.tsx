@@ -133,15 +133,16 @@ it("leaves Android to its polite live region, with no announcements of its own",
 });
 
 it("stacks the heading over its seconds at the largest text, so the seconds never squeeze", async () => {
-  const header = () => renderer!.root.find((n) => (n.type as unknown) === "View" && n.props.style?.flexWrap === "wrap");
+  const header = () => renderer!.root.find((n) => (n.type as unknown) === "View" && n.props.style?.justifyContent === "space-between");
   const seconds = () => renderer!.root.find((n) => n.props.importantForAccessibility === "no-hide-descendants");
   await mount(<AskWorking turn={{ text: "Q", state: "working", started: Date.now() }} />);
-  expect(header().props.style.flexDirection).toBe("row");
+  expect(header().props.style).toMatchObject({ flexDirection: "row", flexWrap: "wrap" });
   expect(seconds().props.style).toMatchObject({ flexShrink: 0 });
   act(() => renderer!.unmount());
   scope.fontScale = 3.1;
   await mount(<AskWorking turn={{ text: "Q", state: "working", started: Date.now() }} />);
-  expect(header().props.style.flexDirection).toBe("column");
+  // A column that wraps would set the seconds beside the heading again.
+  expect(header().props.style).toMatchObject({ flexDirection: "column", flexWrap: "nowrap" });
   expect(seconds().props.style).toMatchObject({ flexShrink: 0 });
   // Each step's mark sits by its first line when the label wraps.
   const rows = renderer!.root.findAll((n) => (n.type as unknown) === "View" && n.props.style?.alignItems === "flex-start");

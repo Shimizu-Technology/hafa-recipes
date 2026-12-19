@@ -60,7 +60,7 @@ export function AskWorking({ turn, child }: { turn: AskTurn; child?: string | nu
     return () => clearTimeout(timer);
   }, [summary]);
   return <View style={{ backgroundColor: c.surface, borderRadius: radii.grouped, borderWidth: 1, borderColor: c.border, paddingVertical: 12, paddingHorizontal: 14, gap: 10 }}>
-    <View style={{ flexDirection: stacked ? "column" : "row", flexWrap: "wrap", justifyContent: "space-between", gap: stacked ? 2 : 8 }}>
+    <View style={{ flexDirection: stacked ? "column" : "row", flexWrap: stacked ? "nowrap" : "wrap", justifyContent: "space-between", gap: stacked ? 2 : 8 }}>
       <View style={{ flexShrink: 1 }}><Copy kind="small" tone="muted">{slow ? "Still working…" : "Working on it"}</Copy></View>
       <View style={{ flexShrink: 0 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><Copy kind="small" tone="muted" numeric>{`${seconds} s`}</Copy></View>
     </View>

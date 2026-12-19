@@ -856,3 +856,137 @@ it("sends a starter as soon as it's tapped", async () => {
   expect(account.api.chat.mock.calls[0][0]).toMatchObject({ message: "Summarize the last 24 hours." });
   expect(result.messages.map((m) => m.content)).toEqual(["Summarize the last 24 hours.", "Answer"]);
 });
+
+// Recheck fixes: a reply that lands while she's away is still read, a restored question never polls past an unknown
+// lease, and opening History mid-wait never strands the turn.
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+type Reply = Awaited<ReturnType<ReturnType<typeof setup>["api"]["chat"]>>;
+
+it.each([
+  ["a 403", () => new ApiError("This action is unavailable. Check your account and AI permission.", 403), "unavailable"],
+  ["a 429", () => new ApiError("Please wait a moment before trying again.", 429), "wait a moment"],
+  ["a 503", () => new ApiError("Håfa Baby could not save this change. It is safe on this phone. Retry later.", 503), "Retry later"],
+  ["a 409 refusal", () => new ApiError("Another answer is processing; let it finish before asking again", 409), "Another answer"],
+  ["an offline reply", offlineFailure, "You’re offline"],
+] as const)("shows %s that arrives while she's away when she's back, without sending again", async (name, failure, says) => {
+  steady(); const account = setup(), reply = deferred<Reply>();
+  account.api.chat.mockReturnValueOnce(reply.promise);
+  if (name === "an offline reply") (account as { online?: boolean }).online = false;
+  await mount(); await question("Away");
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  await act(async () => scope.foreground!("background"));
+  await wait(2000);
+  await act(async () => { reply.reject(failure()); await sending; });
+  await wait(30000);
+  await act(async () => scope.foreground!("active"));
+  await wait(60000);
+  expect(account.api.chat).toHaveBeenCalledTimes(1);
+  expect(result.turn).toMatchObject({ text: "Away", state: "failed" });
+  expect(result.error).toContain(says);
+  expect(result.busy).toBe(false);
+});
+
+it("never checks again after the lease when a Try again's still-processing reply arrives while she's away", async () => {
+  steady(); const account = setup();
+  account.api.chat.mockRejectedValue(new ApiError("Please wait a moment before trying again.", 429));
+  await mount(); await question("Late");
+  await act(async () => { await result.send(); });
+  expect(result.turn?.state).toBe("failed");
+  // Try again at 175 s; she leaves the app before the server says it's still processing the first send's run.
+  await wait(175000);
+  const reply = deferred<Reply>();
+  account.api.chat.mockReturnValueOnce(reply.promise);
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  await act(async () => scope.foreground!("background"));
+  await wait(5000);
+  await act(async () => { reply.reject(stillWorking(409)); await sending; });
+  await wait(5000);
+  await act(async () => scope.foreground!("active"));
+  await wait(600000);
+  // The tap and nothing after it: a check at 185 s would be past the server's 3-minute lease.
+  expect(account.api.chat).toHaveBeenCalledTimes(2);
+  expect(result.turn?.state).toBe("failed");
+  expect(result.error).toContain("taking longer than usual");
+});
+
+it("after a short trip away before the 45-second timeout, still shows Still working and waits before checking", async () => {
+  steady(); const account = setup(), reply = deferred<Reply>();
+  account.api.chat.mockReturnValueOnce(reply.promise).mockResolvedValue({ conversation_id: "c", message: "Worth the wait", citations: [] });
+  await mount(); await question("Short trip");
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  await wait(5000);
+  await act(async () => scope.foreground!("background"));
+  await wait(5000);
+  await act(async () => scope.foreground!("active"));
+  await wait(35000);
+  await act(async () => { reply.reject(stillWorking()); await vi.advanceTimersByTimeAsync(0); });
+  expect(result.turn?.state).toBe("slow");
+  expect(account.api.chat).toHaveBeenCalledTimes(1);
+  await wait(5999); expect(account.api.chat).toHaveBeenCalledTimes(1);
+  await wait(1); await act(async () => { await sending; });
+  expect(account.api.chat).toHaveBeenCalledTimes(2);
+  expect(result.messages.map((m) => m.content)).toEqual(["Short trip", "Worth the wait"]);
+});
+
+it("never checks in the background when she leaves the app while her question is still being saved", async () => {
+  steady(); const account = setup(), saved = deferred<void>(), persist = account.saveDraft.getMockImplementation()!;
+  account.api.chat.mockRejectedValueOnce(stillWorking()).mockResolvedValue({ conversation_id: "c", message: "Back again", citations: [] });
+  await mount(); await question("Saving");
+  await wait(400);
+  account.saveDraft.mockImplementationOnce(async (...args) => { await saved.promise; return persist(...args); });
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  await act(async () => scope.foreground!("background"));
+  await act(async () => { saved.resolve(); await vi.advanceTimersByTimeAsync(0); });
+  await wait(60000);
+  expect(account.api.chat).toHaveBeenCalledTimes(1);
+  await act(async () => scope.foreground!("active"));
+  await act(async () => { await sending; await vi.advanceTimersByTimeAsync(0); });
+  expect(account.api.chat).toHaveBeenCalledTimes(2);
+  expect(result.messages.map((m) => m.content)).toEqual(["Saving", "Back again"]);
+});
+
+it("doesn't check on its own for a question restored after a restart that the server says is still processing", async () => {
+  steady(); const account = setup();
+  // Sent before the app closed, at a time this run of the app never saw.
+  account.state = { ...account.state, drafts: { ...account.state.drafts, [askDraftKey(general)]: {
+    id: "draft", kind: "journal", title: "Unsent question", body: "From before", child_id: null, occurred_at: "2026-12-19T00:00:00Z",
+    data: { ...general, request_id: "restored-request" }, files: [] } } };
+  account.api.chat.mockRejectedValue(stillWorking(409));
+  await mount();
+  expect(result.requestId).toBe("restored-request");
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  await wait(600000); await act(async () => { await sending; });
+  expect(account.api.chat).toHaveBeenCalledTimes(1);
+  expect(account.api.chat.mock.calls[0][0].request_id).toBe("restored-request");
+  expect(result.turn).toMatchObject({ text: "From before", state: "failed" });
+  expect(result.error).toContain("taking longer than usual");
+  // Her tap still asks, once.
+  await act(async () => { sending = result.send(); });
+  await wait(600000); await act(async () => { await sending; });
+  expect(account.api.chat).toHaveBeenCalledTimes(2);
+});
+
+it("opening a conversation from History mid-wait ends the wait, and a failed open leaves her question ready to send", async () => {
+  steady(); const account = setup();
+  account.api.chat.mockRejectedValueOnce(stillWorking());
+  await mount(); await question("Still mine");
+  let sending!: Promise<void>; await act(async () => { sending = result.send(); });
+  expect(result.turn?.state).toBe("slow");
+  const first = account.api.chat.mock.calls[0][0].request_id;
+  await act(async () => { await result.openHistory(); });
+  account.api.conversation.mockRejectedValueOnce(new ApiError("Håfa Baby could not open this conversation.", 503));
+  await act(async () => { await result.load("history"); await sending; });
+  expect(result.turn).toBeNull();
+  expect(result.error).toContain("could not");
+  expect(result.busy).toBe(false);
+  expect(result.question).toBe("Still mine");
+  await wait(60000); expect(account.api.chat).toHaveBeenCalledTimes(1);
+  await act(async () => { await result.send(); });
+  expect(account.api.chat).toHaveBeenCalledTimes(2);
+  expect(account.api.chat.mock.calls[1][0].request_id).toBe(first);
+  expect(result.messages.map((m) => m.content)).toEqual(["Still mine", "Answer"]);
+});

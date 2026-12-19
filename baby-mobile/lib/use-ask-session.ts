@@ -74,18 +74,22 @@ export interface AskWindow { started: number; checked: boolean }
  * Ask's answer, waited for honestly. When the 45-second wait runs out or the server says it's still working, the same
  * request (same `request_id`) goes again: the server sends the saved answer, or says it's still working, until it
  * lands or `askPatience` runs out. A dropped connection while the phone is online is tried twice more. Offline is said
- * at once. `undefined` means the screen moved on, or `signal` stopped the wait (she left the app). `tapped: false` picks up
- * a wait she started earlier, so even its first send waits for the lease.
+ * at once. `undefined` means the screen moved on, or `rest` said the wait is paused (she left the app). A reply that
+ * arrives while she's away is still read in full, so a refusal shows when she's back and the lease clock is still
+ * corrected; only the next check waits for her. `tapped: false` picks up a wait she started earlier, so even its first
+ * send waits for the lease.
  */
-export async function patiently<T>(ask: () => Promise<T>, { valid, online, slow, signal, window, since, tapped = true }: {
-  valid: () => boolean; online: () => boolean; slow: () => void; signal: AbortSignal; window: AskWindow; since: number; tapped?: boolean;
+export async function patiently<T>(ask: () => Promise<T>, { valid, online, slow, rest, window, since, tapped = true }: {
+  valid: () => boolean; online: () => boolean; slow: () => void; window: AskWindow; since: number; tapped?: boolean;
+  /** Waits between checks. `false`: cut short or never started, because she's away or the screen moved on. */
+  rest: (ms: number) => Promise<boolean>;
 }) {
-  const gone = () => !valid() || signal.aborted;
   for (let polls = 0, drops = 0; ; polls++) {
     // Only her tap sends without looking at the clock. Every other send, a check or a pick-up after she came back, stays inside the lease.
     if (!(tapped && polls === 0) && Date.now() >= window.started + askPatience) throw new ApiError(askTakingLonger, 0, false, undefined, askWorking);
     try { return await ask(); } catch (failure) {
-      if (gone()) return undefined;
+      // Only a real move away (unmount, another chat, another send) drops the reply. Being in the background doesn't.
+      if (!valid()) return undefined;
       const working = failure instanceof ApiError && failure.code === askWorking,
         dropped = failure instanceof ApiError && failure.status === 0 && !failure.local && !failure.code;
       if (!window.checked) {
@@ -99,13 +103,17 @@ export async function patiently<T>(ask: () => Promise<T>, { valid, online, slow,
       // The last check goes a second before the cap, never after it.
       const wait = Math.min(pollDelay(polls), window.started + askPatience - 1000 - Date.now());
       if (wait <= 0) throw working ? new ApiError(askTakingLonger, 0, false, undefined, askWorking) : new ApiError(askUnreachable, 0);
-      await pause(wait, signal);
-      if (gone()) return undefined;
+      // Paused: the next check waits until she's back.
+      if (!(await rest(wait)) || !valid()) return undefined;
     }
   }
 }
-/** When each question was first sent, by request ID: the earliest an answer still processing for it can have started. */
-const firstSends = new Map<string, number>();
+/**
+ * When each question was first sent, by request ID: the earliest an answer still processing for it can have started.
+ * Memory only. A request ID restored from a saved draft after the app restarted was sent at a time no one knows, so it
+ * counts as long ago (`unknownStart`): a "still processing" reply then never starts automatic checks, only her tap asks.
+ */
+const firstSends = new Map<string, number>(), unknownStart = 0;
 const draftSessions = new WeakMap<object, Map<string, DraftSession>>();
 export function useAskSession(recordId?: string, active = true, focusDate?: string) {
   const [attempt, setAttempt] = useState(0);
@@ -119,7 +127,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     owned = useRef<{ entry: DraftSession; key: string; version: number } | undefined>(undefined),
     // What this screen was opened for, once it's known, and the conversation each side of the switch last showed.
     focus = useRef<Parked | null>(null), parked = useRef<{ focus?: Parked; all?: Parked }>({}),
-    // The wait for an answer: stopped when she leaves, switches or sends again; paused while the app is in the background.
+    // The current rest between checks: cut short when she leaves, switches, sends again or puts the app in the background.
     waiting = useRef<AbortController | undefined>(undefined), asleep = useRef(false), resumeLater = useRef<(() => void) | undefined>(undefined);
   function stopWaiting() { waiting.current?.abort(); waiting.current = undefined; resumeLater.current = undefined; }
   const initial: Session = {
@@ -324,7 +332,8 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     setShowHistory(false);
     update(sent); working.current = true; setBusy(true); setError("");
     const window: AskWindow = { started: Date.now(), checked: false };
-    if (!firstSends.has(requestId)) firstSends.set(requestId, window.started);
+    // A request ID already on the question but not sent from this run of the app came from a draft saved before a restart.
+    if (!firstSends.has(requestId)) firstSends.set(requestId, snapshot.requestId ? unknownStart : window.started);
     setTurn({ text, state: "working", started: window.started });
     try {
       await save(sent, account);
@@ -345,15 +354,26 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
   /** Waits for one sent question's answer, and lands it. Picked up again by a return to the app. */
   async function answer(operation: ReturnType<typeof ticket>, body: Parameters<Account["api"]["chat"]>[0] & { request_id: string },
     window: AskWindow, snapshot: Session, text: string, tapped = true) {
-    const account = operation.account, stop = new AbortController();
-    waiting.current?.abort(); waiting.current = stop;
+    const account = operation.account;
+    waiting.current?.abort(); waiting.current = undefined;
+    // Each rest is its own, so one cut short by a trip to the background never shortens the next. Away (even since before
+    // this wait began, say during the draft save) means no rest at all: the next check waits for her return.
+    const rest = async (ms: number) => {
+      if (asleep.current) return false;
+      const nap = new AbortController();
+      waiting.current = nap;
+      await pause(ms, nap.signal);
+      if (waiting.current === nap) waiting.current = undefined;
+      return !nap.signal.aborted;
+    };
     try {
-      const result = await patiently(() => account.api.chat(body, account.state.bootstrap!.generation), { valid: operation.valid, signal: stop.signal,
+      const result = await patiently(() => account.api.chat(body, account.state.bootstrap!.generation), { valid: operation.valid, rest,
         window, since: firstSends.get(body.request_id) ?? window.started, tapped,
         online: () => live.current.b.online !== false, slow: () => setTurn((now) => now && { ...now, state: "slow" }) });
       if (!result) {
-        // Paused by the app going to the background: still hers, so carry on when she's back.
-        if (stop.signal.aborted && operation.valid() && waiting.current === stop) {
+        // Paused by the app going to the background: still hers, so carry on when she's back. Leaving, switching or
+        // sending again ends `operation` instead.
+        if (operation.valid()) {
           const resume = () => void answer(operation, body, window, snapshot, text, false);
           if (asleep.current) resumeLater.current = resume; else resume();
           return;
@@ -373,6 +393,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     if (!live.current.active || owned.current?.entry.owner !== token.current || working.current || current.current.resolving) return;
     // Typing a new question puts the unanswered one aside: it was hers to retry, and she chose a new one.
     if (turn) { setTurn(null); setError(""); }
+    if (current.current.requestId) firstSends.delete(current.current.requestId);
     update({ ...current.current, question, requestId: undefined });
   }
   async function openHistory() {
@@ -387,7 +408,8 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
   async function load(id: string) {
     if (!live.current.active) return;
     stash(); const operation = ticket();
-    working.current = true; setBusy(true); setError("");
+    // Opening a conversation stops any wait on screen. Her question stays in the box, so a failed open leaves Send ready.
+    working.current = true; setBusy(true); setError(""); setTurn(null);
     try {
       const result = await operation.account.api.conversation(id);
       if (!operation.valid()) return;

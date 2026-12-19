@@ -1150,6 +1150,17 @@ describe("Ask's slow answers (PR 6)", () => {
     const failure = await api.chat(ask, 1).catch((error: ApiError) => error);
     expect(failure).toMatchObject({ status: 409, code: undefined });
   });
+  it.each([
+    ["an object", { message: "This answer is still processing; reopen the conversation shortly" }],
+    ["an array", ["This answer is still processing; reopen the conversation shortly"]],
+  ])("keeps a 409 whose detail is %s a refusal, never waited on", async (_shape, detail) => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      vi.fn<typeof fetch>(async () => Response.json({ detail }, { status: 409 })));
+    const failure = await api.chat(ask, 1).catch((error: ApiError) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure).toMatchObject({ status: 409, code: undefined });
+    expect(failure.message).not.toContain("still working");
+  });
   it("still says offline when the network is gone", async () => {
     const api = createBabyApi("https://service.example", async () => "token", () => true, vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Network request failed")));
     await expect(api.chat(ask, 1)).rejects.toMatchObject({ status: 0, code: undefined, message: expect.stringContaining("offline") });
