@@ -273,6 +273,46 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
     await act(async () => { await baby.sync(); await settle(); });
     expect(baby.state.outbox[0]).toMatchObject({ error: "Free up space", files: [file("a")] });
   });
+  describe("a new diaper whose photos hit an upload limit", () => {
+    const diaper = (id: string, revision = 0) => ({ ...visit, id, kind: "diaper" as const, title: "Diaper", data: { type: "dirty" }, revision });
+    it.each([
+      ["baby_storage_full", "Diaper photo storage is full. You can free up space and retry, or send the details without photos."],
+      ["baby_daily_files", "Today's photo limit is reached. You can retry tomorrow or send the details without photos."],
+    ])("stops only the new diaper with photos on %s, and says what Send without photos does", async (code, words) => {
+      vi.mocked(uploadFile).mockRejectedValue(new ApiError("Refused", 429, false, undefined, code));
+      const moment = { ...visit, id: "moment", kind: "journal", data: { moment: true }, revision: 0 };
+      mock.saved = { ...emptyState(), bootstrap, outbox: [
+        { ...change, id: "new", record: diaper("new"), files: [file("a")] },
+        { ...change, id: "edit", record: diaper("edit", 3), files: [file("b")] },
+        { ...change, id: "moment", record: moment, files: [file("c")] },
+      ] } as unknown as DeviceState;
+      await mount();
+      await act(async () => { await baby.sync(); await settle(); });
+      const row = (id: string) => baby.state.outbox.find(m => m.id === id) as Extract<Mutation, { type: "save" }>;
+      expect(row("new")).toMatchObject({ error: words, photo_limit: code, files: [file("a")], record: { id: "new", data: { type: "dirty" } } });
+      expect(mock.api.save).not.toHaveBeenCalled();
+      // An edit keeps the API's words, and a journal moment its own daily retry or manual stop.
+      expect(row("edit")).toMatchObject({ error: "Refused" });
+      expect(row("edit").photo_limit).toBeUndefined();
+      expect(row("moment").photo_limit).toBeUndefined();
+      if (code === "baby_daily_files") expect(row("moment")).toMatchObject({ attempts: 1, files: [file("c")] });
+      else expect(row("moment")).toMatchObject({ error: "Refused", files: [file("c")] });
+    });
+    it("still sends the photos on a plain Retry once space is freed", async () => {
+      vi.mocked(uploadFile).mockRejectedValue(new ApiError("Full", 429, false, undefined, "baby_storage_full"));
+      mock.saved = { ...emptyState(), bootstrap, outbox: [{ ...change, id: "new", record: diaper("new"), files: [file("a")] }] } as unknown as DeviceState;
+      await mount();
+      await act(async () => { await baby.sync(); await settle(); });
+      expect(baby.state.outbox[0]).toMatchObject({ photo_limit: "baby_storage_full" });
+      vi.mocked(uploadFile).mockReset().mockImplementation(async (_: unknown, f: { id: string }) => ({ id: `server-${f.id}` }) as never);
+      await act(async () => { await baby.commit(s => ({ ...s, outbox: s.outbox.map(retryMutation) })); });
+      expect(baby.state.outbox[0]).toMatchObject({ error: undefined, photo_limit: undefined });
+      await act(async () => { await baby.sync(); await settle(); });
+      expect(mock.api.save).toHaveBeenCalledOnce();
+      expect(mock.api.save.mock.calls[0][0]).toMatchObject({ id: "new", data: { type: "dirty", attachment_ids: ["server-a"] } });
+      expect(baby.state.outbox).toEqual([]);
+    });
+  });
   it("pauses the other photo parts on one account quota response", async () => {
     const record = { ...visit, kind: "journal", data: { moment: true }, revision: 0 };
     vi.mocked(uploadFile).mockRejectedValue(new ApiError("Daily limit", 429, false, undefined, "baby_daily_files"));

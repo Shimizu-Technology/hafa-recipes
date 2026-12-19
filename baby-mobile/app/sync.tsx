@@ -9,7 +9,7 @@ import { useBaby } from "@/lib/context";
 import { ApiError } from "@/lib/api";
 import { friendlyDate } from "@/lib/care-format";
 import { messageFor, pendingChanges, type BabyRecord, type Mutation } from "@/lib/models";
-import { blockedDiaperPhotos, diaperWithoutPhotos, canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport, withoutOwnVisit } from "@/lib/outbox";
+import { diaperPhotosStopped, diaperWithoutPhotos, canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport, withoutOwnVisit } from "@/lib/outbox";
 import { exportDeviceBackup } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { falseAlarmLine, savedDetails, waterLine } from "../lib/saved-details";
@@ -193,7 +193,7 @@ export default function Sync() {
                 </>
               )}
               {m.error && <Notice error>{m.error}</Notice>}
-              {m.type === "save" && m.error && blockedDiaperPhotos(b.state, m) && <Button secondary title="Send without photos" disabled={b.syncing || busy}
+              {m.type === "save" && diaperPhotosStopped(b.state, m) && <Button secondary title="Send without photos" disabled={b.syncing || busy}
                 onPress={() => Alert.alert("Send this diaper without photos?", "The original time and details will be shared. The photos will be removed from this queued entry.", [
                   { text: "Cancel", style: "cancel" },
                   { text: "Send without photos", onPress: () => void run(async () => {

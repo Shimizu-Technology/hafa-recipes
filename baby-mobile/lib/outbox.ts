@@ -12,7 +12,7 @@ import { birthSyncedFor, deviceVersion, careKinds, pendingChanges } from "./mode
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
 import { purgeFamilyContacts } from "./contacts";
-import type { BabyRecord, BabySpace, BirthDetails, Bootstrap, Child, ChildDetails, DeviceState, HospitalDelta, HospitalDetails, EditorDraft, ImportJob, Kind, Mutation, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
+import type { BabyRecord, BabySpace, BirthDetails, Bootstrap, Child, ChildDetails, DeviceState, HospitalDelta, HospitalDetails, EditorDraft, ImportJob, Kind, Mutation, PhotoLimit, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
 import { withHospital } from "./birth";
 import { birthAccessNotice, birthDraftHidden, sameBirthGrant, caregiverPhotoView, filterCallSheetSymptoms, filterCheckUnits } from "./family-access";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
@@ -346,19 +346,33 @@ export const visitLinkWords = (kind: string) => (kind === "growth" ? measureLink
 const visitLinkStop = (error?: string) => error === visitLinkMessage || error === measureLinkMessage || error === shotLinkMessage;
 /** A stop Sync asks her to review: a baby or visit link that can't follow. Retrying alone never clears it. */
 export const reviewStop = (error?: string) => visitLinkStop(error) || !!error?.startsWith(privateBabyPrefix);
+/** A new diaper save that carries photos: the only change that can go on without them. */
+const newDiaperWithPhotos = (m: Mutation): m is Extract<Mutation, { type: "save" }> =>
+  m.type === "save" && m.record.kind === "diaper" && !m.record.revision && !m.gone && !m.left_space &&
+    !m.conflict && !m.localOnly && !m.draft_only && !!(m.files.length || m.record.data.attachment_ids?.length);
 /** A parent's offline diaper may still be waiting when they become a caregiver.
  * Never remove the photos or send a different payload without an explicit choice. */
 export function blockedDiaperPhotos(state: DeviceState, m: Mutation): boolean {
-  return m.type === "save" && m.record.kind === "diaper" && !m.record.revision && !m.gone && !m.left_space &&
-    !m.conflict && !m.localOnly && !m.draft_only && !!(m.files.length || m.record.data.attachment_ids?.length) &&
-    !!m.space_id && familySpaces(state.bootstrap).some(space => space.id === m.space_id &&
+  return newDiaperWithPhotos(m) && !!m.space_id && familySpaces(state.bootstrap).some(space => space.id === m.space_id &&
       space.role === "caregiver" && space.generation === m.generation);
 }
+/** What a new diaper's photo upload stopped with when the family's storage or today's uploads are used up. */
+export const photoLimitWords: Record<PhotoLimit, string> = {
+  baby_storage_full: "Diaper photo storage is full. You can free up space and retry, or send the details without photos.",
+  baby_daily_files: "Today's photo limit is reached. You can retry tomorrow or send the details without photos.",
+};
+/** The upload limit a new diaper with photos stopped on, if that's what stopped it. Other kinds and edits keep their own handling. */
+export const diaperPhotoLimit = (m: Mutation, status: number, code?: string): PhotoLimit | undefined =>
+  status === 429 && (code === "baby_storage_full" || code === "baby_daily_files") && newDiaperWithPhotos(m) ? code : undefined;
+/** A stopped diaper Sync may offer to send without its photos, only once she confirms. */
+export const diaperPhotosStopped = (state: DeviceState, m: Mutation) =>
+  newDiaperWithPhotos(m) && !!m.error && (!!m.photo_limit || blockedDiaperPhotos(state, m));
 
 export function diaperWithoutPhotos(state: DeviceState, reviewed: Mutation): DeviceState {
   const m = state.outbox.find(row => row.id === reviewed.id);
-  if (m?.type !== "save" || !same(m, reviewed) || !blockedDiaperPhotos(state, m) || !m.error ||
-      !state.bootstrap?.children.some(child => child.id === m.record.child_id && child.space_id === m.space_id) ||
+  const personal = state.bootstrap?.personal_space_id;
+  if (m?.type !== "save" || !same(m, reviewed) || !diaperPhotosStopped(state, m) ||
+      !state.bootstrap?.children.some(child => child.id === m.record.child_id && (child.space_id ?? personal) === (m.space_id ?? personal)) ||
       state.records.some(row => row.id === m.record.id))
     throw Error("This entry or your access changed. Check Sync again.");
   const { attachment_ids: _, ...data } = m.record.data;
@@ -1046,7 +1060,7 @@ export function quickCare(change: Mutation) {
  */
 export const careFirst = (outbox: Mutation[]) => [...outbox.filter(quickCare), ...outbox];
 export function retryMutation<T extends Mutation>(change: T): T {
-  return change.draft_only ? change : { ...change, error: undefined, conflict: false, localOnly: false, left_space: undefined };
+  return change.draft_only ? change : { ...change, error: undefined, conflict: false, localOnly: false, left_space: undefined, photo_limit: undefined };
 }
 
 /** A pending birth date shows everywhere as soon as it's tapped, and stays through every refresh until it lands. */

@@ -611,3 +611,57 @@ it.each(["missing", "already saved", "offline", "role changed", "edited"])("chec
     expect(b.state.fileReleases ?? []).toEqual([]);
   }
 });
+
+describe("a new diaper whose photos hit an upload limit", () => {
+  const storageWords = "Diaper photo storage is full. You can free up space and retry, or send the details without photos.";
+  const record = (over: object = {}) => ({ id: "d", kind: "diaper", title: "Poo", body: "note", child_id: "baby", occurred_at: "2026-11-05T00:00:00Z", data: { type: "dirty", color: "yellow", attachment_ids: ["upload"] }, ...over });
+  const stopped = (id: string, over: object = {}) => save(id, "d", { record: record(), error: storageWords, photo_limit: "baby_storage_full", files: [{ id: "local", uploaded_id: "upload" }], ...over });
+  const offered = () => renderer!.root.findAll(n => String(n.type) === "Button" && n.props.title === "Send without photos");
+
+  it("offers Send without photos only on a new diaper with photos that a limit stopped", async () => {
+    setup([
+      stopped("new"),
+      stopped("edit", { record: record({ revision: 2 }) }),
+      stopped("bare", { record: record({ data: { type: "wet" } }), files: [] }),
+      stopped("moment", { record: record({ kind: "journal", data: { moment: true } }) }),
+      stopped("other error", { photo_limit: undefined, error: "Something else" }),
+      stopped("queued again", { error: undefined }),
+    ]);
+    await act(async () => { renderer = create(<Sync />); });
+    expect(notices()).toContain(storageWords);
+    expect(offered()).toHaveLength(1);
+    await act(async () => offered()[0].props.onPress());
+    expect(scope.alerts.at(-1)!.buttons.map(button => button.text)).toEqual(["Cancel", "Send without photos"]);
+  });
+
+  it.each([
+    ["baby_storage_full", "missing"], ["baby_daily_files", "missing"], ["baby_storage_full", "already saved"], ["baby_daily_files", "offline"],
+  ])("checks a %s diaper before sending details alone: %s", async (code, situation) => {
+    const queued = stopped("queued", { photo_limit: code });
+    const b = setup([queued]);
+    b.state.bootstrap.children = [{ id: "baby" }];
+    b.commit = vi.fn(async (update: (s: DeviceState) => DeviceState) => { b.state = update(b.state); });
+    b.api.record = vi.fn(async () => {
+      if (situation === "already saved") return record();
+      if (situation === "offline") throw new ApiError("Offline", 0);
+      throw new ApiError("Missing", 404);
+    });
+    await act(async () => { renderer = create(<Sync />); });
+    await act(async () => offered()[0].props.onPress());
+    expect(b.api.record).not.toHaveBeenCalled();
+    await act(async () => { scope.alerts.at(-1)!.buttons[1].onPress!(); });
+    expect(b.api.record).toHaveBeenCalledWith("d");
+    if (situation === "missing") {
+      expect(b.state.outbox).toHaveLength(1);
+      expect(b.state.outbox[0]).toMatchObject({ id: "queued", files: [], record: { id: "d", data: { type: "dirty", color: "yellow" } } });
+      expect(b.state.outbox[0].record.data.attachment_ids).toBeUndefined();
+      expect(b.state.outbox[0]).toMatchObject({ error: undefined, photo_limit: undefined });
+      expect(b.state.fileReleases).toContain("upload");
+      expect(b.sync).toHaveBeenCalledOnce();
+    } else {
+      expect(b.sync).not.toHaveBeenCalled();
+      expect(b.state.outbox[0]).toMatchObject({ error: storageWords, photo_limit: code, files: [{ id: "local", uploaded_id: "upload" }] });
+      expect(b.state.fileReleases ?? []).toEqual([]);
+    }
+  });
+});
