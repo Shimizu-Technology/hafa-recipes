@@ -456,6 +456,15 @@ def corrected_by_hand(current, patch):
     return number_in(patch["duration_minutes"]) != number_in(current.get("duration_minutes"))
 
 
+def matches_feed_interval(start, end, minutes):
+    """Manual replacements have no pauses. The phone rounds to hundredths of a minute."""
+    duration = number_in(minutes)
+    if duration is None or not 0 < duration <= 1440:
+        return False
+    # Half a hundredth of a minute plus one millisecond for JS timestamp precision.
+    return abs((end - start).total_seconds() - duration * 60) <= 0.301
+
+
 def feed_patch_data(current, patch):
     """Actions only change through feed-action, and their results follow from them.
 
@@ -1839,7 +1848,19 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         raise HTTPException(403, "Only a parent can assign an older entry to a child")
     no_event_link_from_legacy(client, body.data)
     values = {key: deepcopy(getattr(row, key)) for key in RecordCreate.model_fields}
-    values.update(body.model_dump(exclude_unset=True, exclude={"revision"}))
+    values.update(body.model_dump(exclude_unset=True, exclude={"revision", "feed_end_at"}))
+    # Only a deliberate correction can replace a completed timer with an equal-length interval.
+    # Older servers reject this extra patch field instead of silently keeping the old end.
+    manual_time = "feed_end_at" in body.model_fields_set
+    if manual_time and (
+        row.kind != "feeding" or row.data.get("method") != "breast" or row.data.get("state") in {"running", "unknown_end"}
+        or not body.data or body.data.get("method") != "breast" or "duration_minutes" not in body.data
+        or not body.occurred_at
+        or (body.feed_end_at is None) != (body.data["duration_minutes"] is None)
+        or (body.feed_end_at and not body.occurred_at < body.feed_end_at <= now() + timedelta(minutes=1))
+        or (body.feed_end_at and not matches_feed_interval(body.occurred_at, body.feed_end_at, body.data["duration_minutes"]))
+    ):
+        raise HTTPException(422, "Check the finished feed times")
     if row.kind == "source" and isinstance(body.data, dict):
         values["data"] = source_patch_data(row.data, body.data)
     elif row.kind in PATCH_ADDITIONS and isinstance(body.data, dict):
@@ -1874,6 +1895,9 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         values["data"] = {**values["data"], "attachment_ids": deepcopy(row.data["attachment_ids"])}
     elif row.kind == "feeding" and isinstance(body.data, dict):
         values["data"] = feed_patch_data(row.data, body.data)
+        if manual_time:
+            values["data"].pop("actions", None)
+            values["data"].update(state="finished", end_at=body.feed_end_at.isoformat() if body.feed_end_at else None)
     elif row.kind in SESSION_KINDS and isinstance(body.data, dict):
         values["data"] = session_patch_data(row.data, kept_additions(row.data, body.data, SESSION_ADDITIONS.get(row.kind, ())))
     # Edited in the app: no longer the widget's to take back, whatever the edit sent or left out.

@@ -43,6 +43,7 @@ vi.mock("@/lib/use-share-session", () => ({ useShareSession: vi.fn() }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/files", () => ({ preserveFile: scope.copy, removeLocal: scope.remove }));
 vi.mock("@/lib/reminders", () => ({ requestReminders: vi.fn() }));
+vi.mock("../components/feed-timing", () => ({ FeedTiming: "FeedTiming" }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/collection-sources", () => ({ CollectionSources: "CollectionSources" }));
 vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening" }));
@@ -142,7 +143,7 @@ it("lets an unchanged zero-minute feed through, and still stops a zero she typed
   (account as { records: unknown[] }).records = [{ ...feed, data: { ...feed.data, duration_minutes: 12 } }];
   account.state = { ...account.state, outbox: [] };
   await mount(Edit);
-  await act(async () => renderer!.root.findAll((node) => String(node.type) === "Field" && node.props.label?.startsWith("Duration"))[0].props.onChange("0"));
+  await act(async () => renderer!.root.findAll((node) => String(node.type) === "FeedTiming")[0].props.change({ start: feed.occurred_at, typed: "0" }));
   await press("Save changes");
   await act(async () => { await account.drain(); });
   expect(account.state.outbox).toHaveLength(0);
