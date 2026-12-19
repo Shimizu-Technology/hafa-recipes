@@ -19,6 +19,7 @@ import { isPaper, type GalleryItem } from "../lib/gallery";
 import { canChangeBaby } from "../lib/spaces";
 import { configuration } from "../lib/config";
 import { homeOrder, olderChild, type HomeLine } from "../lib/child-home";
+import { amountWords } from "../lib/bottle-leftover";
 import type { BabyRecord, Child, EventOccurrence } from "../lib/models";
 import { openEvent } from "./event-row";
 import { SavedThumb } from "./saved-thumb";
@@ -70,6 +71,25 @@ export const nextVisit = (items: readonly EventOccurrence[], child: Pick<Child, 
 /** The newest photo she may see. Papers have their own page. */
 export const latestPhoto = (items: readonly GalleryItem[]) => items.find((item) => !isPaper(item));
 
+/** A field of Edit details a row on the baby's page opens it at. */
+export type DetailField = "bottle" | "feeding" | "weeks" | "due" | "sex";
+const feedingWords = { nursing: "Nursing", bottle: "Bottle", both: "Nursing and bottle" } as const;
+/**
+ * What Edit details holds, read only, each with a value: a row with nothing in it says nothing. The usual bottle says
+ * when it isn't set, since a formula bottle starts from it. The birth's weight and length are the Birth record's and
+ * Growth's, so they aren't repeated. Before the birth there's only the due date and, if they know, girl or boy.
+ */
+export function babyDetails(child: Child, born: boolean, today: string) {
+  const d = child.details ?? {}, bottle = d.bottle && typeof d.bottle.amount === "number" ? d.bottle : null,
+    rows: { field: DetailField; title: string; detail: string; icon: IconName }[] = [];
+  if (born) rows.push({ field: "bottle", title: "Usual formula bottle", detail: bottle ? amountWords(bottle.amount, bottle.unit) : "Not set", icon: "care:baby-bottle-outline" });
+  if (born && d.feeding && feedingWords[d.feeding]) rows.push({ field: "feeding", title: "Feeding", detail: feedingWords[d.feeding], icon: "care:mother-nurse" });
+  if (born && d.weeks_at_birth) rows.push({ field: "weeks", title: "Weeks pregnant at birth", detail: `${d.weeks_at_birth} weeks`, icon: "hourglass-outline" });
+  if (child.due_date) rows.push({ field: "due", title: "Due date", detail: shortDay(child.due_date, today), icon: "calendar-outline" });
+  if (d.sex === "girl" || d.sex === "boy") rows.push({ field: "sex", title: "Girl or boy", detail: d.sex === "girl" ? "Girl" : "Boy", icon: "person-outline" });
+  return rows;
+}
+
 const counted = (rows: readonly BabyRecord[], one: string, many: string, today: string, timeZone?: string | null) => rows.length
   ? `${rows.length} ${rows.length === 1 ? one : many} · latest ${rows[0].title.trim() || one}, ${shortDay(recordDay(rows[0].occurred_at, timeZone), today)}` : null;
 
@@ -77,7 +97,7 @@ const counted = (rows: readonly BabyRecord[], one: string, many: string, today: 
  * `lines` is how many the detail always has, so a row is one height from the first draw. A visit's name and its time each
  * get one. At large text the rows stack and the words wrap instead, since a cut-off line there says nothing.
  */
-interface Line { key: HomeLine; title: string; detail: string; lines?: number; icon: IconName; open: () => void }
+interface Line { key: HomeLine | DetailField; title: string; detail: string; lines?: number; icon: IconName; open?: () => void }
 
 /**
  * A baby's page (D7): the newest photo, the next visit, the last growth, shots and firsts so far, and the Birth record,
@@ -135,9 +155,12 @@ export function BabyOverview({ child }: { child: Child }) {
         open: () => router.push({ pathname: "/routines", params: { child: child.id } }) },
     ] : []),
   ];
+  // Under everything else, so a detail set or cleared on another phone moves nothing above it. A caregiver reads them only.
+  const details: Line[] = babyDetails(child, born, todayKey).map(({ field, ...line }) => ({ key: field, ...line,
+    open: parent ? () => router.push({ pathname: "/child", params: { id: child.id, edit: "1", field } }) : undefined }));
   // Off, the cards keep the order they always had, and there's no second group.
   const [lead, rest] = homes ? homeOrder(born, older) : [lines.map((line) => line.key), []],
-    group = (keys: HomeLine[]) => keys.flatMap((key) => lines.filter((line) => line.key === key)),
+    group = (keys: Line["key"][]) => keys.flatMap((key) => lines.filter((line) => line.key === key)),
     row = (line: Line) => <Row key={line.key} title={line.title} detail={line.detail} detailLines={fontScale >= 1.3 ? undefined : line.lines ?? 1} numericDetail icon={line.icon} onPress={line.open} />;
   const photoDay = photo && shortDay(recordDay(photo.record.occurred_at, timeZone), todayKey);
   return <Screen title={child.name.trim() || "Baby"} subtitle={born ? babyAge(child, today) : undefined} numericSubtitle back
@@ -161,5 +184,6 @@ export function BabyOverview({ child }: { child: Child }) {
     </PressTarget>
     <Grouped>{group(lead).map(row)}</Grouped>
     {rest.length > 0 && <Grouped>{group(rest).map(row)}</Grouped>}
+    {details.length > 0 && <Grouped>{details.map(row)}</Grouped>}
   </Screen>;
 }

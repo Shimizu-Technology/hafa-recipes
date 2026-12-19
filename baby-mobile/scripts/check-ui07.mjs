@@ -14,7 +14,7 @@ export const allowed = {
     "components/stat-bars.tsx": [1, "Stats bars start at the newest, sideways."],
     "components/journal-composer.tsx": [2, "The composer keeps the caret and a new photo in view while she writes."],
     "app/(tabs)/tracker/index.tsx": [1, "Opening a day from Calendar switches to Day, which starts at its top."],
-    "app/child.tsx": [1, "A failed save keeps its message beside Save."],
+    "app/child.tsx": [2, "A failed save keeps its message beside Save; opened from a row on the baby's page, Edit details arrives at that field once, before she touches anything."],
     "components/select-drag.tsx": [1, "A slide to select held at the album's top or bottom edge scrolls it under her finger, as Photos does."],
   },
   autoFocus: {

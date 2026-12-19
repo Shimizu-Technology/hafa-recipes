@@ -44,7 +44,9 @@ function setup(child: Child, spaces = parentSpaces) {
   m.baby = { state: { selectedChild: "mia", bootstrap: { generation: 1, personal_space_id: "p", spaces, children: [child], profile: { timezone: zone } } }, commit: vi.fn(async () => undefined) };
 }
 const mount = async (child: Child) => { await act(async () => { renderer = create(<BabyOverview child={child} />); }); };
-const rows = () => renderer!.root.findAll((n) => String(n.type) === "Row").map((n) => n.props);
+/** The places a baby's page opens; the details from Edit details, under them, have their own describe. */
+const detailTitles = new Set(["Usual formula bottle", "Feeding", "Weeks pregnant at birth", "Due date", "Girl or boy"]);
+const rows = () => renderer!.root.findAll((n) => String(n.type) === "Row" && !detailTitles.has(n.props.title)).map((n) => n.props);
 const line = (title: string) => rows().find((row) => row.title === title)?.detail;
 /** Everything a baby born Dec 1 has by Dec 9: a photo, a visit coming, a checkup's weight, Hep B and a first smile. */
 function filled() {
@@ -340,7 +342,8 @@ describe("each child's home (#1205)", () => {
     await mount(mia());
     expect(chips()).toHaveLength(0);
     expect(titles()).toEqual(["Next visit", "Measurements & growth", "Stats", "Shots", "Firsts", "Birth record"]);
-    expect(renderer!.root.findAll((n) => String(n.type) === "Grouped")).toHaveLength(1);
+    // Only the details' own card under it.
+    expect(renderer!.root.findAll((n) => String(n.type) === "Grouped").map((g) => g.findAll((n) => String(n.type) === "Row")[0].props.title)).toEqual(["Next visit", "Usual formula bottle"]);
   });
 });
 
@@ -355,5 +358,47 @@ describe("older child", () => {
     const all = (born: boolean, older: boolean) => homeOrder(born, older).flat().sort();
     expect(all(true, true)).toEqual(all(true, false));
     expect(all(false, false)).toEqual(["firsts", "growth", "shots", "visit"]);
+  });
+});
+
+describe("the baby's details, read from Edit details", () => {
+  const groups = () => renderer!.root.findAll((n) => String(n.type) === "Grouped").map((g) => g.findAll((n) => String(n.type) === "Row").map((n) => n.props));
+  const details = { weight_at_birth_g: 3402, bottle: { amount: 60, unit: "ml" as const }, feeding: "both" as const, weeks_at_birth: 38, sex: "girl" as const };
+  it("shows each one with a value in its own card under everything else, and each opens Edit details at its field", async () => {
+    const child = mia({ due_date: "2026-12-04", details });
+    setup(child);
+    await mount(child);
+    const [lead, last] = groups();
+    expect(lead.map((row) => row.title)).toEqual(["Next visit", "Measurements & growth", "Stats", "Shots", "Firsts", "Birth record"]);
+    expect(last.map((row) => [row.title, row.detail])).toEqual([
+      ["Usual formula bottle", "60 mL"], ["Feeding", "Nursing and bottle"], ["Weeks pregnant at birth", "38 weeks"], ["Due date", "Dec 4"], ["Girl or boy", "Girl"]]);
+    for (const row of last) await act(async () => row.onPress());
+    expect(m.push.mock.calls.map(([to]) => to.params.field)).toEqual(["bottle", "feeding", "weeks", "due", "sex"]);
+    expect(m.push.mock.calls[0][0]).toEqual({ pathname: "/child", params: { id: "mia", edit: "1", field: "bottle" } });
+  });
+  it("adds no row for an empty value, and says when the usual bottle isn't set", async () => {
+    setup(mia());
+    await mount(mia());
+    expect(groups()[1].map((row) => [row.title, row.detail])).toEqual([["Usual formula bottle", "Not set"]]);
+  });
+  it("wraps every line at large text", async () => {
+    const child = mia({ details });
+    setup(child); m.fontScale = 1.4;
+    await mount(child);
+    expect(groups()[1].every((row) => row.detailLines === undefined)).toBe(true);
+  });
+  it("before the birth, shows the due date only", async () => {
+    const expecting = mia({ birth_date: null, due_date: "2027-01-20", details: { sex: "boy" } });
+    setup(expecting);
+    await mount(expecting);
+    expect(groups()[1].map((row) => [row.title, row.detail])).toEqual([["Due date", "Jan 20, 2027"], ["Girl or boy", "Boy"]]);
+  });
+  it("are read only to a caregiver: nothing opens Edit details", async () => {
+    const theirs = mia({ space_id: "f", details });
+    setup(theirs, caregiverSpaces);
+    await mount(theirs);
+    const last = groups()[1];
+    expect(last.map((row) => row.title)).toEqual(["Usual formula bottle", "Feeding", "Weeks pregnant at birth", "Girl or boy"]);
+    expect(last.every((row) => row.onPress === undefined)).toBe(true);
   });
 });

@@ -17,8 +17,8 @@ describe("the UI-07 guard", () => {
     // An optional call is still a call.
     expect(check([{ path: "app/new.tsx", text: "ref.current?.scrollTo?.({ y: 0 }); list.current?.scrollToEnd?.();" }])).toEqual([
       expect.stringContaining("app/new.tsx: 2 scroll where 0 are allowed")]);
-    expect(check([{ path: "app/child.tsx", text: "a.scrollToEnd(); b.scrollTo({ y: 0 });" }], allowed)).toEqual([
-      expect.stringContaining("app/child.tsx: 2 scroll where 1 is allowed")]);
+    expect(check([{ path: "app/child.tsx", text: "a.scrollToEnd(); b.scrollTo({ y: 0 }); c.scrollTo({ y: 1 });" }], allowed)).toEqual([
+      expect.stringContaining("app/child.tsx: 3 scroll where 2 are allowed")]);
   });
 
   it("fails on a field in a component that focuses itself, but not on one passing the prop on", () => {

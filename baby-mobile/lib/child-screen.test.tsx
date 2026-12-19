@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Child, ChildDraft } from "./models";
 
 const f = vi.hoisted(() => ({
-  params: {} as { id?: string; stage?: string; edit?: string },
+  params: {} as { id?: string; stage?: string; edit?: string; field?: string },
   back: vi.fn(), toast: vi.fn(), child: vi.fn(), request: vi.fn(), roster: vi.fn(), refreshProfiles: vi.fn(async () => true), refresh: vi.fn(async () => {}), alert: vi.fn(),
   children: [] as unknown[],
   generation: 3, commits: 0, spaces: undefined as unknown, commitError: undefined as Error | undefined,
@@ -31,7 +31,7 @@ vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/expecting-ask", () => ({ ExpectingProfile: "ExpectingProfile" }));
 // Only which baby, so nothing else of the baby's shows up in the rendered tree.
 vi.mock("@/components/usual-bottle", async () => { const { createElement } = await import("react");
-  return { UsualBottle: ({ child }: { child: Child }) => createElement("UsualBottle", { childId: child.id }) }; });
+  return { UsualBottle: ({ child, startOpen }: { child: Child; startOpen?: boolean }) => createElement("UsualBottle", { childId: child.id, startOpen }) }; });
 vi.mock("@/components/stage-options", () => ({ StageOptions: "StageOptions" }));
 vi.mock("@/components/baby-overview", () => ({ BabyOverview: "BabyOverview" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: (props: { startOpen?: boolean; children: React.ReactNode }) => props.startOpen ? props.children : null }));
@@ -181,6 +181,41 @@ it("opens saved details instead of hiding them, and re-reads the profile after a
   expect(f.refresh).toHaveBeenCalledOnce();
   expect(shown("Notice").flat()).toEqual(["This profile changed on another phone. Check it, then save again."]);
   expect(field("Name or nickname").props.value).toBe("Mia Rose");
+});
+
+describe("opened from a row on the baby's page", () => {
+  const born = (details = {}) => saved({ birth_date: "2026-11-01", details });
+  /** The page's scroller, and every field she might land on drawn this far down the page. */
+  async function land(child: Child, field?: string) {
+    f.children = [child]; f.params = { edit: "1", id: "kid", ...(field ? { field } : {}) };
+    const scrollTo = vi.fn();
+    await act(async () => { view = create(<ChildEditor />, { createNodeMock: () => ({
+      measureLayout: (_to: unknown, done: (x: number, y: number) => void) => done(0, 900),
+      measureInWindow: (done: (x: number, y: number, w: number, h: number) => void) => done(0, 1000, 390, 60) }) }); });
+    view.root.find((n) => (n.type as unknown) === "Screen").props.scrollRef.current = { getInnerViewRef: () => ({}), scrollTo };
+    for (const spot of view.root.findAll((n) => (n.type as unknown) === "View" && !!n.props.onLayout)) await act(async () => spot.props.onLayout());
+    return scrollTo;
+  }
+  it("opens the usual bottle's sheet straight away", async () => {
+    await land(born(), "bottle");
+    expect(view.root.find((n) => (n.type as unknown) === "UsualBottle").props.startOpen).toBe(true);
+  });
+  it("lands once on feeding, opening More details even with nothing saved in it", async () => {
+    const scrollTo = await land(born(), "feeding");
+    expect(view.root.findAll((n) => (n.type as unknown) === "Chips" && n.props.label === "How are you feeding")).toHaveLength(1);
+    expect(scrollTo.mock.calls).toEqual([[{ y: 900 - 120, animated: false }]]);
+    expect(view.root.find((n) => (n.type as unknown) === "UsualBottle").props.startOpen).toBe(false);
+  });
+  it("lands on weeks at birth and on a born baby's due date", async () => {
+    expect((await land(born(), "weeks")).mock.calls).toHaveLength(1);
+    act(() => view.unmount());
+    expect((await land(born({}), "due")).mock.calls).toHaveLength(0);
+    act(() => view.unmount());
+    expect((await land(saved({ birth_date: "2026-11-01", due_date: "2026-11-04" }), "due")).mock.calls).toHaveLength(1);
+  });
+  it("opened as before, with no field, never moves the page", async () => {
+    expect((await land(born({ feeding: "both" }))).mock.calls).toHaveLength(0);
+  });
 });
 
 it("has no baby's doctor boxes, which People to call holds now, and a save leaves a doctor saved here as it was", async () => {

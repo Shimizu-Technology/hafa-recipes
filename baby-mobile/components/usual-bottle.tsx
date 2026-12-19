@@ -24,13 +24,17 @@ const readSize = (value: unknown): BottleSize | null => {
  * and count down its leftover on Today. Only a parent sees this screen. Saving needs a signal: it is never queued, so a
  * failed save says nothing was saved (as with When to go).
  */
-export function UsualBottle({ child }: { child: Child }) {
+export function UsualBottle({ child, startOpen = false }: { child: Child; startOpen?: boolean }) {
   const b = useBaby(), toast = useToast(), saved = readSize(child.details?.bottle),
-    [draft, setDraft] = useState<BottleSize | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), inFlight = useRef(false);
+    // Opened from the row on the baby's page: the sheet is the field, so it opens over the page and nothing moves.
+    [draft, setDraft] = useState<BottleSize | null>(() => startOpen ? start() : null), [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), inFlight = useRef(false);
+  function start(): BottleSize {
+    return saved ?? (lastAmountUnit(pendingRecords(b.state)) === "ml" ? { amount: 60, unit: "ml" } : { amount: 2, unit: "oz" });
+  }
   function open() {
     tap();
     setProblem("");
-    setDraft(saved ?? (lastAmountUnit(pendingRecords(b.state)) === "ml" ? { amount: 60, unit: "ml" } : { amount: 2, unit: "oz" }));
+    setDraft(start());
   }
   async function save(next: BottleSize | null) {
     // A second tap while the first is on its way would arrive with the old revision and read as a conflict.
