@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { amendCare, bottleStart, careWrite, changeUnit, endAlreadySaved, holdCreate, holdLonger, releaseCreate, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, setEndChange, stepAmount, takeBack, undoSetEnd, withNewEnd } from "./quick-care";
-import { holdPhotoBatch, addMutation, advancePending, changedEndNotice, fencedState, noticeTitle, pendingRecords, producedRevision, rejectedAction, rejectedNotice, refusedEndNotice, removedEndNotice, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
+import { amendCare, bottleStart, careWrite, changeUnit, endAlreadySaved, holdLonger, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, setEndChange, stepAmount, takeBack, undoSetEnd, withNewEnd } from "./quick-care";
+import { heldUntil, holdPhotoBatch, addMutation, advancePending, changedEndNotice, fencedState, noticeTitle, pendingRecords, producedRevision, rejectedAction, rejectedNotice, refusedEndNotice, removedEndNotice, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
 import { withSessionAction } from "./session-actions";
 import { purgeEndedFamilies } from "./contacts";
 import { sanitizeFamilyAccess } from "./family-access";
@@ -270,14 +270,16 @@ describe("an End's reread, fenced like a delete's", () => {
   });
 });
 
-describe("a new log held on this phone while its Undo shows", () => {
+describe("a one-tap new log, sent at once (E2)", () => {
   const now = new Date("2026-10-20T10:00:00.000Z");
-  it("waits as long as Undo shows, and Undo takes it back whole, with what was added to it, before it goes", async () => {
+  it("goes at once, with no hold, and Undo takes it back whole, with what was added to it, while it hasn't begun to send", async () => {
     vi.useFakeTimers({ now });
     const b = account(), record = careWrite("diaper", "baby", { type: "dirty" });
     let undone = 0;
-    const undo = await logCare(b, record, undefined, (state) => { undone++; return state; }, 8500);
-    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "save", held_create: true, hold_until: new Date(now.getTime() + 8500).toISOString() })]);
+    const undo = await logCare(b, record, undefined, (state) => { undone++; return state; }, true);
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "save", held_create: true })]);
+    expect(b.state.outbox[0]).not.toHaveProperty("hold_until");
+    expect(heldUntil(b.state.outbox[0])).toBe(0);
     await amendCare(b, record.id, (row) => ({ data: { ...row.data, color: "yellow" } }));
     expect(b.state.outbox).toHaveLength(2);
     await undo();
@@ -289,25 +291,104 @@ describe("a new log held on this phone while its Undo shows", () => {
   it("once its request has begun, Undo deletes it instead, since the API may have it", async () => {
     vi.useFakeTimers({ now });
     const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
-    const undo = await logCare(b, record, undefined, undefined, 8500);
+    const undo = await logCare(b, record, undefined, undefined, true);
     b.state = { ...b.state, outbox: b.state.outbox.map((m) => ({ ...m, sent: true })) };
+    await undo();
+    expect(b.state.outbox.map((m) => m.type)).toEqual(["save", "delete"]);
+    // The delete waits behind the save; when the save lands the sync loop moves it to the revision the save made.
+    expect(b.state.outbox[1]).toMatchObject({ type: "delete", record: { id: record.id, revision: 0 } });
+    // The same Undo again, say a second tap, is the same delete: it's queued once.
     await undo();
     expect(b.state.outbox.map((m) => m.type)).toEqual(["save", "delete"]);
     vi.useRealTimers();
   });
-  it("waits longer when Undo's time starts again, never less, and not once it has gone", async () => {
-    vi.useFakeTimers({ now });
+  it("once synced, Undo deletes it at the revision it made, not one the other phone made since, so the API asks first", async () => {
     const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
-    await logCare(b, record, undefined, undefined, 8500);
-    const until = () => (b.state.outbox[0] as Extract<Mutation, { type: "save" }>).hold_until;
-    await holdCreate(b, record.id, now.getTime() + 20_000);
-    expect(until()).toBe(new Date(now.getTime() + 20_000).toISOString());
-    await holdCreate(b, record.id, now.getTime() + 9000);
-    expect(until()).toBe(new Date(now.getTime() + 20_000).toISOString());
+    const undo = await logCare(b, record, undefined, undefined, true), created = b.state.outbox[0].id;
+    // The create landed (revision 1); then the other phone's change, the Lock Screen widget's or a feed finished elsewhere arrived.
+    b.state = { ...b.state, outbox: [], settled: { [created]: { made: 1 } }, records: [{ ...record, revision: 2, created_at: "", updated_at: "" } as BabyRecord] };
+    await undo();
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", label: "Diaper", record: expect.objectContaining({ id: record.id, revision: 1 }) })]);
+    expect(b.state.outbox[0]).not.toHaveProperty("hold_until");
+  });
+  it("a create `settled` has let go still made revision 1", async () => {
+    const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
+    const undo = await logCare(b, record, undefined, undefined, true);
+    b.state = { ...b.state, outbox: [], records: [{ ...record, revision: 5, created_at: "", updated_at: "" } as BabyRecord] };
+    await undo();
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ revision: 1 }) })]);
+  });
+  it("follows its saved row's own changes: landed ones by the revision they made, queued ones as they land", async () => {
+    const b = account(), record = careWrite("diaper", "baby", { type: "dirty" });
+    const undo = await logCare(b, record, undefined, undefined, true), created = b.state.outbox[0].id;
+    b.state = { ...b.state, outbox: [], settled: { [created]: { made: 1 } }, records: [{ ...record, revision: 1, created_at: "", updated_at: "" } as BabyRecord] };
+    // A colour from the saved row landed at 2; then the other phone's note made 3.
+    undo.mine.add("colour");
+    await amendCare(b, record.id, (row) => ({ data: { ...row.data, color: "yellow" } }), "colour");
+    b.state = { ...b.state, outbox: [], settled: { ...b.state.settled, colour: { made: 2 } }, records: [{ ...record, revision: 3, created_at: "", updated_at: "" } as BabyRecord] };
+    // A note from the saved row is still queued, built on the other phone's 3.
+    undo.mine.add("note");
+    await amendCare(b, record.id, () => ({ body: "Blowout" }), "note");
+    await undo();
+    const [note, removed] = b.state.outbox as [Extract<Mutation, { type: "save" }>, Extract<Mutation, { type: "delete" }>];
+    expect(removed).toMatchObject({ type: "delete", record: { revision: 2 } });
+    // Its note lands at 4: the delete, at 2, isn't one step behind it, so it doesn't follow, and the API asks.
+    expect((advancePending(removed, note, { ...note.record, revision: 4 } as BabyRecord) as typeof removed).record.revision).toBe(2);
+  });
+  it("never steps past the other phone's change, even once a change of its own built on it has landed", async () => {
+    const b = account(), record = careWrite("diaper", "baby", { type: "dirty" });
+    const undo = await logCare(b, record, undefined, undefined, true), created = b.state.outbox[0].id;
+    // The create landed at 1; the other phone's note made 2 and was pulled in; then a colour from the saved row, built on 2, landed at 3.
+    b.state = { ...b.state, outbox: [], settled: { [created]: { made: 1 } }, records: [{ ...record, revision: 2, created_at: "", updated_at: "" } as BabyRecord] };
+    undo.mine.add("colour");
+    await amendCare(b, record.id, (row) => ({ data: { ...row.data, color: "yellow" } }), "colour");
+    b.state = { ...b.state, outbox: [], settled: { ...b.state.settled, colour: { made: 3 } }, records: [{ ...record, revision: 3, created_at: "", updated_at: "" } as BabyRecord] };
+    await undo();
+    // At 1, not 3: the API answers 409 and "Still delete?" asks, rather than wiping their note.
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ revision: 1 }) })]);
+  });
+  it("steps through several of its own landed changes in a row", async () => {
+    const b = account(), record = careWrite("diaper", "baby", { type: "dirty" });
+    const undo = await logCare(b, record, undefined, undefined, true), created = b.state.outbox[0].id;
+    undo.mine.add("note"); undo.mine.add("colour");
+    b.state = { ...b.state, outbox: [], settled: { [created]: { made: 1 }, note: { made: 3 }, colour: { made: 2 } }, records: [{ ...record, revision: 3, created_at: "", updated_at: "" } as BabyRecord] };
+    await undo();
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ revision: 3 }) })]);
+  });
+  it("runs once: a second Undo, or one while the first is still being written, neither queues a delete nor changes state again", async () => {
+    for (const together of [false, true]) {
+      const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
+      let undone = 0;
+      const undo = await logCare(b, record, undefined, (state) => { undone++; return state; }, true);
+      if (together) await Promise.all([undo(), undo()]);
+      else { await undo(); await undo(); }
+      expect(b.state.outbox).toEqual([]);
+      expect(undone).toBe(1);
+    }
+    const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
+    let undone = 0;
+    const undo = await logCare(b, record, undefined, (state) => { undone++; return state; }, true);
     b.state = { ...b.state, outbox: b.state.outbox.map((m) => ({ ...m, sent: true })) };
-    await holdCreate(b, record.id, now.getTime() + 30_000);
-    expect(until()).toBe(new Date(now.getTime() + 20_000).toISOString());
-    vi.useRealTimers();
+    await Promise.all([undo(), undo()]);
+    await undo();
+    expect(b.state.outbox.map((m) => m.type)).toEqual(["save", "delete"]);
+    expect(undone).toBe(1);
+  });
+  it("names a custom log by its own title in \"Still delete?\"", async () => {
+    const b = account(), record = { ...careWrite("custom", "baby", { label: "Tummy time" }), title: "Tummy time" };
+    const undo = await logCare(b, record, undefined, undefined, true);
+    b.state = { ...b.state, outbox: b.state.outbox.map((m) => ({ ...m, sent: true })) };
+    await undo();
+    expect(b.state.outbox[1]).toMatchObject({ type: "delete", label: "Tummy time" });
+  });
+  it("a refused or retried log isn't taken back: Undo deletes it, so a later retry can't bring it back", async () => {
+    for (const mark of [{ attempts: 1 }, { error: "Not sent" }]) {
+      const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
+      const undo = await logCare(b, record, undefined, undefined, true);
+      b.state = { ...b.state, outbox: b.state.outbox.map((m) => ({ ...m, ...mark })) };
+      await undo();
+      expect(b.state.outbox.map((m) => m.type)).toEqual(["save", "delete"]);
+    }
   });
   describe("in a family she loses", () => {
     const spaces = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }] as const;
@@ -411,13 +492,6 @@ it("doesn't hold again what's no longer held, say once leaving the app released 
   await holdLonger(b, ["end"], Date.now() + 8500);
   expect((b.state.outbox[0] as { hold_until?: string }).hold_until).toBe(released);
   vi.useRealTimers();
-});
-
-it("lets a held log go for a fix with no write and no sync when nothing for it is held", async () => {
-  const b = { ...account(), commit: vi.fn(async () => undefined), sync: vi.fn(async () => undefined) };
-  await releaseCreate(b, "nothing-held");
-  expect(b.commit).not.toHaveBeenCalled();
-  expect(b.sync).not.toHaveBeenCalled();
 });
 
 describe("a stopped contraction's new end, queued from Edit", () => {
