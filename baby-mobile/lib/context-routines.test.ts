@@ -276,7 +276,7 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
   describe("a new diaper whose photos hit an upload limit", () => {
     const diaper = (id: string, revision = 0) => ({ ...visit, id, kind: "diaper" as const, title: "Diaper", data: { type: "dirty" }, revision });
     it.each([
-      ["baby_storage_full", "Diaper photo storage is full. You can free up space and retry, or send the details without photos."],
+      ["baby_storage_full", "Baby file storage is full. Free up space and retry, or send the details without photos."],
       ["baby_daily_files", "Today's photo limit is reached. You can retry tomorrow or send the details without photos."],
     ])("stops only the new diaper with photos on %s, and says what Send without photos does", async (code, words) => {
       vi.mocked(uploadFile).mockRejectedValue(new ApiError("Refused", 429, false, undefined, code));

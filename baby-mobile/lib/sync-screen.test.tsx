@@ -613,7 +613,7 @@ it.each(["missing", "already saved", "offline", "role changed", "edited"])("chec
 });
 
 describe("a new diaper whose photos hit an upload limit", () => {
-  const storageWords = "Diaper photo storage is full. You can free up space and retry, or send the details without photos.";
+  const storageWords = "Baby file storage is full. Free up space and retry, or send the details without photos.";
   const record = (over: object = {}) => ({ id: "d", kind: "diaper", title: "Poo", body: "note", child_id: "baby", occurred_at: "2026-11-05T00:00:00Z", data: { type: "dirty", color: "yellow", attachment_ids: ["upload"] }, ...over });
   const stopped = (id: string, over: object = {}) => save(id, "d", { record: record(), error: storageWords, photo_limit: "baby_storage_full", files: [{ id: "local", uploaded_id: "upload" }], ...over });
   const offered = () => renderer!.root.findAll(n => String(n.type) === "Button" && n.props.title === "Send without photos");
