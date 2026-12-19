@@ -1301,7 +1301,10 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
 
                 # Word lists can't catch every way of saying it, so the old path gets the question check too.
                 # It stays before the answer here: the old path's one call carries her retrieved records, which
-                # must not leave if access changes during the check. The new path's first round carries none.
+                # must not leave if access changes during the check. The new path's first round, sent before the
+                # verdict, carries the question, recent_conversation and context_pack: the child profile fields and,
+                # for a care or day question, last_feed and today_totals from her care logs. It carries no records a
+                # tool fetches: tools wait for the check.
                 with ask_timing.phase("question_check"):
                     published = await ask_v2.old_path_reply(provider, body.message)
                 if published:

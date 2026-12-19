@@ -6,7 +6,7 @@ import json
 from app.config import get_settings
 from app.domains.baby import ask_timing
 from app.domains.baby.budget import QuestionBudget
-from app.domains.baby.provider import AnswerOutput
+from app.domains.baby.provider import AnswerOutput, ask_call_admitted
 
 MAX_OUTPUT_TOKENS = 2_400
 MAX_QUOTES, QUOTE_CHARS = 3, 2000
@@ -203,28 +203,46 @@ async def alongside_question_check(check, answer):
 
     check() returns a fixed reply, or None to go on. answer(checked) runs the rounds and awaits checked() before it uses
     anything a round returned, so no tool runs (no read, no research call) and nothing is shown, saved or cited until
-    the check passes. The check's own outcome comes first, as before: a flag or a failed check is its fixed reply, and
-    a check that raises raises, whatever the round did. Then the round is cancelled, and its cleanup is awaited before
-    this returns. A cancelled call keeps its whole budget reservation (``budget.settle``): it is counted once, never
-    released as free, and a round that already finished settled its own metered usage.
+    the check passes. The round starts once the check holds its budget slot, so at the daily or attempt limit a round
+    can't take the slot the check needs and turn its fixed reply into a 429. The check's own outcome comes first, as
+    before: a flag or a failed check is its fixed reply, and a check that raises raises, whatever the round did. Then
+    the round is cancelled, and its cleanup is awaited before this returns. A call cancelled before its reply keeps
+    its whole budget reservation (``budget.settle``): it is counted once, never released as free. A call whose reply
+    already came settles and records itself in full first (``provider.finish_uncancelled``).
     """
-    checking = asyncio.create_task(check())
+    admitted = asyncio.Event()
+
+    async def checking_call():
+        ask_call_admitted.set(admitted.set)  # This task's own context: the round's calls don't signal it.
+        return await check()
+
+    checking = asyncio.create_task(checking_call())
+    answering = None
 
     async def checked():
         # Shielded: a cancelled round must not cancel the check it was waiting for.
         if await asyncio.shield(checking) is not None:
             raise QuestionFlagged()
 
-    answering = asyncio.create_task(answer(checked))
     try:
+        holding = asyncio.create_task(admitted.wait())
+        try:
+            await asyncio.wait({checking, holding}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            holding.cancel()
+        if not checking.done():
+            answering = asyncio.create_task(answer(checked))
         reply = await checking
         if reply is not None:
             return reply, None
+        if answering is None:  # The check finished before it was admitted: nothing ran beside it.
+            answering = asyncio.create_task(answer(checked))
         return None, await answering
     finally:
-        for task in (checking, answering):
+        tasks = [task for task in (checking, answering) if task is not None]
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(checking, answering, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def old_path_reply(provider, question):

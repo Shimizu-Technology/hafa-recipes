@@ -10,6 +10,7 @@ import asyncio
 import json
 import math
 import time
+from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
@@ -54,6 +55,44 @@ def budget_failure_message(failure):
 
 class ProviderUnavailable(Exception):
     """Content-free operational failure."""
+
+
+# Set inside one task, it is called each time that task's next Ask call holds its budget slot
+# (``ask_v2.alongside_question_check`` starts the first round only once the question check holds its own).
+ask_call_admitted: ContextVar = ContextVar("baby_ask_call_admitted", default=None)
+
+
+async def finish_uncancelled(awaitable):
+    """Run awaitable to the end even if this task is cancelled meanwhile, then raise the cancel.
+
+    For a paid call's bookkeeping: a cancel landing inside its database write would roll back the settlement or the
+    invocation record. Cancels that arrive while it runs (anyio can send more than one) are held until it ends.
+    """
+    task = asyncio.ensure_future(awaitable)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        if not task.cancelled():
+            task.exception()  # Retrieved, so a failure here is never reported as unretrieved; the cancel wins.
+        raise asyncio.CancelledError()
+    return task.result()
+
+
+class _RecordedEvenIfCancelled:
+    """An ``AIInvocationTracker`` whose record is written in full even if a cancel arrives during the write."""
+
+    def __init__(self, tracker):
+        self.tracker = tracker
+
+    async def __aenter__(self):
+        return await self.tracker.__aenter__()
+
+    async def __aexit__(self, *exc_info):
+        return await finish_uncancelled(self.tracker.__aexit__(*exc_info))
 
 
 class ContextChanged(Exception):
@@ -202,6 +241,8 @@ class BabyProvider:
             self.budget_error = failure
             raise
         await self.admitted(capability)
+        if (notify := ask_call_admitted.get()) is not None:
+            notify()
         return reservation
 
     async def responses_call(self, *, capability, model, prompt_version, body, searches=0):
@@ -222,14 +263,16 @@ class BabyProvider:
             searches=searches,
         )
         reservation = await self.admit_ask_call(capability, call)
-        async with AIInvocationTracker(
+        # Once the request is sent the call may be paid for, so its settlement and its record both finish even if the
+        # call is cancelled (a question check that flags, a client that leaves); the cancel is raised after them.
+        async with _RecordedEvenIfCancelled(AIInvocationTracker(
             capability=capability,
             primary_model=model,
             prompt_version=prompt_version,
             schema_version="baby-ask-v2",
             allow_canary=False,
             rollout_variant="primary",
-        ) as invocation:
+        )) as invocation:
             data = metered_data = None
             try:
                 async with httpx.AsyncClient(
@@ -265,7 +308,9 @@ class BabyProvider:
                 raise provider_failure(failure) from None
             finally:
                 ask_timing.usage(data)
-                await settle(reservation, metered_data, extra_cost=getattr(invocation, "extra_cost_microusd", 0))
+                await finish_uncancelled(
+                    settle(reservation, metered_data, extra_cost=getattr(invocation, "extra_cost_microusd", 0))
+                )
 
     async def json_call(self, *, capability, instructions, content, output_model, max_tokens=2400):
         return await with_retries(capability, lambda: self.json_attempt(

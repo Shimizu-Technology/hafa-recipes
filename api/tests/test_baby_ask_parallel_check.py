@@ -4,14 +4,17 @@ No paid call: the stub answers at the HTTP layer, and each call here waits for i
 """
 
 import asyncio
+import gc
 import json
 import logging
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.domains.baby import ask_check, ask_timing, provider
+from app import ai_governance
+from app.domains.baby import ask_check, ask_timing, budget, provider
 from app.domains.baby.ask_safety import (
     CANT_ANSWER,
     CHECK_FAILED,
@@ -20,6 +23,8 @@ from app.domains.baby.ask_safety import (
     cant_answer,
 )
 from app.domains.baby.models import BabyAIAdmission, BabyMessage
+from app.domains.baby.provider import ContextChanged
+from app.domains.workouts.budget import BudgetError
 from app.models.ai import AIInvocation
 from tests import test_baby_ask_v2 as v2_tests
 from tests import test_baby_integration as shared
@@ -38,12 +43,13 @@ class Paced:
         self.stub, self.events, self.cues = stub, [], {}
         self.started = {kind: asyncio.Event() for kind in KINDS}
         self.ended = {kind: asyncio.Event() for kind in KINDS}
-        self.reservations = []
+        self.reservations, self.capabilities = [], {}
         monkeypatch.setattr(httpx, "AsyncHTTPTransport", lambda retries=0: httpx.MockTransport(self.handle))
         reserve = provider.reserve_ask
 
-        async def recorded(*args, **kwargs):
-            self.reservations.append(await reserve(*args, **kwargs))
+        async def recorded(capability, *args, **kwargs):
+            self.reservations.append(await reserve(capability, *args, **kwargs))
+            self.capabilities[self.reservations[-1].id] = capability
             return self.reservations[-1]
 
         monkeypatch.setattr(provider, "reserve_ask", recorded)
@@ -71,6 +77,55 @@ class Paced:
             await asyncio.wait_for(events[kind].wait(), 3)
             await asyncio.sleep(then)
         return cue
+
+
+    def reservation(self, capability):
+        return next(r for r in self.reservations if self.capabilities[r.id] == capability)
+
+
+def hold_bookkeeping(monkeypatch, paced, where):
+    """The round's paid reply has come back, and its settlement or its invocation record waits for release.
+
+    So a cancel can land inside that write, where a real one is a database transaction it would roll back.
+    """
+    inside, release = asyncio.Event(), asyncio.Event()
+    if where == "settle":
+        real_settle = provider.settle
+
+        async def held(reservation, *args, **kwargs):
+            if paced.capabilities.get(reservation.id) == "baby_ask":
+                inside.set()
+                await release.wait()
+            return await real_settle(reservation, *args, **kwargs)
+
+        monkeypatch.setattr(provider, "settle", held)
+    else:
+        real_record = ai_governance.record_ai_invocation
+
+        async def held(**kwargs):
+            if kwargs["capability"] == "baby_ask":
+                inside.set()
+                await release.wait()
+            return await real_record(**kwargs)
+
+        monkeypatch.setattr(ai_governance, "record_ai_invocation", held)
+    return inside, release
+
+
+@pytest.fixture
+async def loop_errors():
+    """What the event loop reports on its own, such as "Task exception was never retrieved"."""
+    loop = asyncio.get_running_loop()
+    errors, previous = [], loop.get_exception_handler()
+    loop.set_exception_handler(lambda _, context: errors.append(context.get("message")))
+    yield errors
+    loop.set_exception_handler(previous)
+
+
+async def reported(loop_errors):
+    gc.collect()  # An unretrieved task exception is reported when the task is collected.
+    await asyncio.sleep(0)
+    return loop_errors
 
 
 async def ask(baby_api, **fields):
@@ -102,9 +157,13 @@ async def test_the_check_and_the_first_round_both_start_before_either_finishes(b
     paced = Paced(stub, monkeypatch)
     # Each waits for the other to start: run one after the other, the check gets no verdict and Ask doesn't answer.
     paced.cues = {"check": paced.after(paced.started, "round"), "round": paced.after(paced.started, "check")}
-    _, reply = await ask(baby_api)
+    body, reply = await ask(baby_api)
     assert reply["message"] == "Stub answer"
     assert sorted(paced.events[:2]) == [("start", "check"), ("start", "round")]
+    # Every finished call settled its metered usage, below what it reserved.
+    _, _, admissions, _ = await saved(baby_api, body)
+    assert sorted(paced.capabilities.values()) == ["baby_ask", "baby_safety", "baby_safety"]
+    assert all(0 < admissions[r.id][1] < r.amount for r in paced.reservations)
 
 
 async def test_a_flag_while_the_round_runs_cancels_it_and_saves_only_the_fixed_reply(baby_api, stub, monkeypatch, caplog):
@@ -174,13 +233,135 @@ async def test_the_timing_line_shows_the_check_and_the_round_overlapping(baby_ap
     caplog.set_level(logging.WARNING, logger=ask_timing.__name__)
     await enable(baby_api)
     paced = Paced(stub, monkeypatch)
-    paced.cues = {"check": paced.after(paced.started, "round", then=0.3), "round": paced.after(paced.started, "check", then=0.3)}
+    # Once both have started, each waits another second: they are in flight together for at least that second.
+    paced.cues = {"check": paced.after(paced.started, "round", then=1), "round": paced.after(paced.started, "check", then=1)}
     await ask(baby_api)
     lines = [r for r in caplog.records if r.name == ask_timing.__name__]
     assert len(lines) == 1
     line = json.loads(lines[0].getMessage().split(" ", 1)[1])
     assert (line["outcome"], line["rounds"], line["model_calls"]) == ("answered", 1, 3)
     check, round_ms = line["question_check_ms"], line["round_ms"][0]
-    assert check >= 300 and round_ms >= 300 and line["pre_model_ms"] < check
-    # Wall-clock total: the two ran at once, so it is less than their sum.
-    assert max(check, round_ms) <= line["total_ms"] < check + round_ms
+    assert check >= 1000 and round_ms >= 1000
+    # Wall-clock time from the first model call to the answer check: the other timed phases are taken out, whatever
+    # they cost under load. Run one after the other, the check and the round would take at least their sum. Together,
+    # they overlap by at least the cues' second, so the window is at least that much less, give or take the small
+    # untimed steps between phases; half of it is left for those.
+    others = sum(line[f"{phase}_ms"] or 0 for phase in ("pre_model", "answer_check", "publish"))
+    window = line["total_ms"] - others
+    assert max(check, round_ms) <= window < check + round_ms - 500
+
+
+@pytest.mark.parametrize("where", ["settle", "record"])
+async def test_a_flag_while_the_round_records_its_paid_reply_lets_both_writes_finish(baby_api, stub, monkeypatch, where):
+    await enable(baby_api)
+    stub.question_verdict = {"asks_dose": True}
+    paced = Paced(stub, monkeypatch)
+    inside, release = hold_bookkeeping(monkeypatch, paced, where)
+
+    async def flag_once_the_round_is_writing():
+        await asyncio.wait_for(inside.wait(), 3)
+        # Released after the flag has had the round cancelled, so the cancel arrives inside the write.
+        asyncio.get_running_loop().call_later(0.3, release.set)
+
+    paced.cues = {"check": flag_once_the_round_is_writing}
+    body, reply = await ask(baby_api)
+    assert (reply["message"], reply["help"]) == (cant_answer(DOSE_REFUSAL), CANT_ANSWER)
+    _, answers, admissions, invocations = await saved(baby_api, body)
+    assert [answer.content["message"] for answer in answers] == [cant_answer(DOSE_REFUSAL)]
+    # The round was paid for: it settled its metered usage and it is in the invocation log.
+    paid = paced.reservation("baby_ask")
+    assert 0 < admissions[paid.id][1] < paid.amount
+    assert ("baby_ask", "success", None) in invocations
+    assert_ledger_matches(paced, admissions)
+    # The reply waited for the write: the cancel arrived inside it, after the HTTP reply.
+    assert ("cancelled", "round") not in paced.events and release.is_set()
+
+
+async def test_at_the_attempt_limit_the_check_holds_the_last_slot_before_the_round_starts(baby_api, stub, monkeypatch):
+    await enable(baby_api)
+    stub.question_verdict = {"asks_dose": True}
+    paced = Paced(stub, monkeypatch)
+    monkeypatch.setattr(budget, "ASK_MAX_ATTEMPTS", 1)
+    reserve = provider.reserve_ask
+
+    async def slow_check(capability, *args, **kwargs):
+        if capability == "baby_safety":
+            await asyncio.sleep(0.3)  # A round that didn't wait for the check would take the only slot first.
+        return await reserve(capability, *args, **kwargs)
+
+    monkeypatch.setattr(provider, "reserve_ask", slow_check)
+    body, reply = await ask(baby_api)
+    # The flagged question's fixed reply, as when the check ran first, and not a 429.
+    assert (reply["message"], reply["help"]) == (cant_answer(DOSE_REFUSAL), CANT_ANSWER)
+    assert stub.sent == [] and sorted(paced.capabilities.values()) == ["baby_safety"]
+    _, _, admissions, _ = await saved(baby_api, body)
+    assert_ledger_matches(paced, admissions)
+
+
+@pytest.mark.parametrize("failure, status", [
+    (lambda: BudgetError("workouts_ai_budget_exceeded"), 429),
+    (lambda: HTTPException(403, "AI permission changed"), 403),
+    (lambda: ContextChanged(), 409),
+], ids=["budget", "forbidden", "context_changed"])
+async def test_a_check_that_raises_while_the_round_runs_raises_as_before(
+    baby_api, stub, monkeypatch, loop_errors, failure, status,
+):
+    calls = stub_tool(monkeypatch)
+    await enable(baby_api)
+    paced = Paced(stub, monkeypatch)
+    paced.cues = {"check": paced.after(paced.started, "round"), "round": asyncio.Event().wait}
+    real = ask_check.check_question
+
+    async def raising(*args, **kwargs):
+        await real(*args, **kwargs)  # A real check: it holds its slot, and the round runs beside it.
+        raise failure()
+
+    monkeypatch.setattr(ask_check, "check_question", raising)
+    body = question()
+    response = await asyncio.wait_for(baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=body), 15)
+    assert response.status_code == status, response.text
+    assert ("cancelled", "round") in paced.events and not paced.started["answer_check"].is_set() and calls == []
+    prior, answers, admissions, invocations = await saved(baby_api, body)
+    assert answers == [] and prior.content["status"] == "failed" and prior.content["lease_until"] is None
+    assert ("baby_ask", "failed", "cancelled") in invocations
+    assert_ledger_matches(paced, admissions)
+    assert await reported(loop_errors) == []
+
+
+async def test_a_round_that_fails_before_the_check_flags_still_gets_the_fixed_reply(baby_api, stub, monkeypatch, loop_errors):
+    await enable(baby_api)
+    stub.question_verdict = {"asks_diagnosis": True}
+    stub.replies = [httpx.Response(400, json={"error": {"message": "bad request"}})]
+    paced = Paced(stub, monkeypatch)
+    paced.cues = {"check": paced.after(paced.ended, "round", then=0.3)}
+    body, reply = await ask(baby_api)
+    assert (reply["message"], reply["help"]) == (cant_answer(DIAGNOSIS_REFUSAL), CANT_ANSWER)
+    assert len(stub.sent) == 1  # One try: a 400 is not retried.
+    _, answers, admissions, invocations = await saved(baby_api, body)
+    assert [answer.content["message"] for answer in answers] == [cant_answer(DIAGNOSIS_REFUSAL)]
+    assert ("baby_ask", "failed", "baby_provider_failed") in invocations
+    assert_ledger_matches(paced, admissions)
+    assert await reported(loop_errors) == []
+
+
+async def test_a_client_that_leaves_cancels_both_and_the_paid_round_still_settles(baby_api, stub, monkeypatch, loop_errors):
+    await enable(baby_api)
+    paced = Paced(stub, monkeypatch)
+    inside, release = hold_bookkeeping(monkeypatch, paced, "settle")
+    paced.cues = {"check": asyncio.Event().wait}  # The check is still waiting for its verdict when the client leaves.
+    body = question()
+    request = asyncio.create_task(baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=body))
+    await asyncio.wait_for(inside.wait(), 5)
+    request.cancel()
+    asyncio.get_running_loop().call_later(0.3, release.set)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(request, 5)
+    # Both tasks are over: the check was cancelled in flight, and the round's paid reply settled and was recorded.
+    _, answers, admissions, invocations = await saved(baby_api, body)
+    assert answers == []
+    paid = paced.reservation("baby_ask")
+    assert 0 < admissions[paid.id][1] < paid.amount
+    assert ("baby_ask", "success", None) in invocations and ("baby_safety", "failed", "cancelled") in invocations
+    assert_ledger_matches(paced, admissions)
+    assert ("cancelled", "check") in paced.events and paced.ended["check"].is_set() and release.is_set()
+    assert await reported(loop_errors) == []
