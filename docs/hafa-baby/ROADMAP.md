@@ -1188,8 +1188,8 @@ gate and the API/Ask gate must remain closed until their release requirements pa
 shipped wording and WHO chart permission, resolve prematurity/chart handling and
 record both dated approvals in `baby-mobile/lib/health-release.cjs`. The `production`
 EAS profile selects `public` and fails configuration until both records exist.
-Unspecified audiences fail closed too, including direct builds and exports;
-`expo-updates` is not installed, so this app has no current OTA release path;
+Unspecified audiences fail closed too, including direct builds, exports and OTA updates;
+over-the-air updates keep this gate (see "Over-the-air updates" below);
 local npm QA commands explicitly select `private-family`.
 The explicit `family` build is for the private family only; never submit that binary
 for public distribution. The app cannot prevent an operator from manually distributing
@@ -1267,6 +1267,43 @@ the temporary native build/worktree and disposable database were cleaned.
 The held implementation branches remain for independent review; no final-head
 review approval, deployment or TestFlight availability is claimed.
 
+
+### Over-the-air updates
+
+Builds from the commit that added `expo-updates` (TestFlight 93 onward) check for an update each time the app
+launches. They never wait for it: launch uses what's on the phone (`fallbackToCacheTimeout: 0`), and a downloaded
+update takes effect on the next cold start, so nothing reloads while someone is logging at 3 AM. Settings shows
+"Built-in" or the first characters of the running update's ID beside the build number.
+
+**What can go over the air:** JavaScript and bundled assets: screens, copy, logic, images, fonts. **What needs a new
+build:** the widget and Live Activity, the share extension, App Intents, entitlements and permissions, native modules
+(`modules/`), config plugins, Expo SDK upgrades and anything else native. `runtimeVersion` uses the fingerprint policy,
+so a native change gives the binary a new runtime version, and updates published from that code never reach older
+binaries. `fingerprint.config.js` adds the widget Swift and the share extension's Swift and image, which plugins copy in
+at prebuild and the fingerprint can't see on its own.
+
+**Channels and audience.** Each EAS build profile listens to its own channel: `family`, `production`, `preview`,
+`development`. An update for a channel must be bundled with that channel's health audience: `private-family` for
+`family`, `preview` and `development`; `public` for `production`, which stays closed until the clinician review and WHO
+chart permission are recorded. The audience is in `extra.healthAudience`, which is part of the fingerprint, so a family
+binary and a public binary never share a runtime version and can't take each other's updates even on the wrong
+channel. `eas update` reads `EXPO_PUBLIC_*` from the local shell or the EAS environment, never from the eas.json build
+env, so never run it by hand.
+
+**Publishing.** Use `node scripts/publish-update.mjs <channel> --message "<what changed>"` from `baby-mobile`. It refuses
+unless the tree is clean, HEAD is on `origin/main` (`--allow-unmerged` only when deliberate), no local or EAS
+environment value contradicts the channel's audience, and `assertHealthRelease` passes. It prints the commit and runtime
+fingerprint, asks you to type the channel name (`--yes` skips that), then runs `eas update` once for iOS. It never
+retries.
+
+**Process.** One publish per reviewed change, never looped:
+
+1. Merge the reviewed change and pass QA on a build or simulator from that commit.
+2. Publish to the channel (usually `family`).
+3. Verify on a phone: open the app, close it fully, open it again, and check Settings shows the new update ID and the
+   fix works.
+4. To roll back, run `eas update:rollback`, or republish the previous update group with `eas update:republish`. A
+   rollback travels like an update: a phone fetches it on one launch and runs it on the next.
 
 ### November 7: mixed parent/baby urgent replies
 
