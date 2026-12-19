@@ -84,6 +84,7 @@ from app.domains.baby.labor_storage import (
     visit_anchor_holders,
 )
 from app.domains.baby.lifecycle import (
+    check_from_bottle,
     digest,
     erase_product_data,
     lock_owner,
@@ -256,6 +257,7 @@ CHILD_DETAIL_ERRORS = {
     "expecting_confirmed": "Say whether who's expecting is confirmed",
     "labor_rule": "Choose contractions 2 to 15 minutes apart, lasting 1 to 3 minutes, for 1 to 4 hours",
     "hospital": "Check what you copied from the hospital papers. Apgar is 0 to 10, and a weight 100 g to 10 kg",
+    "bottle": "Enter how much you make per bottle, in mL or oz",
 }
 
 
@@ -471,7 +473,7 @@ def feed_patch_data(current, patch):
     Changing a side or duration by hand is the exception: the parent knows better than the
     taps, so the feed becomes a plain finished entry that a late tap cannot overwrite.
     """
-    data = kept_additions(current, patch, ("state", "end_at", "contents"))
+    data = kept_additions(current, patch, ("state", "end_at", "contents", "made", "from_bottle"))
     data.pop("actions", None)
     if not current.get("actions"):
         return data
@@ -498,6 +500,12 @@ def visible_to(row, client):
     if legacy_client(client) and row.kind not in V1_KINDS:
         raise HTTPException(404, "Item unavailable")
     return row
+
+
+def formula_bottle(data):
+    """A formula bottle a leftover can come from: not breast milk, not nursing, not a leftover itself."""
+    data = data if isinstance(data, dict) else {}
+    return data.get("method") == "bottle" and data.get("contents") == "formula" and not data.get("from_bottle")
 
 
 async def let_go_of_visit(db, access, event, generation, *also, keys=("event_id",)):
@@ -1782,6 +1790,7 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     access.check_generation(generation)
     child_id = await personal_child_link(db, access, body.child_id, body.kind, body.data.get("attachment_ids", []))
     await validate_relations(db, access, generation, child_id, body.data, record_id=body.id, kind=body.kind)
+    await check_from_bottle(db, access, generation, child_id, body.data, record_id=body.id)
     await check_for_member(db, access, body.data)
     body.data = await no_log_on_parents_visit(db, access, body.data)
     body.data = await own_visit(db, access, body.data, kind=body.kind)
@@ -1992,6 +2001,11 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         ]}
     await validate_relations(db, access, generation, valid.child_id, checked,
                              record_id=row.id, kind=row.kind)
+    stored_bottle = row.data.get("from_bottle")
+    if valid.child_id != row.child_id and stored_bottle and str(valid.data.get("from_bottle")) == str(stored_bottle):
+        # Another baby's bottle isn't this one's leftover: the feed keeps what she drank and lets go of the link.
+        valid.data.pop("from_bottle")
+    await check_from_bottle(db, access, generation, valid.child_id, valid.data, record_id=row.id, stored=stored_bottle)
     if row.kind == "event":
         await check_for_member(db, access, valid.data, row.data.get("for_member"))
     if row.kind == "event":
@@ -2022,6 +2036,7 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         ).values(access_version=BabySpaceMember.access_version + 1))
     previous_media = labor_media_ids(row)
     previous = before_change(row)
+    was_bottle = row.kind == "feeding" and formula_bottle(row.data)
 
     # Where a removed photo was, taken before this save can give the entry another baby or audience (#1239).
     before = file_snapshot(access, row) if removed_attachments and access.enabled else None
@@ -2038,6 +2053,13 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         # What's about another baby no longer fits this visit.
         await let_go_of_visit(db, access, row, generation,
                               BabyRecord.child_id.is_not(None), BabyRecord.child_id != row.child_id)
+    if row.kind == "feeding" and row.child_id != previous_child:
+        # Nor is the moved bottle the leftover of anything the other baby drank.
+        await let_go_of_visit(db, access, row, generation, BabyRecord.child_id.is_distinct_from(row.child_id),
+                              keys=("from_bottle",))
+    if was_bottle and not formula_bottle(row.data):
+        # Changed into breast milk, nursing or a leftover itself: no longer anyone's bottle, so its leftovers let go.
+        await let_go_of_visit(db, access, row, generation, keys=("from_bottle",))
     # Files taken off an entry go to Recently Deleted, each on its own.
     if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments, before, unchanged=unchanged):
         await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)
@@ -2297,6 +2319,9 @@ async def delete_record(
             await touch(collection, access.grant(collection) if access.enabled else None)
     if row.kind == "event":
         await let_go_of_visit(db, access, row, generation, keys=("event_id", "from_visit"))
+    if row.kind == "feeding":
+        # A feed from this bottle's leftover stays, with what she drank; only its link to the bottle goes.
+        await let_go_of_visit(db, access, row, generation, keys=("from_bottle",))
     # Build 85's old mapping goes with the entry, in this transaction, so its retries can't bring it back (#1114).
     await retire_build85_mappings_for_record(db, row)
     if row.kind == "journal" and await labor_storage_available(db):

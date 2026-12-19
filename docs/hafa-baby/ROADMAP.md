@@ -118,7 +118,7 @@ content in telemetry. UUID IDs, ISO timestamps with offsets, bounded payloads.
   `{method:breast|bottle|other,amount?,unit?:ml|oz,
   side?:left|right|both,duration_minutes?,state?:running|finished|unknown_end,
   actions?:[{id,action:start|switch|finish,at,side?:left|right}],end_at?,
-  contents?:breast_milk|formula}`; sleep `{end_at?}`; diaper
+  contents?:breast_milk|formula,made?:{amount,unit},from_bottle?}`; sleep `{end_at?}`; diaper
   `{type:wet|dirty|both|dry,color?:black|green|yellow|brown|red|white}`; event
   `{timezone,end?,all_day?,category?,location?,attendees?:[],
   recurrence?:{frequency:daily|weekly|monthly|yearly,interval?,until?:date},
@@ -135,6 +135,14 @@ content in telemetry. UUID IDs, ISO timestamps with offsets, bounded payloads.
   `duration_minutes` by hand on a feed with actions makes it a plain finished entry, and
   changing `occurred_at` moves its start action. `contents` applies to bottles, `color` to poo, and `state`, `actions`
   and `end_at` to breastfeeds; a change of method or type drops what no longer applies;
+  `made` (a new formula bottle's size) and `from_bottle` (the feed whose leftover this was)
+  apply to formula bottles only, one or the other, and an edit that omits them keeps them.
+  A new or changed `from_bottle` must name a live formula bottle of the same baby, in the
+  same space, that isn't the feed itself or a leftover (422); an unchanged one isn't
+  rechecked. Deleting a bottle, giving it or its leftover to another baby, or a move that
+  leaves the bottle behind drops the link and keeps the feed. Sizes are at most 1000 mL or
+  34 oz. `amount` stays what she drank, so totals, Stats and Ask never count what was made. The
+  family's usual bottle is the baby's `details.bottle {amount,unit}` (Bottle good for, Dec 19);
   routine `{routine_type:checklist|schedule,
   items:[{id,label,done}],reminder_at?,timezone?,repeat?:none|daily|weekly,
   enabled?:boolean}`; journal/question `{attachment_ids?:[],
