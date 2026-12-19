@@ -365,9 +365,17 @@ def test_a_provider_failure_keeps_what_it_stood_in_for():
     assert ask_timing.failure_reason(provider_failure(ValueError("Incomplete response"))) == "ProviderUnavailable:ValueError"
 
 
+class Entry(BaseModel):
+    title: str = ""
+    count: int = 0
+
+
 class Tally(BaseModel):
     counts: dict[str, int] = {}
     by_day: dict[int, int] = {}
+    by_name: dict[str, dict[int, str]] = {}
+    entries: dict[str, Entry] = {}
+    rows: list[Entry] | None = None
 
 
 def validation_failure(model, value):
@@ -386,6 +394,15 @@ def validation_failure(model, value):
     # A dict key is data too, whether its value or the key itself is what broke.
     (validation_failure(Tally, {"counts": {"baby_juniper_rash": "many"}}), "ValidationError:counts._.int_parsing"),
     (validation_failure(Tally, {"by_day": {"baby_juniper_rash": 1}}), "ValidationError:by_day._._.int_parsing"),
+    # A number key is data as much as a word: a date, a phone number. Negative or not, below a word key or not.
+    (validation_failure(Tally, {"by_day": {20260415: "many"}}), "ValidationError:by_day._.int_parsing"),
+    (validation_failure(Tally, {"by_day": {6715551234: "many"}}), "ValidationError:by_day._.int_parsing"),
+    (validation_failure(Tally, {"by_day": {-1: "many"}}), "ValidationError:by_day._.int_parsing"),
+    (validation_failure(Tally, {"by_name": {"baby_juniper": {20260415: 999}}}), "ValidationError:by_name._._.string_type"),
+    # A dict key that happens to be a field name of what the dict holds is still a key.
+    (validation_failure(Tally, {"entries": {"title": {"title": "ok", "count": "bad"}}}), "ValidationError:entries._._.int_parsing"),
+    # A list the schema declares, through Optional, keeps its index and the field below it.
+    (validation_failure(Tally, {"rows": [{"count": 1}, {"count": "bad"}]}), "ValidationError:rows.1.count.int_parsing"),
     # A field the schema declares is still named, with its list index.
     (validation_failure(AnswerOutput, {"message": "m", "citation_ids": ["a", 7]}), "ValidationError:citation_ids.1.string_type"),
 ])
