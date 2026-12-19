@@ -31,7 +31,15 @@ function barPath(x: number, top: number, bottom: number, rounded: boolean) {
 }
 
 /** Columns that open their day. Each slot is a 44pt target, or wider with large text, so a long range scrolls rather than shrinking them. */
-export function StatBars({ bars, colors, onOpen }: { bars: Bar[]; colors: readonly string[]; onOpen: (key: string) => void }) {
+export function StatBars({ bars, colors, onOpen, hint = "Opens this day", selected, fromStart = false }: {
+  bars: Bar[]; colors: readonly string[]; onOpen: (key: string) => void;
+  /** What a tap does, for VoiceOver. */
+  hint?: string;
+  /** The bar whose details show below: its labels darken. */
+  selected?: string;
+  /** Times of day read left to right, so a scrolling chart starts at midnight rather than the newest day. */
+  fromStart?: boolean;
+}) {
   const c = useColors(), { fontScale } = useWindowDimensions(), scale = Math.min(fontScale, labelScale),
     [width, setWidth] = useState(0), scroller = useRef<ScrollView>(null),
     slot = width && width / bars.length >= Math.round(fitWidth * scale) ? width / bars.length : Math.round(slotWidth * scale),
@@ -55,14 +63,14 @@ export function StatBars({ bars, colors, onOpen }: { bars: Bar[]; colors: readon
     <View style={{ flexDirection: "row" }}>
       {bars.map((bar) => {
         const total = bar.values.reduce((sum, value) => sum + value, 0);
-        return <Pressable key={bar.key} accessibilityRole="button" accessibilityLabel={bar.spoken} accessibilityHint="Opens this day" onPress={() => onOpen(bar.key)}
+        return <Pressable key={bar.key} accessibilityRole="button" accessibilityLabel={bar.spoken} accessibilityHint={hint} accessibilityState={selected === undefined ? undefined : { selected: bar.key === selected }} onPress={() => onOpen(bar.key)}
           style={({ pressed }) => ({ width: slot, opacity: pressed ? 0.6 : 1 })}>
           <View style={{ height }}>
             <Text key={fontScale} numberOfLines={1} maxFontSizeMultiplier={labelScale} style={{ position: "absolute", left: 0, right: 0, bottom: tall(total) + 2, fontFamily: fonts.semibold, fontSize: 12, lineHeight: 16, color: total ? c.text : c.muted, textAlign: "center", fontVariant: ["tabular-nums"] }}>{bar.cap}</Text>
           </View>
           <View style={{ height: 1, backgroundColor: c.outline }} />
           <View style={{ paddingTop: 4, minHeight: 36 }}>
-            {bar.labels.map((text, line) => <Text key={`${line}:${fontScale}`} numberOfLines={1} maxFontSizeMultiplier={labelScale} style={{ ...label, fontVariant: ["tabular-nums"] }}>{text}</Text>)}
+            {bar.labels.map((text, line) => <Text key={`${line}:${fontScale}`} numberOfLines={1} maxFontSizeMultiplier={labelScale} style={{ ...label, ...(bar.key === selected ? { color: c.text, fontFamily: fonts.semibold } : {}), fontVariant: ["tabular-nums"] }}>{text}</Text>)}
           </View>
         </Pressable>;
       })}
@@ -70,7 +78,7 @@ export function StatBars({ bars, colors, onOpen }: { bars: Bar[]; colors: readon
   </View>;
   // Runs to the card's edges, so a week of 44pt slots fits inside it.
   return <View style={{ marginHorizontal: -cardPadding }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-    <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} scrollEnabled={slot * bars.length > width} onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: false })}>
+    <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} scrollEnabled={slot * bars.length > width} onContentSizeChange={() => { if (!fromStart) scroller.current?.scrollToEnd({ animated: false }); }}>
       {chart}
     </ScrollView>
   </View>;

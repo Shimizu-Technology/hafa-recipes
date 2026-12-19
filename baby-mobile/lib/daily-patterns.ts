@@ -1,6 +1,8 @@
 import type { BabyRecord } from "./models";
 import { ozToMl } from "./care-format";
 import { recordDay, zoneParts } from "./tracker";
+import { statRows, type StatRange } from "./stat-details";
+import type { Bar } from "../components/stat-bars";
 
 export type PatternKind = "feeding" | "diaper" | "sleep";
 const times = ["Midnight", "4 am", "8 am", "Noon", "4 pm", "8 pm", "midnight"];
@@ -58,10 +60,38 @@ export function byTime(rows: BabyRecord[], zone?: string | null) {
   });
 }
 
-// Don't single out a winner for a tie, a lone observation or one day's logs.
+// Don't single out a winner for a tie, a lone observation or one day's logs. Every count in one block over two days is a clear
+// answer; a typical size needs another block's bottles to be larger than.
 export function peak(groups: ReturnType<typeof byTime>, metric: "count" | "median") {
   // Sizes compare as shown (to 0.1 mL), so two bottles that read the same can't produce a winner from float drift.
   const score = (group: typeof groups[number]) => metric === "count" ? group.records.length : Math.round((group.median ?? 0) * 10) / 10;
   const [first, next] = [...groups].sort((a, b) => score(b) - score(a));
-  return first && next && score(next) > 0 && (metric === "count" ? first.days : first.bottleDays) >= 2 && score(first) > score(next) ? first.label : null;
+  return first && next && (metric === "count" || score(next) > 0) && (metric === "count" ? first.days : first.bottleDays) >= 2 && score(first) > score(next) ? first.label : null;
+}
+
+/** What a parent asks first: when each kind of log clusters. Each line uses the same rows as its chart below. */
+export const busiestLines = [
+  { kind: "feeding", filter: "All", label: "Feeds" },
+  { kind: "diaper", filter: "Pee", label: "Pee diapers" },
+  { kind: "diaper", filter: "Poo", label: "Poo diapers" },
+  { kind: "sleep", filter: "All", label: "Sleep starts" },
+] as const;
+
+export function busiest(rows: readonly BabyRecord[], child: string, owner: string, range: StatRange, zone?: string | null) {
+  return busiestLines.map(line => {
+    const picked = statRows(rows, line.kind, child, owner, range, line.filter), at = peak(byTime(picked, zone), "count");
+    const answer = at ?? (picked.length ? "No clear busiest time yet" : "None logged");
+    return { ...line, at, answer, spoken: `${line.label}, ${at ? "busiest " + spokenTime(at) : answer}` };
+  });
+}
+
+const spokenTime = (label: string) => label.replace(" – ", " to ");
+const starts = ["12 am", "4 am", "8 am", "12 pm", "4 pm", "8 pm"];
+
+/** Six bars, one per 4-hour block. Zero is a real count here, so an empty block says 0. */
+export function timeBars(groups: ReturnType<typeof byTime>, noun: string): Bar[] {
+  return groups.map(({ label, records, days }, i) => ({
+    key: label, labels: [starts[i], "–" + starts[(i + 1) % 6]], values: [records.length], cap: String(records.length), partial: false,
+    spoken: `${spokenTime(label)}. ${records.length} ${noun}${records.length ? `, on ${days === 1 ? "1 day" : days + " days"}` : ""}.`,
+  }));
 }
