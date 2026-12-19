@@ -1309,8 +1309,9 @@ guesswork:
 - It requires `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and `EXPO_PUBLIC_CLERK_ENVIRONMENT` as
   usable variables in every environment: type string, plain text or sensitive, and for plain text a value that isn't
   empty after trimming (eas update drops empty values and never loads secret or file ones). For `production`, plain-text
-  values must be a production Clerk environment, a `pk_live_` key and an https API on a public host (not localhost, a
-  `.local` name, loopback, private, link-local or unspecified addresses, IPv4-mapped IPv6 included). Sensitive values
+  values must be a production Clerk environment, a `pk_live_` key and an https API on a public DNS name (never an IP
+  address, a single-label host, localhost or a `.local`/`.internal`/`.lan`/`.home.arpa` name), with no stray spaces. A
+  confirmation is always typed at a terminal; piped input is refused. Sensitive values
   are masked, so they're accepted unchecked. Any key of the channel's eas.json profile that EAS also defines (the app
   env, the audience) refuses unless the EAS one is a plain-text string with exactly the same value, because EAS would
   win. It names keys and never prints values. EAS `preview` and `development` define no variables yet, so those

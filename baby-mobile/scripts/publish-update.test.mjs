@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { channelTarget, CHANNELS, checkArgs, checkServerEnv, childEnv, isLocalHost, listServerEnv, parseArgs, parseEasEnvList, planPublish, profileEnv, REQUIRED_SERVER_KEYS } from "./publish-update.mjs";
+import { channelTarget, CHANNELS, checkArgs, checkServerEnv, childEnv, isLocalHost, isPublicHttpsUrl, listServerEnv, parseArgs, parseEasEnvList, planPublish, profileEnv, REQUIRED_SERVER_KEYS } from "./publish-update.mjs";
 
 const { assertHealthRelease } = createRequire(import.meta.url)("../lib/health-release.cjs");
 const easJson = JSON.parse(createRequire(import.meta.url)("node:fs").readFileSync(new URL("../eas.json", import.meta.url), "utf8"));
@@ -260,6 +260,11 @@ describe("publish-update EAS server env preflight", () => {
     ["an IPv4-mapped loopback API base URL", { EXPO_PUBLIC_API_BASE_URL: "https://[::ffff:127.0.0.1]" }, /API_BASE_URL isn't an https address/],
     ["a LAN API base URL", { EXPO_PUBLIC_API_BASE_URL: "https://192.168.1.20" }, /API_BASE_URL isn't an https address/],
     ["a .local API base URL", { EXPO_PUBLIC_API_BASE_URL: "https://macbook.local" }, /API_BASE_URL isn't an https address/],
+    ["a public IP API base URL", { EXPO_PUBLIC_API_BASE_URL: "https://8.8.8.8" }, /API_BASE_URL isn't an https address/],
+    ["a single-label API base URL", { EXPO_PUBLIC_API_BASE_URL: "https://backend:8000" }, /API_BASE_URL isn't an https address/],
+    ["an API base URL with a stray space", { EXPO_PUBLIC_API_BASE_URL: " https://api.example.com" }, /API_BASE_URL isn't an https address/],
+    ["a bare pk_live_ key", { EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_" }, /isn't a live \(pk_live_\) key/],
+    ["a live key with a stray space", { EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_example " }, /isn't a live \(pk_live_\) key/],
     ["an unparseable API base URL", { EXPO_PUBLIC_API_BASE_URL: "api.example.com" }, /API_BASE_URL isn't an https address/],
     ["a conflicting EAS audience", { EXPO_PUBLIC_BABY_RELEASE_AUDIENCE: "public" }, /defines EXPO_PUBLIC_BABY_RELEASE_AUDIENCE, which would override/],
     ["a conflicting EAS app env", { EXPO_PUBLIC_APP_ENV: "preview" }, /defines EXPO_PUBLIC_APP_ENV, which would override/],
@@ -402,6 +407,15 @@ describe("publish-update local hosts", () => {
 
   it("sees the host the URL parser sees", () => {
     for (const address of ["https://[::ffff:127.0.0.1]", "https://LOCALHOST./", "https://127.1", "https://[::]", "https://[fe80::1]"]) expect(isLocalHost(new URL(address).hostname), address).toBe(true);
+  });
+});
+
+describe("the production API address", () => {
+  it("is https on a public DNS name, and nothing else", () => {
+    for (const ok of ["https://hafa-baby-api.onrender.com", "https://api.example.com/v1/", "https://api.example.com./"]) expect(isPublicHttpsUrl(ok), ok).toBe(true);
+    for (const bad of ["http://api.example.com", "https://api", "https://backend:8000", "https://8.8.8.8", "https://[2606:4700::1111]", "https://100.64.0.1",
+      "https://[fd00::1]", "https://[fc00::1]", "https://10.0.0.5", "https://[::ffff:127.0.0.1]", "https://localhost..", "https://api.internal", "https://box.lan",
+      "https://db.localdomain", "https://box.home.arpa", "https://mac.local", "https://x.localhost", "", "not a url"]) expect(isPublicHttpsUrl(bad), bad).toBe(false);
   });
 });
 

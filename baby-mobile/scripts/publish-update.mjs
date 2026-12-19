@@ -16,6 +16,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { isIP } from "node:net";
 import { createInterface } from "node:readline/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -165,20 +166,30 @@ export function isLocalHost(hostname) {
   return /^(0|10|127)\./.test(host) || /^169\.254\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
 }
 
+/**
+ * True for an https: URL on a public DNS name. Any IP literal is refused outright, as are single-label hosts and
+ * local-only suffixes (and anything `isLocalHost` calls local). The production API is always a DNS name.
+ */
+export function isPublicHttpsUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (url.protocol !== "https:" || host === "" || isIP(host) || !host.includes(".") || isLocalHost(url.hostname)) return false;
+  return !["localhost", "local", "localdomain", "internal", "lan", "home.arpa"].some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+
 /** The production value rules, checked in memory on plain-text values only. Sensitive values are masked, so not checked. */
 export const PRODUCTION_VALUE_CHECKS = Object.freeze({
   EXPO_PUBLIC_CLERK_ENVIRONMENT: { passes: (value) => value === "production", refusal: 'isn\'t "production"' },
-  EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: { passes: (value) => value.startsWith("pk_live_"), refusal: "isn't a live (pk_live_) key" },
+  // The raw value reaches the bundle as is, so a stray space fails rather than being trimmed away.
+  EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: { passes: (value) => /^pk_live_\S+$/.test(value), refusal: "isn't a live (pk_live_) key" },
   EXPO_PUBLIC_API_BASE_URL: {
-    passes: (value) => {
-      try {
-        const url = new URL(value);
-        return url.protocol === "https:" && !isLocalHost(url.hostname);
-      } catch {
-        return false;
-      }
-    },
-    refusal: "isn't an https address on a public host",
+    passes: (value) => value === value.trim() && isPublicHttpsUrl(value),
+    refusal: "isn't an https address on a public DNS name",
   },
 });
 
@@ -269,7 +280,7 @@ export function planPublish({ channel, message, yes = false, allowUnmerged = fal
   if (!onOriginMain && !allowUnmerged) refusals.push("HEAD is not on origin/main. Merge first, or pass --allow-unmerged deliberately.");
   if (localAudience !== undefined && localAudience !== audience) refusals.push(`${AUDIENCE}=${localAudience} is set here, but the ${channel} channel needs ${audience}.`);
   if (profile[AUDIENCE] !== audience) refusals.push(`eas.json's ${channel} profile bundles ${AUDIENCE}=${profile[AUDIENCE]}, but the ${channel} channel needs ${audience}.`);
-  if (!profile[APP_ENV]?.trim()) refusals.push(`eas.json's ${channel} profile doesn't set ${APP_ENV}.`);
+  if (typeof profile[APP_ENV] !== "string" || !profile[APP_ENV].trim()) refusals.push(`eas.json's ${channel} profile doesn't set ${APP_ENV}.`);
   const unreadable = envList?.error ?? (typeof envList?.stdout === "string" ? undefined : "eas env:list gave no output");
   const serverEnv = unreadable === undefined ? parseEasEnvList(envList.stdout, environment) : null;
   const server = checkServerEnv({ environment, serverEnv, profile, required: REQUIRED_SERVER_KEYS, unreadable });
@@ -352,6 +363,12 @@ async function main() {
     return;
   }
   if (!args.yes) {
+    // Typed by a person at a terminal: piped input never stands in for the confirmation.
+    if (!process.stdin.isTTY) {
+      throw new Error(args.allowUnmerged
+        ? "No terminal to confirm in. A publish with --allow-unmerged always needs the channel name typed at a terminal."
+        : "No terminal to confirm in. Run it at a terminal, or pass --yes for merged code.");
+    }
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     let answer;
     try {
