@@ -807,7 +807,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               if (!(failure instanceof ApiError) || failure.local || failure instanceof MovedError || !current() || ![404, 409].includes(failure.status)) throw failure;
               // Gone already counts as done: a lost response, or the other phone deleted it too. A log the other phone
               // changed shows again with their change, and she's asked where she deleted it whether to still delete it.
-              if (failure.status === 409 && !undoableDelete(next.record)) throw failure;
+              if (failure.status === 409 && (failure.code === "recovery_unavailable" || !undoableDelete(next.record))) throw failure;
               const before = ref.current.bootstrap?.spaces,
                 server = failure.status === 404 ? null : await readRow(next.record.id);
               if (!current() || reauthenticating.current) return;
@@ -1178,7 +1178,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
           // the same guarded create, never the edit-conflict replacement flow.
           const waitingForFeed = e instanceof ApiError && e.code === "feed_running" && next.type === "save" &&
             next.record.kind === "feeding" && next.record.preserve_running_feed && !next.record.revision;
-          const goneRecordId = gone && next.type === "save" ? next.record.id : undefined;
+          const goneRecordId = gone && next.type === "save" ? next.record.id : undefined,
+            // Nothing changed elsewhere: the API couldn't keep its photos (#1241), so it's a Retry, not a review.
+            unkept = e instanceof ApiError && e.code === "recovery_unavailable";
           await commit((s) => {
             if (goneRecordId && (!s.outbox.some((m) => m.id === next.id && m.type === "save" && !m.left_space &&
               m.space_id === next.space_id && m.generation === next.generation) || !heldAsBefore(s, next, beforeWrite))) return s;
@@ -1186,7 +1188,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               ...s,
               ...(goneRecordId ? { records: s.records.filter((r) => r.id !== goneRecordId || (r.space_id ?? s.bootstrap?.personal_space_id) !== (next.space_id ?? s.bootstrap?.personal_space_id)) } : {}),
               outbox: s.outbox.map((m) =>
-                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409 && !waitingForFeed,
+                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409 && !waitingForFeed && !unkept,
                   // A definite rejection settles only this attempt, never a previous lost reply.
                   ...(status < 500 && next.type === "save" && m.type === "save" && m.uncertainArrivalRevision !== undefined
                     ? { uncertainArrivalRevision: next.uncertainArrivalRevision,

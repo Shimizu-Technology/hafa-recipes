@@ -178,21 +178,28 @@ async def test_a_caregiver_cant_add_or_take_off_a_diapers_photos(baby_api, famil
         assert (await db.get(BabyAttachment, diaper_photo)).state == "ready"
 
 
-async def test_deleting_a_photographed_diaper_or_concern_retires_its_photos(baby_api, family, upload):  # noqa: F811
+async def test_without_recently_deleted_a_photographed_diaper_stays_and_a_concern_goes(baby_api, family, upload):  # noqa: F811
+    """Before 072 nothing can keep a diaper's photos, so it isn't deleted at all (#1241); a concern goes as before."""
     c, mine = baby_api.client, records.headers(family)
     diaper, concern, diaper_photo, concern_photo = await family_diaper_and_concern(baby_api, family, upload)
-    for body in (diaper, concern):
-        assert (await c.delete(f"{API}/records/{body['id']}?revision=1", headers=mine)).status_code == 204
+    refused = await c.delete(f"{API}/records/{diaper['id']}?revision=1", headers=mine)
+    assert refused.status_code == 409 and refused.json()["detail"] == {"code": "recovery_unavailable"}
+    assert (await c.delete(f"{API}/records/{concern['id']}?revision=1", headers=mine)).status_code == 204
     async with baby_api.sessions() as db:
-        assert (await db.get(BabyAttachment, diaper_photo)).state == "deleted"
+        assert (await db.get(BabyAttachment, diaper_photo)).state == "ready"
         assert (await db.get(BabyAttachment, concern_photo)).state == "deleted"
+    assert (await c.get(f"{API}/records/{diaper['id']}", headers=mine)).status_code == 200
 
 
-async def test_a_caregiver_deleting_a_diaper_leaves_the_parents_photo(baby_api, family, upload):  # noqa: F811
-    c = baby_api.client
+async def test_without_recently_deleted_a_caregiver_gets_the_same_refusal_with_or_without_photos(baby_api, family, upload):  # noqa: F811
+    c, theirs = baby_api.client, records.headers(family, "other")
     diaper, _, diaper_photo, _ = await family_diaper_and_concern(baby_api, family, upload)
+    plain = shared.payload("diaper", data={"type": "wet"})
+    assert (await c.post(f"{API}/records", headers=records.headers(family), json=plain)).status_code == 200
     await make_caregiver(baby_api, family)
-    assert (await c.delete(f"{API}/records/{diaper['id']}?revision=1", headers=records.headers(family, "other"))).status_code == 204
+    for body in (diaper, plain):
+        refused = await c.delete(f"{API}/records/{body['id']}?revision=1", headers=theirs)
+        assert refused.status_code == 409 and refused.json()["detail"] == {"code": "recovery_unavailable"}
     async with baby_api.sessions() as db:
         assert (await db.get(BabyAttachment, diaper_photo)).state == "ready"
 

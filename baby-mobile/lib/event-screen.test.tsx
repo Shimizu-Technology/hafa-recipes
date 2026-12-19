@@ -377,13 +377,17 @@ it("shows a caregiver the birth record on the calendar but not Edit or Delete (#
   } finally { mock.phone.available = true; }
 });
 it("deletes the event when all future starts from its first date, and ends it from a later one", async () => {
-  const b = setup([event()]);
+  const b = setup([event({ attachment_ids: ["photo"] })]);
+  b.state.bootstrap.recently_deleted = { days: 30, deleted_entry_photos: true };
   await editorDelete({ id: "class", scope: "future", at: "2026-11-02T00:00:00.000Z" });
+  expect(sheetItem("All future").props.accessibilityLabel).toContain("Recently Deleted for 30 days");
   await pick("All future");
   expect(b.state.outbox[0].type).toBe("delete");
   await act(async () => renderer!.unmount());
-  const again = setup([event()]);
+  const again = setup([event({ attachment_ids: ["photo"] })]);
+  again.state.bootstrap.recently_deleted = { days: 30, deleted_entry_photos: true };
   await editorDelete({ id: "class", scope: "future", at: "2026-11-16T00:00:00.000Z" });
+  expect(sheetItem("All future").props.accessibilityLabel).not.toContain("Recently Deleted");
   await pick("All future");
   expect(again.state.outbox[0]).toMatchObject({ type: "save", record: { data: { recurrence: { until: "2026-11-15" }, reminder_minutes: [60] } } });
 });

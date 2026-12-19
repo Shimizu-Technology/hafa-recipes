@@ -1382,6 +1382,16 @@ describe("a deleted log that the API answers awkwardly", () => {
     expect(baby.state.outbox).toEqual([]);
     expect(baby.state.records.find((r) => r.id === "diaper")).toBeUndefined();
   });
+  it("keeps an unavailable recovery retryable without asking about a change on another phone", async () => {
+    const message = "Recently Deleted is unavailable. This entry wasn’t deleted. Try again later.";
+    mock.api.remove = vi.fn(async () => { throw new ApiError(message, 409, false, undefined, "recovery_unavailable"); });
+    mock.api.record = vi.fn(async () => theirs);
+    await mount(); await flush();
+    await deleted();
+    expect(mock.api.record).not.toHaveBeenCalledWith("diaper");
+    expect(baby.state.outbox).toMatchObject([{ type: "delete", conflict: false, error: message }]);
+    expect(baby.state.outbox[0]).not.toMatchObject({ changed_elsewhere: true });
+  });
   it("shows a log the other phone changed again, asks, and Delete sends it again at their revision", async () => {
     let calls = 0;
     mock.api.remove = vi.fn(async () => { if (!calls++) throw new ApiError("Changed", 409); });

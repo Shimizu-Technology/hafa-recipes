@@ -54,6 +54,10 @@ describe("Recently Deleted", () => {
     expect(all("Image")).toHaveLength(1);
     expect(words()[0]).toBe("Moments, notes and photos deleted in the last 21 days stay here, then they’re erased. Both parents see what’s deleted from your family.");
     expect(words()).toContain("Moment b");
+    // Its strip stays one line and shrinks to fit at the largest text, never "30 days l…".
+    const strips = all("Text").filter((n) => /days? left$/.test(String(n.props.children)));
+    expect(strips.length).toBeGreaterThan(0);
+    expect(strips.every((n) => n.props.numberOfLines === 1 && n.props.adjustsFontSizeToFit === true)).toBe(true);
   });
   it("tells a caregiver they see only their own", async () => {
     setup({ role: "caregiver" });
@@ -78,6 +82,29 @@ describe("Recently Deleted", () => {
     await mount();
     expect(all("Image")).toHaveLength(0);
     expect(words()).toContain("Moment a");
+  });
+  it("explains why a protected photo cannot come back as a private entry", async () => {
+    setup({ items: [item("d", { kind: "file", files: [{ id: "p1", name: "a.webp", mime_type: "image/webp" }],
+      entry: { kind: "diaper", occurred_at: null, child_id: null, deleted: true, original_only: true } })] });
+    await mount();
+    await act(async () => { tiles()[0].props.onPress(); });
+    expect(sheet().props.message).toContain("Protected photos can’t be recovered as a separate entry");
+    expect(sheet().props.actions.map((one: { title: string }) => one.title)).toEqual(["Delete now"]);
+  });
+  it("offers a deleted diaper's photos back only as a private entry, with its date and no deleter (#1241)", async () => {
+    const diaper = item("d", { kind: "file", files: [{ id: "p1", name: "a.webp", mime_type: "image/webp" }, { id: "p2", name: "b.webp", mime_type: "image/webp" }],
+      entry: { kind: "diaper", occurred_at: "2026-12-09T00:00:00Z", child_id: null, deleted: true } });
+    const api = setup({ items: [diaper] });
+    await mount();
+    expect(tiles()[0].props.accessibilityLabel).toMatch(/^Photo from diaper, .*, Deleted .* · \d+ days? left$/);
+    await act(async () => { tiles()[0].props.onPress(); });
+    expect(sheet().props.message).toMatch(/^The diaper was deleted\. You can still recover these photos as a private entry\.\nDeleted /);
+    expect(sheet().props.message).not.toMatch(/caregiver/i);
+    expect(sheet().props.actions.map((one: { title: string }) => one.title)).toEqual(["Recover as private photos", "Delete now"]);
+    await act(async () => { await sheet().props.actions[0].onPress(); });
+    await act(async () => undefined);
+    expect(api.restoreTrash).toHaveBeenCalledWith(expect.objectContaining({ id: "d" }), { generation: 4, space_id: "fam" }, { to: "restricted" });
+    expect(mock.toast).toHaveBeenCalledWith("Recovered as private photos.");
   });
   it("restores in the item's own space and generation, reads the list again and syncs", async () => {
     const api = setup();

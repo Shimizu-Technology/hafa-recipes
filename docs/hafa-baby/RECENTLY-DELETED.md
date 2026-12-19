@@ -17,12 +17,25 @@ the worker erased the files within seconds, and S3 versioning is off.
   the family's parents see. Before this, the API skipped those photos: they stayed `ready` with nothing pointing at them,
   still counted against the allowance and showed in export, and the uploader's next upload reclaimed and erased them
   once they were more than seven days old.
-- **Unchanged (deleted at once, as today):** care logs (feeds, sleep, diapers, contractions, kicks, pumping, medicine,
-  temperature, growth, custom), events and visits, saved posts and categories, lists and routines, babies, chats. A
-  diaper or an event deleted with its photos or papers still loses them. Restoring those has side effects that a photo
-  doesn't: running feeds, visit links let go on delete, a series and its reminders, imports and categories.
-- **A photo another entry still uses (#1237):** taking it off one entry (or deleting a kept entry that has it) still
-  makes its own item with its own 30 days, even though the file stays `ready` for the other entry. That item has no
+- **Deleted at once, photos kept apart (#1241):** care logs (feeds, sleep, diapers, contractions, kicks, pumping,
+  medicine, temperature, growth, custom), events and visits, saved posts, lists and routines still go for good, since
+  restoring them has side effects that a photo doesn't: running feeds, visit links let go on delete, a series and its
+  reminders, imports and categories. Each photo saved only on this entry gets a 30-day `file` item marked `deleted_entry`
+  (and `parents` in a family). Restoring another entry can revive a photo under the same ID. Separate items
+  keep any later Birth day protection limited to that photo. Photos still used by another entry or import
+  stay there. With shared holds enabled, each also gets its own recovery item so a later Birth day link
+  cannot block recovery of other photos. With shared holds disabled, the API refuses the
+  entire delete if any photo would need a shared hold. It leaves the entry and all attachments intact.
+  Only the family's parents or the personal owner see these items. A caregiver's delete returns the same
+  response with or without hidden photos. The list marks each item
+  `entry.deleted` and never says who deleted it. It comes back only as a separate private entry (`restricted`), never
+  as the log or visit. Papers (non-image files) still go at once, as before. When Recently Deleted isn't available
+  (spaces off or 072 missing), deleting one of these with photos is refused with `409 recovery_unavailable` and nothing
+  changes; a family caregiver gets that refusal for every diaper or event that can hide photos, with or without them.
+  Parent-only actions still return 403. Logs that cannot hide photos can still be deleted.
+- **Unchanged (deleted at once, as today):** categories, babies, chats.
+- **A photo another entry still uses (#1237):** with shared holds enabled, removing the photo from one entry
+  or deleting that entry creates a separate 30-day item, even though the file stays `ready` for the other entry. That item has no
   cleanup job of its own and lists the file under `snapshot.shared`. Each removal is separate: taking the same photo off
   two entries on different days gives two items with two expiry dates, and restoring either puts it back on its own
   entry. Before the cleanup worker erases any Baby file, it checks again under the file's lock. If a live entry or a
@@ -313,7 +326,7 @@ and space) and `test_baby_family_legacy.py` (builds 32 and 61 to 75, flag on and
 
 1. **Settled by Leon (Dec 11):** both parents see and can restore family deletions, including a caregiver's; personal
    items stay their owner's; caregivers see only their own milestone deletions and photos; diapers and events are not
-   kept for now.
+   kept for now. Since baby-records-1 (#1241), their photos are, apart from them.
 2. **Delete now (chosen here, per the recommendation):** any parent of the family; a caregiver only for their own
    milestone items with only their own photos.
 3. **Leaving, removal and account deletion keep family deletions for the remaining parents (chosen here).** This follows
@@ -324,7 +337,17 @@ and space) and `test_baby_family_legacy.py` (builds 32 and 61 to 75, flag on and
 ### Rolling out independent photo recovery
 
 Deploy the API and cleanup worker with `BABY_SHARED_PHOTO_HOLDS_ENABLED=false` (the default).
-This preserves the previous behavior for new removals while another entry still uses the photo.
+While the switch is off, removing a photo from an entry keeps the previous behavior. For deletes under #1241,
+the API checks for other live entries and queued or processing imports that will still need the photo. If any
+remain, it refuses the entire delete with `409 recovery_unavailable`. This includes mixed selections.
+An import cancelled by that same delete does not count. The API checks that every photo was accounted for
+again before committing. The app offers Retry in Sync.
+
+During this pause caregivers receive the same refusal on every otherwise permitted diaper or event delete,
+including entries without photos. A different response would reveal hidden photos. Parent-only actions
+still return 403. Caregiver deletes of feeds remain available. Before release, verify that the shared
+hold writer is enabled for normal caregiver deletion and that a queued delete can be retried after a pause.
+
 Enable creation only after all old cleanup workers have drained and restore permissions are verified.
 When a record moves between spaces, a recoverable photo stays in its original space through expiry.
 The moving record gets a copy. Records moving together during family creation share one copy.
