@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addMutation, deviceVersion, draftsBeforeFamily, fencedState, pendingRecords, retiredSpaces, retryUnavailable, upgradedState, withKnownSpaces } from "./outbox";
 import { babiesFor, caregiverKeeps, fittingChild, familyOpen, babyLabel, stampedDraft, canAddBaby, canChangeBaby, choiceFor, fenceOf, generationOf, holdsFamilyWork, isCaregiver, spaceForNew, startsShared, unavailableMessage } from "./spaces";
 import { shareDestination } from "./share-scope";
-import { emptyState, optimisticRecord, type BabySpace, type Bootstrap, type DeviceState, type Kind, type Mutation, type RecordData } from "./models";
+import { unlockDeviceMessage, emptyState, optimisticRecord, type BabySpace, type Bootstrap, type DeviceState, type Kind, type Mutation, type RecordData } from "./models";
 
 const personal = "personal-space", family = "family-space";
 const own: BabySpace = { id: personal, kind: "personal", role: "parent", generation: 2, access_version: 1 },
@@ -523,4 +523,34 @@ describe("where new entries start (#989)", () => {
     expect(shareDestination(boot())).toBe(family);
     expect(shareDestination(justMe())).toBe(personal);
   });
+});
+
+it("only releases a locked SecureStore read, preserving timer identity and review holds", () => {
+  const error = "ExpoSecureStore.getValueWithKeyAsync rejected: User interaction is not allowed.";
+  const tap: Mutation = { id: "finish", type: "feed_action", generation: 2, record_id: "feed",
+    action: { id: "finish", action: "finish", at: "2026-11-05T00:00:00Z" }, sent: true, error };
+  const held = [{ ...tap, conflict: true }, { ...tap, localOnly: true },
+    { ...tap, error: "User interaction is not allowed." }, { ...tap, error: "ExpoSecureStore.getValueWithKeyAsync: unknown failure" }];
+  const next = upgradedState(state(boot(), { version: deviceVersion, outbox: [tap, ...held] }));
+  expect(next.outbox).toEqual([{ ...tap, error: undefined },
+    { ...held[0], error: unlockDeviceMessage }, { ...held[1], error: unlockDeviceMessage }, ...held.slice(2)]);
+});
+
+it("keeps a locked feed save held when it left its space or is gone, and never retries a diaper at its photo limit", () => {
+  const error = "ExpoSecureStore.getValueWithKeyAsync rejected: User interaction is not allowed.";
+  const save = (id: string, kind: Kind, extra: object = {}): Mutation => ({ id, type: "save", generation: 2, files: [],
+    record: { ...optimisticRecord(write(id, kind)), space_id: family }, sent: true, error, ...extra } as Mutation);
+  const ready = save("ready", "feeding");
+  const held = [save("left", "feeding", { left_space: family }), save("gone", "feeding", { gone: true }),
+    save("diaper", "diaper", { photo_limit: { code: "baby_storage_full" } })];
+  // An edit the API may already have taken keeps Retry: replaying its old revision would only come back as a conflict.
+  const edit = save("edit", "feeding"); if (edit.type === "save") edit.record = { ...edit.record, revision: 3 };
+  held.push(edit);
+  const next = upgradedState(state(boot(), { version: deviceVersion, outbox: [ready, ...held] }));
+  const errors = Object.fromEntries(next.outbox.map((m) => [m.id, m.error]));
+  // A save that left its family space is quarantined as a held draft, never sent.
+  expect(errors).toEqual({ ready: undefined, gone: unlockDeviceMessage, diaper: unlockDeviceMessage, edit: unlockDeviceMessage });
+  expect(next.heldDrafts?.length).toBe(1);
+  expect(next.outbox.find((m) => m.id === "diaper")).toMatchObject({ photo_limit: { code: "baby_storage_full" } });
+  expect(next.outbox.every((m) => "sent" in m && m.sent)).toBe(true);
 });

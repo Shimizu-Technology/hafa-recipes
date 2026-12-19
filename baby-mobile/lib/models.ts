@@ -1084,7 +1084,14 @@ export const kindName: Record<Kind, string> = {
 /** A kind's name, for words built around it. A kind from a newer build has none yet, and must not crash the screen. */
 export const kindWord = (kind: Kind) => kindName[kind] ?? "Entry";
 export const careKinds: Kind[] = ["feeding", "sleep", "diaper"];
+// Only the transient iOS SecureStore read failure. Other Keychain errors need separate review.
+export function lockedKeychainRead(message: string) {
+  return /getValueWithKeyAsync/i.test(message) && /user interaction is not allowed/i.test(message)
+    && /KeyChainException|ExpoSecureStore/i.test(message);
+}
+export const unlockDeviceMessage = "Your phone couldn’t open secure storage. Unlock it and try again.";
 export function messageFor(error: unknown) {
+  if (error instanceof Error && lockedKeychainRead(error.message)) return unlockDeviceMessage;
   return error instanceof Error ? error.message : "Something interrupted this step. Your draft is safe. Try again.";
 }
 export function optimisticRecord(write: RecordWrite): BabyRecord {
