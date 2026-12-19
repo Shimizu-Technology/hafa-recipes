@@ -116,7 +116,10 @@ class WorldTools:
             self._entries(day["entries"])
             return day
         if name == "care_stats":
-            return actor["stats"].get(arguments.get("range"), {"error": "not_found"})
+            result = actor["stats"].get(arguments.get("range"), {"error": "not_found"})
+            self._entries([{"id": row["record_id"], "kind": row["kind"], "title": row["kind"].capitalize(),
+                            "excerpt": row["summary"]} for row in result.get("sources", {}).get("records", [])])
+            return result
         if name == "events":
             first, last = arguments.get("from_date", ""), arguments.get("to_date", "9999")
             shown = [item for item in actor["events"] if first <= item["occurrence_start"][:10] <= last]
@@ -124,6 +127,16 @@ class WorldTools:
             return {"events": shown, "all_events_shown": True}
         if name == "journal":
             return {"entries": self._entries(actor["journal"])}
+        if name in {"latest_care", "milestones"}:
+            result = actor.get(name, {"error": "not_found"})
+            if name == "milestones":
+                records = [("milestone", row) for row in result.get("milestones", [])]
+            else:
+                records = [(kind, result.get(kind) or {}) for kind in ("feeding", "diaper", "sleep")]
+                records.append(("feeding", (result.get("feeding") or {}).get("previous") or {}))
+            self._entries([{"id": row["record_id"], "kind": kind, "title": row.get("title") or kind}
+                           for kind, row in records if row.get("record_id")])
+            return result
         return {"error": "unknown_tool"}
 
     async def run(self, calls, count):

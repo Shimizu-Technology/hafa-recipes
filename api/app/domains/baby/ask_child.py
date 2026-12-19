@@ -12,10 +12,11 @@ from app.config import get_settings
 from app.domains.baby.access import VISIT_SIGNAL_FIELDS, an_appointment, medical_visit
 from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.queries import not_labor_condition, records_query, row_scope
-from app.domains.baby.stats import HER_LOG_LABELS
+from app.domains.baby.stats import CARE_KINDS, HER_LOG_LABELS
 
 # With no child on it, these are about nobody in particular: saved reading,
 # checklists and family-wide events. Deleted profiles can leave unassigned care logs.
+CHILD_LOGS = (*CARE_KINDS, "milestone")
 READING = ("source", "collection")
 CATEGORY_LIMIT = 40
 GENERAL_KINDS = (*READING, "routine")
@@ -25,7 +26,7 @@ JOURNAL_KINDS = ("journal", "question")
 CHILD_SCOPE_KEY = "child_scope"
 HISTORY_RECORDS = "history_records"
 NO_CHILD = "none"
-READS = {"logs", "journal"}
+READS = {"logs", "milestones", "journal"}
 
 
 class Focus(NamedTuple):
@@ -122,6 +123,19 @@ def record_condition(focus):
     return general_condition(focus)
 
 
+def scoped_records(query, focus, family):
+    """Both Ask paths exclude family logs without a child, even before the first profile exists."""
+    if focus.scoped:
+        return query.where(record_condition(focus))
+    if family:
+        return query.where(or_(BabyRecord.child_id.is_not(None), BabyRecord.kind.not_in(CHILD_LOGS)))
+    return query
+
+
+def unassigned_log(row):
+    return row.child_id is None and row.kind in CHILD_LOGS
+
+
 def allows(focus, row):
     if focus.source_id:
         return row.id == focus.source_id and row.kind in READING and row.child_id is None
@@ -174,10 +188,10 @@ async def settle(db, readable, generation, body):
     return Focus(children[0].id, True, personal_space=personal) if children else UNSCOPED
 
 
-def history_provenance(focus, tracked):
-    if not focus.scoped:
+def history_provenance(marker, tracked):
+    if marker is None:
         return {}
-    result = {CHILD_SCOPE_KEY: focus.marker}
+    result = {CHILD_SCOPE_KEY: marker}
     # Never truncate a dependency set. Oversized answers stay visible but aren't replayable.
     if len(tracked["records"]) <= 500:
         result[HISTORY_RECORDS] = {str(key): stamp[2] for key, stamp in tracked["records"].items()}
@@ -192,9 +206,9 @@ async def history_versions(db, owner, generation, ids):
     return {key: (space, gen, rev) for key, space, gen, rev in await db.execute(query)}
 
 
-async def scoped_history(db, owner, generation, rows, focus, answer_id):
+async def scoped_history(db, owner, generation, rows, marker, answer_id):
     """An answer may quote uncited entries or earlier turns. Check the complete chain."""
-    if not focus.scoped:
+    if marker is None:
         return rows, {}
     by_id = {row.id: row for row in rows}
     pairs = []
@@ -202,7 +216,7 @@ async def scoped_history(db, owner, generation, rows, focus, answer_id):
         if row.role != "user":
             continue
         answer = by_id.get(answer_id(row.id))
-        if answer is None or (answer.content or {}).get(CHILD_SCOPE_KEY) != focus.marker:
+        if answer is None or (answer.content or {}).get(CHILD_SCOPE_KEY) != marker:
             continue
         versions = answer.content.get(HISTORY_RECORDS)
         if isinstance(versions, dict):

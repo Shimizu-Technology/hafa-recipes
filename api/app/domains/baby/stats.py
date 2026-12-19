@@ -133,8 +133,9 @@ async def care_rows(db, owner, generation, child_id, stats_range, *, tracked=Non
 async def care_stats(db, owner, generation, child_id, zone, stats_range, *, tracked=None, spans=False, checkup=False):
     rows = await care_rows(db, owner, generation, child_id, stats_range, tracked=tracked)
     if tracked is not None:
+        # The first revision read stands: a later read at a newer one must not hide that the answer used the older.
         for row in rows[:ROW_LIMIT]:
-            tracked["records"][row.id] = (row.space_id, row.generation, row.revision)
+            tracked["records"].setdefault(row.id, (row.space_id, row.generation, row.revision))
     result = summarize(rows[:ROW_LIMIT], stats_range, zone, complete=len(rows) <= ROW_LIMIT, checkup=checkup)
     if spans:
         add_sleep_spans(result["days"], rows[:ROW_LIMIT], stats_range, zone)
@@ -304,7 +305,7 @@ async def last_feed(db, owner, generation, child_id, zone, at, *, tracked=None):
     if row is None:
         return None
     if tracked is not None:
-        tracked["records"][row.id] = (row.space_id, row.generation, row.revision)
+        tracked["records"].setdefault(row.id, (row.space_id, row.generation, row.revision))
     data = row.data if isinstance(row.data, dict) else {}
     details = {key: text_in(data, key) for key in ("method", "side", "unit")}
     details |= {key: number_in(data.get(key)) for key in ("amount", "duration_minutes")}

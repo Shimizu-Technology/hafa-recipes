@@ -150,6 +150,10 @@ async def test_erasing_and_rejoining_does_not_reset_spending(baby_api, stub):  #
 
 
 async def test_a_chats_history_is_bounded(baby_api, stub):  # noqa: F811
+    from datetime import UTC, datetime, timedelta
+    from uuid import NAMESPACE_URL, uuid4, uuid5
+
+    from app.domains.baby.ask_child import CHILD_SCOPE_KEY, HISTORY_RECORDS
     from app.domains.baby.chat import LABOR_SAFE_HISTORY_KEY
 
     await enable(baby_api)
@@ -159,11 +163,15 @@ async def test_a_chats_history_is_bounded(baby_api, stub):  # noqa: F811
         db.add(conversation)
         await db.flush()
         # Exercise truncation with replies eligible for model context. Older unmarked replies stay local.
-        db.add_all(
-            BabyMessage(app_user_id="owner", generation=1, conversation_id=conversation.id,
-                        role="assistant", content={"message": "h" * 5000, LABOR_SAFE_HISTORY_KEY: True})
-            for _ in range(20)
-        )
+        for index in range(10):
+            question = uuid4()
+            answer = uuid5(NAMESPACE_URL, f"hafa-baby-answer:owner:1:{question}")
+            at = datetime.now(UTC) - timedelta(minutes=10 - index)
+            common = dict(app_user_id="owner", space_id=personal, generation=1, conversation_id=conversation.id)
+            db.add(BabyMessage(**common, id=question, role="user", created_at=at, content={"message": "q" * 5000}))
+            db.add(BabyMessage(**common, id=answer, role="assistant", created_at=at + timedelta(seconds=1),
+                               content={"message": "h" * 5000, LABOR_SAFE_HISTORY_KEY: True,
+                                        CHILD_SCOPE_KEY: "unscoped", HISTORY_RECORDS: {}}))
         await db.commit()
         identifier = str(conversation.id)
     assert (await ask(baby_api, conversation_id=identifier)).status_code == 200

@@ -181,11 +181,14 @@ async def test_day_log_asks_which_child_when_there_is_a_choice(baby_api):
     assert focused["child_id"] == second
 
 
-async def test_day_log_can_read_logs_with_no_child_and_future_days_are_empty(baby_api):
+async def test_day_log_keeps_unassigned_logs_out_of_family_ask_and_future_days_empty(baby_api):
     await add_child(baby_api, HEADERS)
     loose = await add(baby_api, HEADERS, kind="diaper", title="Loose", occurred_at=f"{TODAY}T09:00:00+10:00", data={"type": "wet"})
     result = await run(baby_api, make_tools(), "day_log", date=TODAY, child_id="none")
-    assert [item["id"] for item in result["entries"]] == [loose]
+    if baby_api.settings.baby_family_enabled:
+        assert result["entries"] == [] and result["totals"] is None
+    else:
+        assert [item["id"] for item in result["entries"]] == [loose]
     assert (await run(baby_api, make_tools(), "day_log", date="2099-01-01", child_id=None))["entries"] == []
 
 
@@ -501,11 +504,13 @@ async def test_a_custom_range_needs_two_dates_and_keeps_the_screens_limit(baby_a
     assert good["range"]["kind"] == "custom"
 
 
-async def test_stats_totals_carry_no_record_ids_to_the_model(baby_api):
+async def test_stats_record_ids_are_only_in_citable_sources(baby_api):
     child = await add_child(baby_api, HEADERS)
     sleeping = await add(baby_api, HEADERS, kind="sleep", title="Sleep", child_id=child,
                          occurred_at=(datetime.now(GUAM) - timedelta(hours=1)).isoformat(), data={})
     result = await run(baby_api, make_tools(), "care_stats", range="24h", from_date=None, to_date=None, child_id=None)
+    sources = result.pop("sources")
+    assert [row["record_id"] for row in sources["records"]] == [sleeping]
     assert result["sleep"]["in_progress_since"] and sleeping not in json.dumps(result)
 
 
@@ -583,7 +588,7 @@ def test_logs_and_the_journal_are_each_offered_only_when_asked_about():
         return {tool["name"] for tool in make_tools(question=question).request_fields(True)["tools"]}
 
     always = {"search_saved", "open_entry", "baby_profile", "research_trusted"}
-    with_logs = always | {"day_log", "care_stats", "events"}
+    with_logs = always | {"day_log", "care_stats", "events", "latest_care", "milestones"}
     assert offered("Summarize my tea post") == always
     assert offered("What colors appear?") == always
     assert offered("How many poos this week?") == with_logs
@@ -646,8 +651,14 @@ async def test_every_tool_reads_only_what_each_role_may_see(baby_api, family, ro
     tools, readable, today = make_tools(actor, personal=personal, family_on=True), role in {"parent", "second_parent"}, at.date().isoformat()
     assert (post in json.dumps(await run(baby_api, tools, "search_saved", query="FAMILY_POST_WORD"))) == readable
     assert ("FAMILY_CHILD_WORD" in json.dumps(await run(baby_api, tools, "baby_profile"))) == readable
-    assert (await run(baby_api, tools, "day_log", date=today, child_id=None))["totals"]["diapers"]["poo"] == (1 if readable else 0)
-    assert (await run(baby_api, tools, "care_stats", range="24h", from_date=None, to_date=None, child_id=None))["diapers"]["poo"] == (1 if readable else 0)
+    day = await run(baby_api, tools, "day_log", date=today, child_id=None)
+    stats = await run(baby_api, tools, "care_stats", range="24h", from_date=None, to_date=None, child_id=None)
+    latest = await run(baby_api, tools, "latest_care", child_id=None)
+    if readable:
+        assert day["totals"]["diapers"]["poo"] == 1 and stats["diapers"]["poo"] == 1 and latest["diaper"]["status"] == "logged"
+    else:
+        # No child readable: logs nobody was given are not an answer either, so nothing is counted or shown.
+        assert day["totals"] is None and stats == latest == {"error": "only_the_chosen_child"}
     assert ("FAMILY_EVENT_WORD" in json.dumps(await run(baby_api, tools, "events", from_date=today, to_date=today, child_id=None))) == readable
     journal = json.dumps(await run(baby_api, tools, "journal", query=None, from_date=None, to_date=None))
     assert ("SHARED_JOURNAL_WORD" in journal) == readable and ("OWNER_PRIVATE_WORD" in journal) == (actor == "owner")
@@ -719,6 +730,9 @@ async def test_ask_v2_excludes_birth_steps_from_tools_and_direct_chat_even_with_
 
 
 async def test_ask_v2_excludes_old_uncited_assistant_history_while_keeping_visible_history(baby_api, stub):  # noqa: F811
+    from uuid import NAMESPACE_URL, uuid5
+
+    from app.domains.baby.ask_child import CHILD_SCOPE_KEY, HISTORY_RECORDS
     from app.domains.baby.chat import LABOR_SAFE_HISTORY_KEY
     from app.domains.baby.models import BabyConversation, BabyMembership, BabyMessage
 
@@ -741,13 +755,16 @@ async def test_ask_v2_excludes_old_uncited_assistant_history_while_keeping_visib
             role="assistant", content={"message": "Check showed 4 cm dilation: OLD_UNCITED_DB_SECRET", "citations": []},
             created_at=now_at - timedelta(minutes=3),
         ))
+        question = uuid4()
         db.add(BabyMessage(
-            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            id=question, app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
             role="user", content={"message": "How are feeds going?"}, created_at=now_at - timedelta(minutes=2),
         ))
         db.add(BabyMessage(
-            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
-            role="assistant", content={"message": "SAFE_DB_FOLLOWUP_REPLY", "citations": [], LABOR_SAFE_HISTORY_KEY: True},
+            id=uuid5(NAMESPACE_URL, f"hafa-baby-answer:owner:1:{question}"),
+            app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            role="assistant", content={"message": "SAFE_DB_FOLLOWUP_REPLY", "citations": [], LABOR_SAFE_HISTORY_KEY: True,
+                                       CHILD_SCOPE_KEY: "unscoped", HISTORY_RECORDS: {}},
             created_at=now_at - timedelta(minutes=1),
         ))
         await db.commit()

@@ -23,9 +23,10 @@ from app.domains.baby.ask_child import (
     category_version,
     history_provenance,
     history_versions,
-    record_condition,
     scoped_history,
+    scoped_records,
     settle,
+    unassigned_log,
 )
 from app.domains.baby.ask_dates import date_window, without_dates
 from app.domains.baby.ask_gate import ask_v2_allowed, ask_v2_flag_on
@@ -58,7 +59,7 @@ from app.domains.baby.queries import (
 )
 from app.domains.baby.schemas import V1_KINDS, ChatRequest, ConversationPatch, RecordCreate
 from app.domains.baby.security import BabyRoute
-from app.domains.baby.stats import care_stats, custom_days, last_feed
+from app.domains.baby.stats import care_stats, custom_days, last_feed, sleep_end
 
 router = APIRouter(tags=["baby"], route_class=BabyRoute)
 SCOPE_KINDS = {
@@ -326,11 +327,13 @@ def care_summary(record):
         ]
         return " · ".join(filter(None, parts))
     if record.kind == "sleep":
-        if not data.get("end_at"):
+        end = sleep_end(data)
+        if end is None:
             return "Sleep in progress"
-        start, end = parsed_time(record.occurred_at), parsed_time(data["end_at"])
+        # An end the totals can't count, at or before the start included, shows no length: never a made-up 0 min.
+        start = parsed_time(record.occurred_at)
         try:
-            label = duration_label((end - start).total_seconds() / 60)
+            label = duration_label((end - start).total_seconds() / 60) if end and end > start else None
         except TypeError:
             label = None
         return f"Sleep · {label}" if label else "Sleep"
@@ -488,8 +491,8 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
                 and_(BabyRecord.kind == "custom", BabyRecord.data["label"].astext.in_(HER_LOG_LABELS)),
             )),
         ))
-    if focus.scoped:
-        query = query.where(record_condition(focus))
+    family = getattr(owner, "enabled", False)
+    query = scoped_records(query, focus, family)
     if recap:
         # "Know" or "partner" in a saved source must not crowd out the rest of a recap.
         terms = []
@@ -514,7 +517,7 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
             raise HTTPException(404, "Item unavailable")
         if request.child_id and focus.child_id is not None and focus.child_id != request.child_id:
             raise HTTPException(422, "The selected entry belongs to a different child")
-        if not allows(child_scope, focus):
+        if not allows(child_scope, focus) or (family and unassigned_log(focus)):
             raise HTTPException(404, "Item unavailable")
         if request.scope in SCOPE_KINDS and focus.kind not in SCOPE_KINDS[request.scope]:
             raise HTTPException(422, "The selected entry is outside this conversation scope")
@@ -544,7 +547,7 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
             complete = complete and position >= in_range
             break
         if tracked is not None:
-            tracked["records"][row.id] = (row.space_id, row.generation, row.revision)
+            tracked["records"].setdefault(row.id, (row.space_id, row.generation, row.revision))
         context.append(
             {
                 "id": str(row.id),
@@ -609,11 +612,15 @@ async def care_context(db, owner, generation, child_id, zone, *, tracked=None):
     return {"last_feed": feed, "today_totals": totals}, bool(logged)
 
 
-async def context_pack(db, owner, generation, request, zone, *, tracked=None, focus=UNSCOPED):
-    """Facts computed by code, kept out of the citable records and free of record IDs."""
+async def context_pack(db, owner, generation, request, zone, *, tracked=None, focus=UNSCOPED, care=True, family=False):
+    """Facts computed by code, kept out of the citable records and free of record IDs.
+
+    ``care`` is whether this question may read care logs at all, as its tools would be. In a family, logs no child
+    was given are no one's to answer about, so they are never sent, even before the first tool call.
+    """
     today = now().astimezone(zone).date()
     # A focused or Saved or Journal conversation is not about care, so it isn't sent any.
-    with_care = not request.record_id and request.scope in {"all", "care"}
+    with_care = care and not request.record_id and request.scope in {"all", "care"}
     child_id = focus.child_id if focus.scoped else request.child_id
     query = select(BabyChild).where(
         row_scope(BabyChild, owner, generation),
@@ -626,7 +633,7 @@ async def context_pack(db, owner, generation, request, zone, *, tracked=None, fo
     children = []
     for child in await db.scalars(query.order_by(BabyChild.name).limit(PACK_CHILDREN)):
         if tracked is not None:
-            tracked["children"][child.id] = (child.space_id, child.generation, child.revision)
+            tracked["children"].setdefault(child.id, (child.space_id, child.generation, child.revision))
         entry = {"name": child.name, "stage": "unknown"}
         entry.update(child_timing(child, today) or {})
         if entry["stage"] == "baby":
@@ -641,7 +648,7 @@ async def context_pack(db, owner, generation, request, zone, *, tracked=None, fo
                 entry.update(care)
         children.append(entry)
     pack = {"children": children, "today": today.isoformat()}
-    if with_care and not child_id:
+    if with_care and not child_id and not family:
         care, logged = await care_context(db, owner, generation, None, zone, tracked=tracked)
         if logged:
             pack["care_with_no_child"] = care
@@ -1117,6 +1124,8 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
         await db.flush()
         return await fixed_reply(original_body, user, db, generation, access, child_focus.reply, None, roster=True)
     zone = parent_zone(member.profile.get("timezone"))
+    # Older unscoped replies could quote unassigned care. Only replay family answers with verified provenance.
+    scope_marker = child_focus.marker if child_focus.scoped else "unscoped"
     if body.conversation_id and not body.child_id and not child_focus.source_id:
         # A deletion can clear the conversation link itself. Never silently
         # transfer that conversation to the remaining sibling.
@@ -1124,29 +1133,16 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             BabyMessage.conversation_id == conversation.id, BabyMessage.role == "assistant",
             BabyMessage.content[CHILD_SCOPE_KEY].astext.is_not(None),
         ).order_by(BabyMessage.created_at.desc()).limit(1))
-        if conversation.child_id or (previous and (not child_focus.scoped or previous != child_focus.marker)):
+        if conversation.child_id or (previous and previous != scope_marker):
             child_focus = Focus(None, True, personal_space=access.personal_space_id)
+            scope_marker = child_focus.marker
     # The request ID survives automatic and client retries. A different sole
     # child must never inherit the earlier question, even on a brand-new chat.
-    scope_marker = child_focus.marker if child_focus.scoped else "unscoped"
+    history_marker = scope_marker if access.enabled or child_focus.scoped else None
     if prior.content.get(CHILD_SCOPE_KEY, scope_marker) != scope_marker:
         raise HTTPException(409, "The child changed. Choose a child and ask again.")
     if child_focus.scoped and tracked is None:
         tracked = {"records": {}, "children": {}}
-    pack = await context_pack(db, readable, generation, body, zone, focus=child_focus,
-                              **({"tracked": tracked} if tracked is not None else {}))
-    pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
-    context, displays, requested_range = [], {}, None
-    if use_v2 and body.record_id:
-        focus = await owned(db, BabyRecord, readable, generation, body.record_id)
-        if excluded_from_ask(focus) or not allows(child_focus, focus):
-            raise HTTPException(404, "Item unavailable")
-    if not use_v2:
-        context, displays, requested_range = await retrieve(
-            db, readable, generation, body, zone, legacy=legacy_client(client),
-            child_names=pack_child_names, focus=child_focus,
-            **({"tracked": tracked} if tracked is not None else {})
-        )
     history_rows = list(
         await db.scalars(
             select(BabyMessage)
@@ -1154,22 +1150,43 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
                 BabyMessage.app_user_id == user.id,
                 BabyMessage.generation == generation,
                 BabyMessage.conversation_id == conversation.id,
+                # The current question has no answer yet. Keep all six completed pairs in the window.
+                BabyMessage.id != body.request_id if history_marker is not None else True,
             )
             .order_by(BabyMessage.created_at.desc())
             .limit(12)
         )
     )
     safe_rows, dependencies = await scoped_history(
-        db, readable, generation, history_rows, child_focus,
+        db, readable, generation, history_rows, history_marker,
         lambda question: uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{question}"))
     history = model_history(safe_rows)
-    if dependencies:
-        tracked["records"].update(dependencies)
-    epoch, conversation_id = member.consent_epoch, conversation.id
     # A day's chat stays on its day when reopened, whatever the next request remembers.
     focus_day = None
     if use_v2:
         focus_day = body.focus_date.isoformat() if body.focus_date else focus_date_of(safe_rows)
+    # The care sent before any tool call is only what this question's own tools could read: "Her first smile?" gets
+    # no feeds. The old path has no tools, so it keeps its care, less the logs no child was given in a family.
+    from app.domains.baby.ask_tools import permissions_for
+
+    care = not use_v2 or bool(focus_day) or "logs" in permissions_for(body.message)
+    pack = await context_pack(db, readable, generation, body, zone, focus=child_focus, care=care,
+                              family=access.enabled, **({"tracked": tracked} if tracked is not None else {}))
+    pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
+    context, displays, requested_range = [], {}, None
+    if use_v2 and body.record_id:
+        focus = await owned(db, BabyRecord, readable, generation, body.record_id)
+        if excluded_from_ask(focus) or not allows(child_focus, focus) or (access.enabled and unassigned_log(focus)):
+            raise HTTPException(404, "Item unavailable")
+    if not use_v2:
+        context, displays, requested_range = await retrieve(
+            db, readable, generation, body, zone, legacy=legacy_client(client),
+            child_names=pack_child_names, focus=child_focus,
+            **({"tracked": tracked} if tracked is not None else {})
+        )
+    if dependencies:
+        tracked["records"].update(dependencies)
+    epoch, conversation_id = member.consent_epoch, conversation.id
     prior.content = {
         **prior.content,
         CHILD_SCOPE_KEY: scope_marker,
@@ -1339,7 +1356,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             generation=generation,
             conversation_id=conversation_id,
             role="assistant",
-            content={**payload, LABOR_SAFE_HISTORY_KEY: True, **history_provenance(child_focus, tracked)},
+            content={**payload, LABOR_SAFE_HISTORY_KEY: True, **history_provenance(history_marker, tracked)},
             context_space_ids=conversation.context_space_ids if access.enabled else [],
             created_at=now(),
         )
