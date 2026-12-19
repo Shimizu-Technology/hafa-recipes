@@ -192,6 +192,13 @@ struct BabyTimerTests {
       // No side suggested yet: left.
       let first = try store("start-first", snapshot(nextSide: "left"))
       try check(try first.enqueueFeedStart(now: at("2026-12-06T03:20:00Z"))?.side == "left", "left when the snapshot says so")
+      // The medium widget's Left and Right name the side: it wins over the side to offer next, and its request says so.
+      let chosen = try store("start-chosen", snapshot(nextSide: "left"))
+      guard let right = try chosen.enqueueFeedStart(side: "right", now: at("2026-12-06T03:20:00Z")) else { return try check(false, "started on the right") }
+      try check(right.side == "right", "the side she tapped")
+      try check(String(data: try JSONEncoder().encode(right.tap.body), encoding: .utf8)!.contains(#""side":"right""#), "sent as the right side")
+      // An older widget's Start feed has no side, and anything but left or right is the side to offer next.
+      try check(try store("start-odd", snapshot(nextSide: "left")).enqueueFeedStart(side: "both", now: at("2026-12-06T03:20:00Z"))?.side == "left", "only left or right")
       // #938: before birth, or with a snapshot that doesn't say, nothing feed-related queues: not Start, Switch or Stop.
       for stage in ["expecting", "needs_birth", "unknown", "nil"] {
         let unborn = try store("unborn-\(stage)", stage == "nil" ? Data(String(data: snapshot(), encoding: .utf8)!.replacingOccurrences(of: #","stage":"born""#, with: "").utf8)

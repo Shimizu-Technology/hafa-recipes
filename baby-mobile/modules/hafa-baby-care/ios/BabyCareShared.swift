@@ -907,12 +907,12 @@ final class BabyCareStore: @unchecked Sendable {
     ])
   }
 
-  /// Start from the widget or the Lock Screen: a running breastfeed on the side to offer next, queued as the API's
+  /// Start from the widget or the Lock Screen: a running breastfeed on the side she tapped (else the one to offer next), queued as the API's
   /// `FeedStart` and held for Undo. Nil, and nothing queued, when a feed is already running for this baby (on the
   /// snapshot, or started here and not stopped), which also makes a double-tapped Start one feed. Only for a born baby,
   /// as the API (#938). Returns the tap, the new record and its side.
   @discardableResult
-  func enqueueFeedStart(expected: BabyCareBinding? = nil, now: Date = Date()) throws -> (tap: BabyCarePendingTap, recordId: String, side: String)? {
+  func enqueueFeedStart(expected: BabyCareBinding? = nil, side requested: String? = nil, now: Date = Date()) throws -> (tap: BabyCarePendingTap, recordId: String, side: String)? {
     try withFileLock {
       let session = try sendableSession(), state = try readState()
       // The widget names the baby it drew. If the app has moved the widget to another baby since, nothing is started for
@@ -929,7 +929,8 @@ final class BabyCareStore: @unchecked Sendable {
       // A Start that went in the last 5 minutes, and that no snapshot since has shown stopped: that feed is still
       // running, even if the snapshot on disk is from before it reached the API. A Stop sent for it ends it.
       if Self.acceptedStarts(sent, snapshot: snapshot, fetched: state.snapshotFetched == true).contains(where: { !stopped.contains($0) }) { return nil }
-      let side = snapshot.nextSide ?? "left"
+      // The side she tapped wins; anything else (an older widget's Start feed) is the side to offer next.
+      let side = requested == "left" || requested == "right" ? requested! : snapshot.nextSide ?? "left"
       let recordId = UUID().uuidString.lowercased()
       let tap = try append(kind: .log, recordId: nil, body: BabyTimerRequests.feedStart(recordId: recordId, side: side, at: now), now: now,
                            session: session, hold: true)

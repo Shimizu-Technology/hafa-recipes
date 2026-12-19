@@ -13,7 +13,7 @@ import UIKit
 
 struct StartFeedIntent: LiveActivityIntent {
   static let title: LocalizedStringResource = "Start a feed"
-  static let description = IntentDescription("Starts a breastfeed on the side to offer next.")
+  static let description = IntentDescription("Starts a breastfeed on the side chosen, or the side to offer next.")
   static let isDiscoverable = false
   // Locked-phone taps should work without opening the app (design 2e; checked on devices in Q1).
   static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
@@ -22,12 +22,15 @@ struct StartFeedIntent: LiveActivityIntent {
   @Parameter(title: "Space") var spaceId: String?
   @Parameter(title: "Baby") var childId: String?
   @Parameter(title: "Generation") var generation: Int?
+  /// "left" or "right" from the medium widget's side buttons. Nil (an older widget's Start feed): the side to offer next.
+  @Parameter(title: "Side") var side: String?
 
   init() {}
-  init(binding: BabyCareBinding?) {
+  init(binding: BabyCareBinding?, side: String? = nil) {
     spaceId = binding?.spaceId
     childId = binding?.childId
     generation = binding?.generation
+    self.side = side
   }
 
   var binding: BabyCareBinding? {
@@ -37,7 +40,7 @@ struct StartFeedIntent: LiveActivityIntent {
 
   func perform() async throws -> some IntentResult {
     #if !HAFA_BABY_CARE_EXTENSION
-    await BabyTimerTaps.start(expected: binding)
+    await BabyTimerTaps.start(expected: binding, side: side)
     #endif
     return .result()
   }
@@ -158,11 +161,11 @@ enum BabyTimerTaps {
 
   private static func until(_ now: Date) -> Date { now.addingTimeInterval(BabyCareShared.undoShown) }
 
-  /// A running feed on the side to offer next, held for Undo. Nothing when one is running already (a double tap
+  /// A running feed on `side` (left or right), or else the side to offer next, held for Undo. Nothing when one is running already (a double tap
   /// included), the baby isn't born, or the widget can't log (signed out, or its token refused: the widget says so).
-  static func start(expected: BabyCareBinding? = nil, now: Date = Date()) async {
+  static func start(expected: BabyCareBinding? = nil, side: String? = nil, now: Date = Date()) async {
     let store = BabyCareStore.shared
-    guard let started = (try? store.enqueueFeedStart(expected: expected, now: now)) ?? nil else { return reload() }
+    guard let started = (try? store.enqueueFeedStart(expected: expected, side: side, now: now)) ?? nil else { return reload() }
     let tap = started.tap
     let attributes = BabyTimerAttributes(recordId: started.recordId, kind: "feeding", spaceId: tap.spaceId, childId: tap.childId, generation: tap.generation)
     let fresh = BabyTimerRequests.startContent(side: started.side, at: now, childLabel: label(store))

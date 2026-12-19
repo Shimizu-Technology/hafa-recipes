@@ -15,6 +15,13 @@ it("opens the contraction timer and the kick counter from the expecting widget, 
     expect(redirectSystemPath({ path, initial: true })).not.toMatch(/^\/(contractions|kicks|settings|record)/);
 });
 
+it("opens Add's Bottle panel from the feeding widget's Bottle, and nothing else by that name", () => {
+  expect(redirectSystemPath({ path: "hafababy://bottle", initial: true })).toBe("/add?open=bottle");
+  expect(redirectSystemPath({ path: "hafababy://bottle/", initial: false })).toBe("/add?open=bottle");
+  for (const path of ["hafababy://bottle?open=diaper", "hafababy://bottle/../settings", "https://example.test/bottle"])
+    expect(redirectSystemPath({ path, initial: true })).not.toMatch(/^\/add/);
+});
+
 import { callbackNonce } from "./oauth-callback";
 it("distinguishes provider failures from cancellation and rejects unverified callbacks", () => {
   expect(() => callbackNonce("hafababy://oauth-callback?error=access_denied&error_description=private-provider-detail"))

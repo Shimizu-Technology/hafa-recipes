@@ -384,6 +384,15 @@ enum BabyCareWords {
     }
   }
 
+  /// The side a Switch goes to.
+  static func otherSide(_ side: String?) -> String? { side == "left" ? "Right" : side == "right" ? "Left" : nil }
+
+  /// The medium widget's Left and Right: "Start a breastfeed on the left", and on the side to offer next, it says so.
+  static func spokenStart(side value: String, next: Bool) -> String {
+    let words = "Start a breastfeed on the \(side(value)?.lowercased() ?? value)"
+    return next ? "\(words), the side to offer next" : words
+  }
+
   /// "Fed 2h 10m ago", "Fed just now", "Feeding now", "No feeds yet".
   static func feed(_ glance: BabyCareGlance) -> String {
     if glance.feeding { return glance.paused ? "Feed paused" : "Feeding now" }
