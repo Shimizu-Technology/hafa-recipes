@@ -101,6 +101,16 @@ describe("Compare days sleep days, as the API counts them", () => {
     // The 6th's six carried-over hours stay on its bar but out of the average; the 7th's midnight nap counts.
     expect([latest.sleepDays, latest.sleep, latest.sleepShown]).toEqual([1, 120, 480]);
   });
+  it("counts a day a sleep began on that hasn't ended yet, but not its minutes", () => {
+    // Six hours carried into the 7th, and a sleep from 1 PM that afternoon still going.
+    const open = nights([overnight[0]], [overnight[1]], [240, 360]);
+    open.sleep.open = [{ record_id: "now", started_at: "2027-01-07T13:00:00+10:00" }];
+    expect(compareDays(open, today, 1)![0]).toMatchObject({ sleepDays: 1, sleep: 360 });
+    // One still going from before the report doesn't make its first day count.
+    const before = nights([span("before", "2027-01-05T14:00:00+00:00", "2027-01-05T20:00:00+00:00")], [], [360, 0]);
+    before.sleep.open = [{ record_id: "old", started_at: "2027-01-05T21:00:00+10:00" }];
+    expect(compareDays(before, today, 1)![1].sleepDays).toBe(0);
+  });
   it("counts every day with minutes from an API that sends no spans", () => {
     const old = nights([], [], [240, 360]);
     old.days.forEach(d => { delete d.sleep.spans; });

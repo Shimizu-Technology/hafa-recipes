@@ -17,12 +17,15 @@ export type CountLabel = keyof typeof counts;
 /**
  * The days a care log began on, as the API counts sleep days: a feed, a diaper, or a sleep that started that day. A
  * sleep's pieces share its record, so one that also lies on the day before carried over from it; on the report's first
- * day, one cut at the report's start did. An API without pieces counts every day with sleep minutes, as it did then.
+ * day, one cut at the report's start did. A sleep still going counts on the day it began. An API without pieces counts
+ * every day with sleep minutes, as it did then.
  */
 function loggedOn(stats: CareStats) {
-  const start = Date.parse(stats.range.start);
+  const start = Date.parse(stats.range.start),
+    // A sleep still going has no pieces, but it began on its day: the API gives its start on the family's clock.
+    asleep = new Set((stats.sleep.open ?? []).map(sleep => sleep.started_at.slice(0, 10)));
   return stats.days.map((day, i) => {
-    if (day.feeding.count > 0 || day.diapers.count > 0) return true;
+    if (day.feeding.count > 0 || day.diapers.count > 0 || asleep.has(day.date)) return true;
     if (!day.sleep.spans) return day.sleep.total_minutes > 0;
     const before = new Set(stats.days[i - 1]?.sleep.spans?.map(span => span.record_id));
     return day.sleep.spans.some(span => !before.has(span.record_id) && (i > 0 || Date.parse(span.from) > start));
