@@ -181,18 +181,19 @@ async def test_the_old_path_logs_v1(baby_api, stub, caplog):
 
 
 @needs_database
-@pytest.mark.parametrize(("message", "verdict", "reason"), [
-    ("my baby isn't breathing", {}, "urgent"),
-    ("How much should I give?", {"asks_dose": True}, "question_check"),
+@pytest.mark.parametrize(("message", "verdict", "reason", "rounds"), [
+    ("my baby isn't breathing", {}, "urgent", (0,)),
+    # The first round runs beside the question check: cancelled, or finished and thrown away.
+    ("How much should I give?", {"asks_dose": True}, "question_check", (0, 1)),
 ])
-async def test_a_refusal_logs_where_it_was_refused(baby_api, stub, caplog, message, verdict, reason):
+async def test_a_refusal_logs_where_it_was_refused(baby_api, stub, caplog, message, verdict, reason, rounds):
     caplog.set_level(logging.WARNING, logger=LOGGER)
     await enable(baby_api)
     stub.question_verdict = verdict
     result = await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=question(message=message))
     assert result.status_code == 200, result.text
     line = only_line(caplog)
-    assert (line["outcome"], line["reason"], line["rounds"]) == ("refused", reason, 0)
+    assert (line["outcome"], line["reason"]) == ("refused", reason) and line["rounds"] in rounds
     assert_nothing_identifying(caplog, message)
 
 

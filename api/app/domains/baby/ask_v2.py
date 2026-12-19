@@ -194,6 +194,39 @@ async def question_reply(provider, question, *, model=None, effort=None):
     return None
 
 
+class QuestionFlagged(Exception):
+    """The question check said no, so the round that ran beside it is thrown away unused."""
+
+
+async def alongside_question_check(check, answer):
+    """Start the question check and the first answer round together: (fixed reply, None) or (None, the answer).
+
+    check() returns a fixed reply, or None to go on. answer(checked) runs the rounds and awaits checked() before it uses
+    anything a round returned, so no tool runs (no read, no research call) and nothing is shown, saved or cited until
+    the check passes. The check's own outcome comes first, as before: a flag or a failed check is its fixed reply, and
+    a check that raises raises, whatever the round did. Then the round is cancelled, and its cleanup is awaited before
+    this returns. A cancelled call keeps its whole budget reservation (``budget.settle``): it is counted once, never
+    released as free, and a round that already finished settled its own metered usage.
+    """
+    checking = asyncio.create_task(check())
+
+    async def checked():
+        # Shielded: a cancelled round must not cancel the check it was waiting for.
+        if await asyncio.shield(checking) is not None:
+            raise QuestionFlagged()
+
+    answering = asyncio.create_task(answer(checked))
+    try:
+        reply = await checking
+        if reply is not None:
+            return reply, None
+        return None, await answering
+    finally:
+        for task in (checking, answering):
+            task.cancel()
+        await asyncio.gather(checking, answering, return_exceptions=True)
+
+
 async def old_path_reply(provider, question):
     """V2-off still permits old Ask, with the same dose/diagnosis question refusals."""
     from app.domains.baby.ask_research import settled_links
@@ -327,8 +360,14 @@ def response_text(data):
     return "".join(texts)
 
 
-async def answer_question(provider, *, tools, message, now_local, context_pack, history, focus=None, model=None, effort=None):
-    """Up to five rounds that may read through tools, then one that has to answer."""
+async def answer_question(provider, *, tools, message, now_local, context_pack, history, focus=None, model=None, effort=None,
+                          checked=None):
+    """Up to five rounds that may read through tools, then one that has to answer.
+
+    checked, when given, is the question check running alongside (``alongside_question_check``). Every tool waits for
+    it, reads included: one of them is a paid research call that leaves the server, and the check, a small model on low
+    effort, usually finishes before the first round anyway.
+    """
     settings = get_settings()
     model = model or settings.baby_ask_model
     effort = effort or settings.baby_ask_reasoning_effort
@@ -356,6 +395,8 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
                         **tools.request_fields(may_use_tools),
                     },
                 )
+            if checked is not None:
+                await checked()  # Nothing from a round is used, and no tool runs, until the question check passes.
             calls = [item for item in data.get("output", []) if item.get("type") == "function_call"]
             if not calls:
                 answer = AnswerOutput.model_validate_json(response_text(data))

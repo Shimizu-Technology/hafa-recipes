@@ -53,8 +53,10 @@ FAILURES = {
 async def test_an_urgent_verdict_gives_the_fixed_reply_and_no_answer_is_written(baby_api, stub, kind):  # noqa: F811
     await enable(baby_api)
     stub.question_verdict = {"urgent": kind}
+    stub.replies = [answered("UNCHECKED_ANSWER")]
     body = (await ask(baby_api)).json()
-    assert body["message"] == MESSAGES[kind] and body["help"] == kind and stub.sent == []
+    # At most the first round, which runs beside the check, and nothing from it goes out.
+    assert body["message"] == MESSAGES[kind] and body["help"] == kind and len(stub.sent) <= 1 and "UNCHECKED_ANSWER" not in json.dumps(body)
 
 
 @pytest.mark.parametrize(("verdict", "reply"), [({"asks_dose": True}, DOSE_REFUSAL), ({"asks_diagnosis": True}, DIAGNOSIS_REFUSAL)])
@@ -62,7 +64,7 @@ async def test_a_boundary_verdict_gives_the_boundary_reply_and_help(baby_api, st
     await enable(baby_api)
     stub.question_verdict = verdict
     body = (await ask(baby_api)).json()
-    assert body["message"] == f"{reply}\n\n{CANT_ANSWER_LINE}" and body["help"] == CANT_ANSWER and stub.sent == []
+    assert body["message"] == f"{reply}\n\n{CANT_ANSWER_LINE}" and body["help"] == CANT_ANSWER and len(stub.sent) <= 1
 
 
 async def test_the_question_check_sees_only_her_question_as_data(baby_api, stub):  # noqa: F811
@@ -118,8 +120,10 @@ async def test_with_no_readable_verdict_on_the_question_ask_does_not_answer(baby
     await enable(baby_api)
     reply = FAILURES[failure]
     stub.question_verdict = reply.json()["output"][0]["content"][0]["text"] if failure in {"not_json", "wrong_shape", "extra_field", "string_not_bool", "empty"} else reply
+    stub.replies = [answered("UNCHECKED_ANSWER")]
     body = (await ask(baby_api)).json()
-    assert body["message"].endswith(CANT_ANSWER_LINE) and body["help"] == CANT_ANSWER and stub.sent == []
+    assert body["message"].endswith(CANT_ANSWER_LINE) and body["help"] == CANT_ANSWER and len(stub.sent) <= 1
+    assert "UNCHECKED_ANSWER" not in json.dumps(body)
 
 
 @pytest.mark.parametrize("failure", sorted(FAILURES))

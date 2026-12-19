@@ -3,6 +3,11 @@
 Production keeps WARNING and drops INFO, so the line is a warning, as ``private_request_failed`` is.
 Every helper here is a no-op outside a question, and none of them can fail a request: a timing
 mistake loses the line, never the answer.
+
+On the v2 path the question check runs beside the first round, so ``question_check_ms`` and the first of
+``round_ms`` overlap, and the phases and rounds can add up to more than ``total_ms``, which is wall-clock time.
+``pre_model_ms`` still ends when the first model call starts. A question the check flags can still log the round
+it cancelled or threw away, in ``rounds``, ``round_ms`` and ``model_calls``.
 """
 
 import json
