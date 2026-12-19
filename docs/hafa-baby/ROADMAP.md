@@ -1300,16 +1300,26 @@ guesswork:
 
 - It builds the bundle's env from this shell minus every `EXPO_PUBLIC_*` key, plus exactly the channel's eas.json
   profile env (`family` gets production's values plus its own: `EXPO_PUBLIC_APP_ENV` and the audience).
-- It reads the target EAS environment with the read-only `eas env:list <env> --format short`, evaluated with the
-  channel's audience. It requires `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and
-  `EXPO_PUBLIC_CLERK_ENVIRONMENT` in a visibility `eas update` loads (plain text or sensitive, not secret). For
-  `production`, any plain-text values must be a production Clerk environment, a `pk_live_` key and an https API on a
-  public host. It refuses when EAS defines the app env or the audience differently from eas.json, because EAS would
+- It reads the target EAS environment with the read-only `eas env:list <env> --format long --scope project`, evaluated
+  with the channel's audience. It reads only the `Environment: <env>` section and needs each variable's structured
+  Name, Visibility (`PUBLIC`, `SENSITIVE` or `SECRET`), type (`string` or `file`) and Environments (which must include
+  `<env>`). A missing target header, a block it can't read, or an unknown visibility or type means the check couldn't
+  run, and it refuses. The only empty answer it accepts is "No variables found for this environment." If `env:list`
+  itself fails, it reports only the exit status or signal, never the output, which can hold values.
+- It requires `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and `EXPO_PUBLIC_CLERK_ENVIRONMENT` as
+  usable variables in every environment: type string, plain text or sensitive, and for plain text a value that isn't
+  empty after trimming (eas update drops empty values and never loads secret or file ones). For `production`, plain-text
+  values must be a production Clerk environment, a `pk_live_` key and an https API on a public host (not localhost, a
+  `.local` name, loopback, private, link-local or unspecified addresses, IPv4-mapped IPv6 included). Sensitive values
+  are masked, so they're accepted unchecked. Any key of the channel's eas.json profile that EAS also defines (the app
+  env, the audience) refuses unless the EAS one is a plain-text string with exactly the same value, because EAS would
   win. It names keys and never prints values. EAS `preview` and `development` define no variables yet, so those
   channels refuse with "Configure the EAS <env> variables first" until someone adds them.
 - It refuses unless the tree is clean, HEAD is on `origin/main` (`--allow-unmerged` only when deliberate), no local
-  value contradicts the channel's audience, and `assertHealthRelease` passes. It checks the channel and health gate
-  before any `eas` call.
+  value contradicts the channel's audience, the profile sets a non-blank `EXPO_PUBLIC_APP_ENV`, and
+  `assertHealthRelease` passes. `--allow-unmerged` skips only the `origin/main` check, never the EAS checks, and it
+  can't be combined with `--yes` (it can with `--dry-run`). It checks the arguments, the channel and the health gate
+  before any `git fetch` or `eas` call.
 
 Run `node scripts/publish-update.mjs <channel> --message "<what changed>" --dry-run` from `baby-mobile` first: it does
 every check, prints the commit, runtime fingerprint and which keys come from eas.json and EAS, and publishes nothing.
