@@ -502,12 +502,16 @@ it("returns a tab root to its resting top, large title included, when its tab is
   expect(mock.scrollToTop).toEqual([]);
   expect(renderer!.root.findByType("ScrollView" as React.ElementType).props.scrollToOverflowEnabled).toBe(false);
 });
-it("lets a pushed page go above 0 only while it says where it's scrolled to, and holds it still when asked (the album's slide to select)", async () => {
+it("lets a pushed page go above 0, where it rests under its large title, and holds it still when asked (the album's slide to select)", async () => {
   const page = (props: Partial<React.ComponentProps<typeof Screen>>) =>
     <NativeHeaderContext.Provider value={true}><Screen title="Photos & papers" back {...props}><Copy>Album</Copy></Screen></NativeHeaderContext.Provider>;
   const scroller = () => renderer!.root.findByType("ScrollView" as React.ElementType).props;
+  // A note box moving a little way down from there, too.
   await act(async () => { renderer = create(page({})); });
-  expect(scroller()).toMatchObject({ scrollToOverflowEnabled: false, scrollEnabled: true });
+  expect(scroller()).toMatchObject({ scrollToOverflowEnabled: true, scrollEnabled: true });
+  // A page with a bar of its own (a modal) has nothing above 0.
+  await act(async () => { renderer!.unmount(); renderer = create(<Screen title="Photos & papers" back><Copy>Album</Copy></Screen>); });
+  expect(scroller()).toMatchObject({ scrollToOverflowEnabled: false });
   // Fabric clamps scrollTo to 0 without overflow, which would fold a large title the page rests under.
   await act(async () => renderer!.update(page({ onScrollY: () => {}, scrollEnabled: false })));
   expect(scroller()).toMatchObject({ scrollToOverflowEnabled: true, scrollEnabled: false });

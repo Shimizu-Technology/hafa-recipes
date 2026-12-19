@@ -124,13 +124,15 @@ const OnSurfaceContext = createContext(false);
 /** For fields on a panel the same colour as they are, so they still read as fields. */
 export const OnSurface = ({ children }: { children: React.ReactNode }) => <OnSurfaceContext.Provider value>{children}</OnSurfaceContext.Provider>;
 /** The page's scroll view, for a note box to keep itself in view while she types (iOS does it only for one-line fields). */
-type PageScroll = { scroller: RefObject<ScrollView | null>; top: number; footer: RefObject<number>; mark: object };
+type PageScroll = { scroller: RefObject<ScrollView | null>; inner: RefObject<View | null>; top: number; footer: RefObject<number>; mark: object };
 const PageScrollContext = createContext<PageScroll | null>(null);
 /**
  * ScrollView's own context (its JS has it; its types don't): every scroll view and modal sets it for what's inside. The
  * page sets its own mark in it, so a box in a sheet, a modal or a scroll view of its own, which reset it, leaves the page be.
+ * Where there's none (the web), nothing would reset a mark, so no box keeps itself in view there.
  */
-const ScrollMark: Context<unknown> = (ScrollView as unknown as { Context?: Context<unknown> } | undefined)?.Context ?? createContext<unknown>(null);
+const ScrollMark = (ScrollView as unknown as { Context?: Context<unknown> } | undefined)?.Context;
+const NoScrollMark = createContext<unknown>(null);
 
 /** Gentle confirmation on deliberate choices, a firmer one when a long press opens something; skipped where the platform has no haptics. */
 export function tap(kind: "select" | "success" | "hold" = "select") {
@@ -422,8 +424,8 @@ export function Screen({
   const hasFooter = !!footer, footerCover = useRef(0);
   // Over the page's bottom while the keyboard is up, the footer sits on top of it.
   footerCover.current = hasFooter ? footerHeight : 0;
-  const [mark] = useState(() => Object.freeze({ horizontal: false })),
-    page = useMemo(() => ({ scroller, top: nativeHeader ? safeArea.top + 44 : 0, footer: footerCover, mark }), [scroller, nativeHeader, safeArea.top, mark]);
+  const [mark] = useState(() => Object.freeze({ horizontal: false })), inner = useRef<View>(null),
+    page = useMemo(() => ({ scroller, inner, top: nativeHeader ? safeArea.top + 44 : 0, footer: footerCover, mark }), [scroller, nativeHeader, safeArea.top, mark]);
   const focused = useScreenFocused();
   // Toasts float above the docked footer while this screen shows it; above the keyboard it is out of their way.
   const floatBottom = Math.max(16, insets.bottom + 4),
@@ -515,8 +517,11 @@ export function Screen({
               const y = event.nativeEvent.contentOffset.y;
               if (restingTop.current === null && y <= 0) restingTop.current = y;
             } : undefined}
-            // The album's slide to select scrolls a page resting under its large title (below 0) at the edges.
-            scrollToOverflowEnabled={tracksRest || !!onScrollY}
+            // The album's slide to select scrolls a page resting under its large title (below 0) at the edges, and a note
+            // box a little way up from there; without it iOS takes any offset below 0 to 0.
+            scrollToOverflowEnabled={tracksRest || !!onScrollY || nativeHeader}
+            // Its types want a ref that's never empty; React sets it to null on unmount like any other.
+            innerViewRef={inner as RefObject<View>}
             scrollEnabled={scrollEnabled}
             onScroll={leadApart || onScrollY ? (event) => {
               const y = event.nativeEvent.contentOffset.y;
@@ -539,7 +544,7 @@ export function Screen({
             {/* Its own child of the scroll view, so the content under it is what iOS and Android hold in place when it grows. */}
             {leadApart && <View style={{ paddingHorizontal: space.gutter, paddingTop: lead ? space.header : 0, paddingBottom: lead ? space.section - space.header : 0,
               width: "100%", maxWidth: 720, alignSelf: "center" }}>{lead}</View>}
-            <PageScrollContext.Provider value={page}><ScrollMark.Provider value={mark}>{content}</ScrollMark.Provider></PageScrollContext.Provider>
+            {ScrollMark ? <PageScrollContext.Provider value={page}><ScrollMark.Provider value={mark}>{content}</ScrollMark.Provider></PageScrollContext.Provider> : content}
           </ScrollView>
         ) : (
           content
@@ -719,20 +724,33 @@ export function KeyboardDone({ id, save }: { id: string; save?: { label: string;
 }
 type Measurable = { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => void };
 const spanOf = (node: Measurable) => new Promise<{ y: number; height: number }>((resolve) => node.measureInWindow((_x, y, _width, height) => resolve({ y, height })));
-/** Scrolls the page so a note box shows above the keyboard and the docked bar; never animated under Reduce Motion. */
-async function keepFieldInView(box: Measurable | null, page: PageScroll, seen: { current?: number }, focusing: boolean) {
-  // `getInnerViewRef` is ScrollView's own (its JS has it; its types don't yet): the content, to read where the page is scrolled.
-  const scroller = page.scroller.current, frame = scroller?.getNativeScrollRef(),
-    content = (scroller as { getInnerViewRef?: () => HostInstance | null } | null)?.getInnerViewRef?.();
-  if (!box || !frame || !content) return;
-  const [view, inner, field, reduced] = await Promise.all([spanOf(frame), spanOf(content), spanOf(box),
+/** The keyboard's top, when there's one to read (the web has none, and a hidden one reports 0). */
+function keyboardTop() {
+  const metrics = Keyboard.metrics?.();
+  return metrics && metrics.height > 0 && metrics.screenY > 0 ? metrics.screenY : undefined;
+}
+/**
+ * Scrolls the page so a note box shows above the keyboard and the docked bar; never animated under Reduce Motion.
+ * `current` says whether this is still the latest ask, once the measuring is done: a blur, or a newer one, ends it.
+ */
+async function keepFieldInView(box: Measurable | null, page: PageScroll, seen: { current?: number }, focusing: boolean, current: () => boolean) {
+  // `getInnerViewRef` is ScrollView's own older way to the content (its JS has it; its types don't).
+  const content = (scroller: ScrollView | null) => page.inner.current
+    ?? (scroller as { getInnerViewRef?: () => HostInstance | null } | null)?.getInnerViewRef?.();
+  const frame = page.scroller.current?.getNativeScrollRef(), inside = content(page.scroller.current);
+  if (!box || !frame || !inside) return;
+  const [view, inner, field, reduced] = await Promise.all([spanOf(frame), spanOf(inside as Measurable), spanOf(box),
     AccessibilityInfo.isReduceMotionEnabled().catch(() => false)]);
+  const scroller = page.scroller.current;
+  if (!current() || !scroller) return;
   const grew = focusing || seen.current === undefined ? undefined : field.height - seen.current;
   seen.current = field.height;
-  const by = keepInViewBy({ box: field, page: view, top: page.top, keyboardTop: Keyboard.metrics()?.screenY, footer: page.footer.current, grew });
+  const by = keepInViewBy({ box: field, page: view, top: page.top, keyboardTop: keyboardTop(), footer: page.footer.current, grew });
+  // Where it's scrolled to (below 0 under a large title), and no further down than the content's end.
+  const at = view.y - inner.y, y = Math.max(at, Math.min(at + by, inner.height - view.height));
   // Following her typing, it moves at once, line by line as the caret would: a scroll still on its way would be where
   // the next line measures from, and that line would be lost.
-  if (by > 0) scroller?.scrollTo({ y: view.y - inner.y + by, animated: focusing && !reduced });
+  if (y > at) scroller.scrollTo({ y, animated: focusing && !reduced });
 }
 export function Field({
   label,
@@ -778,16 +796,38 @@ export function Field({
     own = useRef<TextInput>(null), input = inputRef ?? own, [focused, setFocused] = useState(false),
     [accessory] = useState(() => `field-done-${++accessoryCount}`);
   // A note box right on a Screen's page (not in a sheet or a scroll view of its own) keeps itself in view as she types.
-  const page = useContext(PageScrollContext), mark = useContext(ScrollMark), keeps = !!multiline && !!page && mark === page.mark;
-  const seen = useRef<number | undefined>(undefined);
-  const keep = (focusing: boolean) => { if (keeps && page) requestAnimationFrame(() => void keepFieldInView(input.current, page, seen, focusing)); };
+  const page = useContext(PageScrollContext), mark = useContext(ScrollMark ?? NoScrollMark),
+    keeps = !!multiline && !!page && !!ScrollMark && mark === page.mark;
+  // A new text size draws a new box, which never tells the old one's blur.
+  const [sizedFor, setSizedFor] = useState(fontScale);
+  if (sizedFor !== fontScale) {
+    setSizedFor(fontScale);
+    setFocused(false);
+  }
+  // `seen` is the box's height when last kept in view; `asked` counts asks, so only the latest one scrolls.
+  const seen = useRef<number | undefined>(undefined), asked = useRef(0), frame = useRef<number | undefined>(undefined);
+  const keep = (focusing: boolean) => {
+    if (!keeps || !page) return;
+    const ask = ++asked.current;
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      frame.current = undefined;
+      void keepFieldInView(input.current, page, seen, focusing, () => ask === asked.current);
+    });
+  };
   const keepNow = useRef(keep);
   keepNow.current = keep;
   useEffect(() => {
     if (!focused || !keeps) return;
     if (Keyboard.isVisible()) keepNow.current(true);
     const shown = Keyboard.addListener("keyboardDidShow", () => keepNow.current(true));
-    return () => { shown.remove(); seen.current = undefined; };
+    return () => {
+      shown.remove();
+      asked.current++;
+      if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+      frame.current = undefined;
+      seen.current = undefined;
+    };
   }, [focused, keeps]);
   return (
     <View style={{ gap: 7, opacity: disabled ? 0.6 : 1 }}>
@@ -804,8 +844,9 @@ export function Field({
         onChangeText={onChange}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        // Once it's grown: its content size is told before the box is laid out taller.
-        onLayout={keeps ? () => { if (focused) keep(false); } : undefined}
+        // Once it's grown: its content size is told before the box is laid out taller. Only after it was first kept in
+        // view, with the keyboard up: before that there's nothing to follow.
+        onLayout={keeps ? () => { if (focused && seen.current !== undefined) keep(false); } : undefined}
         placeholder={placeholder}
         placeholderTextColor={c.muted}
         // With a textContentType set, iOS drops a caret colour it was given before focus and goes back to system blue.
