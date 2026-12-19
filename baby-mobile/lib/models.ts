@@ -51,6 +51,9 @@ export interface People {
   call_sheet: string[];
 }
 /** Optional setup answers. Any of them may be missing, and an older API sends none. */
+/** A formula bottle's size, in the unit it was measured in. */
+export interface BottleSize { amount: number; unit: "ml" | "oz" }
+
 export interface ChildDetails {
   /** `after_hours_phone` is newer (#893): an older API drops it on save and never sends it. */
   doctor?: CareLine | null;
@@ -69,6 +72,8 @@ export interface ChildDetails {
   labor_rule?: { apart_min: number; long_min: number; hours: number } | null;
   /** What she copied from the hospital papers (#986). Merged field by field (`BirthDetails`); parents only, so a caregiver's copy never has it. */
   hospital?: HospitalDetails | null;
+  /** The family's usual formula bottle, shared by both phones. An older API drops it on save. */
+  bottle?: BottleSize | null;
 }
 /** What a birth change carries. The birth record's own Save sends `hospital` alone, with the date it already has. */
 export type BirthDetails = Pick<ChildDetails, "birth_time" | "weight_at_birth_g" | "length_at_birth_cm"> & {
@@ -467,6 +472,10 @@ export interface RecordData {
   state?: "running" | "finished" | "unknown_end";
   /** What's in a bottle. Stored in the API's words; shown as Breast milk or Formula. */
   contents?: "breast_milk" | "formula" | null;
+  /** A new formula bottle: how much was made. `amount` stays what she drank (lib/bottle-leftover.ts). */
+  made?: BottleSize | null;
+  /** A formula feed from an earlier bottle's leftover: that feed's id. It keeps that bottle's hour. */
+  from_bottle?: string | null;
   end_at?: string | null;
   /** Movements felt in a kick session, from its actions. */
   count?: number;

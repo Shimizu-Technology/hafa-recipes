@@ -21,6 +21,9 @@ import { zonedInstant } from "@/lib/tracker";
 import { trackerRoute, trackers, type Tracker } from "../lib/trackers";
 import { useOpenOnce } from "./more-logs";
 import { addsDiaperPhotos, spaceForNew } from "../lib/spaces";
+import { amountWords, bottleLeftover, formulaAdditions, leftAfter, sourceStart, type BottleLeftover, type BottleSource } from "../lib/bottle-leftover";
+import type { BottleSize, RecordData } from "../lib/models";
+import { HeldLine } from "./held-line";
 
 export { sleepsChanged };
 
@@ -464,7 +467,7 @@ export function Panel({ title, detail, at, now, day, timeZone, needTime, onTime,
 
 const amountDone = "amount-done";
 /** An amount to step up or down, whose middle changes the unit. */
-export function AmountStepper({ amount, onChange, note, keep, steps }: { amount: AmountChoice; onChange: (next: AmountChoice) => void; note?: string;
+export function AmountStepper({ amount, onChange, note, keep, steps, label = "Amount" }: { amount: AmountChoice; onChange: (next: AmountChoice) => void; note?: string; label?: string;
   /** A note that comes and goes ("Same as last time"): its line is kept while it's gone, so the buttons under it never move. */
   keep?: string; steps?: Record<"oz" | "ml", number>; }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), [text, setText] = useState<string | null>(null),
@@ -488,7 +491,7 @@ export function AmountStepper({ amount, onChange, note, keep, steps }: { amount:
     <View style={{ flex: 1, minHeight: quickTarget, alignItems: "center", justifyContent: "center", paddingVertical: 4, gap: 2 }}>
       {/* In large text the unit goes under the number whatever its width, so a step from 3 to 3.5 can't wrap it there and push the milks down. */}
       <View style={{ flexDirection: fontScale >= 1.5 ? "column" : "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 8 }}>
-        <TextInput key={fontScale} accessibilityLabel={`Amount in ${unitWord}`} value={text ?? String(amount.amount)} keyboardType="decimal-pad" selectTextOnFocus selectionColor={c.accentText} maxLength={8} inputAccessoryViewID={amountDone} maxFontSizeMultiplier={statusTextLimit}
+        <TextInput key={fontScale} accessibilityLabel={`${label} in ${unitWord}`} value={text ?? String(amount.amount)} keyboardType="decimal-pad" selectTextOnFocus selectionColor={c.accentText} maxLength={8} inputAccessoryViewID={amountDone} maxFontSizeMultiplier={statusTextLimit}
           onChangeText={(typed) => {
             const decimal = typed.trim().replace(",", ".");
             setText(typed);
@@ -511,16 +514,58 @@ export function AmountStepper({ amount, onChange, note, keep, steps }: { amount:
   </View>;
 }
 
-/** The amount, the unit, and the two milks. Choosing a milk saves it. */
-function BottlePanel({ start, detail, at, now, day, timeZone, needTime, onTime, onSave, twoColumns }: { start: BottleChoice; detail?: string; at: string | null; now: Date; day?: PastDay; timeZone?: string | null; needTime?: boolean; onTime: (iso: string | null) => void; onSave: (bottle: Pick<BottleChoice, "amount" | "unit" | "contents">) => void; twoColumns?: boolean }) {
-  const [bottle, setBottle] = useState<AmountChoice>({ amount: start.amount, unit: start.unit }),
+type BottleSave = Pick<BottleChoice, "amount" | "unit" | "contents"> & Pick<RecordData, "made" | "from_bottle">;
+const leftRoom = "Leaves 1000 mL · good for 1 hour";
+
+/**
+ * The amount, the unit, and the two milks. Choosing a milk saves it. With a usual formula bottle set (or a leftover still
+ * good), formula also says how much was made, or that it's from the leftover, so Today can count down what's left.
+ */
+function BottlePanel({ start, usual, leftover: current, detail, at, now, day, timeZone, needTime, onTime, onSave, twoColumns }: { start: BottleChoice; usual: BottleSize | null; leftover: BottleLeftover | null; detail?: string; at: string | null; now: Date; day?: PastDay; timeZone?: string | null; needTime?: boolean; onTime: (iso: string | null) => void; onSave: (bottle: BottleSave) => void; twoColumns?: boolean }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(),
+    // Read once as it opens, so the choice can't vanish under her thumb as the hour runs out (UI-07).
+    [leftover] = useState(() => (current && !current.expired ? current : null)),
+    [source, setSource] = useState<BottleSource>(() => sourceStart(leftover)),
+    fromLeft = source === "leftover" && !!leftover,
+    firstDrank = (from: BottleSource): AmountChoice => (from === "leftover" && leftover ? { amount: leftover.amount, unit: leftover.unit } : { amount: start.amount, unit: start.unit }),
+    [bottle, setBottle] = useState<AmountChoice>(() => firstDrank(source)),
+    [made, setMade] = useState<BottleSize | null>(() => usual ?? leftover?.made ?? null),
+    formula = !!made,
     invalid = bottle.amount <= 0 || bottle.amount > 10000,
-    same = start.fromLast && bottle.amount === start.amount && bottle.unit === start.unit;
+    same = !fromLeft && start.fromLast && bottle.amount === start.amount && bottle.unit === start.unit,
+    left = fromLeft ? leftAfter({ amount: leftover!.amount, unit: leftover!.unit }, bottle) : made ? leftAfter(made, bottle) : 0,
+    unit = fromLeft ? leftover!.unit : made?.unit ?? "ml",
+    leaves = left > 0 ? `Leaves ${amountWords(left, unit)} · ${fromLeft ? "keeps its hour" : "good for 1 hour"}` : "Nothing left over",
+    step = (direction: 1 | -1) => <PressTarget accessibilityRole="button" accessibilityLabel={direction > 0 ? "More made" : "Less made"} disabled={fromLeft}
+      importantForAccessibility={fromLeft ? "no-hide-descendants" : "auto"} accessibilityElementsHidden={fromLeft}
+      onPress={() => { if (!made) return; tap(); setMade({ unit: made.unit, amount: stepAmount(made, direction) }); }}
+      style={{ width: 64, minHeight: quickTarget, alignItems: "center", justifyContent: "center", opacity: fromLeft ? 0 : 1 }}>
+      <Icon name={direction > 0 ? "add" : "remove"} size={24} color={c.text} />
+    </PressTarget>;
+  function choose(from: string) {
+    if (from === source) return;
+    tap();
+    setSource(from as BottleSource);
+    setBottle(firstDrank(from as BottleSource));
+  }
   return <Panel title="Bottle" detail={detail} at={at} now={now} day={day} timeZone={timeZone} needTime={needTime} onTime={onTime}>
-    <AmountStepper amount={bottle} onChange={setBottle} note={invalid ? "Enter a valid amount" : same ? "Same as last time" : undefined} keep="Same as last time" />
+    {!!leftover && <Chips label="Formula" value={source} onChange={choose}
+      options={[{ label: `From the leftover, ${amountWords(leftover.amount, leftover.unit)}`, value: "leftover" }, { label: "New bottle", value: "new" }]} />}
+    {/* The same row either way, so choosing never moves the milks under it (UI-07). */}
+    {formula && <View style={{ gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", borderRadius: 20, backgroundColor: c.tile }}>
+        {step(-1)}
+        <Text key={fontScale} maxFontSizeMultiplier={statusTextLimit} style={{ flex: 1, textAlign: "center", fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22, color: c.text, fontVariant: ["tabular-nums"] }}>
+          {fromLeft ? `${amountWords(leftover!.amount, leftover!.unit)} in the bottle` : `Made ${amountWords(made!.amount, made!.unit)}`}</Text>
+        {step(1)}
+      </View>
+      <HeldLine tone="muted" text={leaves} room={leftRoom} limit={statusTextLimit} />
+    </View>}
+    {formula && <Copy kind="small" tone="muted" limit={statusTextLimit} lines={1}>Drank</Copy>}
+    <AmountStepper amount={bottle} onChange={setBottle} label={formula ? "Drank" : "Amount"} note={invalid ? "Enter a valid amount" : same ? "Same as last time" : undefined} keep="Same as last time" />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {(["breast_milk", "formula"] as const).map((contents) => <Option key={contents} label={contentWords[contents]} strong={start.contents === contents} height={64} twoColumns={twoColumns}
-        disabled={invalid} onPress={() => { if (!invalid) onSave({ ...bottle, contents }); }} />)}
+      {(["breast_milk", "formula"] as const).map((contents) => <Option key={contents} label={contentWords[contents]} strong={formula ? contents === "formula" : start.contents === contents} height={64} twoColumns={twoColumns}
+        disabled={invalid} onPress={() => { if (!invalid) onSave({ ...bottle, contents, ...(contents === "formula" ? formulaAdditions(source, leftover, made) : {}) }); }} />)}
     </View>
   </Panel>;
 }
@@ -705,10 +750,11 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
       return state;
     }, undefined, flow.hold()), { recordId: record.id, onError });
   }
-  function bottle(choice: Pick<BottleChoice, "amount" | "unit" | "contents">) {
+  function bottle({ made, from_bottle, ...choice }: BottleSave) {
     const time = when();
     if (!time) return;
-    const record = careWrite("feeding", child.id, { method: "bottle", amount: choice.amount, unit: choice.unit, ...(choice.contents ? { contents: choice.contents } : {}) }, time);
+    const record = careWrite("feeding", child.id, { method: "bottle", amount: choice.amount, unit: choice.unit, ...(choice.contents ? { contents: choice.contents } : {}),
+      ...(made ? { made } : {}), ...(from_bottle ? { from_bottle } : {}) }, time);
     return save(`${choice.contents ? contentWords[choice.contents] : "Bottle"}, ${choice.amount} ${choice.unit === "oz" ? "oz" : "mL"}`,
       () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at });
   }
@@ -849,7 +895,8 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
           detail={`Still feeding since ${friendlyTime(at, now, timeZone)}`} twoColumns onPress={() => void side(choice, true)} />)}
       </View> : <Option label="Log a finished feed" detail="Start time and duration or end time" height={quickTarget} onPress={finish} />)}
     </Panel>}
-    {panel === "bottle" && <BottlePanel start={bottleStart(rows, child.id, lastAmountUnit(pendingRecords(b.state)))} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change} onSave={(choice) => void bottle(choice)} twoColumns={twoColumns} />}
+    {panel === "bottle" && <BottlePanel start={bottleStart(rows, child.id, lastAmountUnit(pendingRecords(b.state)))} usual={child.details?.bottle ?? null}
+      leftover={pastDay ? null : bottleLeftover(rows, now, child.id)} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change} onSave={(choice) => void bottle(choice)} twoColumns={twoColumns} />}
     {panel === "diaper" && <Panel title="Diaper" detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {diaperChoices.map((choice) => <Option key={choice.type} label={choice.label} twoColumns={twoColumns} onPress={() => void diaper(choice.label, choice.type)} />)}

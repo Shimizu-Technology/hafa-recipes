@@ -18,6 +18,7 @@ import {
   startingUnit, touch, typeProgress, withChildDraft, withoutRetired, babyDetailLine, type ChildForm,
 } from "@/lib/child-setup";
 import { familyTarget, heldReview, lookAlikes, readRoster, type FamilyRoster } from "../lib/child-roster";
+import { UsualBottle } from "@/components/usual-bottle";
 import { Button, Chips, Copy, Field, Notice, Row, Screen, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { ExpectingProfile } from "@/components/expecting-ask";
@@ -427,6 +428,8 @@ function ChildEditor() {
           {/* Keep the controls mounted if another parent sets or clears the birth date. */}
           {child ? <AtBirth child={child}>{birthDetails}</AtBirth> : birthDetails({ weight: false, length: false })}
         </Disclosure>}
+        {/* Saved straight away, for the whole family: not part of this screen's Save. */}
+        {here && !!child && <UsualBottle child={child} />}
         {/* Saved on its own screen, not by this one's Save. */}
         {here && !!child?.birth_date && <Row title="Birth record" detail="Hospital papers and photos, Apgar, blood type and going home"
           icon="document-text-outline" onPress={() => router.push({ pathname: "/birth-record", params: { id: child.id } })} />}

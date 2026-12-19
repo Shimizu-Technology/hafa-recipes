@@ -2652,3 +2652,78 @@ describe("a diaper with a photo: Add photo & details", () => {
     expect(texts().some((text) => /photo/i.test(text))).toBe(false);
   });
 });
+
+describe("bottle good for", () => {
+  const usual = { bottle: { amount: 60, unit: "ml" as const } };
+  const drankField = () => renderer!.root.findAll((n) => String(n.type) === "TextInput" && /^Drank in /.test(n.props.accessibilityLabel))[0];
+  const chosen = (label: string) => target(label)?.props.accessibilityState?.selected;
+  beforeEach(() => { Object.assign(child, { details: usual }); });
+  afterEach(() => { delete (child as { details?: unknown }).details; });
+
+  it("makes a new bottle from the usual size, then logs from the leftover without restarting its hour", async () => {
+    setup();
+    const rows: BabyRecord[] = [bottle("last", { amount: 35, unit: "ml", contents: "formula" }, "2026-11-04T16:00:00.000Z")];
+    await mount(rows);
+    await press("Bottle", rows);
+    // Nothing left over yet: no choice to make, and the bottle starts at the usual size.
+    expect(target("From the leftover, 25 mL")).toBeUndefined();
+    expect(texts()).toEqual(expect.arrayContaining(["Made 60 mL", "Leaves 25 mL · good for 1 hour"]));
+    expect(renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.children === "Drank")).toHaveLength(1);
+    expect(drankField().props.value).toBe("35");
+    await press("Formula", rows);
+    const first = lastSave();
+    expect(first.data).toEqual({ method: "bottle", amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } });
+
+    // Twenty minutes on, the leftover is still good: the log starts from it, with what's left as the amount.
+    vi.setSystemTime(new Date(start.getTime() + 20 * 60_000));
+    const after = [first as BabyRecord, ...rows];
+    await refresh(after);
+    await press("Bottle", after);
+    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    expect(texts()).toEqual(expect.arrayContaining(["25 mL in the bottle", "Nothing left over"]));
+    expect(drankField().props.value).toBe("25");
+    await act(async () => drankField().props.onChangeText("10"));
+    expect(texts()).toContain("Leaves 15 mL · keeps its hour");
+    await press("Formula", after);
+    expect(lastSave().data).toEqual({ method: "bottle", amount: 10, unit: "ml", contents: "formula", from_bottle: first.id });
+  });
+
+  it("a new bottle while a leftover is still good starts a new hour, and breast milk takes nothing from it", async () => {
+    setup();
+    const made = bottle("made", { amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } }, new Date(start.getTime() - 10 * 60_000).toISOString()),
+      rows = [made];
+    await mount(rows);
+    await press("Bottle", rows);
+    await press("New bottle", rows);
+    expect(chosen("New bottle")).toBe(true);
+    expect(texts()).toContain("Made 60 mL");
+    await press("More made", rows);
+    expect(texts()).toContain("Made 65 mL");
+    await press("Formula", rows);
+    expect(lastSave().data).toMatchObject({ contents: "formula", made: { amount: 65, unit: "ml" } });
+    expect(lastSave().data.from_bottle).toBeUndefined();
+    await refresh([lastSave() as BabyRecord, ...rows]);
+    await press("Bottle", rows);
+    await press("Breast milk", rows);
+    expect(lastSave().data).not.toHaveProperty("made");
+    expect(lastSave().data).not.toHaveProperty("from_bottle");
+  });
+
+  it("counts down on the last-feed card by the minute, says it once for VoiceOver, and keeps its room", async () => {
+    setup();
+    const made = bottle("made", { amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } }, new Date(start.getTime() - 18 * 60_000).toISOString());
+    const card = (rows: BabyRecord[], now: Date) => <CareGlance child={child} rows={rows} now={now} />;
+    const line = () => renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute")[0];
+    await act(async () => { renderer = create(card([made], start)); });
+    expect(line().props.children).toBe("Bottle good for 42 min · 25 mL left");
+    expect(targets()[0].props.accessibilityLabel).toMatch(/Leftover bottle, 25 milliliters, good for 42 more minutes\.$/);
+    // Nothing is announced on its own as it ticks: it's read when she reaches the card.
+    expect(renderer!.root.findAll((n) => n.props.accessibilityLiveRegion)).toHaveLength(0);
+    await act(async () => renderer!.update(card([made], new Date(start.getTime() + 42 * 60_000))));
+    expect(line().props.children).toBe("Bottle past 1 hour · Toss the 25 mL left");
+    // Gone half an hour later, with its room still held, so the card doesn't move.
+    await act(async () => renderer!.update(card([made], new Date(start.getTime() + 72 * 60_000))));
+    expect(line().props.children).toBe("");
+    expect(texts()).toContain("Bottle past 1 hour · Toss the 1000 mL left");
+  });
+});
