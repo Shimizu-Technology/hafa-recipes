@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { briskForMs, briskPullMs, changePuller, idlePullMs, maxPullBackoffMs, pullDelay, pullsFor, type ChangePullDeps } from "./change-pull";
+import { abandonable, briskForMs, briskPullMs, changePuller, idlePullMs, maxPullBackoffMs, pullDelay, pullsFor, type ChangePullDeps } from "./change-pull";
 
 const space = { id: "family", kind: "family", role: "parent", generation: 1, access_version: 1 } as never;
-let active: boolean, busy: boolean, ready: boolean, pull: ReturnType<typeof vi.fn<() => Promise<unknown>>>, settled: ReturnType<typeof vi.fn<() => void>>;
+let active: boolean, busy: boolean, ready: boolean, pull: ReturnType<typeof vi.fn<(signal: AbortSignal) => Promise<unknown>>>, settled: ReturnType<typeof vi.fn<() => void>>;
 function make(overrides: Partial<ChangePullDeps> = {}) {
   return changePuller({ now: Date.now, active: () => active, busy: () => busy, ready: () => ready, pull, settled, ...overrides });
 }
@@ -11,7 +11,7 @@ const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date("2026-12-19T08:00:00Z") });
   active = true; busy = false; ready = true;
-  pull = vi.fn<() => Promise<unknown>>(async () => undefined);
+  pull = vi.fn<(signal: AbortSignal) => Promise<unknown>>(async () => undefined);
   settled = vi.fn<() => void>();
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -234,5 +234,52 @@ describe("families that aren't live", () => {
     await wait(briskPullMs);
     expect(pull).toHaveBeenCalledTimes(1);
     pulls.close();
+  });
+});
+
+describe("leaving the front while a pull is out", () => {
+  it("lets go of it straight away, so a pass for leaving runs then, and doesn't count it as a failure", async () => {
+    let signal!: AbortSignal;
+    // A request that never answers: iOS suspending the app before it does.
+    pull.mockImplementationOnce((given) => { signal = given; return abandonable(new Promise(() => undefined), given); });
+    const pulls = make();
+    pulls.brisk();
+    await wait(briskPullMs);
+    expect(pulls.pulling()).toBe(true);
+    active = false;
+    pulls.stop();
+    expect(signal.aborted).toBe(true);
+    await wait(0);
+    expect(pulls.pulling()).toBe(false);
+    expect(settled).toHaveBeenCalledOnce();
+    expect(pulls.failures()).toBe(0);
+    expect(pulls.scheduled()).toBe(false);
+  });
+  it("aborts it when the account closes too", async () => {
+    let signal!: AbortSignal;
+    pull.mockImplementationOnce((given) => { signal = given; return new Promise(() => undefined); });
+    const pulls = make();
+    pulls.brisk();
+    await wait(briskPullMs);
+    pulls.close();
+    expect(signal.aborted).toBe(true);
+  });
+});
+
+describe("abandonable", () => {
+  it("answers as the work does while the signal holds", async () => {
+    const control = new AbortController();
+    await expect(abandonable(Promise.resolve(3), control.signal)).resolves.toBe(3);
+    await expect(abandonable(Promise.reject(Error("503")), control.signal)).rejects.toThrow("503");
+    await expect(abandonable(Promise.resolve(4))).resolves.toBe(4);
+  });
+  it("rejects as soon as the signal aborts, or at once if it already has, whatever the work does after", async () => {
+    const control = new AbortController();
+    let finish!: (value: number) => void;
+    const waiting = abandonable(new Promise<number>((done) => { finish = done; }), control.signal);
+    control.abort();
+    await expect(waiting).rejects.toThrow("left the front");
+    finish(5);
+    await expect(abandonable(Promise.resolve(6), control.signal)).rejects.toThrow("left the front");
   });
 });

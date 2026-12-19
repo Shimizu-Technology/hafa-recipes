@@ -26,14 +26,20 @@ export function useCareStats(choice: StatsChoice | null, childId: string | null)
     shown = useRef(false),
     // The read waiting for a burst of changes to settle. Any read meanwhile takes its place.
     waiting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
-    read = useCallback(() => {
+    // An asked-for read still out (focus, coming back, `refresh`), by its ticket. Doctor Summary checks its totals with one
+    // before sharing, so a read for another phone's changes never takes its place: it waits, and goes once that one is back.
+    asking = useRef(0),
+    after = useRef(false),
+    read = useCallback((changed = false) => {
       clearTimeout(waiting.current);
       waiting.current = undefined;
       if (!choice) return Promise.resolve();
       const ticket = ++asked.current, fetchedAt = new Date();
+      if (!changed) { asking.current = ticket; after.current = false; }
       setReading(true);
       return b.api.careStats(choice, childId).then(
         (stats) => {
+          answered(ticket);
           if (ticket !== asked.current) return;
           setReading(false);
           setAnswer({ key, queue, stats, fetchedAt });
@@ -41,6 +47,7 @@ export function useCareStats(choice: StatsChoice | null, childId: string | null)
         },
         // What's on screen stays, with word of when it's from.
         (e) => {
+          answered(ticket);
           if (ticket !== asked.current) return;
           setReading(false);
           setAnswer((prior) => ({ ...(prior?.key === key ? prior : { key }), error: messageFor(e) }));
@@ -48,25 +55,37 @@ export function useCareStats(choice: StatsChoice | null, childId: string | null)
     }, [key, queue]);
   const latestRead = useRef(read);
   latestRead.current = read;
+  /** Changes waited for the asked-for read: one read for them, after the usual wait. */
+  function answered(ticket: number) {
+    if (asking.current !== ticket) return;
+    asking.current = 0;
+    if (after.current) { after.current = false; readForChanges(); }
+  }
   // Only while it's on screen and the app is in front. Coming back to either reads anyway.
-  useEffect(() => {
-    if (seenTick.current === tick) return;
-    seenTick.current = tick;
-    if (!shown.current || !choice) return;
+  function readForChanges() {
+    if (!shown.current) return;
     clearTimeout(waiting.current);
     waiting.current = setTimeout(() => {
       waiting.current = undefined;
-      if (shown.current && AppState.currentState === "active") void latestRead.current();
+      if (!shown.current || AppState.currentState !== "active") return;
+      if (asking.current) after.current = true;
+      else void latestRead.current(true);
     }, statsChangeWaitMs);
+  }
+  useEffect(() => {
+    if (seenTick.current === tick) return;
+    seenTick.current = tick;
+    if (choice) readForChanges();
   }, [tick]);
   useFocusEffect(useCallback(() => {
     void read();
-    if (!choice) return () => { asked.current++; };
+    if (!choice) return () => { asked.current++; asking.current = 0; };
     shown.current = true;
     const timer = rolling ? setInterval(() => { if (AppState.currentState === "active") void read(); }, rollingPollMs) : undefined,
       back = AppState.addEventListener("change", (state) => { if (state === "active") void read(); });
-    return () => { asked.current++; shown.current = false; clearTimeout(waiting.current); waiting.current = undefined; clearInterval(timer); back.remove(); };
+    return () => { asked.current++; asking.current = 0; after.current = false; shown.current = false; clearTimeout(waiting.current); waiting.current = undefined; clearInterval(timer); back.remove(); };
   }, [read, rolling]));
-  const current = answer?.key === key ? answer : undefined;
-  return { stats: current?.stats, queueCurrent: !reading && current?.queue === queue, fetchedAt: current?.fetchedAt, error: current?.error, loading: !!choice && !current, refresh: read };
+  // Always an asked-for read, whatever a caller passes it.
+  const refresh = useCallback(() => read(), [read]), current = answer?.key === key ? answer : undefined;
+  return { stats: current?.stats, queueCurrent: !reading && current?.queue === queue, fetchedAt: current?.fetchedAt, error: current?.error, loading: !!choice && !current, refresh };
 }

@@ -135,10 +135,12 @@ export const laterChangesNotice = (later: number) =>
  */
 export function withoutChain(state: DeviceState, removed: Mutation, server?: BabyRecord | null): DeviceState {
   const gone = new Set(queuedChain(state.outbox, removed).map((m) => m.id)), id = mutationRecordId(removed),
-    made = server && removed.type !== "save" ? producedRevision(removed, server) : undefined;
+    made = server && removed.type !== "save" ? producedRevision(removed, server) : undefined,
+    // A pull can take in a newer copy between that read and this write (lib/change-pull.ts), its cursor already past it: that one stays.
+    newer = !!server && (state.records.find((r) => r.id === id)?.revision ?? -1) > server.revision;
   const noted = [...gone].reduce((next, change) => withSettled(next, change, change === removed.id && made !== undefined ? { made } : { discarded: true }), state);
   return queueRemovedUploads(state, { ...noted, outbox: state.outbox.filter((m) => !gone.has(m.id)),
-    ...(server ? { records: replaceRecord(state.records, server) } : server === null ? { records: state.records.filter((r) => r.id !== id) } : {}) });
+    ...(server && !newer ? { records: replaceRecord(state.records, server) } : server === null ? { records: state.records.filter((r) => r.id !== id) } : {}) });
 }
 /** A refused reread never changed the source revision. Keep edits made after it. */
 export function withoutRefusedRetry(state: DeviceState, id: string): DeviceState {
@@ -1120,11 +1122,35 @@ export function birthExtrasPending(server: Pick<Child, "name" | "details">, m: E
       ? value === null ? !!server.details?.hospital : Object.entries(value as HospitalDelta).some(([field, answer]) => !sameAnswer(server.details?.hospital?.[field as keyof HospitalDetails], answer))
       : !sameAnswer(server.details?.[key as keyof NonNullable<typeof m.details>], value));
 }
+/**
+ * The API's copy of a baby, read for a Discard, against the one this phone holds now. A pull can take in a newer one
+ * between that read and the write (lib/change-pull.ts), its cursor already past it: what's newer here stays, and only
+ * what the discarded change touched comes from the read.
+ */
+function discardedChild(held: Child, read: Child, touched: Partial<Child>): Child {
+  const base = held.revision > read.revision ? { ...held, ...touched } : read;
+  // Today's photos have their own revision.
+  return (held.today_revision ?? -1) > (read.today_revision ?? -1)
+    ? { ...base, today_photos: held.today_photos, today_more: held.today_more, today_revision: held.today_revision } : base;
+}
+/** `keys` of `held` as `read` has them, and gone where it has none. */
+function readKeys<T extends object>(held: T | null | undefined, read: T | null | undefined, keys: string[]): T {
+  const next: Record<string, unknown> = { ...held };
+  for (const key of keys) {
+    const value = (read as Record<string, unknown> | null | undefined)?.[key];
+    if (value === undefined) delete next[key]; else next[key] = value;
+  }
+  return next as T;
+}
 /** What a removed birth change leaves behind: what the API said, or else what it saw before. */
 export function withoutBirth(state: DeviceState, m: Extract<Mutation, { type: "child_birth" }>, server?: Child): DeviceState {
   if (!state.bootstrap) return state;
   return { ...state, bootstrap: { ...state.bootstrap,
-    children: state.bootstrap.children.map((child) => (child.id !== m.child_id ? child : server ?? { ...child, birth_date: m.previous,
+    children: state.bootstrap.children.map((child) => (child.id !== m.child_id ? child : server ? discardedChild(child, server, {
+      birth_date: server.birth_date,
+      ...(m.name ? { name: server.name } : {}),
+      ...(m.details ? { details: readKeys(child.details, server.details, Object.keys(m.details)) } : {}),
+    }) : { ...child, birth_date: m.previous,
       // The birth flow's name and answers go back with it, as they were before.
       ...(m.name && m.previous_name !== undefined ? { name: m.previous_name } : {}),
       ...(m.previous_details ? { details: Object.fromEntries(Object.entries(withBirthDetails(child.details, m.previous_details)).filter(([, value]) => value !== null)) } : {}) })) } };
@@ -1161,7 +1187,9 @@ export function withoutTracking(state: DeviceState, m: Extract<Mutation, { type:
   if (!state.bootstrap) return state;
   return { ...state, bootstrap: { ...state.bootstrap, children: state.bootstrap.children.map((child) => {
     if (child.id !== m.child_id) return child;
-    if (server) return server;
+    if (server) return discardedChild(child, server, {
+      details: { ...child.details, tracking: readKeys(child.details?.tracking, server.details?.tracking, Object.keys(m.tracking)) },
+    });
     const tracking = { ...child.details?.tracking };
     for (const [key, was] of Object.entries(m.previous)) { if (was === null) delete tracking[key]; else tracking[key] = was; }
     return { ...child, details: { ...child.details, tracking } };

@@ -165,3 +165,38 @@ describe("when another phone's changes arrive (changeTick)", () => {
     expect(careStats()).not.toHaveBeenCalled();
   });
 });
+
+describe("Doctor Summary's check of the totals before sharing (an asked-for read)", () => {
+  const arrive = async (tick: number) => { mock.baby = { ...mock.baby, changeTick: tick }; await act(async () => { renderer!.update(<Probe choice={seven} />); }); };
+  it("isn't taken over by a read for another phone's changes, which goes once it's back", async () => {
+    await mount(seven);
+    const checked = answer([day("2026-11-04", true)]);
+    let finish!: (stats: typeof checked) => void;
+    careStats().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    let verified: unknown = "pending";
+    await act(async () => { void shown.refresh().then((stats) => { verified = stats; }); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+    // Another phone's change arrives while the check is out, and its wait runs out first.
+    await arrive(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs * 2); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+    await act(async () => finish(checked));
+    expect(verified).toBe(checked);
+    expect(shown.stats).toBe(checked);
+    // Then the numbers are read again for the change that waited.
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs); });
+    expect(careStats()).toHaveBeenCalledTimes(3);
+  });
+  it("still answers when it goes out after a read for changes already started", async () => {
+    await mount(seven);
+    careStats().mockImplementationOnce(() => new Promise(() => undefined));
+    await arrive(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+    const checked = answer([day("2026-11-04", true)]);
+    careStats().mockResolvedValueOnce(checked);
+    let verified: unknown;
+    await act(async () => { verified = await shown.refresh(); });
+    expect(verified).toBe(checked);
+  });
+});

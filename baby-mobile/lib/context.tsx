@@ -138,7 +138,7 @@ import { rememberUploadDigest, uploadAsset } from "./upload-digests";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 import { bootstrapChildren, withSavedChild } from "./child-today";
 import { parentsVisitLine, readParents } from "./visits";
-import { changePuller, pullsFor } from "./change-pull";
+import { abandonable, changePuller, pullsFor } from "./change-pull";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
 interface BabyContext {
   api: BabyApi;
@@ -428,6 +428,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
     setReady(true);
     return true;
   }
+  /** Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot. */
+  function widgetsInactive() {
+    if (storageReady.current && !reauthenticating.current)
+      void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
+        () => current() && !closing.current && !deleting.current, new Date());
+  }
   function noteFailure(e: unknown) {
     if (!current() || reauthenticating.current) return;
     setUnreachable(e instanceof ApiError && e.status === 0);
@@ -439,12 +445,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     const old = ref.current.bootstrap?.generation;
     if (!(await mergeBootstrap(fresh))) return null;
     setError("");
-    if (fresh.active === false) {
-      // Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot.
-      if (storageReady.current && !reauthenticating.current)
-        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
-          () => current() && !closing.current && !deleting.current, new Date());
-    }
+    if (fresh.active === false) widgetsInactive();
     if (old !== undefined && old !== fresh.generation) await clearReminders(ownerRef.current);
     return fresh;
   }
@@ -534,18 +535,19 @@ export function BabyProvider({ children }: PropsWithChildren) {
   }
   /**
    * What other phones did. A failure is quiet: everything here stays as it is and the next pass asks from the same place.
-   * `report`: the light pull's own (lib/change-pull.ts) throws it instead, so its next pull waits longer.
+   * `light`: the light pull's own (lib/change-pull.ts). It throws a failure instead, so its next pull waits longer, and
+   * lets go as soon as the signal aborts (the app left the front), so the pass for leaving needn't wait for its request.
    */
-  async function pullChanges(report = false) {
+  async function pullChanges(light?: AbortSignal) {
     let lease = api.lease();
     // Whether the bootstrap was read again in this pull because an answer named a family it doesn't list.
     let askedBootstrap = false;
     try {
       for (let page = 0; page < changePagesPerPass; page++) {
         // A long first snapshot doesn't carry on once she's left, or under another account.
-        if (!current() || closing.current || deleting.current || AppState.currentState === "background") return;
+        if (!current() || closing.current || deleting.current || AppState.currentState === "background" || light?.aborted) return;
         const start = ref.current, arrivalVersion = start.laborArrivalVersion;
-        const held = start.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
+        const held = start.changes, answer = await abandonable(api.changes(held?.cursor ?? {}, held?.access ?? {}), light);
         // An answer that names a family this phone's bootstrap doesn't list (one just made or joined, mid-pass) is held back whole (`applyChanges`): nothing of it is taken in, and
         // nothing is committed. Read the bootstrap again, once, and ask again from the same place. If it still doesn't list it, this pull ends, never taking in half an answer, and the
         // next timed pass tries again (no rerun: that would spin). /bootstrap and /changes read the same membership, so a family that stays unlisted is a server fault: after three
@@ -557,7 +559,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
             return;
           }
           askedBootstrap = true;
-          if (!(await mergeBootstrap(await api.bootstrap()))) return;
+          if (light?.aborted) return;
+          const fresh = await abandonable(api.bootstrap(), light);
+          if (!(await mergeBootstrap(fresh))) return;
+          // No pass follows a light pull to tell the widgets, and an inactive account stops every later one before it would.
+          if (light && fresh.active === false) return void widgetsInactive();
           lease = api.lease();
           continue;
         }
@@ -600,7 +606,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       rerun.current = true;
     } catch (failure) {
       // The next pass carries on from the saved cursor.
-      if (report) throw failure;
+      if (light) throw failure;
     }
   }
   /**
@@ -1445,7 +1451,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       active: () => alive.current && AppState.currentState === "active",
       busy: () => busy.current,
       ready: () => funcs.current.pullReady(),
-      pull: () => funcs.current.pullChanges(true),
+      pull: (signal) => funcs.current.pullChanges(signal),
       settled: () => funcs.current.afterPull(),
     });
     puller.current = pulls;

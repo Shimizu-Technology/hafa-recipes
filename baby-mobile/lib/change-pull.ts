@@ -32,8 +32,11 @@ export type ChangePullDeps = {
   busy: () => boolean;
   /** Signed in, online, a bootstrap held and families live: the pull would have something to ask. */
   ready: () => boolean;
-  /** Rejects when the pull failed, so the next one waits longer. */
-  pull: () => Promise<unknown>;
+  /**
+   * Rejects when the pull failed, so the next one waits longer. `signal` aborts when the app leaves the front: the pull lets
+   * go of what it's waiting for then (`abandonable`), so the pass for leaving runs straight away, not after its request.
+   */
+  pull: (signal: AbortSignal) => Promise<unknown>;
   /** After a pull, once it's no longer `pulling()`: run whatever pass asked to run meanwhile. */
   settled?: () => void;
 };
@@ -41,6 +44,8 @@ export type ChangePullDeps = {
 export function changePuller(deps: ChangePullDeps) {
   // `failures`: pulls in a row that failed. Capped well past where the wait stops growing.
   let timer: ReturnType<typeof setTimeout> | undefined, briskUntil = 0, running = false, closed = false, due = 0, failures = 0;
+  // The pull that's out, to let go of it on leaving.
+  let out: AbortController | undefined;
   function schedule() {
     clearTimeout(timer);
     timer = undefined;
@@ -54,14 +59,17 @@ export function changePuller(deps: ChangePullDeps) {
     if (closed || !deps.active()) return;
     if (running || deps.busy() || !deps.ready()) return schedule();
     running = true;
+    const mine = out = new AbortController();
     try {
-      await deps.pull();
+      await deps.pull(mine.signal);
       failures = 0;
     } catch {
-      // Quiet: the next pull, or the next pass, asks again from the same cursor, after a longer wait.
-      failures = Math.min(failures + 1, 16);
+      // Quiet: the next pull, or the next pass, asks again from the same cursor, after a longer wait. One let go of on
+      // leaving didn't fail.
+      if (!mine.signal.aborted) failures = Math.min(failures + 1, 16);
     }
     finally {
+      if (out === mine) out = undefined;
       running = false;
       deps.settled?.();
       schedule();
@@ -80,16 +88,18 @@ export function changePuller(deps: ChangePullDeps) {
     rested() {
       if (!running && timer !== undefined) schedule();
     },
-    /** Going to the background, or this account closing: nothing more until `brisk`. */
+    /** Going to the background, or this account closing: nothing more until `brisk`, and a pull that's out lets go. */
     stop() {
       clearTimeout(timer);
       timer = undefined;
+      out?.abort();
     },
     /** This account is done here: no pull is ever scheduled again. */
     close() {
       closed = true;
       clearTimeout(timer);
       timer = undefined;
+      out?.abort();
     },
     /** A pull is out now. A pass asked for meanwhile waits for it, and `settled` runs it. */
     pulling: () => running,
@@ -98,4 +108,24 @@ export function changePuller(deps: ChangePullDeps) {
     /** For tests and diagnostics: pulls in a row that failed. */
     failures: () => failures,
   };
+}
+
+/** Why `abandonable` let go. */
+export const abandoned = () => new Error("The light pull stopped: the app left the front.");
+
+/**
+ * `work`, or a rejection as soon as `signal` aborts. The request itself goes on, and whatever it answers is dropped: the
+ * pull asks again from the same cursor next time.
+ */
+export function abandonable<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  if (signal.aborted) {
+    work.catch(() => undefined);
+    return Promise.reject(abandoned());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(abandoned());
+    signal.addEventListener("abort", stop);
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
 }

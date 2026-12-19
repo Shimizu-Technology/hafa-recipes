@@ -4349,20 +4349,61 @@ describe("the light pull between passes (lib/change-pull.ts)", () => {
     await answerIt();
     expect(passes()).toBe(before + 1);
   });
-  it("sends what was held for Undo when she leaves mid-pull, once the pull answers, though the app is in the background", async () => {
+  it("sends what was held for Undo when she leaves mid-pull straight away, letting go of the pull, in case iOS suspends the app before it answers", async () => {
     mock.api.remove = vi.fn(async () => undefined);
     await mount(); await wait(0);
     await act(async () => { await removeCare(baby, diaper("mine"), 30_000); await settle(); });
     await wait(0);
-    const answerIt = holdNextPull();
+    const answerIt = holdNextPull({ ...quiet, cursor: { p: 4, f: 3 }, spaces: [space("p", 4, [{ ...diaper("late"), seq: 4, entity: "record" }]), space("f")] });
     await wait(3_000);
     expect(mock.api.remove).not.toHaveBeenCalled();
     (AppState as { currentState: string }).currentState = "background";
     await act(async () => { mock.foreground!("background"); await settle(); });
-    expect(mock.api.remove).not.toHaveBeenCalled();
-    await answerIt();
+    await wait(0);
     expect(mock.api.remove).toHaveBeenCalledOnce();
     expect(baby.state.outbox).toEqual([]);
+    // What the pull it let go of answers afterwards is dropped: the next pull asks again from the same cursor.
+    await answerIt();
+    expect(baby.state.records.map((row) => row.id)).not.toContain("late");
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+  });
+  it("asks for no more pages once the app leaves the front mid-pull, even only inactive", async () => {
+    const answerIt = await pullOut({ ...quiet, has_more: true, cursor: { p: 4, f: 3 }, spaces: [space("p", 4, [], { has_more: true }), space("f")] });
+    const before = pulls();
+    (AppState as { currentState: string }).currentState = "inactive";
+    await act(async () => { mock.foreground!("inactive"); await settle(); });
+    await answerIt();
+    await wait(0);
+    expect(pulls()).toBe(before);
+  });
+  it("tells the widgets when a light pull's bootstrap finds Baby data erased on another phone", async () => {
+    // An answer naming a family this phone doesn't list sends the pull to the bootstrap, which says the account is closed.
+    const answerIt = await pullOut({ ...quiet, cursor: { ...quiet.cursor, g: 3 }, spaces: [...quiet.spaces, space("g")] });
+    mock.api.bootstrap.mockResolvedValueOnce({ ...live, active: false });
+    care.publish.mockClear();
+    await answerIt();
+    expect(mock.api.bootstrap).toHaveBeenCalled();
+    expect(baby.state.bootstrap).toMatchObject({ active: false });
+    expect(care.publish).toHaveBeenCalled();
+    expect(care.publish.mock.calls.at(-1)![0].bootstrap).toMatchObject({ active: false });
+    expect(care.publish.mock.calls.at(-1)![4]).toBeInstanceOf(Date);
+  });
+  it.each([
+    ["the pull takes in a newer copy between Discard's read and its write", 1],
+    ["Discard's read comes after the pull took the newer copy in", 2],
+  ])("keeps the newer entry when %s", async (_, readRevision) => {
+    const queued = { id: "q", generation: 1, space_id: "p", type: "save", files: [], sent: true, record: { ...diaper("mine"), title: "Mine, edited" } };
+    mock.saved = { ...mock.saved!, outbox: [queued] } as unknown as DeviceState;
+    mock.api.save = vi.fn(async () => { throw new ApiError("Unavailable", 503); });
+    const newer = { ...diaper("mine"), revision: 2, title: "From the other phone" },
+      answerIt = await pullOut({ ...quiet, cursor: { p: 4, f: 3 }, spaces: [space("p", 4, [{ ...newer, seq: 4, entity: "record" }]), space("f")] });
+    // What Discard read from the API, before or after the pull took the newer copy in.
+    const read = readRevision === 1 ? diaper("mine") : newer;
+    await answerIt();
+    expect(baby.state.records.find((row) => row.id === "mine")).toMatchObject({ revision: 2 });
+    await act(async () => { await baby.discardQueued("q", read as never); await settle(); });
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.records.find((row) => row.id === "mine")).toMatchObject({ revision: 2, title: "From the other phone" });
   });
   it("lets her discard a queued change while it's out", async () => {
     const queued = { id: "q", generation: 1, space_id: "p", type: "save", files: [], record: diaper("new") };
