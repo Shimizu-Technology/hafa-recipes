@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bottleGoodFor, bottleLeftover, expiredShowsFor, formulaAdditions, leftAfter, leftoverLine, leftoverRoom, leftoverSpoken, sourceStart } from "./bottle-leftover";
+import { bottleFits, bottleGoodFor, bottleLeftover, expiredShowsFor, formulaAdditions, leftAfter, leftoverAt, leftoverLine, leftoverRoom, leftoverSpoken, sourceStart } from "./bottle-leftover";
 import type { BabyRecord, RecordData } from "./models";
 
 const start = Date.parse("2026-12-19T10:00:00Z"), minute = 60_000;
@@ -37,6 +37,29 @@ describe("bottleLeftover", () => {
     expect(bottleLeftover([formula(5, 35, "ml", made60)], after(0), "a")).toMatchObject({ msLeft: bottleGoodFor, expired: false });
     expect(leftoverLine(bottleLeftover([formula(5, 35, "ml", made60)], after(0), "a")!)).toBe("Bottle good for 60 min · 25 mL left");
     expect(bottleLeftover([formula(-120, 35, "ml", made60)], after(0), "a")).toBeNull();
+  });
+
+  it("ignores a bottle dated well ahead, so a typo'd time can't stretch the hour or hide the bottle in hand", () => {
+    const real = formula(0, 35, "ml", made60), typo = formula(180, 20, "ml", { made: { amount: 90, unit: "ml" } });
+    expect(bottleLeftover([real, typo], after(30), "a")).toMatchObject({ bottleId: real.id, amount: 25, goodUntil: after(60).toISOString() });
+    expect(bottleLeftover([typo], after(30), "a")).toBeNull();
+    // Nor does a leftover feed dated ahead take from it yet.
+    expect(bottleLeftover([real, formula(180, 20, "ml", { from_bottle: real.id })], after(30), "a")?.amount).toBe(25);
+    // Up to five minutes ahead is a phone's clock, and counts.
+    expect(bottleLeftover([real, formula(35, 20, "ml", { made: { amount: 90, unit: "ml" } })], after(30), "a")).toMatchObject({ amount: 70 });
+    expect(bottleLeftover([real, formula(36, 20, "ml", { made: { amount: 90, unit: "ml" } })], after(30), "a")).toMatchObject({ bottleId: real.id });
+  });
+
+  it("keeps a mL leftover's tenth, as amounts are logged, and says one in the singular", () => {
+    const left = bottleLeftover([formula(0, 59.5, "ml", made60)], after(1), "a")!;
+    expect(left.amount).toBe(0.5);
+    expect(leftoverLine(left)).toBe("Bottle good for 59 min · 0.5 mL left");
+    expect(leftoverSpoken(bottleLeftover([formula(0, 59, "ml", made60)], after(1), "a")!)).toBe("Leftover bottle, 1 milliliter, good for 59 more minutes.");
+    expect(leftoverSpoken(bottleLeftover([formula(0, 1, "oz", { made: { amount: 2, unit: "oz" } })], after(1), "a")!)).toBe("Leftover bottle, 1 ounce, good for 59 more minutes.");
+    // The biggest leftover there can be still fits the line's room.
+    const most = bottleLeftover([formula(0, 0.1, "ml", { made: { amount: 1000, unit: "ml" } })], after(61), "a")!;
+    expect(leftoverLine(most)).toBe("Bottle past 1 hour · Toss the 999.9 mL left");
+    expect(leftoverLine(most).length).toBeLessThanOrEqual(leftoverRoom.length);
   });
 
   it("converts what she drank into the bottle's own unit", () => {
@@ -84,7 +107,7 @@ describe("bottleLeftover", () => {
 });
 
 describe("the log's from-leftover choice", () => {
-  const bottle = formula(0, 35, "ml", made60), left = bottleLeftover([bottle], after(30), "a")!;
+  const bottle = formula(0, 35, "ml", made60), left = bottleLeftover([bottle], after(30), "a")!, size = { amount: 60, unit: "ml" as const };
 
   it("starts from the leftover while it's good, and a new bottle otherwise", () => {
     expect(sourceStart(left)).toBe("leftover");
@@ -93,18 +116,39 @@ describe("the log's from-leftover choice", () => {
   });
 
   it("links a feed from the leftover, and gives a new bottle its size", () => {
-    expect(formulaAdditions("leftover", left, { amount: 60, unit: "ml" })).toEqual({ from_bottle: bottle.id });
-    expect(formulaAdditions("new", left, { amount: 2, unit: "oz" })).toEqual({ made: { amount: 2, unit: "oz" } });
-    // Past the hour while the log was open: it's a new bottle, never one from formula that's gone off.
-    expect(formulaAdditions("leftover", bottleLeftover([bottle], after(61), "a"), { amount: 60, unit: "ml" })).toEqual({ made: { amount: 60, unit: "ml" } });
-    expect(formulaAdditions("new", null, null)).toEqual({});
+    expect(formulaAdditions(bottle.id, size, [bottle], after(30), "a")).toEqual({ from_bottle: bottle.id });
+    expect(formulaAdditions(null, { amount: 2, unit: "oz" }, [bottle], after(30), "a")).toEqual({ made: { amount: 2, unit: "oz" } });
+    expect(formulaAdditions(null, null, [], after(30), "a")).toEqual({});
+    // A size the API won't keep is left off, so the feed still saves.
+    expect(formulaAdditions(null, { amount: 35, unit: "oz" }, [], after(30), "a")).toEqual({});
+  });
+
+  it("is checked as it saves: past the hour, or its bottle gone or replaced, it's a new bottle", () => {
+    // Open past the hour: never formula that's gone off.
+    expect(formulaAdditions(bottle.id, size, [bottle], after(60), "a")).toEqual({ made: size });
+    // Deleted or undone on the other phone.
+    expect(formulaAdditions(bottle.id, size, [], after(30), "a")).toEqual({ made: size });
+    // Replaced by a newer bottle there.
+    expect(formulaAdditions(bottle.id, size, [bottle, formula(20, 30, "ml", made60)], after(30), "a")).toEqual({ made: size });
+    // Moved back before the bottle was made, or out of its hour.
+    expect(formulaAdditions(bottle.id, size, [bottle], after(-5), "a")).toEqual({ made: size });
+    expect(leftoverAt([bottle], after(-5), "a")).toBeNull();
+    expect(leftoverAt([bottle], after(59), "a")).toMatchObject({ bottleId: bottle.id });
+    expect(leftoverAt([bottle], after(59), "a", "other")).toBeNull();
+    // Another baby's bottle is never this one's leftover.
+    expect(formulaAdditions(bottle.id, size, [bottle], after(30), "b")).toEqual({ made: size });
   });
 
   it("a feed from the leftover takes from it and doesn't restart the hour; a new bottle replaces it", () => {
-    const from = formula(30, 10, "ml", formulaAdditions("leftover", left, { amount: 60, unit: "ml" }));
+    const from = formula(30, 10, "ml", formulaAdditions(bottle.id, size, [bottle], after(30), "a"));
     expect(bottleLeftover([bottle, from], after(31), "a")).toMatchObject({ amount: 15, goodUntil: after(60).toISOString() });
-    const fresh = formula(30, 40, "ml", formulaAdditions("new", left, { amount: 60, unit: "ml" }));
+    const fresh = formula(30, 40, "ml", formulaAdditions(null, size, [bottle], after(30), "a"));
     expect(bottleLeftover([bottle, fresh], after(31), "a")).toMatchObject({ bottleId: fresh.id, amount: 20, goodUntil: after(90).toISOString() });
+  });
+
+  it("knows the sizes the API keeps", () => {
+    expect([bottleFits({ amount: 1000, unit: "ml" }), bottleFits({ amount: 1001, unit: "ml" }), bottleFits({ amount: 34, unit: "oz" }),
+      bottleFits({ amount: 34.5, unit: "oz" }), bottleFits({ amount: 0, unit: "ml" })]).toEqual([true, false, true, false, false]);
   });
 
   it("works out what a new bottle leaves as she changes what she drank, across units", () => {

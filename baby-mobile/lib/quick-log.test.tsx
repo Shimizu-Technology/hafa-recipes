@@ -2702,9 +2702,10 @@ describe("bottle good for", () => {
     await press("Formula", rows);
     expect(lastSave().data).toMatchObject({ contents: "formula", made: { amount: 65, unit: "ml" } });
     expect(lastSave().data.from_bottle).toBeUndefined();
-    await refresh([lastSave() as BabyRecord, ...rows]);
-    await press("Bottle", rows);
-    await press("Breast milk", rows);
+    const refreshed = [lastSave() as BabyRecord, ...rows];
+    await refresh(refreshed);
+    await press("Bottle", refreshed);
+    await press("Breast milk", refreshed);
     expect(lastSave().data).not.toHaveProperty("made");
     expect(lastSave().data).not.toHaveProperty("from_bottle");
   });
@@ -2724,6 +2725,99 @@ describe("bottle good for", () => {
     // Gone half an hour later, with its room still held, so the card doesn't move.
     await act(async () => renderer!.update(card([made], new Date(start.getTime() + 72 * 60_000))));
     expect(line().props.children).toBe("");
-    expect(texts()).toContain("Bottle past 1 hour · Toss the 1000 mL left");
+    expect(texts()).toContain("Bottle past 1 hour · Toss the 999.99 mL left");
+  });
+
+  // A bottle made 50 minutes ago: 25 mL left, good for 10 more minutes.
+  const madeAgo = (minutes: number, id = "made") => bottle(id, { amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } },
+    new Date(start.getTime() - minutes * 60_000).toISOString());
+  const later = async (minutes: number, rows: BabyRecord[]) => { vi.setSystemTime(new Date(start.getTime() + minutes * 60_000)); await refresh(rows); };
+
+  it("left open past the hour, it saves as a new bottle, never from formula that's gone off", async () => {
+    setup();
+    const rows = [madeAgo(50)];
+    await mount(rows);
+    await press("Bottle", rows);
+    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    await later(15, rows);
+    // Still on screen, so nothing moves under her thumb, but the save is checked against the clock.
+    expect(target("From the leftover, 25 mL")).toBeDefined();
+    await press("Formula", rows);
+    expect(lastSave().data).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } });
+  });
+
+  it("the other phone deleted or replaced the bottle while the log was open: a new bottle", async () => {
+    for (const change of ["deleted", "replaced"] as const) {
+      setup();
+      const rows = [madeAgo(30)];
+      await mount(rows);
+      await press("Bottle", rows);
+      expect(chosen("From the leftover, 25 mL")).toBe(true);
+      const now = change === "deleted" ? [] : [madeAgo(1, "theirs"), ...rows];
+      await refresh(now);
+      await press("Formula", now);
+      expect(lastSave().data, change).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } });
+      await act(async () => renderer!.unmount());
+    }
+  });
+
+  it("what she typed for one bottle doesn't stay when she switches to the other", async () => {
+    setup();
+    const rows = [madeAgo(30)];
+    await mount(rows);
+    await press("Bottle", rows);
+    await act(async () => drankField().props.onChangeText("12"));
+    expect(drankField().props.value).toBe("12");
+    await press("New bottle", rows);
+    expect(drankField().props.value).toBe("35");
+    await act(async () => drankField().props.onChangeText("40"));
+    await press("From the leftover, 25 mL", rows);
+    expect(drankField().props.value).toBe("25");
+    await press("Formula", rows);
+    expect(lastSave().data).toMatchObject({ amount: 25, from_bottle: "made" });
+  });
+
+  it("a time moved out of the bottle's hour isn't offered its leftover, nor called good for an hour that's gone", async () => {
+    setup();
+    const rows = [madeAgo(40)];
+    await mount(rows);
+    await press("Bottle", rows);
+    await press("Change time, Now", rows);
+    await press("30 min ago", rows);
+    // Ten minutes after the bottle was made: still its hour.
+    expect(target("From the leftover, 25 mL")).toBeDefined();
+    await press("Change time", rows);
+    await press("1 hour ago", rows);
+    // Before the bottle was made: there was no leftover then.
+    expect(target("From the leftover, 25 mL")).toBeUndefined();
+    // Drank starts again for a new bottle, as if she'd chosen it.
+    expect(drankField().props.value).toBe("35");
+    expect(texts()).toEqual(expect.arrayContaining(["Made 60 mL", "Leaves 25 mL · past 1 hour"]));
+    expect(texts()).not.toContain("Leaves 25 mL · good for 1 hour");
+    await press("Formula", rows);
+    expect(lastSave().occurred_at).toBe(new Date(start.getTime() - 60 * 60_000).toISOString());
+    expect(lastSave().data).toEqual({ method: "bottle", amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } });
+  });
+
+  it("the very first bottle starts at the usual size, and its size line holds its room either way", async () => {
+    setup();
+    Object.assign(child, { details: { bottle: { amount: 4, unit: "oz" } } });
+    await mount();
+    await press("Bottle");
+    expect(drankField().props.value).toBe("4");
+    expect(drankField().props.accessibilityLabel).toBe("Drank in oz");
+    expect(texts()).toEqual(expect.arrayContaining(["Made 4 oz", "999.99 mL in the bottle"]));
+    // More made stops at the most the API keeps.
+    for (let i = 0; i < 200; i++) await act(async () => target("More made")!.props.onPress());
+    await refresh();
+    expect(texts()).toContain("Made 34 oz");
+  });
+
+  it("the leftover choice grows only as far as the log's other words", async () => {
+    setup();
+    const rows = [madeAgo(30)];
+    await mount(rows);
+    await press("Bottle", rows);
+    expect(renderer!.root.findAll((n) => n.props.label === "Formula" && Array.isArray(n.props.options))[0].props.limit).toBe(statusTextLimit);
   });
 });
