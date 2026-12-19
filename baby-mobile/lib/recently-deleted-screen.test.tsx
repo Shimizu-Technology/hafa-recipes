@@ -54,6 +54,10 @@ describe("Recently Deleted", () => {
     expect(all("Image")).toHaveLength(1);
     expect(words()[0]).toBe("Moments, notes and photos deleted in the last 21 days stay here, then they’re erased. Both parents see what’s deleted from your family.");
     expect(words()).toContain("Moment b");
+    // Its strip stays one line and shrinks to fit at the largest text, never "30 days l…".
+    const strips = all("Text").filter((n) => /days? left$/.test(String(n.props.children)));
+    expect(strips.length).toBeGreaterThan(0);
+    expect(strips.every((n) => n.props.numberOfLines === 1 && n.props.adjustsFontSizeToFit === true)).toBe(true);
   });
   it("tells a caregiver they see only their own", async () => {
     setup({ role: "caregiver" });

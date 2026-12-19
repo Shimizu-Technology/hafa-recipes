@@ -305,7 +305,7 @@ function DeletedList() {
 function DeletedTile({ item, timeZone, onPress }: { item: TrashItem; timeZone?: string; onPress: () => void }) {
   const b = useBaby(), c = useColors(), photo = item.files.find((file) => file.mime_type.startsWith("image/")),
     [token, setToken] = useState<string | null>(() => peekFileToken(b)), [broken, setBroken] = useState(false),
-    // The strip fits its days left; VoiceOver and the sheet read the deletion date too.
+    // The strip shows its days left, shrunk to fit; VoiceOver and the sheet read the deletion date too.
     left = daysLeft(item.purge_after, Date.now()), when = trashWhen(item, Date.now(), timeZone);
   useEffect(() => {
     let active = true;
@@ -326,7 +326,8 @@ function DeletedTile({ item, timeZone, onPress }: { item: TrashItem; timeZone?: 
           <Copy kind="small" lines={3}>{words}</Copy>
         </View>}
       <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 6, paddingVertical: 3, backgroundColor: "rgba(0,0,0,0.45)" }}>
-        <Text numberOfLines={1} maxFontSizeMultiplier={1.5} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: "#fff" }}>{left}</Text>
+        {/* One line that shrinks to fit at the largest text, so "30 days left" never ends in "l…". */}
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={1.5} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: "#fff" }}>{left}</Text>
       </View>
     </PressTarget>
   </View>;

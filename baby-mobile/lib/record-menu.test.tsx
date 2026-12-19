@@ -504,7 +504,7 @@ describe("Recently Deleted (review, Dec 11)", () => {
     rememberAttachmentType("v2", "application/pdf");
     const bootstrap = { recently_deleted: { days: 30, deleted_entry_photos: true }, spaces: [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }] } as any;
     const visit = { ...row("event"), space_id: "fam", data: { attachment_ids: ["v1", "v2"] } } as BabyRecord;
-    expect(deleteDetail(visit, bootstrap)).toBe("The event is deleted for good. Photos used elsewhere stay there. A parent can recover unprotected photos saved only here from Recently Deleted for 30 days. Other files are deleted with it.");
+    expect(deleteDetail(visit, bootstrap)).toBe("The entry is deleted for good. Photos used elsewhere stay there. A parent can recover unprotected photos saved only here from Recently Deleted for 30 days. Other files are deleted with it.");
     expect(deleteDetail(visit, bootstrap, [{ mime_type: "image/png" }])).toContain("Files that haven’t finished uploading may be lost.");
     const paper = { ...visit, data: { attachment_ids: ["v2"] } } as BabyRecord;
     expect(deleteDetail(paper, bootstrap)).toBe("This entry and its files are deleted for good.");

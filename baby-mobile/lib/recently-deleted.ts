@@ -16,8 +16,9 @@ export const goesToRecentlyDeleted = (bootstrap: Pick<Bootstrap, "recently_delet
 export const keepsPhotosApart = (bootstrap: Pick<Bootstrap, "recently_deleted"> | null | undefined, kind: Kind) =>
   bootstrap?.recently_deleted?.deleted_entry_photos === true && !keptKinds.includes(kind);
 
-/** "feed", "diaper", "event": what a deleted entry was, mid-sentence. Never a label she typed. */
-export const entryNoun = (kind: Kind) => kind === "feeding" ? "feed" : kindWord(kind).toLowerCase();
+/** "feed", "diaper": what a deleted entry was, mid-sentence. Never a label she typed. A visit or appointment isn't
+ * an "event" to her, so those are an entry. */
+export const entryNoun = (kind: Kind) => kind === "feeding" ? "feed" : kind === "event" ? "entry" : kindWord(kind).toLowerCase();
 
 /** Another entry or import can still use a photo when the queued delete reaches the server. */
 export function keptPhotosNote(kind: Kind, days: number, saved: number, photos: number, family: boolean) {
