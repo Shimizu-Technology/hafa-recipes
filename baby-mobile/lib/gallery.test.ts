@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { filterItems, galleryItems, galleryReadRevisions, mergeRows, sourceOf } from "./gallery";
-import { rememberAttachmentType } from "./concerns";
+import { filterItems, galleryItems, galleryKinds, galleryReadRevisions, mergeRows, sourceOf, sourceWords } from "./gallery";
+import { photoWords, rememberAttachmentType } from "./concerns";
+import { canShow } from "./today-photos";
 import type { BabyRecord, Bootstrap, RecordData } from "./models";
 
 const row = (id: string, kind: BabyRecord["kind"], data: RecordData, more: Partial<BabyRecord> = {}): BabyRecord => ({
@@ -30,6 +31,18 @@ describe("Photos & papers", () => {
   it("names each entry's place", () => {
     expect(kinds.map(sourceOf)).toEqual(["diaper", "concern", "journal", "moment", "moment", "milestone", "milestone", "visit", "birth"]);
     expect(sourceOf(row("feed", "feeding", {}))).toBeUndefined();
+  });
+  it("#1242: keeps a saved bottle's photos in its order for a parent, under Feeds, off Today, and never a caregiver's", () => {
+    const bottle = row("bottle", "feeding", { method: "bottle", amount: 90, unit: "ml" }, { occurred_at: "2026-12-06T00:00:00Z" });
+    bottle.data.attachment_ids = ["b2", "b1"];
+    const nursing = row("nursing", "feeding", { method: "breast", side: "left" });
+    expect([sourceOf(bottle), sourceOf(nursing), sourceWords.feed]).toEqual(["feed", undefined, "Feeds"]);
+    expect(galleryKinds).toContain("feeding");
+    expect(ids([bottle, nursing], "parent")).toEqual(["b2", "b1"]);
+    expect(ids([bottle], "caregiver")).toEqual([]);
+    const items = galleryItems([bottle], boot("parent"), "mia", new Set());
+    expect(items.map((item) => [item.source, canShow(item)])).toEqual([["feed", false], ["feed", false]]);
+    expect([photoWords(bottle), photoWords(nursing)]).toEqual(["2 photos", ""]);
   });
   it("shows a parent every kind, for this baby only, newest first, each file once", () => {
     const rows = [...kinds, row("other-baby", "diaper", {}, { child_id: "leo" }), row("newer", "diaper", {}, { occurred_at: "2026-12-05T00:00:00Z", data: { attachment_ids: ["moment-file", "newer-file"] } })];

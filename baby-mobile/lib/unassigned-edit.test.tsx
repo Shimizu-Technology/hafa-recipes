@@ -30,6 +30,7 @@ vi.mock("@/components/event-fields", () => ({ EventFields: "EventFields" }));
 vi.mock("@/components/visit-sections", () => ({ QuestionVisit: "QuestionVisit" }));
 vi.mock("@/components/log-fields", () => ({ LogFields: "LogFields", formFrom: () => ({}), formData: () => ({}) }));
 vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening", Row: "Row", RowLine: "RowLine", SwitchRow: "SwitchRow" }));
+vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 vi.mock("@/components/date-field", () => import("../components/date-field"));
 const ui = vi.hoisted(() => ({ fonts: {}, KeyboardDone: "KeyboardDone", typeScale: {}, radii: {}, tap: () => undefined, Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", FilterChips: "FilterChips", Choice: "Choice", Copy: "Copy", Field: "Field", Loading: "Loading", Notice: "Notice", Section: "Section",
   Screen: ({ children, footer }: { children: unknown; footer?: unknown }) => [children, footer], useToast: () => mock.toast, useColors: () => ({}) }));

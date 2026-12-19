@@ -52,7 +52,7 @@ vi.mock("@/components/collection-sources", () => ({ CollectionSources: "Collecti
 vi.mock("../components/log-fields", () => ({ LogFields: "LogFields" }));
 vi.mock("../lib/use-open-journal", () => ({ useOpenJournal: () => vi.fn() }));
 const ui = vi.hoisted(() => ({
-  Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", FilterChips: "FilterChips", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget",
+  Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", FilterChips: "FilterChips", Icon: "Icon", KeyboardDone: "KeyboardDone", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget",
   Screen: "Screen", Section: "Section", TopBar: ({ trailing }: { trailing: unknown }) => trailing, fonts: {}, radii: {}, space: { header: 16 }, sectionHeadingLimit: 2.2, typeScale: { title1: {}, title2: {}, body: {}, caption: {} }, tap: vi.fn(),
   useColors: () => ({ accentText: "clay", muted: "muted", text: "text", background: "ground", soft: "soft", border: "line", action: "cocoa", onAction: "sand", scrim: "scrim" }),
   useToast: () => scope.toast,
@@ -694,6 +694,56 @@ it("#977: taking off a diaper photo that already uploaded takes its upload off w
   const saved = account.state.outbox.at(-1);
   expect(saved.files).toEqual([]);
   expect(saved.record.data.attachment_ids).toEqual(["kept"]);
+});
+describe("#1242: a saved bottle's album", () => {
+  const titled = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title);
+  const labelled = (label: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.accessibilityLabel === label)[0];
+  const photos = () => renderer!.root.findAll((node) => String(node.type) === "Section" && node.props.title === "Photos");
+  const feed = (data: BabyRecord["data"], over: Partial<BabyRecord> = {}) => entry({ id: "f", kind: "feeding", title: "", body: "Finished it slowly",
+    child_id: "baby", data, ...over });
+  const save = async (account: any) => {
+    const footer = renderer!.root.findAll((node) => String(node.type) === "Screen")[0].props.footer;
+    await act(async () => footer.props.onPress());
+    await act(async () => { await account.drain(); });
+  };
+  const pictures = (account: any) => Object.assign(account.api, { attachment: vi.fn(async () => ({ mime_type: "image/jpeg" })),
+    attachmentUrl: () => "https://api/pic", fileHeaders: () => ({}) }, account.getToken = async () => "token");
+  it("keeps the order she sets, takes one off out loud, and leaves the feed and its note as they were", async () => {
+    const account = setup([feed({ method: "bottle", amount: 90, unit: "ml", attachment_ids: ["p1", "p2", "p3"] })], {}, [{ id: "baby", name: "Mia", revision: 1 }]);
+    pictures(account);
+    scope.params = { id: "f", kind: "feeding" };
+    await open();
+    expect(photos()).toHaveLength(1);
+    expect(["Take photo", "Choose photos"].every((title) => photos()[0].findAll((node) => node.props.title === title).length)).toBe(true);
+    expect(photos()[0].findAll((node) => node.props.title === "Files")).toHaveLength(0);
+    // Every photo keeps a Move earlier in the same place, the first one's disabled, so nothing shifts after a tap.
+    expect(titled("Move earlier").map((node) => node.props.disabled)).toEqual([true, false, false]);
+    await act(async () => labelled("Move photo 3 earlier").props.onPress());
+    await act(async () => labelled("Remove photo 1 from this feed").props.onPress());
+    expect(titled("Move earlier").map((node) => node.props.disabled)).toEqual([true, false]);
+    await save(account);
+    expect(account.state.outbox.at(-1).record).toMatchObject({ kind: "feeding", body: "Finished it slowly",
+      data: { method: "bottle", amount: 90, unit: "ml", attachment_ids: ["p3", "p2"] } });
+  });
+  it("offers none on a nursing feed or to a caregiver, and won't turn a pictured bottle into a nursing feed", async () => {
+    setup([feed({ method: "breast", side: "left" })], {}, [{ id: "baby", name: "Mia", revision: 1 }]);
+    scope.params = { id: "f", kind: "feeding" };
+    await open();
+    expect(photos()).toHaveLength(0);
+    await act(async () => renderer!.unmount());
+    const helper = setup([feed({ method: "bottle", amount: 90, unit: "ml" }, { space_id: "fam" })], {}, [{ id: "baby", name: "Mia", revision: 1 }]);
+    helper.state.bootstrap = { ...helper.state.bootstrap, spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 1 }] };
+    await open();
+    expect(photos()).toHaveLength(0);
+    await act(async () => renderer!.unmount());
+    const account = setup([feed({ method: "bottle", amount: 90, unit: "ml", attachment_ids: ["p1"] })], {}, [{ id: "baby", name: "Mia", revision: 1 }]);
+    pictures(account);
+    await open();
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Feeding method")[0].props.onChange("breast"));
+    await save(account);
+    expect(account.state.outbox).toHaveLength(0);
+    expect(scope.toast).toHaveBeenLastCalledWith("Take this feed’s photos off before changing it from a bottle.");
+  });
 });
 describe("#996: a photo taken off a milestone edit that kept no list", () => {
   const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];

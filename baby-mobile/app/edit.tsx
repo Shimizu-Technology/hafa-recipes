@@ -1,6 +1,7 @@
 import { FeedTiming } from "../components/feed-timing";
 import { feedInterval, prepareFeed, timingForEdit } from "../lib/feed-timing";
 import { PhotoPreview } from "../components/photo-preview";
+import { SavedThumb } from "../components/saved-thumb";
 import { snapshotVisit, pregnancyForVisit, visitHasWeeks } from "../lib/prenatal";
 import { useSaveBeforeReload } from "../lib/offline-account";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -38,7 +39,7 @@ import { ensureAiConsent } from "../lib/ai-consent";
 import { staysWithBaby } from "../lib/well-visits";
 import { dataFrom, formFrom, logTitle, moreKinds, type LogForm } from "../lib/more-logs";
 import { trackerFor, type Tracker } from "../lib/trackers";
-import { isConcern } from "../lib/concerns";
+import { bottlePhotos, isConcern } from "../lib/concerns";
 import { caregiverChoice, isMoment, offersCaregivers } from "../lib/moments";
 import { canChangeToday, notShared, roomOnToday, sharesToday, todayFull } from "../lib/today-photos";
 import { useShowOnToday } from "../lib/use-today-photos";
@@ -541,11 +542,14 @@ export default function Edit() {
       setBusy(false);
     }
   }
-  const diaperPhotoLimit = 20; // DiaperData.attachment_ids. A diaper always saves as one record.
-  const diaperFull = `A diaper holds up to ${diaperPhotoLimit} photos. Remove a photo before adding another.`;
+  const diaperPhotoLimit = 20; // DiaperData and FeedingData attachment_ids. A diaper or a bottle always saves as one record.
+  /** A diaper, or a saved bottle's album (#1242): photos only, at most 20, the parents' own. A new feed takes none yet. */
+  const logAlbum = (d?: EditorDraft | null) => !!d && (d.kind === "diaper" || (!!d.existing && bottlePhotos(d)));
+  const albumFull = (d?: EditorDraft | null) =>
+    `A ${d?.kind === "feeding" ? "bottle" : "diaper"} holds up to ${diaperPhotoLimit} photos. Remove a photo before adding another.`;
   /** Diapers and firsts always fit one record. Only a new photo album can span records. */
   function photoCap(d: EditorDraft) {
-    if (d.kind === "diaper") return diaperPhotoLimit;
+    if (logAlbum(d)) return diaperPhotoLimit;
     return batching && !d.existing && !firstHeld(b.state.bootstrap, d) ? Infinity : photoLimit;
   }
   /** How many more photos a Photo has room for: its new files and the saved ones its uploads aren't already counted as. */
@@ -558,10 +562,10 @@ export default function Edit() {
    * is a tap from Save.
    */
   async function choose(type: "photo" | "camera" | "document", first?: { limit: number }) {
-    const photoMode = entryMode === "photo", room = photoMode || latest.current?.kind === "diaper" ? photoRoom(latest.current!) : Infinity;
+    const photoMode = entryMode === "photo", room = photoMode || logAlbum(latest.current) ? photoRoom(latest.current!) : Infinity;
     // Edits and single milestones still have to fit one entry.
     if (room <= 0) {
-      if (latest.current?.kind === "diaper") toast(diaperFull);
+      if (logAlbum(latest.current)) toast(albumFull(latest.current));
       return;
     }
     await run(async () => {
@@ -596,7 +600,7 @@ export default function Edit() {
               ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
               : await ImagePicker.launchImageLibraryAsync({
                   // A diaper, a milestone or a Photo takes photos only; anything else keeps videos too.
-                  mediaTypes: first || photoMode || latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
+                  mediaTypes: first || photoMode || logAlbum(latest.current) || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
                   allowsMultipleSelection: first?.limit !== 1,
                   quality: 0.8,
                   ...(largeLibrary ? { orderedSelection: true } : {}),
@@ -706,11 +710,11 @@ export default function Edit() {
         await Promise.all(files.map(file => removeLocal(b.owner, file.uri)));
         throw Error("Your access changed. Go back and reopen the diaper.");
       }
-      if (latest.current.kind === "diaper" && files.length > photoRoom(latest.current)) {
+      if (logAlbum(latest.current) && files.length > photoRoom(latest.current)) {
         await Promise.all(files.map(file => removeLocal(b.owner, file.uri)));
-        throw Error(diaperFull);
+        throw Error(albumFull(latest.current));
       }
-      const tooBig = (latest.current.kind === "diaper" || latest.current.kind === "milestone" || latest.current.kind === "journal") && files.map(paperTooBig).find(Boolean);
+      const tooBig = (logAlbum(latest.current) || latest.current.kind === "milestone" || latest.current.kind === "journal") && files.map(paperTooBig).find(Boolean);
       if (tooBig) {
         await Promise.all(files.map((file) => removeLocal(b.owner, file.uri)));
         throw Error(tooBig);
@@ -853,8 +857,11 @@ export default function Edit() {
     }
     if (logFormProblem.current) throw Error(logFormProblem.current);
     if (trackerFor(d)?.opens === "panel" && new Date(d.occurred_at).getTime() > Date.now() + 60_000) throw Error("That time hasn’t happened yet. Choose an earlier one.");
-    if (d.kind === "diaper" && photoRoom(d) < 0)
-      throw Error(`A diaper holds up to ${diaperPhotoLimit} photos. Remove extra photos before saving.`);
+    if (logAlbum(d) && photoRoom(d) < 0)
+      throw Error(`A ${d.kind === "feeding" ? "bottle" : "diaper"} holds up to ${diaperPhotoLimit} photos. Remove extra photos before saving.`);
+    // The API keeps photos only on a bottle, and never drops them for a change of method: she takes them off first.
+    if (d.kind === "feeding" && d.data.method !== "bottle" && ((d.data.attachment_ids ?? []).length || d.files.length))
+      throw Error("Take this feed’s photos off before changing it from a bottle.");
     if (d.kind === "diaper" && !d.data.type) throw Error("Choose Pee, Poo, Both or Dry.");
     if (diaperDetails && !d.existing && new Date(d.occurred_at).getTime() > Date.now() + 60_000) throw Error("That time hasn’t happened yet. Choose an earlier one.");
     if (isCare(d.kind) && !d.existing && !d.child_id && b.state.bootstrap!.children.length)
@@ -1304,6 +1311,15 @@ export default function Edit() {
   // A diaper's photos go where it does: a saved one stays in its space, and a new one follows its baby.
   const diaperSpace = draft?.kind === "diaper" ? draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft) : undefined,
     diaperPhotos = draft?.kind === "diaper" && addsDiaperPhotos(b.state.bootstrap, diaperSpace);
+  // A saved bottle's album (#1242) stays in the feed's space, and is a parent's to add to, as a diaper's is.
+  const feedSpace = draft && logAlbum(draft) && draft.kind === "feeding" ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : undefined,
+    feedPhotos = !!draft && draft.kind === "feeding" && logAlbum(draft) && addsDiaperPhotos(b.state.bootstrap, feedSpace),
+    photoSpace = draft?.kind === "feeding" ? feedSpace : diaperSpace;
+  /** One place earlier in the bottle's album: the order she keeps is the order everyone sees. */
+  const moveEarlier = (id: string) => {
+    const ids = [...(draft?.data.attachment_ids ?? [])], at = ids.indexOf(id);
+    if (at > 0) { [ids[at - 1], ids[at]] = [ids[at], ids[at - 1]]; data({ attachment_ids: ids }); }
+  };
   // A milestone's photos are a parent's to add, as a diaper's are.
   const milestonePhotos = draft?.kind === "milestone" && addsDiaperPhotos(b.state.bootstrap, draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft));
   // Off unless she ticks it, one entry at a time. Unticked is sent as false, so taking it back is said out loud.
@@ -1805,25 +1821,25 @@ export default function Edit() {
       {["feeding", "sleep", "diaper"].includes(draft.kind) && !diaperDetails && (
         <Button
           secondary
-          title={showDetails ? "Hide optional notes" : diaperPhotos ? "Add a photo, label or note" : "Add a label or note"}
+          title={showDetails ? "Hide optional notes" : diaperPhotos || feedPhotos ? "Add a photo, label or note" : "Add a label or note"}
           onPress={() => setShowDetails(!showDetails)}
         />
       )}
       {!writing && draft.kind !== "collection" && notesField}
-      {(["source", "question"].includes(draft.kind) || diaperPhotos || milestonePhotos) && (!writing || showDetails) && (draft.kind !== "diaper" || showDetails) && (
-        <Section title={draft.kind === "diaper" || draft.kind === "milestone" ? "Photos" : "Photos & documents"}>
+      {(["source", "question"].includes(draft.kind) || diaperPhotos || milestonePhotos || feedPhotos) && (!writing || showDetails) && (!logAlbum(draft) || showDetails) && (
+        <Section title={logAlbum(draft) || draft.kind === "milestone" ? "Photos" : "Photos & documents"}>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-            {draft.kind === "diaper" ? <>
+            {logAlbum(draft) ? <>
               <Button secondary title="Take photo" icon="camera-outline" disabled={busy} onPress={() => void choose("camera")} />
               <Button secondary title="Choose photos" icon="images-outline" busy={busy} onPress={() => void choose("photo")} />
             </> : <>
               <Button secondary title="Photos" icon="images-outline" busy={busy} onPress={() => void choose("photo")} />
               <Button secondary title="Camera" icon="camera-outline" onPress={() => void choose("camera")} />
             </>}
-            {draft.kind !== "diaper" && draft.kind !== "milestone" && <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />}
+            {!logAlbum(draft) && draft.kind !== "milestone" && <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />}
           </View>
-          {/* Who sees a diaper's photos, before they're saved: a family's parents, never its caregivers, or only her. */}
-          {draft.kind === "diaper" && <Copy kind="small" tone="muted">{familySpaces(b.state.bootstrap).some((space) => space.id === diaperSpace)
+          {/* Who sees a diaper's or a bottle's photos, before they're saved: a family's parents, never its caregivers, or only her. */}
+          {logAlbum(draft) && <Copy kind="small" tone="muted">{familySpaces(b.state.bootstrap).some((space) => space.id === photoSpace)
             ? "Both parents see these photos. Caregivers don’t." : "Only you see these photos."}</Copy>}
           {/* The parents see a milestone's photos. Who else does is said here, beside them. */}
           {draft.kind === "milestone" && caregiverBox}
@@ -1839,7 +1855,20 @@ export default function Edit() {
             </Card>
           ))}
           {/* An uploaded photo is in both lists until the record settles; it's shown once, from the copy on this phone. */}
-          {(draft.data.attachment_ids ?? []).filter((id) => !draft.files.some((f) => (f.uploaded_id ?? b.state.fileUploads?.[f.id]) === id)).map((id, index) => (
+          {(draft.data.attachment_ids ?? []).filter((id) => !draft.files.some((f) => (f.uploaded_id ?? b.state.fileUploads?.[f.id]) === id)).map((id, index) => feedPhotos ? (
+            // A bottle's album in its order. Move earlier keeps its place on the first photo, disabled, so no row shifts.
+            <View key={id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ width: 64, height: 64, borderRadius: 10, overflow: "hidden" }}>
+                <SavedThumb id={id} verify previewLabel={`Photo ${index + 1}`} />
+              </View>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Button variant="ghost" title="Move earlier" accessibilityLabel={`Move photo ${index + 1} earlier`}
+                  disabled={busy || index === 0} onPress={() => moveEarlier(id)} />
+                <Button variant="ghost" title="Remove" accessibilityLabel={`Remove photo ${index + 1} from this feed`}
+                  disabled={busy} onPress={() => data({ attachment_ids: draft.data.attachment_ids?.filter((value) => value !== id) })} />
+              </View>
+            </View>
+          ) : (
             <Button
               key={id}
               variant="ghost"
