@@ -6,7 +6,7 @@ import logging
 import httpx
 import pytest
 from fastapi import HTTPException
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, RootModel, ValidationError
 
 from app.domains.baby import ask_timing, ask_tools, ask_v2
 from app.domains.baby.provider import AnswerOutput, ProviderUnavailable, provider_failure
@@ -376,6 +376,14 @@ class Tally(BaseModel):
     by_name: dict[str, dict[int, str]] = {}
     entries: dict[str, Entry] = {}
     rows: list[Entry] | None = None
+    pair: tuple[list[int], dict[int, int]] = ([], {})
+    mixed: tuple[Entry, dict[str, int]] = (Entry(), {})
+    shown: list[int] = Field(default=[], alias="hidden")
+    hidden: dict[int, int] = Field(default={}, alias="shown")
+
+
+class RootDict(RootModel[dict[str, int]]):
+    pass
 
 
 def validation_failure(model, value):
@@ -402,9 +410,16 @@ def validation_failure(model, value):
     # A dict key that happens to be a field name of what the dict holds is still a key.
     (validation_failure(Tally, {"entries": {"title": {"title": "ok", "count": "bad"}}}), "ValidationError:entries._._.int_parsing"),
     # A list the schema declares, through Optional, keeps its index and the field below it.
-    (validation_failure(Tally, {"rows": [{"count": 1}, {"count": "bad"}]}), "ValidationError:rows.1.count.int_parsing"),
-    # A field the schema declares is still named, with its list index.
-    (validation_failure(AnswerOutput, {"message": "m", "citation_ids": ["a", 7]}), "ValidationError:citation_ids.1.string_type"),
+    (validation_failure(Tally, {"rows": [{"count": 1}, {"count": "bad"}]}), "ValidationError:rows._._.int_parsing"),
+    # A fixed tuple, a field another one is aliased to, and a RootModel's wrapped dict all stay unnamed below the top.
+    (validation_failure(Tally, {"pair": ([1], {20260415: "bad"})}), "ValidationError:pair._._.int_parsing"),
+    (validation_failure(Tally, {"mixed": ({"title": "a"}, {"title": "bad"})}), "ValidationError:mixed._._.int_parsing"),
+    (validation_failure(Tally, {"shown": {20260415: "bad"}}), "ValidationError:_._.int_parsing"),
+    (validation_failure(RootDict, {"root": "bad"}), "ValidationError:_.int_parsing"),
+    # A field the schema declares is still named; its list index is not.
+    (validation_failure(AnswerOutput, {"message": "m", "citation_ids": ["a", 7]}), "ValidationError:citation_ids._.string_type"),
+    # What failed on Dec 19: a field and its error type, which is all a reason needs.
+    (validation_failure(AnswerOutput, {"message": "m", "citation_ids": [f"id{i}" for i in range(1001)]}), "ValidationError:citation_ids.too_long"),
 ])
 def test_a_validation_reason_names_only_the_schemas_own_fields(caplog, failure, reason):
     assert ask_timing.failure_reason(failure) == reason
@@ -421,6 +436,11 @@ def test_a_reason_names_a_code_only_from_a_budget_error():
         code = "baby_juniper_rash"
 
     assert ask_timing.failure_reason(Odd()) == "Odd"
+
+    class OddDetail(Exception):
+        detail = {"code": "baby_juniper_rash"}
+
+    assert ask_timing.failure_reason(OddDetail()) == "OddDetail"
 
 
 def test_a_reason_that_could_carry_content_is_left_out():

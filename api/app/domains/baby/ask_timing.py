@@ -9,12 +9,10 @@ import json
 import logging
 import re
 import time
-import types
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Annotated, Union, get_args, get_origin
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, RootModel, ValidationError
 
 logger = logging.getLogger(__name__)
 EVENT = "baby_ask_timing"
@@ -197,25 +195,6 @@ def refused(reason):
 _UNNAMED = "_"
 
 
-_SEQUENCES = (list, tuple, set, frozenset)
-
-
-def _types(annotation):
-    """A field's type as the types it can be, through Optional, unions and Annotated."""
-    origin = get_origin(annotation)
-    if origin is Union or origin is types.UnionType:
-        return [kind for argument in get_args(annotation) for kind in _types(argument)]
-    if origin is Annotated:
-        return _types(get_args(annotation)[0])
-    return [annotation]
-
-
-def _items(kinds):
-    """What a list, tuple or set among these types holds. A dict is never stepped into: its keys are data."""
-    return [item for kind in kinds if get_origin(kind) in _SEQUENCES
-            for argument in get_args(kind) if argument is not Ellipsis for item in _types(argument)]
-
-
 def _named(title):
     """Every model with this class name: the error carries only its title."""
     found, waiting = set(), [BaseModel]
@@ -227,12 +206,21 @@ def _named(title):
     return found
 
 
-def _validation_code(failure):
-    """The first broken field and how it broke, by the schema's own names: never the input that broke it.
+def _declared(models, name):
+    """Whether ``name`` is plainly a field every model with that title declares: by its own name, with no other field
+    aliased to it, and not a ``RootModel``'s ``root``, which wraps data rather than naming it."""
+    return bool(models) and isinstance(name, str) and bool(_CODE.fullmatch(name)) and all(
+        not issubclass(model, RootModel) and name in model.model_fields
+        and not any(other != name and name in (field.alias, field.validation_alias) for other, field in model.model_fields.items())
+        for model in models)
 
-    A path segment is kept only while it is a field the schema declares, walking down from the model that failed, or
-    an index into a list the schema declares. A key the model added (``extra_forbidden``), a dict key (a word or a
-    number: a date, a phone number), or anything past them is ``_``: those are the model's.
+
+def _validation_code(failure):
+    """The broken top-level field and how it broke, by the schema's own names: never the input that broke it.
+
+    Only the first path segment can be named, and only when it is plainly a field the failing model declares. Everything
+    below it (a list index, a dict key, a word or a number such as a date or a phone number, a key the model added) is
+    ``_``, however the schema nests: the error type says how it broke, and the field says where.
     """
     errors = failure.errors(include_url=False, include_context=False, include_input=False)
     if not errors:
@@ -241,23 +229,11 @@ def _validation_code(failure):
     kind = first.get("type")
     kind = kind if isinstance(kind, str) and _CODE.fullmatch(kind) else _UNNAMED
     location = list(first.get("loc", ()))[:4]
-    kinds, parts = list(_named(failure.title)), []
-    for index, part in enumerate(location):
-        if _int(part):
-            items = _items(kinds) if part >= 0 else []
-            parts.append(str(part) if items else _UNNAMED)
-            kinds = items
-            continue
-        extra = kind == "extra_forbidden" and index == len(location) - 1
-        fields = [kind.model_fields[part] for kind in kinds
-                  if isinstance(kind, type) and issubclass(kind, BaseModel) and isinstance(part, str) and part in kind.model_fields]
-        if extra or not fields or not _CODE.fullmatch(part):
-            parts.append(_UNNAMED)
-            kinds = []  # Below a name that isn't the schema's, nothing is.
-            continue
-        parts.append(part)
-        kinds = [kind for field in fields for kind in _types(field.annotation)]
-    return ".".join([*parts, kind])
+    if not location:
+        return kind
+    extra = kind == "extra_forbidden" and len(location) == 1
+    head = location[0] if not extra and _declared(_named(failure.title), location[0]) else _UNNAMED
+    return ".".join([head, *[_UNNAMED] * (len(location) - 1), kind])
 
 
 def failure_reason(failure):
