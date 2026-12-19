@@ -108,17 +108,30 @@ update goes to a runtime no installed build has, and nobody receives it.
    The script drops every `EXPO_PUBLIC_*` key from your shell, then adds the
    `env` of the one `eas.json` profile whose `channel` is `<c>` (so
    `EXPO_PUBLIC_APP_ENV` matches the build), and refuses if no profile or more
-   than one uses that channel. A server variable with the same name wins over
-   `eas.json`. Before publishing it runs a read-only `eas env:list` and refuses
-   unless the EAS environment has the keys `lib/config.ts` reads:
-   `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and
-   `EXPO_PUBLIC_CLERK_ENVIRONMENT`, with Plain text or Sensitive visibility
-   (`eas update` can't read Secret ones). It also reports the optional
-   `EXPO_PUBLIC_WORKOUTS_WEBSITE_URL` (without it, share links stay
-   `hafaworkouts://` links) and `EXPO_PUBLIC_SOURCE_PLAYBACK_MODE`. It prints
-   key names only, never values. If the check can't run (offline, not logged in), it refuses unless
-   you pass `--skip-env-check`, after confirming those keys another way;
-   that flag never overrides a check that ran and found a missing key.
+   than one uses that channel. Before publishing it reads the EAS environment
+   with a read-only `eas env:list --format long`, in memory, and prints key
+   names and pass/fail only, never values. It refuses unless:
+
+   - `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and
+     `EXPO_PUBLIC_CLERK_ENVIRONMENT` (the keys `lib/config.ts` reads) are
+     string variables with Plain text (non-empty) or Sensitive visibility.
+     Secret, file, empty and unknown ones count as missing, because
+     `eas update` can't use them.
+   - On `production`, each Plain text value passes: Clerk environment is
+     `production`, the publishable key starts with `pk_live_`, and the API URL
+     is `https:` on a non-local host. Sensitive values can't be read, so they
+     aren't checked.
+   - No key the `eas.json` profile sets (`EXPO_PUBLIC_APP_ENV`) is also on EAS,
+     unless it's Plain text with the same value. An EAS variable would override
+     `eas.json`, so a Sensitive, Secret or different one is refused.
+
+   It also reports the optional `EXPO_PUBLIC_WORKOUTS_WEBSITE_URL` (without
+   it, share links stay `hafaworkouts://` links) and
+   `EXPO_PUBLIC_SOURCE_PLAYBACK_MODE`. If the check can't run (offline, not
+   logged in, output it doesn't recognize), it refuses unless you pass
+   `--skip-env-check` after confirming those keys another way. That flag
+   can't be combined with `--yes`, so you always type the channel name, and it
+   never overrides a check that ran and failed.
 3. Verify on an internal `preview` profile build: open the app, close it
    fully, open it again and check the change.
 4. Repeat with `--channel production`. TestFlight builds use the production channel.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { confirmed, easUpdateArgs, envCheck, guardProblems, parseArgs, OPTIONAL_SERVER_KEYS, parseEnvList, profileForChannel, publishEnv, REQUIRED_SERVER_KEYS } from "../scripts/publish-update.mjs";
+import { confirmed, easUpdateArgs, guardProblems, isPublicHttpsUrl, parseArgs, OPTIONAL_SERVER_KEYS, parseEnvList, preflightEnv, profileForChannel, publishEnv, REQUIRED_SERVER_KEYS, VALUE_CHECKS } from "../scripts/publish-update.mjs";
 
 const main = "a".repeat(40);
 
@@ -12,8 +12,14 @@ describe("publish-update arguments", () => {
   });
 
   it("reads the message, platform and flags", () => {
-    expect(parseArgs(["--channel", "preview", "--message", "Fix rest timer", "--platform", "ios", "--yes", "--allow-off-main", "--skip-env-check", "--dry-run"]))
-      .toEqual({ channel: "preview", environment: "preview", message: "Fix rest timer", platform: "ios", yes: true, allowOffMain: true, skipEnvCheck: true, dryRun: true });
+    expect(parseArgs(["--channel", "preview", "--message", "Fix rest timer", "--platform", "ios", "--yes", "--allow-off-main", "--dry-run"]))
+      .toEqual({ channel: "preview", environment: "preview", message: "Fix rest timer", platform: "ios", yes: true, allowOffMain: true, skipEnvCheck: false, dryRun: true });
+    expect(parseArgs(["--channel", "preview", "--skip-env-check"])).toMatchObject({ skipEnvCheck: true, yes: false });
+  });
+
+  it("refuses --skip-env-check with --yes, so a skipped check always needs the typed confirmation", () => {
+    expect(() => parseArgs(["--channel", "production", "--skip-env-check", "--yes"])).toThrow(/--skip-env-check can't be combined with --yes/);
+    expect(() => parseArgs(["--yes", "--channel", "preview", "--dry-run", "--skip-env-check"])).toThrow(/--skip-env-check can't be combined with --yes/);
   });
 
   it("refuses a missing, unknown or misspelled channel", () => {
@@ -104,48 +110,211 @@ describe("publish-update environment", () => {
   });
 });
 
-describe("publish-update env preflight", () => {
-  const listing = [
-    "\u001b[1mEnvironment: production\u001b[22m",
-    "\u001b[1mEXPO_PUBLIC_API_BASE_URL\u001b[22m=https://api.example.test",
-    "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY=***** (This is a sensitive env variable. To access it, run command with --include-sensitive flag. Learn more.)",
-    "EXPO_PUBLIC_CLERK_ENVIRONMENT=***** (This is a secret env variable that can only be accessed on EAS builder and can't be read in any UI. Learn more.)",
-    "SENTRY_AUTH_TOKEN=*****",
-    "",
+// Mirrors eas-cli 28.5 `env:list --format long`: chalk-dim labels padded to the longest
+// label ("Environments"), two spaces, then the value; blocks split by a dim "———" line.
+type Variable = { name: string; value: string; visibility?: string; type?: string; environments?: string };
+const LABEL_WIDTH = "Environments".length;
+const field = (label: string, value: string) => `\u001b[2m${label.padEnd(LABEL_WIDTH)}\u001b[22m  ${value}`;
+const MASK = {
+  SENSITIVE: "***** (This is a sensitive env variable. To access it, run command with --include-sensitive flag. Learn more.)",
+  SECRET: "***** (This is a secret env variable that can only be accessed on EAS builder and can't be read in any UI. Learn more.)",
+  FILE: "***** (This is a file env variable. To access it, run command with --include-file-content flag. Learn more.)",
+};
+function block({ name, value, visibility = "PUBLIC", type = "string", environments }: Variable, environment: string) {
+  return [
+    field("ID", "0f3c2a1e-0000-4000-8000-000000000000"),
+    field("Name", name),
+    field("Value", value),
+    field("Scope", "PROJECT"),
+    field("Visibility", visibility),
+    field("Environments", environments ?? environment),
+    field("type", type),
+    field("Created at", "Dec 20 09:00:00"),
+    field("Updated at", "Dec 20 09:00:00"),
   ].join("\n");
+}
+function listing(environment: string, variables: Variable[]) {
+  const head = `\n\u001b[1mEnvironment: ${environment}\u001b[22m`;
+  if (!variables.length) return `${head}\nNo variables found for this environment.\n`;
+  return `${head}\n\u001b[1mVariables for this project:\u001b[22m\n${variables.map(v => block(v, environment)).join("\n\n\u001b[2m———\u001b[22m\n\n")}\n`;
+}
 
-  it("lists names only, keeping Secret variables apart because eas update can't read them", () => {
-    const listed = parseEnvList(listing, "production");
-    expect(listed).toEqual({ available: ["EXPO_PUBLIC_API_BASE_URL", "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", "SENTRY_AUTH_TOKEN"], secret: ["EXPO_PUBLIC_CLERK_ENVIRONMENT"] });
-    expect(JSON.stringify(listed)).not.toContain("api.example.test");
+// A value that must never reach a log line or an error message.
+const SENTINEL = "SENTINEL-c0ffee";
+const goodProduction: Variable[] = [
+  { name: "EXPO_PUBLIC_API_BASE_URL", value: `https://api.${SENTINEL}.example.com` },
+  { name: "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", value: `pk_live_${SENTINEL}` },
+  { name: "EXPO_PUBLIC_CLERK_ENVIRONMENT", value: "production" },
+];
+const replace = (variables: Variable[], name: string, change: Partial<Variable> | null) =>
+  variables.flatMap(v => (v.name !== name ? [v] : change ? [{ ...v, ...change }] : []));
+
+function run(stdoutOrError: { stdout: string } | { error: string }, overrides: Partial<Parameters<typeof preflightEnv>[0]> = {}) {
+  const logs: string[] = [];
+  const options = {
+    environment: "production",
+    profileName: "production",
+    profileEnv: { EXPO_PUBLIC_APP_ENV: "production" },
+    skipEnvCheck: false,
+    required: REQUIRED_SERVER_KEYS,
+    optional: OPTIONAL_SERVER_KEYS,
+    valueChecks: VALUE_CHECKS,
+    ...overrides,
+  };
+  let error: Error | undefined;
+  let result;
+  try {
+    result = preflightEnv(options, () => stdoutOrError, (line: string) => logs.push(line));
+  } catch (caught) {
+    error = caught as Error;
+  }
+  const output = [...logs, error?.message ?? ""].join("\n");
+  expect(output).not.toContain(SENTINEL);
+  return { logs, error, result, output };
+}
+
+describe("publish-update env list parsing", () => {
+  it("reads visibility and type from the long format, keeping only usable Plain text values", () => {
+    const variables = parseEnvList(listing("production", [
+      ...goodProduction,
+      { name: "SENSITIVE_ONE", value: MASK.SENSITIVE, visibility: "SENSITIVE" },
+      { name: "SECRET_ONE", value: MASK.SECRET, visibility: "SECRET" },
+      { name: "FILE_ONE", value: MASK.FILE, type: "file" },
+      { name: "EMPTY_ONE", value: "*****" },
+      { name: "BARE_MASK", value: "*****", visibility: "PUBLIC" },
+      { name: "NEW_VISIBILITY", value: "x", visibility: "INTERNAL" },
+      { name: "NEW_TYPE", value: "x", type: "json" },
+    ]), "production")!;
+    expect(variables.EXPO_PUBLIC_CLERK_ENVIRONMENT).toEqual({ usable: true, visibility: "PUBLIC", type: "string", value: "production" });
+    expect(variables.SENSITIVE_ONE).toEqual({ usable: true, visibility: "SENSITIVE", type: "string" });
+    for (const name of ["SECRET_ONE", "FILE_ONE", "EMPTY_ONE", "BARE_MASK", "NEW_VISIBILITY", "NEW_TYPE"]) {
+      expect(variables[name]).toMatchObject({ usable: false });
+      expect(variables[name]).not.toHaveProperty("value");
+    }
+    expect(variables.FILE_ONE.reason).toMatch(/file variable/);
+    expect(variables.EMPTY_ONE.reason).toMatch(/empty/);
   });
 
-  it("reports present, missing and absent optional keys by name", () => {
-    expect(envCheck(parseEnvList(listing, "production")!)).toEqual({
-      present: ["EXPO_PUBLIC_API_BASE_URL", "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY"],
-      missing: ["EXPO_PUBLIC_CLERK_ENVIRONMENT"],
-      absent: [...OPTIONAL_SERVER_KEYS],
-      secret: ["EXPO_PUBLIC_CLERK_ENVIRONMENT"],
+  it("treats a name listed twice as unusable", () => {
+    const variables = parseEnvList(listing("production", [...goodProduction, { name: "EXPO_PUBLIC_CLERK_ENVIRONMENT", value: "production" }]), "production")!;
+    expect(variables.EXPO_PUBLIC_CLERK_ENVIRONMENT).toMatchObject({ usable: false, reason: expect.stringMatching(/more than once/) });
+  });
+
+  it("reads only the target environment's section", () => {
+    const both = listing("preview", [{ name: "EXPO_PUBLIC_API_BASE_URL", value: "https://preview.example.com" }]) + listing("production", []);
+    expect(parseEnvList(both, "production")).toEqual({});
+    expect(Object.keys(parseEnvList(both, "preview")!)).toEqual(["EXPO_PUBLIC_API_BASE_URL"]);
+  });
+
+  it("returns null when the output can't be parsed confidently", () => {
+    const good = listing("production", goodProduction);
+    const shortFormat = "\nEnvironment: production\nEXPO_PUBLIC_API_BASE_URL=*****\n";
+    for (const output of [
+      "",
+      "Error: You are not logged in.",
+      shortFormat,
+      good.replace("Environment: production", "Environment: preview"),
+      good + listing("production", []),
+      good.replace(field("Scope", "PROJECT"), "Scope:PROJECT"),
+      good.replace(field("Scope", "PROJECT"), field("Owner", "someone")),
+      good.replace(field("Visibility", "PUBLIC"), ""),
+      good.replace(field("Environments", "production"), field("Environments", "preview")),
+      good.replace(field("Value", "production"), field("Value", "line one\nline two")),
+      listing("production", []).replace("No variables found", "Nothing found"),
+    ]) expect(parseEnvList(output, "production")).toBeNull();
+  });
+});
+
+describe("publish-update env preflight", () => {
+  it("passes the real production shape and prints names only", () => {
+    const { error, result, logs } = run({ stdout: listing("production", goodProduction) });
+    expect(error).toBeUndefined();
+    expect(result).toEqual({ ran: true });
+    expect(logs.join("\n")).toMatch(/ok +EXPO_PUBLIC_API_BASE_URL \(Plain text: value passes production checks\)/);
+    expect(logs.join("\n")).toMatch(/absent +EXPO_PUBLIC_WORKOUTS_WEBSITE_URL/);
+  });
+
+  it("accepts a Sensitive required key without checking its value", () => {
+    const variables = replace(goodProduction, "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", { value: MASK.SENSITIVE, visibility: "SENSITIVE" });
+    const { error, logs } = run({ stdout: listing("production", variables) });
+    expect(error).toBeUndefined();
+    expect(logs.join("\n")).toMatch(/EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY \(Sensitive: value not checked\)/);
+  });
+
+  const unusable: [string, Variable[], RegExp][] = [
+    ["missing", replace(goodProduction, "EXPO_PUBLIC_CLERK_ENVIRONMENT", null), /EXPO_PUBLIC_CLERK_ENVIRONMENT is missing/],
+    ["Secret", replace(goodProduction, "EXPO_PUBLIC_CLERK_ENVIRONMENT", { value: MASK.SECRET, visibility: "SECRET" }), /EXPO_PUBLIC_CLERK_ENVIRONMENT is Secret/],
+    ["file", replace(goodProduction, "EXPO_PUBLIC_API_BASE_URL", { value: MASK.FILE, type: "file" }), /EXPO_PUBLIC_API_BASE_URL is a file variable/],
+    ["empty", replace(goodProduction, "EXPO_PUBLIC_API_BASE_URL", { value: "*****" }), /EXPO_PUBLIC_API_BASE_URL is empty/],
+    ["unknown visibility", replace(goodProduction, "EXPO_PUBLIC_API_BASE_URL", { visibility: "INTERNAL" }), /unknown visibility/],
+    ["development Clerk", replace(goodProduction, "EXPO_PUBLIC_CLERK_ENVIRONMENT", { value: `development-${SENTINEL}` }), /EXPO_PUBLIC_CLERK_ENVIRONMENT has a value that fails the production checks/],
+    ["test publishable key", replace(goodProduction, "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY", { value: `pk_test_${SENTINEL}` }), /EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY has a value that fails/],
+    ["http API", replace(goodProduction, "EXPO_PUBLIC_API_BASE_URL", { value: `http://api.${SENTINEL}.example.com` }), /EXPO_PUBLIC_API_BASE_URL has a value that fails/],
+    ["localhost API", replace(goodProduction, "EXPO_PUBLIC_API_BASE_URL", { value: `https://localhost:8000/${SENTINEL}` }), /EXPO_PUBLIC_API_BASE_URL has a value that fails/],
+  ];
+  for (const [label, variables, message] of unusable) {
+    it(`refuses a ${label} required key, even with skipEnvCheck`, () => {
+      for (const skipEnvCheck of [false, true]) {
+        const { error } = run({ stdout: listing("production", variables) }, { skipEnvCheck });
+        expect(error?.message).toMatch(/Refusing to publish/);
+        expect(error?.message).toMatch(message);
+      }
     });
-    const all = parseEnvList(["Environment: preview", ...REQUIRED_SERVER_KEYS.map(key => `${key}=*****`)].join("\n"), "preview")!;
-    expect(envCheck(all)).toEqual({ present: [...REQUIRED_SERVER_KEYS], missing: [], absent: [...OPTIONAL_SERVER_KEYS], secret: [] });
+  }
+
+  it("refuses a failed or unparseable list without --skip-env-check, and continues only with it", () => {
+    for (const listed of [{ error: "eas env:list exited with status 1" }, { stdout: `Error: ${SENTINEL}` }, { stdout: "\nEnvironment: production\nEXPO_PUBLIC_API_BASE_URL=*****\n" }]) {
+      expect(run(listed).error?.message).toMatch(/environment check could not run/);
+      const skipped = run(listed, { skipEnvCheck: true });
+      expect(skipped.error).toBeUndefined();
+      expect(skipped.result).toEqual({ ran: false });
+      expect(skipped.logs.join("\n")).toMatch(/NOT RUN .*--skip-env-check/);
+    }
   });
 
-  it("treats an empty environment as every key missing", () => {
-    const listed = parseEnvList("\nEnvironment: preview\nNo variables found for this environment.\n", "preview")!;
-    expect(envCheck(listed).missing).toEqual([...REQUIRED_SERVER_KEYS]);
+  it("refuses when a list call throws, without echoing what it threw", () => {
+    const logs: string[] = [];
+    expect(() => preflightEnv({ environment: "production", profileName: "production", profileEnv: {}, skipEnvCheck: false, required: REQUIRED_SERVER_KEYS }, () => {
+      throw new Error(SENTINEL);
+    }, (line: string) => logs.push(line))).toThrow(/^(?!.*SENTINEL)[\s\S]*could not run/);
   });
 
-  it("never blocks on an optional key", () => {
-    const listed = parseEnvList(["Environment: production", ...REQUIRED_SERVER_KEYS.map(key => `${key}=*****`), "EXPO_PUBLIC_WORKOUTS_WEBSITE_URL=*****"].join("\n"), "production")!;
-    expect(envCheck(listed)).toMatchObject({ missing: [], absent: ["EXPO_PUBLIC_SOURCE_PLAYBACK_MODE"] });
-    expect(envCheck(listed).present).toContain("EXPO_PUBLIC_WORKOUTS_WEBSITE_URL");
+  it("refuses when an eas.json profile key is also on EAS and can't be confirmed equal", () => {
+    for (const extra of [
+      { name: "EXPO_PUBLIC_APP_ENV", value: `development-${SENTINEL}` },
+      { name: "EXPO_PUBLIC_APP_ENV", value: MASK.SENSITIVE, visibility: "SENSITIVE" },
+      { name: "EXPO_PUBLIC_APP_ENV", value: MASK.SECRET, visibility: "SECRET" },
+      { name: "EXPO_PUBLIC_APP_ENV", value: "production ", visibility: "PUBLIC" },
+    ]) {
+      for (const skipEnvCheck of [false, true]) {
+        const { error } = run({ stdout: listing("production", [...goodProduction, extra]) }, { skipEnvCheck });
+        expect(error?.message).toMatch(/EXPO_PUBLIC_APP_ENV is also set on EAS "production" and would override eas.json "production"/);
+      }
+    }
+    const same = run({ stdout: listing("production", [...goodProduction, { name: "EXPO_PUBLIC_APP_ENV", value: "production" }]) });
+    expect(same.error).toBeUndefined();
+    expect(same.logs.join("\n")).toMatch(/EXPO_PUBLIC_APP_ENV is also set on EAS and matches/);
   });
 
-  it("returns null for output from another environment or an unrecognized format", () => {
-    expect(parseEnvList(listing, "preview")).toBeNull();
-    expect(parseEnvList("Error: You are not logged in.", "production")).toBeNull();
-    expect(parseEnvList("", "production")).toBeNull();
+  it("checks presence but not production values for preview, and refuses an empty preview", () => {
+    const preview = goodProduction.map(v => (v.name === "EXPO_PUBLIC_CLERK_ENVIRONMENT" ? { ...v, value: "development" } : v));
+    expect(run({ stdout: listing("preview", preview) }, { environment: "preview", profileName: "preview", profileEnv: { EXPO_PUBLIC_APP_ENV: "preview" } }).error).toBeUndefined();
+    const empty = run({ stdout: listing("preview", []) }, { environment: "preview", profileName: "preview", profileEnv: { EXPO_PUBLIC_APP_ENV: "preview" }, skipEnvCheck: true });
+    expect(empty.error?.message).toMatch(/EXPO_PUBLIC_API_BASE_URL is missing/);
+  });
+
+  it("never blocks on an optional key, usable or not", () => {
+    const { error, logs } = run({ stdout: listing("production", [...goodProduction, { name: "EXPO_PUBLIC_WORKOUTS_WEBSITE_URL", value: MASK.SECRET, visibility: "SECRET" }]) });
+    expect(error).toBeUndefined();
+    expect(logs.join("\n")).toMatch(/unused +EXPO_PUBLIC_WORKOUTS_WEBSITE_URL is Secret/);
+  });
+
+  it("accepts only public https API hosts", () => {
+    expect(isPublicHttpsUrl("https://api.example.com")).toBe(true);
+    expect(isPublicHttpsUrl("https://api.example.com/v1/")).toBe(true);
+    for (const url of ["http://api.example.com", "https://localhost", "https://LOCALHOST.:443", "https://127.0.0.1:8000", "https://[::1]/", "https://0.0.0.0", "https://mac.local", "https://x.localhost", "api.example.com", "", "not a url"]) {
+      expect(isPublicHttpsUrl(url)).toBe(false);
+    }
   });
 
   it("requires every EXPO_PUBLIC_* key lib/config.ts reads except APP_ENV, which eas.json sets", () => {
