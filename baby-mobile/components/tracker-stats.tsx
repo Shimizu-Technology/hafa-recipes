@@ -18,9 +18,10 @@ const words = (count: number, one: string, many = `${one}s`) => `${count} ${coun
 const shortHours = (minutes: number) => (minutes < 60 ? `${Math.round(minutes)}m` : `${(minutes / 60).toFixed(1).replace(/\.0$/, "")}h`);
 const nothing = "–";
 
-function Tile({ label, value, note, open }: { open: () => void; label: string; value: string; note?: string }) {
+/** `spoken` names the tile out of its section, for labels like "Per day" that repeat across sections. */
+function Tile({ label, spoken, value, note, open }: { open: () => void; label: string; spoken?: string; value: string; note?: string }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
-  return <Pressable accessibilityRole="button" onPress={open} accessibilityLabel={[`${label}: ${value}`, note].filter(Boolean).join(", ")} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44, flexGrow: 1, flexBasis: "40%", minWidth: 124 * Math.min(fontScale, 2), gap: 1 })}>
+  return <Pressable accessibilityRole="button" onPress={open} accessibilityLabel={[`${spoken ?? label}: ${value}`, note].filter(Boolean).join(", ")} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44, flexGrow: 1, flexBasis: "40%", minWidth: 124 * Math.min(fontScale, 2), gap: 1 })}>
     <Copy kind="small" tone="muted">{label}</Copy>
     <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 24, lineHeight: 30, color: c.text, fontVariant: ["tabular-nums"] }}>{value}</Text>
     {!!note && <Copy numeric kind="small" tone="muted">{note}</Copy>}
@@ -29,10 +30,16 @@ function Tile({ label, value, note, open }: { open: () => void; label: string; v
 /** What an average rests on. Before any finished day has a log, there's nothing yet to rest it on. */
 const averageNote = (logged: number, total: number) => (logged ? basedOn(logged, total) : "starts after a full day is logged");
 function StatSection({ title, open, children }: { title: string; open: () => void; children: React.ReactNode }) {
+  // The whole row opens the list for a tap; VoiceOver hears the title as a heading and "View all" as the button.
   return <View style={{ gap: 10 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`View all ${title}`} onPress={open}
+    {/* Not focusable, and unimportant on Android, or TalkBack folds the title into the row and loses the heading. */}
+    <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={open}
       style={({ pressed }) => ({ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, opacity: pressed ? 0.6 : 1 })}>
-      <Copy kind="heading">{title}</Copy><Copy kind="label">View all ›</Copy>
+      <Copy kind="heading">{title}</Copy>
+      <Pressable accessibilityRole="button" accessibilityLabel={`View all ${title}`} onPress={open}
+        style={({ pressed }) => ({ minHeight: 44, justifyContent: "center", flexShrink: 1, opacity: pressed ? 0.6 : 1 })}>
+        <Copy kind="label">View all ›</Copy>
+      </Pressable>
     </Pressable>
     {children}
   </View>;
@@ -151,7 +158,7 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
           <Card>
             <Tiles>
               <Tile open={() => open("feeding")} label="Feeds" value={String(stats.feeding.count)} />
-              {averages && <Tile open={() => open("feeding")} label="Per day" value={stats.feeding.average_per_day === null ? nothing : String(stats.feeding.average_per_day)} note={averageNote(stats.feeding.days_logged, stats.feeding.days_total)} />}
+              {averages && <Tile open={() => open("feeding")} label="Per day" spoken="Feeds per day" value={stats.feeding.average_per_day === null ? nothing : String(stats.feeding.average_per_day)} note={averageNote(stats.feeding.days_logged, stats.feeding.days_total)} />}
               {stats.feeding.average_gap_minutes !== null && <Tile open={() => open("feeding")} label="Average gap" value={duration(stats.feeding.average_gap_minutes)} note="start to start" />}
             </Tiles>
             <StatBars colors={single} onOpen={day => open("feeding", day)} bars={days.map((day) => bar(day, [day.feeding.count], String(day.feeding.count), words(day.feeding.count, "feed")))} />
@@ -174,7 +181,7 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
           <Card>
             <Tiles>
               <Tile open={() => open("diaper")} label="Diapers" value={String(stats.diapers.count)} />
-              {averages && <Tile open={() => open("diaper")} label="Per day" value={stats.diapers.average_per_day === null ? nothing : String(stats.diapers.average_per_day)} note={averageNote(stats.diapers.days_logged, stats.diapers.days_total)} />}
+              {averages && <Tile open={() => open("diaper")} label="Per day" spoken="Diapers per day" value={stats.diapers.average_per_day === null ? nothing : String(stats.diapers.average_per_day)} note={averageNote(stats.diapers.days_logged, stats.diapers.days_total)} />}
             </Tiles>
             <StatBars colors={colors} onOpen={day => open("diaper", day)} bars={days.map((day) => bar(day, [day.diapers.pee, day.diapers.poo, day.diapers.dry], String(day.diapers.count), `${words(day.diapers.count, "diaper")}: ${day.diapers.pee} pee, ${day.diapers.poo} poo, ${day.diapers.dry} dry`))} />
             <Legend colors={colors} items={[`Pee ${stats.diapers.pee}`, `Poo ${stats.diapers.poo}`, `Dry ${stats.diapers.dry}`]} />
@@ -186,7 +193,7 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
       {stats.sleep.total_minutes + stats.sleep.open.length + stats.sleep.unusable > 0 && <StatSection title="Sleep" open={() => open("sleep")}>
           <Card>
             <Tiles>
-              <Tile open={() => open("sleep")} label={averages ? "Per day" : "Total"} value={averages ? (stats.sleep.average_minutes_per_day === null ? nothing : duration(stats.sleep.average_minutes_per_day)) : duration(stats.sleep.total_minutes)} note={averages ? averageNote(stats.sleep.days_logged, stats.sleep.days_total) : undefined} />
+              <Tile open={() => open("sleep")} label={averages ? "Per day" : "Total"} spoken={averages ? "Sleep per day" : "Total sleep"} value={averages ? (stats.sleep.average_minutes_per_day === null ? nothing : duration(stats.sleep.average_minutes_per_day)) : duration(stats.sleep.total_minutes)} note={averages ? averageNote(stats.sleep.days_logged, stats.sleep.days_total) : undefined} />
               <Tile open={() => open("sleep")} label="Longest stretch" value={stats.sleep.longest_minutes ? duration(stats.sleep.longest_minutes) : nothing} />
             </Tiles>
             <StatBars colors={single} onOpen={day => open("sleep", day)} bars={days.map((day) => bar(day, [day.sleep.total_minutes], shortHours(day.sleep.total_minutes), `${duration(day.sleep.total_minutes)} of sleep`))} />
