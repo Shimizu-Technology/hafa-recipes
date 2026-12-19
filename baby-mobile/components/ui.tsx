@@ -720,14 +720,16 @@ export function KeyboardDone({ id, save }: { id: string; save?: { label: string;
 type Measurable = { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => void };
 const spanOf = (node: Measurable) => new Promise<{ y: number; height: number }>((resolve) => node.measureInWindow((_x, y, _width, height) => resolve({ y, height })));
 /** Scrolls the page so a note box shows above the keyboard and the docked bar; still, under Reduce Motion. */
-async function keepFieldInView(box: Measurable | null, page: PageScroll, grown: boolean) {
+async function keepFieldInView(box: Measurable | null, page: PageScroll, seen: { current?: number }, focusing: boolean) {
   // `getInnerViewRef` is ScrollView's own (its JS has it; its types don't yet): the content, to read where the page is scrolled.
   const scroller = page.scroller.current, frame = scroller?.getNativeScrollRef(),
     content = (scroller as { getInnerViewRef?: () => HostInstance | null } | null)?.getInnerViewRef?.();
   if (!box || !frame || !content) return;
   const [view, inner, field, reduced] = await Promise.all([spanOf(frame), spanOf(content), spanOf(box),
     AccessibilityInfo.isReduceMotionEnabled().catch(() => false)]);
-  const by = keepInViewBy({ box: field, page: view, top: page.top, keyboardTop: Keyboard.metrics()?.screenY, footer: page.footer.current, grown });
+  const grew = focusing || seen.current === undefined ? undefined : field.height - seen.current;
+  seen.current = field.height;
+  const by = keepInViewBy({ box: field, page: view, top: page.top, keyboardTop: Keyboard.metrics()?.screenY, footer: page.footer.current, grew });
   if (by > 0) scroller?.scrollTo({ y: view.y - inner.y + by, animated: !reduced });
 }
 export function Field({
@@ -775,14 +777,15 @@ export function Field({
     [accessory] = useState(() => `field-done-${++accessoryCount}`);
   // A note box right on a Screen's page (not in a sheet or a scroll view of its own) keeps itself in view as she types.
   const page = useContext(PageScrollContext), mark = useContext(ScrollMark), keeps = !!multiline && !!page && mark === page.mark;
-  const keep = (grown: boolean) => { if (keeps && page) requestAnimationFrame(() => void keepFieldInView(input.current, page, grown)); };
+  const seen = useRef<number | undefined>(undefined);
+  const keep = (focusing: boolean) => { if (keeps && page) requestAnimationFrame(() => void keepFieldInView(input.current, page, seen, focusing)); };
   const keepNow = useRef(keep);
   keepNow.current = keep;
   useEffect(() => {
     if (!focused || !keeps) return;
-    if (Keyboard.isVisible()) keepNow.current(false);
-    const shown = Keyboard.addListener("keyboardDidShow", () => keepNow.current(false));
-    return () => shown.remove();
+    if (Keyboard.isVisible()) keepNow.current(true);
+    const shown = Keyboard.addListener("keyboardDidShow", () => keepNow.current(true));
+    return () => { shown.remove(); seen.current = undefined; };
   }, [focused, keeps]);
   return (
     <View style={{ gap: 7, opacity: disabled ? 0.6 : 1 }}>
@@ -799,7 +802,8 @@ export function Field({
         onChangeText={onChange}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        onContentSizeChange={keeps ? () => { if (focused) keep(true); } : undefined}
+        // Once it's grown: its content size is told before the box is laid out taller.
+        onLayout={keeps ? () => { if (focused) keep(false); } : undefined}
         placeholder={placeholder}
         placeholderTextColor={c.muted}
         // With a textContentType set, iOS drops a caret colour it was given before focus and goes back to system blue.

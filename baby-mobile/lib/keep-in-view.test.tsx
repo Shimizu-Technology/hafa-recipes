@@ -52,22 +52,29 @@ import { Button, Field, Screen } from "../components/ui";
 describe("keepInViewBy", () => {
   const page = { y: 0, height: 400 };
   it("is 0 when the box already shows above the bar and the keyboard", () => {
-    expect(keepInViewBy({ box: { y: 100, height: 150 }, page, top: 0, keyboardTop: 400, footer: 70, grown: false })).toBe(0);
+    expect(keepInViewBy({ box: { y: 100, height: 150 }, page, top: 0, keyboardTop: 400, footer: 70, grew: undefined })).toBe(0);
   });
   it("brings a box's end above the docked bar, which sits on the keyboard", () => {
     // Visible down to 400 - 70 - 12 = 318.
-    expect(keepInViewBy({ box: { y: 300, height: 150 }, page, top: 0, keyboardTop: 400, footer: 70, grown: false })).toBe(132);
+    expect(keepInViewBy({ box: { y: 300, height: 150 }, page, top: 0, keyboardTop: 400, footer: 70, grew: undefined })).toBe(132);
   });
   it("uses the keyboard's top when the page reaches under it", () => {
-    expect(keepInViewBy({ box: { y: 300, height: 150 }, page: { y: 0, height: 667 }, top: 0, keyboardTop: 400, footer: 0, grown: false })).toBe(62);
+    expect(keepInViewBy({ box: { y: 300, height: 150 }, page: { y: 0, height: 667 }, top: 0, keyboardTop: 400, footer: 0, grew: undefined })).toBe(62);
   });
-  it("keeps a tall box's start in view when focused, and its end while it grows", () => {
-    const box = { y: 200, height: 400 };
-    expect(keepInViewBy({ box, page, top: 64, keyboardTop: 400, footer: 70, grown: false })).toBe(200 - 64 - 12);
-    expect(keepInViewBy({ box, page, top: 64, keyboardTop: 400, footer: 70, grown: true })).toBe(600 - 318);
+  it("keeps a tall box's start in view when focused", () => {
+    expect(keepInViewBy({ box: { y: 200, height: 400 }, page, top: 64, keyboardTop: 400, footer: 70 })).toBe(200 - 64 - 12);
+  });
+  it("as it grows, scrolls by as much as it grew: its end stays in view, or the line she's on stays put", () => {
+    // Typing at the end: the end had been just above the bar, and a line goes on.
+    expect(keepInViewBy({ box: { y: 100, height: 240 }, page, top: 64, keyboardTop: 400, footer: 70, grew: 22 })).toBe(22);
+    // A line in the middle of a long note whose end is out of sight: only the new line's height.
+    expect(keepInViewBy({ box: { y: 80, height: 600 }, page, top: 64, keyboardTop: 400, footer: 70, grew: 22 })).toBe(22);
+    // Shorter, or no taller: nothing.
+    expect(keepInViewBy({ box: { y: 80, height: 600 }, page, top: 64, keyboardTop: 400, footer: 70, grew: -22 })).toBe(0);
+    expect(keepInViewBy({ box: { y: 200, height: 150 }, page, top: 64, keyboardTop: 400, footer: 70, grew: 0 })).toBe(0);
   });
   it("never scrolls back up", () => {
-    expect(keepInViewBy({ box: { y: 30, height: 400 }, page, top: 64, keyboardTop: 400, footer: 70, grown: false })).toBe(0);
+    expect(keepInViewBy({ box: { y: 30, height: 400 }, page, top: 64, keyboardTop: 400, footer: 70, grew: undefined })).toBe(0);
   });
 });
 
@@ -87,7 +94,7 @@ describe("a note box on a Screen", () => {
           ? { focus() {}, measureInWindow: (done: any) => done(16, mock.box.y, 343, mock.box.height) } : {} });
     });
     // The docked bar reports its height.
-    const bar = drawn!.root.findAll((node) => typeof node.type === "string" && !!node.props.onLayout)[0];
+    const bar = drawn!.root.findAll((node) => (node.type as unknown) === "View" && !!node.props.onLayout)[0];
     await act(async () => bar.props.onLayout({ nativeEvent: { layout: { height: 70 } } }));
   };
   const box = (label: string) => drawn!.root.find((node) => (node.type as unknown) === "TextInput" && node.props.accessibilityLabel === label);
@@ -104,10 +111,16 @@ describe("a note box on a Screen", () => {
     // Scrolled 100; the box's end goes 132 higher, to 400 - 70 - 12.
     expect(mock.scrolls).toEqual([{ y: 232, animated: true }]);
 
+    // Typing at its end: it grows a line past the bar, and the page follows by that line.
     mock.inner.y = -232;
-    mock.box = { y: 168, height: 300 };
-    await act(async () => box("Notes").props.onContentSizeChange());
-    expect(mock.scrolls.at(-1)).toEqual({ y: 232 + 150, animated: true });
+    mock.box = { y: 168, height: 172 };
+    await act(async () => box("Notes").props.onLayout());
+    expect(mock.scrolls.at(-1)).toEqual({ y: 232 + 22, animated: true });
+    // A line that wraps without growing the box moves nothing.
+    mock.inner.y = -254;
+    mock.box = { y: 146, height: 172 };
+    await act(async () => box("Notes").props.onLayout());
+    expect(mock.scrolls).toHaveLength(2);
   });
 
   it("scrolls at once when focused with the keyboard already up, without movement under Reduce Motion", async () => {
@@ -120,13 +133,13 @@ describe("a note box on a Screen", () => {
 
   it("leaves the page be until it's focused, and once it's let go", async () => {
     await draw(<Field label="Notes" multiline value="" onChange={() => undefined} />);
-    await act(async () => box("Notes").props.onContentSizeChange());
+    await act(async () => box("Notes").props.onLayout());
     await keyboardShows();
     await act(async () => { box("Notes").props.onFocus(); });
     await act(async () => { box("Notes").props.onBlur(); });
     mock.scrolls.length = 0;
     await keyboardShows();
-    await act(async () => box("Notes").props.onContentSizeChange());
+    await act(async () => box("Notes").props.onLayout());
     expect(mock.scrolls).toEqual([]);
   });
 
@@ -135,8 +148,8 @@ describe("a note box on a Screen", () => {
       <Field label="Label" value="" onChange={() => undefined} />
       <ScrollView><Field label="Sheet notes" multiline value="" onChange={() => undefined} /></ScrollView>
     </>);
-    expect(box("Label").props.onContentSizeChange).toBeUndefined();
-    expect(box("Sheet notes").props.onContentSizeChange).toBeUndefined();
+    expect(box("Label").props.onLayout).toBeUndefined();
+    expect(box("Sheet notes").props.onLayout).toBeUndefined();
     await act(async () => box("Label").props.onFocus());
     await act(async () => box("Sheet notes").props.onFocus());
     await keyboardShows();
