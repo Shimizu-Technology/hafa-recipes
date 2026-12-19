@@ -1107,7 +1107,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
           if (!current() || reauthenticating.current) return;
           // The phone can lock during a send or the vault write after it. Stop this pass
           // without writing another failure to the locked vault or blocking the next sync.
-          if (e instanceof Error && !(e instanceof ApiError) && lockedKeychainRead(e.message)) return;
+          // Nor restore routines or start a queued rerun against it: the next foreground or active pass retries.
+          if (e instanceof Error && !(e instanceof ApiError) && lockedKeychainRead(e.message)) {
+            restoreAfterSync = false;
+            rerun.current = false;
+            rerunLeaving.current = false;
+            return;
+          }
           if (e instanceof ApiError && e.local) break;
           if (e instanceof MovedError && next.type === "save" && next.sleep_end) {
             // A sleep that's moved isn't this End's to finish, as for a 409 that finds it elsewhere (`withEndReread`).

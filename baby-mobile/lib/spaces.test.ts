@@ -535,3 +535,19 @@ it("only releases a locked SecureStore read, preserving timer identity and revie
   expect(next.outbox).toEqual([{ ...tap, error: undefined },
     { ...held[0], error: unlockDeviceMessage }, { ...held[1], error: unlockDeviceMessage }, ...held.slice(2)]);
 });
+
+it("keeps a locked feed save held when it left its space or is gone, and never retries a diaper at its photo limit", () => {
+  const error = "ExpoSecureStore.getValueWithKeyAsync rejected: User interaction is not allowed.";
+  const save = (id: string, kind: Kind, extra: object = {}): Mutation => ({ id, type: "save", generation: 2, files: [],
+    record: { ...optimisticRecord(write(id, kind)), space_id: family }, sent: true, error, ...extra } as Mutation);
+  const ready = save("ready", "feeding");
+  const held = [save("left", "feeding", { left_space: family }), save("gone", "feeding", { gone: true }),
+    save("diaper", "diaper", { photo_limit: { code: "baby_storage_full" } })];
+  const next = upgradedState(state(boot(), { version: deviceVersion, outbox: [ready, ...held] }));
+  const errors = Object.fromEntries(next.outbox.map((m) => [m.id, m.error]));
+  // A save that left its family space is quarantined as a held draft, never sent.
+  expect(errors).toEqual({ ready: undefined, gone: unlockDeviceMessage, diaper: unlockDeviceMessage });
+  expect(next.heldDrafts?.length).toBe(1);
+  expect(next.outbox.find((m) => m.id === "diaper")).toMatchObject({ photo_limit: { code: "baby_storage_full" } });
+  expect(next.outbox.every((m) => "sent" in m && m.sent)).toBe(true);
+});

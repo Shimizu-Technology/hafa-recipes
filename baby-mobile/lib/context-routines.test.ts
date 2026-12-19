@@ -21,6 +21,9 @@ const mock = vi.hoisted(() => ({
   identityRead: vi.fn(async (): Promise<unknown> => null),
   failWrites: false,
   failNextWrite: null as Error | null,
+  /** Every device-vault write fails with this until cleared, like a phone that stays locked. Counts the attempts. */
+  lockedVault: null as Error | null,
+  lockedWrites: 0,
   alert: vi.fn(),
   scheduled: [] as unknown[],
   copies: vi.fn(async () => undefined),
@@ -69,6 +72,10 @@ vi.mock("./device-vault", () => ({
   createDeviceVault: () => ({
     read: async () => mock.saved,
     write: async (s: DeviceState) => {
+      if (mock.lockedVault) {
+        mock.lockedWrites++;
+        throw mock.lockedVault;
+      }
       if (mock.failNextWrite) {
         const failure = mock.failNextWrite;
         mock.failNextWrite = null;
@@ -885,6 +892,8 @@ beforeEach(() => {
   mock.saved = null;
   mock.state = null;
   mock.failNextWrite = null;
+  mock.lockedVault = null;
+  mock.lockedWrites = 0;
   mock.user = "user";
   mock.lease = 1;
   mock.reconcile.mockReset().mockResolvedValue(undefined);
@@ -1339,13 +1348,18 @@ describe("a care log behind a backlog of photos, with the other phone reading th
     mock.api.save.mockImplementationOnce(async (r: BabyRecord) => {
       const saved = { ...r, revision: 1, created_at: r.occurred_at, updated_at: r.occurred_at };
       server.set(r.id, saved);
-      mock.failNextWrite = Error(lockedRead);
+      mock.lockedVault = Error(lockedRead);
       return saved;
     });
     await mount(); await flush();
+    // The pass stops at the one locked write: no routine restore or queued rerun writes to the locked vault again.
+    expect(mock.lockedWrites).toBe(1);
+    expect(baby.error).toBe("");
     expect(baby.state.outbox[0].id).toBe("queued");
     expect(baby.state.outbox[0].error).toBeUndefined();
+    mock.lockedVault = null; // The phone unlocks.
     await act(async () => { await vi.advanceTimersByTimeAsync(15000); await settle(); });
+    expect(baby.error).toBe("");
     expect(mock.api.save.mock.calls.map(([r]: any[]) => r.id)).toEqual([record.id, record.id]);
     expect(server.size).toBe(1);
     expect(baby.state.outbox).toEqual([]);
