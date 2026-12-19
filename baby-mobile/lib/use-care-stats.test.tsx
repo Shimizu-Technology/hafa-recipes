@@ -1,6 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState } from "./models";
 import { answer, day } from "./care-stats-fixtures";
 import type { StatsChoice } from "./care-stats";
@@ -9,7 +9,7 @@ const mock = vi.hoisted(() => ({ baby: null as any, appState: "active", listener
 vi.mock("react-native", () => ({ AppState: { get currentState() { return mock.appState; }, addEventListener: (_: string, listener: (state: string) => void) => { mock.listeners.add(listener); return { remove: () => mock.listeners.delete(listener) }; } } }));
 vi.mock("expo-router", async () => { const { useEffect } = await import("react"); return { useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]) }; });
 vi.mock("./context", () => ({ useBaby: () => mock.baby }));
-import { useCareStats } from "./use-care-stats";
+import { statsChangeWaitMs, useCareStats } from "./use-care-stats";
 
 const seven: StatsChoice = { range: "7d" }, rolling: StatsChoice = { range: "24h" };
 let renderer: ReactTestRenderer | undefined, shown: ReturnType<typeof useCareStats>;
@@ -106,4 +106,97 @@ it("doesn't show a time zone's old days after the family's clock changes", async
   mock.baby = { ...mock.baby, state: { ...mock.baby.state, bootstrap: { generation: 1, profile: { timezone: "Asia/Tokyo" } } } };
   await act(async () => { renderer!.update(<Probe choice={seven} />); });
   expect(shown.stats).toBeUndefined();
+});
+
+describe("when another phone's changes arrive (changeTick)", () => {
+  const arrive = async (tick: number) => { mock.baby = { ...mock.baby, changeTick: tick }; await act(async () => { renderer!.update(<Probe choice={seven} />); }); };
+  it("reads again once a burst of them settles, not once for each", async () => {
+    await mount(seven);
+    expect(careStats()).toHaveBeenCalledTimes(1);
+    await arrive(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await arrive(2);
+    await arrive(3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs - 1); });
+    expect(careStats()).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+  });
+  it("shows the other phone's numbers without leaving and coming back", async () => {
+    await mount(seven);
+    const later = answer([day("2026-11-04", true)]);
+    careStats().mockResolvedValueOnce(later);
+    await arrive(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs); });
+    expect(shown.stats).toBe(later);
+  });
+  it("waits for the app to be in front", async () => {
+    await mount(seven);
+    mock.appState = "background";
+    await arrive(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs * 2); });
+    expect(careStats()).toHaveBeenCalledTimes(1);
+  });
+  it("drops the waiting read when another read goes first, so the numbers aren't fetched twice", async () => {
+    await mount(seven);
+    await arrive(1);
+    await act(async () => { for (const listener of mock.listeners) listener("active"); });
+    await settle();
+    expect(careStats()).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs * 2); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+  });
+  it("drops the waiting read on leaving Stats", async () => {
+    await mount(seven);
+    await arrive(1);
+    await act(async () => renderer?.unmount());
+    renderer = undefined;
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs * 2); });
+    expect(careStats()).toHaveBeenCalledTimes(1);
+  });
+  it("reads nothing with no range chosen", async () => {
+    await mount(null);
+    await act(async () => { renderer!.update(<Probe choice={null} />); });
+    mock.baby = { ...mock.baby, changeTick: 1 };
+    await act(async () => { renderer!.update(<Probe choice={null} />); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs); });
+    expect(careStats()).not.toHaveBeenCalled();
+  });
+});
+
+describe("Doctor Summary's check of the totals before sharing (an asked-for read)", () => {
+  const arrive = async (tick: number) => { mock.baby = { ...mock.baby, changeTick: tick }; await act(async () => { renderer!.update(<Probe choice={seven} />); }); };
+  it("isn't taken over by a read for another phone's changes, which goes once it's back", async () => {
+    await mount(seven);
+    const checked = answer([day("2026-11-04", true)]);
+    let finish!: (stats: typeof checked) => void;
+    careStats().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    let verified: unknown = "pending";
+    await act(async () => { void shown.refresh().then((stats) => { verified = stats; }); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+    // Another phone's change arrives while the check is out, and its wait runs out first.
+    await arrive(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs * 2); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+    await act(async () => finish(checked));
+    expect(verified).toBe(checked);
+    expect(shown.stats).toBe(checked);
+    // Then the numbers are read again for the change that waited.
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs); });
+    expect(careStats()).toHaveBeenCalledTimes(3);
+  });
+  it("still answers when it goes out after a read for changes already started", async () => {
+    await mount(seven);
+    careStats().mockImplementationOnce(() => new Promise(() => undefined));
+    await arrive(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+    const checked = answer([day("2026-11-04", true)]);
+    careStats().mockResolvedValueOnce(checked);
+    let verified: unknown;
+    await act(async () => { verified = await shown.refresh(); });
+    expect(verified).toBe(checked);
+  });
 });

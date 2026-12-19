@@ -9,6 +9,7 @@ import { CANT_ANSWER_LINE, answeredCalmly, unavailablePlaceholder } from "../lib
 import { citationExcerpt, readableCitations } from "@/lib/chat-citations";
 import { AnswerText, WebSources } from "./ask-answer";
 import { AskHistory } from "./ask-history";
+import { AnswerActions, AskWorking, useAnswerAnnouncement } from "./ask-working";
 import { kindIcon } from "@/components/record-row";
 import { useAskSession } from "@/lib/use-ask-session";
 import { askStarters } from "../lib/ask-starters";
@@ -58,12 +59,24 @@ export function AiNotice({ service, consent }: { service: boolean; consent: bool
 }
 /** Ask keeps working as it did. This only offers the new one, and nothing changes until it is accepted. */
 /** Whenever Ask can't answer: so a wording the urgent check misses, or no connection at all, still gets her to Help. */
-export function CantAnswer({ error }: { error: string }) {
+export function CantAnswer({ error, retry }: { error: string; retry?: () => void }) {
   return <>
     <Notice error>{error}</Notice>
     <Copy kind="small">{CANT_ANSWER_LINE}</Copy>
+    {/* Try again sends the same question with the same request ID, so the server never answers it twice. */}
+    {retry && <Button title="Try again" icon="refresh" onPress={retry} />}
     <Button secondary title="Open Help" onPress={() => router.push("/help")} />
   </>;
+}
+/** Her question, on the right. One she sent that wasn't answered says so under it, and stays until she retries or moves on. */
+function Question({ text, failed = false }: { text: string; failed?: boolean }) {
+  const c = useColors(), { fontScale } = useWindowDimensions();
+  return <View accessible accessibilityLabel={`You asked: ${text}${failed ? ". Not answered, kept on this phone." : ""}`}
+    style={{ alignSelf: "flex-end", maxWidth: "86%", backgroundColor: c.action, opacity: failed ? 0.85 : 1, borderRadius: radii.bubble,
+      borderBottomRightRadius: 6, paddingVertical: 12, paddingHorizontal: 16, gap: 4 }}>
+    <Text key={fontScale} maxFontSizeMultiplier={0} style={{ color: c.onAction, fontFamily: fonts.regular, fontSize: 17, lineHeight: 22 }}>{text}</Text>
+    {failed && <Text key={`meta:${fontScale}`} style={{ color: c.onAction, fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, textAlign: "right" }}>Not answered · kept on this phone</Text>}
+  </View>;
 }
 
 export function AskUpdateNotice({ onReview }: { onReview: () => void }) {
@@ -94,7 +107,8 @@ function AskChat({ back }: { back: boolean }) {
     { fontScale, height } = useWindowDimensions(),
     composerMinimum = Math.max(46, Math.ceil(17 * fontScale * 1.45 + 24)),
     chat = useAskSession(params.record_id, screenFocused, params.date),
-    { question, messages, history, showHistory, busy, error, send, openHistory, load } = chat;
+    { question, messages, history, showHistory, busy, error, send, openHistory, load, turn } = chat;
+  useAnswerAnnouncement(turn, messages);
   const [composerContentHeight, setComposerContentHeight] = useState(composerMinimum);
   const focusedDay = chat.context.focus_date, focused = !!chat.context.record_id || !!focusedDay,
     askedAbout = b.state.bootstrap!.children.find((child) => child.id === chat.context.child_id),
@@ -116,7 +130,8 @@ function AskChat({ back }: { back: boolean }) {
     urgentReply = !showHistory && ["urgent_maternal", "harm", "baby_unwell"].includes(latestAnswer?.help ?? ""),
     needsHelp = !showHistory && (!!latestAnswer?.help || !!error);
   const available = b.state.bootstrap!.ai_available && b.state.bootstrap!.profile.ai_consent,
-    canSend = !busy && !chat.resolving && !!question.trim(),
+    canSend = !busy && !chat.resolving && !turn && !!question.trim(),
+    retrying = !!error && !!chat.requestId && !turn,
     c = useColors(), toast = useToast(),
     answered = answeredCalmly(messages),
     seen = !!b.state.askNoticeSeen,
@@ -148,7 +163,7 @@ function AskChat({ back }: { back: boolean }) {
       back={back}
       title={focused ? "Ask about this" : "Ask"}
       subtitle={focusedDay ? friendlyDate(focusedDay) : focused ? chat.focusedTitle ?? "Your selected saved entry" : "Find what you saved and make sense of your notes."}
-      followEnd={!showHistory && (messages.length > 0 || (busy && !chat.resolving))}
+      followEnd={!showHistory && (messages.length > 0 || !!turn || (busy && !chat.resolving))}
       footer={<View style={{ gap: 10 }}>
         {needsHelp && large && <>
           {latestAnswer?.help === "baby_unwell" && latestAnswer.content.startsWith("Call 911 now.") && <Button title="Call 911 now" onPress={() => void Linking.openURL("tel:911").catch(() => toast("Call 911 from your phone."))} />}
@@ -165,7 +180,7 @@ function AskChat({ back }: { back: boolean }) {
           <TextInput
             key={fontScale}
             accessibilityLabel={focused ? `Ask about ${focusName}` : "Your question"}
-            value={question}
+            value={turn ? "" : question}
             onChangeText={chat.setQuestion}
             placeholder={available ? fontScale >= 1.5 ? "Question" : focused ? `Ask about ${focusName}…` : "Ask about your saved entries…"
               : unavailablePlaceholder(fontScale)}
@@ -184,14 +199,14 @@ function AskChat({ back }: { back: boolean }) {
           />
           <PressTarget
             accessibilityRole="button"
-            accessibilityLabel={error && chat.requestId ? "Retry this question" : "Send question"}
+            accessibilityLabel={retrying ? "Retry this question" : "Send question"}
             accessibilityState={{ disabled: !canSend, busy }}
             disabled={!canSend}
             onPress={() => void send()}
             style={{ width: 46, height: 46, alignSelf: "flex-end", borderRadius: 23, alignItems: "center", justifyContent: "center",
               backgroundColor: c.action }}
           >
-            {busy ? <ActivityIndicator color={c.onAction} /> : <Icon name={error && chat.requestId ? "refresh" : "arrow-up"} color={c.onAction} size={24} />}
+            {busy ? <ActivityIndicator color={c.onAction} /> : <Icon name={retrying ? "refresh" : "arrow-up"} color={c.onAction} size={24} />}
           </PressTarget>
         </View>
       </View>}
@@ -216,7 +231,7 @@ function AskChat({ back }: { back: boolean }) {
       )}
       {showHistory && <AskHistory items={history} manageable={!!b.state.bootstrap!.ask_consent_version} onOpen={(id) => void load(id)}
         onRename={chat.renameConversation} onDelete={chat.deleteConversation} />}
-      {!showHistory && !messages.length && (
+      {!showHistory && !messages.length && !turn && (
         <View style={{ gap: 12 }}>
           <Copy kind="heading">{focused ? `Ask about ${focusName}.` : "Start with something on your mind."}</Copy>
           <Copy tone="muted">
@@ -227,9 +242,9 @@ function AskChat({ back }: { back: boolean }) {
               : "Ask across what you saved, your journal and your care logs. Try one of these:"}
           </Copy>
           {!chat.resolving && <Grouped separatorInset={16}>{starters.map((text) => (
-            <PressTarget key={text} accessibilityRole="button" accessibilityLabel={`Use question: ${text}`}
-              accessibilityHint={available ? "Puts it in the question box" : "Puts it in the question box. Sending needs AI permission."}
-              onPress={() => chat.setQuestion(text)}
+            <PressTarget key={text} accessibilityRole="button" accessibilityLabel={`Ask: ${text}`}
+              accessibilityHint={available ? "Sends this question" : "Puts it in the question box. Sending needs AI permission."}
+              onPress={() => available ? void chat.ask(text) : chat.setQuestion(text)}
               style={{ minHeight: 52, paddingHorizontal: 16, paddingVertical: 14, flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: c.surface }}>
               <View style={{ flex: 1 }}><Copy>{text}</Copy></View>
               <Icon name="arrow-up-circle-outline" size={20} color={c.accentText} />
@@ -238,19 +253,7 @@ function AskChat({ back }: { back: boolean }) {
         </View>
       )}
       {!showHistory && messages.map((m, index) =>
-        m.role === "user" ? (
-          <View
-            key={m.id ?? index}
-            accessible
-            accessibilityLabel={`You asked: ${m.content}`}
-            style={{ alignSelf: "flex-end", maxWidth: "86%", backgroundColor: c.action, borderRadius: radii.bubble,
-              borderBottomRightRadius: 6, paddingVertical: 12, paddingHorizontal: 16 }}
-          >
-            <Text key={fontScale} maxFontSizeMultiplier={0} style={{ color: c.onAction, fontFamily: fonts.regular, fontSize: 17, lineHeight: 22 }}>
-              {m.content}
-            </Text>
-          </View>
-        ) : (
+        m.role === "user" ? <Question key={m.id ?? index} text={m.content} /> : (
           <View key={m.id ?? index} style={{ gap: 12 }}>
             {!!m.help && <Button title="Open Help" onPress={() => router.push("/help")} />}
             <AnswerText text={readableCitations(m.content, m.citations)} sources={m.sources} />
@@ -282,11 +285,17 @@ function AskChat({ back }: { back: boolean }) {
                 </> : <Copy tone="muted">Nothing has been added. This version of the app can’t open this suggestion, so add it yourself if you’d like it.</Copy>}
               </Card>
             )}
+            <AnswerActions text={readableCitations(m.content, m.citations)} />
           </View>
         )
       )}
-      {!!error && <CantAnswer error={error} />}
-      {busy && <Loading label="Looking through your saved entries…" />}
+      {!showHistory && !!turn && <>
+        <Question text={turn.text} failed={turn.state === "failed"} />
+        {turn.state === "failed" ? <CantAnswer error={error || "Not answered yet."} retry={() => void send()} />
+          : <AskWorking turn={turn} child={askedAbout?.name} />}
+      </>}
+      {!!error && !turn && <CantAnswer error={error} />}
+      {busy && !turn && <Loading label="Looking through your saved entries…" />}
       {!showHistory && showNotice && !urgentReply && (
         <Copy kind="small" tone="muted">
           Saved advice, your own observations and clinician instructions are different sources. Check the original and

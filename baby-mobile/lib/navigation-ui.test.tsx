@@ -29,6 +29,7 @@ vi.mock("expo-haptics", () => ({ selectionAsync: async () => {} }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("expo-router", () => ({
   Redirect: "Redirect",
   Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? options?.unstable_headerRightItems?.()[0]?.element ?? null },
@@ -541,11 +542,12 @@ describe("Ask opened on an entry", () => {
     const said = renderer!.root.findAllByType("Text" as React.ElementType).map((t) => [t.props.children].flat().join("")).join(" | ");
     expect(said).toContain("Ask about this post.");
   });
-  it("starts with questions about the post itself", async () => {
-    mock.ask = { context: home, focusContext: home, onFocus: true, setQuestion: vi.fn() };
+  it("starts with questions about the post itself, sent on a tap", async () => {
+    mock.ask = { context: home, focusContext: home, onFocus: true, setQuestion: vi.fn(), ask: vi.fn(async () => undefined) };
     await mount(<AskEntry />);
-    await press("Use question: Summarize this post.");
-    expect(mock.ask.setQuestion).toHaveBeenCalledWith("Summarize this post.");
+    await press("Ask: Summarize this post.");
+    expect(mock.ask.ask).toHaveBeenCalledWith("Summarize this post.");
+    expect(mock.ask.setQuestion).not.toHaveBeenCalled();
   });
 });
 

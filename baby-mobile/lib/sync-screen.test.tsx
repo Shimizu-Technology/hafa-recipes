@@ -5,7 +5,7 @@ const care = vi.hoisted(() => ({ taps: 0 as number | null }));
 vi.mock("@/lib/care-widget", () => ({ careTapCount: () => care.taps }));
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
+import { emptyState, type BabyRecord, type Child, type DeviceState, type Mutation } from "./models";
 
 const scope = vi.hoisted(() => ({ account: null as any, alerts: [] as { message: string; buttons: { text: string; onPress?: () => void }[] }[], toast: vi.fn() }));
 vi.mock("react-native", () => ({ Alert: { alert: (_t: string, message: string, buttons: { text: string; onPress?: () => void }[]) => scope.alerts.push({ message, buttons }) } }));
@@ -21,7 +21,7 @@ vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateA
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Notice: "Notice", Screen: "Screen", Section: "Section", useToast: () => scope.toast }));
 import Sync, { rebase } from "../app/sync";
 import { ApiError } from "./api";
-import { withoutHeldDraft, withoutRefusedRetry } from "./outbox";
+import { StaleChildRead, staleChildReads, withoutHeldDraft, withoutRefusedRetry, withoutTracking } from "./outbox";
 import { startLocked } from "./contractions";
 import { offlineBanner } from "./offline-account";
 
@@ -177,6 +177,32 @@ it("names a waiting switch, and asks the API about a sent one before showing the
   const words = renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join("")).join();
   expect(words).toContain("Buttons & cards");
   expect(words).toContain("Diaper off, Breastfeed off.");
+});
+
+it("reads the baby again when a pull took in the other phone's change to the same switch before Discard's write (#1281)", async () => {
+  // Discard reads diaper on at revision 4. By the write, a pull has taken in revision 5, where the other phone turned it off.
+  const off: Mutation = { id: "t", generation: 1, type: "child_tracking", child_id: "baby", tracking: { diaper: false }, previous: { diaper: null }, sent: true },
+    pulled = { id: "baby", name: "Mia", revision: 5, details: { tracking: { diaper: false } } },
+    stale = { ...pulled, revision: 4, details: { tracking: { diaper: true } } };
+  const b = setup([off]);
+  b.state.bootstrap.children = [pulled];
+  b.api.bootstrap = vi.fn().mockResolvedValueOnce({ children: [stale] }).mockResolvedValue({ children: [pulled] });
+  b.discardQueued = vi.fn(async (_id: string, _server: unknown, child: Child) => { b.state = withoutTracking({ ...b.state, outbox: [] }, off, child); });
+  await discard();
+  expect(b.api.bootstrap).toHaveBeenCalledTimes(2);
+  expect(b.state.bootstrap.children[0].details.tracking).toEqual({ diaper: false });
+  expect(b.state.bootstrap.children[0].revision).toBe(5);
+});
+
+it("gives up reading the baby again after a few tries, and says to try again", async () => {
+  const off: Mutation = { id: "t", generation: 1, type: "child_tracking", child_id: "baby", tracking: { diaper: false }, previous: { diaper: null }, sent: true };
+  const b = setup([off]);
+  b.api.bootstrap = vi.fn(async () => ({ children: [{ id: "baby", name: "Mia", revision: 4 }] }));
+  b.discardQueued = vi.fn(async () => { throw new StaleChildRead(); });
+  await discard();
+  expect(b.api.bootstrap).toHaveBeenCalledTimes(staleChildReads);
+  expect(b.discardQueued).toHaveBeenCalledTimes(staleChildReads);
+  expect(JSON.stringify(renderer!.toJSON())).toContain(new StaleChildRead().message);
 });
 
 it("names a contraction's new end as that, not as a timer tap", async () => {

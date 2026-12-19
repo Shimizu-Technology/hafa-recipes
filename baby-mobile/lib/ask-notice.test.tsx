@@ -15,6 +15,7 @@ vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: s
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.baby }));
 vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSources: "WebSources" }));
 vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
+vi.mock("../components/ask-working", () => ({ AnswerActions: "AnswerActions", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));
 vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
 vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "Ask can now do more", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
 vi.mock("@/lib/chat-citations", () => ({ citationExcerpt: () => "", readableCitations: (text: string) => text }));
@@ -114,4 +115,35 @@ it("pins Help for a connection failure at largest text too", async () => {
   expect(helps).toHaveLength(2); // In the error and in the fixed footer.
   await act(async () => helps[helps.length - 1].props.onPress());
   expect(scope.push).toHaveBeenCalledWith("/help");
+});
+
+it("shows her question at once with the working card and an empty question box, then keeps a failed one with Try again", async () => {
+  const chat = scope.chat as typeof scope.chat & { turn?: unknown; send?: () => Promise<void>; requestId?: string };
+  chat.question = "How did she sleep?"; chat.requestId = "q1"; chat.send = vi.fn(async () => undefined);
+  chat.turn = { text: "How did she sleep?", state: "working", started: 0 }; chat.busy = true;
+  try {
+    await act(async () => { renderer = create(<AskScreen />); });
+    const said = () => renderer!.root.findAll((n) => (n.type as unknown) === "View" && typeof n.props.accessibilityLabel === "string").map((n) => n.props.accessibilityLabel);
+    expect(said()).toContain("You asked: How did she sleep?");
+    expect(renderer!.root.findAll((n) => (n.type as unknown) === "AskWorking")).toHaveLength(1);
+    expect(renderer!.root.findByType("TextInput" as never).props.value).toBe("");
+    expect(renderer!.root.findAll((n) => (n.type as unknown) === "Loading")).toHaveLength(0);
+    act(() => renderer!.unmount());
+    chat.turn = { text: "How did she sleep?", state: "failed", started: 0 }; chat.busy = false; chat.error = "Could not connect. You’re offline.";
+    await act(async () => { renderer = create(<AskScreen />); });
+    expect(said()).toContain("You asked: How did she sleep?. Not answered, kept on this phone.");
+    expect(renderer!.root.findAll((n) => (n.type as unknown) === "AskWorking")).toHaveLength(0);
+    const retry = renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Try again");
+    expect(retry).toHaveLength(1);
+    await act(async () => retry[0].props.onPress());
+    expect(chat.send).toHaveBeenCalledTimes(1);
+    // The question box's own button doesn't also offer a retry for it.
+    expect(renderer!.root.findAll((n) => n.props.accessibilityLabel === "Retry this question")).toHaveLength(0);
+  } finally { Object.assign(chat, { question: "", requestId: undefined, turn: undefined, busy: false }); }
+});
+
+it("puts Copy under every answer", async () => {
+  scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "Eleven hours" }];
+  await act(async () => { renderer = create(<AskScreen />); });
+  expect(renderer!.root.findAll((n) => (n.type as unknown) === "AnswerActions").map((n) => n.props.text)).toEqual(["Eleven hours"]);
 });
