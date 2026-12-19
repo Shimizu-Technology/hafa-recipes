@@ -154,6 +154,8 @@ it("shows bottle amounts in one unit and explains the conversion once", async ()
   m.read.mockReturnValue({ stats });
   await mount();
   expect(all("QuietRow").map(n => n.props.detail)).toEqual(expect.arrayContaining(["about 2,910 mL (97 oz)", "495 mL"]));
+  // VoiceOver hears the words, as on Stats.
+  expect(all("QuietRow").map(n => n.props.spokenDetail)).toEqual(expect.arrayContaining(["about 2,910 milliliters, or 97 ounces", "495 milliliters"]));
   const json = JSON.stringify(screen.toJSON());
   expect(json).not.toContain(" + ");
   expect(json.split("so totals count 1 oz as about 30 mL").length - 1).toBe(1);

@@ -136,6 +136,16 @@ it("writes a bottle total in one unit, the one used most, with the other in brac
   expect(bottleUnit({ ml: 60, oz: 18 })).toBe("oz");
   expect(bottleUnit({ ml: 30, oz: 1 })).toBe("mL");
 });
+it("keeps a newborn's tenth of a mL as logged, and ties mL and oz in whole tenths", () => {
+  expect(bottleTotal({ ml: 2.5, oz: 0 })).toEqual({ text: "2.5 mL", spoken: "2.5 milliliters", converted: false });
+  expect(bottleTotal({ ml: 0.4, oz: 0 })?.text).toBe("0.4 mL");
+  expect(bottleTotal({ ml: 2.5, oz: 0 }, "oz")?.text).toBe("about 0.1 oz (2.5 mL)");
+  expect(bottleTotal({ ml: 1234.5, oz: 0 })?.text).toBe("1,234.5 mL");
+  // Converted mL stay whole.
+  expect(bottleTotal({ ml: 0, oz: 3.3 }, "mL")?.text).toBe("about 99 mL (3.3 oz)");
+  expect(bottleUnit({ ml: 249, oz: 8.3 })).toBe("mL");
+  expect(bottleUnit({ ml: 9, oz: 0.1 + 0.2 })).toBe("mL");
+});
 it("keeps a bottle total logged in one unit exact, with nothing to bracket", () => {
   expect(bottleTotal({ ml: 2580, oz: 0 })).toEqual({ text: "2,580 mL", spoken: "2,580 milliliters", converted: false });
   expect(bottleTotal({ ml: 0, oz: 4.5 })).toEqual({ text: "4.5 oz", spoken: "4.5 ounces", converted: false });

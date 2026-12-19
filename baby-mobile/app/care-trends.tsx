@@ -40,7 +40,7 @@ function Report({ child, name }: { child: string; name: string }) {
       start: dayRange(p.from, zone).from, end: dayRange(p.to, zone).to } });
   }
 
-  function card(title: string, filter: string, value: (p: Period) => string, change?: string | null) {
+  function card(title: string, filter: string, value: (p: Period) => string, change?: string | null, spoken?: (p: Period) => string) {
     return <Card key={title}>
       {/* One line that shrinks at the largest text, so "Breastfeeding" never breaks mid-word. */}
       <Copy kind="heading" fit>{title}</Copy>
@@ -54,7 +54,7 @@ function Report({ child, name }: { child: string; name: string }) {
         })} onOpen={day => open({ from: day, to: day }, "All")} />}
       {periods?.map((p, i) => <QuietRow key={p.from}
         title={`${i ? "Previous" : "Latest"} · ${date(p.from)} – ${date(p.to)}`}
-        detail={value(p)} onPress={() => open(p, filter)} />)}
+        detail={value(p)} spokenDetail={spoken?.(p)} onPress={() => open(p, filter)} />)}
     </Card>;
   }
 
@@ -77,7 +77,7 @@ function Report({ child, name }: { child: string; name: string }) {
           const coverageNote = days < size ? ` · ${days} of ${size} days logged` : "";
           return `${n} logged · ${perDay(n, days)} per day${coverageNote}`;
         }, !note && answer.queueCurrent ? countChange(periods, label) : null))}
-        {feeding && periods.some(p => p.bottles) && card("Bottle amounts", "Bottle", p => p.bottles?.text || "No amount logged")}
+        {feeding && periods.some(p => p.bottles) && card("Bottle amounts", "Bottle", p => p.bottles?.text || "No amount logged", null, p => p.bottles?.spoken || "No amount logged")}
         {feeding && periods.some(p => p.bottles?.converted) && <Copy kind="small" tone="muted">{bottleNote}</Copy>}
         {feeding && periods.some(p => p.nursing) && card("Breastfeeding time", "Breast", p => p.nursing ? duration(p.nursing) : "No time logged")}
         <Copy kind="small" tone="muted">{feeding ? "Amounts and times include only what was recorded." : "A mixed diaper counts once in Diapers and appears in both Pee and Poo."}</Copy>

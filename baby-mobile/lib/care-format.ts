@@ -5,12 +5,12 @@ export const ozToMl = 30;
 
 export type BottleUnit = "mL" | "oz";
 export interface BottleAmount { ml: number; oz: number }
-/** The unit with more of the milk in it, by volume; mL on a tie. */
-export const bottleUnit = ({ ml, oz }: BottleAmount): BottleUnit => (oz * ozToMl > ml ? "oz" : "mL");
+/** The unit with more of the milk in it, by volume; mL on a tie. In whole tenths, so 8.3 oz and 249 mL tie. */
+export const bottleUnit = ({ ml, oz }: BottleAmount): BottleUnit => (Math.round(oz * 10) * ozToMl > Math.round(ml * 10) ? "oz" : "mL");
 const grouped = (value: number) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-/** mL are whole. An oz keeps its tenth as logged, and when converted under 10 oz, where a half matters. */
+/** As logged, to the tenth (a newborn's 2.5 mL stays 2.5). Converted mL are whole; a converted oz keeps its tenth under 10 oz. */
 function amount(value: number, unit: BottleUnit, exact: boolean) {
-  const shown = grouped(unit === "oz" && (exact || value < 10) ? Math.round(value * 10) / 10 : Math.round(value)), one = shown === "1";
+  const shown = grouped(exact || (unit === "oz" && value < 10) ? Math.round(value * 10) / 10 : Math.round(value)), one = shown === "1";
   return { text: `${shown} ${unit}`, spoken: `${shown} ${unit === "mL" ? (one ? "milliliter" : "milliliters") : (one ? "ounce" : "ounces")}` };
 }
 /**
