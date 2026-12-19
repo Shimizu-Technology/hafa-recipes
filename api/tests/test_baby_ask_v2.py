@@ -89,7 +89,11 @@ async def stub(baby_api, monkeypatch):
         baby_ai_model="gpt-5.6-luna", recipe_chat_model="gpt-5.6-luna", openai_reasoning_effort="none",
         baby_ask_research_model="", baby_ask_research_reasoning_effort="low",
         baby_ask_safety_model="gpt-6-luna", baby_ask_safety_reasoning_effort="low",
-        ai_model_pricing={"gpt-5.6-luna": {"input_per_million": 0.2, "output_per_million": 1.2}},
+        # Ask's round and check model is priced too, so a finished call really settles its metered usage.
+        ai_model_pricing={
+            "gpt-5.6-luna": {"input_per_million": 0.2, "output_per_million": 1.2},
+            "gpt-6-luna": {"input_per_million": 0.10, "cached_input_per_million": 0.01, "output_per_million": 0.50},
+        },
         is_ai_capability_enabled=lambda _: True,
     )
     fake.settings = settings

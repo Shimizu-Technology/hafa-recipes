@@ -5,8 +5,17 @@ import json
 
 from app.config import get_settings
 from app.domains.baby import ask_timing
-from app.domains.baby.budget import QuestionBudget
+from app.domains.baby import provider as baby_provider
+from app.domains.baby.budget import (
+    FRAMING_TOKENS,
+    LONG_CONTEXT_TOKENS,
+    AskCall,
+    QuestionBudget,
+    ask_upper_bound,
+    leaves_room,
+)
 from app.domains.baby.provider import AnswerOutput
+from app.domains.workouts.budget import BudgetError
 
 MAX_OUTPUT_TOKENS = 2_400
 MAX_QUOTES, QUOTE_CHARS = 3, 2000
@@ -194,6 +203,88 @@ async def question_reply(provider, question, *, model=None, effort=None):
     return None
 
 
+class QuestionFlagged(Exception):
+    """The question check said no, so the round that ran beside it is thrown away unused."""
+
+
+def room_beside_check(reservation):
+    """Whether the question check's reservation left the day room for its own retries and the first round's tries.
+
+    Otherwise the round could take what a retry of the check needs, and a check that would have answered (its fixed
+    reply, say) becomes a 429. The round is counted at its largest admissible request, since it isn't built yet.
+    """
+    tries = len(baby_provider.RETRY_DELAYS) + 1
+    try:
+        round_bound = ask_upper_bound(AskCall(
+            model=get_settings().baby_ask_model,
+            input_bytes=LONG_CONTEXT_TOKENS - FRAMING_TOKENS,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+        ))
+    except BudgetError:
+        return False
+    return leaves_room(reservation, retries=tries - 1, beside=[round_bound] * tries)
+
+
+async def alongside_question_check(check, answer):
+    """Start the question check and the first answer round together: (fixed reply, None) or (None, the answer).
+
+    check() returns a fixed reply, or None to go on. answer(checked) runs the rounds and awaits checked() before it uses
+    anything a round returned, so no tool runs (no read, no research call) and nothing is shown, saved or cited until
+    the check passes. The round starts once the check holds its budget slot, and only if the day still has room for the
+    check's retries beside the round (``room_beside_check``); otherwise it waits for the check, as before. So at the
+    daily or attempt limit a round can't take what the check needs and turn its fixed reply into a 429. The check's own
+    outcome comes first, as before: a flag or a failed check is its fixed reply, and a check that raises raises,
+    whatever the round did. Then the round is cancelled, and its cleanup is awaited before this returns. A call
+    cancelled before its reply keeps its whole budget reservation (``budget.settle``): it is counted once, never
+    released as free. A call whose reply already came settles and records itself first (``provider.finish_uncancelled``).
+    """
+    admitted, room = asyncio.Event(), []
+
+    def on_admitted(reservation):
+        if not admitted.is_set():
+            room.append(room_beside_check(reservation))
+            admitted.set()
+
+    async def checking_call():
+        baby_provider.ask_call_admitted.set(on_admitted)  # This task's own context: the round's calls don't signal it.
+        return await check()
+
+    checking = asyncio.create_task(checking_call())
+    answering = None
+
+    async def checked():
+        # Shielded: a cancelled round must not cancel the check it was waiting for.
+        if await asyncio.shield(checking) is not None:
+            raise QuestionFlagged()
+
+    try:
+        holding = asyncio.create_task(admitted.wait())
+        try:
+            await asyncio.wait({checking, holding}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            holding.cancel()
+            await asyncio.gather(holding, return_exceptions=True)
+        if not checking.done() and room == [True]:
+            answering = asyncio.create_task(answer(checked))
+        # Waited on, never awaited: a cancel of this task (AnyIO sends one every tick) must not reach into the calls
+        # again and again. The finally below cancels each once.
+        await asyncio.wait({checking})
+        if (reply := checking.result()) is not None:
+            return reply, None
+        if answering is None:  # Nothing ran beside the check: it finished first, or there wasn't room.
+            answering = asyncio.create_task(answer(checked))
+        await asyncio.wait({answering})
+        return None, answering.result()
+    finally:
+        tasks = [task for task in (checking, answering) if task is not None]
+        for task in tasks:
+            task.cancel()
+        # Joined as a paid call's bookkeeping is: shielded from AnyIO, bounded, and the cancel raised after.
+        await baby_provider.finish_uncancelled(
+            asyncio.gather(*tasks, return_exceptions=True), seconds=baby_provider.JOIN_SECONDS,
+        )
+
+
 async def old_path_reply(provider, question):
     """V2-off still permits old Ask, with the same dose/diagnosis question refusals."""
     from app.domains.baby.ask_research import settled_links
@@ -327,8 +418,14 @@ def response_text(data):
     return "".join(texts)
 
 
-async def answer_question(provider, *, tools, message, now_local, context_pack, history, focus=None, model=None, effort=None):
-    """Up to five rounds that may read through tools, then one that has to answer."""
+async def answer_question(provider, *, tools, message, now_local, context_pack, history, focus=None, model=None, effort=None,
+                          checked=None):
+    """Up to five rounds that may read through tools, then one that has to answer.
+
+    checked, when given, is the question check running alongside (``alongside_question_check``). Every tool waits for
+    it, reads included: one of them is a paid research call that leaves the server, and the check, a small model on low
+    effort, usually finishes before the first round anyway.
+    """
     settings = get_settings()
     model = model or settings.baby_ask_model
     effort = effort or settings.baby_ask_reasoning_effort
@@ -356,6 +453,8 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
                         **tools.request_fields(may_use_tools),
                     },
                 )
+            if checked is not None:
+                await checked()  # Nothing from a round is used, and no tool runs, until the question check passes.
             calls = [item for item in data.get("output", []) if item.get("type") == "function_call"]
             if not calls:
                 answer = AnswerOutput.model_validate_json(response_text(data))
