@@ -171,6 +171,7 @@ it("converts a period logged only in the other unit once, and never shows some m
   expect(at(0, 18, "mL")).toBe("about 77 mL (2.6 oz)");
   expect(at(0, 0.2, "mL")).toBe("about 1 mL (0.1 oz)");
   expect(at(10, 0, "oz")).toBe("about 0.1 oz (1.4 mL)");
+  expect(at(1000, 0, "oz")).toBe("about 4.8 oz (143 mL)");
   expect(at(3, 0.1, "mL", 14)).toBe("about 1 mL (0.1 oz)");
   expect(at(0, 0.5, "mL", 14)).toBe("about 1 mL (0.1 oz)");
   // Logged in the shared unit, it stays as logged.
