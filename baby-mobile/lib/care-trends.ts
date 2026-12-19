@@ -20,6 +20,9 @@ function period(days: StatsDay[]) {
     from: days[0].date, to: days[days.length - 1].date, size: days.length,
     feedingDays: days.filter(d => d.feeding.count > 0).length,
     diaperDays: days.filter(d => d.diapers.count > 0).length,
+    sleepDays: days.filter(d => d.sleep.total_minutes > 0).length,
+    sleep: sum(d => d.sleep.total_minutes),
+    ml, oz,
     count: (label: CountLabel) => sum(counts[label]),
     nursing: sum(d => d.feeding.breast_minutes),
     // Preserve the amounts as logged. A missing unit bucket isn't a zero-volume bottle.
@@ -28,6 +31,15 @@ function period(days: StatsDay[]) {
 }
 
 export type Period = ReturnType<typeof period>;
+
+/** An average over the days something was logged, so a period with gaps isn't read as one that went quiet. */
+export const perDay = (total: number, days: number) => (days ? Math.round(total / days * 10) / 10 : null);
+
+/** Bottle amounts a day, in the units they were logged in. Feed days are the base, so a nursing-only day counts as no bottle. */
+export function dailyBottles(p: Period) {
+  const days = p.feedingDays;
+  return days ? [p.ml && `${Math.round(p.ml / days)} mL`, p.oz && `${perDay(p.oz, days)} oz`].filter(Boolean).join(" + ") : "";
+}
 
 /** A single child-scoped response keeps both periods on the same snapshot. */
 export function compareDays(stats: CareStats, today: string, size: number) {

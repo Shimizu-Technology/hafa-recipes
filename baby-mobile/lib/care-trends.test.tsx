@@ -3,7 +3,8 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { answer, day } from "./care-stats-fixtures";
 import { addDays } from "./tracker";
-import { compareDays, countChange, trendRange } from "./care-trends";
+import { compareDays, countChange, dailyBottles, perDay, trendRange } from "./care-trends";
+import { duration } from "./care-format";
 
 const m = vi.hoisted(() => ({ child: "a", push: vi.fn(), read: vi.fn() }));
 vi.mock("expo-router", () => ({ router: { push: m.push }, useLocalSearchParams: () => ({ child: m.child }) }));
@@ -14,7 +15,7 @@ vi.mock("@/lib/use-care-stats", () => ({ useCareStats: m.read }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date("2027-01-07T15:00:00Z") }));
 vi.mock("../components/stat-bars", () => ({ StatBars: "StatBars", useSeriesColors: () => ["blue"] }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", FilterChips: "FilterChips",
-  Loading: "Loading", Notice: "Notice", QuietRow: "QuietRow", Screen: "Screen" }));
+  Loading: "Loading", Notice: "Notice", QuietRow: "QuietRow", Screen: "Screen", useColors: () => ({ progressFill: "rust" }) }));
 import CareTrends from "../app/care-trends";
 
 const today = "2027-01-08";
@@ -95,7 +96,7 @@ it("keeps the period on the correct child when changing size, and opens bottle l
   stats.days[13].feeding.bottle_ml = 70;
   m.read.mockReturnValue({ stats });
   await mount();
-  all("QuietRow").find(n => n.props.detail === "70 mL")!.props.onPress();
+  all("QuietRow").find(n => n.props.detail === "10 mL per day · based on 7 logged days of 7")!.props.onPress();
   expect(m.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: expect.objectContaining({ filter: "Bottle", child: "a" }) });
   await act(async () => all("FilterChips")[1].props.onChange("3"));
   expect(m.read).toHaveBeenLastCalledWith({ range: "custom", from: "2027-01-02", to: "2027-01-07" }, "a");
@@ -124,4 +125,61 @@ it("waits for the post-sync totals before comparing days", async () => {
   m.read.mockReturnValue({ stats: sample(), queueCurrent: true });
   await act(async () => screen.update(<CareTrends />));
   expect(JSON.stringify(screen.toJSON())).toContain("7 more logged");
+});
+
+/** Mia's week from the audit: the earlier period had feeds on only 2 of its 7 days. */
+function gappy() {
+  const stats = sample();
+  stats.days.forEach((d, i) => { d.feeding.count = i < 7 ? (i < 2 ? 10 : 0) : (i === 9 ? 0 : 10); });
+  stats.days.slice(0, 2).forEach(d => { d.feeding.bottle_ml = 247.5; });
+  stats.days.slice(7).forEach(d => { if (d.feeding.count) { d.feeding.bottle_ml = 395; d.feeding.breast_minutes = 83.5; } });
+  stats.days[13].feeding.bottle_oz = 18;
+  return stats;
+}
+it("averages over the days something was logged, not the period's total", () => {
+  const [latest, previous] = compareDays(gappy(), today, 7)!;
+  expect([latest.feedingDays, previous.feedingDays]).toEqual([6, 2]);
+  expect(perDay(latest.count("Feeds"), latest.feedingDays)).toBe(10);
+  expect(perDay(5, 0)).toBeNull();
+  expect(dailyBottles(latest)).toBe("395 mL + 3 oz");
+  expect(dailyBottles(previous)).toBe("248 mL");
+});
+it("compares feeds, bottles and nursing per logged day and says what each rests on", async () => {
+  m.read.mockReturnValue({ stats: gappy() });
+  await mount();
+  const details = all("QuietRow").map(n => n.props.detail);
+  expect(details).toEqual([
+    "10 per day · based on 6 logged days of 7", "10 per day · based on 2 logged days of 7",
+    "395 mL + 3 oz per day · based on 6 logged days of 7", "248 mL per day · based on 2 logged days of 7",
+    `${duration(84)} per day · based on 6 logged days of 7`, "No time logged",
+  ]);
+});
+it("draws each period under its own row, on one scale, in the Stats feed colour", async () => {
+  const stats = gappy();
+  stats.days[3].feeding.count = 14;
+  m.read.mockReturnValue({ stats });
+  await mount();
+  const [latest, previous] = all("StatBars");
+  expect(all("StatBars")).toHaveLength(2);
+  expect(latest.props.bars.map((bar: { key: string }) => bar.key)).toEqual(stats.days.slice(7).map(d => d.date));
+  expect(previous.props.bars.map((bar: { key: string }) => bar.key)).toEqual(stats.days.slice(0, 7).map(d => d.date));
+  expect(latest.props.bars.every((bar: { partial: boolean }) => !bar.partial)).toBe(true);
+  expect(previous.props.bars.every((bar: { partial: boolean }) => bar.partial)).toBe(true);
+  expect([latest.props.top, previous.props.top]).toEqual([14, 14]);
+  expect(latest.props.colors).toEqual(["rust"]);
+});
+it("compares sleep a day and opens its logs", async () => {
+  const stats = sample();
+  stats.days.forEach((d, i) => { d.sleep.total_minutes = i < 7 ? (i === 0 ? 0 : 540) : 600; });
+  m.read.mockReturnValue({ stats });
+  await mount();
+  await act(async () => all("FilterChips")[0].props.onChange("Sleep"));
+  const rows = all("QuietRow");
+  expect(rows.map(n => n.props.detail)).toEqual([`${duration(600)} per day · based on 7 logged days of 7`, `${duration(540)} per day · based on 6 logged days of 7`]);
+  rows[1].props.onPress();
+  expect(m.push).toHaveBeenLastCalledWith({ pathname: "/stat-details", params: { child: "a", kind: "sleep", filter: "All",
+    start: "2026-12-24T14:00:00.000Z", end: "2026-12-31T14:00:00.000Z" } });
+  const bar = all("StatBars")[1].props.bars[0];
+  expect([bar.cap, bar.spoken]).toEqual(["–", "Dec 25, Sleep, none logged"]);
+  expect(all("StatBars")[0].props.bars[0].cap).toBe("10h");
 });

@@ -10,6 +10,9 @@ export const diaperColorSwatches: readonly { label: string; value: PoopColor; fi
   { label: "Brown", value: "brown", fill: "#7A5230" }, { label: "Red", value: "red", fill: "#B3392F" }, { label: "White", value: "white", fill: "#F7F3EA" },
 ];
 
+/** "7.5h" or "40m", short enough for a bar's cap. */
+export const shortHours = (minutes: number) => (minutes < 60 ? `${Math.round(minutes)}m` : `${(minutes / 60).toFixed(1).replace(/\.0$/, "")}h`);
+
 /** "45 min", "1 h", "1 h 20 min"; never negative. */
 export function duration(minutes: number) {
   if (!Number.isFinite(minutes)) return "";
