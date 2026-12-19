@@ -8,6 +8,8 @@ import pytest
 from fastapi import HTTPException
 
 from app.domains.baby import ask_timing, ask_tools, ask_v2
+from app.domains.baby.provider import AnswerOutput, ProviderUnavailable, provider_failure
+from app.domains.workouts.budget import BudgetError
 from tests import test_baby_ask_v2 as v2_tests
 from tests import test_baby_integration as shared
 
@@ -109,13 +111,13 @@ async def test_a_timeout_stays_a_timeout_after_it_becomes_a_503(caplog):
     assert line["outcome"] == "timeout" and "status" not in line
 
 
-async def test_an_error_keeps_only_its_status(caplog):
+async def test_an_error_keeps_its_status_and_code_but_never_its_message(caplog):
     caplog.set_level(logging.WARNING, logger=LOGGER)
     with pytest.raises(HTTPException), ask_timing.question():
         raise HTTPException(429, {"code": "limit", "message": "secret detail"})
     line = only_line(caplog)
-    assert (line["outcome"], line["status"]) == ("error", 429)
-    assert_nothing_identifying(caplog, "secret detail", "limit")
+    assert (line["outcome"], line["status"], line["reason"]) == ("error", 429, "HTTPException:limit")
+    assert_nothing_identifying(caplog, "secret detail")
 
 
 def test_helpers_do_nothing_outside_a_question(caplog):
@@ -308,3 +310,73 @@ async def test_asking_the_same_question_again_logs_a_replay(baby_api, stub, capl
     assert [(line["outcome"], line["model_calls"] > 0) for line in timing_lines(caplog)] == [
         ("answered", True), ("replayed", False),
     ]
+
+
+# Why an Ask failed, without what anyone wrote. 2026-12-19 17:31Z: the line said status 503 and nothing else.
+
+
+def answer_failure(content):
+    try:
+        AnswerOutput.model_validate_json(content)
+    except Exception as failure:  # noqa: BLE001
+        return provider_failure(failure)
+    raise AssertionError("the answer was accepted")
+
+
+async def test_an_error_logs_the_first_failure_not_the_generic_503_it_became(caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    private = "Juniper fed at 3:15 from the left side"
+    failure = answer_failure('{"message": "%s", "safety": "%s"}' % (private, private))
+    with pytest.raises(HTTPException), ask_timing.question():
+        ask_timing.failed(failure)  # Where chat.py catches it, still itself.
+        raise HTTPException(503, "AI could not finish. Your question is saved; please retry.")
+    line = only_line(caplog)
+    assert (line["outcome"], line["status"]) == ("error", 503)  # The status is what the phone got.
+    assert line["reason"] == "ProviderUnavailable:ValidationError:safety.value_error"
+    assert_nothing_identifying(caplog, private, "Juniper", "left side")
+
+
+@pytest.mark.parametrize(("failure", "reason"), [
+    (BudgetError("workouts_ai_usage_invalid"), "BudgetError:workouts_ai_usage_invalid"),
+    (BudgetError("workouts_ai_attempt_cap_exceeded"), "BudgetError:workouts_ai_attempt_cap_exceeded"),
+    (HTTPException(503, "AI is temporarily unavailable; your library and journal remain available"), "HTTPException"),
+    (HTTPException(403, {"code": "Not A Code", "message": "private"}), "HTTPException"),
+    (ProviderUnavailable("AI processing is unavailable"), "ProviderUnavailable"),
+    (ValueError("Unsupported citation 0f0e1d2c private words"), "ValueError"),
+    (TimeoutError(), "TimeoutError"),
+])
+async def test_a_failure_is_named_by_its_class_and_code_only(caplog, failure, reason):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    with pytest.raises(type(failure)), ask_timing.question():
+        raise failure
+    line = only_line(caplog)
+    assert line["reason"] == reason
+    assert_nothing_identifying(caplog, "private", "0f0e1d2c", "library")
+
+
+def test_a_provider_failure_keeps_what_it_stood_in_for():
+    request = httpx.Request("POST", "https://api.openai.com/v1/responses")
+    busy = provider_failure(httpx.HTTPStatusError("private", request=request, response=httpx.Response(503, text="private")))
+    assert ask_timing.failure_reason(busy) == "ProviderBusy:HTTPStatusError:http_503"
+    broken = answer_failure("not json, private")
+    assert ask_timing.failure_reason(broken) == "ProviderUnavailable:ValidationError:json_invalid"
+    assert ask_timing.failure_reason(provider_failure(ValueError("Incomplete response"))) == "ProviderUnavailable:ValueError"
+
+
+def test_a_reason_that_could_carry_content_is_left_out():
+    failure = ProviderUnavailable("x")
+    failure.ask_reason = "said: Juniper fed"
+    assert ask_timing.failure_reason(failure) == "ProviderUnavailable"
+    odd = BudgetError("workouts_ai_usage_invalid")
+    odd.code = "Juniper fed"
+    assert ask_timing.failure_reason(odd) == "BudgetError"
+
+
+async def test_a_retry_logs_its_own_failure_not_the_first_attempts(caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    with pytest.raises(HTTPException), ask_timing.question():
+        ask_timing.failed(BudgetError("workouts_ai_budget_unavailable"))
+        with ask_timing.question():
+            ask_timing.failed(ProviderUnavailable("x"))
+            raise HTTPException(503)
+    assert only_line(caplog)["reason"] == "ProviderUnavailable"

@@ -146,6 +146,8 @@ export const trashRefusals: Record<string, string> = {
  * `request_id` (chat.py's 409 while its lease runs). Sending the same question again picks up its answer.
  */
 export const askWorking = "ask_working";
+// Ask saves nothing she wrote when it fails, so the "safe on this phone" wording for a failed save doesn't fit.
+export const askFailedMessage = "Ask couldn’t answer just now. Try again in a minute.";
 const askWorkingError = (status: number) => new ApiError("Ask is still working on your question.", status, false, undefined, askWorking);
 /** The API's refusals of a new family baby (#1203): never answered by refreshing the list on her behalf. */
 export const rosterChanged = "roster_changed", rosterReviewRequired = "roster_review_required";
@@ -479,7 +481,9 @@ export function createBabyApi(
                           : response.status >= 500
                             ? path === "/attachments"
                               ? "Håfa Baby could not upload this attachment. It is safe on this phone. Retry the upload later."
-                              : "Håfa Baby could not save this change. It is safe on this phone. Retry later."
+                              : path === "/chat"
+                                ? askFailedMessage
+                                : "Håfa Baby could not save this change. It is safe on this phone. Retry later."
                             : "Håfa Baby could not accept this change. Review its details before retrying.");
         throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : undefined, code || undefined, question);
       }
