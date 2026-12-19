@@ -115,7 +115,7 @@ describe("a note box on a Screen", () => {
     mock.inner.y = -232;
     mock.box = { y: 168, height: 172 };
     await act(async () => box("Notes").props.onLayout());
-    expect(mock.scrolls.at(-1)).toEqual({ y: 232 + 22, animated: true });
+    expect(mock.scrolls.at(-1)).toEqual({ y: 232 + 22, animated: false });
     // A line that wraps without growing the box moves nothing.
     mock.inner.y = -254;
     mock.box = { y: 146, height: 172 };

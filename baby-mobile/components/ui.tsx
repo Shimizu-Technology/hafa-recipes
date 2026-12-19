@@ -719,7 +719,7 @@ export function KeyboardDone({ id, save }: { id: string; save?: { label: string;
 }
 type Measurable = { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => void };
 const spanOf = (node: Measurable) => new Promise<{ y: number; height: number }>((resolve) => node.measureInWindow((_x, y, _width, height) => resolve({ y, height })));
-/** Scrolls the page so a note box shows above the keyboard and the docked bar; still, under Reduce Motion. */
+/** Scrolls the page so a note box shows above the keyboard and the docked bar; never animated under Reduce Motion. */
 async function keepFieldInView(box: Measurable | null, page: PageScroll, seen: { current?: number }, focusing: boolean) {
   // `getInnerViewRef` is ScrollView's own (its JS has it; its types don't yet): the content, to read where the page is scrolled.
   const scroller = page.scroller.current, frame = scroller?.getNativeScrollRef(),
@@ -730,7 +730,9 @@ async function keepFieldInView(box: Measurable | null, page: PageScroll, seen: {
   const grew = focusing || seen.current === undefined ? undefined : field.height - seen.current;
   seen.current = field.height;
   const by = keepInViewBy({ box: field, page: view, top: page.top, keyboardTop: Keyboard.metrics()?.screenY, footer: page.footer.current, grew });
-  if (by > 0) scroller?.scrollTo({ y: view.y - inner.y + by, animated: !reduced });
+  // Following her typing, it moves at once, line by line as the caret would: a scroll still on its way would be where
+  // the next line measures from, and that line would be lost.
+  if (by > 0) scroller?.scrollTo({ y: view.y - inner.y + by, animated: focusing && !reduced });
 }
 export function Field({
   label,
