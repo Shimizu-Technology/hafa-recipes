@@ -710,7 +710,7 @@ function SummaryReport() {
   if (unavailable) return <Screen title="Doctor summary" back><Notice>This summary is no longer available.</Notice></Screen>;
 
   // At large text a docked pair of buttons takes half the screen, so they go at the end of the page.
-  return <Screen title={previewOpen ? "Preview summary" : "Doctor summary"} back footer={fontScale < 1.5 ? activeButtons : undefined}>
+  return <Screen title={previewOpen ? "Preview summary" : "Doctor summary"} back footerBelow footer={fontScale < 1.5 ? activeButtons : undefined}>
     <Stack.Screen options={headerActions(<CareActions />)} />
     {previewOpen ? <>
       <Copy kind="small" tone="muted">Check the exact text before sharing. Nothing is sent until you tap Confirm &amp; share PDF.</Copy>

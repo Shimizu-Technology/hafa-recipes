@@ -24,3 +24,12 @@ it("keeps the header she tapped the same when it opens: its line stays, and what
   const root = renderer!.toJSON() as { children: unknown[] };
   expect(root.children.at(-1)).toBe("Inside");
 });
+
+it("opens and closes from VoiceOver's double-tap directly, never by a touch at its centre", async () => {
+  await act(async () => { renderer = create(<Disclosure title="Unfinished drafts"><React.Fragment>{"Inside"}</React.Fragment></Disclosure>); });
+  const header = () => renderer!.root.findAll((n) => String(n.type) === "Pressable")[0];
+  await act(async () => header().props.onAccessibilityTap());
+  expect(header().props.accessibilityState).toEqual({ expanded: true });
+  await act(async () => header().props.onAccessibilityTap());
+  expect(header().props.accessibilityState).toEqual({ expanded: false });
+});

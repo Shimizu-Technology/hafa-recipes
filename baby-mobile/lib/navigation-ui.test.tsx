@@ -1714,3 +1714,24 @@ describe("the chosen child across Journal and older links (#1206)", () => {
     expect(mock.baby.state.selectedChild).toBe("kai");
   });
 });
+
+it("docks a form's Save below the page instead of over its end, still lifting toasts above it and following the keyboard", async () => {
+  const save = <Notice>Save</Notice>;
+  await mount(<Screen title="Form" back footerBelow footer={save}><Notice>Field</Notice></Screen>);
+  const footer = () => renderer!.root.findAllByType("View" as React.ElementType).find(v => v.props.onLayout)!;
+  await act(async () => footer().props.onLayout({ nativeEvent: { layout: { height: 90 } } }));
+  // In the flow after the scroll view: nothing on the page can sit under it, so the page reserves no room for it.
+  expect(footer().props.style.position).toBeUndefined();
+  expect(footer().props.style.bottom).toBeUndefined();
+  const scroll = renderer!.root.findAllByType("ScrollView" as React.ElementType).find(s => !s.props.horizontal)!;
+  expect(scroll.props.contentContainerStyle.paddingBottom).toBe(0);
+  expect(footer().props.style.paddingBottom).toBe(34);
+  expect(getDockedFooterHeight()).toBe(90);
+  await act(async () => mock.keyboard.keyboardWillShow());
+  expect(footer().props.style.paddingBottom).toBe(10);
+  expect(getDockedFooterHeight()).toBe(0);
+  await act(async () => mock.keyboard.keyboardWillHide());
+  expect(getDockedFooterHeight()).toBe(90);
+  await act(async () => renderer!.unmount()); renderer = undefined;
+  expect(getDockedFooterHeight()).toBe(0);
+});

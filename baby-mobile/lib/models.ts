@@ -687,6 +687,8 @@ export interface EditorDraft {
   /** The birth date a new photo of the baby was put on (#1017), so a corrected date moves it along while it's unfinished. Never sent. */
   born_on?: string;
 }
+/** The API's codes for a photo upload refused because storage or today's allowance is used up. */
+export type PhotoLimit = "baby_storage_full" | "baby_daily_files";
 export type Mutation = {
   /** Local display only. An arrival edit or delete retains the access version it was queued under. */
   arrivalAccessVersion?: number;
@@ -734,6 +736,8 @@ export type Mutation = {
       gone?: boolean;
       /** Written by the Birth record's reconcile (`lib/birth-sync.ts`), not typed by her: a 409 or 410 settles quietly. */
       birth_sync?: boolean;
+      /** A new diaper's photo upload stopped on this limit. Sync can offer to send the details without the photos. */
+      photo_limit?: PhotoLimit;
     }
   | { id: string; generation: number; type: "delete"; record: BabyRecord; hold_until?: string; attempts?: number; error?: string; conflict?: boolean;
       /** Its request has begun, so the API may have it and Undo can no longer take it back. */
@@ -984,6 +988,8 @@ export interface DeviceState {
   routine_sync?: { owner: string; generation: number; complete: boolean; managed_ids: string[] };
   fileUploads: Record<string, string>;
   fileReleases?: string[];
+  /** Where a released upload lives, by its id, when it was held by a queued change to a family. Missing means her own space. */
+  fileReleaseFences?: Record<string, { generation: number; space_id: string }>;
   /** Local attachment URIs whose delete failed after access ended; retried on later commits/launches. */
   pendingFileDeletes?: string[];
   bootstrap?: Bootstrap;

@@ -147,6 +147,37 @@ describe("offline attachment ancestry", () => {
       fencedState({ ...before, fileReleases: ["uploaded"], bootstrap: { generation: 1 } as never }, 2).fileReleases
     ).toEqual([]);
   });
+  it("remembers which family a removed upload belongs to, so it's let go there", () => {
+    const file = (id: string, uploaded_id: string) => ({ id, uri: `file:///${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg", uploaded_id });
+    const family: Mutation = { id: "fam", generation: 4, space_id: "f", type: "save", record: row, files: [file("a", "fam-up")] };
+    const own: Mutation = { id: "own", generation: 1, type: "save", record: { ...row, id: "mine" }, files: [file("b", "own-up")] };
+    const before = { ...emptyState(), outbox: [family, own] };
+    const after = queueRemovedUploads(before, { ...before, outbox: [] });
+    expect(after.fileReleases).toEqual(["fam-up", "own-up"]);
+    expect(after.fileReleaseFences).toEqual({ "fam-up": { generation: 4, space_id: "f" } });
+    expect(fencedState({ ...after, bootstrap: { generation: 1 } as never }, 2).fileReleaseFences).toBeUndefined();
+  });
+  it("fences a family draft's and a held family draft's removed uploads too", () => {
+    const file = (id: string, uploaded_id: string) => ({ id, uri: `file:///${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg", uploaded_id });
+    const bootstrap = { generation: 1, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1 }, { id: "f", kind: "family", role: "parent", generation: 3 }] } as never;
+    const before = { ...emptyState(), bootstrap,
+      drafts: { slot: { kind: "diaper", space_id: "f", files: [file("a", "draft-up")] } as never },
+      heldDrafts: [{ id: "h", slot: "old", draft: { kind: "journal", space_id: "f", generation: 2, files: [file("b", "held-up")] } as never }] } as DeviceState;
+    const after = queueRemovedUploads(before, { ...before, drafts: {}, heldDrafts: [] });
+    expect(after.fileReleases).toEqual(["draft-up", "held-up"]);
+    expect(after.fileReleaseFences).toEqual({ "draft-up": { generation: 3, space_id: "f" }, "held-up": { generation: 2, space_id: "f" } });
+  });
+  it("keeps a surviving family's pending release through her own reset, and drops a retired family's", () => {
+    const f = { id: "f", kind: "family", role: "parent", generation: 1 }, g = { id: "g", kind: "family", role: "parent", generation: 1 };
+    const state = { ...emptyState(), bootstrap: { generation: 1, personal_space_id: "p", spaces: [f, g] } as never,
+      fileReleases: ["own-up", "f-up", "g-up"], fileReleaseFences: { "f-up": { generation: 1, space_id: "f" }, "g-up": { generation: 1, space_id: "g" } } } as DeviceState;
+    const reset = fencedState(state, { generation: 2, spaces: [f, g] } as never);
+    expect(reset.fileReleases).toEqual(["f-up", "g-up"]);
+    expect(reset.fileReleaseFences).toEqual(state.fileReleaseFences);
+    const retired = fencedState(state, { generation: 1, spaces: [f, { ...g, generation: 2 }] } as never);
+    expect(retired.fileReleases).toEqual(["own-up", "f-up"]);
+    expect(retired.fileReleaseFences).toEqual({ "f-up": { generation: 1, space_id: "f" } });
+  });
   it("inherits pending photo files when reopening an unsynced journal and retains the completed upload ID", () => {
     const file = { id: "local-photo", uri: "file:///private/photo.jpg", name: "photo.jpg", mime_type: "image/jpeg" };
     const state = {

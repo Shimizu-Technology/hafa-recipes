@@ -81,6 +81,7 @@ export default function HospitalBag() {
     action={bag && <HeaderAction title={editing ? "Done" : "Edit"} onPress={() => setEditing(!editing)} />}
     // In Edit, one way to add, docked at the bottom: no field opens in every section and pushes the rest down. Its words
     // stop growing at 1.6×, so at the largest text it stays one line and leaves the list room above it.
+    footerBelow
     footer={bag && editing && addable.length ? <Button size="lg" icon="add" title="Add something" maxFontSizeMultiplier={1.6} onPress={() => { setDraft(""); setProblem(""); setAdding(addable[0].id as BagSection); }} /> : undefined}>
     {!bag ? <Card tone="hero" style={{ gap: 12 }}>
       <Copy kind="heading">A list to pack from</Copy>

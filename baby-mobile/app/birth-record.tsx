@@ -119,7 +119,7 @@ export default function BirthRecord() {
       {!weighed && goingHome && <Button variant="ghost" title="Remove" accessibilityLabel="Remove the going-home weight from the Growth chart"
         onPress={() => void deleteWithUndo(b, toast, [goingHome], "Going-home weight")} />}
     </View>;
-  return <Screen title="Birth record" back footer={<Button size="lg" title="Save" busy={saving} onPress={() => void save()} />}>
+  return <Screen title="Birth record" back footerBelow footer={<Button size="lg" title="Save" busy={saving} onPress={() => void save()} />}>
     <Copy tone="muted">{`The hospital papers and your baby’s photos. Everything here is optional.${family ? " Both parents see the papers; caregivers don’t." : ""}`}</Copy>
     {/* The papers first: what she came to add, and saved as soon as each is added, not by this screen's Save. */}
     {!records.length && (lookup === "retry" || (disputed && lookup === "ready")) ? <>

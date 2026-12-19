@@ -101,3 +101,24 @@ it.each([false, true])("renders numeric native transforms through real RN Animat
   expect(host().props.disabled).toBe(true);
   expect(host().props.style).toMatchObject({ opacity: 0.5, minHeight: 44, backgroundColor: "resting", transform: [{ scale: 1 }] });
 });
+it("lets VoiceOver run the press itself, so a control half under a docked Save can't hand its tap to Save", async () => {
+  state.reduced = false; state.objectTransform = false;
+  vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const press = vi.fn(), own = vi.fn();
+  await act(async () => { renderer = create(<PressTarget accessibilityRole="button" accessibilityLabel="Choose photos" onPress={press} />,
+    { createNodeMock: () => ({}) }); });
+  const host = () => renderer!.root.findByType("NativePressable" as React.ElementType);
+  await act(async () => host().props.onAccessibilityTap());
+  expect(press).toHaveBeenCalledTimes(1);
+  // Disabled: VoiceOver's activation does nothing, as a touch wouldn't.
+  await act(async () => renderer!.update(<PressTarget accessibilityLabel="Choose photos" disabled onPress={press} />));
+  expect(host().props.onAccessibilityTap).toBeUndefined();
+  // A control that sets its own activation keeps it.
+  await act(async () => renderer!.update(<PressTarget accessibilityLabel="Choose photos" onPress={press} onAccessibilityTap={own} />));
+  await act(async () => host().props.onAccessibilityTap());
+  expect(own).toHaveBeenCalledTimes(1);
+  expect(press).toHaveBeenCalledTimes(1);
+  // Nothing to press: nothing to activate.
+  await act(async () => renderer!.update(<PressTarget accessibilityLabel="Label" />));
+  expect(host().props.onAccessibilityTap).toBeUndefined();
+});
