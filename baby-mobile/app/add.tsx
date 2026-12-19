@@ -41,7 +41,7 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
       // She's moved on since she tapped, to the other baby or off this sheet altogether, so it stays where she is.
       if (current) close();
     },
-    quick = useQuickLog({ child, rows: care.all, absentFeeds: care.absentFeeds, now, who, afterSave }),
+    quick = useQuickLog({ child, rows: care.all, absentFeeds: care.absentFeeds, now, who, afterSave, opensInPlace: true }),
     // Note and Custom aren't here: Save has Note, and Custom is switched on in Buttons & cards.
     listed = offeredTrackers(b.state.bootstrap, child, stage).filter(inAdd),
     panel = quick.flow.panel;

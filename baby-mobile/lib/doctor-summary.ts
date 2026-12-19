@@ -3,7 +3,7 @@ import { contactWords } from "./contacts";
 import type { CareContact } from "./models";
 import type { BabyApi } from "./api";
 import { basedOn, type CareStats, type StatsDay } from "./care-stats";
-import { colorWords, diaperTexture, duration, textureOptions, weightText } from "./care-format";
+import { colorWords, diaperTexture, duration, textureOptions, measurementLabels } from "./care-format";
 import { secondsWords } from "./contractions";
 import { kindWord, type BabyRecord, type Bootstrap, type Child, type DeviceState, type HospitalDetails, type Kind, type LocalFile } from "./models";
 import { hospitalLines, birthInstant } from "./birth";
@@ -466,7 +466,6 @@ const logLine = (row: BabyRecord, timezone: string, letters: number, what: strin
   return `<li><b>${escape(loggedAt(row, timezone))}${timezone !== profileZone ? " " + escape(timezone) : ""}.</b> ${escape(what)}${note ? `. ${escape(note)}` : ""}</li>`;
 };
 type LogData = Record<string, any>;
-const measures = (d: LogData) => [typeof d.weight === "number" && weightText(d.weight, d.weight_unit), typeof d.length === "number" && `${d.length} ${d.length_unit}`, typeof d.head === "number" && `head ${d.head} ${d.head_unit}`].filter(Boolean).join(", ");
 /** One line a day for pumping. An amount in oz and one in mL stay apart, as they do for bottles. */
 function pumpingDays(rows: BabyRecord[], timezone: string) {
   const days = new Map<string, { sessions: number; oz: number; ml: number }>();
@@ -489,7 +488,7 @@ function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: n
     listSectionData("Temperature", of("temperature"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [`${d.value} °${d.unit === "c" ? "C" : "F"}`, d.method].filter(Boolean).join(", ")); }),
     // First, and past the limit: it's the one a doctor has nowhere else, and only ever one line.
     listSectionData("Growth", [...(birth.length ? [birth] : []), ...of("growth")], limit.notes + (birth.length ? 1 : 0), (row) => "kind" in row
-      ? logLine(row, zoneFor(row), limit.letters, measures(row.data as LogData), timezone) : `<li><b>At birth.</b> ${escape(row.join(", "))}</li>`),
+      ? logLine(row, zoneFor(row), limit.letters, measurementLabels(row.data as LogData), timezone) : `<li><b>At birth.</b> ${escape(row.join(", "))}</li>`),
     listSectionData("Pumping", pumpingDays(of("pumping"), timezone), limit.notes, (day) => `<li><b>${escape(shortDay(day.key))}.</b> ${escape([plural(day.sessions, "session"), day.oz && `${Math.round(day.oz * 10) / 10} oz`, day.ml && `${Math.round(day.ml)} mL`].filter(Boolean).join(", "))}</li>`),
     // A name and a date: its noon is only how the date is stored.
     listSectionData("Shots", shots, limit.notes, (row) => `<li><b>${escape(row.title)}</b> ${escape(longDay(recordDay(row.occurred_at, zoneFor(row))))}</li>`),

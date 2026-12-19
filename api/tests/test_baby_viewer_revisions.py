@@ -111,17 +111,62 @@ async def test_a_visible_edit_counts_even_when_put_back(baby_api, family, upload
     assert (await read(c, theirs, diaper))["revision"] == seen["revision"] + 3
 
 
+async def keep_deletes(baby_api):
+    """A deployment with 072 and shared recovery available (#1241)."""
+    baby_api.settings.baby_shared_photo_holds_enabled = True
+    async with baby_api.sessions() as db:
+        for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
+            await db.execute(text(ddl))
+        await db.commit()
+
+
 @pytest.mark.parametrize("hidden_change", [False, True])
 async def test_a_queued_caregiver_delete_lands_the_same_and_keeps_the_parents_photos(baby_api, family, upload, hidden_change):  # noqa: F811
-    c, (_, theirs) = baby_api.client, mine_and_theirs(family)
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    await keep_deletes(baby_api)
     diaper, first = await photographed_diaper(baby_api, family, upload)
     seen = await read(c, theirs, diaper)
+    photos = [first]
     if hidden_change:
-        await parent_sets_photos(c, family, diaper, [first, await upload()])
+        # Offline, the caregiver queues a delete while a parent adds a photo they can't see.
+        photos = [first, await upload()]
+        await parent_sets_photos(c, family, diaper, photos)
     deleted = await c.delete(f"{API}/records/{diaper['id']}?revision={seen['revision']}", headers=theirs)
-    assert deleted.status_code == 204, deleted.text
+    assert (deleted.status_code, deleted.content) == (204, b""), deleted.text
+    # The latest photos, the hidden one too, are the parents' to recover; the caregiver sees nothing either way.
+    items = (await c.get(f"{API}/trash", headers={**mine, "X-Baby-Client": "3"})).json()["items"]
+    assert [(item["kind"], item["entry"]["kind"], item["entry"].get("deleted"), sorted(f["id"] for f in item["files"]))
+            for item in items] == [("file", "diaper", True, [photo]) for photo in photos]
+    assert all("deleted_by" not in item for item in items)
+    assert (await c.get(f"{API}/trash", headers={**theirs, "X-Baby-Client": "3"})).json()["items"] == []
+    for item, photo in zip(items, photos, strict=True):
+        assert (await c.get(f"{API}/trash/{item['id']}/files/{photo}", headers={**theirs, "X-Baby-Client": "3"})).status_code == 404
     async with baby_api.sessions() as db:
-        assert (await db.get(BabyAttachment, first)).state == "ready"
+        assert {(await db.get(BabyAttachment, photo)).state for photo in photos} == {"deleted"}
+
+
+async def test_a_queued_caregiver_delete_after_a_visible_edit_is_an_ordinary_conflict(baby_api, family, upload):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    await keep_deletes(baby_api)
+    diaper, first = await photographed_diaper(baby_api, family, upload)
+    seen = await read(c, theirs, diaper)
+    current = await read(c, mine, diaper)
+    second = await upload()
+    assert (await c.patch(f"{API}/records/{diaper['id']}", headers=mine, json={
+        "revision": current["revision"], "data": {**current["data"], "type": "wet", "attachment_ids": [first, second]}})).status_code == 200
+    stale = await c.delete(f"{API}/records/{diaper['id']}?revision={seen['revision']}", headers=theirs)
+    assert stale.status_code == 409
+    assert (await read(c, mine, diaper))["data"]["attachment_ids"] == [first, second]
+    assert (await c.get(f"{API}/trash", headers={**mine, "X-Baby-Client": "3"})).json()["items"] == []
+    # Removed from the family before the queued delete arrives, they can't delete at all, and nothing is erased.
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "other"))).status = "removed"
+        await db.commit()
+    fresh = await read(c, mine, diaper)
+    gone = await c.delete(f"{API}/records/{diaper['id']}?revision={fresh['revision']}", headers=theirs)
+    assert gone.status_code in (403, 404, 409)
+    async with baby_api.sessions() as db:
+        assert {(await db.get(BabyAttachment, photo)).state for photo in (first, second)} == {"ready"}
 
 
 async def test_a_parent_taking_off_a_caregivers_own_milestone_photo_is_a_change_for_them(baby_api, family, upload):  # noqa: F811
@@ -415,6 +460,7 @@ async def test_hidden_unlink_during_visible_change_does_not_reset_caregiver(baby
     params = {field: json.dumps({p["id"]: p[field] for p in pages}) for field in ("cursor", "access_version")}
     path = f"{API}/records/{diaper['id']}"
     if delete:
+        await keep_deletes(baby_api)
         result = await c.delete(path, headers=theirs, params={"revision": diaper["revision"]})
         assert result.status_code == 204, result.text
     else:
@@ -431,6 +477,7 @@ async def test_hidden_unlink_during_visible_change_does_not_reset_caregiver(baby
 @pytest.mark.parametrize("baby_api", [68], indirect=True)
 @pytest.mark.parametrize("visible_edit", [False, True])
 async def test_hidden_parent_photo_keeps_caregiver_widget_undo(care, upload, visible_edit):  # noqa: F811
+    await keep_deletes(care.api)
     await make_caregiver(care.api, care.family)
     logged = (await care.log(widget_tests.diaper())).json()
     parent = await parent_sets_photos(care.api.client, care.family, logged, [await upload()])

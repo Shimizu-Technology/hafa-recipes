@@ -1,6 +1,8 @@
 import React from "react";
 import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { replaceRecord } from "./outbox";
+import { currentListRows } from "./changes";
 import { createBabyApi } from "./api";
 import { emptyState, optimisticRecord, type DeviceState } from "./models";
 import { carePollMs, todayCareRows, useTodayCare } from "./today-care";
@@ -641,4 +643,67 @@ it("reads nothing while skipped, then a page before the time it's given, kept in
   expect(new URL(transport.mock.calls[0][0]).searchParams.get("occurred_to")).toBe(before);
   expect(result.all.map((row) => row.id)).toEqual(["old-contraction"]);
   expect(account.state.records.map((row) => row.id)).toContain("old-contraction");
+});
+
+it("clears the initial offline error when a quiet sync succeeds", async () => {
+  setup(vi.fn(async () => page([care("fresh")])).mockResolvedValueOnce(new Response(null, { status: 503 })));
+  await mount();
+  expect(result.error).toBeTruthy();
+  await act(async () => { await result.refresh({ quiet: true }); });
+  expect(result.error).toBe("");
+  expect(result.rows.map(row => row.id)).toEqual(["fresh"]);
+});
+
+it("keeps only matching Stats rows in the vault and flags a paged read even without duplicates", async () => {
+  const transport = vi.fn(async (url: string) => new URL(url).searchParams.has("offset")
+    ? page([care("last", "a")])
+    : Response.json({ items: [care("first", "a"), care("general"), care("other", "b")], total: 5, has_more: true }));
+  const account = setup(transport);
+  function Stats() {
+    result = useTodayCare({ child: "a", accepts: row => row.child_id === "a", pages: 2, poll: false });
+    return null;
+  }
+  await act(async () => { renderer = TestRenderer.create(React.createElement(Stats)); });
+  expect(new URL(transport.mock.calls[0][0]).searchParams.get("include_general")).not.toBe("true");
+  expect(account.state.records.map(row => row.id).sort()).toEqual(["first", "last"]);
+  expect(result.multiPage).toBe(true);
+});
+
+it("requests only unassigned records for Stats even with a selected child", async () => {
+  const transport = vi.fn(async (_url: string) => page([care("mine"), care("other", "a")]));
+  const account = setup(transport);
+  account.state.selectedChild = "a";
+  function Stats() {
+    result = useTodayCare({ child: null, accepts: row => !row.child_id, poll: false });
+    return null;
+  }
+  await act(async () => { renderer = TestRenderer.create(React.createElement(Stats)); });
+  const params = new URL(transport.mock.calls[0][0]).searchParams;
+  expect(params.get("unassigned")).toBe("true");
+  expect(params.has("child_id")).toBe(false);
+  expect(result.all.map(row => row.id)).toEqual(["mine"]);
+});
+
+it("keeps cached logs when a failed background sync overtakes the initial read", async () => {
+  let finish!: (value: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const account = setup(vi.fn(async () => new Response(null, { status: 503 })).mockImplementationOnce(() => pending));
+  account.state.records = [care("cached")];
+  await mount();
+  Object.assign(account, { changeTick: 1 });
+  await render();
+  await act(async () => finish(page([care("late")])));
+  expect(result).toMatchObject({ stale: true, read: false, loading: false });
+  expect(result.all.map(row => row.id)).toEqual(["cached"]);
+});
+
+it("merges a page once while preserving newer revisions and equal-time ordering", async () => {
+  const newer = { ...care("prior"), revision: 4 };
+  const incoming = [care("one"), care("two"), { ...newer, revision: 2 }];
+  const account = setup(async () => page(incoming));
+  account.state.records = [newer, care("older", null, "2026-10-18T00:00:00Z")];
+  const expected = currentListRows(account.state, incoming, account.state.laborArrivalVersion).reduce(replaceRecord, account.state.records);
+  await mount();
+  expect(account.state.records).toEqual(expected);
+  expect(account.state.records.find(row => row.id === "prior")?.revision).toBe(4);
 });

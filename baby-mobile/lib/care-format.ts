@@ -1,6 +1,7 @@
 import { kindName, type Child, type Kind, type RecordData } from "./models";
 import { addDays, clockIn, keyDate, recordDay } from "./tracker";
 
+export const ozToMl = 30;
 const minute = 60_000;
 
 export type PoopColor = NonNullable<RecordData["color"]>;
@@ -105,6 +106,12 @@ function finite(value: unknown): value is number {
 export function growthWords(data: Record<string, any>) {
   return [finite(data.weight) && weightText(data.weight, data.weight_unit), finite(data.length) && `${data.length} ${data.length_unit}`, finite(data.head) && `Head ${data.head} ${data.head_unit}`].filter(Boolean).join(" · ");
 }
+
+export const measurementLabels = (d: Record<string, unknown>) => [
+  typeof d.weight === "number" && `Weight ${weightText(d.weight, d.weight_unit)}`,
+  typeof d.length === "number" && `Length ${d.length} ${d.length_unit}`,
+  typeof d.head === "number" && `Head circumference ${d.head} ${d.head_unit}`,
+].filter(Boolean).join(" · ");
 
 const gramsPerPound = 453.59237, cmPerInch = 2.54;
 const tenth = (value: number) => Math.round(value * 10) / 10;

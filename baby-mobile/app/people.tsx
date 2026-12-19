@@ -284,7 +284,7 @@ export default function PeopleScreen() {
   </View>;
   const { fontScale } = useWindowDimensions(), action = (shownPeople || babies.length > 0) && <Button title="Save" size="lg" busy={busy} onPress={() => void save()} />;
   // Docked, in reach of a thumb. At large text it would take half the screen, so it goes at the end.
-  return <Screen title="People to call" back footer={fontScale < 1.5 ? action : undefined}>
+  return <Screen title="People to call" back footerBelow footer={fontScale < 1.5 ? action : undefined}>
     {babyDoctors}
     {/* The contraction call sheet and where she'll deliver only matter until the baby's here, and again in a next pregnancy. */}
     {shownPeople ? <PeopleToCall people={shownPeople} roles={roles} change={changePeople} whoSees={whoSees}

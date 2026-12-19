@@ -20,6 +20,7 @@ import { TimeChip, TimeChoices, type PastDay } from "./quick-time";
 import { zonedInstant } from "@/lib/tracker";
 import { trackerRoute, trackers, type Tracker } from "../lib/trackers";
 import { useOpenOnce } from "./more-logs";
+import { addsDiaperPhotos, spaceForNew } from "../lib/spaces";
 
 export { sleepsChanged };
 
@@ -206,7 +207,9 @@ function SleepCard({ sleeps, timeZone, pending, onEnd, onStart }: { sleeps: Baby
 }
 
 /** The optional row after a diaper: colour for a poo, and a note. Skipping it costs nothing. */
-function Follow({ colors, color, texture, textureNote, undone, flush, onColor, onTexture, onTextureNote, onNote, onFocusChange, onTyping }: TextureFollow & { colors: boolean; color?: PoopColor; undone: { current: boolean };
+function Follow({ colors, color, texture, textureNote, undone, flush, onColor, onTexture, onTextureNote, onNote, onFocusChange, onTyping, onPhoto }: TextureFollow & { colors: boolean; color?: PoopColor; undone: { current: boolean };
+  /** Opens this diaper to add photos to it, what she wrote here sent first. Only where she can add them. */
+  onPhoto?: () => unknown;
   /** Set here to what sends whatever she's written so far, for the row to call when she leaves. */
   flush: { current?: () => Promise<unknown> };
   onColor: (value?: PoopColor) => void; onNote: (note: string) => unknown; onFocusChange: (holding: boolean) => void; onTyping: () => void }) {
@@ -268,11 +271,18 @@ function Follow({ colors, color, texture, textureNote, undone, flush, onColor, o
       returnKeyType="done" maxLength={1000} maxFontSizeMultiplier={0} onFocus={() => onFocusChange(true)}
       onBlur={() => { send(); onFocusChange(false); }}
       style={noteStyle} />
+    {!!onPhoto && <PressTarget accessibilityRole="button" accessibilityLabel="Add photo" accessibilityHint="Opens this diaper so you can add photos. What you wrote here stays."
+      onPress={onPhoto} style={{ minHeight: quickTarget, borderRadius: 16, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: c.tile }}>
+      <Icon name="camera-outline" size={20} color={c.accentText} />
+      <Text key={`p:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>Add photo</Text>
+    </PressTarget>}
   </View>;
 }
 
 /** What just saved, with Undo. It fades on its own; nothing here needs an answer. */
-export function SavedRow({ saved, compact, color, texture, textureNote, now, day, timeZone, onUndo, onGone, onArm, onFix, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
+export function SavedRow({ saved, compact, color, texture, textureNote, photos, now, day, timeZone, onUndo, onGone, onArm, onFix, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
+  /** A diaper she can add photos to: Add photo opens it, as Tap to fix does. */
+  photos?: boolean;
   /** She's opening it to fix it: what's held for it goes now, so the fix doesn't wait behind it. */
   onFix?: () => unknown;
   /** Undo is on screen until this moment, counted again whenever she changes something here. */
@@ -360,26 +370,28 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
         ...(stacked ? {} : saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
       <Text key={`u:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 20, color: c.accentText }}>Undo</Text>
     </PressTarget>;
+  /** Opens what saved, the same one, once what she wrote and the log itself are written. */
+  async function openFix() {
+    if (!saved.recordId || !settled() || opening.current) return;
+    opening.current = true;
+    tap();
+    // What she wrote, and the log itself, are written first, so Edit opens on both, but never after more than `fixWait`.
+    let waited: ReturnType<typeof setTimeout> | undefined;
+    const written = (async () => { await letGo(); if (!undone.current) await onFix?.(); })().catch(() => { /* Edit still opens, on what's there. */ });
+    await Promise.race([written, new Promise<void>((done) => {
+      waited = setTimeout(done, fixWait);
+      stopFix.current = () => { clearTimeout(waited); done(); };
+    })]);
+    clearTimeout(waited);
+    stopFix.current = undefined;
+    opening.current = false;
+    // She undid it while it was being written, or the row is gone: there's nothing here to fix.
+    if (undone.current || gone.current) return;
+    router.push({ pathname: "/edit", params: { id: saved.recordId! } });
+  }
   const words = saved.recordId && !saved.faded
       ? <PressTarget accessibilityRole="button" accessibilityLabel={`Saved: ${saved.label}`} accessibilityHint="Opens it so you can fix it"
-        onPress={async () => {
-          if (!settled() || opening.current) return;
-          opening.current = true;
-          tap();
-          // What she wrote, and the log itself, are written first, so Edit opens on both, but never after more than `fixWait`.
-          let waited: ReturnType<typeof setTimeout> | undefined;
-          const written = (async () => { await letGo(); if (!undone.current) await onFix?.(); })().catch(() => { /* Edit still opens, on what's there. */ });
-          await Promise.race([written, new Promise<void>((done) => {
-            waited = setTimeout(done, fixWait);
-            stopFix.current = () => { clearTimeout(waited); done(); };
-          })]);
-          clearTimeout(waited);
-          stopFix.current = undefined;
-          opening.current = false;
-          // She undid it while it was being written, or the row is gone: there's nothing here to fix.
-          if (undone.current || gone.current) return;
-          router.push({ pathname: "/edit", params: { id: saved.recordId! } });
-        }} style={{ flex: stacked ? undefined : 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
+        onPress={() => openFix()} style={{ flex: stacked ? undefined : 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
         {said("Saved · Tap to fix")}
       </PressTarget>
       : <View style={{ flex: stacked ? undefined : 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>,
@@ -412,7 +424,8 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
     {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} textureNote={textureNote} undone={undone} flush={flush} onFocusChange={setHolding}
       onTyping={() => { lastInput.current = Date.now(); setHolding(true); if (idle.current) { idle.current = false; touch(); } }}
       onTexture={(value) => { onTexture?.(value); touch(); }} onTextureNote={(note) => { touch(); return onTextureNote?.(note); }}
-      onColor={(value) => { onColor(value); touch(); }} onNote={(note) => { touch(); return onNote(note); }} />}
+      onColor={(value) => { onColor(value); touch(); }} onNote={(note) => { touch(); return onNote(note); }}
+      onPhoto={photos && saved.recordId ? () => openFix() : undefined} />}
   </Animated.View>;
 }
 
@@ -633,12 +646,14 @@ type QuickProps = {
   /** Where the page doesn't already say whose log this is: the panel and what saved both name the baby. */
   who?: string;
   afterSave?: (saved: Saved, current: boolean) => void;
+  /** A sheet (Add): a diaper's photo and details take its place, so Save and Back land where she was before it. */
+  opensInPlace?: boolean;
 };
 type QuickPanelName = "breast" | "bottle" | "diaper" | "sleep";
 
 /** What the breast, bottle, diaper and sleep panels know and do, so anywhere that shows `QuickPanels` logs the same way. */
-export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, who, afterSave }: QuickProps) {
-  const b = useBaby(), toast = useToast(),
+export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, who, afterSave, opensInPlace }: QuickProps) {
+  const b = useBaby(), toast = useToast(), openOnce = useOpenOnce(),
     [pending, setPending] = useState<PendingTap>(),
     flow = { ...useLogFlow<QuickPanelName>(pastDay, afterSave), pending },
     { when } = flow,
@@ -703,6 +718,15 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
     const record = careWrite("diaper", child.id, { type }, time);
     return save(label, () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at, follow: hasPoo(type) ? "color" : "note" });
   }
+  /**
+   * A diaper with a photo, colour, texture or a note, saved once from its own page: for this baby, at the time chosen
+   * here (on another day, asked first). Nothing is saved until she taps Save there, so it can't be logged twice.
+   */
+  function diaperDetails() {
+    const time = when();
+    if (!time) return;
+    openOnce({ pathname: "/edit", params: { kind: "diaper", details: "1", child: child.id, when: time.toISOString() } }, !!opensInPlace);
+  }
   /** On another day a sleep is logged whole: when it started, and how long. */
   function sleepFor(minutes: number) {
     const start = when();
@@ -751,7 +775,7 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
       } finally { setPending(undefined); }
     }, { recordId: tap.id, undoLeft }, () => ({ until, held }));
   }
-  return { child, rows, dayRows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, toggle, side, finish, finished, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
+  return { child, rows, dayRows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, toggle, side, finish, finished, bottle, diaper, diaperDetails, sleepFor, sleep, endSleeps, heldTap };
 }
 type Quick = ReturnType<typeof useQuickLog>;
 
@@ -769,14 +793,16 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
   section?: "all" | "status" | "panel";
   twoColumns?: boolean;
 }) {
-  const b = useBaby(), toast = useToast(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, side, finish, finished, bottle, diaper, sleepFor, sleep, endSleeps, heldTap } = quick,
+  const b = useBaby(), toast = useToast(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, side, finish, finished, bottle, diaper, diaperDetails, sleepFor, sleep, endSleeps, heldTap } = quick,
     { at, saved, setSaved, needTime, change, amend, undo } = flow, whose = who ? `For ${who}` : undefined,
     panel = section === "status" ? null : flow.panel,
+    // Diaper photos are a family's parents', or hers: a caregiver is offered the details without them.
+    photos = (space?: string) => addsDiaperPhotos(b.state.bootstrap, space ?? spaceForNew(b.state, { kind: "diaper", child_id: child.id, data: {} })),
     showStatus = section !== "panel";
   // Docked tiles sit under the status and anchor it; the lead and an inline log read from the top.
   const topDown = section === "status" || !!keepsPlace;
   const justSaved = showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined} onArm={flow.arm} onFix={flow.fix}
-      texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} onUndo={() => void undo()}
+      texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} photos={savedRow?.kind === "diaper" && photos(savedRow.space_id)} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
       onMove={(iso) => {
         const moved = iso ?? new Date().toISOString();
@@ -826,6 +852,11 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
     {panel === "diaper" && <Panel title="Diaper" detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {diaperChoices.map((choice) => <Option key={choice.type} label={choice.label} twoColumns={twoColumns} onPress={() => void diaper(choice.label, choice.type)} />)}
+      </View>
+      {/* On its own row under the four, so a quick tap still saves in one, and none of them moves. */}
+      <View style={{ flexDirection: "row" }}>
+        <Option label={photos() ? "Add photo & details" : "Add details"} detail={photos() ? "Photo, colour or a note, then Save" : "Colour or a note, then Save"} height={quickTarget}
+          hint="Nothing is saved until you tap Save" onPress={diaperDetails} />
       </View>
     </Panel>}
     {panel === "sleep" && <Panel title={openSleeps.length > 1 ? `${openSleeps.length} sleeps running` : openSleep ? `Sleeping since ${friendlyTime(openSleep.occurred_at, now, timeZone)}` : pastDay ? "Sleep, how long?" : "Sleep"} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>

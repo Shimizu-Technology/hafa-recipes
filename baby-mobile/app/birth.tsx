@@ -142,6 +142,7 @@ export default function Birth() {
     } finally { setSaving(false); }
   }
   return <Screen title="Baby is here" back
+    footerBelow
     footer={<Button size="lg" title="Save" busy={saving} onPress={() => void save()} />}>
     {/* One word that never breaks: at the largest text it shrinks to the width instead. */}
     <Copy tone="muted" fit>Congratulations.</Copy>
