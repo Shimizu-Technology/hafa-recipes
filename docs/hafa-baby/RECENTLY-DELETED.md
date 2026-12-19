@@ -34,6 +34,16 @@ the worker erased the files within seconds, and S3 versioning is off.
   changes; a family caregiver gets that refusal for every diaper, bottle feed (#1242) or event that can hide photos, with
   or without them. A nursing feed never holds photos, so a caregiver still deletes one.
   Parent-only actions still return 403. Logs that cannot hide photos can still be deleted.
+- **A caregiver's bottle feed (#1242):** a caregiver deletes every bottle alike, pictured or not, whether shared holds
+  are on or off, because they log and undo bottles all day. Each photo the bottle alone had (or that only a queued or
+  processing import still reads) becomes a parents-only `file` item, as above; an import-only one is held like a shared
+  photo, with no cleanup of its own, so it stays ready for the import and isn't reclaimed as unused while held. With
+  shared holds off, a photo also on another live entry stays on that entry and isn't kept for the bottle. The
+  caregiver's sync sees only the deleted bottle: no reset and no photo id. That needs migration 077 and a positive
+  `BABY_VIEWER_REVISION_EPOCH` (#1240): without them, a hidden photo's removal resets the caregiver's sync, which a
+  plain bottle's delete wouldn't. So while 077 is missing or the epoch is 0 (its rollback toggle), and while 072 is
+  missing, a caregiver gets `409 recovery_unavailable` for every bottle, pictured or not, and nothing changes.
+  A parent's bottle delete follows the general rule above.
 - **Unchanged (deleted at once, as today):** categories, babies, chats.
 - **A photo another entry still uses (#1237):** with shared holds enabled, removing the photo from one entry
   or deleting that entry creates a separate 30-day item, even though the file stays `ready` for the other entry. That item has no
@@ -346,8 +356,16 @@ again before committing. The app offers Retry in Sync.
 
 During this pause caregivers receive the same refusal on every otherwise permitted diaper or event delete,
 including entries without photos. A different response would reveal hidden photos. Parent-only actions
-still return 403. Caregiver deletes of feeds remain available. Before release, verify that the shared
+still return 403. Caregiver deletes of feeds remain available: nursing feeds always, and bottle feeds while
+077 viewer revisions are on (see "A caregiver's bottle feed" above). Before release, verify that the shared
 hold writer is enabled for normal caregiver deletion and that a queued delete can be retried after a pause.
+
+During the pause a parent and a caregiver get different answers for one bottle whose photo is also on another
+live entry or a running import: the parent gets `409 recovery_unavailable`, the caregiver `204`. This is
+intentional. The parent sees every photo, so the refusal discloses nothing, and refusing keeps the bottle and its
+link to the photo whole until shared holds are on. Refusing the caregiver instead would tell them a hidden photo
+exists. For a photo on another entry, their delete loses only the bottle's link to it, and the photo stays on
+that entry; one only an import reads is held for the parents. The photo itself is never erased.
 
 Enable creation only after all old cleanup workers have drained and restore permissions are verified.
 When a record moves between spaces, a recoverable photo stays in its original space through expiry.

@@ -452,9 +452,12 @@ async def test_without_recovery_a_photographed_log_is_never_deleted(fam):
     for record in (plain, diaper):
         caregiver = await fam.c.delete(f"{API}/records/{record['id']}?revision=1", headers=fam.hc)
         assert caregiver.status_code == 409 and caregiver.json()["detail"] == {"code": "recovery_unavailable"}
-    bottle = await save(fam, fam.h, "feeding", data={"method": "bottle", "amount": 60, "unit": "ml"})
-    refused = await fam.c.delete(f"{API}/records/{bottle['id']}?revision=1", headers=fam.hc)
-    assert refused.status_code == 409 and refused.json()["detail"] == {"code": "recovery_unavailable"}
+    # A bottle too, pictured or not (#1242).
+    bottle = {"method": "bottle", "amount": 60, "unit": "ml"}
+    for data in (bottle, {**bottle, "attachment_ids": [await recheck.upload(fam.api, fam.family, "owner")]}):
+        feed = await save(fam, fam.h, "feeding", data=data)
+        refused = await fam.c.delete(f"{API}/records/{feed['id']}?revision=1", headers=fam.hc)
+        assert refused.status_code == 409 and refused.json()["detail"] == {"code": "recovery_unavailable"}
     feed = await save(fam, fam.h, "feeding", data={"method": "breast", "side": "left"})
     await delete(fam, fam.hc, feed)
     await delete(fam, fam.h, plain)

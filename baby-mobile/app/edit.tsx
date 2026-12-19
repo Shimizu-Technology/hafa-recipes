@@ -867,8 +867,9 @@ export default function Edit() {
     // The API keeps photos only on a bottle, and never drops them for a change of method: she takes them off first.
     if (d.kind === "feeding" && d.data.method !== "bottle" && feedHoldsPhotos(d))
       throw Error("Take this feed’s photos off before changing it from a bottle.");
-    // A bottle's photos are the parents', so the API never lets a caregiver change any bottle to another feed.
-    const savedFeed = d.kind === "feeding" && d.existing ? b.records.find((row) => row.id === d.id) : undefined;
+    // A bottle's photos are the parents', so the API never lets a caregiver change any bottle to another feed. One
+    // opened from a link and fetched isn't in the device's records yet, so it falls back to the entry as opened.
+    const savedFeed = d.kind === "feeding" && d.existing ? b.records.find((row) => row.id === d.id) ?? openedEntry.current : undefined;
     if (savedFeed?.data.method === "bottle" && d.data.method !== "bottle" && !addsDiaperPhotos(b.state.bootstrap, savedFeed.space_id ?? d.space_id))
       throw Error("Only a parent can change a bottle to another feed.");
     if (d.kind === "diaper" && !d.data.type) throw Error("Choose Pee, Poo, Both or Dry.");

@@ -797,6 +797,18 @@ describe("#1242: a saved bottle's album", () => {
     expect(helper.state.outbox).toHaveLength(0);
     expect(scope.toast).toHaveBeenLastCalledWith("Only a parent can change a bottle to another feed.");
   });
+  it("tells a caregiver the same about a bottle opened from a link and fetched, not yet on the device", async () => {
+    const helper = setup([], {}, [{ id: "baby", name: "Mia", revision: 1 }]);
+    helper.api.record.mockResolvedValue(feed({ method: "bottle", amount: 90, unit: "ml" }, { space_id: "fam" }));
+    helper.state.bootstrap = { ...helper.state.bootstrap, spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 1 }] };
+    scope.params = { id: "f", kind: "feeding" };
+    await open();
+    expect(helper.api.record).toHaveBeenCalledWith("f");
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Feeding method")[0].props.onChange("breast"));
+    await save(helper);
+    expect(helper.state.outbox).toHaveLength(0);
+    expect(scope.toast).toHaveBeenLastCalledWith("Only a parent can change a bottle to another feed.");
+  });
 });
 describe("#996: a photo taken off a milestone edit that kept no list", () => {
   const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];

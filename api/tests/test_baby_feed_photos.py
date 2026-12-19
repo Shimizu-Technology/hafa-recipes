@@ -1,7 +1,7 @@
 """#1242: a saved bottle feed keeps an ordered album. The parents' own, as a diaper's photos are (HIDDEN_PHOTO_KINDS)."""
 import asyncio
 import json
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select, text
@@ -268,23 +268,81 @@ async def test_another_family_or_no_sign_in_never_opens_a_bottles_photo(fam):
         app.dependency_overrides[get_current_user] = identity
 
 
+async def caregiver_page(fam, params=None):
+    """The caregiver's /changes page for the family, and what to send to read only what changed after it."""
+    pages = (await fam.c.get(API + "/changes", headers=fam.hc, params=params)).json()["spaces"]
+    page = next(p for p in pages if p["id"] == str(fam.family))
+    return page, {field: json.dumps({p["id"]: p[field] for p in pages}) for field in ("cursor", "access_version")}
+
+
 @pytest.mark.parametrize("holds", [False, True])
 async def test_a_caregiver_deletes_any_bottle_alike_and_the_parents_keep_its_photos(fam, holds):
     fam.api.settings.baby_shared_photo_holds_enabled = holds
-    lone, also = await recheck.upload(fam.api, fam.family), await recheck.upload(fam.api, fam.family)
+    lone, also, other = (await recheck.upload(fam.api, fam.family), await recheck.upload(fam.api, fam.family),
+                         await recheck.upload(fam.api, fam.family))
     moment = await fam.c.post(API + "/records", headers=fam.h, json=shared.payload(
         "journal", data={"moment": True, "attachment_ids": [also]}))
     assert moment.status_code == 200, moment.text
     plain, pictured, linked = await bottle(fam), await bottle(fam, attachment_ids=[lone]), await bottle(fam, attachment_ids=[also])
-    # A quick log undone, a bottle the parents pictured, and one whose photo is also a moment's: all deleted alike.
-    for record in (plain, pictured, linked):
+    mixed = await bottle(fam, attachment_ids=[other, also])
+    before, since = await caregiver_page(fam)
+    # A quick log undone, a bottle the parents pictured, one whose photo is also a moment's, and one with both: all alike.
+    for record in (plain, pictured, linked, mixed):
         gone = await fam.c.delete(f"{API}/records/{record['id']}?revision=1", headers=fam.hc)
         assert gone.status_code == 204, gone.text
+    # The caregiver's sync reads four deleted bottles, nothing more: no reset, and no sign of a photo.
+    after, _ = await caregiver_page(fam, since)
+    assert (after["reset"], after["access_version"]) == (False, before["access_version"])
+    assert sorted(item["id"] for item in after["items"]) == sorted(row["id"] for row in (plain, pictured, linked, mixed))
+    assert all(photo not in json.dumps(after) for photo in (lone, also, other))
     kept = {tuple(item.attachment_ids): item for item in await trash_items(fam)}
-    # The lone photo is the parents' in Recently Deleted; the shared one stays on its moment either way.
-    assert kept[(lone,)].snapshot["parents"] is True
+    # The lone photos are the parents' in Recently Deleted; the shared one stays on its moment either way.
+    assert kept[(lone,)].snapshot["parents"] is True and kept[(other,)].snapshot["parents"] is True
     assert (await fam.c.get(f"{API}/records/{moment.json()['id']}", headers=fam.h)).json()["data"]["attachment_ids"] == [also]
     assert (await fam.c.get(f"{API}/attachments/{also}", headers=fam.ho)).status_code == 200
     assert (await fam.c.get(API + "/trash", headers={**fam.hc, "X-Baby-Client": "3"})).json()["items"] == []
     nursing = await bottle(fam, method="breast", side="left", amount=None, unit=None, contents=None)
     assert (await fam.c.delete(f"{API}/records/{nursing['id']}?revision=1", headers=fam.hc)).status_code == 204
+
+
+@pytest.mark.parametrize("holds", [False, True])
+async def test_without_viewer_revisions_a_caregiver_gets_one_answer_for_every_bottle(fam, holds):
+    """The 077 rollback toggle: with no per-caregiver revisions, a pictured bottle's delete would reset only their sync."""
+    fam.api.settings.baby_shared_photo_holds_enabled = holds
+    fam.api.settings.baby_viewer_revision_epoch = 0
+    photo = await recheck.upload(fam.api, fam.family)
+    plain, pictured = await bottle(fam), await bottle(fam, attachment_ids=[photo])
+    before, since = await caregiver_page(fam)
+    answers = []
+    for record in (plain, pictured):
+        result = await fam.c.delete(f"{API}/records/{record['id']}?revision=1", headers=fam.hc)
+        answers.append((result.status_code, result.json()))
+    assert answers == [(409, {"detail": {"code": "recovery_unavailable"}})] * 2
+    after, _ = await caregiver_page(fam, since)
+    assert (after["reset"], after["access_version"], after["items"]) == (False, before["access_version"], [])
+    assert await trash_items(fam) == []
+    # A nursing feed holds no photos, and a parent still deletes a bottle as before.
+    nursing = await bottle(fam, method="breast", side="left", amount=None, unit=None, contents=None)
+    assert (await fam.c.delete(f"{API}/records/{nursing['id']}?revision=1", headers=fam.hc)).status_code == 204
+    assert (await fam.c.delete(f"{API}/records/{pictured['id']}?revision=1", headers=fam.h)).status_code == 204
+
+
+@pytest.mark.parametrize("holds", [False, True])
+async def test_a_bottle_photo_only_an_import_still_uses_is_kept_for_the_parents(fam, holds):
+    from app.domains.baby.models import BabyImport
+
+    fam.api.settings.baby_shared_photo_holds_enabled = holds
+    photo = await recheck.upload(fam.api, fam.family)
+    async with fam.api.sessions() as db:
+        db.add(BabyImport(app_user_id="owner", space_id=fam.family, generation=1, consent_epoch=1, creation_hash="b" * 64,
+                          request={"attachment_ids": [photo]}, record_id=uuid4(), status="queued"))
+        await db.commit()
+    pictured = await bottle(fam, attachment_ids=[photo])
+    gone = await fam.c.delete(f"{API}/records/{pictured['id']}?revision=1", headers=fam.hc)
+    assert gone.status_code == 204, gone.text
+    # The import still reads it, and the parents can put it back, so nothing erases it as unused once the import ends.
+    item, = await trash_items(fam)
+    assert (item.attachment_ids, item.snapshot["parents"], item.snapshot["shared"]) == ([photo], True, [photo])
+    assert item.cleanup_job_id is None
+    async with fam.api.sessions() as db:
+        assert (await db.get(BabyAttachment, UUID(photo))).state == "ready"
