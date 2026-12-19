@@ -3309,6 +3309,14 @@ describe("a family's protocol, through the sync loop", () => {
     expect(mock.api.changes).toHaveBeenCalled();
     expect(baby.error).toBe("");
   });
+  it("lets go of a family's upload in that family, and of her own in her own space", async () => {
+    const releaseAttachment = vi.fn(async () => undefined);
+    setup(live, { fileReleases: ["fam-up", "own-up"], fileReleaseFences: { "fam-up": { generation: 1, space_id: family } } }, { releaseAttachment });
+    await mount(); await flush();
+    expect(releaseAttachment.mock.calls).toEqual([["fam-up", { generation: 1, space_id: family }], ["own-up", live.generation]]);
+    expect(baby.state.fileReleases).toEqual([]);
+    expect(baby.state.fileReleaseFences ?? {}).toEqual({});
+  });
 });
 describe("the recheck: drafts, removal proof and files", () => {
   const p = "p", f = "f", own = { id: p, kind: "personal", role: "parent", generation: 1, access_version: 1 }, fam = { id: f, kind: "family", role: "parent", generation: 1, access_version: 1 };

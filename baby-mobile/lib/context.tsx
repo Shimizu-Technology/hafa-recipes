@@ -975,7 +975,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 const after = { ...s, fileUploads: { ...s.fileUploads, [file.id]: uploaded.id },
                   outbox: s.outbox.map((m) => (m.id === next.id && "files" in m ? { ...m, files: m.files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f)) } : m)) };
                 return holds(s) || uploadedReferences(after).has(uploaded.id) ? after
-                  : { ...after, fileReleases: [...new Set([...(after.fileReleases ?? []), uploaded.id])] };
+                  : { ...after, fileReleases: [...new Set([...(after.fileReleases ?? []), uploaded.id])],
+                    ...(next.space_id ? { fileReleaseFences: { ...after.fileReleaseFences, [uploaded.id]: { generation: next.generation, space_id: next.space_id } } } : {}) };
               });
             }, { busy: (failure) => failure instanceof ApiError && !failure.local && failure.status === 429 && failure.code !== "baby_storage_full" && failure.code !== "baby_daily_files" });
             // Check again after the last pair, before starting the album request.
@@ -1222,7 +1223,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       for (const id of ref.current.fileReleases ?? []) {
         if (uploadedReferences(ref.current).has(id)) continue;
         try {
-          await api.releaseAttachment(id, latest.generation);
+          await api.releaseAttachment(id, ref.current.fileReleaseFences?.[id] ?? latest.generation);
         } catch (failure) {
           // It moved with its record, or was retired when someone left. Either way there's nothing here to release.
           if (!(failure instanceof ApiError && !failure.local && (failure.status === 404 || failure instanceof MovedError))) throw failure;
@@ -1230,6 +1231,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         await commit((s) => ({
           ...s,
           fileReleases: (s.fileReleases ?? []).filter((pending) => pending !== id),
+          ...(s.fileReleaseFences?.[id] ? { fileReleaseFences: Object.fromEntries(Object.entries(s.fileReleaseFences).filter(([pending]) => pending !== id)) } : {}),
           fileUploads: Object.fromEntries(Object.entries(s.fileUploads).filter(([, uploaded]) => uploaded !== id)),
         }));
       }

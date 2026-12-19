@@ -220,6 +220,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       records: state.records.filter((row) => kept(row.space_id)),
       fileUploads: Object.fromEntries(Object.entries(state.fileUploads).filter(([id]) => fileIds.has(id))),
       fileReleases: [],
+      fileReleaseFences: undefined,
       drafts,
       ...(heldDrafts ? { heldDrafts } : {}),
       outbox,
@@ -760,15 +761,19 @@ export function uploadedReferences(state: DeviceState) {
   );
 }
 export function queueRemovedUploads(before: DeviceState, after: DeviceState): DeviceState {
-  const remaining = uploadedReferences(after);
+  const remaining = uploadedReferences(after), removed = [...uploadedReferences(before)].filter((id) => !remaining.has(id));
+  // A family's upload is let go in that family: asked of her own space, the API says it moved and it would never go.
+  const fences = { ...after.fileReleaseFences };
+  for (const m of before.outbox)
+    if ("files" in m && m.space_id)
+      for (const file of m.files) {
+        const id = file.uploaded_id ?? before.fileUploads?.[file.id];
+        if (id && removed.includes(id)) fences[id] = { generation: m.generation, space_id: m.space_id };
+      }
   return {
     ...after,
-    fileReleases: [
-      ...new Set([
-        ...(after.fileReleases ?? []),
-        ...[...uploadedReferences(before)].filter((id) => !remaining.has(id)),
-      ]),
-    ],
+    fileReleases: [...new Set([...(after.fileReleases ?? []), ...removed])],
+    ...(Object.keys(fences).length ? { fileReleaseFences: fences } : {}),
   };
 }
 export function searchLocal(record: BabyRecord, query: string) {

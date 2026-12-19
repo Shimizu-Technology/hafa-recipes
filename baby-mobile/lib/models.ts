@@ -985,6 +985,8 @@ export interface DeviceState {
   routine_sync?: { owner: string; generation: number; complete: boolean; managed_ids: string[] };
   fileUploads: Record<string, string>;
   fileReleases?: string[];
+  /** Where a released upload lives, by its id, when it was held by a queued change to a family. Missing means her own space. */
+  fileReleaseFences?: Record<string, { generation: number; space_id: string }>;
   /** Local attachment URIs whose delete failed after access ended; retried on later commits/launches. */
   pendingFileDeletes?: string[];
   bootstrap?: Bootstrap;

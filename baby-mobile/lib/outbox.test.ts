@@ -147,6 +147,16 @@ describe("offline attachment ancestry", () => {
       fencedState({ ...before, fileReleases: ["uploaded"], bootstrap: { generation: 1 } as never }, 2).fileReleases
     ).toEqual([]);
   });
+  it("remembers which family a removed upload belongs to, so it's let go there", () => {
+    const file = (id: string, uploaded_id: string) => ({ id, uri: `file:///${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg", uploaded_id });
+    const family: Mutation = { id: "fam", generation: 4, space_id: "f", type: "save", record: row, files: [file("a", "fam-up")] };
+    const own: Mutation = { id: "own", generation: 1, type: "save", record: { ...row, id: "mine" }, files: [file("b", "own-up")] };
+    const before = { ...emptyState(), outbox: [family, own] };
+    const after = queueRemovedUploads(before, { ...before, outbox: [] });
+    expect(after.fileReleases).toEqual(["fam-up", "own-up"]);
+    expect(after.fileReleaseFences).toEqual({ "fam-up": { generation: 4, space_id: "f" } });
+    expect(fencedState({ ...after, bootstrap: { generation: 1 } as never }, 2).fileReleaseFences).toBeUndefined();
+  });
   it("inherits pending photo files when reopening an unsynced journal and retains the completed upload ID", () => {
     const file = { id: "local-photo", uri: "file:///private/photo.jpg", name: "photo.jpg", mime_type: "image/jpeg" };
     const state = {
