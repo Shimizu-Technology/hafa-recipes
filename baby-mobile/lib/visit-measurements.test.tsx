@@ -153,6 +153,16 @@ it("starts in the units she last used for growth", async () => {
   expect(field("Length (cm)")).toBeDefined();
 });
 
+it("never takes its units from a reading still to come or one dated before birth", async () => {
+  const reading = (id: string, occurred_at: string, data: Record<string, unknown>) => ({ ...optimisticRecord({ id, kind: "growth", title: "Growth", body: "", child_id: "isla", occurred_at, data }), revision: 1 });
+  // Isla was born Oct 10 and today is Dec 10: Nov 1 in kg leads, not the Dec 22 or Oct 1 readings in pounds.
+  setup([isla], [reading("past", "2026-11-01T00:00:00.000Z", { weight: 4.2, weight_unit: "kg" }),
+    reading("ahead", "2026-12-22T00:00:00.000Z", { weight: 12, weight_unit: "lb" }),
+    reading("early", "2026-10-01T00:00:00.000Z", { weight: 6, weight_unit: "lb" })]);
+  await mount({ id: "visit", child_id: "isla" });
+  expect(field("Weight in kg")).toBeDefined();
+});
+
 it("takes a baby's numbers only on that baby's visit, from its day: never her own OB or postpartum visit, a pregnancy's, or one still to come", async () => {
   const expecting = { id: "bump", name: "Baby", due_date: "2027-03-01", space_id: "fam", revision: 1 } as Child;
   const refused = () => { expect(field("Pounds")).toBeUndefined(); expect(all("Notice").map((n) => n.props.children)).toEqual(["Measurements can be added from the day of the visit, once the baby is born. Nothing has changed."]); };

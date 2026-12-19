@@ -399,6 +399,16 @@ describe("the log sheet", () => {
     expect(texts()).toContain("Weight in kg");
   });
 
+  it("ignores a reading dated before birth for both Last and the default measurement units", async () => {
+    const b = setup([newborn]);
+    // Born Nov 1. A pre-birth entry stays for correction on the growth screen, but never leads a new measurement.
+    b.state.records = [{ id: "early", kind: "growth" as const, title: "Growth", body: "", child_id: newborn.id,
+      occurred_at: "2026-10-20T01:00:00Z", data: { weight: 3, weight_unit: "kg" as const }, revision: 1, created_at: "", updated_at: "" }];
+    await sheet("growth", newborn);
+    expect(texts()).not.toContain("Last:");
+    expect(texts()).not.toContain("Weight in kg");
+  });
+
   it("offers the growth chart under the growth form from its first draw, for this baby, and only there", async () => {
     setup([newborn]);
     await sheet("growth", newborn);

@@ -133,6 +133,16 @@ export function measurementDay(record: BabyRecord, profileDay: string, timeZone?
   return day === recordDay(visit.occurred_at, zone) ? day : profileDay;
 }
 
+/**
+ * The readings that may lead a new measurement (its Last and its units): already taken, and not before the baby's birth
+ * by the measurement's own day, which for a clinic visit is the visit's calendar. The growth screen keeps the same ones.
+ */
+export function leadingGrowth(rows: readonly BabyRecord[], now: Date, child: { birth_date?: string | null } | null | undefined,
+  timeZone?: string | null, visitInfo?: VisitInfo) {
+  return rows.filter((row) => Date.parse(row.occurred_at) <= now.getTime() && (row.kind !== "growth" || !child?.birth_date
+    || measurementDay(row, recordDay(row.occurred_at, timeZone), timeZone, visitInfo) >= child.birth_date));
+}
+
 /** This baby's measurements of one kind, oldest first. The value stays in the unit she entered, and is compared in CDC's. */
 export function measuredOn(rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null; details?: AtBirth | null }, sex: ChartSex | null, measure: Measure, timeZone?: string | null, today?: string,
   visitInfo?: VisitInfo) {

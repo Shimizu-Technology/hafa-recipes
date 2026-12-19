@@ -13,6 +13,7 @@ import { bodyLimit, overBy, tooLongWords } from "@/lib/text-limits";
 import { assignmentLabel, generationOf } from "../lib/spaces";
 import { profileToday } from "@/lib/timing";
 import { dayKey, recordDay } from "@/lib/tracker";
+import { leadingGrowth } from "../lib/growth-chart";
 import { measuredAt, measuredBaby, checkupZone, visitDayOf, visitIsSeries, visitMeasurements, type Visit } from "@/lib/visits";
 import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "@/components/ui";
 import { LogFields } from "./log-fields";
@@ -65,7 +66,9 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     access = accessStamp(b.state, child?.space_id), listed = b.records.some(row => row.id === visit.id) || !!visit.data?.category,
     key = child ? JSON.stringify([b.owner, ...draftScope(b.state, child.space_id), visit.id, occurrence, child.id]) : "", held = heldForms.get(key),
     // Read from what's held on each render, so a change of baby, date or access shows that one's and never carries this one over.
-    form = held?.form ?? (child ? startForm("growth", b.records, child.id) : null), note = held?.note ?? "",
+    // Units come from readings already taken since birth, as on the growth sheet: never a future or pre-birth one.
+    form = held?.form ?? (child ? startForm("growth", leadingGrowth(b.records, new Date(), child, timeZone,
+      (eventId) => b.records.find((row) => row.id === eventId && row.kind === "event")), child.id) : null), note = held?.note ?? "",
     [, redraw] = useReducer((n: number) => n + 1, 0),
     setForm = (next: LogForm) => { heldForms.set(key, { form: next, note: heldForms.get(key)?.note ?? note }); redraw(); },
     setNote = (next: string) => { if (form) heldForms.set(key, { form: heldForms.get(key)?.form ?? form, note: next }); redraw(); },

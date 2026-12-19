@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-import { ageMonths, chartFromChild, curve, latestChange, plottedIn, growthNotes, lmsAt, measuredOn, normalCdf, percentile, percentileWords, visibleGrowthNotes, whoGrowth, zScore, type ChartSex, type Measure } from "./growth-chart";
+import { ageMonths, chartFromChild, leadingGrowth, curve, latestChange, plottedIn, growthNotes, lmsAt, measuredOn, normalCdf, percentile, percentileWords, visibleGrowthNotes, whoGrowth, zScore, type ChartSex, type Measure } from "./growth-chart";
 import type { BabyRecord } from "./models";
 
 const row = (data: Record<string, unknown>, at: string, child = "baby") =>
@@ -252,5 +252,25 @@ describe("the latest beside the one before", () => {
   it("compares with the birth measurement from setup, marked as such", () => {
     expect(compare([row({ weight: 4, weight_unit: "kg" }, "2027-01-10T02:00:00.000Z")], "weight", { weight_at_birth_g: 3400 })).toEqual([
       "Latest: 4 kg (2027-01-10, Logged)", "Before: 3.4 kg (2026-12-10, At birth)", "Up 0.6 kg over 31 days"]);
+  });
+});
+
+
+describe("leadingGrowth", () => {
+  const row = (id: string, occurred_at: string, extra: Record<string, unknown> = {}) => ({ id, kind: "growth", title: "Growth", body: "", child_id: "baby",
+    occurred_at, data: { weight: 4, weight_unit: "kg", ...extra }, revision: 1, created_at: "", updated_at: "" }) as unknown as BabyRecord;
+  const now = new Date("2026-12-19T00:00:00Z"), child = { birth_date: "2026-12-10" };
+  it("keeps readings already taken since birth, and drops future and pre-birth ones", () => {
+    const rows = [row("past", "2026-12-12T00:00:00Z"), row("future", "2026-12-22T00:00:00Z"), row("before", "2026-12-08T00:00:00Z")];
+    expect(leadingGrowth(rows, now, child, "Pacific/Guam").map((one) => one.id)).toEqual(["past"]);
+    // Without a birth date nothing is pre-birth; the future still is.
+    expect(leadingGrowth(rows, now, {}, "Pacific/Guam").map((one) => one.id)).toEqual(["past", "before"]);
+  });
+  it("dates a completed clinic visit's measurement by the clinic's calendar, so one on the birth day isn't pre-birth", () => {
+    // 10:00 Dec 10 in Guam is Dec 9 in Los Angeles, the profile's zone.
+    const visit = { child_id: "baby", occurred_at: "2026-12-10T00:00:00Z", data: { completed_test: true, timezone: "Pacific/Guam" } };
+    const reading = row("clinic", "2026-12-10T00:00:00Z", { event_id: "visit" });
+    expect(leadingGrowth([reading], now, child, "America/Los_Angeles").map((one) => one.id)).toEqual([]);
+    expect(leadingGrowth([reading], now, child, "America/Los_Angeles", (id) => id === "visit" ? visit as never : undefined).map((one) => one.id)).toEqual(["clinic"]);
   });
 });
