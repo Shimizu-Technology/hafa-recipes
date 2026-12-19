@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { birthMeasureLines, bothUnits, bottleNote, bottleTotal, bottleUnit, careSummary, defaultChild, duration, friendlyDate, friendlyTime, timeAgo } from "./care-format";
+import { birthMeasureLines, bothUnits, bottleNote, bottleTotal, bottleUnit, careSummary, defaultChild, duration, friendlyDate, friendlyTime, shortHours, timeAgo } from "./care-format";
 
 const now = new Date(2026, 9, 20, 18, 30);
 const at = (day: number, hour: number, min = 0) => new Date(2026, 9, day, hour, min).toISOString();
@@ -158,4 +158,8 @@ it("keeps a bottle total logged in one unit exact, with nothing to bracket", () 
 it("converts a total into a unit chosen for a wider range, keeping what was logged in brackets", () => {
   expect(bottleTotal({ ml: 0, oz: 18 }, "mL")).toEqual({ text: "about 540 mL (18 oz)", spoken: "about 540 milliliters, or 18 ounces", converted: true });
   expect(bottleNote).toBe("Some bottles were in oz and some in mL, so totals count 1 oz as about 30 mL.");
+});
+
+it("keeps a positive bar cap above zero, as a midnight sleep fragment", () => {
+  expect([shortHours(0), shortHours(0.3), shortHours(0.5), shortHours(40), shortHours(450)]).toEqual(["0m", "<1m", "1m", "40m", "7.5h"]);
 });
