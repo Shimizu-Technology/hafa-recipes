@@ -13,7 +13,8 @@ from contextvars import ContextVar
 
 logger = logging.getLogger(__name__)
 EVENT = "baby_ask_timing"
-OUTCOMES = frozenset({"answered", "refused", "error", "timeout"})
+# "replayed": a retry of an answered question, served from the database with no model.
+OUTCOMES = frozenset({"answered", "replayed", "refused", "error", "timeout"})
 # Why a fixed reply went out in place of a model answer. A fixed list: nothing a person or model wrote.
 REASONS = frozenset({
     "urgent", "unavailable", "boundary", "choose_child", "question_check", "model_safety", "output_rules", "answer_check",
@@ -27,6 +28,10 @@ def _ms(seconds):
     return max(0, round(seconds * 1000))
 
 
+def _int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 class AskTiming:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
@@ -37,12 +42,22 @@ class AskTiming:
         self.rounds, self.tools = [], []
         self.model_calls = self.input_tokens = self.cached_tokens = 0
         self.usage_seen = False
+        # When the current attempt started waiting for its first model call; None once it reached one.
+        self.awaiting_model = self.started
 
     def restart(self):
         """A retry after the library changed: the same question, so the clock runs on, but its outcome is the retry's."""
         self.attempts += 1
         self.outcome = self.reason = self.status = None
         self.close()
+        now = self.clock()
+        self.reached_model(now)  # A first attempt that never reached a model keeps its time.
+        self.awaiting_model = now
+
+    def reached_model(self, now):
+        if self.awaiting_model is not None:
+            self.add("pre_model", now - self.awaiting_model)
+            self.awaiting_model = None
 
     def add(self, phase, seconds):
         self.phases[phase] = self.phases.get(phase, 0) + _ms(seconds)
@@ -54,7 +69,10 @@ class AskTiming:
 
     def fields(self):
         self.close()
-        total = _ms(self.clock() - self.started)
+        now = self.clock()
+        # An attempt that never reached a model spent all its time before one.
+        self.reached_model(now)
+        total = _ms(now - self.started)
         fields = {
             "event": EVENT,
             "path": self.path,
@@ -68,11 +86,9 @@ class AskTiming:
             "model_calls": self.model_calls,
             **{f"{phase}_ms": self.phases.get(phase) for phase in PHASES},
         }
-        if fields["pre_model_ms"] is None:
-            fields["pre_model_ms"] = total  # No model was reached, so all of it came before one.
         if fields["outcome"] == "refused" and self.reason in REASONS:
             fields["reason"] = self.reason
-        if fields["outcome"] == "error" and isinstance(self.status, int):
+        if fields["outcome"] == "error" and _int(self.status):
             fields["status"] = self.status
         if self.usage_seen:
             fields["input_tokens"] = self.input_tokens
@@ -166,9 +182,14 @@ def failed(failure):
             return
         timing.outcome = "error"
         status = getattr(failure, "status_code", None)
-        timing.status = status if isinstance(status, int) else None
+        timing.status = status if _int(status) else None
 
     _quietly(mark)
+
+
+def replayed():
+    """A retry of a question already answered: the stored answer went back, and no model ran."""
+    _quietly(lambda timing: setattr(timing, "outcome", "replayed"))
 
 
 def published_outcome(published, result):
@@ -200,8 +221,7 @@ def begin(name):
 def model_starting():
     """Everything up to here was before any model: the question's own reads, gates and saves."""
     def mark(timing):
-        if "pre_model" not in timing.phases:
-            timing.add("pre_model", timing.clock() - timing.started)
+        timing.reached_model(timing.clock())
 
     _quietly(mark)
 
@@ -252,9 +272,9 @@ def usage(data):
         total = counts.get("input_tokens", counts.get("prompt_tokens"))
         details = counts.get("input_tokens_details") or counts.get("prompt_tokens_details") or {}
         cached = details.get("cached_tokens", 0) if isinstance(details, dict) else 0
-        if isinstance(total, int):
+        if _int(total):
             timing.usage_seen = True
             timing.input_tokens += total
-            timing.cached_tokens += cached if isinstance(cached, int) else 0
+            timing.cached_tokens += cached if _int(cached) else 0
 
     _quietly(add)

@@ -1030,6 +1030,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
         if answer:
             if access.enabled and not set(answer.context_space_ids or []).issubset({str(g.id) for g in readable.spaces}):
                 raise HTTPException(404, "Conversation context is no longer available")
+            ask_timing.replayed()
             return {
                 "conversation_id": answer.conversation_id, **public_answer_content(answer.content),
                 "citations": citations_for(

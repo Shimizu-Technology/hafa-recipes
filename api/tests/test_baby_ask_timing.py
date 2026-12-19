@@ -238,3 +238,73 @@ async def test_a_broken_log_sink_still_answers(baby_api, stub, monkeypatch):
     await enable(baby_api)
     result = await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=question())
     assert result.status_code == 200 and result.json()["message"] == "Stub answer"
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+async def test_a_retry_counts_its_own_time_before_the_model(caplog, monkeypatch):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    clock = FakeClock()
+    monkeypatch.setattr(ask_timing.AskTiming.__init__, "__defaults__", (clock,))
+    with ask_timing.question():
+        clock.now = 0.1
+        ask_timing.model_starting()  # 100 ms of reads before the first model.
+        clock.now = 0.5
+        with ask_timing.question():  # The library changed: a second attempt.
+            clock.now = 0.53
+            ask_timing.model_starting()  # 30 ms more before its model.
+            clock.now = 0.6
+    line = only_line(caplog)
+    assert (line["pre_model_ms"], line["total_ms"], line["attempts"]) == (130, 600, 2)
+
+
+async def test_an_attempt_that_never_reached_a_model_keeps_its_time(caplog, monkeypatch):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    clock = FakeClock()
+    monkeypatch.setattr(ask_timing.AskTiming.__init__, "__defaults__", (clock,))
+    with ask_timing.question():
+        clock.now = 0.2
+        with ask_timing.question():
+            clock.now = 0.25
+            ask_timing.model_starting()
+            clock.now = 0.4
+    assert only_line(caplog)["pre_model_ms"] == 250
+
+
+async def test_a_replay_is_not_an_answer(caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    with ask_timing.question():
+        ask_timing.replayed()
+    line = only_line(caplog)
+    assert (line["outcome"], line["model_calls"]) == ("replayed", 0)
+
+
+def test_a_bool_is_not_a_status_or_a_token_count(caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    with ask_timing.question():
+        ask_timing.usage({"usage": {"input_tokens": True}})
+        error = HTTPException(500)
+        error.status_code = True
+        ask_timing.failed(error)
+    line = only_line(caplog)
+    assert "status" not in line and "input_tokens" not in line and line["model_calls"] == 1
+
+
+@needs_database
+async def test_asking_the_same_question_again_logs_a_replay(baby_api, stub, caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    await enable(baby_api)
+    body = question()
+    first = await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=body)
+    again = await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=body)
+    assert first.status_code == again.status_code == 200, again.text
+    assert again.json()["message"] == first.json()["message"]
+    assert [(line["outcome"], line["model_calls"] > 0) for line in timing_lines(caplog)] == [
+        ("answered", True), ("replayed", False),
+    ]
