@@ -21,12 +21,12 @@ vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 import { TrackerStats } from "../components/tracker-stats";
 import { StatBars } from "../components/stat-bars";
 
-const onOpen = vi.fn(), onChoose = vi.fn(), now = new Date("2026-11-04T10:00:00Z"), today = "2026-11-04";
+const onOpen = vi.fn(), now = new Date("2026-11-04T10:00:00Z"), today = "2026-11-04";
 let renderer: ReactTestRenderer | undefined;
 const refresh = vi.fn(), fetchedAt = new Date("2026-11-04T04:14:00Z"); // 2:14 PM in Guam.
 async function mount(stats?: CareStats, { choice = { range: "7d" } as StatsChoice, expecting = false, error = undefined as string | undefined, on = undefined as string[] | undefined } = {}) {
   on ??= expecting ? ["kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"] : ["breast", "bottle", "diaper", "sleep"];
-  await act(async () => { renderer = create(<TrackerStats on={on} answer={{ stats, fetchedAt, error, loading: !stats && !error, refresh }} choice={choice} onChoose={onChoose} today={today} childId="baby" now={now} />); });
+  await act(async () => { renderer = create(<TrackerStats on={on} answer={{ stats, fetchedAt, error, loading: !stats && !error, refresh }} choice={choice} today={today} childId="baby" now={now} />); });
 }
 const flat = () => JSON.stringify(renderer!.toJSON());
 const bars = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens this day");
@@ -34,7 +34,7 @@ const feeds = (count: number) => ({ feeding: { ...day("x").feeding, count } });
 const week = () => [...["10-29", "10-30", "10-31", "11-01", "11-02", "11-03"].map((d) => day(`2026-${d}`)), day(today, true)];
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined);
-  mock.push.mockClear(); onOpen.mockClear(); onChoose.mockClear(); refresh.mockClear(); mock.fontScale = 1;
+  mock.push.mockClear(); onOpen.mockClear(); refresh.mockClear(); mock.fontScale = 1;
   mock.baby = { state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } } };
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -403,7 +403,7 @@ it("opens all diapers or just poo for this baby and the exact rolling window, wi
 it("opens comparisons and growth for the child on Stats even before totals arrive", async () => {
   await act(async () => {
     renderer = create(<TrackerStats growth on={["diaper"]} answer={{ loading: true, refresh }} choice={{ range: "7d" }}
-      onChoose={onChoose} today={today} childId="shown" now={now} />);
+      today={today} childId="shown" now={now} />);
   });
   const links = renderer!.root.findAll(n => String(n.type) === "QuietRow");
   for (const [title, pathname] of [["Daily patterns", "/daily-patterns"], ["Compare days", "/care-trends"], ["Measurements & growth", "/growth"]]) {

@@ -4,10 +4,12 @@ import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
 import { assignmentLabel } from "../lib/spaces";
 import { recordDay, keyDate, clockIn } from "../lib/tracker";
+import { choiceWindow } from "../lib/stats-choice";
 import { matchesStat, sleepStart, type StatRange, statFilters, statRows, statTitles, statWindow, type StatKind } from "../lib/stat-details";
 import { Button, Copy, FilterChips, Grouped, Loading, Notice, Screen } from "@/components/ui";
 import { trackers } from "../lib/trackers";
 import { RecordRow } from "@/components/record-row";
+import { StatsRangePicker } from "../components/stats-range";
 
 export default function StatDetails() {
   const { kind, start, end, child, filter, statsStart } = useLocalSearchParams<{ kind: StatKind; start: string; end: string; child: string; filter?: string; statsStart?: string }>();
@@ -21,10 +23,12 @@ export default function StatDetails() {
     name={baby && boot ? assignmentLabel(baby, boot) : "No child assigned"} initial={filter} />;
 }
 
-function Entries({ kind, range, child, name, initial }: {
+function Entries({ kind, range: opened, child, name, initial }: {
   kind: StatKind; range: StatRange; child: string | null; name: string; initial?: string;
 }) {
-  const b = useBaby(), zone = b.state.bootstrap?.profile.timezone;
+  const b = useBaby(), zone = b.state.bootstrap?.profile.timezone,
+    // Starts as the window Stats opened, then follows the range she picks here, which Stats also shows on going back.
+    [range, setRange] = useState(opened);
   const choices = kind === "diaper" || kind === "feeding" ? statFilters[kind] : kind === "custom" ? ["All", ...trackers.flatMap(t => t.about === "her" && t.dataLabel ? [t.dataLabel] : [])] : [];
   const [filter, choose] = useState(initial && choices.includes(initial) ? initial : "All");
   const [limit, show] = useState(40);
@@ -37,12 +41,16 @@ function Entries({ kind, range, child, name, initial }: {
   const date = (at: number) => keyDate(recordDay(new Date(at).toISOString(), zone)).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   return <Screen title={statTitles[kind]} back onRefresh={care.refresh}>
     {kind !== "custom" && <Copy kind="label">{name}</Copy>}
+    <StatsRangePicker label="Date range" today={recordDay(new Date().toISOString(), zone)} onChoose={choice => {
+      const next = choiceWindow(choice, new Date(), zone);
+      if (next) { setRange(next); show(40); }
+    }} />
     <Copy kind="small" tone="muted">{date(range.from)} {clockIn(new Date(range.from), zone)} – {date(range.to)} {clockIn(new Date(range.to), zone)}</Copy>
     {!!choices.length && <FilterChips label="Show" value={filter} options={choices.map(value => ({ label: kind === "custom" ? trackers.find(t => t.dataLabel === value)?.label ?? value : value, value }))}
       onChange={value => { choose(value); show(40); }} />}
     {care.read && <Copy kind="small" tone="muted">Logs load separately. If entries changed, refresh Stats to update the totals.</Copy>}
     {!!offline && <Notice error>{care.error || "Couldn’t refresh logs."} Only logs on this phone are shown.</Notice>}
-    {care.incomplete ? <Notice>Some entries may be missing. Refresh or try a shorter range in Stats.</Notice>
+    {care.incomplete ? <Notice>Some entries may be missing. Refresh or choose a shorter range.</Notice>
       : care.multiPage && <Notice>This list may miss logs changed while loading. Pull down to refresh.</Notice>}
     {!care.read && !offline ? <Loading label="Loading logs…" /> : rows.length ? <>
       <Copy kind="small">{rows.length} {rows.length === 1 ? "entry" : "entries"} · Newest first</Copy>

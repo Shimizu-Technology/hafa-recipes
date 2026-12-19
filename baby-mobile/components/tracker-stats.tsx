@@ -1,15 +1,14 @@
-import { useState } from "react";
 import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { summaryMaxDays } from "@/lib/doctor-summary";
-import { basedOn, blankStats, bottleSplit, customProblem, diaperColorsForDay, nothingYet, ownLatest, statsNote, statsRanges, waitingEntries, type CareStats, type StatsChoice, type StatsDay } from "@/lib/care-stats";
+import { basedOn, blankStats, bottleSplit, diaperColorsForDay, nothingYet, ownLatest, statsNote, waitingEntries, type CareStats, type StatsChoice, type StatsDay } from "@/lib/care-stats";
 import { statWindow, type StatKind } from "../lib/stat-details";
 import { duration, textureOptions, diaperColorSwatches } from "@/lib/care-format";
 import { secondsWords } from "@/lib/contractions";
-import { addDays, clockIn, keyDate } from "@/lib/tracker";
-import { Button, Card, Copy, Empty, FilterChips, Notice, QuietRow, fonts, useColors } from "./ui";
-import { DateField } from "./date-field";
+import { clockIn, keyDate } from "@/lib/tracker";
+import { Button, Card, Copy, Empty, Notice, QuietRow, fonts, useColors } from "./ui";
+import { StatsRangePicker } from "./stats-range";
 import { trackers } from "../lib/trackers";
 import { Legend, SplitBar, StatBars, useSeriesColors, type Bar } from "./stat-bars";
 
@@ -90,10 +89,10 @@ function DiaperColors({ days }: { days: StatsDay[] }) {
 }
 
 /** The Tracker's Stats: what was logged, by the API's numbers, and no opinion on any of them. */
-export function TrackerStats({ answer, choice, onChoose, today, childId, on, now, growth }: {
+export function TrackerStats({ answer, choice, today, childId, on, now, growth }: {
   answer: { stats?: CareStats; fetchedAt?: Date; error?: string; loading: boolean; refresh: () => void };
+  /** What `StatsRangePicker` has chosen, which these numbers are for. */
   choice: StatsChoice;
-  onChoose: (choice: StatsChoice) => void;
   today: string;
   childId: string | null;
   /** The trackers with a button now, for what to say about a blank range. Logs always show, whether it's on or not. */
@@ -103,14 +102,10 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
   growth?: boolean;
 }) {
   const b = useBaby(), c = useColors(), colors = useSeriesColors(), timezone = b.state.bootstrap!.profile.timezone, single = [c.progressFill],
-    [draft, setDraft] = useState({ from: addDays(today, -13), to: today }),
-    problem = choice.range === "custom" ? customProblem(draft.from, draft.to, today) : null,
     stats = answer.stats,
     waiting = stats ? waitingEntries(b.state, childId, stats, timezone) : 0,
     note = stats && answer.fetchedAt ? statsNote(answer.fetchedAt, !!answer.error, waiting, timezone, now) : null,
     rolling = choice.range === "24h",
-    pick = (value: string) => onChoose(value === "custom" ? { range: "custom", ...draft } : { range: value as "24h" | "7d" | "30d" }),
-    edit = (next: typeof draft) => { setDraft(next); if (!customProblem(next.from, next.to, today)) onChoose({ range: "custom", ...next }); },
     labels = (key: string): [string, string] => [key === today ? "Today" : keyDate(key).toLocaleDateString(undefined, { weekday: "short" }), keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric" })],
     bar = (day: StatsDay, values: number[], cap: string, spoken: string): Bar => ({ key: day.date, labels: labels(day.date), values, partial: day.partial && !rolling,
       cap: values.some(Boolean) ? cap : nothing, spoken: `${keyDate(day.date).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}. ${values.some(Boolean) ? spoken : "Nothing logged"}.` }),
@@ -138,12 +133,7 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
       <QuietRow title="Measurements & growth" detail="Latest readings and growth charts"
         onPress={() => router.push({ pathname: "/growth", params: { child: childId } })} />
     </>}
-    <FilterChips label="Stats range" value={choice.range} onChange={pick} options={statsRanges} />
-    {choice.range === "custom" && <View style={{ gap: 8 }}>
-      <DateField dateOnly label="From" value={draft.from} onChange={(from) => edit({ ...draft, from })} />
-      <DateField dateOnly label="To" value={draft.to} onChange={(to) => edit({ ...draft, to })} />
-      {!!problem && <Notice>{problem}</Notice>}
-    </View>}
+    <StatsRangePicker today={today} />
     {!!answer.error && !stats && <Empty icon="cloud-offline-outline" title="No numbers to show yet" body={`${b.online === false || b.unreachable ? "" : `${answer.error} `}Stats come from Håfa, so they’ll show here once it can be reached.`}
       action={<Button secondary title="Try again" onPress={() => void answer.refresh()} />} />}
     {answer.loading && !stats && <Copy kind="small" tone="muted">Adding it up…</Copy>}
