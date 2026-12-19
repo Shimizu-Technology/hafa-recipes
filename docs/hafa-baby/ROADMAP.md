@@ -137,7 +137,11 @@ content in telemetry. UUID IDs, ISO timestamps with offsets, bounded payloads.
   and `end_at` to breastfeeds; a change of method or type drops what no longer applies;
   `made` (a new formula bottle's size) and `from_bottle` (the feed whose leftover this was)
   apply to formula bottles only, one or the other, and an edit that omits them keeps them.
-  `amount` stays what she drank, so totals, Stats and Ask never count what was made. The
+  A new or changed `from_bottle` must name a live formula bottle of the same baby, in the
+  same space, that isn't the feed itself or a leftover (422); an unchanged one isn't
+  rechecked. Deleting a bottle, giving it or its leftover to another baby, or a move that
+  leaves the bottle behind drops the link and keeps the feed. Sizes are at most 1000 mL or
+  34 oz. `amount` stays what she drank, so totals, Stats and Ask never count what was made. The
   family's usual bottle is the baby's `details.bottle {amount,unit}` (Bottle good for, Dec 19);
   routine `{routine_type:checklist|schedule,
   items:[{id,label,done}],reminder_at?,timezone?,repeat?:none|daily|weekly,
