@@ -58,6 +58,7 @@ import Tracker, { TrackerContent } from "../app/(tabs)/tracker/index";
 import Day from "../app/day";
 import { TimelineRow, timelineDetail } from "../components/tracker-day";
 import { timelineKinds } from "./tracker";
+import { setStatsChoice } from "./stats-choice";
 import { ChildFilter } from "@/components/child-filter";
 
 const now = new Date("2026-11-04T03:00:00.000Z"); // Wednesday Nov 4, 1 PM in Guam
@@ -77,6 +78,7 @@ async function press(label: string) {
 }
 const lastQuick = () => screen().props.footer.props;
 beforeEach(() => {
+  setStatsChoice({ choice: { range: "7d" }, custom: null });
   vi.useFakeTimers({ now });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -249,7 +251,10 @@ describe("Stats", () => {
   it("leaving Stats and coming back finds the same range", async () => {
     await mount();
     await act(async () => views().props.onChange("stats"));
-    await act(async () => stats().props.onChoose({ range: "30d" }));
+    // The range is shared, so one chosen on the logs page Stats opens is the one Stats reads.
+    await act(async () => setStatsChoice({ choice: { range: "30d" } }));
+    expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "30d" });
+    expect(stats().props.choice).toEqual({ range: "30d" });
     await act(async () => views().props.onChange("day"));
     expect(views().props.value).toBe("day");
     await act(async () => views().props.onChange("stats"));

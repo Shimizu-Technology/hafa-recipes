@@ -19,22 +19,23 @@ const ui = vi.hoisted(() => ({ QuietRow: "QuietRow", Button: "Button", Card: "Ca
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 import { TrackerStats } from "../components/tracker-stats";
+import { clearStatsChoice } from "./stats-choice";
 import { StatBars } from "../components/stat-bars";
 
-const onOpen = vi.fn(), onChoose = vi.fn(), now = new Date("2026-11-04T10:00:00Z"), today = "2026-11-04";
+const onOpen = vi.fn(), now = new Date("2026-11-04T10:00:00Z"), today = "2026-11-04";
 let renderer: ReactTestRenderer | undefined;
 const refresh = vi.fn(), fetchedAt = new Date("2026-11-04T04:14:00Z"); // 2:14 PM in Guam.
 async function mount(stats?: CareStats, { choice = { range: "7d" } as StatsChoice, expecting = false, error = undefined as string | undefined, on = undefined as string[] | undefined } = {}) {
   on ??= expecting ? ["kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"] : ["breast", "bottle", "diaper", "sleep"];
-  await act(async () => { renderer = create(<TrackerStats on={on} answer={{ stats, fetchedAt, error, loading: !stats && !error, refresh }} choice={choice} onChoose={onChoose} today={today} childId="baby" now={now} />); });
+  await act(async () => { renderer = create(<TrackerStats on={on} answer={{ stats, fetchedAt, error, loading: !stats && !error, refresh }} choice={choice} today={today} childId="baby" now={now} />); });
 }
 const flat = () => JSON.stringify(renderer!.toJSON());
 const bars = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens this day");
 const feeds = (count: number) => ({ feeding: { ...day("x").feeding, count } });
 const week = () => [...["10-29", "10-30", "10-31", "11-01", "11-02", "11-03"].map((d) => day(`2026-${d}`)), day(today, true)];
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined);
-  mock.push.mockClear(); onOpen.mockClear(); onChoose.mockClear(); refresh.mockClear(); mock.fontScale = 1;
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); clearStatsChoice(); vi.spyOn(console, "error").mockImplementation(() => undefined);
+  mock.push.mockClear(); onOpen.mockClear(); refresh.mockClear(); mock.fontScale = 1;
   mock.baby = { state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } } };
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -174,9 +175,16 @@ describe("the rules for honest numbers", () => {
     await mount(filled());
     expect(flat().toLowerCase()).not.toMatch(/normal|abnormal|too (few|many|low|high)|healthy|concern/);
   });
-  it("explains why a diaper with both makes a bar taller than its count", async () => {
-    await mount(filled());
-    expect(flat()).toContain("A diaper with both");
+  it("draws each diaper bar as tall as its count, and says how a diaper with both is drawn", async () => {
+    const days = week();
+    days[4] = day("2026-11-02", false, { diapers: { count: 8, pee: 8, poo: 3, dry: 0 } });
+    days[5] = day("2026-11-03", false, { diapers: { count: 8, pee: 6, poo: 4, dry: 0 } });
+    await mount(answer(days));
+    const chart = renderer!.root.findAllByType(StatBars).find((n) => n.props.bars.some((bar: { spoken: string }) => bar.spoken.includes("diaper")))!;
+    const heights = chart.props.bars.filter((bar: { cap: string }) => bar.cap === "8").map((bar: { values: number[] }) => bar.values.reduce((a, b) => a + b, 0));
+    expect(heights).toEqual([8, 8]);
+    expect(flat()).toContain("A diaper with both is drawn as poo, so each bar matches its number.");
+    expect(flat()).not.toContain("counts it once");
   });
   const queued = (id: string, occurred_at: string, changes = {}) => ({ id: `m${id}`, generation: 1, type: "save", files: [], record: { id, kind: "feeding", title: "", body: "", child_id: "baby", occurred_at, data: {}, ...changes } });
   const line = () => flat().match(/Showing numbers[^"]*/)?.[0];
@@ -201,7 +209,7 @@ describe("the rules for honest numbers", () => {
     mock.baby.state.records = [held];
     mock.baby.state.outbox = [queued("d", held.occurred_at, { kind: "diaper", data: { type: "dirty" }, revision: 1 })];
     await mount(range(filled()));
-    expect(bars().some((bar) => String(bar.props.accessibilityLabel).includes("November 3. 6 diapers: 5 pee, 2 poo, 0 dry"))).toBe(true);
+    expect(bars().some((bar) => String(bar.props.accessibilityLabel).includes("November 3. 6 diapers: 4 pee only, 1 poo only, 1 with both, 0 dry"))).toBe(true);
     expect(line()).toContain("1 entry is still waiting");
   });
   it("says nothing about a queued entry outside the stated days", async () => {
@@ -228,12 +236,12 @@ describe("what the charts do", () => {
     const result = answer(days); result.range.start = "2026-10-29T00:00:00+10:00";
     await mount(result);
     await act(async () => bars().find((bar) => String(bar.props.accessibilityLabel).includes("October 31"))!.props.onPress());
-    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "feeding", child: "baby", start: "2026-10-30T14:00:00.000Z", end: "2026-10-31T14:00:00.000Z" } });
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "feeding", child: "baby", start: "2026-10-30T14:00:00.000Z", end: "2026-10-31T14:00:00.000Z", part: "day" } });
   });
   it("speaks each diaper day in words", async () => {
     const days = week(); days[5] = day("2026-11-03", false, { diapers: { count: 4, pee: 3, poo: 2, dry: 0 } });
     await mount(answer(days));
-    expect(bars().some((bar) => String(bar.props.accessibilityLabel).includes("4 diapers: 3 pee, 2 poo, 0 dry"))).toBe(true);
+    expect(bars().some((bar) => String(bar.props.accessibilityLabel).includes("4 diapers: 2 pee only, 1 poo only, 1 with both, 0 dry"))).toBe(true);
   });
   it("gives contractions and kicks their own sections before the birth, and leaves empty care out", async () => {
     const days = week(); days[5] = day("2026-11-03", false, { contractions: { count: 2, timed: 2, average_seconds: 45 }, kicks: { sessions: 1, movements: 7 } });
@@ -342,7 +350,7 @@ describe("following the stage", () => {
     expect(labels[0]).toContain("My weight");
     const bar = bars().find((n) => String(n.props.accessibilityLabel).includes("3 entries"))!;
     await act(async () => bar.props.onPress());
-    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "custom", child: "baby", start: "2026-11-03T10:00:00.000Z", end: "2026-11-03T14:00:00.000Z" } });
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "custom", child: "baby", start: "2026-11-03T10:00:00.000Z", end: "2026-11-03T14:00:00.000Z", part: "day" } });
   });
   it("never reads a number she typed", async () => {
     const stats = own(answer(logged())); stats.own!.logs[1].latest_title = "190/120";
@@ -369,8 +377,13 @@ describe("Bottles", () => {
       const stats = answer(week()); Object.assign(stats.feeding, { count: 4, left: 1, bottle_count: 3, bottle_oz: 5, bottle_ml: 60,
         bottle_contents: { formula: { count: 2, ml: 0, oz: 5 }, breast_milk: { count: 1, ml: 60, oz: 0 } } });
       await mount(stats, { choice: { range } });
-      expect(legends()).toContainEqual(["Formula 2 · 5 oz", "Breast milk 1 · 60 mL"]);
-      expect(renderer!.root.findAll((n) => n.props.label === "Formula 2 bottles, 5 oz; Breast milk 1 bottle, 60 mL")).not.toHaveLength(0);
+      // Most of the milk was in oz, so every amount is in oz, with the mL as logged in brackets.
+      expect(legends()).toContainEqual(["Formula 2 · 5 oz", "Breast milk 1 · about 2 oz (60 mL)"]);
+      expect(renderer!.root.findAll((n) => n.props.label === "Formula 2 bottles, 5 ounces; Breast milk 1 bottle, about 2 ounces, or 60 milliliters")).not.toHaveLength(0);
+      expect(flat()).toContain("3 bottles: about 7 oz (210 mL)");
+      expect(flat()).not.toMatch(/\d oz and \d|\d mL and \d/);
+      expect(renderer!.root.findAll((n) => typeof n.type === "string" && n.props.accessibilityLabel === "3 bottles: about 7 ounces, or 210 milliliters")).toHaveLength(1);
+      expect(flat().split("so totals count 1 oz as about 30 mL").length - 1).toBe(1);
       await act(async () => renderer?.unmount()); renderer = undefined;
     }
   });
@@ -379,6 +392,7 @@ describe("Bottles", () => {
     await mount(stats);
     expect(flat()).not.toContain("Formula");
     expect(flat()).toContain("2 bottles: 4 oz");
+    expect(flat()).not.toContain("so totals count");
   });
 });
 
@@ -403,7 +417,7 @@ it("opens all diapers or just poo for this baby and the exact rolling window, wi
 it("opens comparisons and growth for the child on Stats even before totals arrive", async () => {
   await act(async () => {
     renderer = create(<TrackerStats growth on={["diaper"]} answer={{ loading: true, refresh }} choice={{ range: "7d" }}
-      onChoose={onChoose} today={today} childId="shown" now={now} />);
+      today={today} childId="shown" now={now} />);
   });
   const links = renderer!.root.findAll(n => String(n.type) === "QuietRow");
   for (const [title, pathname] of [["Daily patterns", "/daily-patterns"], ["Compare days", "/care-trends"], ["Measurements & growth", "/growth"]]) {

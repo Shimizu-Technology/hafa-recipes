@@ -1,21 +1,18 @@
-import { useState } from "react";
 import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { summaryMaxDays } from "@/lib/doctor-summary";
-import { basedOn, blankStats, bottleSplit, customProblem, diaperColorsForDay, nothingYet, ownLatest, statsNote, statsRanges, waitingEntries, type CareStats, type StatsChoice, type StatsDay } from "@/lib/care-stats";
+import { basedOn, blankStats, bottleSplit, diaperColorsForDay, diaperStack, nothingYet, ownLatest, statsNote, waitingEntries, type CareStats, type StatsChoice, type StatsDay } from "@/lib/care-stats";
 import { statWindow, type StatKind } from "../lib/stat-details";
-import { duration, textureOptions, diaperColorSwatches } from "@/lib/care-format";
+import { bottleNote, bottleTotal, duration, shortHours, textureOptions, diaperColorSwatches } from "@/lib/care-format";
 import { secondsWords } from "@/lib/contractions";
-import { addDays, clockIn, keyDate } from "@/lib/tracker";
-import { Button, Card, Copy, Empty, FilterChips, Notice, QuietRow, fonts, useColors } from "./ui";
-import { DateField } from "./date-field";
+import { clockIn, keyDate } from "@/lib/tracker";
+import { Button, Card, Copy, Empty, Notice, QuietRow, fonts, useColors } from "./ui";
+import { StatsRangePicker } from "./stats-range";
 import { trackers } from "../lib/trackers";
 import { Legend, SplitBar, StatBars, useSeriesColors, type Bar } from "./stat-bars";
 
 const words = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-/** "7.5h" or "40m", short enough for a bar's cap. */
-const shortHours = (minutes: number) => (minutes < 60 ? `${Math.round(minutes)}m` : `${(minutes / 60).toFixed(1).replace(/\.0$/, "")}h`);
 const nothing = "–";
 
 /** `spoken` names the tile out of its section, for labels like "Per day" that repeat across sections. */
@@ -90,10 +87,10 @@ function DiaperColors({ days }: { days: StatsDay[] }) {
 }
 
 /** The Tracker's Stats: what was logged, by the API's numbers, and no opinion on any of them. */
-export function TrackerStats({ answer, choice, onChoose, today, childId, on, now, growth }: {
+export function TrackerStats({ answer, choice, today, childId, on, now, growth }: {
   answer: { stats?: CareStats; fetchedAt?: Date; error?: string; loading: boolean; refresh: () => void };
+  /** What `StatsRangePicker` has chosen, which these numbers are for. */
   choice: StatsChoice;
-  onChoose: (choice: StatsChoice) => void;
   today: string;
   childId: string | null;
   /** The trackers with a button now, for what to say about a blank range. Logs always show, whether it's on or not. */
@@ -103,14 +100,10 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
   growth?: boolean;
 }) {
   const b = useBaby(), c = useColors(), colors = useSeriesColors(), timezone = b.state.bootstrap!.profile.timezone, single = [c.progressFill],
-    [draft, setDraft] = useState({ from: addDays(today, -13), to: today }),
-    problem = choice.range === "custom" ? customProblem(draft.from, draft.to, today) : null,
     stats = answer.stats,
     waiting = stats ? waitingEntries(b.state, childId, stats, timezone) : 0,
     note = stats && answer.fetchedAt ? statsNote(answer.fetchedAt, !!answer.error, waiting, timezone, now) : null,
     rolling = choice.range === "24h",
-    pick = (value: string) => onChoose(value === "custom" ? { range: "custom", ...draft } : { range: value as "24h" | "7d" | "30d" }),
-    edit = (next: typeof draft) => { setDraft(next); if (!customProblem(next.from, next.to, today)) onChoose({ range: "custom", ...next }); },
     labels = (key: string): [string, string] => [key === today ? "Today" : keyDate(key).toLocaleDateString(undefined, { weekday: "short" }), keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric" })],
     bar = (day: StatsDay, values: number[], cap: string, spoken: string): Bar => ({ key: day.date, labels: labels(day.date), values, partial: day.partial && !rolling,
       cap: values.some(Boolean) ? cap : nothing, spoken: `${keyDate(day.date).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}. ${values.some(Boolean) ? spoken : "Nothing logged"}.` }),
@@ -119,31 +112,27 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
     const range = stats && statWindow(stats.range, day, timezone);
     if (!range) return;
     router.push({ pathname: "/stat-details", params: { kind, child: childId ?? "none", start: new Date(range.from).toISOString(),
-      end: new Date(range.to).toISOString(), ...(kind === "sleep" && day && stats ? { statsStart: stats.range.start } : {}), ...(filter ? { filter } : {}) } });
+      end: new Date(range.to).toISOString(), ...(kind === "sleep" && day && stats ? { statsStart: stats.range.start } : {}), ...(day ? { part: "day" } : {}), ...(filter ? { filter } : {}) } });
   }
   const logged = stats ? stats.feeding.count + stats.diapers.count + stats.sleep.total_minutes + stats.sleep.open.length + stats.contractions.count + stats.kicks.sessions + (stats.own?.count ?? 0) > 0 : false,
     ownLogs = stats?.own?.logs ?? [], ownOrder = trackers.filter((tracker) => tracker.about === "her").map((tracker) => tracker.dataLabel),
     quiet = stats && logged ? nothingYet(stats, on, rolling) : "",
     averages = !rolling && days.some((day) => !day.partial),
     milk = stats ? bottleSplit(stats.feeding) : null,
-    bothDiapers = days.some((day) => day.diapers.pee + day.diapers.poo + day.diapers.dry > day.diapers.count);
+    bottles = stats && stats.feeding.bottle_count > 0 ? { count: words(stats.feeding.bottle_count, "bottle"), total: bottleTotal({ ml: stats.feeding.bottle_ml, oz: stats.feeding.bottle_oz }) } : null,
+    bothDiapers = days.some((day) => diaperStack(day.diapers).both > 0);
   return <View style={{ gap: 16 }}>
     <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: childId ?? undefined,
       ...(days.length && days.length <= summaryMaxDays ? { from: days[0].date, to: days[days.length - 1].date } : {}) } })} />
     {!!growth && childId && <>
       <QuietRow title="Daily patterns" detail="Milk mix, bottle sizes and busy times"
         onPress={() => router.push({ pathname: "/daily-patterns", params: { child: childId } })} />
-      <QuietRow title="Compare days" detail="Changes in feeds, bottle amounts and diapers"
+      <QuietRow title="Compare days" detail="Changes in feeds, bottle amounts, diapers and sleep"
         onPress={() => router.push({ pathname: "/care-trends", params: { child: childId } })} />
       <QuietRow title="Measurements & growth" detail="Latest readings and growth charts"
         onPress={() => router.push({ pathname: "/growth", params: { child: childId } })} />
     </>}
-    <FilterChips label="Stats range" value={choice.range} onChange={pick} options={statsRanges} />
-    {choice.range === "custom" && <View style={{ gap: 8 }}>
-      <DateField dateOnly label="From" value={draft.from} onChange={(from) => edit({ ...draft, from })} />
-      <DateField dateOnly label="To" value={draft.to} onChange={(to) => edit({ ...draft, to })} />
-      {!!problem && <Notice>{problem}</Notice>}
-    </View>}
+    <StatsRangePicker today={today} />
     {!!answer.error && !stats && <Empty icon="cloud-offline-outline" title="No numbers to show yet" body={`${b.online === false || b.unreachable ? "" : `${answer.error} `}Stats come from Håfa, so they’ll show here once it can be reached.`}
       action={<Button secondary title="Try again" onPress={() => void answer.refresh()} />} />}
     {answer.loading && !stats && <Copy kind="small" tone="muted">Adding it up…</Copy>}
@@ -172,7 +161,10 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
               <SplitBar colors={colors} values={milk.values} label={milk.spoken} />
               <Legend colors={colors} items={milk.items} />
             </View>}
-            {stats.feeding.bottle_count > 0 && <Copy numeric kind="small">{[words(stats.feeding.bottle_count, "bottle"), [stats.feeding.bottle_oz && `${stats.feeding.bottle_oz} oz`, stats.feeding.bottle_ml && `${stats.feeding.bottle_ml} mL`].filter(Boolean).join(" and ")].filter(Boolean).join(": ")}</Copy>}
+            {!!bottles && <View accessible accessibilityLabel={[bottles.count, bottles.total?.spoken].filter(Boolean).join(": ")}>
+              <Copy numeric kind="small">{[bottles.count, bottles.total?.text].filter(Boolean).join(": ")}</Copy>
+            </View>}
+            {!!bottles?.total?.converted && <Copy kind="small" tone="muted">{bottleNote}</Copy>}
             {stats.feeding.timed_breast_feeds > 0 && <Copy numeric kind="small">{`Breastfeeding: ${duration(stats.feeding.breast_minutes)} over ${words(stats.feeding.timed_breast_feeds, "timed feed")}`}</Copy>}
             {stats.feeding.unknown_end_feeds > 0 && <Copy numeric kind="small" tone="muted">{`${words(stats.feeding.unknown_end_feeds, "feed")} with no end time ${stats.feeding.unknown_end_feeds === 1 ? "isn’t" : "aren’t"} in those minutes.`}</Copy>}
           </Card>
@@ -183,9 +175,12 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
               <Tile open={() => open("diaper")} label="Diapers" value={String(stats.diapers.count)} />
               {averages && <Tile open={() => open("diaper")} label="Per day" spoken="Diapers per day" value={stats.diapers.average_per_day === null ? nothing : String(stats.diapers.average_per_day)} note={averageNote(stats.diapers.days_logged, stats.diapers.days_total)} />}
             </Tiles>
-            <StatBars colors={colors} onOpen={day => open("diaper", day)} bars={days.map((day) => bar(day, [day.diapers.pee, day.diapers.poo, day.diapers.dry], String(day.diapers.count), `${words(day.diapers.count, "diaper")}: ${day.diapers.pee} pee, ${day.diapers.poo} poo, ${day.diapers.dry} dry`))} />
+            <StatBars colors={colors} onOpen={day => open("diaper", day)} bars={days.map((day) => {
+              const stack = diaperStack(day.diapers);
+              return bar(day, stack.values, String(day.diapers.count), `${words(day.diapers.count, "diaper")}: ${stack.spoken}`);
+            })} />
             <Legend colors={colors} items={[`Pee ${stats.diapers.pee}`, `Poo ${stats.diapers.poo}`, `Dry ${stats.diapers.dry}`]} />
-            {bothDiapers && <Copy kind="small" tone="muted">A diaper with both is in pee and in poo. The number on top counts it once.</Copy>}
+            {bothDiapers && <Copy kind="small" tone="muted">A diaper with both is drawn as poo, so each bar matches its number. The Pee and Poo totals count it in both.</Copy>}
             {stats.diapers.poo > 0 && <PooDetails days={days} count={stats.diapers.poo} open={() => open("diaper", undefined, "Poo")} />}
             <DiaperColors days={days} />
           </Card>

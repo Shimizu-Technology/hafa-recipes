@@ -30,9 +30,11 @@ function barPath(x: number, top: number, bottom: number, rounded: boolean) {
   return `M${x} ${bottom}V${top + r}${r ? `Q${x} ${top} ${x + r} ${top}` : ""}H${right - r}${r ? `Q${right} ${top} ${right} ${top + r}` : ""}V${bottom}Z`;
 }
 
-/** Columns that open their day. Each slot is a 44pt target, or wider with large text, so a long range scrolls rather than shrinking them. */
-export function StatBars({ bars, colors, onOpen, hint = "Opens this day", selectedHint, selected, fromStart = false }: {
-  bars: Bar[]; colors: readonly string[]; onOpen: (key: string) => void;
+/** Columns that open their day. Each slot is a 44pt target, or wider with large text, so a long range scrolls rather than shrinking them.
+ * A scrolling chart widens its slots to fill the view with whole ones, so no day's label is cut at the edge.
+ * `top` sets the scale, so charts set side by side can share one. */
+export function StatBars({ bars, colors, onOpen, top = 0, hint = "Opens this day", selectedHint, selected, fromStart = false }: {
+  bars: Bar[]; colors: readonly string[]; onOpen: (key: string) => void; top?: number;
   /** What a tap does, for VoiceOver. */
   hint?: string;
   /** What tapping the selected bar does instead, such as closing its details. */
@@ -43,10 +45,10 @@ export function StatBars({ bars, colors, onOpen, hint = "Opens this day", select
   fromStart?: boolean;
 }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), scale = Math.min(fontScale, labelScale),
-    [width, setWidth] = useState(0), scroller = useRef<ScrollView>(null),
-    slot = width && width / bars.length >= Math.round(fitWidth * scale) ? width / bars.length : Math.round(slotWidth * scale),
+    [width, setWidth] = useState(0), scroller = useRef<ScrollView>(null), least = Math.round(slotWidth * scale),
+    slot = width && width / bars.length >= Math.round(fitWidth * scale) ? width / bars.length : width ? width / Math.max(1, Math.floor(width / least)) : least,
     capHeight = Math.ceil(18 * scale), height = plot + capHeight + 2,
-    most = Math.max(1, ...bars.map((bar) => bar.values.reduce((total, value) => total + value, 0))),
+    most = Math.max(1, top, ...bars.map((bar) => bar.values.reduce((total, value) => total + value, 0))),
     tall = (value: number) => (value / most) * plot,
     label = { fontFamily: fonts.regular, fontSize: 11, lineHeight: 14, color: c.muted, textAlign: "center" as const };
   const chosen = bars.findIndex((bar) => bar.key === selected);

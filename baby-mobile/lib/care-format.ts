@@ -2,6 +2,36 @@ import { kindName, type Child, type Kind, type RecordData } from "./models";
 import { addDays, clockIn, keyDate, recordDay } from "./tracker";
 
 export const ozToMl = 30;
+
+export type BottleUnit = "mL" | "oz";
+export interface BottleAmount { ml: number; oz: number }
+/** The unit with more of the milk in it, by volume; mL on a tie. In whole tenths, so 8.3 oz and 249 mL tie. */
+export const bottleUnit = ({ ml, oz }: BottleAmount): BottleUnit => (Math.round(oz * 10) * ozToMl > Math.round(ml * 10) ? "oz" : "mL");
+const grouped = (value: number) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+/**
+ * As logged, to the tenth (a newborn's 2.5 mL stays 2.5). Converted mL are whole; a converted oz keeps its tenth under 10 oz.
+ * Some milk never reads as 0: it shows the smallest step instead.
+ */
+function amount(value: number, unit: BottleUnit, exact: boolean) {
+  const step = exact || (unit === "oz" && value < 10) ? 0.1 : 1, near = step === 1 ? Math.round(value) : Math.round(value * 10) / 10,
+    shown = grouped(value > 0 ? Math.max(step, near) : near), one = shown === "1";
+  return { text: `${shown} ${unit}`, spoken: `${shown} ${unit === "mL" ? (one ? "milliliter" : "milliliters") : (one ? "ounce" : "ounces")}` };
+}
+/**
+ * One bottle total in one unit: "450 mL" as logged, or "about 3,180 mL (106 oz)" when some were in the other unit.
+ * `unit` lets two totals side by side share one. Nothing when no amount was logged.
+ */
+export function bottleTotal(total: BottleAmount, unit = bottleUnit(total)) {
+  if (!total.ml && !total.oz) return null;
+  const other: BottleUnit = unit === "mL" ? "oz" : "mL",
+    logged = (u: BottleUnit) => (u === "mL" ? total.ml : total.oz),
+    all = (u: BottleUnit) => (u === "mL" ? total.ml + total.oz * ozToMl : total.oz + total.ml / ozToMl);
+  if (!logged(other)) return { ...amount(logged(unit), unit, true), converted: false };
+  const main = amount(all(unit), unit, false), side = amount(all(other), other, !logged(unit));
+  return { text: `about ${main.text} (${side.text})`, spoken: `about ${main.spoken}, or ${side.spoken}`, converted: true };
+}
+/** Said once, under totals that added oz to mL. */
+export const bottleNote = `Some bottles were in oz and some in mL, so totals count 1 oz as about ${ozToMl} mL.`;
 const minute = 60_000;
 
 export type PoopColor = NonNullable<RecordData["color"]>;
@@ -9,6 +39,9 @@ export const diaperColorSwatches: readonly { label: string; value: PoopColor; fi
   { label: "Black", value: "black", fill: "#1A1512" }, { label: "Green", value: "green", fill: "#5E6B38" }, { label: "Yellow", value: "yellow", fill: "#D8AE3F" },
   { label: "Brown", value: "brown", fill: "#7A5230" }, { label: "Red", value: "red", fill: "#B3392F" }, { label: "White", value: "white", fill: "#F7F3EA" },
 ];
+
+/** "7.5h" or "40m", short enough for a bar's cap. */
+export const shortHours = (minutes: number) => (minutes < 60 ? `${Math.round(minutes)}m` : `${(minutes / 60).toFixed(1).replace(/\.0$/, "")}h`);
 
 /** "45 min", "1 h", "1 h 20 min"; never negative. */
 export function duration(minutes: number) {
