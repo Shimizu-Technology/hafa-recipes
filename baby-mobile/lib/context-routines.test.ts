@@ -1342,6 +1342,20 @@ describe("a care log behind a backlog of photos, with the other phone reading th
     expect(baby.state.outbox).toEqual([]);
     expect(baby.error).toBe("");
   });
+  it("leaves a non-feeding change on the usual failure path when secure storage locks during its send", async () => {
+    const diaper = { ...careWrite("diaper", null, { type: "wet" }, new Date("2026-11-04T12:09:00.000Z")), id: "diaper" };
+    mock.saved = { ...emptyState(), bootstrap, outbox: [{ id: "queued", type: "save", generation: 1, files: [], record: diaper }] } as unknown as DeviceState;
+    mock.api.save.mockRejectedValueOnce(Error(lockedRead));
+    await mount(); await flush();
+    expect(baby.state.outbox[0].error).toBeTruthy();
+  });
+  it("leaves a feed edit for Retry when secure storage locks during its send, since its revision may already be taken", async () => {
+    const record = { ...feed(), revision: 2 };
+    mock.saved = { ...emptyState(), bootstrap, outbox: [{ id: "queued", type: "save", generation: 1, files: [], record }] } as unknown as DeviceState;
+    mock.api.save.mockRejectedValueOnce(Error(lockedRead));
+    await mount(); await flush();
+    expect(baby.state.outbox[0].error).toBeTruthy();
+  });
   it("replays the same feed when the vault locks after the server accepted it", async () => {
     const record = feed();
     mock.saved = { ...emptyState(), bootstrap, outbox: [{ id: "queued", type: "save", generation: 1, files: [], record }] } as unknown as DeviceState;

@@ -673,7 +673,7 @@ export function upgradedState(saved: DeviceState): DeviceState {
     outbox: checked.outbox.map(m => {
       if (!locked(m)) return m;
       const retryFeed = !m.localOnly && !m.left_space && !m.conflict && !m.draft_only &&
-        (m.type === "feed_action" || (m.type === "save" && m.record.kind === "feeding" && !m.gone));
+        (m.type === "feed_action" || (m.type === "save" && m.record.kind === "feeding" && !m.gone && !m.record.revision));
       return { ...m, error: retryFeed ? undefined : unlockDeviceMessage };
     }),
   };

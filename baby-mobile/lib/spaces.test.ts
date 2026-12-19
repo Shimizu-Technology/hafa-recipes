@@ -543,10 +543,13 @@ it("keeps a locked feed save held when it left its space or is gone, and never r
   const ready = save("ready", "feeding");
   const held = [save("left", "feeding", { left_space: family }), save("gone", "feeding", { gone: true }),
     save("diaper", "diaper", { photo_limit: { code: "baby_storage_full" } })];
+  // An edit the API may already have taken keeps Retry: replaying its old revision would only come back as a conflict.
+  const edit = save("edit", "feeding"); if (edit.type === "save") edit.record = { ...edit.record, revision: 3 };
+  held.push(edit);
   const next = upgradedState(state(boot(), { version: deviceVersion, outbox: [ready, ...held] }));
   const errors = Object.fromEntries(next.outbox.map((m) => [m.id, m.error]));
   // A save that left its family space is quarantined as a held draft, never sent.
-  expect(errors).toEqual({ ready: undefined, gone: unlockDeviceMessage, diaper: unlockDeviceMessage });
+  expect(errors).toEqual({ ready: undefined, gone: unlockDeviceMessage, diaper: unlockDeviceMessage, edit: unlockDeviceMessage });
   expect(next.heldDrafts?.length).toBe(1);
   expect(next.outbox.find((m) => m.id === "diaper")).toMatchObject({ photo_limit: { code: "baby_storage_full" } });
   expect(next.outbox.every((m) => "sent" in m && m.sent)).toBe(true);
