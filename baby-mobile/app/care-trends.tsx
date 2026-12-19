@@ -77,7 +77,11 @@ function Report({ child, name }: { child: string; name: string }) {
   const average = (days: number, total: number, say: (n: number) => string) =>
     `${say(perDay(total, days)!)} per day · ${basedOn(days, size)}`,
     // Times keep their own rounding, so a few minutes over a week reads "under 1 min", never "0 min".
-    time = (days: number, total: number) => `${duration(total / days)} per day · ${basedOn(days, size)}`;
+    time = (days: number, total: number) => `${duration(total / days)} per day · ${basedOn(days, size)}`,
+    // A period whose only sleep carried over from the night before: its hours show on the bars, but, as on Stats, the
+    // average waits for a day a sleep began on.
+    sleepDetail = (p: Period, spoken = false) => p.sleepDays ? time(p.sleepDays, p.sleep) : !p.sleepShown ? "No sleep logged"
+      : spoken ? "No average yet, starts after a full day is logged" : "– per day · starts after a full day is logged";
 
   return <Screen title="Compare days" back onRefresh={answer.refresh}>
     <Copy kind="heading">{name}</Copy>
@@ -89,13 +93,13 @@ function Report({ child, name }: { child: string; name: string }) {
       <Button secondary title="Try again" onPress={() => void answer.refresh()} />
     </> : <>
       {!!note && <Notice>{note}</Notice>}
-      {periods.every(p => !p[coverage]) ? <Copy>No {read.noun} logged in either period.</Copy> : <>
+      {periods.every(p => !p[coverage] && !(topic === "Sleep" && p.sleepShown)) ? <Copy>No {read.noun} logged in either period.</Copy> : <>
         {periods.some(p => p[coverage] < size) &&
           <Copy kind="small">Some days have no logs. Averages use only days with {read.noun} logged.</Copy>}
         {labels.map(label => card(label, label === "Pee" || label === "Poo" ? label : "All", p =>
           p[coverage] ? average(p[coverage], p.count(label), String) : "No logs",
         !note && answer.queueCurrent ? countChange(periods, label) : null))}
-        {topic === "Sleep" && card("Sleep", "All", p => p.sleepDays ? time(p.sleepDays, p.sleep) : "No sleep logged")}
+        {topic === "Sleep" && card("Sleep", "All", p => sleepDetail(p), null, p => sleepDetail(p, true))}
         {feeding && periods.some(p => p.bottles) && card("Bottle amounts", "Bottle", p => {
           const daily = dailyBottles(p);
           return daily ? `${daily.text} per day · ${basedOn(p.feedingDays, size)}` : "No amount logged";

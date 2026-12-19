@@ -40,6 +40,8 @@ function period(days: StatsDay[], logged: boolean[], unit: BottleUnit) {
     // A day whose only sleep ran on from the night before isn't a sleep day, and its minutes stay out of the average.
     sleepDays: slept.length,
     sleep: sum(d => (slept.includes(d) ? d.sleep.total_minutes : 0)),
+    // Every minute the period's bars show, a night carried over into it included.
+    sleepShown: sum(d => d.sleep.total_minutes),
     ml, oz,
     count: (label: CountLabel) => sum(counts[label]),
     nursing: sum(d => d.feeding.breast_minutes),
