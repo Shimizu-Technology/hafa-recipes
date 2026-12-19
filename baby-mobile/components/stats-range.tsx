@@ -20,7 +20,8 @@ export function StatsRangePicker({ today, label = "Stats range", onChoose, selec
     pick = (value: string) => {
       if (value !== "custom") return choose({ range: value as "24h" | "7d" | "30d" });
       const dates = problem || customProblem(draft.from, draft.to, today) ? customDraft(null, today) : draft;
-      if (dates !== draft) setStatsChoice({ custom: dates });
+      // Keep the dates she accepted, so the fields hold still when today moves on past midnight.
+      setStatsChoice({ custom: dates });
       choose({ range: "custom", ...dates });
     },
     edit = (next: typeof draft) => { setStatsChoice({ custom: next }); if (!customProblem(next.from, next.to, today)) choose({ range: "custom", ...next }); };

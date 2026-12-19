@@ -140,6 +140,13 @@ describe("changing the range on the logs page", () => {
     expect(request().occurred_from).toBe("2026-11-26T14:00:00.000Z");
     expect(before).toBe("2026-11-26T14:00:00.000Z");
   });
+  it("keeps the accepted default dates when today moves on past midnight", async () => {
+    await act(async () => { screen = create(<StatsRangePicker today="2026-12-10" />); });
+    await act(async () => chips("Stats range").props.onChange("custom"));
+    await act(async () => { screen.update(<StatsRangePicker today="2026-12-11" />); });
+    const field = (label: string) => screen.root.find(n => String(n.type) === "DateField" && n.props.label === label).props.value;
+    expect([field("From"), field("To")]).toEqual(["2026-11-27", "2026-12-10"]);
+  });
   it("goes back to 7 days and no dates of hers at a sign-in boundary", async () => {
     await act(async () => { screen = create(<StatsRangePicker today="2026-12-10" />); });
     await act(async () => chips("Stats range").props.onChange("30d"));
