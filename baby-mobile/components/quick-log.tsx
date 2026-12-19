@@ -22,7 +22,7 @@ import { zonedInstant } from "@/lib/tracker";
 import { trackerRoute, trackers, type Tracker } from "../lib/trackers";
 import { useOpenOnce } from "./more-logs";
 import { addsDiaperPhotos, spaceForNew } from "../lib/spaces";
-import { amountWords, bottleFits, bottleGoodFor, bottleLeftover, bottleMax, formulaAdditions, leftAfter, leftoverAt, sourceStart, type BottleSource } from "../lib/bottle-leftover";
+import { amountWords, bottleFits, bottleGoodFor, bottleLeftover, bottleMax, formulaAdditions, leftAfter, leftoverAt, sourceStart, type BottleLeftover, type BottleSource } from "../lib/bottle-leftover";
 import type { BottleSize } from "../lib/models";
 import { HeldLine } from "./held-line";
 import { useBoundaryClock } from "./care-glance";
@@ -508,9 +508,12 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
       return left && !left.expired ? left : null;
     }),
     // A time she sets is hers to change: the leftover is the one good then, if any, so a feed moved out of the bottle's
-    // hour isn't offered it.
+    // hour isn't offered it. It's read when she sets the time, not again as the rows refresh: the other phone deleting
+    // the bottle never swaps her source (and what she typed) for a new bottle. The save checks it (`formulaAdditions`).
     time = at ? new Date(at) : now,
-    leftover = !at ? opened : day ? null : leftoverAt(rows, time, childId),
+    [timed, setTimed] = useState<{ at: string | null; left: BottleLeftover | null }>({ at: null, left: null }),
+    leftAtTime = timed.at === at ? timed.left : at && !day ? leftoverAt(rows, time, childId) : null,
+    leftover = !at ? opened : leftAtTime,
     [source, setSource] = useState<BottleSource>(() => sourceStart(opened)),
     fromLeft = source === "leftover" && !!leftover,
     // The very first bottle starts at the usual size, not 3 oz.
@@ -540,6 +543,7 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
       style={{ width: 64, minHeight: quickTarget, alignItems: "center", justifyContent: "center", opacity: fromLeft ? 0 : 1 }}>
       <Icon name={direction > 0 ? "add" : "remove"} size={24} color={c.text} />
     </PressTarget>;
+  if (timed.at !== at) setTimed({ at, left: leftAtTime });
   if (shown !== drawn) {
     // Chosen, offered no longer for the time she set, or another bottle's for it: Drank starts again from that bottle.
     setShown(drawn);

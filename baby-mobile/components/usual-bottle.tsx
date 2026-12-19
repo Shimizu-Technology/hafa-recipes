@@ -54,7 +54,7 @@ export function UsualBottle({ child }: { child: Child }) {
       tap("success");
       setDraft(null);
       toast(!applied ? "Saved, but it was changed again at the same time. What’s showing is the newest."
-        : next ? `Saved. Formula bottles start at ${amountWords(next.amount, next.unit)}.` : "Cleared. Bottles won’t count down a leftover.");
+        : next ? `Saved. Formula bottles start at ${amountWords(next.amount, next.unit)}.` : "Cleared usual bottle size.");
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 409) void Promise.resolve(b.refresh()).catch(() => undefined);
       setProblem(failure instanceof ApiError && failure.status === 0 ? "Couldn’t confirm the save. Check the size shown before changing it again." : messageFor(failure));

@@ -638,6 +638,39 @@ describe("from the review of #543: when the queue meets a failure", () => {
       expect(sent()).toEqual([["bottle", null], ["leftover", "bottle"]]);
       expect(baby.state.outbox).toEqual([]);
     });
+    it("keeps the feed without its link before resending it, so a lost reply settles on the next pass with no conflict", async () => {
+      // The API as it checks a create's id first: the same content again settles, different content is a conflict.
+      const stored = new Map<string, string>();
+      let lose = true;
+      mock.api = { ...base(), save: vi.fn(async (value: any) => {
+        const content = JSON.stringify(value.data);
+        if (stored.has(value.id)) {
+          if (stored.get(value.id) !== content) throw new ApiError("This save identity was already used with different content", 409);
+          return { ...optimisticRecord(value), revision: 1 };
+        }
+        if (value.data.from_bottle) throw new ApiError("Choose a formula bottle for the same baby.", 422, false, "bottle_link");
+        stored.set(value.id, content);
+        if (lose) { lose = false; throw new ApiError("Could not connect. You’re offline.", 0); }
+        return { ...optimisticRecord(value), revision: 1 };
+      }) };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [leftover] } as unknown as DeviceState;
+      await mount(); await flush();
+      // Saved on the server, its reply lost: what's queued is already the feed without the link.
+      expect(stored.has("leftover")).toBe(true);
+      expect(baby.state.outbox.map((m) => (m as any).record.data)).toEqual([expect.not.objectContaining({ from_bottle: expect.anything() })]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); await settle(); });
+      await act(async () => { await baby.sync(); await settle(); });
+      expect(baby.state.outbox).toEqual([]);
+      expect(sent().at(-1)).toEqual(["leftover", null]);
+    });
+    it.each([["refused", { error: "Some details need review." }], ["in conflict", { conflict: true, error: "Changed" }], ["kept on this phone", { localOnly: true }]])(
+      "stops waiting once its bottle's save is %s: what she drank goes, without a link the API can't keep", async (_, stopped) => {
+        mock.api = server();
+        mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [{ ...bottle, ...stopped }, leftover] } as unknown as DeviceState;
+        await mount(); await flush();
+        expect(sent()).toEqual([["leftover", "bottle"], ["leftover", null]]);
+        expect(baby.state.outbox.map((m) => m.id)).toEqual(["m-bottle"]);
+      });
     it("Undo on the bottle never takes the leftover feed with it: that saves without its link", async () => {
       mock.api = server();
       const held = { ...bottle, hold_until: new Date(Date.now() + 10_000).toISOString() };

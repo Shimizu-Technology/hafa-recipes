@@ -2823,6 +2823,24 @@ describe("bottle good for", () => {
     }
   });
 
+  it("with a time she set, the other phone deleting the bottle keeps her choice and what she typed, and saves no new bottle", async () => {
+    setup();
+    // An older feed stays, so a new bottle would start Drank at its 35 mL.
+    const older = bottle("older", { amount: 35, unit: "ml", contents: "formula" }), rows = [madeAgo(30), older];
+    await mount(rows);
+    await press("Bottle", rows);
+    await press("Change time, Now", rows);
+    await press("15 min ago", rows);
+    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    await act(async () => drankField().props.onChangeText("10"));
+    // The source bottle is deleted on the other phone while the panel is open.
+    await refresh([older]);
+    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    expect(drankField().props.value).toBe("10");
+    await press("Formula", [older]);
+    expect(lastSave().data).toEqual({ method: "bottle", amount: 10, unit: "ml", contents: "formula" });
+  });
+
   it("what she typed for one bottle doesn't stay when she switches to the other", async () => {
     setup();
     const rows = [madeAgo(30)];

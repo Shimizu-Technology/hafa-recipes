@@ -71,7 +71,7 @@ it("clears it, and the words fit a family of one or with caregivers", async () =
   await press("Clear usual bottle");
   expect(m.baby.api.child).toHaveBeenCalledWith({ id: "c", revision: 4, details: { bottle: null } }, expect.anything());
   expect(held().details?.bottle).toBeUndefined();
-  expect(m.toast).toHaveBeenCalledWith("Cleared. Bottles won’t count down a leftover.");
+  expect(m.toast).toHaveBeenCalledWith("Cleared usual bottle size.");
 });
 
 it("someone changed the baby first: it's read again, and nothing shows as saved", async () => {

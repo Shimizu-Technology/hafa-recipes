@@ -1086,12 +1086,15 @@ export function heldUntil(change: Mutation, now = Date.now()) {
 /**
  * Whether a change waits on one queued before it: on the same record, or, for a feed from a bottle's leftover, the save of
  * that bottle, so the API has the bottle before the feed that links to it. That second wait isn't a chain: discarding or
- * undoing the bottle never takes the feed with it, which then saves without its link (`withoutBottle`).
+ * undoing the bottle never takes the feed with it, which then saves without its link (`withoutBottle`). It lasts through
+ * the bottle's Undo and its retries, not once the bottle's save has stopped (refused, in conflict, kept on this phone, or
+ * for a family she left): what the baby drank still goes, and the API keeps the link only if it has the bottle.
  */
 export function waitingForEarlier(outbox: Mutation[], change: Mutation) {
   const ids = mutationRecordIds(change), bottle = change.type === "save" ? change.record.data.from_bottle : undefined;
   return outbox.slice(0, outbox.findIndex((m) => m.id === change.id))
-    .some((m) => mutationRecordIds(m).some((id) => ids.includes(id)) || (!!bottle && m.type === "save" && m.record.id === bottle));
+    .some((m) => mutationRecordIds(m).some((id) => ids.includes(id)) ||
+      (!!bottle && m.type === "save" && m.record.id === bottle && !m.error && !m.conflict && !m.localOnly && !m.left_space));
 }
 /**
  * A feed, sleep or diaper log, or a tap on a running one, without attached files: small, about one record only, and
