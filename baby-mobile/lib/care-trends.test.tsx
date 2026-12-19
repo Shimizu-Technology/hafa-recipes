@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answer, day } from "./care-stats-fixtures";
 import { addDays } from "./tracker";
-import { compareDays, countChange, dailyBottles, perDay, trendRange } from "./care-trends";
+import { compareDays, countChange, dailyBottles, perDay, trendRange, type Period } from "./care-trends";
 import { duration } from "./care-format";
 
 const m = vi.hoisted(() => ({ child: "a", push: vi.fn(), read: vi.fn() }));
@@ -164,6 +164,17 @@ it("averages over the days something was logged, not the period's total", () => 
   // One unit for both periods, as the totals use.
   expect(dailyBottles(latest)?.text).toBe("about 485 mL (16 oz)");
   expect(dailyBottles(previous)?.text).toBe("248 mL");
+});
+it("converts a period logged only in the other unit once, and never shows some milk as 0", () => {
+  const at = (ml: number, oz: number, unit: "mL" | "oz", feedingDays = 7) =>
+    dailyBottles({ ml, oz, unit, feedingDays, bottles: {} } as unknown as Period)?.text;
+  expect(at(0, 18, "mL")).toBe("about 77 mL (2.6 oz)");
+  expect(at(0, 0.2, "mL")).toBe("about 1 mL (0.1 oz)");
+  expect(at(10, 0, "oz")).toBe("about 0.1 oz (1.4 mL)");
+  expect(at(3, 0.1, "mL", 14)).toBe("about 1 mL (0.1 oz)");
+  expect(at(0, 0.5, "mL", 14)).toBe("about 1 mL (0.1 oz)");
+  // Logged in the shared unit, it stays as logged.
+  expect(at(0, 0.2, "oz")).toBe("0.1 oz");
 });
 it("compares feeds, bottles and nursing per logged day and says what each rests on", async () => {
   m.read.mockReturnValue({ stats: gappy() });

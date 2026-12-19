@@ -143,6 +143,9 @@ it("keeps a newborn's tenth of a mL as logged, and ties mL and oz in whole tenth
   expect(bottleTotal({ ml: 1234.5, oz: 0 })?.text).toBe("1,234.5 mL");
   // Converted mL stay whole.
   expect(bottleTotal({ ml: 0, oz: 3.3 }, "mL")?.text).toBe("about 99 mL (3.3 oz)");
+  // Some milk never reads as 0 after converting.
+  expect(bottleTotal({ ml: 1.4, oz: 0 }, "oz")?.text).toBe("about 0.1 oz (1.4 mL)");
+  expect(bottleTotal({ ml: 0.2, oz: 0.01 }, "mL")?.text).toBe("about 1 mL (0.1 oz)");
   expect(bottleUnit({ ml: 249, oz: 8.3 })).toBe("mL");
   expect(bottleUnit({ ml: 9, oz: 0.1 + 0.2 })).toBe("mL");
 });

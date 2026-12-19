@@ -8,9 +8,13 @@ export interface BottleAmount { ml: number; oz: number }
 /** The unit with more of the milk in it, by volume; mL on a tie. In whole tenths, so 8.3 oz and 249 mL tie. */
 export const bottleUnit = ({ ml, oz }: BottleAmount): BottleUnit => (Math.round(oz * 10) * ozToMl > Math.round(ml * 10) ? "oz" : "mL");
 const grouped = (value: number) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-/** As logged, to the tenth (a newborn's 2.5 mL stays 2.5). Converted mL are whole; a converted oz keeps its tenth under 10 oz. */
+/**
+ * As logged, to the tenth (a newborn's 2.5 mL stays 2.5). Converted mL are whole; a converted oz keeps its tenth under 10 oz.
+ * Some milk never reads as 0: it shows the smallest step instead.
+ */
 function amount(value: number, unit: BottleUnit, exact: boolean) {
-  const shown = grouped(exact || (unit === "oz" && value < 10) ? Math.round(value * 10) / 10 : Math.round(value)), one = shown === "1";
+  const step = exact || (unit === "oz" && value < 10) ? 0.1 : 1, near = step === 1 ? Math.round(value) : Math.round(value * 10) / 10,
+    shown = grouped(value > 0 ? Math.max(step, near) : near), one = shown === "1";
   return { text: `${shown} ${unit}`, spoken: `${shown} ${unit === "mL" ? (one ? "milliliter" : "milliliters") : (one ? "ounce" : "ounces")}` };
 }
 /**

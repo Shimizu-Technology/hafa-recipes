@@ -41,8 +41,8 @@ export function dailyBottles(p: Period) {
   const days = p.feedingDays;
   if (!days || !p.bottles) return null;
   const ml = p.ml / days, oz = p.oz / days;
-  // Mixed units convert once, from the unrounded average.
-  if (ml && oz) return bottleTotal({ ml, oz }, p.unit);
+  // Anything in the other unit converts once, from the unrounded average.
+  if (p.unit === "mL" ? oz > 0 : ml > 0) return bottleTotal({ ml, oz }, p.unit);
   // One unit is shown as is: whole mL, with a tenth under 10 mL and for oz, and never rounded away to nothing.
   const tenth = (n: number) => (n > 0 ? Math.max(0.1, Math.round(n * 10) / 10) : 0);
   return bottleTotal({ ml: ml >= 10 ? Math.round(ml) : tenth(ml), oz: tenth(oz) }, p.unit);
