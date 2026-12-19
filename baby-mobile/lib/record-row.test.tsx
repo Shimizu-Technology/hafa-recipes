@@ -218,6 +218,11 @@ describe("under a day's header on Stats' logs (#6)", () => {
     expect(elsewhere.detail).toBe("Bottle · Yesterday 3:30 PM · Mia");
     expect(here).toEqual(expect.objectContaining({ title: elsewhere.title, detail: "3:30 PM" }));
   });
+  it("leaves out a time it can't read instead of failing the row", async () => {
+    await act(async () => { renderer = create(<RecordRow record={{ ...bottle, occurred_at: "not a date" }} now={now} underDay />); });
+    expect((renderer!.root.findByType("Row" as never).props as { detail: string }).detail).toBe("");
+    await act(async () => renderer!.unmount());
+  });
   it("shows a breastfeed as nursing, never a bottle (#14)", async () => {
     await act(async () => { renderer = create(<RecordRow record={row("feeding", { method: "breast", side: "left" }, "Breastfeeding")} now={now} />); });
     expect(renderer!.root.findByType("Row" as never).props.icon).toBe("care:mother-nurse");

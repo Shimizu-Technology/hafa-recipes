@@ -65,7 +65,10 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
       <Copy kind="small">{statCount(rows.length, kind)} · Newest first</Copy>
       {/* Each day under its own header with its count, so the rows need only their time (#6). */}
       {statDays(rows, kind, today, zone, limit).map(day => <View key={day.key} style={{ gap: 8 }}>
-        <Copy numeric kind="label">{`${day.title} · ${day.count}`}</Copy>
+        {/* A header VoiceOver can jump between, read without the middle dot. */}
+        <View accessible accessibilityRole="header" accessibilityLabel={`${day.title}, ${day.count}`}>
+          <Copy numeric kind="label">{`${day.title} · ${day.count}`}</Copy>
+        </View>
         <Grouped>{day.rows.map(record => <RecordRow key={record.id} record={record} wrap underDay
           pending={b.state.outbox.some(m => m.type === "save" && m.record.id === record.id)} />)}</Grouped>
       </View>)}

@@ -204,6 +204,9 @@ describe("the list (#6)", () => {
     await act(async () => { screen = create(<StatDetails />); });
     expect(copies()).toEqual(expect.arrayContaining(["3 feeds · Newest first", "Today · 1 feed", "Yesterday · 2 feeds"]));
     expect(copies().join(" ")).not.toContain("Logs load separately");
+    // Each day is a header VoiceOver can jump to, read without the middle dot.
+    const headers = screen.root.findAll(n => String(n.type) === "View" && n.props.accessibilityRole === "header");
+    expect(headers.map(n => [n.props.accessible, n.props.accessibilityLabel])).toEqual([[true, "Today, 1 feed"], [true, "Yesterday, 2 feeds"]]);
     expect(listed()).toEqual([["today", true], ["formula", true], ["milk", true]]);
     expect(chips("Show").props.options.map((o: { label: string }) => o.label)).toEqual(["All", "Nursing", "Breast milk", "Formula"]);
     await act(async () => chips("Show").props.onChange("Formula"));

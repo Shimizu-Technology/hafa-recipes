@@ -107,7 +107,8 @@ export function RecordRow({ record, pending = false, now, onPress, wrap, underDa
     preview,
     !tracker || quick ? "" : record.kind === "contraction" ? contractionDetail(record, now) : record.kind === "kick_session" ? kickDetail(record, now) : record.body.trim().split("\n")[0],
     dated ? keyDate(recordDay(record.occurred_at, bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
-      : underDay ? clockIn(new Date(record.occurred_at), clock) : record.kind === "journal" || record.kind === "question" ? timeBesideDate(record.occurred_at, now, clock) : friendlyTime(record.occurred_at, now, clock),
+      // An unreadable time says nothing, as friendlyTime does, rather than throwing out of Intl.
+      : underDay ? (Number.isFinite(Date.parse(record.occurred_at)) ? clockIn(new Date(record.occurred_at), clock) : "") : record.kind === "journal" || record.kind === "question" ? timeBesideDate(record.occurred_at, now, clock) : friendlyTime(record.occurred_at, now, clock),
     whoseLog(record),
     child,
     visibilityWord(record, bootstrap),

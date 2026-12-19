@@ -46,6 +46,8 @@ export function matchesStat(row: BabyRecord, kind: StatKind, child: string | nul
   if (kind === "diaper") return filter === "Poo" ? hasPoo(d.type) : filter === "Pee" ? d.type === "wet" || d.type === "both" : d.type === "dry";
   if (kind !== "feeding") return false;
   if (filter === "Breast milk" || filter === "Formula") return d.method === "bottle" && d.contents === (filter === "Formula" ? "formula" : "breast_milk");
+  // Like the API's other_count: any feed that isn't nursing or a bottle, a missing method included.
+  if (filter === "Other") return d.method !== "breast" && d.method !== "bottle";
   return d.method === filter.toLowerCase();
 }
 

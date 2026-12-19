@@ -264,11 +264,17 @@ describe("Stats", () => {
   });
   it("opens a baby's Stats over their page, for that baby", async () => {
     mock.baby.state.bootstrap.children.push({ id: "sister", name: "Noa", revision: 1, birth_date: "2026-10-25" });
+    mock.baby.state.selectedChild = "baby";
+    mock.baby.commit = vi.fn(async () => undefined);
     mock.params = { child: "sister", view: "stats" };
     mock.baby.state.records = mock.care;
     await act(async () => { renderer = create(<Day />); });
     expect(views().props.value).toBe("stats");
     expect(stats().props.childId).toBe("sister");
+    // Over the baby's page, so Back returns there, and the selected baby stays who it was.
+    expect(screen().props.back).toBe(true);
+    expect(mock.baby.commit).not.toHaveBeenCalled();
+    expect(mock.baby.state.selectedChild).toBe("baby");
   });
   it("leaving Stats and coming back finds the same range", async () => {
     await mount();

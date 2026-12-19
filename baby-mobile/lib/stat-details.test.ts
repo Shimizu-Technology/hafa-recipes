@@ -43,6 +43,9 @@ it("tells nursing, breast-milk bottles and formula apart, and still takes an old
   expect([shown("Breast"), shown("Breast milk"), shown("Formula")]).toEqual([[nursing], [milk], [formula]]);
   expect(shown("Bottle")).toEqual([milk, formula, unmarked]);
   expect(shown("Other")).toEqual([other]);
+  // The API's other_count: anything not nursing or a bottle, a feed with no method included.
+  const unknown = row("feeding", {});
+  expect(statRows([nursing, milk, other, unknown], "feeding", "a", "me", range, "Other")).toEqual([other, unknown]);
   expect(shown("All")).toEqual(rows);
   expect([filterLabel("Bottle"), filterLabel("Poo")]).toEqual(["All bottles", "Poo"]);
 });
