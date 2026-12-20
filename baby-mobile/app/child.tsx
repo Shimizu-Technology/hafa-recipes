@@ -148,7 +148,7 @@ function ChildEditor() {
     startBottleOpen = landing === "bottle" && here && !!child && !landingDone.current,
     details = child?.details ?? {},
     birthDetailsTouched = edits.touched.some((field) => ["birthTime", "weight", "length", "weeksAtBirth", "feeding"].includes(field)),
-    hasMore = !!(details.weight_at_birth_g || details.length_at_birth_cm || details.weeks_at_birth || details.feeding) || birthDetailsTouched;
+    hasMore = !!(form.birthTime || details.weight_at_birth_g || details.length_at_birth_cm || details.weeks_at_birth || details.feeding) || birthDetailsTouched;
   /** Anything she does clears the last problem, which no longer applies. */
   const edit = (field: ChildField, change: (current: ChildForm) => ChildForm) => {
     setError("");
@@ -217,7 +217,7 @@ function ChildEditor() {
 
   // Live profile summaries can appear, wrap or disappear during sync. Keep them below all inputs.
   const birthDetails = (taken: AtBirthTaken) => <>
-    {(older || birthdayFirst || edits.touched.includes("birthTime")) && !!form.birth && <>
+    {(older || birthdayFirst || edits.touched.includes("birthTime") || !!form.birthTime) && !!form.birth && <>
       <TimeField label="Time of birth (optional)" value={form.birthTime ?? null}
         onChange={(birthTime) => edit("birthTime", (current) => ({ ...current, birthTime }))} />
       {!!form.birthTime && <Button variant="ghost" title="Remove the time" onPress={() => edit("birthTime", (current) => ({ ...current, birthTime: null }))} />}
@@ -358,6 +358,10 @@ function ChildEditor() {
       return;
     }
     if (!suggestBirthToday && here && !form.birth) return setError("Choose their birthday.");
+    if (child && edits.touched.includes("birthTime") && b.latest().outbox.some((change) =>
+      change.type === "child_birth" && change.child_id === child.id && change.details?.birth_time !== undefined)) {
+      return setError("The birth time is still syncing. Try again after it’s synced. What you typed is kept.");
+    }
     const proof = target ? heldReview(confirmed ?? latest.current.review, target)?.roster : undefined;
     if (target && !proof) return void check();
     working.current = true;

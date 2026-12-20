@@ -140,7 +140,11 @@ describe("one baby at a time", () => {
     await act(async () => renderer!.update(<Tracker />));
     const places = () => renderer!.root.findAll(node => String(node.type) === "Row").slice(0, 3);
     expect(places().map(node => node.props.title)).toEqual(["Visits & results", "Photos & papers", "Measurements & growth"]);
-    expect(renderer!.root.findByType("UpcomingChildVisit" as never).props.child.id).toBe(juniper.id);
+    const upcoming = () => renderer!.root.findByType("UpcomingChildVisit" as never).props;
+    expect(upcoming().child.id).toBe(juniper.id);
+    expect(upcoming().refreshKey).toBe(0);
+    await act(async () => screen().props.onRefresh());
+    expect(upcoming().refreshKey).toBe(1);
     expect(screen().props.footer).toBeUndefined();
     expect(mock.quick.at(-1)).toMatchObject({ child: { id: juniper.id }, tiles: [], rows: mock.care });
     await act(async () => places()[1].props.onPress());

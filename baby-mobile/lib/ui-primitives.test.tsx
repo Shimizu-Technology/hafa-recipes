@@ -235,6 +235,19 @@ it("gives each line of a fixed-line detail its own line, so a wrapped first line
   expect(lines.every((t) => t.props.numberOfLines === 1)).toBe(true);
   mock.fontScale = 1;
 });
+it("reserves detail space before longer calendar status text arrives (UI-07)", async () => {
+  const render = (detail: string) => <Row title="Next visit" detail={detail} reservedDetailLines={3} />;
+  const spacer = () => renderer!.root.findByProps({ importantForAccessibility: "no-hide-descendants" });
+  await mount(render("No visit booked"));
+  const space = spacer().findByType("Text" as React.ElementType).props.children;
+  expect(space.split("\n")).toHaveLength(3);
+  const message = "Couldn't check visits just now. Pull down to try again.";
+  await act(async () => renderer!.update(render(message)));
+  expect(spacer().findByType("Text" as React.ElementType).props.children).toBe(space);
+  const detail = renderer!.root.findAllByType("Text" as React.ElementType).find(node => node.props.children === message)!;
+  expect(detail.props.numberOfLines).toBe(3);
+  expect(detail.parent!.parent!.props.style.position).toBe("absolute");
+});
 it.each([1, 1.9])("keeps long row text and first-line alignment at font scale %s", async fontScale => {
   mock.fontScale = fontScale;
   await mount(<Row title="A long journal title about the first weeks and the support we will need"

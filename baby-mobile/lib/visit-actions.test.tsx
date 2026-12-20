@@ -54,6 +54,14 @@ it("shows a baby's checkup four buttons in the order things happen, two across, 
   await act(async () => { all("Button")[1].props.onPress(); });
   expect(m.push).toHaveBeenCalledWith({ pathname: "/visit/[part]", params: { part: "shots", id: "visit", at: checkup.occurred_at } });
 });
+
+it("opens measurements on the all-day visit's date when the profile is still a day behind", async () => {
+  vi.setSystemTime(new Date("2026-12-09T20:00:00Z"));
+  setup([{ ...mia, id: "juniper", name: "Juniper", birth_date: "2024-12-10" }]);
+  m.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  await mount({ ...checkup, child_id: "juniper", occurred_at: "2026-12-09T14:00:00Z", data: { ...checkup.data, all_day: true } });
+  expect(all("Button").find((node) => node.props.title === "Measurements")?.props.disabled).toBe(false);
+});
 it.each([[375, 1], [390, 1], [480, 1.25], [768, 1.5]])("keeps Measurements together at width %i and scale %s", async (width, scale) => {
   m.width = width;
   m.fontScale = scale;

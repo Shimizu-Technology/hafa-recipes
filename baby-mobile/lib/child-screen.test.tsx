@@ -1,7 +1,8 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Child, ChildDraft } from "./models";
+import { emptyState, type Child, type ChildDraft, type DeviceState, type Mutation } from "./models";
+import { withPendingBirths } from "./outbox";
 
 const f = vi.hoisted(() => ({
   params: {} as { id?: string; stage?: string; edit?: string; field?: string },
@@ -9,29 +10,35 @@ const f = vi.hoisted(() => ({
   children: [] as unknown[],
   generation: 3, commits: 0, spaces: undefined as unknown, commitError: undefined as Error | undefined,
   drafts: undefined as Record<string, unknown> | undefined,
+  birthState: undefined as DeviceState | undefined,
+  outbox: [] as Mutation[],
   contacts: undefined as object | undefined,
   growth: [] as unknown[], push: vi.fn(), read: true, careError: "",
 }));
-vi.mock("react-native", () => ({ Alert: { alert: f.alert }, View: "View", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1, height: 844 }) }));
+vi.mock("react-native", () => ({ Alert: { alert: f.alert }, AccessibilityInfo: { isScreenReaderEnabled: async () => false }, View: "View", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1, height: 844 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back, push: f.push }, useLocalSearchParams: () => f.params }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: f.growth, read: f.read, error: f.careError }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new-id" }));
 const accountApi = { child: f.child, request: f.request, childRoster: f.roster, deleteChild: async () => undefined };
-vi.mock("@/lib/context", () => ({ useBaby: () => ({
+vi.mock("@/lib/context", () => ({ useBaby: () => f.birthState ? {
+  state: f.birthState, api: accountApi, records: [], sync: vi.fn(),
+  commit: async (update: (s: DeviceState) => DeviceState) => { f.birthState = update(f.birthState!); },
+} : ({
   state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.contacts ? { contacts: f.contacts } : {}), ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts, records: [], outbox: [] },
-  latest: () => ({ bootstrap: { generation: f.generation, children: f.children, personal_space_id: "p", spaces: f.spaces } }),
+  latest: () => ({ bootstrap: { generation: f.generation, children: f.children, personal_space_id: "p", spaces: f.spaces }, outbox: f.outbox }),
   records: [], refresh: f.refresh, refreshProfiles: f.refreshProfiles,
   commit: async (update: (s: any) => any) => { if (f.commitError) throw f.commitError; f.commits++; f.drafts = update({ bootstrap: { generation: f.generation, children: f.children }, childDrafts: f.drafts }).childDrafts; },
   api: accountApi,
 }) }));
 vi.mock("../components/ui", () => ({
-  Button: "Button", Chips: "Chips", Copy: "Copy", Field: "Field", Icon: "Icon", Notice: "Notice", Row: "Row", Screen: "Screen",
+  Button: "Button", Chips: "Chips", Copy: "Copy", Field: "Field", Icon: "Icon", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section",
   useToast: () => f.toast, useColors: () => ({}), tap: vi.fn(),
 }));
 vi.mock("@/components/ui", () => import("../components/ui"));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/time-field", () => ({ TimeField: "TimeField" }));
 vi.mock("@/components/expecting-ask", () => ({ ExpectingProfile: "ExpectingProfile" }));
+vi.mock("@/components/hospital-fields", () => ({ HospitalFields: "HospitalFields" }));
 vi.mock("@/components/usual-bottle", () => import("../components/usual-bottle"));
 vi.mock("../components/sheet", () => ({ Sheet: "Sheet", SheetProblem: "SheetProblem" }));
 vi.mock("../components/quick-log", () => ({ AmountStepper: "AmountStepper" }));
@@ -44,6 +51,7 @@ vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/child-setup", () => import("./child-setup"));
 import ChildEditor from "../app/child";
+import Birth from "../app/birth";
 import { UsualBottle } from "../components/usual-bottle";
 import { OfflineAccount, type OfflineSession } from "./offline-account";
 const reloadSaves = new Set<() => Promise<unknown>>();
@@ -67,6 +75,7 @@ beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers({ now: new Date("2026-11-05T00:00:00Z"), toFake: ["Date"] });
   f.params = {}; f.children = []; f.growth = []; f.read = true; f.careError = ""; f.drafts = undefined; f.contacts = undefined; f.generation = 3; f.commits = 0; vi.clearAllMocks();
+  f.birthState = undefined; f.outbox = [];
   f.child.mockImplementation(async (write: Partial<Child>) => ({ revision: 1, ...write }));
 });
 afterEach(() => { act(() => view.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -113,7 +122,7 @@ it.each([false, true])("adds an older sibling by name and birthday with optional
     ...(addTime ? { details: { birth_time: "13:30" } } : {}) }, 3);
 });
 
-it("can save an optional birth time for a child under two added by birthday", async () => {
+it("can reopen, change and remove an optional birth time for a child under two added by birthday", async () => {
   await open();
   await choose("here");
   await type("Name or nickname", "Juniper");
@@ -124,6 +133,64 @@ it("can save an optional birth time for a child under two added by birthday", as
   expect(f.child).toHaveBeenCalledExactlyOnceWith({
     id: "new-id", name: "Juniper", birth_date: "2026-06-01", due_date: null, details: { birth_time: "13:30" },
   }, 3);
+
+  let child = await f.child.mock.results[0].value as Child;
+  const editDetails = async () => {
+    await act(async () => view.unmount());
+    f.children = [child];
+    f.params = { id: child.id, edit: "1" };
+    await open();
+  };
+  const time = () => view.root.findByProps({ label: "Time of birth (optional)" });
+  await editDetails();
+  expect(time().props.value).toBe("13:30");
+  expect(button("Remove the time")).toHaveLength(1);
+  await act(async () => time().props.onChange("14:45"));
+  await save();
+  expect(f.child).toHaveBeenLastCalledWith({ id: "new-id", revision: 1, details: { birth_time: "14:45" } }, 3);
+
+  const changed = await f.child.mock.results[1].value as Child;
+  child = { ...child, ...changed };
+  await editDetails();
+  expect(time().props.value).toBe("14:45");
+  await act(async () => button("Remove the time")[0].props.onPress());
+  expect(time().props.value).toBeNull();
+  await save();
+  expect(f.child).toHaveBeenLastCalledWith({ id: "new-id", revision: 1, details: { birth_time: null } }, 3);
+  const cleared = await f.child.mock.results[2].value as Child;
+  child = { ...child, ...cleared };
+  await editDetails();
+  expect(button("Remove the time")).toHaveLength(0);
+  expect(view.root.findAllByProps({ label: "Time of birth (optional)" })).toHaveLength(0);
+});
+
+it("shows the newborn's time in Edit details after Baby is here saves it", async () => {
+  const juniper = saved({ name: "Juniper", due_date: "2026-11-05" });
+  f.params = { id: juniper.id };
+  f.birthState = { ...emptyState(), bootstrap: { generation: 3, ai_available: false, children: [juniper],
+    profile: { timezone: "Pacific/Guam", ai_consent: false, display_name: "" } } };
+  await act(async () => { view = create(<Birth />); });
+  const time = () => view.root.findByProps({ label: "Time of birth (optional)" });
+  await act(async () => time().props.onChange("07:30"));
+  await act(async () => view.root.findByProps({ title: "Baby is here" }).props.footer.props.onPress());
+  expect(f.birthState!.outbox).toMatchObject([{ type: "child_birth", details: { birth_time: "07:30" } }]);
+
+  await act(async () => view.unmount());
+  f.children = withPendingBirths(f.birthState!).bootstrap!.children;
+  f.outbox = f.birthState!.outbox;
+  f.birthState = undefined;
+  f.params = { id: juniper.id, edit: "1" };
+  await open();
+  expect(time().props.value).toBe("07:30");
+  expect(button("Remove the time")).toHaveLength(1);
+  await act(async () => time().props.onChange("08:15"));
+  await save();
+  expect(f.child).not.toHaveBeenCalled();
+  expect(shown("Notice").flat()).toContain("The birth time is still syncing. Try again after it’s synced. What you typed is kept.");
+
+  f.outbox = [];
+  await save();
+  expect(f.child).toHaveBeenCalledExactlyOnceWith({ id: juniper.id, revision: juniper.revision, details: { birth_time: "08:15" } }, 3);
 });
 
 it.each([["Add a child", undefined, "Birthday"], ["Baby’s here", "here", "Birth date"]])(

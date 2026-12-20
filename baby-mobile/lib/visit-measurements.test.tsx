@@ -158,6 +158,24 @@ it("dates an all-day visit's measurements at midday on the family's clock, on th
   expect(b.state.outbox[0].record.occurred_at).toBe("2026-12-09T02:00:00.000Z");
 });
 
+it("uses length when a Guam birthday visit is saved before the birthday in Honolulu", async () => {
+  vi.setSystemTime(new Date("2026-12-09T20:00:00Z"));
+  const juniper: Child = { ...isla, id: "juniper", name: "Juniper", birth_date: "2024-12-10" };
+  const b = setup([juniper]);
+  b.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  b.units = "us";
+  const at = "2026-12-09T14:00:00.000Z";
+  const visit: Visit = { id: "allday", child_id: juniper.id, data: { all_day: true, timezone: guam } as Visit["data"] };
+  await mount(visit, at);
+  expect(field("Length (in)")).toBeDefined();
+  expect(field("Height (in)")).toBeUndefined();
+  await act(async () => field("Length (in)").props.onChange("35"));
+  await act(async () => button("Save measurements")!.props.onPress());
+  expect(b.records[0]).toMatchObject({ occurred_at: "2026-12-09T20:00:00.000Z", data: { event_id: visit.id, length: 88.9 } });
+  await act(async () => renderer!.update(<VisitMeasurements visit={visit} at={at} />));
+  expect(all("Row")[0].props.title).toBe("Length 35 in");
+});
+
 it("lists what's on an event that's no longer an appointment, without offering to add more", async () => {
   setup([isla], [growth("m", visitAt, { weight: 11.5, weight_unit: "lb", event_id: "visit" })]);
   await mount({ id: "visit", child_id: "isla" }, visitAt, false);

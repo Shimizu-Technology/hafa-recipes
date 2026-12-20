@@ -119,6 +119,7 @@ export default function Today() {
   // One birth path: the same short screen as "Baby's here?".
   const addBirth = () => child && router.push({ pathname: "/birth", params: { id: child.id } });
   const [, setContractionExpiry] = useState(0);
+  const [calendarRefresh, setCalendarRefresh] = useState(0);
   const contractionNow = new Date(Math.max(now.getTime(), Date.now()));
   const activeContractions = child ? runningContractions(b.records, child.id, contractionNow) : [];
   const nextContractionExpiry = activeContractions.reduce<number | null>((soonest, row) => {
@@ -208,10 +209,11 @@ export default function Today() {
     todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now)(summary?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
     todayLine = `Today: ${todayWords}`;
   const nextOnCalendar = <NextEvent childId={child?.id ?? null} today={todayKey} now={now} drafts={visitDrafts} quiet={showCare}
-    visitChild={older ? child ?? undefined : undefined} />;
+    visitChild={older ? child ?? undefined : undefined} refreshKey={calendarRefresh} />;
   // In large text the dock fills the bottom half of a small phone, so a running sleep or what just saved leads the page.
   const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode, arrivals?: number) => (
     <Screen title={titleText} subtitle={child && showCare ? babyAge(child, today) : undefined} numericSubtitle={showCare}
+      onRefresh={older ? () => setCalendarRefresh((key) => key + 1) : undefined}
       footer={footer} lead={quickStatus} leadKey={arrivals}>
       <Stack.Screen options={{ title: titleText }} />
       <View style={{ gap: 4 }}>

@@ -4,12 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import type { Child, EventOccurrence } from "./models";
 
-const m = vi.hoisted(() => ({ push: vi.fn(), items: [] as EventOccurrence[], role: "parent", fontScale: 1 }));
+const m = vi.hoisted(() => ({ push: vi.fn(), items: [] as EventOccurrence[], role: "parent", fontScale: 1, failed: false }));
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { profile: { timezone: "Pacific/Guam" },
   spaces: [{ id: "family", kind: "family", role: m.role }] } } }) }));
-vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => ({ items: m.items }) }));
+vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => ({ items: m.items, failed: m.failed }) }));
 vi.mock("@/lib/events", () => import("./events"));
 vi.mock("../components/visit-sections", () => ({ NextVisitQuestions: () => null }));
 vi.mock("../components/ui", () => ({ Row: "Row", Copy: "Copy" }));
@@ -28,7 +28,7 @@ const drafts = { typed: {}, write() {}, choices: {}, choose() {} };
 const visitSection = (page: string) => page === "Today"
   ? <NextEvent childId={child.id} visitChild={child} today={today} now={now} drafts={drafts} />
   : <UpcomingChildVisit child={child} today={today} now={now} />;
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.items = []; m.role = "parent"; m.fontScale = 1; m.push.mockClear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.items = []; m.role = "parent"; m.fontScale = 1; m.failed = false; m.push.mockClear(); });
 afterEach(async () => { await act(async () => view?.unmount()); vi.unstubAllGlobals(); });
 
 it.each(["Today", "Tracker"])("opens Juniper’s visit from %s instead of the newborn’s earlier visit", async (page) => {
@@ -45,6 +45,29 @@ it("prefills the child and appointment category for a parent", async () => {
   await act(async () => row()!.props.onPress());
   expect(m.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "event", category: "appointment", startFor: child.id } });
 });
+
+it.each([["Today", "parent"], ["Today", "caregiver"], ["Tracker", "parent"], ["Tracker", "caregiver"]])(
+  "keeps the visit slot on %s when the %s's calendar read fails (UI-07)", async (page, role) => {
+    m.role = role;
+    const tree = () => <>{visitSection(page)}{React.createElement("Button", { title: "Care logs" })}</>;
+    await act(async () => { view = create(tree()); });
+    const target = (root: ReactTestRenderer["root"]) => root.findByProps({ title: "Care logs" });
+    const reservedLines = row()!.props.reservedDetailLines;
+    expect(reservedLines).toBe(3);
+    await expectNothingAboveMoves(view!, target, () => { m.failed = true; view!.update(tree()); });
+    expect(row()!.props.detail).toBe("Couldn't check visits just now. Pull down to try again.");
+    expect(row()!.props.onPress).toBeUndefined();
+    expect(row()!.props.reservedDetailLines).toBe(reservedLines);
+
+    await expectNothingAboveMoves(view!, target, () => {
+      m.items = [appointment("juniper-visit", child.id, "2026-12-23", "School checkup")];
+      view!.update(tree());
+    });
+    expect(row()!.props.detail).toContain("School checkup");
+    expect(row()!.props.onPress).toBeTypeOf("function");
+    expect(row()!.props.reservedDetailLines).toBe(reservedLines);
+  },
+);
 
 it.each(["Today", "Tracker"])("reserves the caregiver's Next visit row on %s before the visit arrives (UI-07)", async (page) => {
   m.role = "caregiver";
