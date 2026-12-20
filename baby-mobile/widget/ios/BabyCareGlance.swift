@@ -32,6 +32,7 @@ struct BabyCareGlance: Equatable {
     case reconnect
     /// The API refused an Undo: the diaper is still logged.
     case tooLate
+    case feedUndoTooLate
   }
 
   var date: Date
@@ -91,7 +92,12 @@ enum BabyCareTimeline {
     let tooLate = logs.contains { log in
       log.refusedAt.flatMap(instant).map { date.timeIntervalSince($0) >= 0 && date.timeIntervalSince($0) < BabyCareShared.tooLateShown } == true
     }
-    let note: BabyCareGlance.Note? = state.requiresReconnect ? .reconnect : tooLate ? .tooLate : mine.isEmpty ? nil : .waiting
+    let refusedFeed = state.feedUndoRefusal.flatMap { $0.visible(at: date) ? $0 : nil }
+    let note: BabyCareGlance.Note?
+    if state.requiresReconnect { note = .reconnect }
+    else if refusedFeed != nil { note = .feedUndoTooLate }
+    else if tooLate { note = .tooLate }
+    else { note = mine.isEmpty ? nil : .waiting }
     let staleSince = date.timeIntervalSince(asOf) > staleAfter ? asOf : nil, label = snapshot.showChildName ? snapshot.childLabel : ""
     // #938: the widget follows the stage. A snapshot that doesn't say (from before stages) waits for the app.
     switch snapshot.stage {
@@ -109,7 +115,7 @@ enum BabyCareTimeline {
       !log.undone && log.refusedAt == nil
         && instant(log.at).map { date.timeIntervalSince($0) >= 0 && date.timeIntervalSince($0) < BabyCareShared.undoShown } == true
     }
-    var feedUndo = Self.feedUndo(at: date, pending: mine)
+    var feedUndo = Self.feedUndo(at: date, pending: mine.filter { $0.id != refusedFeed?.tapId })
     // One Undo at a time: the newer tap's.
     if let diaper = undo.flatMap({ instant($0.at) }), let feed = feedUndo {
       if diaper > feed.at { feedUndo = nil } else { undo = nil }
@@ -174,9 +180,11 @@ enum BabyCareTimeline {
     return utc.dateComponents([.day], from: from, to: to).day
   }
 
-  /// The newest feed tap still held for Undo at `date`, that no sender has touched.
+  /// The newest feed tap still held for Undo, including uploads scheduled to start after the hold.
   static func feedUndo(at date: Date, pending: [BabyCarePendingTap]) -> BabyCareFeedUndo? {
-    pending.filter { $0.heldForUndo(at: date) && $0.claim == nil && $0.attempts == 0 }.compactMap { tap -> BabyCareFeedUndo? in
+    pending.filter {
+      $0.heldForUndo(at: date) && ($0.claim == nil || $0.backgroundScheduled == true) && $0.attempts == 0
+    }.compactMap { tap -> BabyCareFeedUndo? in
       guard let feed = tap.feedTap, let at = instant(tap.createdAt) else { return nil }
       return BabyCareFeedUndo(tapId: tap.id, action: feed.action, side: tap.feedAction?.side, at: at)
     }.last
@@ -239,6 +247,7 @@ enum BabyCareTimeline {
         if let at = instant(log.at) { dates.insert(at.addingTimeInterval(BabyCareShared.undoShown)) }
         if let refused = log.refusedAt.flatMap(instant) { dates.insert(refused.addingTimeInterval(BabyCareShared.tooLateShown)) }
       }
+      if let refusal = state.feedUndoRefusal { dates.insert(refusal.at.addingTimeInterval(BabyCareShared.tooLateShown)) }
       // A held feed tap's Undo goes when its hold does.
       for tap in pending { if let until = tap.holdUntil.flatMap(instant) { dates.insert(until) } }
       if let last = snapshot.contractions.flatMap({ instant($0.lastAt) }) { dates.insert(last.addingTimeInterval(contractionSession + 1)) }
@@ -283,7 +292,7 @@ enum BabyCareTimeline {
     // Waiting taps are a reason to fetch only when the first can go now: one held for its Undo holds the rest behind it,
     // so a fetch would send nothing and reload the timeline for nothing (M4). On the phone's own clock, as the sender's.
     if !state.requiresReconnect, let head = pending.first(where: { $0.identity == session.identity && $0.binding == session.binding }),
-      !head.heldForUndo(at: clock) {
+      !head.heldForUndo(at: clock), head.backgroundScheduled != true || !head.held(at: clock) {
       if let feed = head.feedAction, state.localFeedIds?.contains(feed.recordId) == true { return false }
       // A failed POST followed by a successful GET redraws us with the same queue.
       // Suppress that immediate retry, even for an old snapshot. App sync is independent.
@@ -433,6 +442,7 @@ enum BabyCareWords {
     case .reconnect: return "Open Håfa Baby to reconnect"
     case .waiting: return "Waiting to sync"
     case .tooLate: return "Too late to undo. Fix it in the app."
+    case .feedUndoTooLate: return BabyCareShared.feedUndoTooLate
     case nil: return nil
     }
   }

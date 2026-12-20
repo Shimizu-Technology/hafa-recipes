@@ -38,10 +38,9 @@ enum BabyTimerActivities {
     live().first { $0.content.state.undo?.tapId == tapId }?.attributes.recordId
   }
 
-  /// The system marks it stale when its Undo runs out, and past `staleAt` while running, where the views ask "Still
-  /// feeding?". An ended one with no Undo isn't stale.
+  /// Use the Undo deadline or the running or paused feed's refresh deadline.
   private static func content(_ state: BabyTimerAttributes.ContentState) -> ActivityContent<BabyTimerAttributes.ContentState> {
-    ActivityContent(state: state, staleDate: state.undo?.until ?? (state.endedAt == nil && !state.isPaused ? state.staleAt : nil))
+    ActivityContent(state: state, staleDate: state.activityStaleDate)
   }
 
   /// Starts one, or updates the one there. False when Live Activities are off or the system refused.

@@ -32,9 +32,9 @@ struct BabyTimerActivity: Widget {
             .padding(.top, 4)
         }
         DynamicIslandExpandedRegion(.bottom) {
-          // Overdue: Switch and Stop are gone, as on the Lock Screen, so say where to finish it.
+          // A stale feed's controls move to the app, as on the Lock Screen.
           if stillFeeding(context) {
-            Text(BabyTimerWords.staleHint)
+            Text(BabyTimerWords.staleHint(context.state))
               .font(.subheadline)
               .foregroundStyle(ink.muted)
               .lineLimit(1)
@@ -94,10 +94,10 @@ private struct TimerMark: View {
 private let timerTodayURL = URL(string: "hafababy://")
 
 /// While a tap's Undo is open the system's stale date is its end, so stale with an Undo means it ran out; stale without
-/// one is the running feed's "Still feeding?".
+/// one is the running or paused feed's refresh prompt.
 private func undoOpen(_ context: ActivityViewContext<BabyTimerAttributes>) -> Bool { context.state.undo != nil && !context.isStale }
 private func stillFeeding(_ context: ActivityViewContext<BabyTimerAttributes>) -> Bool {
-  context.isStale && !context.state.isPaused && context.state.undo == nil && context.state.endedAt == nil
+  context.isStale && context.state.undo == nil && context.state.endedAt == nil
 }
 
 /// The elapsed time, counting with no updates while running, and the feed's length once it's ended. VoiceOver reads the
@@ -139,7 +139,7 @@ private struct BabyTimerLockScreen: View {
             .foregroundStyle(ink.text)
             .lineLimit(2)
             .minimumScaleFactor(0.7)
-          if let line = stale ? BabyTimerWords.staleHint : state.note ?? (state.endedAt != nil ? BabyTimerWords.sides(state, at: state.endedAt!) : nil) {
+          if let line = stale ? BabyTimerWords.staleHint(state) : state.note ?? (state.endedAt != nil ? BabyTimerWords.sides(state, at: state.endedAt!) : nil) {
             Text(line)
               .font(.subheadline)
               .foregroundStyle(ink.muted)

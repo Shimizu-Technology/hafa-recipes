@@ -569,6 +569,8 @@ export function createCareWidget(env: CareWidgetEnvironment) {
   }
 
   return {
+    beginLeaveBackgroundTask: () => Native.beginLeaveBackgroundTask(),
+    endLeaveBackgroundTask: (id: string | null) => Native.endLeaveBackgroundTask(id),
     /**
      * After a sync whose bootstrap succeeded (`confirmedAt`): purge what this phone lost, renew the token if due, and publish
      * the snapshot. One at a time. A sync that couldn't reach the API passes null and changes nothing: not knowing isn't
