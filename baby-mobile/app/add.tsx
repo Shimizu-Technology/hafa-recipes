@@ -17,6 +17,7 @@ import { careChild, profileToday, todayStage, trackerStage } from "@/lib/timing"
 import { messageFor, type Child } from "@/lib/models";
 import { inAdd, keepItems, listedFor, otherStage, trackerById, trackerOn, trackerRoute, type Tracker } from "../lib/trackers";
 import { babyLabel } from "../lib/spaces";
+import { olderCareChild } from "../lib/child-home";
 
 const tileRow = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 
@@ -28,7 +29,7 @@ const close = () => (router.canGoBack() ? router.back() : router.replace("/(tabs
  * panel right under the row of tiles it was tapped in, so a feed is Breast, then side, and nothing above it moves. A form
  * takes this sheet's place with its own, the same one Today and Tracker open.
  */
-function Track({ child, now, stage, opening, openKey }: { opening?: string; openKey: string; child: Child; now: Date; stage: ReturnType<typeof trackerStage> }) {
+function Track({ child, now, stage, older, opening, openKey }: { opening?: string; openKey: string; child: Child; now: Date; stage: ReturnType<typeof trackerStage>; older: boolean }) {
   const b = useBaby(), toast = useToast(), go = useOpenOnce(), { fontScale } = useWindowDimensions(),
     // With two babies she can log for either from here, so it says which.
     who = b.state.bootstrap!.children.length > 1 ? babyLabel(child, b.state.bootstrap) : undefined,
@@ -54,7 +55,8 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
     tap();
     router.replace(tracker.opens);
   }
-  const hasTile = (tracker: Tracker) => trackerOn(tracker, stage, child.details) || !otherStage(tracker, stage) || (tracker.id === "sleep" && !!quick.openSleep),
+  const isOn = (tracker: Tracker) => trackerOn(tracker, stage, child.details, older),
+    hasTile = (tracker: Tracker) => isOn(tracker) || !otherStage(tracker, stage) || (tracker.id === "sleep" && !!quick.openSleep),
     asked = opening ? trackerById(opening) : undefined,
     // Only one this baby has a tile for, so a panel never opens with nowhere to show: before the birth there's no Bottle.
     linked = asked && listed.includes(asked) && hasTile(asked) ? asked : undefined;
@@ -67,7 +69,7 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
   }
   // Sent here for one that's switched off (Bottle while she's nursing, say): with the main ones for this visit, so its
   // panel opens at the top rather than under Save, off screen.
-  const on = listed.filter((tracker) => trackerOn(tracker, stage, child.details) || (tracker === linked && !arrival.stays)),
+  const on = listed.filter((tracker) => isOn(tracker) || (tracker === linked && !arrival.stays)),
     rest = listed.filter((tracker) => !on.includes(tracker) && hasTile(tracker)),
     tile = (tracker: Tracker, big: boolean) => <TrackerTile key={tracker.id} tracker={tracker} big={big} {...(tracker.opens === "quick-log" ? quickFace(quick, tracker) : {})}
       open={tracker.opens === "quick-log" ? panel === tracker.id : undefined} onPress={() => open(tracker)} />,
@@ -157,7 +159,7 @@ export default function Add() {
         {b.state.bootstrap!.children.length > 1 && <ChildFilter only={child.id} />}
         {todayStage(child, today) === "none" && canChangeBaby(b.state.bootstrap, child) && <Row title={`Is ${child.name.trim()} here yet?`} detail="Add a due date or birth date and Today fills in." icon="person-add-outline"
           onPress={() => router.replace({ pathname: "/child", params: { id: child.id } })} />}
-        <Track child={child} now={now} stage={trackerStage(child, today)} opening={open} openKey={`${open ?? ""}:${link ?? ""}`} />
+        <Track child={child} now={now} stage={trackerStage(child, today)} older={olderCareChild(child, today)} opening={open} openKey={`${open ?? ""}:${link ?? ""}`} />
       </> : <>
         {canAddBaby(b.state.bootstrap) && <Row title="Set up your baby" detail="Tracking starts here, whether you’re expecting or your baby’s here" icon="person-add-outline" onPress={() => router.replace("/child")} />}
         <Keep />

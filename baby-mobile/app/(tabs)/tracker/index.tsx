@@ -34,7 +34,7 @@ import { CalendarDay } from "@/components/calendar-day";
 import { TrackerStats } from "@/components/tracker-stats";
 import { useCareStats } from "@/lib/use-care-stats";
 import { useStatsChoice } from "../../../lib/stats-choice";
-import { olderCareChild } from "../../../lib/child-home";
+import { olderCareChild, olderChild } from "../../../lib/child-home";
 import { OlderChildPlaces } from "../../../components/older-child-places";
 
 /** The docked log covers too much of the screen at the largest text sizes, so it scrolls with the page there. */
@@ -136,7 +136,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     })(),
     // Below the day's logs and the calendar, so neither pushes what she came for down (#11). Stats has both too.
     reports = <>
-      {logging && child && !leadWithPlaces && <QuietRow title="Measurements & growth" detail={older ? "Height, weight and BMI" : "Latest weight, length and head circumference"}
+      {logging && child && !leadWithPlaces && <QuietRow title="Measurements & growth" detail={olderChild(child, keyDate(today)) ? "Height, weight and BMI" : "Latest weight, length and head circumference"}
         onPress={() => router.push({ pathname: "/growth", params: { child: child.id } })} />}
       <QuietRow title="Doctor summary" detail="One page to bring to an appointment"
         onPress={() => router.push({ pathname: "/doctor-summary", params: { child: scope ?? undefined } })} />

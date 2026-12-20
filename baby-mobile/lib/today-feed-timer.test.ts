@@ -618,6 +618,50 @@ describe("Today follows the trackers", () => {
     expect(tiles()).toEqual(expect.arrayContaining(newbornTiles));
     expect(find("CareGlance", () => true)).toHaveLength(1);
   });
+  it.each(["cold start", "child switch"])("keeps Juniper’s Bottle tile in place as old feeds arrive after %s (UI-07)", async (entry) => {
+    const account = baby({});
+    const juniper = { id: "older", name: "Juniper", revision: 1, birth_date: "2019-10-01", details: { tracking: { bottle: true } } };
+    account.state.bootstrap!.children.push(juniper);
+    if (entry === "child switch") await render();
+    account.state = { ...account.state, selectedChild: juniper.id };
+    await render();
+
+    const bottle = () => find("Pressable", (p) => p.accessibilityLabel === "Bottle")[0];
+    const feed = (id: string, at: string) => optimisticRecord({
+      id, kind: "feeding", child_id: juniper.id, title: "", body: "", occurred_at: at, data: { method: "bottle" },
+    });
+    expect(find("CareGlance", () => true)).toHaveLength(0);
+    await expectNothingAboveMoves(renderer!, bottle, async () => {
+      const oldBottle = feed("old-bottle", "2019-11-01T03:00:00.000Z");
+      scope.care = [oldBottle];
+      account.state = { ...account.state, records: [oldBottle] };
+      account.records = [oldBottle];
+      await render();
+    });
+    expect(find("CareGlance", () => true)).toHaveLength(0);
+    expect(find("Screen", () => true)[0].props.docked).toBe(false);
+
+    await expectNothingAboveMoves(renderer!, () => find("Row", (p) => p.title === "Care logs")[0], async () => {
+      scope.care = [feed("recent-bottle", "2026-10-19T23:00:00.000Z"), ...scope.care];
+      await render();
+    });
+    expect(find("CareGlance", () => true)[0].props.rows.map((row: BabyRecord) => row.id)).toEqual(["recent-bottle"]);
+  });
+  it("honors Juniper’s Photos & papers switch and keeps the album in Grouped", async () => {
+    const account = baby({});
+    const juniper = { id: "older", name: "Juniper", revision: 1, birth_date: "2019-10-01" };
+    account.state.bootstrap!.children.push(juniper);
+    account.state = { ...account.state, selectedChild: juniper.id, hiddenToday: [`photos:${juniper.id}`] };
+    await render();
+
+    const rows = find("Row", () => true);
+    expect(rows.slice(0, 2).map((node) => node.props.title)).toEqual(["Visits & results", "Measurements & growth"]);
+    const albums = find("Row", (p) => p.title === "Photos & papers");
+    expect(albums).toHaveLength(1);
+    expect(String(albums[0].parent?.type)).toBe("Grouped");
+    await act(async () => albums[0].props.onPress());
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/photos", params: { child: juniper.id } });
+  });
   it("keeps running feeds and sleeps finishable for an older child with both trackers off", async () => {
     baby({ tracking: { breast: false, sleep: false } }, "2019-10-01");
     const at = start.toISOString();

@@ -1,5 +1,5 @@
 import React from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
@@ -82,7 +82,11 @@ const view = (rows: BabyRecord[]) => <QuickLog child={child} rows={[...pendingRe
   </> : undefined} />;
 async function mount(rows: BabyRecord[] = []) { await act(async () => { renderer = create(view(rows)); }); }
 async function refresh(rows: BabyRecord[] = []) { await act(async () => renderer!.update(view(rows))); }
-const targets = () => renderer!.root.findAll((n) => String(n.type) === "Pressable");
+function canReach(node: ReactTestInstance): boolean {
+  // A faded inline save still occupies space, with its controls hidden by the row.
+  return !node.props.accessibilityElementsHidden && (!node.parent || canReach(node.parent));
+}
+const targets = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && canReach(n));
 const target = (label: string) => targets().find((n) => n.props.accessibilityLabel === label || n.props.accessibilityLabel?.startsWith(`${label},`));
 async function press(label: string, rows: BabyRecord[] = []) {
   const node = target(label);
@@ -518,6 +522,7 @@ it("keeps the saved row's place when the tiles sit right under it, and lets it g
   await act(async () => renderer!.unmount());
   setup();
   scope.fontScale = 1;
+  scope.thumbReach = true;
   await mount();
   await press("Diaper");
   await press("Pee");
@@ -2154,6 +2159,25 @@ describe("round 5: what leaving, Undo and fixing send", () => {
 });
 
 describe("a Switch never pushes down the card it was tapped on (UI-07)", () => {
+  it("keeps Juniper’s inline timer in place and holds the save row after it fades at normal text size", async () => {
+    const b = setup(), juniper = { id: "older", name: "Juniper", revision: 1, birth_date: "2019-11-01" };
+    b.state.bootstrap!.children = [juniper];
+    const at = new Date(start.getTime() - 60_000).toISOString();
+    b.state.records = [{ ...breast("feed", "left", at), child_id: juniper.id,
+      data: { method: "breast", actions: [{ id: "start", action: "start", side: "left", at }] } }];
+    const draw = () => <QuickLog child={juniper} rows={pendingRecords(b.state)} now={new Date()} />;
+    await act(async () => { renderer = create(draw()); });
+
+    const switchSide = () => target("Switch to Left") ?? target("Switch to Right");
+    await expectNothingAboveMoves(renderer!, switchSide, async () => {
+      await switchSide()!.props.onPress();
+      renderer!.update(draw());
+    });
+    expect(target("Undo Switched to Right")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(undoWindow(false) + 1000); });
+    expect(target("Undo Switched to Right")).toBeUndefined();
+    expect(renderer!.root.findAll((node) => String(node.type) === "AnimatedView" && node.props.accessibilityElementsHidden)).toHaveLength(1);
+  });
   /** Labels of the status's taps in order, top to bottom, inside `root`. */
   const order = (root: { findAll: (match: (n: any) => boolean) => any[] }) => root.findAll((n) => String(n.type) === "Pressable").map((n) => String(n.props.accessibilityLabel));
   const before = (labels: string[], first: RegExp, second: RegExp) => labels.findIndex((l) => first.test(l)) < labels.findIndex((l) => second.test(l));

@@ -48,6 +48,7 @@ import { OlderChildPlaces } from "../../../components/older-child-places";
 
 /** Medicine has its own read, so a few days of feeds and diapers can't push the last dose of Vitamin D out of the care page. */
 const medicineKind = ["medicine" as const];
+const recentFeedMs = 24 * 60 * 60_000;
 
 export default function Today() {
   const b = useBaby(), c = useColors(),
@@ -112,6 +113,8 @@ export default function Today() {
     // album's "Photos & papers" row, and then the places below leave out their own, so one screen never shows the name twice.
     // Both are decided in the same draw, from what this phone holds, so they only ever swap together (#909).
     photos = useTodayPhotoStrip(child?.id, expecting), photoStrip = photos.strip,
+    photosHidden = !!child && hiddenOnToday(b.state.hiddenToday, `photos:${child.id}`),
+    leadWithAlbum = older && !photoStrip && !photosHidden,
     albumPlace = !!child && !photos.albumRow && <Row title="Photos & papers" detail="Every photo and paper, in one place" icon="images-outline" onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })} />;
   // One birth path: the same short screen as "Baby's here?".
   const addBirth = () => child && router.push({ pathname: "/birth", params: { id: child.id } });
@@ -197,7 +200,11 @@ export default function Today() {
     </Screen>
   );
   const feedsShow = showing("breast", "bottle"),
-    feedGlance = running || (feedsShow && (!older || glance.lastFeed)),
+    recentFeeds = older ? latestCare.all.filter((row) => row.kind === "feeding" && row.child_id === child?.id
+      && Date.parse(row.occurred_at) >= now.getTime() - recentFeedMs) : [],
+    feedGlance = child && showCare && (running || (feedsShow && (!older || recentFeeds.length > 0)))
+      && <CareGlance child={child} rows={older ? recentFeeds : latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}
+        whoLogged={(row) => loggedWord(row, b.state.bootstrap, b.owner)} />,
     todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now)(summary?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
     todayLine = `Today: ${todayWords}`;
   // In large text the dock fills the bottom half of a small phone, so a running sleep or what just saved leads the page.
@@ -211,13 +218,11 @@ export default function Today() {
       </View>
       {/* The baby switch goes above the photos, so switching babies never moves it. */}
       {children.length > 1 && <ChildFilter scroll />}
-      {older && child ? <OlderChildPlaces child={child.id} photos={photoStrip || albumPlace} /> : photoStrip}
+      {older && child ? <OlderChildPlaces child={child.id} photos={photoStrip || (leadWithAlbum && albumPlace)} /> : photoStrip}
       <DeleteQuestions />
       <DueReminders />
       {stage === "none" && (parentHere ? <BabySetupCard child={child} /> : <Notice>A parent adds the baby’s details, and Today fills in.</Notice>)}
-      {timer ? <LegacyTimer />
-        : child && showCare && feedGlance && <CareGlance child={child} rows={latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}
-          whoLogged={(row) => loggedWord(row, b.state.bootstrap, b.owner)} />}
+      {timer ? <LegacyTimer /> : !older && feedGlance}
       {showCare && !!todayWords && <PressTarget accessibilityRole="button" accessibilityLabel={todayLine} accessibilityHint="Opens Stats in Tracker"
         // To the numbers behind the line. Today's own logs are the Tracker tab's first view, one tap away already (#11).
         onPress={() => router.navigate({ pathname: "/tracker", params: { view: "stats", at: String(Date.now()) } })}
@@ -255,12 +260,14 @@ export default function Today() {
         {keptRows}
         <Row title="Care logs" numericDetail detail={showCare && feedsShow ? `${glance.feeds} feed${glance.feeds === 1 ? "" : "s"} today · All care logs` : showCare ? "All care logs" : "Feeding, sleep and diaper logs"}
           icon="time-outline" onPress={() => router.push(older && child ? { ...careLogs, params: { ...careLogs.params, child: child.id } } : careLogs)} />
-        {(!older || !!photoStrip) && albumPlace}
+        {!leadWithAlbum && albumPlace}
       </Grouped>
       {!older && stage === "baby" && child && <DayOfLife child={child} today={today} />}
       {!older && stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
+      {/* The older child's glance has its place at the end from the first draw, so a late read can't move a control. */}
+      {older && !timer && feedGlance}
     </Screen>
   );
   return child && showCare ? <QuickLog key={child.id} child={child} rows={latestCare.all} absentFeeds={latestCare.absentFeeds} now={now} tiles={tiles}
-    who={children.length > 1 ? child.name : undefined} renderDock={screen} /> : screen();
+    who={children.length > 1 ? child.name : undefined} renderDock={screen} docked={!older} /> : screen();
 }

@@ -540,6 +540,17 @@ describe("each view has its own things, once", () => {
     await act(async () => plus().props.onPress());
     expect(mock.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "event", day: "2026-12-24" } });
   });
+  it("uses standing-height language in Calendar from Juniper’s second birthday", async () => {
+    const juniper = { id: "older", name: "Juniper", revision: 1, birth_date: "2024-11-05" };
+    mock.baby.state.bootstrap.children = [juniper];
+    await mount();
+    await show("month");
+    const detail = () => renderer!.root.findAll((n) => String(n.type) === "QuietRow" && n.props.title === "Measurements & growth")[0].props.detail;
+    expect(detail()).toBe("Latest weight, length and head circumference");
+    juniper.birth_date = "2024-11-04";
+    await act(async () => renderer!.update(<Tracker />));
+    expect(detail()).toBe("Height, weight and BMI");
+  });
   it("tapping a date stays on Calendar and shows that day's events", async () => {
     const item = { event_id: "e", original_start: "2026-11-20T00:00:00Z", occurrence_start: "2026-11-20T00:00:00Z", title: "Baptism" };
     mock.events = { items: [item], byDay: new Map([["2026-11-20", [item]]]), failed: false, complete: true };

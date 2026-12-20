@@ -94,6 +94,19 @@ describe("Add", () => {
   const heads = ["Track", "Save", "For Mia", "For you"];
   const shown = () => renderer!.root.findAll((n) => ["Pressable", "Row"].includes(String(n.type)) || (["Text", "Copy"].includes(String(n.type)) && heads.some((word) => [n.props.children].flat().join("") === word || [n.props.children].flat().join("").startsWith("Track for") || [n.props.children].flat().join("").startsWith("For "))))
     .map((n) => n.props.accessibilityLabel ?? n.props.title ?? [n.props.children].flat().join(""));
+  it.each(["older", null])("uses Juniper’s tracker choices in Add with selection %s", async (selectedChild) => {
+    const juniper = { id: "older", name: "Juniper", revision: 1, birth_date: "2019-11-01", details: { tracking: { bottle: true } } };
+    setup([expected, juniper], selectedChild);
+    await mount();
+
+    const visible = order(), save = visible.indexOf("Save");
+    expect(visible[0]).toBe("Track for Juniper");
+    expect(visible.slice(0, save)).toContain("Bottle");
+    for (const tracker of ["Breastfeed", "Diaper", "Sleep"]) {
+      expect(visible.slice(0, save)).not.toContain(tracker);
+      expect(visible.slice(save + 1)).toContain(tracker);
+    }
+  });
   it("goes Track, then Keep, then the rest for the baby, then the rest for her", async () => {
     setup([newborn]);
     await mount();
