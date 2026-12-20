@@ -1633,6 +1633,17 @@ describe("D1: one Photo editor and one Note editor", () => {
       } });
       expect(saved.record.data.caregivers).toBeUndefined();
     });
+    it("bounds a saved milestone's date from the birth to today when it's edited", async () => {
+      const account = family([mia, juniper]);
+      const at = "2024-06-05T02:00:00.000Z";
+      const saved = { id: "m1", kind: "milestone", title: "First school play", body: "", child_id: "juniper", space_id: "fam",
+        occurred_at: at, data: {}, revision: 1, created_at: at, updated_at: at };
+      account.state.records = [saved as never];
+      account.api.record?.mockResolvedValue?.(saved);
+      scope.params = { id: "m1", kind: "milestone" };
+      await open();
+      expect(date().props).toMatchObject({ dateOnly: true, value: "2024-06-05", minimumDate: new Date(2019, 11, 20), maximumDate: new Date(2026, 11, 20) });
+    });
     it("does not open a newborn sibling's form when the named profile is gone", async () => {
       const account = family([mia]);
       await open();
