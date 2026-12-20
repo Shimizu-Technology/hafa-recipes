@@ -178,10 +178,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         </View>
         {((!future && !!dayWords) || dayEvents.length > 0) && <Copy numeric kind="small" tone="muted">{[!future && dayWords, dayEvents.length > 0 && eventCount(dayEvents.length)].filter(Boolean).join(" · ")}</Copy>}
       </View>
-      {leadWithPlaces && child && <>
-        <OlderChildPlaces child={child.id} />
-        <UpcomingChildVisit child={child} today={today} now={now} />
-      </>}
+      {leadWithPlaces && child && <OlderChildPlaces child={child.id} />}
       {day === today && <LegacyTimer />}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {!dockQuickLog && quickLog}
@@ -210,6 +207,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         <QuietRow title="Care logs" onPress={() => router.push(older && scope ? { ...careLogs, params: { ...careLogs.params, child: scope } } : careLogs)} />
         {!!child && canChangeBaby(b.state.bootstrap, child) && <QuietRow title="Buttons & cards" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
       </View>
+      {/* A visit can wrap at large text sizes when the calendar loads. Keep it below the day's controls. */}
+      {leadWithPlaces && child && <UpcomingChildVisit child={child} today={today} now={now} />}
       </>}
     </Screen>
   );

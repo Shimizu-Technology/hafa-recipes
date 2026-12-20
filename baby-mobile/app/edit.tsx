@@ -1344,8 +1344,8 @@ export default function Edit() {
   const log = draft ? openedAs.current?.tracker : undefined, isLog = log?.opens === "panel";
   const growthVisit = draft?.kind === "growth" ? draft.data.event_id : undefined,
     growthVisitInfo = useVisitInfo(b, typeof growthVisit === "string" ? [growthVisit] : []),
-    growthChild = draft?.kind === "growth" ? b.state.bootstrap!.children.find((child) => child.id === draft.child_id) : undefined,
-    growthZone = b.state.bootstrap!.profile.timezone,
+    growthChild = draft?.kind === "growth" ? b.state.bootstrap?.children.find((child) => child.id === draft.child_id) : undefined,
+    growthZone = b.state.bootstrap?.profile.timezone,
     standingGrowth = !!growthChild && !!draft && olderChild(growthChild, keyDate(
       measurementDay(draft, recordDay(draft.occurred_at, growthZone), growthZone, growthVisitInfo)));
   // A diaper's photos go where it does: a saved one stays in its space, and a new one follows its baby.

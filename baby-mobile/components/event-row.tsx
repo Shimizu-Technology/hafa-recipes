@@ -44,11 +44,13 @@ const childVisit = (items: readonly EventOccurrence[], child: Child, now: Date, 
   nextEvent(items.filter(item => item.category === "appointment" && item.child_id === child.id), now, timeZone);
 
 function ChildVisitRow({ child, visit, today }: { child: Child; visit?: EventOccurrence; today: string }) {
-  const { state: { bootstrap } } = useBaby();
-  if (!visit && !canChangeBaby(bootstrap, child)) return null;
-  return <Row title="Next visit" icon="medkit-outline" numericDetail detailLines={2}
-    detail={visit ? `${visit.title}\n${eventWhen(visit, today, bootstrap?.profile.timezone)}` : "No visit booked\nBook a visit"}
-    onPress={() => visit ? openEvent(visit) : router.push({ pathname: "/edit", params: { kind: "event", category: "appointment", startFor: child.id } })} />;
+  const { state: { bootstrap } } = useBaby(), { fontScale } = useWindowDimensions();
+  const canBook = canChangeBaby(bootstrap, child);
+  const onPress = visit ? () => openEvent(visit) : canBook
+    ? () => router.push({ pathname: "/edit", params: { kind: "event", category: "appointment", startFor: child.id } }) : undefined;
+  return <Row title="Next visit" icon="medkit-outline" numericDetail detailLines={fontScale >= 1.3 ? undefined : 2}
+    detail={visit ? `${visit.title}\n${eventWhen(visit, today, bootstrap?.profile.timezone)}` : canBook ? "No visit booked\nBook a visit" : "No visit booked"}
+    onPress={onPress} />;
 }
 
 export function UpcomingChildVisit({ child, today, now }: { child: Child; today: string; now: Date }) {
@@ -75,9 +77,11 @@ export function NextEvent({ childId, today, now, drafts, quiet, visitChild }: { 
   const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(childId, today), next = nextEvent(items, now, timeZone);
   const appointment = next?.category === "appointment";
   const visit = visitChild && childVisit(items, visitChild, now, timeZone);
-  if (!next && quiet && !visitChild) return null;
-  if (!next && !visitChild) return <Row title="Add to the calendar" detail="A visit, a birthday, anything with a date" icon="calendar-outline"
-    onPress={() => router.push({ pathname: "/edit", params: { kind: "event", day: today } })} />;
+  if (!next && !visitChild) {
+    if (quiet) return null;
+    return <Row title="Add to the calendar" detail="A visit, a birthday, anything with a date" icon="calendar-outline"
+      onPress={() => router.push({ pathname: "/edit", params: { kind: "event", day: today } })} />;
+  }
   return <View style={{ gap: 8 }}>
     {visitChild && <ChildVisitRow child={visitChild} visit={visit} today={today} />}
     {next && next !== visit && <>

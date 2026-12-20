@@ -153,6 +153,21 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it.each([["Today", Today, "NextEvent"], ["Tracker", Tracker, "UpcomingChildVisit"]] as const)(
+  "keeps the older child's visit section on %s below Care logs so a long appointment can wrap in place",
+  async (_name, screen, section) => {
+    const child: Child = { id: "juniper", name: "Juniper", birth_date: "2020-11-01", revision: 1 };
+    setup([child]);
+    Page = screen;
+    await show(false);
+    const controls = renderer!.root.findAll((node) => typeof node.type === "string");
+    const careLogs = controls.findIndex((node) => node.props.title === "Care logs");
+    const visit = controls.findIndex((node) => String(node.type) === section);
+    expect(careLogs).toBeGreaterThanOrEqual(0);
+    expect(visit).toBeGreaterThan(careLogs);
+  },
+);
+
 it("keeps Today's baby switcher to one row that scrolls sideways, so it never wraps on an SE (#970)", async () => {
   // Under Everything, Today follows the pregnancy, as the API does; picking the baby shows the baby's Today.
   const b = setup([expecting, newborn]);

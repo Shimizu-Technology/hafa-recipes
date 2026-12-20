@@ -213,9 +213,11 @@ function ChildEditor() {
     </>}
   </>;
 
+  const dueField = <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />;
+
   // Live profile summaries can appear, wrap or disappear during sync. Keep them below all inputs.
   const birthDetails = (taken: AtBirthTaken) => <>
-    {(older || edits.touched.includes("birthTime")) && !!form.birth && <>
+    {(older || birthdayFirst || edits.touched.includes("birthTime")) && !!form.birth && <>
       <TimeField label="Time of birth (optional)" value={form.birthTime ?? null}
         onChange={(birthTime) => edit("birthTime", (current) => ({ ...current, birthTime }))} />
       {!!form.birthTime && <Button variant="ghost" title="Remove the time" onPress={() => edit("birthTime", (current) => ({ ...current, birthTime: null }))} />}
@@ -229,8 +231,8 @@ function ChildEditor() {
       <Chips label={feedingLabel} value={form.feeding || "unsure"} onChange={(value) => edit("feeding", (current) => ({ ...current, feeding: value === "unsure" ? "" : value as ChildForm["feeding"] }))}
         options={[{ label: "Nursing", value: "nursing" }, { label: "Bottle", value: "bottle" }, { label: "Both", value: "both" }, { label: "Not sure", value: "unsure" }]} />
     </View></Landing>
-    {!!form.due && <Landing on={landing === "due"} ready={taken.settled} done={landingDone} stopped={landingStopped} scroller={scroller}>
-      <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />
+    {!!child && !!form.due && <Landing on={landing === "due"} ready={taken.settled} done={landingDone} stopped={landingStopped} scroller={scroller}>
+      {dueField}
     </Landing>}
     {!taken.weight && !!details.weight_at_birth_g &&
       <Copy kind="small" numeric>Saved · {bothUnits("weight", details.weight_at_birth_g / 1000, "kg", b.units)}</Copy>}
@@ -465,7 +467,7 @@ function ChildEditor() {
         <Field label="Name or nickname" capitalize="words" value={form.name} onChange={(name) => edit("name", (current) => ({ ...current, name }))} placeholder="Their name or a nickname" maxLength={120} />
         {expecting && <>
           <Landing on={landing === "due"} done={landingDone} stopped={landingStopped} scroller={scroller}>
-            <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />
+            {dueField}
           </Landing>
           <View style={{ gap: 8 }}>
             <Copy kind="small" tone="muted">Or how far along are you?</Copy>
@@ -486,6 +488,7 @@ function ChildEditor() {
           <DateField label={birthdayFirst || older ? "Birthday" : "Birth date"} value={form.birth} onChange={(birth) => edit("birth", (current) => ({ ...current, birth }))} dateOnly optional={!birthdayFirst} maximumDate={today} />
           {suggestBirthToday && !child?.birth_date && form.birth === dayKey(today) && <Copy kind="small" tone="muted">Set to today. Change it if it was another day.</Copy>}
         </View></Landing>}
+        {here && !child && !!form.due && dueField}
         {sex}
         {here && <Disclosure title={birthdayFirst || older ? "Birth details (optional)" : hasMore ? "More details" : "Add more details"}
           startOpen={(hasMore && !older && !birthdayFirst) || birthDetailsTouched || ["weeks", "feeding", "due"].includes(landing ?? "")}>

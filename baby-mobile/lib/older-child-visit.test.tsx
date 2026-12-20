@@ -1,16 +1,17 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { expectNothingAboveMoves } from "./expect-ui07";
 import type { Child, EventOccurrence } from "./models";
 
-const m = vi.hoisted(() => ({ push: vi.fn(), items: [] as EventOccurrence[], role: "parent" }));
-vi.mock("react-native", () => ({ View: "View" }));
+const m = vi.hoisted(() => ({ push: vi.fn(), items: [] as EventOccurrence[], role: "parent", fontScale: 1 }));
+vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { profile: { timezone: "Pacific/Guam" },
   spaces: [{ id: "family", kind: "family", role: m.role }] } } }) }));
 vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => ({ items: m.items }) }));
 vi.mock("@/lib/events", () => import("./events"));
-vi.mock("../components/visit-sections", () => ({ NextVisitQuestions: "NextVisitQuestions" }));
+vi.mock("../components/visit-sections", () => ({ NextVisitQuestions: () => null }));
 vi.mock("../components/ui", () => ({ Row: "Row", Copy: "Copy" }));
 import { NextEvent, UpcomingChildVisit } from "../components/event-row";
 
@@ -23,29 +24,53 @@ const appointment = (id: string, child_id: string, day: string, title: string): 
 };
 let view: ReactTestRenderer | undefined;
 const row = () => view!.root.findAllByType("Row" as never).find((node) => node.props.title === "Next visit");
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.items = []; m.role = "parent"; m.push.mockClear(); });
+const drafts = { typed: {}, write() {}, choices: {}, choose() {} };
+const visitSection = (page: string) => page === "Today"
+  ? <NextEvent childId={child.id} visitChild={child} today={today} now={now} drafts={drafts} />
+  : <UpcomingChildVisit child={child} today={today} now={now} />;
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.items = []; m.role = "parent"; m.fontScale = 1; m.push.mockClear(); });
 afterEach(async () => { await act(async () => view?.unmount()); vi.unstubAllGlobals(); });
 
 it.each(["Today", "Tracker"])("opens Juniper’s visit from %s instead of the newborn’s earlier visit", async (page) => {
   const visit = appointment("juniper-visit", child.id, "2026-12-23", "School checkup");
   m.items = [appointment("newborn-visit", "newborn", "2026-12-21", "Newborn checkup"), visit];
-  await act(async () => {
-    view = create(page === "Today" ? <NextEvent childId={child.id} visitChild={child} today={today} now={now} drafts={{ typed: {}, write() {}, choices: {}, choose() {} }} />
-      : <UpcomingChildVisit child={child} today={today} now={now} />);
-  });
+  await act(async () => { view = create(visitSection(page)); });
   expect(row()!.props.detail).toContain("School checkup");
   await act(async () => row()!.props.onPress());
   expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: visit.event_id, at: visit.original_start } });
 });
 
-it("prefills the child and appointment category for a parent, with no booking shortcut for a caregiver", async () => {
+it("prefills the child and appointment category for a parent", async () => {
   await act(async () => { view = create(<UpcomingChildVisit child={child} today={today} now={now} />); });
   await act(async () => row()!.props.onPress());
   expect(m.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "event", category: "appointment", startFor: child.id } });
+});
+
+it.each(["Today", "Tracker"])("reserves the caregiver's Next visit row on %s before the visit arrives (UI-07)", async (page) => {
   m.role = "caregiver";
-  await act(async () => view!.update(<UpcomingChildVisit child={child} today={today} now={now} />));
-  expect(row()).toBeUndefined();
-  m.items = [appointment("juniper-visit", child.id, "2026-12-23", "School checkup")];
-  await act(async () => view!.update(<UpcomingChildVisit child={child} today={today} now={now} />));
+  const visit = appointment("juniper-visit", child.id, "2026-12-23", "School checkup");
+  const tree = () => <>{visitSection(page)}{React.createElement("Button", { title: "Care logs" })}</>;
+  await act(async () => { view = create(tree()); });
+  const emptyRow = row()?.props;
+  await expectNothingAboveMoves(view!, (root) => root.findByProps({ title: "Care logs" }), () => {
+    m.items = [visit];
+    view!.update(tree());
+  });
+  expect(emptyRow?.detail).toBe("No visit booked");
+  expect(emptyRow?.onPress).toBeUndefined();
   expect(row()!.props.detail).toContain("School checkup");
+  await act(async () => row()!.props.onPress());
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: visit.event_id, at: visit.original_start } });
+});
+
+it.each([[1, 2], [1.3, undefined]])("uses the right detail line limit at font scale %s", async (fontScale, lines) => {
+  m.fontScale = fontScale;
+  m.items = [appointment("juniper-visit", child.id, "2026-12-23", "School checkup and conversation with the pediatrician")];
+  await act(async () => { view = create(visitSection("Today")); });
+  expect(row()!.props.detailLines).toBe(lines);
+});
+
+it("renders nothing in quiet mode without an upcoming event or a child visit row", async () => {
+  await act(async () => { view = create(<NextEvent childId={child.id} today={today} now={now} drafts={drafts} quiet />); });
+  expect(view!.toJSON()).toBeNull();
 });

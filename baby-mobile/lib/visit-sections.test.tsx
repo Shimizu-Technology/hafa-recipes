@@ -860,6 +860,14 @@ describe("the visit page (D3a)", () => {
       await act(async () => growth()!.props.onPress());
       expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/growth", params: { child: "baby" } });
     });
+    it.each([["2026-10-19", "length"], ["2026-10-20", "height"]])("describes the growth chart with %s as today", async (today, label) => {
+      at(today);
+      const appointment = { ...visit, space_id: "fam" };
+      setup([appointment]);
+      mock.baby.state.bootstrap.children = [{ ...mia, name: "Juniper", birth_date: "2024-10-20" }];
+      await mount(<VisitSections visit={appointment} />);
+      expect(growth()!.props.detail).toBe(`Juniper’s weight, ${label} and head circumference so far`);
+    });
     it.each([
       ["a detached visit", { detached: true }, [mia]],
       ["a visit for no child", { child_id: null }, [mia]],

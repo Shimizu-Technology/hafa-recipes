@@ -113,6 +113,37 @@ it.each([false, true])("adds an older sibling by name and birthday with optional
     ...(addTime ? { details: { birth_time: "13:30" } } : {}) }, 3);
 });
 
+it("can save an optional birth time for a child under two added by birthday", async () => {
+  await open();
+  await choose("here");
+  await type("Name or nickname", "Juniper");
+  await act(async () => view.root.findByProps({ label: "Birthday" }).props.onChange("2026-06-01"));
+  await act(async () => view.root.findByProps({ accessibilityLabel: "Birth details (optional)" }).props.onPress());
+  await act(async () => view.root.findByProps({ label: "Time of birth (optional)" }).props.onChange("13:30"));
+  await save();
+  expect(f.child).toHaveBeenCalledExactlyOnceWith({
+    id: "new-id", name: "Juniper", birth_date: "2026-06-01", due_date: null, details: { birth_time: "13:30" },
+  }, 3);
+});
+
+it.each([["Add a child", undefined, "Birthday"], ["Baby’s here", "here", "Birth date"]])(
+  "%s shows the entered due date after switching to Already born, with a way to clear it before saving",
+  async (_flow, stage, birthLabel) => {
+    f.params = { stage };
+    await open();
+    await choose("expecting");
+    await type("Name or nickname", "Juniper");
+    await act(async () => view.root.findByProps({ label: "Due date" }).props.onChange("2026-11-12"));
+    await choose("here");
+    await act(async () => view.root.findByProps({ label: birthLabel }).props.onChange("2026-11-01"));
+    const dueDate = view.root.findByProps({ label: "Due date" });
+    expect(dueDate.props.value).toBe("2026-11-12");
+    await act(async () => dueDate.props.onChange(""));
+    await save();
+    expect(f.child).toHaveBeenCalledExactlyOnceWith({ id: "new-id", name: "Juniper", birth_date: "2026-11-01", due_date: null }, 3);
+  },
+);
+
 it("saves expecting with only a name and goes back", async () => {
   f.params = { stage: "expecting" };
   await open();
