@@ -8,7 +8,9 @@ Creates one table not listed in ``BABY_TABLES``, with no backfill and no change 
 Pre-migration safety:
 - Running code reads and writes it only when ``BABY_VIEWER_REVISION_EPOCH`` is positive and ``to_regclass`` finds it,
   so it stays harmless before 077, after it, and after a rollback.
-- Requires migration 076 and a named ``MIGRATION_077_RESTORE_POINT`` in production.
+- Requires migration 073 and a named ``MIGRATION_077_RESTORE_POINT`` in production. It references only
+  ``baby_records``, ``app_users`` and ``baby_spaces``, so it doesn't wait for the labor storage migrations
+  074-076, which turn on labor storage and stay a separate rollout.
 
 Rollback:
 - Set ``BABY_VIEWER_REVISION_EPOCH=0`` first. Caregivers then read canonical revisions, which only go up, so a queued
@@ -25,7 +27,7 @@ from app.db.database import engine
 from migrations._baby_expand import finish, prepare, verify
 
 VERSION = 77
-PREDECESSOR = 76
+PREDECESSOR = 73
 
 DDL = (
     """CREATE TABLE IF NOT EXISTS baby_record_viewer_revisions (
