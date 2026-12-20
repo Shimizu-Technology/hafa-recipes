@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState } from "./models";
 
 const mock = vi.hoisted(() => ({ more: [] as any[], events: { items: [], byDay: new Map(), failed: false, complete: true } as any, summaries: [] as unknown[][], otherAsks: [] as unknown[][], others: undefined as ReadonlyMap<string, string[]> | undefined, gone: new Set<string>(), baby: null as any, care: [] as any[], requests: [] as any[], params: {} as Record<string, string>, push: vi.fn(), fontScale: 1, quick: [] as any[], error: "", summary: undefined as any, statsAsks: [] as unknown[][], statsRefresh: vi.fn() }));
-vi.mock("react-native", () => ({
+vi.mock("react-native", () => ({ AccessibilityInfo: { announceForAccessibility: () => undefined }, Platform: { OS: "ios" },
   View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView",
   useWindowDimensions: () => ({ width: 390, fontScale: mock.fontScale }),
 }));
@@ -12,6 +12,7 @@ vi.mock("expo-router", async () => {
   const { useEffect } = await import("react");
   return { Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null }, router: { push: mock.push, setParams: (next: { child: string }) => { mock.params = { ...mock.params, ...next }; } }, useLocalSearchParams: () => mock.params, useFocusEffect: (fn: () => void) => useEffect(fn, [fn]) };
 });
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@/lib/ask-sources", async () => await import("./ask-sources"));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/timing", () => import("./timing"));
@@ -37,7 +38,7 @@ vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: any = {}) => {
   return { all: mock.care, rows: mock.care, read: true, loading: false, error: options.occurred_from ? mock.error : "", refresh: vi.fn() };
 } }));
 const ui = vi.hoisted(() => ({ undoSettle: 0, 
-  Button: "Button", Card: "Card", FilterChips: "FilterChips", Segmented: "Segmented", QuietRow: "QuietRow", PressTarget: "Pressable", Icon: "Icon", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Empty: "Empty",
+  Button: "Button", Card: "Card", FilterChips: "FilterChips", HeaderAction: "HeaderAction", Segmented: "Segmented", QuietRow: "QuietRow", PressTarget: "Pressable", Icon: "Icon", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Empty: "Empty",
   fonts: {}, radii: {}, tap: vi.fn(), space: { gutter: 16, card: 22 }, typeScale: { caption: {}, headline: { lineHeight: 23 }, footnote: { lineHeight: 19 } }, useColors: () => ({}), sectionHeadingLimit: 2.2,
 }));
 vi.mock("@/components/ui", () => ui);
@@ -84,7 +85,7 @@ async function press(label: string) {
 }
 const lastQuick = () => screen().props.footer.props;
 beforeEach(() => {
-  setStatsChoice({ choice: { range: "7d" }, custom: null });
+  setStatsChoice({ view: { unit: "day", day: null }, custom: null });
   vi.useFakeTimers({ now });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -281,7 +282,9 @@ describe("Stats", () => {
     expect(mock.statsAsks.at(-1)![0]).toBeNull();
     expect(mock.requests.find(request => request.kinds?.includes("growth") && !request.occurred_from)).toMatchObject({ skip: true });
     await act(async () => views().props.onChange("stats"));
-    expect(mock.statsAsks.at(-1)).toEqual([{ range: "7d" }, "baby"]);
+    expect(mock.statsAsks.at(-1)).toEqual([{ range: "custom", from: "2026-11-04", to: "2026-11-04" }, "baby"]);
+    // Today opens with the last 24 hours read beside it.
+    expect(mock.statsAsks.at(-2)).toEqual([{ range: "24h" }, "baby"]);
     expect(stats().props.childId).toBe("baby");
     expect(mock.requests.at(-1)).toEqual({ kinds: ["growth"], child: "baby", pages: 5, limit: 500, poll: false, skip: false });
   });
@@ -307,7 +310,7 @@ describe("Stats", () => {
     mock.params = { view: "stats", at: "1" };
     await mount();
     expect(views().props.value).toBe("stats");
-    expect(mock.statsAsks.at(-1)).toEqual([{ range: "7d" }, "baby"]);
+    expect(mock.statsAsks.at(-1)).toEqual([{ range: "custom", from: "2026-11-04", to: "2026-11-04" }, "baby"]);
     await act(async () => views().props.onChange("day"));
     await act(async () => { mock.params = { view: "stats", at: "2" }; renderer!.update(<Tracker />); });
     expect(views().props.value).toBe("stats");
@@ -332,17 +335,50 @@ describe("Stats", () => {
     expect(mock.baby.commit).not.toHaveBeenCalled();
     expect(mock.baby.state.selectedChild).toBe("baby");
   });
-  it("leaving Stats and coming back finds the same range", async () => {
+  it("leaving Stats and coming back finds the same day", async () => {
     await mount();
     await act(async () => views().props.onChange("stats"));
     // The range is shared, so one chosen on the logs page Stats opens is the one Stats reads.
-    await act(async () => setStatsChoice({ choice: { range: "30d" } }));
-    expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "30d" });
-    expect(stats().props.choice).toEqual({ range: "30d" });
+    await act(async () => setStatsChoice({ view: { unit: "day", day: "2026-11-03" } }));
+    expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "custom", from: "2026-11-03", to: "2026-11-03" });
+    expect(stats().props.view).toEqual({ unit: "day", day: "2026-11-03" });
+    // The last 24 hours go beside today only.
+    expect(mock.statsAsks.at(-2)![0]).toBeNull();
     await act(async () => views().props.onChange("day"));
     expect(views().props.value).toBe("day");
     await act(async () => views().props.onChange("stats"));
-    expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "30d" });
+    expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "custom", from: "2026-11-03", to: "2026-11-03" });
+  });
+  it("a day tapped on a chart becomes the day shown, and Week goes back to the same week", async () => {
+    mock.params = { view: "stats" };
+    await mount();
+    await act(async () => setStatsChoice({ view: { unit: "week", day: null } }));
+    await act(async () => stats().props.onDay("2026-10-31", null));
+    expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "custom", from: "2026-10-31", to: "2026-10-31" });
+    await act(async () => renderer!.root.findAll((n) => String(n.type) === "FilterChips" && n.props.label === "Stats range")[0].props.onChange("week"));
+    expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "custom", from: "2026-10-29", to: "2026-11-04" });
+  });
+  it("shows a tapped day from its name down, under the title bar", async () => {
+    mock.params = { view: "stats" };
+    await mount();
+    const scrollTo = vi.fn();
+    screen().props.scrollRef.current = { scrollTo };
+    await act(async () => screen().props.onScrollY(900));
+    const picker = { measureInWindow: (told: (x: number, y: number) => void) => told(0, -300) };
+    await act(async () => stats().props.onDay("2026-11-03", picker));
+    // 900 down, less the 300 it sits above the window and the 103 of status bar, title bar and gap.
+    expect(scrollTo).toHaveBeenCalledWith({ y: 497, animated: false });
+  });
+  it("leaves the page where it is when a tapped day's name is already in view, as under a large title that hasn't been scrolled", async () => {
+    mock.params = { view: "stats" };
+    await mount();
+    const scrollTo = vi.fn();
+    screen().props.scrollRef.current = { scrollTo };
+    // iOS rests a tab's page below 0 and says nothing until it's dragged, so there's no scroll to go by.
+    const picker = { measureInWindow: (told: (x: number, y: number) => void) => told(0, 258) };
+    await act(async () => stats().props.onDay("2026-11-03", picker));
+    expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "custom", from: "2026-11-03", to: "2026-11-03" });
+    expect(scrollTo).not.toHaveBeenCalled();
   });
   it("pull to refresh reads the numbers again", async () => {
     await mount();
@@ -357,6 +393,16 @@ describe("Stats", () => {
     await mount();
     expect(mock.requests.at(-1)).toMatchObject({ kinds: ["growth"], child: "baby", skip: true });
     expect(stats().props.growth).toBe(false);
+  });
+  it("an older child's Stats step through days too, and read only that child beside a newborn", async () => {
+    mock.baby.state.bootstrap.children.push({ id: "older", name: "Juniper", revision: 1, birth_date: "2019-11-01", details: {} });
+    mock.params = { child: "older", view: "stats" };
+    await act(async () => { renderer = create(<Day />); });
+    expect(stats().props.childId).toBe("older");
+    expect(mock.statsAsks.slice(-2)).toEqual([[{ range: "24h" }, "older"], [{ range: "custom", from: "2026-11-04", to: "2026-11-04" }, "older"]]);
+    await act(async () => renderer!.root.findByProps({ accessibilityLabel: "Previous day" }).props.onPress());
+    expect(mock.statsAsks.slice(-2)).toEqual([[null, "older"], [{ range: "custom", from: "2026-11-03", to: "2026-11-03" }, "older"]]);
+    expect(mock.statsAsks.some(([, child]) => child === "baby")).toBe(false);
   });
 });
 
