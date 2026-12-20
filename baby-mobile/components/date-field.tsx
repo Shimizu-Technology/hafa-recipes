@@ -59,11 +59,7 @@ export function DateField({
   /** Shown where it is, read only: a date already saved somewhere else. */
   disabled?: boolean;
 }) {
-  const [mode, setMode] = useState<"date" | "time" | null>(null),
-    [draft, setDraft] = useState(new Date()),
-    c = useColors(),
-    scheme = useColorScheme(),
-    zone = !dateOnly && timeZone ? { timeZoneName: timeZone } : {};
+  const [mode, setMode] = useState<"date" | "time" | null>(null);
   const { lower, upper } = pickerBounds(!!dateOnly, minimumDate, maximumDate);
   const parsed = value ? new Date(dateOnly ? value + "T12:00:00" : value) : initialValue ? new Date(initialValue) : new Date(),
     valid = Number.isFinite(parsed.getTime()) ? parsed : new Date();
@@ -72,10 +68,6 @@ export function DateField({
     // A new day keeps the time she chose, but never past the latest allowed: today at a time still to come.
     const moved = picked === "date" ? withDay(date, valid, timeZone) : date;
     onChange((maximumDate && moved > maximumDate ? maximumDate : moved).toISOString());
-  }
-  function open(m: "date" | "time") {
-    setDraft(valid);
-    setMode(m);
   }
   const bounds = () => (typeof nudges === "function" ? nudges() : nudges);
   const dateTitle = value
@@ -94,7 +86,7 @@ export function DateField({
           // Each button names its field: a sheet with Started and Ended has two of each, and the word above is read apart.
           accessibilityLabel={dateOnly ? `${label}, ${dateTitle}` : `${label}, date, ${dateTitle}`}
           disabled={disabled}
-          onPress={() => open("date")}
+          onPress={() => setMode("date")}
         />
         {!dateOnly && (
           <Button
@@ -103,7 +95,7 @@ export function DateField({
             title={timeTitle}
             accessibilityLabel={`${label}, time, ${timeTitle}`}
             disabled={disabled}
-            onPress={() => open("time")}
+            onPress={() => setMode("time")}
           />
         )}
         {optional && !!value && <Button variant="ghost" title="Clear date" onPress={() => onChange("")} />}
@@ -119,50 +111,55 @@ export function DateField({
           </View>;
         })}
       </View>}
-      {mode && Platform.OS === "android" && (
-        <DateTimePicker
-          value={valid}
-          mode={mode}
-          minimumDate={lower}
-          maximumDate={upper}
-          {...zone}
-          onChange={(event, date) => {
-            setMode(null);
-            if (event.type === "set" && date) change(date, mode);
-          }}
-        />
-      )}
-      {mode && Platform.OS !== "android" && (
-        <Modal transparent animationType="fade" onRequestClose={() => setMode(null)}>
-          <View
-            style={{ flex: 1, backgroundColor: c.scrim, justifyContent: "flex-end", padding: 18, paddingBottom: 36 }}
-          >
-            <Card>
-              <Copy kind="heading">{label}</Copy>
-              <DateTimePicker
-                value={draft}
-                mode={mode}
-                minimumDate={lower}
-                maximumDate={upper}
-                display="spinner"
-                {...zone}
-                themeVariant={scheme === "dark" ? "dark" : "light"}
-                onChange={(_, date) => {
-                  if (date) setDraft(date);
-                }}
-              />
-              <Button
-                title={mode === "time" ? "Use this time" : "Use this date"}
-                onPress={() => {
-                  change(draft, mode);
-                  setMode(null);
-                }}
-              />
-              <Button secondary title="Cancel" onPress={() => setMode(null)} />
-            </Card>
-          </View>
-        </Modal>
-      )}
+      {mode && <DatePicker label={label} value={valid} mode={mode} minimumDate={lower} maximumDate={upper} timeZone={dateOnly ? null : timeZone}
+        onPick={(date) => change(date, mode)} onClose={() => setMode(null)} />}
     </View>
+  );
+}
+
+/** The phone's own date or time picker, over the page. Mounted while open, for a field or for a date that opens it itself. */
+export function DatePicker({ label, value, mode = "date", minimumDate, maximumDate, timeZone, onPick, onClose }: {
+  label: string; value: Date; mode?: "date" | "time"; minimumDate?: Date; maximumDate?: Date; timeZone?: string | null; onPick: (date: Date) => void; onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(value), c = useColors(), scheme = useColorScheme(), zone = timeZone ? { timeZoneName: timeZone } : {};
+  if (Platform.OS === "android") return <DateTimePicker
+    value={value}
+    mode={mode}
+    minimumDate={minimumDate}
+    maximumDate={maximumDate}
+    {...zone}
+    onChange={(event, date) => {
+      onClose();
+      if (event.type === "set" && date) onPick(date);
+    }}
+  />;
+  return (
+    <Modal transparent animationType="fade" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: c.scrim, justifyContent: "flex-end", padding: 18, paddingBottom: 36 }}>
+        <Card>
+          <Copy kind="heading">{label}</Copy>
+          <DateTimePicker
+            value={draft}
+            mode={mode}
+            minimumDate={minimumDate}
+            maximumDate={maximumDate}
+            display="spinner"
+            {...zone}
+            themeVariant={scheme === "dark" ? "dark" : "light"}
+            onChange={(_, date) => {
+              if (date) setDraft(date);
+            }}
+          />
+          <Button
+            title={mode === "time" ? "Use this time" : "Use this date"}
+            onPress={() => {
+              onPick(draft);
+              onClose();
+            }}
+          />
+          <Button secondary title="Cancel" onPress={onClose} />
+        </Card>
+      </View>
+    </Modal>
   );
 }
