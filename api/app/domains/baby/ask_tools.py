@@ -22,6 +22,7 @@ from app.domains.baby.ask_child import (
     scoped_records,
     unassigned_log,
 )
+from app.domains.baby.ask_profile import profile_details
 from app.domains.baby.ask_research import (
     TOOL_RULES,
     clean_query,
@@ -581,12 +582,15 @@ async def open_entry(tools, db, owner, arguments):
 
 @tool(
     "baby_profile",
-    "Who each child is, with ids: name, stage, pregnancy week and day or age, due and birth dates.",
+    "Who each child is, with ids: name, stage, pregnancy week and day or age, due and birth dates, "
+    "and saved profile answers: time and length at birth, weeks at birth, sex, feeding, and where birth weight and usual bottle are.",
     DomainModel,
     {},
 )
 async def baby_profile(tools, db, owner, arguments):
-    return {"children": [child_item(tools, child) for child in await child_list(tools, db, owner, scoped=True)]}
+    # Only here: the "which child?" list names siblings, and needs none of their answers.
+    return {"children": [child_item(tools, child) | profile_details(child)
+                         for child in await child_list(tools, db, owner, scoped=True)]}
 
 
 class DayArguments(DomainModel):

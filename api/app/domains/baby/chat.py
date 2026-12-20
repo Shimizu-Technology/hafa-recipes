@@ -31,6 +31,7 @@ from app.domains.baby.ask_child import (
 )
 from app.domains.baby.ask_dates import date_window, without_dates
 from app.domains.baby.ask_gate import ask_v2_allowed, ask_v2_flag_on
+from app.domains.baby.ask_profile import profile_details
 from app.domains.baby.ask_research import settled_links, settled_proposal, strings_in
 from app.domains.baby.ask_safety import (
     CANT_ANSWER,
@@ -646,6 +647,7 @@ async def context_pack(db, owner, generation, request, zone, *, tracked=None, fo
         for key in ("due_date", "birth_date"):
             if getattr(child, key):
                 entry[key] = getattr(child, key).isoformat()
+        entry.update(profile_details(child))
         if with_care:
             care, logged = await care_context(db, owner, generation, child.id, zone, tracked=tracked)
             # A baby's empty day is news; an unborn child's is not.
