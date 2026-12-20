@@ -47,6 +47,16 @@ it("names each view plainly, with the year once it isn't this one", () => {
   expect(viewTitle({ unit: "week", day: "2026-12-03" }, today)).toMatchObject({ title: "Nov 27 – Dec 3", detail: "7 days" });
 });
 
+it("says the year once across a past year, so the dates fit between the arrows", () => {
+  const title = (view: StatsView, on: string) => viewTitle(view as Parameters<typeof viewTitle>[0], on);
+  expect(title(week("2025-12-27"), "2026-01-03").title).toBe("Dec 21–27, 2025");
+  expect(title(week(), "2026-01-03").detail).toBe("Dec 28, 2025 – Jan 3");
+  expect(title(month("2025-12-04"), "2026-01-03").title).toBe("Nov 5 – Dec 4, 2025");
+  expect(title(week("2026-01-03"), "2027-01-09").title).toMatch(/^Dec \d+, 2025 – Jan \d+, 2026$/);
+  // VoiceOver hears both dates whole.
+  expect(title(week("2025-12-27"), "2026-01-03").spoken).toBe("7 days, Dec 21, 2025 to Dec 27, 2025");
+});
+
 it("works out the window the API reads, in whole days on the family's clock", () => {
   expect(choiceWindow(day(), now, zone)).toEqual({ from: at("2026-12-09T14:00:00Z"), to: now.getTime(), statsFrom: at("2026-12-09T14:00:00Z") });
   expect(choiceWindow(day("2026-12-09"), now, zone)).toEqual({ from: at("2026-12-08T14:00:00Z"), to: at("2026-12-09T14:00:00Z"), statsFrom: at("2026-12-08T14:00:00Z") });

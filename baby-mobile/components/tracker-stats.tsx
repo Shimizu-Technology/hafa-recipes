@@ -175,7 +175,7 @@ function DiaperColors({ days }: { days: StatsDay[] }) {
 export function TrackerStats({ answer, lately, view, today, childId, on, now, growth, growthCare, rows = [], busiestRefresh, onDay }: {
   answer: { stats?: CareStats; fetchedAt?: Date; error?: string; loading: boolean; refresh: () => void };
   /** The last 24 hours, read beside today. */
-  lately?: { stats?: CareStats; loading: boolean };
+  lately?: { stats?: CareStats; fetchedAt?: Date; error?: string; loading: boolean; reading?: boolean; refresh?: () => void };
   /** What `StatsRangePicker` has chosen, which these numbers are for. */
   view: StatsView;
   today: string;
@@ -197,8 +197,11 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
     growthChild = growth && b.state.bootstrap!.children.find(child => child.id === childId),
     openGrowth = () => { if (childId) router.push({ pathname: "/growth", params: { child: childId } }); },
     day = singleDay(view, today), single = !!day, isToday = day === today,
-    // Today and its last 24 hours come up together, so the second never lands under her finger.
-    loading = answer.stats ? isToday && !!lately?.loading : !answer.error,
+    // Today and its last 24 hours come up together, so the second never lands under her finger. One kept from before she
+    // looked at another day, or that failed, is waited for too. Once both are up, reading them again blanks nothing.
+    todayUp = useRef(false),
+    latelyBehind = !!lately?.reading && (!!lately.error || (lately.fetchedAt?.getTime() ?? 0) < (answer.fetchedAt?.getTime() ?? 0)),
+    loading = answer.stats ? isToday && (!!lately?.loading || (!todayUp.current && latelyBehind)) : !answer.error,
     stats = loading ? undefined : answer.stats,
     // How tall the numbers were, so the reports under them hold still while another day loads.
     tall = useRef(0),
@@ -212,6 +215,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
     bar = (day: StatsDay, values: number[], cap: string, spoken: string, none = "Nothing logged"): Bar => ({ key: day.date, labels: labels(day.date), values, partial: day.partial,
       cap: values.some(Boolean) ? cap : nothing, spoken: `${keyDate(day.date).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}. ${values.some(Boolean) ? spoken : none}.` }),
     days = stats?.days ?? [];
+  todayUp.current = isToday && !!stats;
   function open(kind: StatKind, filter?: string) {
     const range = stats && statWindow(stats.range);
     if (!range) return;
@@ -240,7 +244,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
   return <View style={{ gap: 16 }}>
     <View ref={picker} collapsable={false}><StatsRangePicker today={today} /></View>
     {!!answer.error && !answer.stats && <Empty icon="cloud-offline-outline" title="No numbers to show yet" body={`${b.online === false || b.unreachable ? "" : `${answer.error} `}Stats come from Håfa, so they’ll show here once it can be reached.`}
-      action={<Button secondary title="Try again" onPress={() => void answer.refresh()} />} />}
+      action={<Button secondary title="Try again" onPress={() => { answer.refresh(); lately?.refresh?.(); }} />} />}
     {loading && <View style={{ minHeight: tall.current }}><Copy kind="small" tone="muted">Adding it up…</Copy></View>}
     {!!stats && <View style={{ gap: 16 }} onLayout={(event) => { tall.current = event.nativeEvent.layout.height; }}>
       {!stats.complete && <Notice>There are more logs in these days than Stats can add up at once, so try fewer days.</Notice>}
@@ -306,7 +310,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
             </Tiles>
             {!single && <ByDay what="Sleep" />}
             {!single && <StatBars colors={fill} onOpen={openDay} hint={barHint} bars={days.map((day) => bar(day, [day.sleep.total_minutes], shortHours(day.sleep.total_minutes), `${duration(day.sleep.total_minutes)} of sleep`))} />}
-            {single && splitAtMidnight(days[0], timezone) && <Copy kind="small" tone="muted">A sleep past midnight counts toward both days, split at midnight.</Copy>}
+            {single && !!days[0] && splitAtMidnight(days[0], timezone) && <Copy kind="small" tone="muted">A sleep past midnight counts toward both days, split at midnight.</Copy>}
             {stats.sleep.open.length > 0 && <Copy numeric kind="small" tone="muted">{`${words(stats.sleep.open.length, "sleep")} still going will count once ${stats.sleep.open.length === 1 ? "it ends" : "they end"}.`}</Copy>}
             {stats.sleep.unusable > 0 && <Copy numeric kind="small" tone="muted">{`${words(stats.sleep.unusable, "sleep")} with an end before ${stats.sleep.unusable === 1 ? "its" : "their"} start ${stats.sleep.unusable === 1 ? "isn’t" : "aren’t"} counted.`}</Copy>}
           </Card>
