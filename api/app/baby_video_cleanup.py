@@ -2,7 +2,7 @@
 
 Abandoned uploads normally need nobody: each one's cleanup job runs when it expires. This is for the exception, a job
 that failed every attempt (storage was down or refused it). It prints counts only, and --apply touches nothing but the
-failed jobs of videos that never finished. A finished video's job is completed and can't match.
+failed jobs of videos that never finished, stopped ones included. A finished video's job is completed and can't match.
 
     uv run python -m app.baby_video_cleanup [--apply]
 """
@@ -31,7 +31,7 @@ async def sweep(*, apply=False, sessions=AsyncSessionLocal):
         stuck = (select(DeletionCleanupJob)
                  .join(BabyAttachment, BabyAttachment.cleanup_job_id == DeletionCleanupJob.id)
                  .join(BabyVideoUpload, BabyVideoUpload.attachment_id == BabyAttachment.id)
-                 .where(BabyAttachment.state == "pending", DeletionCleanupJob.status == "failed"))
+                 .where(BabyAttachment.state != "ready", DeletionCleanupJob.status == "failed"))
         jobs = list(await db.scalars(stuck.with_for_update(of=DeletionCleanupJob) if apply else stuck))
         if apply:
             for job in jobs:

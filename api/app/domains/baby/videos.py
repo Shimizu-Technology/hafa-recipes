@@ -89,9 +89,14 @@ class PartsWanted(BaseModel):
 
 
 class LocalPartRoute(security.BabyRoute):
-    """Only exists with the local storage folder, and refuses before reading a body without it."""
+    """Only exists with the local storage folder. Signs in first and then refuses, both before reading a body."""
 
     max_body_bytes = PART_BYTES
+
+    async def handle(self, scope, receive, send):
+        request = Request(scope)
+        await security.authenticate_upload(request, self.dependency_overrides_provider or request.app)
+        await super().handle(scope, receive, send)
 
     def get_route_handler(self):
         original = super().get_route_handler()
@@ -270,6 +275,8 @@ async def put_local_part(identifier: UUID, number: int, request: Request, user: 
     payload = await request.body()
     if row.state != "pending" or not 1 <= number <= len(video.sizes) or len(payload) != video.sizes[number - 1]:
         raise HTTPException(403, "This part doesn't match its URL")
+    await unexpired(db, row)
+    await acquire_asset_lock(db, identifier)  # Cleanup can't erase the folder under this write, or have it come back.
     await in_storage(storage.put_local_part, row.object_key, number, payload)
     return Response(status_code=204)
 

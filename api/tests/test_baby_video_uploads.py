@@ -296,6 +296,7 @@ async def test_an_abandoned_upload_is_erased_and_a_finished_one_never_is(baby_ap
                     c.post(VIDEOS, headers=mine, json=left["body"])):
         assert (await request).status_code == 410
     await run_cleanups()
+    assert (await c.put(f"{VIDEOS}/{left['id']}/parts/1", headers=mine, content=bytes(100))).status_code == 410
     assert folders[0].exists() and not folders[1].exists()
     # The next start gives its room back.
     await start(c, mine, size=700)
@@ -315,6 +316,27 @@ async def test_cleanup_report_changes_nothing_until_applied(baby_api, family, vi
     await run_cleanups()
     folders = [(videos_on / (await stored(baby_api, video))[0].object_key).parent for video in (kept, stuck)]
     assert folders[0].exists() and not folders[1].exists()
+    # One its uploader stopped is found too, if its last cleanup gave up.
+    stopped = await start(c, mine)
+    assert (await c.delete(f"{VIDEOS}/{stopped['id']}", headers=mine)).status_code == 204
+    await expire(baby_api, stopped, status="failed", attempt_count=20, next_attempt_at=None)
+    assert (await baby_video_cleanup.sweep(sessions=baby_api.sessions))["stuck"] == 1
+
+
+@needs_database
+async def test_one_persons_library_works_without_family_spaces(baby_api, family, videos_on):
+    baby_api.settings.baby_family_enabled = False
+    c = baby_api.client
+    video = await start(c, shared.GEN)
+    await send(c, shared.GEN, video)
+    other = {**shared.GEN, "X-Test-Owner": "other"}
+    for result in (await c.get(f"{VIDEOS}/{video['id']}", headers=other), await finish(c, other, video),
+                   await c.delete(f"{VIDEOS}/{video['id']}", headers=other)):
+        assert result.status_code == 404
+    assert (await finish(c, {"X-Baby-Generation": "2"}, video)).status_code == 409
+    assert (await finish(c, shared.GEN, video)).json()["size"] == 250
+    stopped = await start(c, shared.GEN)
+    assert (await c.delete(f"{VIDEOS}/{stopped['id']}", headers=shared.GEN)).status_code == 204
 
 
 @needs_database
