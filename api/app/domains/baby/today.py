@@ -41,6 +41,7 @@ from app.domains.baby.access import (
     labor_linked_attachment,
     labor_linked_ids,
     labor_record_condition,
+    same_attachment_scope,
     touch,
 )
 from app.domains.baby.dependencies import Access, Database, Generation, User
@@ -147,12 +148,12 @@ def on_a_feed(attachment):
     return (
         select(feed.id)
         .where(
-            feed.space_id == attachment.space_id,
-            feed.generation == attachment.generation,
+            same_attachment_scope(attachment, feed),
             feed.kind == "feeding",
             feed.deleted_at.is_(None),
             feed.data["attachment_ids"].contains(func.jsonb_build_array(cast(attachment.id, String))),
         )
+        .correlate(attachment)
         .exists()
     )
 

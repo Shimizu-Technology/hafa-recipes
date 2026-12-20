@@ -1,18 +1,21 @@
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BabyRecord, Child, EventOccurrence, RecordData } from "./models";
+import type { BabyRecord, Child, EventOccurrence, RecordData, RecordPage } from "./models";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), setParams: vi.fn(), open: vi.fn(), gallery: [] as unknown[], upcoming: [] as unknown[], care: {} as Record<string, unknown[]>,
-  titles: {} as Record<string, string>, fontScale: 1 }));
+  titles: {} as Record<string, string>, fontScale: 1, realGallery: false }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
 vi.mock("./context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
-vi.mock("./use-gallery", () => ({ useGallery: () => ({ items: m.gallery }) }));
-vi.mock("./use-events", () => ({ useUpcomingEvents: () => ({ items: m.upcoming }) }));
+vi.mock("./use-gallery", async (original) => {
+  const { useGallery } = await original<typeof import("./use-gallery")>();
+  return { useGallery: (...args: Parameters<typeof useGallery>) => m.realGallery ? useGallery(...args) : { items: m.gallery, coverItems: m.gallery } };
+});
+vi.mock("./use-events", async (original) => ({ ...await original<typeof import("./use-events")>(), useUpcomingEvents: () => ({ items: m.upcoming }) }));
 vi.mock("./today-care", () => ({ useTodayCare: ({ kinds }: { kinds: string[] }) => ({ all: m.care[kinds[0]] ?? [] }) }));
 vi.mock("./visit-titles", () => ({ useVisitInfo: () => (id: string) => ({ title: m.titles[id], data: {} }) }));
 vi.mock("../components/event-row", () => ({ openEvent: m.open }));
@@ -63,7 +66,7 @@ function filled() {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers({ now: new Date("2026-12-09T02:00:00Z"), toFake: ["Date"] });
-  m.gallery = []; m.upcoming = []; m.care = {}; m.titles = {}; m.fontScale = 1; m.push.mockReset(); m.setParams.mockReset(); m.open.mockReset();
+  m.gallery = []; m.upcoming = []; m.care = {}; m.titles = {}; m.fontScale = 1; m.realGallery = false; m.push.mockReset(); m.setParams.mockReset(); m.open.mockReset();
   // The tests above this file's child homes describe are the overview with them switched off, which a build can still choose.
   configuration.childHomes = false;
 });
@@ -177,6 +180,86 @@ describe("the cover photo", () => {
     m.gallery = items;
     await mount(child);
     expect(renderer!.root.findByType("SavedThumb" as never).props.id).toBe(expectedCover);
+  });
+
+  function startGalleryRead(cached: BabyRecord[], role: "parent" | "caregiver" = "parent") {
+    const child = mia({ space_id: "f" });
+    setup(child, [...parentSpaces, { ...caregiverSpaces[1], role }]);
+    m.realGallery = true;
+    m.baby.state.bootstrap.children.push(mia({ id: "leo", name: "Leo", space_id: "f" }));
+    const inFamily = (row: BabyRecord) => ({ ...row, space_id: "f" });
+    m.baby.state.records = Object.freeze(cached.map(inFamily));
+    m.baby.state.outbox = [];
+    m.baby.records = m.baby.state.records;
+    m.baby.current = () => true;
+    let answer!: (page: RecordPage) => void;
+    const read = new Promise<RecordPage>((resolve) => { answer = resolve; });
+    m.baby.api = { lease: () => ({}), assertLease: vi.fn(), records: vi.fn(() => read) };
+    const finish = (coverIds?: string[]) => answer({
+      items: [sharedMoment, olderMoment].map(inFamily), total: 2, has_more: false,
+      ...(coverIds && { cover_attachment_ids: coverIds }),
+    });
+    return { child, finish };
+  }
+
+  const coverFrame = (node: ReactTestInstance) => String(node.type) === "PressTarget" && node.props.accessibilityHint === "Opens Photos & papers";
+  const coverIds = () => renderer!.root.findAllByType("SavedThumb" as never).map((thumb) => thumb.props.id);
+
+  it.each([
+    ["older sibling", "leo", "2026-12-07T02:00:00Z"],
+    ["newer sibling", "leo", "2026-12-09T02:00:00Z"],
+    ["unassigned", null, "2026-12-07T02:00:00Z"],
+  ])("skips the shared photo on a cached %s feed after the child-scoped read", async (_case, childId, occurredAt) => {
+    const feed = { ...bottle, child_id: childId, occurred_at: occurredAt };
+    const { child, finish } = startGalleryRead([sharedMoment, feed, olderMoment]);
+    await mount(child);
+    expect.soft(coverIds()).toEqual([]);
+    expect(m.baby.api.records).toHaveBeenCalledWith(expect.objectContaining({ child_id: child.id, files: true, cover: true }));
+    await act(async () => finish(["older.jpg"]));
+    expect(coverIds()).toEqual(["older.jpg"]);
+    expect(m.baby.state.records[1].data.attachment_ids).toEqual(["shared.jpg", "feed-only.jpg"]);
+  });
+
+  it.each(["mia", "leo", null])("keeps the frame calm while checking a feed beyond the cache on %s", async (childId) => {
+    const oldFeed = { ...bottle, child_id: childId, occurred_at: "2026-11-01T02:00:00Z" };
+    const recent = Array.from({ length: 98 }, (_, i) => ({ ...olderMoment, id: `recent-${i}`, kind: "diaper" as const, data: {} }));
+    const history = [sharedMoment, olderMoment, ...recent, oldFeed];
+    const { child, finish } = startGalleryRead(history.slice(0, 100));
+    await mount(child);
+    expect.soft(coverIds()).toEqual([]);
+    expect.soft(renderer!.root.find(coverFrame).props.accessibilityLabel).toBe("No photos yet");
+    const next = (root: ReactTestInstance) => root.findByProps({ title: "Next visit" });
+    await expectNothingAboveMoves(renderer!, next, () => finish(["older.jpg"]), { fixed: coverFrame });
+    expect(coverIds()).toEqual(["older.jpg"]);
+  });
+
+  it("keeps the parent frame calm when an older server returns no cover proof", async () => {
+    const { child, finish } = startGalleryRead([sharedMoment, olderMoment]);
+    await mount(child);
+    expect.soft(coverIds()).toEqual([]);
+    await act(async () => finish());
+    expect(coverIds()).toEqual([]);
+  });
+
+  it("honors a sibling's pending bottle photo added while the cover check was in flight", async () => {
+    const { child, finish } = startGalleryRead([sharedMoment, olderMoment]);
+    await mount(child);
+    await act(async () => {
+      const feed = { ...bottle, child_id: "leo", space_id: "f" };
+      m.baby.records = [...m.baby.state.records, feed];
+      m.baby.state.outbox = [{ type: "save", record: feed }];
+      finish(["shared.jpg", "older.jpg"]);
+    });
+    expect(coverIds()).toEqual(["older.jpg"]);
+  });
+
+  it("keeps the caregiver's shared moment as the cover without asking for feed information", async () => {
+    const { child, finish } = startGalleryRead([sharedMoment, olderMoment], "caregiver");
+    await mount(child);
+    expect(coverIds()).toEqual(["shared.jpg"]);
+    expect(m.baby.api.records.mock.calls[0][0]).not.toHaveProperty("cover");
+    await act(async () => finish());
+    expect(coverIds()).toEqual(["shared.jpg"]);
   });
 });
 

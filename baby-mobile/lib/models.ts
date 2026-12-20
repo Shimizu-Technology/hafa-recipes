@@ -554,6 +554,8 @@ export interface RecordPage {
   items: BabyRecord[];
   total: number;
   has_more: boolean;
+  /** Parent-visible images on this page confirmed free of bottle-feed links anywhere in their space. */
+  cover_attachment_ids?: string[];
   /** When the server answered, by the database clock that stamps `created_at`. An older API doesn't send it. */
   server_now?: string;
   timing?: { mode: "now" | "upcoming"; stage: "pregnancy" | "baby"; pregnancy_week?: number; pregnancy_day?: number;

@@ -243,6 +243,40 @@ async def test_a_bottles_photo_never_goes_on_today_even_if_a_moment_also_holds_i
     assert added.status_code == 200 and added.json()["today_photos"] == [other], added.text
 
 
+async def test_cover_proof_uses_live_feeds_outside_the_childs_gallery(fam):
+    baby, sibling = await child(fam), await child(fam, "Sibling")
+    sibling_photo, unassigned_photo, clean = [await recheck.upload(fam.api, fam.family) for _ in range(3)]
+    feeds = [await bottle(fam, child_id=child_id, attachment_ids=[photo])
+             for child_id, photo in [(sibling, sibling_photo), (None, unassigned_photo)]]
+    photos = [sibling_photo, unassigned_photo, clean]
+    saved = await fam.c.post(API + "/records", headers=fam.h, json=shared.payload(
+        "journal", title="Walk", child_id=baby,
+        data={"moment": True, "caregivers": True, "attachment_ids": photos}))
+    assert saved.status_code == 200, saved.text
+    params = {"files": "true", "child_id": baby, "limit": 1}
+    gallery = await fam.c.get(API + "/records", headers=fam.h, params=params)
+    assert "cover_attachment_ids" not in gallery.json()
+
+    params["cover"] = "true"
+    parent = await fam.c.get(API + "/records", headers=fam.ho, params=params)
+    assert parent.status_code == 200, parent.text
+    page = parent.json()
+    assert [row["id"] for row in page["items"]] == [saved.json()["id"]]
+    assert page["items"][0]["data"]["attachment_ids"] == photos
+    assert page["cover_attachment_ids"] == [clean]
+
+    caregiver = await fam.c.get(API + "/records", headers=fam.hc, params=params)
+    assert caregiver.status_code == 200, caregiver.text
+    assert caregiver.json()["items"][0]["data"]["attachment_ids"] == photos
+    assert "cover_attachment_ids" not in caregiver.json()
+
+    feed = feeds[0]
+    gone = await fam.c.delete(f"{API}/records/{feed['id']}?revision={feed['revision']}", headers=fam.h)
+    assert gone.status_code == 204, gone.text
+    after = await fam.c.get(API + "/records", headers=fam.h, params=params)
+    assert set(after.json()["cover_attachment_ids"]) == {sibling_photo, clean}
+
+
 async def test_another_family_or_no_sign_in_never_opens_a_bottles_photo(fam):
     photo = await recheck.upload(fam.api, fam.family)
     await bottle(fam, attachment_ids=[photo])

@@ -174,11 +174,13 @@ from app.domains.baby.stats import (
 from app.domains.baby.suggestions import router as suggestions_router
 from app.domains.baby.today import (
     LEGACY_TODAY_FULL,
+    as_uuids,
     her_babies,
     is_parent,
     mirror_into,
     mirrored,
     older_save,
+    on_a_feed,
     shared,
     today_lists,
 )
@@ -604,6 +606,25 @@ def with_files(access):
         readable = or_(readable, and_(BabyRecord.kind == "milestone", ids.has_any(array(sorted(access.own_assets)))))
     return [ids[0].isnot(None), readable, ~BabyRecord.data.contains({"private_recovery": True}),
             ~labor_record_condition(BabyRecord), has_non_labor_attachment(BabyRecord)]
+
+
+async def cover_attachment_ids(db, access, ids):
+    """Positive proof for a parent's cover, including feeds outside the requested child or page."""
+    if not (wanted := as_uuids(ids)):
+        return []
+    scope = [access.condition(BabyAttachment)]
+    if access.enabled:
+        parent_spaces = [grant.id for grant in access.spaces if grant.role == "parent"]
+        if not parent_spaces:
+            return []
+        scope.append(BabyAttachment.space_id.in_(parent_spaces))
+    else:
+        scope.append(or_(BabyAttachment.space_id.is_(None), BabyAttachment.space_id == access.personal_space_id))
+    eligible = await db.scalars(select(BabyAttachment.id).where(
+        *scope, BabyAttachment.id.in_(wanted), BabyAttachment.state == "ready",
+        BabyAttachment.mime_type.startswith("image/"), ~on_a_feed(BabyAttachment),
+    ))
+    return sorted(map(str, eligible))
 
 
 def revision_matches(row, revision):
@@ -1411,6 +1432,7 @@ async def records(
     occurred_to: AwareDatetime | None = None,
     event_id: UUID | None = None,
     files: bool = False,
+    cover: bool = False,
     unassigned: bool = False,
     limit: Limit = 30,
     offset: Offset = 0,
@@ -1494,6 +1516,8 @@ async def records(
                 if kept_ids:
                     filtered.append({**item, "data": {**data, "attachment_ids": kept_ids}})
             page["items"] = filtered
+        if cover and (eligible := await cover_attachment_ids(db, access, set(candidate_ids) - hidden_labor)):
+            page["cover_attachment_ids"] = eligible
     # Read after the rows, from lifecycle's now(): the clock every BabyRecord created_at is stamped with (on the API
     # host, not the database's). A phone marks "seen up to here" with it instead of its own clock. Additive, so older
     # builds ignore it.
