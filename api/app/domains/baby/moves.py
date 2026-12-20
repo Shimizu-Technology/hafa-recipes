@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import Text, Uuid, any_, cast, or_, select, text, update
+from sqlalchemy import Text, Uuid, and_, any_, cast, or_, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -47,6 +47,7 @@ from app.domains.baby.models import (
 )
 from app.domains.baby.share_models import BabyShareCapture, BabyShareCredential
 from app.domains.baby.stats import HER_LOG_LABELS
+from app.domains.baby.videos import has_room
 
 
 def her_log(row):
@@ -361,6 +362,10 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
         BabyAttachment.space_id == source.id, BabyAttachment.generation == source.generation)))
     if len(assets) + len(attachment_ids & file_map.keys()) != len(attachment_ids) or any(asset.state != "ready" for asset in assets):
         raise HTTPException(409, "An attached file is unavailable")
+    # Under both spaces' locks, as a new upload's check is, so neither can fill the room the other just counted.
+    if not await has_room(db, and_(BabyAttachment.space_id == destination.id,
+                                   BabyAttachment.generation == destination.generation), assets):
+        raise HTTPException(429, {"code": "baby_video_storage_full"})
     jobs = list(await db.scalars(select(BabyImport).where(BabyImport.record_id == row.id,
                                                           BabyImport.space_id == source.id)))
     moving_jobs = []

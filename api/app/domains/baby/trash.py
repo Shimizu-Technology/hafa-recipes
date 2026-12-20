@@ -974,6 +974,11 @@ async def check_room(db, access, item, returning):
             asset_scope(access, item.generation, BabyAttachment), BabyAttachment.state != "deleted"))
         if total + sum(row.size for row in returning) > MAX_TOTAL_BYTES:
             raise gone("no_room", 429)
+        from app.domains.baby.videos import has_room
+
+        # Videos have their own allowance, and what's deleted stopped counting against it.
+        if not await has_room(db, asset_scope(access, item.generation, BabyAttachment), returning):
+            raise gone("no_room", 429)
 
 
 async def put_back(db, access, item, rows):

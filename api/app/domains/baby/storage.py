@@ -146,17 +146,22 @@ def finish_multipart(key, upload_id, sizes):
         if missing := [number for number, size in enumerate(sizes, 1) if parts.get(number, (None,))[0] != size]:
             raise PartsMissing(missing)
         if (path := local_path(key)) is not None:
-            joined = path.parent / ".joined"
-            with joined.open("wb") as target:
+            whole = path.parent / ".joined"
+            with whole.open("wb") as target:
                 for number in range(1, len(sizes) + 1):
                     with (path.parent / "parts" / str(number)).open("rb") as part:
                         shutil.copyfileobj(part, target)
-            os.replace(joined, path)
+            os.replace(whole, path)
             shutil.rmtree(path.parent / "parts")
         else:
             storage_service.client.complete_multipart_upload(
                 Bucket=storage_service.bucket_name, Key=key, UploadId=upload_id, MultipartUpload={
                     "Parts": [{"PartNumber": number, "ETag": parts[number][1]} for number in range(1, len(sizes) + 1)]})
+    return joined(key)
+
+
+def joined(key):
+    """A joined object's real size and first bytes, or (None, b"") if there isn't one."""
     if (path := local_path(key)) is not None:
         return (path.stat().st_size, read(key, 63)) if path.is_file() else (None, b"")
     try:

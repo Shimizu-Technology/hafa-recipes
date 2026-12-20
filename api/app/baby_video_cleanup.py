@@ -14,7 +14,7 @@ import json
 from sqlalchemy import func, select
 
 from app.db.database import AsyncSessionLocal
-from app.domains.baby.lifecycle import now
+from app.domains.baby.attachments import requeue
 from app.domains.baby.models import BabyAttachment
 from app.domains.baby.videos import BabyVideoUpload, table_exists
 from app.models.deletion import DeletionCleanupJob
@@ -35,8 +35,7 @@ async def sweep(*, apply=False, sessions=AsyncSessionLocal):
         jobs = list(await db.scalars(stuck.with_for_update(of=DeletionCleanupJob) if apply else stuck))
         if apply:
             for job in jobs:
-                job.status, job.attempt_count, job.completed_at = "queued", 0, None
-                job.next_attempt_at = job.updated_at = now()
+                requeue(job)
         return {"unfinished": unfinished, "bytes": int(size), "stuck": len(jobs), "requeued": len(jobs) if apply else 0}
 
 

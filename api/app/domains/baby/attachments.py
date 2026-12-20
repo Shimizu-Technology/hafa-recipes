@@ -136,6 +136,9 @@ async def attachment_for(db, access, identifier, *, write=False, deleting=False)
     if not access.enabled:
         return await access.row(db, BabyAttachment, identifier, write=write) if write else row
     grant = access.grant(row)
+    if row.state == "pending" and row.app_user_id != access.actor:
+        # Still going up, so only its uploader's: to anyone else it's as absent as an id that never was.
+        raise HTTPException(404, "Item unavailable")
     if grant.role == "caregiver" and (await is_labor_linked_attachment(db, row) or private_copy(row)):
         raise HTTPException(404, "Attachment unavailable")
     if deleting:
@@ -168,6 +171,30 @@ def cleanup_job(owner, prefixes, *, after=None):
         next_attempt_at=after,
         max_attempts=get_settings().deletion_cleanup_max_attempts,
     )
+
+
+def requeue(job):
+    """Due at once, from its first attempt. Its time is cleared rather than set to now, so clocks that disagree can't
+    make it look like one still to come."""
+    job.status, job.attempt_count, job.completed_at, job.next_attempt_at = "queued", 0, None, None
+    job.updated_at = now()
+
+
+async def queue_cleanup(db, owner, row):
+    """Erase a file that's being let go. An unfinished video already has its own cleanup, due in a week: that one is
+    brought forward, so there's never a second that `baby_video_cleanup` couldn't find from the video if it failed."""
+    unfinished_video = row.state == "pending" and row.size == 0
+    if unfinished_video and row.cleanup_job_id:
+        job = await db.get(DeletionCleanupJob, row.cleanup_job_id, populate_existing=True, with_for_update=True)
+        if job is not None and job.status in ("queued", "failed"):
+            requeue(job)
+        if job is not None and job.status != "completed":
+            return  # Or the worker has it right now, and tries again if that fails.
+    job = cleanup_job(owner, [stored_prefix(row)])
+    db.add(job)
+    if unfinished_video:
+        await db.flush()
+        row.cleanup_job_id = job.id
 
 
 def metadata(row, access=None):
@@ -258,7 +285,7 @@ async def retire_unreferenced_attachments(db, owner, generation, identifiers, *,
                 continue
             kept = others
         if kept is None:
-            db.add(cleanup_job(actor_id(owner), [stored_prefix(row)]))
+            await queue_cleanup(db, actor_id(owner), row)
         else:
             stored_prefix(row)
             kept.append(row)
@@ -748,7 +775,7 @@ async def delete_attachment(identifier: UUID, user: User, db: Database, generati
     # Removing the last live link marks a recoverable photo deleted too.
     dropped = await drop_file(db, row, access)
     if dropped or row.state != "deleted":
-        db.add(cleanup_job(user.id, [stored_prefix(row)]))
+        await queue_cleanup(db, user.id, row)
     if row.state != "deleted":
         row.state = "deleted"
         await touch(row, access.grant(row) if access.enabled else None)

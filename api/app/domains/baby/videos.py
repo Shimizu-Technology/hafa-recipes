@@ -33,9 +33,9 @@ from app.domains.baby.attachments import (
     metadata,
     reconcile_attachment_quota,
     refresh_access,
+    requeue,
     retire_unreferenced_attachments,
     shielded,
-    stored_prefix,
 )
 from app.domains.baby.dependencies import Access, Database, Generation, User
 from app.domains.baby.lifecycle import digest, now
@@ -94,6 +94,8 @@ class LocalPartRoute(security.BabyRoute):
     max_body_bytes = PART_BYTES
 
     async def handle(self, scope, receive, send):
+        if not getattr(security.get_settings(), "baby_api_enabled", False):
+            return await super().handle(scope, receive, send)  # Which answers 404, whoever asks.
         request = Request(scope)
         await security.authenticate_upload(request, self.dependency_overrides_provider or request.app)
         await super().handle(scope, receive, send)
@@ -121,10 +123,26 @@ def allowance():
     return getattr(security.get_settings(), "baby_video_allowance_gb", 100) * 1024 * MIB
 
 
+async def has_room(db, scope, files=(), size=0):
+    """Whether videos fit the allowance of the space `scope` picks out: a new one of `size`, or `files` moved in or
+    restored. The caller holds the space's write lock, as every way in does. Other files cost no query."""
+    if arriving := [row.id for row in files if row.size == 0]:
+        if not await table_exists(db):
+            return True
+        size += int(await db.scalar(select(func.coalesce(func.sum(BabyVideoUpload.size_bytes), 0)).where(
+            BabyVideoUpload.attachment_id.in_(arriving))))
+    if not size:
+        return True
+    used = await db.scalar(select(func.coalesce(func.sum(BabyVideoUpload.size_bytes), 0))
+        .join(BabyAttachment, BabyAttachment.id == BabyVideoUpload.attachment_id)
+        .where(scope, BabyAttachment.state != "deleted"))
+    return used + size <= allowance()
+
+
 async def fill_sizes(db, items):
     """Put videos' real sizes on file metadata. Only a video is stored with size 0, so other lists cost no query."""
     videos = {UUID(str(item["id"])): item for item in items if item.get("size") == 0}
-    if videos:
+    if videos and await table_exists(db):
         for identifier, size in await db.execute(select(BabyVideoUpload.attachment_id, BabyVideoUpload.size_bytes).where(
                 BabyVideoUpload.attachment_id.in_(videos))):
             videos[identifier]["size"] = size
@@ -146,11 +164,11 @@ async def in_storage(work, *args):
 async def own_video(db, access, identifier, *, write=False):
     """The caller's own video in a space they're still in. Anyone else's is as absent as one that never was."""
     if not await table_exists(db):
-        raise HTTPException(404, "Video unavailable")
+        raise HTTPException(404, "Item unavailable")
     row = await access.row(db, BabyAttachment, identifier)
     video = await db.get(BabyVideoUpload, identifier, populate_existing=True)
     if video is None or row.app_user_id != access.actor:
-        raise HTTPException(404, "Video unavailable")
+        raise HTTPException(404, "Item unavailable")  # Word for word what `access.row` says of no such id.
     if write:
         row = await access.row(db, BabyAttachment, identifier, write=True)
     if row.state == "deleted":
@@ -192,10 +210,7 @@ async def start_video(body: VideoStart, user: User, db: Database, generation: Ge
             return view(row, video, access)
         job = await unexpired(db, row)
     else:
-        used = await db.scalar(select(func.coalesce(func.sum(BabyVideoUpload.size_bytes), 0))
-            .join(BabyAttachment, BabyAttachment.id == BabyVideoUpload.attachment_id)
-            .where(asset_scope(access, generation, BabyAttachment), BabyAttachment.state != "deleted"))
-        if used + body.size > allowance():
+        if not await has_room(db, asset_scope(access, generation, BabyAttachment), size=body.size):
             raise HTTPException(429, {"code": "baby_video_storage_full"})
         if await files_today(db, user.id) >= DAILY_FILES:
             raise HTTPException(429, "Daily file allowance reached")
@@ -241,9 +256,19 @@ async def get_video(identifier: UUID, user: User, db: Database, access: Access =
         raise HTTPException(410, EXPIRED)
     await db.commit()  # No connection held while storage answers.
     parts = await in_storage(storage.list_parts, key, upload) if upload else {}
-    # None: storage has no open upload. It was joined and the answer lost, so there's nothing to send, only to finish.
+    # None: storage has no open upload. Either it was joined and the answer lost, so there's nothing to send, only to
+    # finish, or storage dropped it, and nothing can be sent to it again.
+    if parts is None and (await in_storage(storage.joined, key))[0] is None:
+        raise HTTPException(410, EXPIRED)
     received = [number for number, size in enumerate(video.sizes, 1) if parts is None or parts.get(number, (None,))[0] == size]
     return view(row, video, access, received=received, expires_at=expires)
+
+
+def part_urls(identifier, key, upload_id, sizes, numbers):
+    local = storage.local_root() is not None
+    return [{"number": number, "size": sizes[number - 1],
+             "url": f"/api/v1/baby/attachments/videos/{identifier}/parts/{number}" if local else storage.part_url(
+                 key, upload_id, number, sizes[number - 1], int(WINDOW.total_seconds()))} for number in numbers]
 
 
 @router.post("/attachments/videos/{identifier}/parts")
@@ -258,14 +283,13 @@ async def sign_parts(identifier: UUID, body: PartsWanted, user: User, db: Databa
     job, sizes = await unexpired(db, row), video.sizes
     if max(body.numbers) > len(sizes):
         raise HTTPException(422, "This video has no such part")
+    if not storage.available():
+        raise HTTPException(503, "Private file storage is temporarily unavailable")
+    # Signed first: if that fails, the upload's time isn't moved on for URLs nobody got.
+    parts = await in_storage(part_urls, identifier, row.object_key, video.upload_id, sizes, sorted(set(body.numbers)))
     job.next_attempt_at, job.updated_at = now() + WINDOW, now()
     await db.commit()
-    local = storage.local_root() is not None
-    return {"expires_at": job.next_attempt_at, "parts": [{
-        "number": number, "size": sizes[number - 1],
-        "url": f"/api/v1/baby/attachments/videos/{identifier}/parts/{number}" if local else storage.part_url(
-            row.object_key, video.upload_id, number, sizes[number - 1], int(WINDOW.total_seconds())),
-    } for number in sorted(set(body.numbers))]}
+    return {"expires_at": job.next_attempt_at, "parts": parts}
 
 
 @local_router.put("/attachments/videos/{identifier}/parts/{number}", status_code=204)
@@ -313,14 +337,14 @@ async def complete_video(identifier: UUID, user: User, db: Database, generation:
     job = await unexpired(db, row)
     if size is None:
         raise HTTPException(410, EXPIRED)
-    good = size == video.size_bytes and is_video(head, row.mime_type)
+    good = size == video.size_bytes and is_video(head, row.mime_type, size)
     if good:
         row.state = "ready"
         job.status, job.completed_at, job.storage_prefixes, job.next_attempt_at = "completed", now(), [], None
         job.updated_at = now()  # An unused file's week starts when it's in, not when it was begun.
     else:
         row.state = "deleted"
-        db.add(cleanup_job(user.id, [stored_prefix(row)]))
+        requeue(job)
     await touch(row, access.grant(row) if access.enabled else None)
     await db.commit()
     if not good:

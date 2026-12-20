@@ -36,13 +36,22 @@ def matches_container(data, mime):
     return False
 
 
-# These start like an MP4 but are photos or sound.
-NOT_VIDEO_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"avif", b"avis", b"M4A ", b"M4B "}
+# The brands a video of each type may lead with. Photos (heic, avif, jp2), sound (M4A) and protected files (M4P) start
+# the same way, so anything not listed is refused. Apple's exporter writes `qt  ` in a MOV and `mp42` in an MP4, for HEVC
+# as for H.264: HEVC has no brand of its own there.
+VIDEO_BRANDS = {
+    "video/quicktime": frozenset({b"qt  "}),
+    "video/mp4": frozenset({b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"M4V ", b"avc1",
+                            b"3gp4", b"3gp5", b"3gp6", b"3gp7", b"3gp8", b"3gp9", b"3g2a"}),
+}
 
 
-def is_video(head, mime):
-    """From the first bytes alone: a clip can be too long to read here."""
-    return mime.startswith("video/") and matches_container(head, mime) and head[8:12] not in NOT_VIDEO_BRANDS
+def is_video(head, mime, size):
+    """From a file's first bytes and its length alone: a clip can be too long to read here. It must open with a whole
+    `ftyp` box, so a web page or anything else with the right letters in the right place isn't one."""
+    box = int.from_bytes(head[:4], "big")
+    return (len(head) >= 16 and head[4:8] == b"ftyp" and 16 <= box <= min(256, size) and box % 4 == 0
+            and head[8:12] in VIDEO_BRANDS.get(mime, ()))
 
 
 async def command(program, args, *, timeout=20):

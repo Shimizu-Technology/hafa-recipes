@@ -1054,7 +1054,7 @@ picks up where it stopped. There is no length limit, only a family allowance.
 | **(a) API** (built, flag off) | Upload sessions straight to S3 in parts, checks at the end, expiry, allowance, migration 078. Nothing to notice yet. |
 | **(b) Phone: pick and upload** | Videos in the Photo editor, notes, milestones and visits. Each part is one PUT in an iOS background session. Progress on the item, retry, resume after a relaunch, and "still uploading" until it's in. Bootstrap says whether videos are on, so a build never offers what the server refuses. |
 | **(c) Playback** | A short-lived signed URL, so the player can seek without downloading it all; a still frame as its tile; a full-screen player. Until then `GET /attachments/{id}` answers 409 for a video. Needs `expo-video`, so a new native build. |
-| **(d) Same rules as photos** | Recently Deleted, export, product deletion and what a caregiver sees, checked for videos. Two known gaps to close: a move between spaces and a private recovery both copy a file through the API, so they refuse a video that has to be copied (S3 can copy it itself), and a restore doesn't check the video allowance. |
+| **(d) Same rules as photos** | Recently Deleted, export, product deletion and what a caregiver sees, checked for videos. Known gap to close: a move between spaces and a private recovery both copy a file through the API, so they refuse a video that has to be copied (S3 can copy it itself). |
 | **(e) Storage** | Settings shows what videos and photos use, and the biggest clips to remove. |
 
 ### Capture quality: 1080p HEVC at 30 fps by default
@@ -1073,15 +1073,18 @@ All under `/api/v1/baby/attachments/videos`, with the usual space and generation
 - `POST /{id}/parts` `{numbers:[…]}`, up to 100 at a time, returns a URL per part. Each takes one PUT of exactly that
   part's bytes and no added headers, and never the account's sign-in. (A relative URL is the development folder's; that one
   takes the usual headers.)
-- `GET /{id}` says which parts storage has, so a phone that lost its place can resume.
+- `GET /{id}` says which parts storage has, so a phone that lost its place can resume. 410 if storage has dropped the upload.
 - `POST /{id}/complete` checks every part against the declared size, joins them, then checks the joined size and that it
-  starts like a video. Parts missing: 409 `baby_video_incomplete` with their numbers. Not a video: 422, and it's erased.
+  starts like a video of its type (a whole MP4 or QuickTime header, and a brand on the list in `media.py`). Parts
+  missing: 409 `baby_video_incomplete` with their numbers. Not a video: 422, and it's erased.
 - `DELETE /{id}` stops an unfinished one. 410 anywhere means it's gone or expired: start again with a new id.
 
 The clip is an ordinary attachment that isn't `ready` until it completes, so who may see, attach or delete it is the rule
-photos already have. An unfinished one is its uploader's alone. An upload expires a week after the phone last asked for
-URLs. Its own cleanup job then erases it, and finishing completes that job, so cleanup can't reach a finished clip.
-`python -m app.baby_video_cleanup` counts unfinished uploads, and with `--apply` retries cleanups that gave up.
+photos already have. An unfinished one is its uploader's alone: every file route answers anyone else as if it
+didn't exist. An upload expires a week after the phone last asked for URLs. Its own cleanup job then erases it, and
+finishing completes that job, so cleanup can't reach a finished clip. Stopping one, or refusing it at the end, makes that
+same job due now, so there's only one to watch. `python -m app.baby_video_cleanup` counts unfinished uploads, and with
+`--apply` retries cleanups that gave up.
 
 For slice (b): JavaScript doesn't run while the app is suspended, so queue every part of a batch at once rather than one
 after the last. URLs last a week for this reason. Complete the clip and save its entry in the same wake: as with any file,
@@ -1090,12 +1093,18 @@ one that nothing uses for a week may be cleared.
 ### Allowance and cost
 
 `BABY_VIDEO_ALLOWANCE_GB`, 100 by default: about 28 hours at 1080p. It's per family, with a separate one for each personal
-space, and photos and papers keep their own 250 MB. At S3's $0.023 per GB a month, a full family costs about $2.30 a month
-and a typical 10 GB about $0.23. Sending costs almost nothing (an hour-long clip is about 220 requests, a tenth of a cent).
+space, and photos and papers keep their own 250 MB. It's checked on every way in: a new upload and a move answer 429
+`baby_video_storage_full`, and a restore 429 `no_room`. What's in Recently Deleted doesn't count, as with photos, though S3
+bills for it until its 30 days are up. At S3's $0.023 per GB a month, a full family costs about $2.30 a month and a
+typical 10 GB about $0.23. Sending costs almost nothing (an hour-long clip is about 220 requests, a tenth of a cent).
 Watching is the cost to keep an eye on from slice (c): $0.09 per GB after AWS's free 100 GB a month, or about $0.32 to
 watch that hour once.
 
 ### Turning it on
+
+The week-long URLs assume the API signs with a static IAM user key, as it does now. A URL signed with temporary
+credentials (an assumed role, or anything else from STS) stops working when they expire, whatever length it asked for. So
+before moving the API to a role, shorten `WINDOW` in `videos.py` or have the phone ask for URLs more often.
 
 1. Deploy, then apply migration 078 with its restore point.
 2. Give the API's AWS key `s3:AbortMultipartUpload` and `s3:ListMultipartUploadParts` on the bucket's objects, and
