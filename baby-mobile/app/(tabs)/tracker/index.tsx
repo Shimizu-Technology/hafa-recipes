@@ -137,7 +137,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
   };
   const addEvent = (key: string) => router.push({ pathname: "/edit", params: { kind: "event", day: key, ...(pushed && scope ? { child: scope } : {}) } }),
     pick = (key: string) => setPicked(key === today ? null : key),
-    logRow = (entry: (typeof rows)[number]) => <TimelineRow key={entry.id} record={entry} units={b.units} rows={care.all} day={day} timeZone={timezone} now={now} logged={familyLine(entry, care.all, b.state.bootstrap, b.owner)} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === entry.id)} waiting={waitingFiles(b.state, entry)} />,
+    logRow = (entry: (typeof rows)[number]) => <TimelineRow key={entry.id} record={entry} units={b.units} rows={care.all} day={day} timeZone={timezone} personalSpace={b.state.bootstrap?.personal_space_id} now={now} logged={familyLine(entry, care.all, b.state.bootstrap, b.owner)} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === entry.id)} waiting={waitingFiles(b.state, entry)} />,
     blank = (() => {
       if (future) return { title: "Nothing planned yet", body: "This day is still ahead. The calendar is where to add to it.", action: <HeaderPill title="Open the calendar" onPress={() => setView("month")} /> };
       const title = day === today ? "Nothing logged today" : "Nothing logged this day";

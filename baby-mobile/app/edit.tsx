@@ -1,5 +1,6 @@
-import { SpitUpFields } from "../components/spit-up";
-import { feedsBeforeSpitUp, spitUpCall, validSpitUpTime } from "../lib/spit-up";
+import { SpitUpFields, SpitUpGuidance } from "../components/spit-up";
+import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
+import { feedsBeforeSpitUp, spitUpCall, spitUpFlags, validSpitUpTime } from "../lib/spit-up";
 import { FeedTiming } from "../components/feed-timing";
 import { feedInterval, prepareFeed, timingForEdit } from "../lib/feed-timing";
 import { PhotoPreview } from "../components/photo-preview";
@@ -15,7 +16,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type BabyRecord, type Bootstrap, type Child, type DeviceState, type EditorDraft, type Kind, type LocalFile, type Mutation, type RecordData } from "@/lib/models";
 import { currentListRows, readAccessKey, readStillFits, observeRemovals, removedFrom } from "../lib/changes";
-import { replaceRecord, addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { replaceRecord, addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, mutationRecordId, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
@@ -130,7 +131,7 @@ export default function Edit() {
     // Photos being made ready from one big pick: how many are done, of how many.
     [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null);
   const spitUp = draft?.kind === "spit_up";
-  const autoFeed = useRef<string | null>(null);
+  const autoFeed = useRef<string | null>(null), spitUpRead = useRef<(() => Promise<BabyRecord[]>) | null>(null);
   const latest = useRef<EditorDraft | null>(null),
     // Where this draft is kept. A new concern's moves with its baby (`chooseBaby`), so it's a ref, not the route's.
     slotRef = useRef(openedSlot),
@@ -428,15 +429,19 @@ export default function Edit() {
           : entryMode ? { ...fresh(kind, (linkedBaby ?? startBaby) === null ? null : startingAbout(entryMode, liveState.bootstrap.children, linkedBaby ?? startBaby ?? liveState.selectedChild), entryMode === "photo" ? { moment: true } : door.concern ? { concern: true } : {}),
             ...(entryMode === "photo" ? { on_today: true } : {}), ...(door.first ? { first: true } : {}) }
           : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : params.moment ? { moment: true } : {});
-        if (made && d.kind === "spit_up") {
-          if (params.child && !linkedBaby) throw Error("That child’s profile is no longer available.");
-          const now = new Date(), today = dayKey(profileToday(now, timezone));
-          if (params.day && !realPastDay(params.day, today)) throw Error("Choose a date from today or earlier.");
-          if (params.day && params.day !== today) {
-            const { hour, minute } = zoneParts(now, timezone);
-            d.occurred_at = zonedInstant(params.day, hour, minute, timezone).toISOString();
+        if (d.kind === "spit_up" && !d.existing) {
+          const now = new Date(), today = dayKey(profileToday(now, timezone)), day = params.day ?? today;
+          if (made) {
+            if (params.child && !linkedBaby) throw Error("That child’s profile is no longer available.");
+            if (!realPastDay(day, today)) throw Error("Choose a date from today or earlier.");
+            if (day !== today) {
+              const { hour, minute } = zoneParts(now, timezone);
+              d.occurred_at = zonedInstant(day, hour, minute, timezone).toISOString();
+            }
+            d.data = { type: "spit_up", ...(params.feed ? { feed_id: params.feed } : {}) };
+          } else if (active && recordDay(d.occurred_at, timezone) !== day) {
+            setKeptNotice(`Your unfinished spit-up from ${friendlyTime(d.occurred_at, now, timezone)} is open as you left it. Save it, or discard it to start a new one.`);
           }
-          d.data = { type: "spit_up", ...(params.feed ? { feed_id: params.feed } : {}) };
         }
         // Add → Visit is the event form as a doctor's appointment, as its suggestion makes one.
         if (made && target) d = { ...testDraft(d, target.child_id), ...target };
@@ -1187,6 +1192,17 @@ export default function Edit() {
         return;
       }
       latest.current = null;
+      let callForSpitUp = false;
+      if (mutation.type === "save" && mutation.record.kind === "spit_up") {
+        const entry = mutation.record;
+        // Either flag is enough by itself. For a forceful vomit, give the eager read time to finish even after a quick Save.
+        const window = entry.data.type === "vomit" && !spitUpFlags(entry.data) && b.online !== false ? await spitUpRead.current?.() ?? [] : [];
+        const state = b.latest?.() ?? b.state, local = pendingRecords(state),
+          known = new Set([...local.map(row => row.id), ...state.outbox.map(mutationRecordId)]);
+        callForSpitUp = b.current() && spitUpCall(entry, [...local, ...window.filter(row => !known.has(row.id))]);
+      }
+      const showSpitUpCall = (openEntry: () => void) =>
+        Alert.alert(spitUpCallTitle, spitUpCallLine, [{ text: "OK", onPress: openEntry }], { cancelable: false });
       if (d.kind === "event") {
         const timezone = b.state.bootstrap!.profile.timezone, today = dayKey(profileToday(new Date(), timezone));
         toast(d.event_edit?.scope === "future" ? "Saved. This date and later ones changed."
@@ -1213,8 +1229,7 @@ export default function Edit() {
         });
         void b.sync();
         // From a quick log's Add photo & details she goes back where she tapped it: Today, Tracker's day, or under Add.
-        if (d.kind === "spit_up" && spitUpCall(mutation.record, b.records))
-          router.replace({ pathname: "/record/[id]", params: { id: d.id } });
+        if (callForSpitUp) showSpitUpCall(() => router.replace({ pathname: "/record/[id]", params: { id: d.id } }));
         else if (diaperDetails || d.kind === "spit_up") router.back();
         else router.dismissTo("/(tabs)/(today)");
         return;
@@ -1299,8 +1314,10 @@ export default function Edit() {
       );
       void b.sync();
       // New milestones and photos added from another page go back to the list that opened them.
+      const openEntry = () => router.dismissTo(shouldProcess ? "/(tabs)/library" : { pathname: "/record/[id]", params: { id: d.id } });
       if ((milestoneForm || (params.photo && params.moment)) && router.canGoBack()) router.back();
-      else router.dismissTo(shouldProcess ? "/(tabs)/library" : { pathname: "/record/[id]", params: { id: d.id } });
+      else if (callForSpitUp) showSpitUpCall(openEntry);
+      else openEntry();
   }
   function discard() {
     const state = b.latest?.() ?? b.state;
@@ -1498,7 +1515,7 @@ export default function Edit() {
   />;
   // A doctor question with several babies says whose it is before Save, not under a toggle (#1206).
   const detailsOnly = ["collection", "source"].includes(draft.kind) || (draft.kind === "question" && b.state.bootstrap!.children.length < 2),
-    detailsBaby = diaperDetails || milestoneForm || spitUp ? b.state.bootstrap!.children.find((one) => one.id === draft.child_id) : undefined,
+    detailsBaby = diaperDetails || milestoneForm || (spitUp && !params.assign) ? b.state.bootstrap!.children.find((one) => one.id === draft.child_id) : undefined,
     whoShown = <>
       {/* A milestone or quick diaper from a child's page stays with that child. */}
       {detailsBaby ? <Copy kind="small">{`For ${assignmentLabel(detailsBaby, b.state.bootstrap!)}`}</Copy>
@@ -1987,6 +2004,7 @@ export default function Edit() {
       {(draft.existing ? hasEdits || !!logFormProblem.current : keeps(draft)) &&
         <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={discard} />}
       {deleteButton}
+      {spitUp && <SpitUpGuidance entry={draft} read={spitUpRead} />}
     </Screen>
   );
 }

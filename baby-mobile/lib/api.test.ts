@@ -1229,3 +1229,9 @@ it("keeps existing care reads working on an API that rejects the new record kind
   expect(new URL(String(transport.mock.calls[1][0])).searchParams.get("child_id")).toBe("juniper");
   await expect(api.records({ kinds: ["spit_up"] })).resolves.toEqual({ items: [], total: 0, has_more: false });
 });
+
+it.each(["Choose a feed of the same baby", "Unrelated validation"])("classifies the API's spit-up link refusal: %s", async detail => {
+  const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ detail }, { status: 422 }));
+  const api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+  await expect(api.save(row, 1)).rejects.toMatchObject({ status: 422, reason: detail.startsWith("Choose") ? "spit_up_link" : undefined });
+});

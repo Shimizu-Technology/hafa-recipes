@@ -64,13 +64,14 @@ import Tracker, { TrackerContent } from "../app/(tabs)/tracker/index";
 import Day from "../app/day";
 import { TimelineRow, timelineDetail } from "../components/tracker-day";
 import { TrackerStats } from "../components/tracker-stats";
-import { timelineKinds } from "./tracker";
+import { timelineKinds, dayTotals } from "./tracker";
+import { otherDays } from "./care-days";
 import { setStatsChoice } from "./stats-choice";
 import { ChildFilter } from "@/components/child-filter";
 
 const now = new Date("2026-11-04T03:00:00.000Z"); // Wednesday Nov 4, 1 PM in Guam
 let renderer: ReactTestRenderer | undefined;
-const row = (id: string, kind: "feeding" | "diaper" | "sleep" | "journal", occurred_at: string, data: BabyRecord["data"] = {}, body = "") =>
+const row = (id: string, kind: "feeding" | "diaper" | "sleep" | "journal" | "spit_up", occurred_at: string, data: BabyRecord["data"] = {}, body = "") =>
   optimisticRecord({ id, kind, title: kind === "journal" ? "First night" : "", body, child_id: kind === "journal" ? null : "baby", occurred_at, data });
 const screen = () => renderer!.root.findAll((n) => String(n.type) === "Screen")[0];
 const targets = () => renderer!.root.findAll((n) => String(n.type) === "Pressable");
@@ -981,4 +982,19 @@ describe("photos on the timeline (#977)", () => {
     expect(waiting.root.findByProps({ accessibilityRole: "button" }).props.accessibilityLabel).toContain("1 photo");
     expect(camera(waiting)).toHaveLength(1);
   });
+});
+
+it("marks a spit-up-only day from the server and from offline care totals", async () => {
+  const at = "2026-11-02T02:00:00Z", only = row("only", "spit_up", at, { type: "spit_up", size: "small" });
+  mock.baby.api = { records: vi.fn(async ({ kinds }: { kinds: string[] }) => ({ items: kinds.includes("spit_up") ? [only] : [], has_more: false })) };
+  mock.others = await otherDays(mock.baby, "baby", "2026-11-01", "2026-11-07", "Pacific/Guam");
+  await mount();
+  expect(target("Monday, November 2")?.props.accessibilityLabel).toContain("has entries");
+  expect(dayTotals([only], "2026-11-02", "Pacific/Guam", now).dots).toContain("spit_up");
+});
+
+it("shows both the linked feed and the note in the timeline", () => {
+  const bottle = row("bottle", "feeding", "2026-11-02T02:00:00Z");
+  const spit = row("spit", "spit_up", "2026-11-02T02:10:00Z", { feed_id: bottle.id }, "After burping\nA second line");
+  expect(timelineDetail(spit, { rows: [spit, bottle], timeZone: "Pacific/Guam" })).toMatch(/^After feed at .* · After burping$/);
 });

@@ -230,6 +230,6 @@ export const spitUpIntake = "Spit-up can look like more than it is. Intake stays
 // Newborn reference: https://www.uwmedicine.org/sites/stevie/files/2018-11/Newborn-Warning-Signs-English.pdf
 // Emergency signs: https://www.seattlechildrens.org/conditions/a-z/emergency-symptoms-not-to-miss/
 export const spitUpCallTitle = "Call your pediatrician now";
-export const spitUpCallLine = "Call for blood, green or yellow vomit, or repeated forceful vomiting. Call right away if your baby can’t keep feeds down, seems unwell, or has fewer wet diapers. Mention poor weight gain.";
+export const spitUpCallLine = "Call for blood, green or yellow spit-up or vomit, or repeated forceful vomiting. Call right away if your baby can’t keep feeds down, seems unwell, or has fewer wet diapers. Mention poor weight gain.";
 export const spitUpFeedWarning = "Forceful vomiting within 15–30 minutes of every feed can be a sign of pyloric stenosis and needs prompt medical care.";
 export const spitUpEmergency = "Call 911 if your baby is choking and can’t breathe, turns blue, or goes limp.";

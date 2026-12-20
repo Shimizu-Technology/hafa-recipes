@@ -106,6 +106,7 @@ import {
   withoutOwnVisit,
   withoutFollowedVisit,
   withoutBottle,
+  withoutFeed,
 } from "./outbox";
 import { keepTakenOff } from "./visit-papers";
 import { revokeShareSession } from "./share-session-state";
@@ -1076,22 +1077,21 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 const refused = failure instanceof ApiError && !failure.local && !(failure instanceof MovedError),
                   strip = refused && (value.kind === "journal" || herLog(value)) && "own_event_id" in value.data && failure.status === 422 && failure.reason !== "related_space" ? withoutOwnVisit
                     : refused && value.kind === "event" && "from_visit" in value.data && (failure.status === 422 && failure.reason === "related_space" || failure.status === 404) ? withoutFollowedVisit
-                    // A leftover feed whose bottle is gone (the other phone deleted it, Undo took it back, or it moved) saves
-                    // without the link, as what she drank, rather than sitting refused for good.
-                    : refused && value.kind === "feeding" && "from_bottle" in value.data && failure.status === 422 && failure.reason === "bottle_link" ? withoutBottle : undefined;
-                // A gone bottle never comes back for this feed, so the feed without it is what the queue keeps, before it's
-                // sent: if that lands and the reply is lost, the next pass sends the same thing and it settles, rather than
-                // the linked original meeting its own saved copy as a conflict.
-                if (strip === withoutBottle && current())
-                  await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.type === "save" && m.record.id === value.id ? { ...m, record: withoutBottle(m.record) } : m)) }));
-                // The bottle link is already gone from what's queued, so a refusal of the feed without it is that refusal.
+                    : refused && value.kind === "feeding" && "from_bottle" in value.data && failure.status === 422 && failure.reason === "bottle_link" ? withoutBottle
+                    : refused && value.kind === "spit_up" && value.data.feed_id && failure.status === 422 && failure.reason === "spit_up_link" ? withoutFeed : undefined;
+                const lostFeedLink = strip === withoutBottle || strip === withoutFeed;
+                const stripQueued = (s: DeviceState) => ({ ...s, outbox: s.outbox.map(m =>
+                  strip && m.type === "save" && m.record.id === value.id && (strip !== withoutFeed || m.record.data.feed_id === value.data.feed_id)
+                    ? { ...m, record: strip(m.record) } : m) });
+                // Keep the unlinked payload before sending it, so a lost reply retries the same write.
+                if (lostFeedLink && current()) await commit(stripQueued);
                 const bare = strip && current()
                   ? await api.save(feedEdit(strip(value)), fenceOf(next)).catch((again) => {
-                    throw again instanceof ApiError && !again.local && !(again instanceof MovedError) && (again.status === 422 || strip === withoutFollowedVisit && again.status === 404) && strip !== withoutBottle ? failure : again;
+                    throw again instanceof ApiError && !again.local && !(again instanceof MovedError) && (again.status === 422 || strip === withoutFollowedVisit && again.status === 404) && !lostFeedLink ? failure : again;
                   }) : undefined;
                 if (bare) {
                   result = bare;
-                  await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.type === "save" && m.record.id === value.id ? { ...m, record: strip!(m.record) } : m)) }));
+                  await commit(stripQueued);
                 } else {
                   if (next.sleep_end && failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && [404, 409].includes(failure.status) && current()) {
                     // Gone means the other phone deleted the sleep while this End was held. A purge while the read was out can't be undone by its answer.

@@ -850,6 +850,9 @@ it("shows separate spit-up stats and day bars when the API supplies them", async
   const bar = bars().find(node => node.props.accessibilityLabel.includes("3 spit-ups"))!;
   await act(async () => bar.props.onPress());
   expect(onDay).toHaveBeenCalledWith(today, null);
+  const open = renderer!.root.find((node) => String(node.type) === "Pressable" && node.props.accessibilityLabel === "View all Spit-ups");
+  await act(async () => open.props.onPress());
+  expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: expect.objectContaining({ kind: "spit_up", child: "baby" }) });
 });
 
 describe("one day at a time", () => {

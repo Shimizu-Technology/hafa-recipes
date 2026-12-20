@@ -69,6 +69,7 @@ export const familyFileMessage = `${familyFileDetail}.`;
 export const seriesLimitMessage = `${seriesLimit}. Delete one you no longer need, or save this one without repeating.`;
 /** The API's one refusal of a leftover feed's `from_bottle` (lifecycle.BOTTLE_LINK). */
 export const bottleLinkDetail = "Choose a formula bottle for the same baby";
+const spitUpLinkDetail = "Choose a feed of the same baby";
 /** Fixed server-owned 422 messages that tell the parent what to do next. Any other detail stays private. */
 const knownDetails = new Set([
   "Add the birth date to see what is relevant now",
@@ -119,7 +120,7 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly local = false,
-    readonly reason?: "related_space" | "parents_visit" | "bottle_link",
+    readonly reason?: "related_space" | "parents_visit" | "bottle_link" | "spit_up_link",
     /** The API's own `detail.code`, for the answers a screen acts on (Recently Deleted's, `trashRefusals`). */
     readonly code?: string,
     /** For a Recently Deleted question (`restoreQuestion`), the API's `detail`, which that screen reads field by field. */
@@ -375,7 +376,7 @@ export function createBabyApi(
         if (response.status === 401) reportSignIn(true);
         // Only this exact server-owned code selects a fixed local message.
         // Never reflect arbitrary backend/provider detail into private screens.
-        let dailyLimit = false, relatedSpace = false, parentsVisit = false, bottleLink = false,
+        let dailyLimit = false, relatedSpace = false, parentsVisit = false, bottleLink = false, spitUpLink = false,
           known = "", refusal = "", code = "", question: unknown;
         const trash = path.startsWith("/trash/") && [403, 409, 410, 429].includes(response.status);
         if (trash) {
@@ -405,6 +406,7 @@ export function createBabyApi(
             relatedSpace = error?.detail === "Related items must be in the same Baby space";
             // A leftover feed's bottle that's gone, moved or no longer a formula bottle (#1289): the outbox saves it without the link.
             bottleLink = error?.detail === bottleLinkDetail;
+            spitUpLink = error?.detail === spitUpLinkDetail;
             known = knownDetails.has(error?.detail) ? error.detail : "";
             refusal = sourceRefusalMessages[error?.detail?.code] ?? "";
           } catch (failure) {
@@ -495,7 +497,7 @@ export function createBabyApi(
                                 ? askFailedMessage
                                 : "Håfa Baby could not save this change. It is safe on this phone. Retry later."
                             : "Håfa Baby could not accept this change. Review its details before retrying.");
-        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : bottleLink ? "bottle_link" : undefined, code || undefined, question);
+        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : bottleLink ? "bottle_link" : spitUpLink ? "spit_up_link" : undefined, code || undefined, question);
       }
       if (response.status === 204) {
         reportSignIn(false);

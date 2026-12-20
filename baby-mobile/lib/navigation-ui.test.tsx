@@ -112,7 +112,7 @@ import { Grouped, Notice, Screen } from "../components/ui";
 import AskEntry from "../app/ask-entry";
 import AskTab from "../app/(tabs)/ask/index";
 import { ApiError } from "./api";
-import { emptyState, optimisticRecord } from "./models";
+import { emptyState, optimisticRecord, type BabyRecord } from "./models";
 import { getDockedFooterHeight } from "./bottom-overlay";
 import { recordMenuTitle } from "../components/record-menu";
 import { clearSearches, pruneSearches } from "./journal-search";
@@ -1736,4 +1736,30 @@ it("docks a form's Save below the page instead of over its end, still lifting to
   expect(getDockedFooterHeight()).toBe(90);
   await act(async () => renderer!.unmount()); renderer = undefined;
   expect(getDockedFooterHeight()).toBe(0);
+});
+
+it.each(["feeding", "spit_up"] as const)("keeps Add a photo in place on a %s when spit-ups load", async kind => {
+  const entry: BabyRecord = {
+    ...row("entry", "feeding"), kind, child_id: "baby", occurred_at: "2026-11-02T02:00:00Z", body: "After burping",
+    data: kind === "feeding" ? { method: "bottle", amount: 90, unit: "ml" } : { type: "vomit", size: "half" },
+  };
+  const events: BabyRecord[] = [1, 2].map(hour => ({ ...entry, id: `other-${hour}`, kind: "spit_up",
+    occurred_at: `2026-11-02T0${2 + hour}:00:00Z`, data: { type: "vomit", size: "half", feed_id: entry.id } }));
+  let answer!: (result: unknown) => void;
+  mock.baby.api.records = vi.fn(() => new Promise(resolve => { answer = resolve; }));
+  mock.baby.state = { ...mock.baby.state, records: [entry], bootstrap: { ...mock.baby.state.bootstrap, children: [{ id: "baby", name: "Juniper", birth_date: "2026-10-05" }] } };
+  mock.baby.records = [entry];
+  mock.baby.commit = async (change: any) => { mock.baby.state = change(mock.baby.state); mock.baby.records = mock.baby.state.records; };
+  mock.params = { id: entry.id };
+  await mount(<RecordDetail />);
+  await expectNothingAboveMoves(renderer!, root => root.findAllByType("AnimatedPressable" as React.ElementType).find(n => n.props.accessibilityLabel === "Add a photo"), () => {
+    answer({ items: events, total: 2, has_more: false });
+  });
+  expect(renderer!.root.findAllByType("Text" as React.ElementType).map(n => n.props.children)).toContain(kind === "feeding" ? "Vomited about half" : "Call your pediatrician now");
+});
+
+it("names an empty Spit-ups filter", async () => {
+  mock.params = { filter: "spit_up" };
+  await mount(<CareLogs />);
+  expect(renderer!.root.findAllByType("Text" as React.ElementType).map(n => n.props.children)).toContain("No spit-ups logged yet");
 });

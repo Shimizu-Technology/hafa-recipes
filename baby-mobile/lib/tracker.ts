@@ -158,7 +158,8 @@ export function dayTotals(rows: readonly BabyRecord[], key: string, timeZone?: s
     diapers: { count: diapers.length, pee: diapers.filter((row) => row.data.type === "wet" || row.data.type === "both").length,
       poo: diapers.filter((row) => row.data.type === "dirty" || row.data.type === "both").length, dry: diapers.filter((row) => row.data.type === "dry").length },
     sleep: { total_minutes: minutes },
-    dots: [count && "feeding", diapers.length && "diaper", (minutes || today.some((row) => row.kind === "sleep" && !row.data.end_at)) && "sleep"].filter(Boolean) as string[],
+    dots: [count && "feeding", diapers.length && "diaper", (minutes || today.some((row) => row.kind === "sleep" && !row.data.end_at)) && "sleep",
+      today.some((row) => row.kind === "spit_up") && "spit_up"].filter(Boolean) as string[],
   };
 }
 

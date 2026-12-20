@@ -1217,6 +1217,7 @@ export function Row({
   hint,
   numericTitle = false,
   numericDetail = false,
+  expanded,
   leading,
   thumb,
   wrap = false,
@@ -1245,6 +1246,7 @@ export function Row({
   hint?: string;
   numericTitle?: boolean;
   numericDetail?: boolean;
+  expanded?: boolean;
 }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
   const firstLineHeight = typeScale.headline.lineHeight * fontScale;
@@ -1284,7 +1286,7 @@ export function Row({
   </>;
   const label = [title, detail].filter(Boolean).join(". ");
   const main = onPress
-    ? <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} onPress={onPress} style={box}>{content}</PressTarget>
+    ? <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={box}>{content}</PressTarget>
     : <View accessible accessibilityRole="text" accessibilityLabel={label} style={box}>{content}</View>;
   // Sibling controls keep tapping and VoiceOver activation separate from row navigation.
   return thumb ? <View>{main}<View style={{ position: "absolute", right: 16, top: 14, marginTop: iconTop }}>{thumb}</View></View> : main;

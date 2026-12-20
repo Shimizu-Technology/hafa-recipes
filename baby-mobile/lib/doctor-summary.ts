@@ -276,7 +276,7 @@ const longDay = (key: string) => keyDate(key).toLocaleDateString(undefined, { mo
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const bottle = (oz: number, ml: number) => [oz && `${oz} oz`, ml && `${ml} mL`].filter(Boolean).join(", ");
 
-const logged = (day: StatsDay) => day.feeding.count + day.diapers.count + day.sleep.total_minutes + day.contractions.count + day.kicks.sessions > 0;
+const logged = (day: StatsDay) => day.feeding.count + day.diapers.count + day.sleep.total_minutes + day.contractions.count + day.kicks.sessions + (day.spit_ups?.count ?? 0) > 0;
 /** A blank cell means nothing logged there, never a zero, and a column nobody has isn't drawn. */
 const shownIf = (value: number, text: string | number = value) => (value ? String(text) : "");
 const columns: { title: string; cell: (day: StatsDay) => string }[] = [

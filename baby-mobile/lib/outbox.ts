@@ -351,27 +351,27 @@ export const visitLinkWords = (kind: string) => (kind === "growth" ? measureLink
 const visitLinkStop = (error?: string) => error === visitLinkMessage || error === measureLinkMessage || error === shotLinkMessage;
 /** A stop Sync asks her to review: a baby or visit link that can't follow. Retrying alone never clears it. */
 export const reviewStop = (error?: string) => visitLinkStop(error) || !!error?.startsWith(privateBabyPrefix);
-/** A new diaper save that carries photos: the only change that can go on without them. */
-const newDiaperWithPhotos = (m: Mutation): m is Extract<Mutation, { type: "save" }> =>
-  m.type === "save" && m.record.kind === "diaper" && !m.record.revision && !m.gone && !m.left_space &&
+/** A new diaper or spit-up save whose details can go on without its photos. */
+const newCareWithPhotos = (m: Mutation): m is Extract<Mutation, { type: "save" }> =>
+  m.type === "save" && (m.record.kind === "diaper" || m.record.kind === "spit_up") && !m.record.revision && !m.gone && !m.left_space &&
     !m.conflict && !m.localOnly && !m.draft_only && !!(m.files.length || m.record.data.attachment_ids?.length);
-/** A parent's offline diaper may still be waiting when they become a caregiver.
+/** A parent's offline diaper or spit-up may still be waiting when they become a caregiver.
  * Never remove the photos or send a different payload without an explicit choice. */
 export function blockedDiaperPhotos(state: DeviceState, m: Mutation): boolean {
-  return newDiaperWithPhotos(m) && !!m.space_id && familySpaces(state.bootstrap).some(space => space.id === m.space_id &&
+  return newCareWithPhotos(m) && !!m.space_id && familySpaces(state.bootstrap).some(space => space.id === m.space_id &&
       space.role === "caregiver" && space.generation === m.generation);
 }
-/** What a new diaper's photo upload stopped with when the family's storage or today's uploads are used up. */
+/** What a care photo upload stopped with when the family's storage or today's uploads are used up. */
 export const photoLimitWords: Record<PhotoLimit, string> = {
   baby_storage_full: "Baby file storage is full. Free up space and retry, or send the details without photos.",
   baby_daily_files: "Today’s photo limit is reached. You can retry tomorrow or send the details without photos.",
 };
-/** The upload limit a new diaper with photos stopped on, if that's what stopped it. Other kinds and edits keep their own handling. */
+/** The upload limit that stopped a new care log eligible to go without photos. */
 export const diaperPhotoLimit = (m: Mutation, status: number, code?: string): PhotoLimit | undefined =>
-  status === 429 && (code === "baby_storage_full" || code === "baby_daily_files") && newDiaperWithPhotos(m) ? code : undefined;
-/** A stopped diaper Sync may offer to send without its photos, only once she confirms. */
+  status === 429 && (code === "baby_storage_full" || code === "baby_daily_files") && newCareWithPhotos(m) ? code : undefined;
+/** Sync may offer to send a stopped care log without its photos, once she confirms. */
 export const diaperPhotosStopped = (state: DeviceState, m: Mutation) =>
-  newDiaperWithPhotos(m) && !!m.error && (!!m.photo_limit || blockedDiaperPhotos(state, m));
+  newCareWithPhotos(m) && !!m.error && (!!m.photo_limit || blockedDiaperPhotos(state, m));
 
 export function diaperWithoutPhotos(state: DeviceState, reviewed: Mutation): DeviceState {
   const m = state.outbox.find(row => row.id === reviewed.id);
@@ -438,6 +438,12 @@ export function withoutFollowedVisit<T extends { data: RecordData }>(record: T):
 export function withoutBottle<T extends { data: RecordData }>(record: T): T {
   if (!("from_bottle" in record.data)) return record;
   const { from_bottle: _, ...data } = record.data;
+  return { ...record, data };
+}
+/** The spit-up, including any red flags, still saves when its feed is gone. */
+export function withoutFeed<T extends { data: RecordData }>(record: T): T {
+  if (!("feed_id" in record.data)) return record;
+  const { feed_id: _, ...data } = record.data;
   return { ...record, data };
 }
 /** Only personal-space writes can be recovered as private copies. */
@@ -1084,22 +1090,17 @@ export function heldUntil(change: Mutation, now = Date.now()) {
   return until > now ? until : 0;
 }
 /**
- * Whether a change waits on one queued before it: on the same record, or, for a feed from a bottle's leftover, the save of
- * that bottle, so the API has the bottle before the feed that links to it. That second wait isn't a chain: discarding or
- * undoing the bottle never takes the feed with it, which then saves without its link (`withoutBottle`). It lasts through
- * the bottle's Undo and its retries, not once the bottle's save has stopped (refused, in conflict, kept on this phone, or
- * for a family she left): what the baby drank still goes, and the API keeps the link only if it has the bottle.
+ * A save waits on earlier changes to the same record and on the save of a feed it links to. A linked feed's Undo or
+ * retries keep the wait open. If its save stops or is discarded, the dependent entry continues and can save without the link.
  */
 export function waitingForEarlier(outbox: Mutation[], change: Mutation) {
-  const ids = mutationRecordIds(change), bottle = change.type === "save" ? change.record.data.from_bottle ?? (change.record.kind === "spit_up" ? change.record.data.feed_id : undefined) : undefined,
+  const ids = mutationRecordIds(change), feed = change.type === "save" ? change.record.data.from_bottle ?? (change.record.kind === "spit_up" ? change.record.data.feed_id : undefined) : undefined,
     earlier = outbox.slice(0, outbox.findIndex((m) => m.id === change.id));
-  // A leftover waits for its bottle's save, but only while that save can still go: from the first of the bottle's
-  // changes that stopped (refused, in conflict, kept on this phone, or for a family she left), its later edits queue
-  // behind that one for good, so the leftover goes on and saves without the link if the API can't keep it.
-  const stopped = bottle ? earlier.findIndex((m) => mutationRecordIds(m).includes(bottle) && (!!m.error || !!m.conflict || !!m.localOnly || !!m.left_space)) : -1,
-    live = bottle ? (stopped < 0 ? earlier : earlier.slice(0, stopped)) : [];
+  // Any edits behind the linked feed's first stopped change are stuck behind it too.
+  const stopped = feed ? earlier.findIndex((m) => mutationRecordIds(m).includes(feed) && (!!m.error || !!m.conflict || !!m.localOnly || !!m.left_space)) : -1,
+    live = feed ? (stopped < 0 ? earlier : earlier.slice(0, stopped)) : [];
   return earlier.some((m) => mutationRecordIds(m).some((id) => ids.includes(id))) ||
-    live.some((m) => m.type === "save" && m.record.id === bottle);
+    live.some((m) => m.type === "save" && m.record.id === feed);
 }
 /**
  * A feed, sleep or diaper log, or a tap on a running one, without attached files: small, about one record only, and

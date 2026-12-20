@@ -11,6 +11,7 @@ type Event = Pick<BabyRecord, "id" | "child_id" | "occurred_at" | "data">;
 const hour = 3_600_000;
 export function spitUpWindow(at: string, hoursBefore: number, hoursAfter = 0) {
   const time = Date.parse(at);
+  if (!Number.isFinite(time)) return undefined;
   return { occurred_from: new Date(time - hoursBefore * hour).toISOString(), occurred_to: new Date(time + hoursAfter * hour + 1).toISOString() };
 }
 
@@ -26,9 +27,9 @@ export function spitUpFeedId(event: Event, feeds: readonly BabyRecord[], existin
   return feedsBeforeSpitUp(feeds, event).find((feed) => Date.parse(feed.occurred_at) >= Date.parse(event.occurred_at) - 2 * hour)?.id ?? null;
 }
 
-export function linkedToFeed(event: BabyRecord, feed: BabyRecord) {
+export function linkedToFeed(event: BabyRecord, feed: BabyRecord, personalSpace?: string | null) {
   return event.kind === "spit_up" && feed.kind === "feeding" && !!event.child_id &&
-    event.child_id === feed.child_id && event.space_id === feed.space_id && event.data.feed_id === feed.id;
+    event.child_id === feed.child_id && (event.space_id ?? personalSpace) === (feed.space_id ?? personalSpace) && event.data.feed_id === feed.id;
 }
 
 /** Family release only. Exact health wording needs clinician review before public release, as in fever-call.ts. */
@@ -48,12 +49,13 @@ export function spitUpCall(event: Event, rows: readonly BabyRecord[]) {
 }
 
 export function validSpitUpTime(at: string, now = Date.now()) {
-  return Number.isFinite(Date.parse(at)) && Date.parse(at) <= now;
+  const time = Date.parse(at);
+  return Number.isFinite(time) && time <= now + 60_000;
 }
 
-export function spitUpFeedDetail(record: BabyRecord, rows: readonly BabyRecord[], clock: (at: string) => string) {
+export function spitUpFeedDetail(record: BabyRecord, rows: readonly BabyRecord[], clock: (at: string) => string, personalSpace?: string | null) {
   if (!record.child_id || !record.data.feed_id) return "";
-  const feed = rows.find(row => row.id === record.data.feed_id && linkedToFeed(record, row));
+  const feed = rows.find(row => row.id === record.data.feed_id && linkedToFeed(record, row, personalSpace));
   return feed ? `After feed at ${clock(feed.occurred_at)}` : "Linked feed";
 }
 

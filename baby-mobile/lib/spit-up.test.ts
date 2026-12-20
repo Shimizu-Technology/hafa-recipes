@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type Mutation } from "./models";
-import { addMutation, pendingRecords, waitingForEarlier } from "./outbox";
+import { addMutation, diaperPhotoLimit, diaperWithoutPhotos, pendingRecords, waitingForEarlier } from "./outbox";
 import { caregiverCanWrite } from "./spaces";
 import { matchesStat } from "./stat-details";
 import { clockIn, dayTotals, zonedInstant } from "./tracker";
@@ -93,4 +93,34 @@ describe("a spit-up entry", () => {
     expect(spitUpCountsLine(counts)).toBe("1 spit-up · 1 vomit · 1 most of a feed · 1 with blood or green/yellow");
     expect(spitUpCountsLine()).toBe("");
   });
+});
+
+it("accepts the same one-minute clock tolerance as other care logs", () => {
+  expect(validSpitUpTime(at, Date.parse(at) - 60_000)).toBe(true);
+  expect(validSpitUpTime(at, Date.parse(at) - 60_001)).toBe(false);
+});
+
+it("does not throw or make a time window from an unreadable timestamp", () => {
+  expect(spitUpWindow("invalid", 24, 24)).toBeUndefined();
+});
+
+it("links legacy personal-space rows but keeps family spaces separate", () => {
+  const feed = row("feed", "feeding"), linked = { ...event, data: { ...event.data, feed_id: feed.id } };
+  expect(linkedToFeed(linked, { ...feed, space_id: "personal" }, "personal")).toBe(true);
+  expect(linkedToFeed({ ...linked, space_id: "personal" }, feed, "personal")).toBe(true);
+  expect(linkedToFeed(linked, { ...feed, space_id: "other" }, "personal")).toBe(false);
+});
+
+it("lets a parent send a flagged vomit without photos after storage fills up", () => {
+  const save: Extract<Mutation, { type: "save" }> = { id: "save", type: "save", generation: 1, record: { ...event, revision: 0, data: { ...event.data, blood: true } },
+    files: [{ id: "photo", name: "photo.jpg", mime_type: "image/jpeg", uri: "file:///photo.jpg", size: 12 }] };
+  expect(diaperPhotoLimit(save, 429, "baby_storage_full")).toBe("baby_storage_full");
+  const stopped = { ...save, error: "Storage is full", photo_limit: "baby_storage_full" as const };
+  const state = { ...emptyState(), outbox: [stopped], bootstrap: {
+    generation: 1, active: true, ai_available: false, children: [{ id: "juniper", name: "Juniper", revision: 1 }],
+    profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false },
+  } };
+  const next = diaperWithoutPhotos(state, stopped);
+  expect(next.outbox[0]).toMatchObject({ files: [], record: { data: { type: "vomit", blood: true } } });
+  expect(next.outbox[0].error).toBeUndefined();
 });

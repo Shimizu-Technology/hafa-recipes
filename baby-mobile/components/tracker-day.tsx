@@ -56,7 +56,7 @@ const timeOf = (iso: string, timeZone?: string | null) => {
 };
 
 /** The second line of a timeline row: what the title doesn't already say. */
-export function timelineDetail(record: BabyRecord, { rows = [record], day, timeZone, now = new Date() }: { rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; now?: Date } = {}) {
+export function timelineDetail(record: BabyRecord, { rows = [record], day, timeZone, personalSpace, now = new Date() }: { rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; personalSpace?: string | null; now?: Date } = {}) {
   const carried = !!day && record.kind === "sleep" && recordDay(record.occurred_at, timeZone) !== day ? "Began the day before" : "";
   if (record.kind === "sleep" && record.data.end_at) return [carried, `${timeOf(record.occurred_at, timeZone)} to ${timeOf(record.data.end_at, timeZone)}`].filter(Boolean).join(" · ");
   if (carried) return carried;
@@ -64,13 +64,14 @@ export function timelineDetail(record: BabyRecord, { rows = [record], day, timeZ
   if (progress === "running") return runningFeedLabel(record, "Still feeding? Add when it ended", now);
   if (progress === "no_end") return "No end time";
   if (record.kind === "contraction") return contractionDetail(record, now);
-  if (record.kind === "spit_up") return spitUpFeedDetail(record, rows, time => timeOf(time, timeZone)) || record.body.trim().split("\n")[0];
+  const note = record.body.trim().split("\n")[0] ?? "";
+  if (record.kind === "spit_up") return [spitUpFeedDetail(record, rows, time => timeOf(time, timeZone), personalSpace), note].filter(Boolean).join(" · ");
   if (record.kind === "kick_session") return kickDetail(record, now);
-  return record.body.trim().split("\n")[0] ?? "";
+  return note;
 }
 
 /** One thing that happened: when, what, and a way in to change it. */
-export function TimelineRow({ record, rows, day, timeZone, pending, now, logged, waiting, units }: { record: BabyRecord; rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; pending?: boolean; now: Date; units?: DisplayUnits; logged?: string;
+export function TimelineRow({ record, rows, day, timeZone, personalSpace, pending, now, logged, waiting, units }: { record: BabyRecord; rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; personalSpace?: string | null; pending?: boolean; now: Date; units?: DisplayUnits; logged?: string;
   /** Photos queued for this entry and not on it yet, so one still uploading counts. */
   waiting?: readonly Pick<LocalFile, "mime_type">[] }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), when = datedOnly(record) ? "" : timeOf(record.occurred_at, timeZone), stacked = fontScale >= 1.5,
@@ -79,7 +80,7 @@ export function TimelineRow({ record, rows, day, timeZone, pending, now, logged,
     title = summary || (record.data.label ?? (named || kindName[record.kind])),
     // What she typed and any note on it, both, so a note never hides a reading.
     typed = summaryHoldsTitle(record.kind, record.title, summary) || record.title === title || (!!named && record.title === kindName.journal) ? "" : record.title,
-    said = timelineDetail(record, { rows, day, timeZone, now }),
+    said = timelineDetail(record, { rows, day, timeZone, personalSpace, now }),
     photos = photoWords(record, waiting),
     // A note or question with one line has that line as its title too, and says it once. Who logged it leads, and how
     // many photos it has comes next, so a long note can't push either past the two lines.

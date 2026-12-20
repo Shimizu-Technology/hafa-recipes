@@ -106,7 +106,7 @@ export function RecordRow({ record, pending = false, now, onPress, wrap, underDa
     // Before the words she wrote, so a long entry can't push who wrote it, or how many photos it has, past the two lines.
     familyLine(record, baby.records ?? [], bootstrap, baby.owner),
     photoWords(record, waiting),
-    record.kind === "spit_up" && spitUpFeedDetail(record, baby.records ?? [], time => clockIn(new Date(time), clock)),
+    record.kind === "spit_up" && spitUpFeedDetail(record, baby.records ?? [], time => clockIn(new Date(time), clock), bootstrap?.personal_space_id),
     preview,
     !tracker || quick ? "" : record.kind === "contraction" ? contractionDetail(record, now) : record.kind === "kick_session" ? kickDetail(record, now) : record.body.trim().split("\n")[0],
     dated ? keyDate(recordDay(record.occurred_at, bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })

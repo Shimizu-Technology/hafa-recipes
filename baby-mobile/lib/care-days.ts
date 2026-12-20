@@ -1,21 +1,20 @@
 import type { useBaby } from "./context";
 import type { Kind } from "./models";
 import { mutationRecordId, pendingRecords } from "./outbox";
-import { isCare } from "./care-format";
 import { dayRange, recordDay, timelineKinds } from "./tracker";
 
 type Account = Pick<ReturnType<typeof useBaby>, "api" | "state">;
 
 /** Over 30 a day, more than a month ever has. These kinds have no totals, so `/care/summary` doesn't put a dot on them. */
-const pageLimit = 100, pagesLimit = 12, otherKinds: readonly Kind[] = timelineKinds.filter((kind) => !isCare(kind));
+const pageLimit = 100, pagesLimit = 12, otherKinds: readonly Kind[] = timelineKinds.filter((kind) => kind !== "feeding" && kind !== "diaper" && kind !== "sleep");
 
-/** Which days in a range have something on them, from the API: its care days, and the days with notes or questions. */
+/** Which days in a range have entries, from care totals and the kinds those totals omit. */
 export async function careDays(b: Account, childId: string | null, first: string, last: string, timezone?: string | null, current = () => true) {
   const days = Object.fromEntries((await b.api.careSummary(first, last, childId)).days.map((day) => [day.date, day]));
   return { days, others: await otherDays(b, childId, first, last, timezone, current) };
 }
 
-/** The days holding notes, questions, contractions and kick sessions, and which records put them there. */
+/** Days holding notes, questions, spit-ups, contractions or kicks, and the records that put them there. */
 export async function otherDays(b: Account, childId: string | null, first: string, last: string, timezone?: string | null, current = () => true) {
   const { from } = dayRange(first, timezone), { to } = dayRange(last, timezone), others = new Map<string, string[]>();
   for (let page = 0; page < pagesLimit; page++) {
@@ -34,7 +33,7 @@ export async function otherDays(b: Account, childId: string | null, first: strin
   return others;
 }
 
-/** Days holding a note or question not yet saved. Queued care goes through `dayOverlay`, with the rest of its day. */
+/** Days holding other entries on this phone. Feeds, diapers and sleep go through `dayOverlay`. */
 export function localOtherDays(b: Pick<Account, "state">, childId: string | null, timezone?: string | null) {
   return new Set(pendingRecords(b.state)
     .filter((row) => otherKinds.includes(row.kind) && (!childId || !row.child_id || row.child_id === childId))
@@ -52,7 +51,7 @@ export function otherDayMark(b: Pick<Account, "state">, childId: string | null, 
 
 /** The oldest care entry's day: usually the first day home. The list is newest first, so it's the last row of the total. */
 export async function firstCareDay(b: Account, childId: string | null, timezone?: string | null) {
-  const kinds = ["feeding", "sleep", "diaper"] as const,
+  const kinds = ["feeding", "sleep", "diaper", "spit_up"] as const,
     first = await b.api.records({ kinds, child_id: childId, include_general: false, limit: 1 });
   if (!first.total) return undefined;
   const last = first.total > 1 ? await b.api.records({ kinds, child_id: childId, include_general: false, limit: 1, offset: first.total - 1 }) : first;

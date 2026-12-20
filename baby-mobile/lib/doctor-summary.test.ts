@@ -1017,4 +1017,5 @@ it("includes spit-up counts and selected-day flags without listing a sibling's e
   const html = summaryHtml(page({ child: { name: "Juniper" }, stats, notes: logNotes }));
   expect(html).toContain("1 spit-up · 1 vomit · 1 most of a feed");
   expect(html).toContain("9:32 PM, Vomit · Green or yellow");
+  expect(html).toContain("<td>1 spit-up · 1 vomit · 1 most of a feed · 1 with blood or green/yellow</td>");
 });
