@@ -1108,6 +1108,43 @@ To roll back, turn the flag off: none can start, and any under way can still fin
 stay stored but list at size 0 and don't open, and only the lifecycle rule clears unfinished parts. Leave 078 in place; its
 revert refuses while any video exists.
 
+## Older children
+
+A school-age child should have a place for old memories and new milestones,
+visits, growth and questions alongside a newborn. The child’s home already
+leads with visits, shots, results and Doctor summary from age two. It links to
+the child’s journal and keeps the Birth record and early care history available.
+
+On iOS 26.5 against a disposable local API database, we added a newborn and a
+seven-year-old in the same account space. The older child’s school checkup
+reopened with the saved visit measurements. The photo picker stalled the iOS
+driver after we reached “Add a first.” The remaining tab, Birth day and chart
+findings come from source inspection and the chart tests. Shared-family
+membership and live Ask replies still need a device pass.
+
+Each row below is a separate PR of about 500 lines of code or fewer.
+
+| Area | What a parent sees on the baseline | Proposed PR |
+| --- | --- | --- |
+| Growth | A school-age measurement saves, then shows “Outside this chart.” Only the birth-to-two WHO chart is available. | **This PR.** Default to CDC stature, weight and BMI-for-age charts from the second birthday. Keep infant history on its own WHO chart. |
+| Today and Tracker | The profile shows an age in years, but the born-child defaults still lead with feeding, diapers and sleep. The care glance can say “No recent feed” for a school-age child. | Use age-aware defaults so appointments, memories and growth lead. Keep explicitly enabled trackers, running timers and older logs reachable for that child. |
+| Firsts and Journal | “Firsts & memories” opens the checklist at 5 years, the final CDC list. “Add a first” opens the Photo editor and picker. The profile also links to the child’s Journal. | Open to saved firsts for school-age children and offer a text-first “Add a milestone” with an optional photo. Keep earlier CDC checklists accessible as history. |
+| Doctor visits | Visits, results and numbers are reachable from the child’s page. Visit numbers still ask for “Length” and head circumference. | Offer the older child’s visit from Today and Tracker, and use standing height in the visit and growth forms at the measurement’s age. Keep notes and numbers linked to their visit. |
+| Profile setup | “Add a baby profile” defaults “Baby’s here” to today. A past birth date is accepted. Pregnancy due-date and live labor cues are gated by the current pregnancy. | Offer a born-child path that asks for their birthday first and leaves newborn questions optional. Keep the birth-date link and the historical Birth record easy to find. |
+| Birth history | Birth record and “At birth” are reachable. The historical Birth day editor still says “Tap each one as it happens” and its quick actions use the current time. | Give past Birth day entries a date-first editor so a parent can fill in older memories without creating a step dated today. Keep today’s quick labor logging intact. |
+| Saved | The library supports child filtering. Its timing empty state still explains pregnancy weeks and baby ages. | Lead with saved items and categories for a school-age child, with age-neutral timing copy where available. |
+| Ask | Child context is selectable. Profile prompt and safety wording still refer to “baby,” and some routes have infant-specific rules. | Start with age-aware wording and child-context tests. Review and evaluate age-specific safety routing in a separate PR with mixed-age siblings before enabling changes to it. |
+
+The school-age chart uses the 2000 CDC Growth Charts from the CDC’s National
+Center for Health Statistics. We read the
+[stature](https://www.cdc.gov/growthcharts/data/zscore/statage.csv),
+[weight](https://www.cdc.gov/growthcharts/data/zscore/wtage.csv) and
+[BMI](https://www.cdc.gov/growthcharts/data/zscore/bmiagerev.csv) LMS files on
+December 20, 2026. The [original data](https://www.cdc.gov/growthcharts/cdc-data-files.htm)
+are available free of charge. Use of these data and links does not imply
+endorsement of Håfa Baby or Shimizu Technology by CDC, ATSDR, HHS or the United
+States Government.
+
 ## Construction and ownership
 
 1. API core, models, additive migration, owner/revision/idempotency boundaries.

@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, type BabyRecord, type ChildDetails, type DeviceState } from "./models";
 
-const m = vi.hoisted(() => ({ seq: 0, focus: [] as (() => void)[], account: null as any, rows: [] as unknown[], push: vi.fn(), params: {} as { child?: string }, now: new Date("2027-02-10T02:00:00.000Z") }));
-vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
+const m = vi.hoisted(() => ({ seq: 0, focus: [] as (() => void)[], account: null as any, rows: [] as unknown[], push: vi.fn(), params: {} as { child?: string }, now: new Date("2027-02-10T02:00:00.000Z"), fontScale: 1 }));
+vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Line: "Line", Path: "Path", Text: "SvgText" }));
 vi.mock("expo-router", () => ({ router: { push: m.push, setParams: vi.fn() }, useLocalSearchParams: () => m.params, useFocusEffect: (effect: () => void) => { m.focus.push(effect); } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.account }));
@@ -28,14 +28,32 @@ const row = (data: Record<string, unknown>, at: string) => ({ id: at, kind: "gro
 let renderer: ReactTestRenderer | undefined;
 function setup(sex?: string | null) {
   const state: DeviceState = { ...emptyState(), selectedChild: "kid",
-    bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "kid", name: "Isla", birth_date: "2026-12-10", revision: 1, ...(sex === undefined ? {} : { details: { sex } as ChildDetails }) }], profile: { display_name: "K", timezone: "Pacific/Guam", ai_consent: false } } };
+    bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "kid", name: "Juniper", birth_date: "2026-12-10", revision: 1, ...(sex === undefined ? {} : { details: { sex } as ChildDetails }) }], profile: { display_name: "K", timezone: "Pacific/Guam", ai_consent: false } } };
   m.account = { state, commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { m.account.state = change(m.account.state); }) };
 }
 const mount = async () => { vi.useFakeTimers({ toFake: ["Date"], now: m.now }); await act(async () => { renderer = create(<Growth />); }); };
-const rows = () => renderer!.root.findAll((n) => String(n.type) === "Row").map((n) => n.props);
+const otherRows = () => renderer!.root.findAllByProps({ title: "Other saved measurements" })
+  .flatMap(section => section.findAll(node => String(node.type) === "Row")).map(node => node.props);
+const rows = () => {
+  const others = new Set(otherRows());
+  return renderer!.root.findAll(node => String(node.type) === "Row").map(node => node.props).filter(props => !others.has(props));
+};
 const words = () => JSON.stringify(renderer!.toJSON());
+const chart = () => renderer!.root.findByProps({ accessibilityRole: "image" });
+const ageRange = () => renderer!.root.findByProps({ label: "Age range" });
+const chooseMeasure = async (label: string) => {
+  const choice = renderer!.root.findAllByProps({ accessibilityRole: "radio" }).find(node => node.props.accessibilityLabel.startsWith(`${label},`));
+  expect(choice).toBeDefined();
+  await act(async () => choice!.props.onPress());
+};
+const openOther = async (title: string, id: string) => {
+  const reading = otherRows().find(props => props.title.includes(title));
+  expect(reading).toBeDefined();
+  await act(async () => reading!.onPress());
+  expect(m.push).toHaveBeenLastCalledWith({ pathname: "/record/[id]", params: { id } });
+};
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.push.mockReset(); m.focus = []; m.params = {}; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.push.mockReset(); m.focus = []; m.params = {}; m.fontScale = 1; m.now = new Date("2027-02-10T02:00:00Z"); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("draws no chart and gives no percentile until a chart is chosen, and still lists what was measured", async () => {
@@ -70,7 +88,7 @@ it("opens the baby a growth log or record names, whoever Today shows", async () 
   setup();
   m.account.state.bootstrap.children.push({ id: "twin", name: "Rae", birth_date: "2026-12-10", revision: 1 });
   await mount();
-  expect(renderer!.root.findByType("Screen" as never).props.subtitle).toBe("Isla");
+  expect(renderer!.root.findByType("Screen" as never).props.subtitle).toBe("Juniper");
   await act(async () => renderer!.unmount());
   m.params = { child: "twin" };
   await mount();
@@ -84,7 +102,7 @@ it("opened for a baby this account no longer sees, says so and never shows a sib
   m.params = { child: "gone" };
   await mount();
   expect(renderer!.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children).join("")).toContain("no longer available");
-  expect(words()).not.toContain("Isla");
+  expect(words()).not.toContain("Juniper");
   expect(words()).not.toContain("Rae");
   expect(renderer!.root.findAll((n) => String(n.type) === "ChildFilter")).toEqual([]);
 });
@@ -135,14 +153,128 @@ it("shows reviewed context with CDC attribution and non-endorsement", async () =
   expect(text).toContain("says less than");
 });
 
-it("marks what falls past 24 months without a percentile, and uses CDC's own words for why", async () => {
+it("shows an older child's CDC weight, height and BMI while keeping infant history available", async () => {
   setup("girl");
-  m.rows = [row({ weight: 13, weight_unit: "kg" }, "2029-01-20T02:00:00.000Z")];
-  m.now = new Date("2029-02-01T02:00:00.000Z");
+  Object.assign(m.account.state.bootstrap.children[0], { name: "Juniper", birth_date: "2019-12-10" });
+  m.rows = [
+    row({ weight: 23, weight_unit: "kg", length: 122, length_unit: "cm" }, "2026-12-10T02:00:00.000Z"),
+    row({ weight: 3.4, weight_unit: "kg" }, "2019-12-10T02:00:00.000Z"),
+  ];
   await mount();
-  expect(rows()[0].detail).toContain("Outside this chart");
-  expect(words()).toContain("At age 2 years, CDC recommends transitioning to the CDC Growth Charts.");
-  m.now = new Date("2027-02-10T02:00:00.000Z");
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].detail).toMatch(/7 years old.*percentile/);
+  expect(rows()[0].detail).not.toContain("Outside this chart");
+  const chart = () => renderer!.root.findByProps({ accessibilityRole: "image" });
+  await act(async () => chart().props.onLayout({ nativeEvent: { layout: { width: 340 } } }));
+  expect(words()).toContain("Age in years");
+  expect(words()).toContain("National Center for Health Statistics");
+  expect(renderer!.root.findAll((node) => String(node.type) === "Circle")).toHaveLength(1);
+
+  const choices = renderer!.root.findAllByProps({ accessibilityRole: "radio" });
+  expect(choices.map(node => node.props.accessibilityLabel)).toEqual([
+    expect.stringMatching(/^Weight, 23 kg/), expect.stringMatching(/^Height, 122 cm/), expect.stringMatching(/^BMI, 15.5 kg\/m²/),
+  ]);
+  await act(async () => choices[1].props.onPress());
+  expect(chart().props.accessibilityLabel).toMatch(/^Height chart.*percentile/);
+  await act(async () => choices[2].props.onPress());
+  expect(chart().props.accessibilityLabel).toMatch(/^BMI chart.*percentile/);
+  await act(async () => renderer!.root.findByProps({ label: "Age range", value: "cdc" }).props.onChange("who"));
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].detail).toMatch(/At birth.*percentile/);
+  expect(words()).toContain("Age in months");
+});
+
+it("plots head circumference on the second birthday and keeps later head readings editable from either age range", async () => {
+  setup("girl");
+  m.account.state.bootstrap.children[0].birth_date = "2024-12-10";
+  const birthday = row({ head: 48.5, head_unit: "cm" }, "2026-12-10T02:00:00Z"),
+    later = row({ head: 49, head_unit: "cm" }, "2027-01-10T02:00:00Z");
+  m.rows = [birthday, later];
+  await mount();
+  await act(async () => ageRange().props.onChange("who"));
+  await chooseMeasure("Head circumference");
+  expect(chart().props.accessibilityLabel).toMatch(/^Head circumference chart\. 1 measurement\. The latest is 48.5 cm, .*percentile/);
+  await act(async () => rows()[0].onPress());
+  expect(m.push).toHaveBeenLastCalledWith({ pathname: "/record/[id]", params: { id: birthday.id } });
+  await openOther("49 cm", later.id);
+  await act(async () => ageRange().props.onChange("cdc"));
+  await openOther("48.5 cm", birthday.id);
+  await openOther("49 cm", later.id);
+});
+
+it.each([true, false])("charts a Guam second-birthday checkup before Los Angeles midnight (cached %s)", async cached => {
+  setup("girl");
+  m.now = new Date("2026-12-09T20:00:00Z");
+  m.account.state.bootstrap.profile.timezone = "America/Los_Angeles";
+  m.account.state.bootstrap.children[0].birth_date = "2024-12-10";
+  const visit = { id: "visit", kind: "event", title: "2-year checkup", child_id: "kid", occurred_at: "2026-12-09T18:00:00Z",
+    data: { completed_test: true, timezone: "Pacific/Guam" } };
+  let finishLookup: (event: typeof visit) => void = () => undefined;
+  m.account.records = cached ? [visit] : [];
+  m.account.api = { record: () => new Promise<typeof visit>(resolve => { finishLookup = resolve; }) };
+  m.rows = [row({ weight: 12, weight_unit: "kg", event_id: visit.id }, visit.occurred_at)];
+  await mount();
+  expect(ageRange().props.options).toContainEqual(expect.objectContaining({ value: "cdc" }));
+  if (!cached) {
+    expect(ageRange().props.value).toBe("who");
+    expect(rows()[0].detail).toContain("Dec 9, 2026");
+    await expectNothingAboveMoves(renderer!, ageRange, () => finishLookup(visit));
+  }
+  expect(ageRange().props.value).toBe("cdc");
+  expect(chart().props.accessibilityLabel).toMatch(/1 measurement.*percentile/);
+  expect(rows()[0].detail).toMatch(/Dec 10, 2026.*2-year checkup/);
+  await expectNothingAboveMoves(renderer!, ageRange, () => ageRange().props.onChange("who"));
+  expect(chart().props.accessibilityLabel).toMatch(/1 measurement.*percentile/);
+  expect(rows()[0].detail).not.toContain("Outside this chart");
+});
+
+it("calls the comparison height on the CDC chart", async () => {
+  setup("girl");
+  m.account.state.bootstrap.children[0].birth_date = "2019-12-10";
+  m.rows = [row({ length: 122, length_unit: "cm" }, "2026-12-10T02:00:00Z"),
+    row({ weight: 23, weight_unit: "kg" }, "2027-01-10T02:00:00Z")];
+  await mount();
+  await chooseMeasure("Height");
+  expect(words()).toContain("No earlier height to compare with.");
+  expect(words()).toContain("entry has no height, so it isn’t compared.");
+});
+
+it("scrolls the age range chips at large Dynamic Type", async () => {
+  setup("girl");
+  m.account.state.bootstrap.children[0].birth_date = "2019-12-10";
+  m.fontScale = 1.29;
+  await mount();
+  expect(ageRange().props.scroll).not.toBe(true);
+  m.fontScale = 1.3;
+  await act(async () => renderer!.update(<Growth />));
+  expect(ageRange().props.scroll).toBe(true);
+});
+
+it("keeps the end labels on the CDC stature curves separated at standard and large text sizes", async () => {
+  setup("girl");
+  m.account.state.bootstrap.children[0].birth_date = "2019-12-10";
+  await mount();
+  await chooseMeasure("Height");
+  await act(async () => chart().props.onLayout({ nativeEvent: { layout: { width: 340 } } }));
+  for (const fontScale of [1, 1.6]) {
+    m.fontScale = fontScale;
+    await act(async () => renderer!.update(<Growth />));
+    const [p90, p97] = renderer!.root.findAll(node => String(node.type) === "SvgText" && node.props.textAnchor === undefined
+      && ["90", "97"].includes(node.props.children)).map(node => node.props);
+    expect.soft(p90.y - p97.y, `fontScale ${fontScale}`).toBeGreaterThanOrEqual(p97.fontSize);
+  }
+});
+
+it("offers a pre-birth reading for correction from the default CDC chart without comparing it", async () => {
+  setup("girl");
+  m.account.state.bootstrap.children[0].birth_date = "2019-12-10";
+  const early = row({ weight: 3.3, weight_unit: "kg" }, "2019-12-09T02:00:00Z");
+  m.rows = [early];
+  await mount();
+  expect(ageRange().props.value).toBe("cdc");
+  expect(chart().props.accessibilityLabel).toBe("Weight chart, with no measurements yet.");
+  expect(rows()).toHaveLength(0);
+  await openOther("3.3 kg", early.id);
 });
 
 it("asks which chart when the profile has no answer, shows it for this visit, and stores nothing about the baby", async () => {
@@ -230,7 +362,7 @@ describe("Add a measurement (UI-07)", () => {
   });
 });
 
-it("shows a fresh save before the next clock tick while excluding even a near-future reading", async () => {
+it("charts a fresh save before the next clock tick while keeping a future reading available for correction", async () => {
   setup("girl");
   m.rows = [row({ weight: 4.2, weight_unit: "kg" }, "2027-01-20T00:00:00Z")];
   await mount();
@@ -242,7 +374,7 @@ it("shows a fresh save before the next clock tick while excluding even a near-fu
   expect(rows().map(r => r.title)).toEqual(["4.6 kg", "4.2 kg"]);
   expect(words()).toContain("Weight, 4.6 kg");
   expect(words()).toContain("Latest: 4.6 kg");
-  expect(words()).not.toContain("6.1 kg");
+  expect(otherRows()[0]).toMatchObject({ title: "Weight 6.1 kg", detail: expect.stringContaining("Future measurement") });
   await act(async () => renderer!.root.findByProps({ accessibilityRole: "image" }).props.onLayout({ nativeEvent: { layout: { width: 340 } } }));
   expect(renderer!.root.findAll(n => String(n.type) === "Circle")).toHaveLength(2);
 });

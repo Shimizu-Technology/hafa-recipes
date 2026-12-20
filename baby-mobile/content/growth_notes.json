@@ -8,7 +8,7 @@
   ],
   "cdc": {
     "attribution": "Source: CDC. WHO Child Growth Standards, from CDC's data files. Also available for free on CDC's website.",
-    "non_endorsement": "Our use of this material, including links to CDC's website, does not imply endorsement by CDC, HHS or the United States Government of Håfa Baby, Shimizu Technology or their products.",
+    "non_endorsement": "Our use of this material and links does not imply endorsement of Håfa Baby or Shimizu Technology by CDC, ATSDR, HHS or the United States Government.",
     "lines": [
       {
         "text": "The World Health Organization (WHO) Child Growth Standards are recommended for plotting and tracking growth of US children from birth to 2 years.",
@@ -20,11 +20,6 @@
         "source": "CDC, Overview of CDC Growth Charts",
         "url": "https://www.cdc.gov/growth-chart-training/hcp/overview/"
       }
-    ],
-    "after_two": {
-      "text": "At age 2 years, CDC recommends transitioning to the CDC Growth Charts.",
-      "source": "CDC, Using WHO Growth Standard Charts",
-      "url": "https://www.cdc.gov/growth-chart-training/hcp/using-growth-charts/who-using.html"
-    }
+    ]
   }
 }
