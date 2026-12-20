@@ -76,14 +76,14 @@ actor BabyLiveActivityRegistrar {
 
   /// A card's first token, or the one ActivityKit changed it to.
   func took(_ token: Data, recordId: String, binding: BabyCareBinding) async {
+    // Its card has ended, and its watcher was called off on the way here: `ended` found nothing to take back.
+    guard !Task.isCancelled else { return }
     let hex = token.map { String(format: "%02x", $0) }.joined()
     var card = cards[recordId] ?? Card(binding: binding, token: "")
     // The same token again, already waiting to be tried again: that try sends it.
     if card.token == hex, card.binding == binding, !card.over, card.retry != nil { return }
-    if card.token != hex {
-      card.retry?.cancel()
-      card.retry = nil
-    }
+    card.retry?.cancel()
+    card.retry = nil
     card.binding = binding
     card.token = hex
     card.over = false
@@ -192,6 +192,8 @@ actor BabyLiveActivityRegistrar {
   }
 
   private func retry(_ recordId: String) async {
+    // Called off on its way onto the actor: a newer try may already be waiting.
+    guard !Task.isCancelled else { return }
     cards[recordId]?.retry = nil
     await register(recordId)
   }
@@ -261,6 +263,7 @@ enum BabyTimerPushTokens {
   }
 
   private static func take(_ token: Data, _ recordId: String, _ binding: BabyCareBinding) async {
+    guard !Task.isCancelled else { return }
     await holdingTime { await BabyLiveActivityRegistrar.shared.took(token, recordId: recordId, binding: binding) }
   }
 

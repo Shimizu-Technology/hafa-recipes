@@ -283,6 +283,16 @@ struct BabyLiveActivityPushTests {
       try check(api.take() == ["PUT \(path) 0b01 production one", "DELETE \(path) one"], "taken back even when the task that sent it was cancelled")
       try check(try care.state().pushedCards == nil, "and never listed as ending by push")
       api.during = nil
+      // The card ends before its watcher gets its token onto the registrar: `ended` finds nothing, so nothing may go.
+      let late = Task {
+        while !Task.isCancelled { await Task.yield() }
+        await cards.took(first, recordId: "r1", binding: binding)
+      }
+      late.cancel()
+      await cards.ended("r1")
+      await late.value
+      await cards.registerAll()
+      try check(api.take().isEmpty && (try care.state().pushedCards) == nil, "a watcher called off before its token lands sends nothing")
       // Sign-out and erase clear the session first, then end the cards.
       await cards.took(first, recordId: "r1", binding: binding)
       _ = api.take()
