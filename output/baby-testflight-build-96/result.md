@@ -17,7 +17,7 @@ In the app:
 - **#1318, spit-up and vomiting.** Type, size, the feed it followed, green or yellow, blood, and photos from parents. Warning signs show when to call the pediatrician, with AAP sources. Spit-ups are in Stats, Last 24 hours and the doctor summary, and are never taken off what was fed.
 - **#1320, spit-up read errors.** It merged while this release waited for the Mac, so the build moved from `a5576464f` to include it. A failed read of spit-up history now offers a retry. The repeat-vomiting reminder no longer counts an entry deleted on another phone.
 
-On the API, already live: **#1319**, which stores and counts spit-ups. The release brief says migration 079 is live in production; this release didn't check the database.
+On the API, already live: **#1319**, which stores and counts spit-ups. **#1311** (video uploads, flag off; migration 078 not applied) also merged in this range; this build doesn't use it. The release brief says migration 079 is live in production; this release didn't check the database.
 
 ## Could an over-the-air update have delivered this?
 

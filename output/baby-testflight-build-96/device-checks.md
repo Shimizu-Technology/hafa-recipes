@@ -61,7 +61,12 @@ Use test entries and delete them when you're done, except in steps 111, 115 and 
 110. **Without a warning sign.** Open Add > Spit-up again and tap "When to call", then leave without saving.
      - Expected: the same guidance opens and closes.
 
-111. **Your real entries.** Real spit-ups logged before this build reached the phone were added for you from the server, linked to the feed before each. Open Tracker and the day they happened. Expected: each shows as a spit-up or vomit row with its size and linked feed, on both phones. Open Stats on that day: a Spit-ups card with the right counts, and the same milk total as before (intake is never reduced). Don't edit or delete them.
+111. **Entries added from the server.** If any spit-ups were added for you from the server, open Tracker on that day. Expected: each shows as a spit-up or vomit row with its size and linked feed, on both phones, and Stats shows the same milk total as before (intake is never reduced). Don't edit or delete them.
+
+111a. **Retry notices (#1320).** These show only when a read fails while the phone is online, so you may not see them; Airplane Mode won't trigger the spit-up ones (offline isn't an error). If one appears:
+     - Today: "Try loading care again" sits at the bottom, under the care already on the phone. Tap it: the button shows it's working and the notice stays until the read succeeds. Nothing above it moves.
+     - A feed's page: "Try loading spit-ups again" under the spit-ups already shown. Spit-up form: "Try loading feeds again" under the feed choice. Tapping either works the same way, and you can still save a spit-up.
+     - If a notice never goes away while the phone has signal, send us a screenshot.
 
 ## Doctor summary
 
