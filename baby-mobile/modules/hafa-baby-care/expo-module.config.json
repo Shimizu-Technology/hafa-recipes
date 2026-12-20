@@ -1,1 +1,1 @@
-{"platforms":["apple"],"apple":{"modules":["HafaBabyCareModule"]}}
+{"platforms":["apple"],"apple":{"modules":["HafaBabyCareModule"],"appDelegateSubscribers":["BabyTimerBackgroundSubscriber"]}}

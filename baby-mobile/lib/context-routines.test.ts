@@ -24,6 +24,7 @@ const mock = vi.hoisted(() => ({
   /** Every device-vault write fails with this until cleared, like a phone that stays locked. Counts the attempts. */
   lockedVault: null as Error | null,
   lockedWrites: 0,
+  beforeWrite: undefined as ((state: DeviceState) => Promise<void>) | undefined,
   alert: vi.fn(),
   scheduled: [] as unknown[],
   copies: vi.fn(async () => undefined),
@@ -82,6 +83,7 @@ vi.mock("./device-vault", () => ({
         throw failure;
       }
       if (mock.failWrites) throw Error("Device storage unavailable");
+      if (mock.beforeWrite) await mock.beforeWrite(s);
       mock.state = s;
     },
     clear: async () => {},
@@ -114,7 +116,7 @@ import { notSentMessage, retryMutation, withoutFamily } from "./outbox";
 import { unavailableMessage } from "./spaces";
 import { clearFiles, uploadFile, removeLocal } from "./files";
 import { runningFeed } from "./feed-reducer";
-import { switchFeed } from "./running-feed";
+import { endFeedAt, switchFeed } from "./running-feed";
 import { AppState } from "react-native";
 import { amendCare, careWrite, deleteAnyway, logCare, queueSleepEnds, keepChanged, removeCare, takeBack, undoDelete, withNewEnd } from "./quick-care";
 import { withTimerEnd } from "./contractions";
@@ -1027,6 +1029,7 @@ beforeEach(() => {
   mock.failNextWrite = null;
   mock.lockedVault = null;
   mock.lockedWrites = 0;
+  mock.beforeWrite = undefined;
   mock.user = "user";
   mock.lease = 1;
   mock.reconcile.mockReset().mockResolvedValue(undefined);
@@ -2453,10 +2456,103 @@ describe("feed actions in the sync loop", () => {
   const queued = () => baby.state.outbox.map((m) => m.id);
   const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); });
 
-  it("sends Juniper's held Stop on inactive before flushing care or bootstrapping", async () => {
+  it("keeps Juniper's Stop off the wire when Undo is writing as the app backgrounds", async () => {
+    mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })] };
+    await mount(); await flush();
+    let undo!: () => Promise<void>;
+    await act(async () => { ({ undo } = await endFeedAt(baby, write.id, new Date().toISOString())); });
+    let finishWrite: (() => void) | undefined;
+    mock.beforeWrite = s => s.outbox.length ? Promise.resolve() : new Promise(resolve => { finishWrite = resolve; });
+    let undone!: Promise<void>;
+    await act(async () => { undone = undo(); await settle(); });
+    expect(finishWrite).toBeTypeOf("function");
+    try {
+      await act(async () => { mock.foreground!("background"); await settle(); });
+      expect(mock.api.feedAction).not.toHaveBeenCalled();
+    } finally {
+      mock.beforeWrite = undefined;
+      await act(async () => { finishWrite!(); await undone; await settle(); });
+    }
+    expect(queued()).toEqual([]);
+  });
+
+  it("keeps Juniper's held Stop undoable while Control Center is open", async () => {
+    const stop = action("juniper-stop", "2026-11-04T12:10:20.500Z");
+    mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })], outbox: [stop] };
+    await mount(); await flush();
+    await act(async () => { mock.foreground!("inactive"); await settle(); });
+    await act(async () => { mock.foreground!("active"); await settle(); });
+    expect(mock.api.feedAction).not.toHaveBeenCalled();
+    expect(baby.state.outbox).toEqual([stop]);
+  });
+
+  it("does not release Juniper's new hold when an old leave finishes in the foreground", async () => {
     const stop = action("juniper-stop", "2026-11-04T12:10:08.500Z");
     mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })], outbox: [stop] };
     await mount(); await flush();
+    let begin!: (id: string) => void;
+    care.beginLeaveBackgroundTask.mockImplementationOnce(() => new Promise(resolve => { begin = resolve; }));
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    const next = { ...action("juniper-next", "2026-11-04T12:10:20.500Z"), record_id: "another-feed" };
+    await act(async () => {
+      mock.foreground!("active");
+      await baby.commit(s => addMutation(s, next));
+      begin("background-task");
+      await settle();
+    });
+    expect(mock.api.feedAction).not.toHaveBeenCalled();
+    expect(baby.state.outbox).toContainEqual(next);
+  });
+
+  it("retries Juniper's failed inactive Stop while locked without resending the acknowledged Pause", async () => {
+    const stop = action("juniper-stop");
+    const pause = { ...stop, id: "juniper-pause",
+      action: { id: "juniper-pause", action: "pause" as const, at: "2026-11-04T12:08:00.000Z" } };
+    mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })] };
+    await mount(); await flush();
+    await act(async () => { await baby.commit(s => ({ ...s, outbox: [pause, stop] })); });
+    mock.api.feedAction.mockImplementationOnce(async () => ({ ...optimisticRecord(write), revision: 2 }))
+      .mockRejectedValueOnce(new ApiError("Offline", 0));
+    mock.lockedVault = Error("KeyChainException: User interaction is not allowed.");
+    await act(async () => { mock.foreground!("inactive"); await settle(); });
+    expect(mock.api.feedAction.mock.calls.map(([, tap]: [string, { id: string }]) => tap.id)).toEqual([pause.id, stop.id]);
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    expect(mock.api.feedAction.mock.calls.map(([, tap]: [string, { id: string }]) => tap.id)).toEqual([pause.id, stop.id, stop.id]);
+  });
+
+  it.each([false, true])("keeps Juniper's moved Stop until bootstrap confirms the destination generation (known %s)", async known => {
+    const personal = { id: "personal", kind: "personal" as const, generation: 1, access_version: 1, role: "parent" as const };
+    const family = { ...personal, id: "family", kind: "family" as const };
+    // An unknown family used to drop the tap. A newer personal generation passed sanitization but failed vault validation.
+    const from = known ? family : personal, to = { ...(known ? personal : family), generation: 2 };
+    const live = { ...bootstrap, personal_space_id: personal.id, spaces: known ? [personal, family] : [personal] };
+    const stop = { ...action("juniper-stop", "2026-11-04T12:10:08.500Z"), space_id: from.id };
+    const record = { ...optimisticRecord({ ...write, title: "Juniper" }), space_id: from.id, generation: 1, revision: 2 };
+    const movedRecord = { ...record, generation: to.generation, space_id: to.id, revision: 3 };
+    const moved = new MovedError({ space_id: to.id, generation: to.generation, revision: 3, record: movedRecord });
+    mock.api.bootstrap.mockResolvedValue(live);
+    mock.api.changes = vi.fn(async () => ({ spaces: [], cursor: {}, has_more: false, removed_space_ids: [] }));
+    mock.saved = { ...mock.saved!, version: 2, bootstrap: live, records: [record], outbox: [stop] };
+    await mount(); await flush();
+    let confirm!: (value: unknown) => void;
+    mock.api.bootstrap.mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
+    mock.api.feedAction.mockRejectedValueOnce(moved).mockRejectedValueOnce(moved)
+      .mockResolvedValue({ ...movedRecord, revision: 4, data: { ...write.data, actions: [start, stop.action] } });
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await act(async () => { await expect(baby.commit(s => s)).resolves.toBeUndefined(); });
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ id: stop.id, space_id: from.id, hold_until: undefined })]);
+    expect(confirm).toBeTypeOf("function");
+    await act(async () => { confirm({ ...live, generation: known ? 2 : 1, spaces: [from, to] }); await settle(); });
+    await flush();
+    expect(mock.api.feedAction).toHaveBeenLastCalledWith("feed", stop.action, { generation: to.generation, space_id: to.id });
+    expect(queued()).toEqual([]);
+  });
+
+  it("sends Juniper's ready Stop on inactive before flushing care or bootstrapping", async () => {
+    const stop = action("juniper-stop");
+    mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })] };
+    await mount(); await flush();
+    await act(async () => { await baby.commit(s => addMutation(s, stop)); });
     care.flush.mockClear();
     care.beginLeaveBackgroundTask.mockClear();
     care.endLeaveBackgroundTask.mockClear();
@@ -2490,6 +2586,8 @@ describe("feed actions in the sync loop", () => {
     const stop = action("juniper-stop", "2026-11-04T12:10:08.500Z");
     mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })], outbox: [stop] };
     await mount(); await flush();
+    care.beginLeaveBackgroundTask.mockClear();
+    care.endLeaveBackgroundTask.mockClear();
     let releaseBootstrap!: (value: typeof bootstrap) => void;
     mock.api.bootstrap.mockImplementationOnce(() => new Promise(resolve => { releaseBootstrap = resolve; }));
     await act(async () => { void baby.sync(); await settle(); });
@@ -2501,6 +2599,9 @@ describe("feed actions in the sync loop", () => {
     } finally {
       await act(async () => { releaseBootstrap(bootstrap); await settle(); });
     }
+    await flush();
+    expect(care.beginLeaveBackgroundTask).toHaveBeenCalledTimes(2);
+    expect(care.endLeaveBackgroundTask).toHaveBeenCalledTimes(2);
   });
 
   it("posts Juniper's queued Pause and Stop in order even when neither can be saved back to the locked vault", async () => {

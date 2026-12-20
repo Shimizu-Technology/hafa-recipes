@@ -8,7 +8,7 @@ enum BabyTimerWords {
 
   static let stillFeeding = "Still feeding?"
   static func staleHint(_ state: BabyTimerAttributes.ContentState) -> String {
-    state.isPaused ? "Open Håfa Baby to refresh" : "Open Håfa Baby to finish it"
+    state.isPaused ? "Open Håfa Baby to resume or finish" : "Open Håfa Baby to finish it"
   }
   static let stop = "Stop"
 

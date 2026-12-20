@@ -233,7 +233,10 @@ function applyLeavingFeed(s: DeviceState, entry: LeavingFeed): DeviceState {
   if (outcome?.record) return acknowledgeFeedAction(s, next, outcome.record);
   const sent = { ...next, sent: true, hold_until: undefined };
   const released = { ...s, outbox: s.outbox.map(m => m === next ? sent : m) };
-  if (outcome?.moved) return retargeted(released, sent, outcome.moved.moved, Crypto.randomUUID);
+  const moved = outcome?.moved?.moved;
+  // The leave POST can see a family change before bootstrap does. Keep the original fence until the sync pass refreshes it.
+  if (moved && generationOf(s.bootstrap, moved.space_id) === moved.generation)
+    return retargeted(released, sent, moved, Crypto.randomUUID);
   return released;
 }
 
@@ -303,6 +306,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     serialized = useRef<Promise<unknown>>(Promise.resolve()),
     leavingFeeds = useRef(new Map<string, LeavingFeed>()),
     leavingSend = useRef<Promise<unknown> | null>(null),
+    leaveGeneration = useRef(0),
+    removing = useRef(new Set<string>()),
     dailyPhotoRetry = useRef<{ api: BabyApi; until: number } | null>(null),
     busy = useRef(false),
     pushRegistered = useRef(false),
@@ -367,16 +372,23 @@ export function BabyProvider({ children }: PropsWithChildren) {
         const persisted: DeviceState = pendingDeletes.length
           ? { ...value, pendingFileDeletes: pendingDeletes }
           : (() => { const { pendingFileDeletes: _, ...rest } = value; return rest; })();
-        await vault.current.write(persisted);
-        api.assertLease(lease);
-        if (!current() || closing.current) return;
-        if (!sending) {
-          for (const entry of leaving)
-            if (entry.outcome && leavingFeeds.current.get(entry.mutation.id) === entry) leavingFeeds.current.delete(entry.mutation.id);
+        const kept = new Set(persisted.outbox.map(m => m.id));
+        const removed = before.outbox.filter(m => m.type === "feed_action" && !kept.has(m.id));
+        for (const m of removed) removing.current.add(m.id);
+        try {
+          await vault.current.write(persisted);
+          api.assertLease(lease);
+          if (!current() || closing.current) return;
+          if (!sending) {
+            for (const entry of leaving)
+              if (entry.outcome && leavingFeeds.current.get(entry.mutation.id) === entry) leavingFeeds.current.delete(entry.mutation.id);
+          }
+          if (routineStateChanged(before, persisted)) routineVersion.current++;
+          ref.current = persisted;
+          setState(persisted);
+        } finally {
+          for (const m of removed) removing.current.delete(m.id);
         }
-        if (routineStateChanged(before, persisted)) routineVersion.current++;
-        ref.current = persisted;
-        setState(persisted);
         if (pendingDeletes.length) {
           const results = await Promise.allSettled(pendingDeletes.map((uri) => removeLocal(ownerRef.current, uri)));
           const remaining = pendingDeletes.filter((_, index) => results[index].status === "rejected");
@@ -760,23 +772,32 @@ export function BabyProvider({ children }: PropsWithChildren) {
     const entry = leavingFeeds.current.get(m.id);
     return m.type === "feed_action" && entry?.api === api && entry.lease === api.lease() && !!leavingSend.current;
   }
-  async function sendLeavingFeeds(releaseHolds: (state: DeviceState) => DeviceState) {
+  function currentLeavingFeeds(lease = api.lease()) {
+    const entries = leavingFeeds.current;
+    for (const [id, entry] of entries)
+      if (entry.api !== api || entry.lease !== lease) entries.delete(id);
+    return [...entries.values()];
+  }
+  async function sendLeavingFeeds(releaseHolds: (state: DeviceState) => DeviceState, stillLeaving: () => boolean) {
     const lease = api.lease();
-    const acknowledged = new Set<string>();
-    while (keeps() && !reauthenticating.current && !offlineRef.current && onlineRef.current && api.lease() === lease) {
+    const acknowledged = new Set(currentLeavingFeeds(lease).filter(entry => entry.outcome?.record).map(entry => entry.mutation.id));
+    const tried = new Set<string>();
+    while (stillLeaving() && keeps() && !reauthenticating.current && !offlineRef.current && onlineRef.current && api.lease() === lease) {
       const state = releaseHolds(ref.current);
-      // Other feeds can go together. For the same feed, a successful POST unblocks its next tap even while
-      // the locked vault still has both in the outbox. Earlier edits, creates and failed taps still block it.
+      // Successful POSTs unblock the next tap on the same feed even while the vault can't save either answer.
       const outbox = state.outbox.filter(m => !acknowledged.has(m.id));
       const ready = outbox.filter((m): m is FeedMutation => {
         const previous = leavingFeeds.current.get(m.id);
-        return m.type === "feed_action" && !(previous?.api === api && previous.lease === lease) &&
+        return m.type === "feed_action" && !tried.has(m.id) && !removing.current.has(m.id) &&
+          (!previous || (!!previous.outcome && !previous.outcome.moved)) &&
           m.generation === generationOf(state.bootstrap, m.space_id) &&
           !m.conflict && !m.error && !m.localOnly && !m.left_space && !heldUntil(m) &&
           !waitingForEarlier(outbox, m) && !waitingForImport(state.imports, m);
       });
       if (!ready.length) return;
       await Promise.all(ready.map(async mutation => {
+        if (!stillLeaving() || removing.current.has(mutation.id)) return;
+        tried.add(mutation.id);
         const entry: LeavingFeed = { api, lease, mutation };
         leavingFeeds.current.set(mutation.id, entry);
         let outcome: LeavingFeed["outcome"];
@@ -798,13 +819,20 @@ export function BabyProvider({ children }: PropsWithChildren) {
     return !deleting.current && !closing.current && !reauthenticating.current && !initializing.current && !offlineRef.current &&
       !needsSignIn && current() && onlineRef.current && pullsFor(ref.current.bootstrap);
   }
-  /** After a light pull: a pass asked for while it ran (the 15-second timer, a queued change, leaving the app) runs now. */
-  function afterPull() {
+  async function withLeaveBackgroundTask(work: () => Promise<void>) {
+    const widget = care.current;
+    const background = await widget.beginLeaveBackgroundTask();
+    try { await work(); }
+    finally { await widget.endLeaveBackgroundTask(background); }
+  }
+  /** Run a pass queued during another pass or pull, renewing the iOS assertion if it was queued on leave. */
+  function runAgain() {
     if (!rerun.current || !alive.current) return;
-    const leaving = rerunLeaving.current;
+    const leaving = rerunLeaving.current, generation = leaveGeneration.current;
     rerun.current = false;
     rerunLeaving.current = false;
-    void funcs.current.pass(leaving);
+    if (leaving) void withLeaveBackgroundTask(() => funcs.current.pass(leaveGeneration.current === generation));
+    else void funcs.current.pass(false);
   }
   /** One pass. `leavingNow`: the app is going to the background with held changes just released, so it runs anyway. */
   async function pass(leavingNow: boolean) {
@@ -840,7 +868,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     // Set once this pass's bootstrap answered and merged: only then do the widgets learn anything from it.
     let confirmedAt: Date | null = null;
     try {
-      if (!leavingSend.current && [...leavingFeeds.current.values()].some(entry => entry.api === api && entry.lease === api.lease()))
+      if (!leavingSend.current && currentLeavingFeeds().length)
         await commit(s => s);
       // Widget taps the extension still holds go first, every online pass (foreground, back online, the 15-second timer
       // and Sync now), so a tap a 503 released is retried once the service is back, and the rows read below include it.
@@ -1453,41 +1481,37 @@ export function BabyProvider({ children }: PropsWithChildren) {
       clearTimeout(heldSync.current);
       if (held.length && alive.current)
         heldSync.current = setTimeout(() => void funcs.current.sync(), Math.max(0, Math.min(...held) - Date.now()) + 50);
-      if (rerun.current && alive.current) {
-        const leavingAgain = rerunLeaving.current;
-        rerun.current = false;
-        rerunLeaving.current = false;
-        void funcs.current.pass(leavingAgain);
-      }
+      runAgain();
     }
   }
-  /** Leaving the app: send feed actions from the queue before any vault or sync work. */
+  /** Inactive can be Control Center. Send ready feed actions then, but keep Undo until the app actually backgrounds. */
   async function release(inactive: boolean) {
-    // Offline, or before this phone knows its account, nothing could go now: the holds stay, and so does every Undo. With
-    // nothing held, and no care free to go (behind a pass still sending photos, say: Build 86), there's nothing to do.
-    // Mid-start-up the pass below wouldn't run, so releasing would only take Undo away.
-    const before = ref.current, boot = before.bootstrap;
+    const before = ref.current, boot = before.bootstrap, generation = leaveGeneration.current, lease = api.lease();
     if (!keeps() || reauthenticating.current || offlineRef.current || !onlineRef.current || !boot ||
         boot.active === false || initializing.current) return;
-    const releaseHolds = (s: DeviceState) => withHeldReleased(s, Date.now(), inactive);
+    const stillLeaving = () => leaveGeneration.current === generation && api.lease() === lease && keeps() &&
+      !reauthenticating.current && !offlineRef.current && onlineRef.current;
+    const releaseHolds = (s: DeviceState) => !inactive && stillLeaving() ? withHeldReleased(s) : s;
     const released = releaseHolds(before);
-    if (released === before && (inactive || (!leavingSend.current && !readyCare(boot)))) return;
-    const background = await care.current.beginLeaveBackgroundTask();
-    try {
-      if (!keeps() || reauthenticating.current || offlineRef.current || !onlineRef.current) return;
-      if (released !== before) heldReleased();
-      if (!leavingSend.current) {
-        leavingSend.current = sendLeavingFeeds(releaseHolds).finally(() => { leavingSend.current = null; });
-      }
+    if (released === before && !leavingSend.current && !readyCare(boot) && !currentLeavingFeeds(lease).length) return;
+    await withLeaveBackgroundTask(async () => {
+      // Background can follow inactive while its request is out. It still gets its own chance to send or retry.
+      while (leavingSend.current && stillLeaving()) await leavingSend.current;
+      if (!stillLeaving()) return;
+      if (releaseHolds(ref.current) !== ref.current) heldReleased();
+      leavingSend.current = sendLeavingFeeds(releaseHolds, stillLeaving).finally(() => { leavingSend.current = null; });
       await leavingSend.current;
-      if (released !== before || leavingFeeds.current.size) await commit(releaseHolds);
-      await pass(true);
-    } finally {
-      await care.current.endLeaveBackgroundTask(background);
-    }
+      if (!stillLeaving()) {
+        // Foreground sync may have skipped this in-flight POST. Let it now fold in the result.
+        if (current() && api.lease() === lease && currentLeavingFeeds(lease).length) await funcs.current.sync();
+        return;
+      }
+      if (releaseHolds(ref.current) !== ref.current || currentLeavingFeeds(lease).length) await commit(releaseHolds);
+      if (stillLeaving()) await pass(true);
+    });
   }
-  const funcs = useRef({ refresh, sync, release, pass, pullChanges, pullReady, afterPull });
-  funcs.current = { refresh, sync, release, pass, pullChanges, pullReady, afterPull };
+  const funcs = useRef({ refresh, sync, release, pass, pullChanges, pullReady, runAgain });
+  funcs.current = { refresh, sync, release, pass, pullChanges, pullReady, runAgain };
   useLayoutEffect(() => {
     alive.current = true;
     // Another account, or none: no picture, file type or token read as this one is kept for the next.
@@ -1577,12 +1601,14 @@ export function BabyProvider({ children }: PropsWithChildren) {
       busy: () => busy.current,
       ready: () => funcs.current.pullReady(),
       pull: (signal) => funcs.current.pullChanges(signal),
-      settled: () => funcs.current.afterPull(),
+      settled: () => funcs.current.runAgain(),
     });
     puller.current = pulls;
     pulls.brisk();
     const app = AppState.addEventListener("change", (status) => {
       if (status === "active") {
+        leaveGeneration.current++;
+        rerunLeaving.current = false;
         setForeground(n => n + 1);
         void funcs.current.sync();
         pulls.brisk();

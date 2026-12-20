@@ -15,7 +15,7 @@ const { APP_GROUP, BUNDLE_SUFFIX, CONFIG_FILES, EXTENSION_CONDITION, KEYCHAIN_GR
   plugin._testing;
 const widgetRoot = fileURLToPath(new URL("../widget/ios/", import.meta.url));
 const moduleRoot = fileURLToPath(new URL("../modules/hafa-baby-care/", import.meta.url));
-const sourcePath = (file) => (SHARED_SOURCES.includes(file) || file === "BabyTimerActivities.swift" ? join(moduleRoot, "ios", file) : join(widgetRoot, file));
+const sourcePath = (file) => (SHARED_SOURCES.includes(file) || ["BabyTimerActivities.swift", "BabyTimerBackgroundDelivery.swift"].includes(file) ? join(moduleRoot, "ios", file) : join(widgetRoot, file));
 const shareGroup = "$(AppIdentifierPrefix)com.shimizutechnology.hafababy.share";
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 
@@ -203,7 +203,7 @@ describe("Håfa Baby care widget target", () => {
         // As the extension target builds them, with its compilation condition.
         execFileSync("xcrun", ["swiftc", ...ios, "-D", EXTENSION_CONDITION, ...SOURCE_FILES.map(sourcePath)], { timeout: 110_000, stdio: "pipe" });
         // As the module builds them in the app (ExpoModulesCore aside): the intents' perform() and ActivityKit's app-only calls.
-        execFileSync("xcrun", ["swiftc", ...ios, ...[...SHARED_SOURCES, "BabyTimerActivities.swift"].map(sourcePath)], { timeout: 110_000, stdio: "pipe" });
+        execFileSync("xcrun", ["swiftc", ...ios, ...[...SHARED_SOURCES, "BabyTimerActivities.swift", "BabyTimerBackgroundDelivery.swift"].map(sourcePath)], { timeout: 110_000, stdio: "pipe" });
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
@@ -309,7 +309,7 @@ describe("Håfa Baby care widget target", () => {
     expect(reconcile).toMatch(/await endAll\(\)[\s\S]*return desired\.feeds\.isEmpty/);
     // Sign-out clears the store before ending the cards, so a reconcile resuming in between finds no session.
     const clear = module.slice(module.indexOf('Function("clearSession")'));
-    expect(clear).toMatch(/defer \{ Task \{ await BabyTimerActivities\.endAll\(\) \} \}\s*let token = try BabyCareStore\.shared\.clearSession\(\)/);
+    expect(clear).toMatch(/defer \{[^}]*Task \{ await BabyTimerBackgroundDelivery\.shared\.reconcile\(\) \}\s*Task \{ await BabyTimerActivities\.endAll\(\) \}\s*\}\s*let token = try BabyCareStore\.shared\.clearSession\(\)/);
     // settle decides a stopped card with afterStop; the expanded Island shows where to finish an overdue feed.
     expect(readFileSync(sourcePath("TimerIntents.swift"), "utf8")).toContain("switch BabyTimerPlan.afterStop(read, recordId: recordId, fetched: fetched, snapshot: state?.snapshot)");
     const island = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8");
@@ -323,8 +323,6 @@ describe("Håfa Baby care widget target", () => {
     expect(intents).toMatch(/case \.end\?: return await BabyTimerActivities\.end\(recordId, final: current\)/);
     expect(intents).toContain("await BabyTimerTaps.start(expected: binding, side: side)");
     expect(intents).toContain("await BabyTimerTaps.setPaused(recordId, pause: pause,");
-    expect(intents).toContain("await deliver(recordId, held: false)");
-    expect(intents).toContain("let fetched = await BabyTimerIntentDelivery.send(held: held)");
     expect(readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8")).toContain("StartFeedIntent(binding: glance.binding, side: side)");
     // The medium widget's Switch and Stop name its baby; the Lock Screen's (and older archived taps) don't, and decode nil.
     const widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
@@ -342,6 +340,20 @@ describe("Håfa Baby care widget target", () => {
     expect(intents).toMatch(/@Parameter\(title: "From widget"\) var fromWidget: Bool\?/);
     expect(intents).toContain("widget: fromWidget == true");
     expect(intents).not.toContain("runningSide(");
+  });
+  it("returns from Juniper's Lock Screen taps after local redraw, with delivery scheduled independently", () => {
+    const intents = readFileSync(sourcePath("TimerIntents.swift"), "utf8");
+    const taps = intents.slice(intents.indexOf("enum BabyTimerTaps"), intents.indexOf("static func settle("));
+    expect(taps).not.toMatch(/await deliver\(|await BabyTimerIntentDelivery\.send\(/);
+    expect(taps).toContain("BabyTimerBackgroundDelivery.shared.schedule()");
+    expect(taps).toContain("await BabyTimerBackgroundDelivery.shared.cancel(");
+    const delivery = readFileSync(sourcePath("BabyTimerBackgroundDelivery.swift"), "utf8");
+    expect(delivery).toMatch(/URLSessionConfiguration\.background[\s\S]*sharedContainerIdentifier = BabyCareShared\.appGroup/);
+    expect(delivery).toContain("task.earliestBeginDate = tap.backgroundStart(at: .now())");
+    expect(delivery).toContain("task.cancel()");
+    expect(delivery).toContain("store.complete(id)");
+    expect(JSON.parse(readFileSync(join(moduleRoot, "expo-module.config.json"), "utf8")).apple.appDelegateSubscribers)
+      .toContain("BabyTimerBackgroundSubscriber");
   });
   it("sets the extension-only condition on the widget target and copies every shared source", () => {
     expect(SHARED_SOURCES).toEqual(["BabyCareShared.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"]);

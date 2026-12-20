@@ -108,6 +108,57 @@ struct BabyTimerTests {
         clock.date = clock.date.addingTimeInterval(10.5)
       })
       try check(api.recorded().last == "finish \(record) -" && care.pending().isEmpty, "Juniper's Stop sends as soon as its hold ends")
+      let scheduled = try store("juniper-background", snapshot(showName: true, label: "Juniper"))
+      let held = try scheduled.enqueueFeedStart(now: start)!
+      let queuedPause = try scheduled.enqueueFeedAction(recordId: held.recordId, action: "pause", expected: binding,
+                                                       now: start.addingTimeInterval(1))!
+      let tapped = BabyCareInstant.wall(start)
+      guard case .tap(let reserved, _, _) = try scheduled.claimNext(claim: "upload", now: tapped, background: true)
+      else { throw NSError(domain: "Juniper's Start is scheduled while still held", code: 1) }
+      try check(scheduled.attachUpload(3, tap: reserved.id, claim: "upload") && scheduled.pending().first?.uploadTaskId == 3,
+                "Juniper's upload can be found after the app is relaunched")
+      try check(reserved.id == held.tap.id && reserved.backgroundStart(at: tapped) == start.addingTimeInterval(10.5),
+                "Juniper's upload can't begin until after the full Undo window")
+      guard case .idle = try scheduled.claimNext(claim: "foreground", now: BabyCareInstant.wall(start.addingTimeInterval(11)))
+      else { throw NSError(domain: "No sender can overtake Juniper's scheduled Start", code: 1) }
+      var cancelled: String?
+      let undone = try scheduled.undoFeedTap(id: held.tap.id, now: BabyCareInstant.wall(start.addingTimeInterval(9.9))) { tap in
+        cancelled = tap.claim
+        return true
+      }
+      try check(cancelled == "upload" && Set(undone?.map(\.id) ?? []) == [held.tap.id, queuedPause.id] && scheduled.pending().isEmpty,
+                "Juniper can undo the scheduled Start and its dependent Pause at the end of the window")
+      try scheduled.complete(held.tap.id)
+      try check(scheduled.feedTaps().isEmpty, "a late background callback can't acknowledge Juniper's undone tap")
+
+      let ordered = try store("juniper-background-order", snapshot(showName: true, label: "Juniper"))
+      let feeding = try ordered.enqueueFeedStart(now: start)!
+      try ordered.complete(feeding.tap.id)
+      let queuedAt = start.addingTimeInterval(30)
+      let pause = try ordered.enqueueFeedAction(recordId: feeding.recordId, action: "pause", expected: binding, now: queuedAt)!
+      let resume = try ordered.enqueueFeedAction(recordId: feeding.recordId, action: "resume", expected: binding,
+                                                now: queuedAt.addingTimeInterval(1))!
+      let immediate = BabyCareInstant.wall(queuedAt)
+      guard case .tap(let first, _, _) = try ordered.claimNext(claim: "pause", now: immediate, background: true),
+        first.id == pause.id else { throw NSError(domain: "Juniper's Pause is first", code: 1) }
+      try check(first.backgroundStart(at: immediate) == nil && resume.backgroundStart(at: immediate) == nil,
+                "Juniper's Pause and Resume carry no Undo delay")
+      guard case .idle = try ordered.claimNext(claim: "resume", now: immediate, background: true)
+      else { throw NSError(domain: "Juniper's Resume waits for the Pause POST", code: 1) }
+      try ordered.complete(pause.id)
+      try ordered.complete(pause.id)
+      guard case .tap(let second, _, _) = try ordered.claimNext(claim: "resume", now: immediate, background: true)
+      else { throw NSError(domain: "Juniper's Resume is next after Pause lands", code: 1) }
+      try check(second.id == resume.id && ordered.feedTaps().filter { $0.action == "pause" }.count == 1,
+                "Juniper's Pause is recorded once and unblocks Resume")
+      let slow = try store("juniper-slow-post", snapshot(showName: true, label: "Juniper"))
+      _ = try slow.enqueueFeedStart(now: start)!
+      let slowPost = BabyCareSyncClient(store: slow, transport: { request in
+        if request.httpMethod == "POST" { try await Task.sleep(for: .seconds(5)) }
+        return try await api.transport(request)
+      }, now: { BabyCareInstant.wall(clock.date) })
+      _ = await BabyTimerIntentDelivery.send(held: false, client: slowPost)
+      try check(slow.pending().isEmpty, "Juniper's fallback allows the slow POST to finish before fetching a snapshot")
       print("Juniper intent cases passed")
       return
     }
@@ -121,7 +172,7 @@ struct BabyTimerTests {
       try check(paused.switched(at: minute(5)) == paused && paused.settingPaused(true, at: minute(6)) == paused, "ignore stale switch and repeat pause")
       try check(paused.activityStaleDate == minute(33) && initial.activityStaleDate == minute(60), "Juniper's paused card goes stale 30 minutes after pause")
       try check(BabyTimerWords.frozen(paused.activeSeconds) == "3:00" && BabyTimerWords.headline(paused, stale: false) == "Juniper · Paused · Left side", "paused heading and clock")
-      try check(BabyTimerWords.spoken(paused, stale: true, at: minute(33)).contains("Open Håfa Baby to refresh"), "Juniper's stale pause asks to refresh")
+      try check(BabyTimerWords.spoken(paused, stale: true, at: minute(33)).contains("Open Håfa Baby to resume or finish"), "Juniper's stale pause directs her to the controls")
       let stopped = paused.ended(at: minute(10)).undoable("end", action: "finish", until: minute(11), before: paused)
       try check(stopped.endedAt == minute(10) && stopped.activeSeconds == 180 && stopped.restored() == paused, "stop and undo while paused")
       let resumed = paused.settingPaused(false, at: minute(10))

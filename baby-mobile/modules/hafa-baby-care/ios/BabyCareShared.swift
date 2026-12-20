@@ -403,6 +403,9 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
   var claim: String?
   var claimBoot: String?
   var claimUptime: Double?
+  /// A system upload reserved this tap. It excludes other senders but remains cancellable during the Undo hold.
+  var backgroundScheduled: Bool? = nil
+  var uploadTaskId: Int? = nil
   /// A feed tap from the widget or the Lock Screen isn't sent before this, so its Undo can still take it back (M4).
   var holdUntil: String? = nil
   /// The same end on the phone's own clock, which setting the time doesn't move: the boot it was made in, and the uptime
@@ -437,6 +440,11 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
 
   /// Still held at `now`, for sending and for Undo (`holdRemaining`).
   func heldForUndo(at now: BabyCareInstant) -> Bool { holdRemaining(at: now) != nil }
+
+  /// Give an Undo received at the end of the visible window time to cancel the scheduled upload.
+  func backgroundStart(at now: BabyCareInstant) -> Date? {
+    holdRemaining(at: now).map { now.date.addingTimeInterval($0 + 0.5) }
+  }
 
   /// A queued log's client ID, the record ID the API saves it under. Nil for any other tap.
   var clientId: String? {
@@ -772,7 +780,9 @@ final class BabyCareStore: @unchecked Sendable {
   func currentSession() throws -> (BabyCareSession, String)? {
     try withFileLock { try readSession().map { ($0.1, $0.2) } }
   }
-  func pending() throws -> [BabyCarePendingTap] { try withFileLock { try readPending() } }
+  func pending(strict: Bool = false) throws -> [BabyCarePendingTap] {
+    try withFileLock { try strict ? readPendingStrictly() : readPending() }
+  }
 
   func decodeSnapshot(_ data: Data) throws -> BabyCareSnapshot {
     guard let snapshot = try? decoder.decode(BabyCareSnapshot.self, from: data),
@@ -987,7 +997,8 @@ final class BabyCareStore: @unchecked Sendable {
   /// still held, so nothing ever reaches the API. Undoing a Start takes the Switch and Stop queued after it too. Nil when
   /// it's gone, sent, being sent or past its hold: the API has it, and the fix is in the app, as for a finish there.
   /// Returns what was taken out, the tap first.
-  func undoFeedTap(id: String, now: BabyCareInstant = .now()) throws -> [BabyCarePendingTap]? {
+  func undoFeedTap(id: String, now: BabyCareInstant = .now(),
+                   cancelUpload: (BabyCarePendingTap) -> Bool = { _ in false }) throws -> [BabyCarePendingTap]? {
     try withFileLock {
       var state = try readState()
       guard let session = state.session else { return nil }
@@ -996,8 +1007,9 @@ final class BabyCareStore: @unchecked Sendable {
         tap.heldForUndo(at: now) else { return nil }
       let record = tap.feedStart?.recordId
       let taken = pending.filter { $0.id == id || (record != nil && $0.identity == tap.identity && $0.feedAction?.recordId == record) }
-      // Any of them a sender has claimed or tried may be on the API already, so none is taken back.
-      if taken.contains(where: { $0.claim != nil || $0.attempts > 0 }) { return nil }
+      // Only the head can have a scheduled upload. Cancel it before removing the tap, while the hold still keeps it off the wire.
+      if taken.contains(where: { ($0.claim != nil && $0.backgroundScheduled != true) || $0.attempts > 0 }) { return nil }
+      if let scheduled = taken.first(where: { $0.backgroundScheduled == true }), !cancelUpload(scheduled) { return nil }
       var kept = pending.filter { candidate in !taken.contains { $0.id == candidate.id } }
       // The feed's next Switch or Stop now follows what came before this one: the side before it is this tap's (#954).
       if let action = tap.feedAction, let position = pending.firstIndex(where: { $0.id == id }),
@@ -1256,7 +1268,8 @@ final class BabyCareStore: @unchecked Sendable {
   /// goes, so a switch never overtakes the start it follows. A tap from another session is dropped, never sent.
   /// `owner`, from the app: only that account's session sends, checked under the lock. Nil is the extension, which sends
   /// for whichever session is configured.
-  func claimNext(claim: String, now clock: @autoclosure () -> BabyCareInstant, owner: String? = nil) throws -> Claim {
+  func claimNext(claim: String, now clock: @autoclosure () -> BabyCareInstant, owner: String? = nil,
+                 background: Bool = false) throws -> Claim {
     try withFileLock {
       // Read under the lock, so no claim made while this sender waited for it is newer than its clock.
       let now = clock()
@@ -1273,12 +1286,32 @@ final class BabyCareStore: @unchecked Sendable {
       guard !state.requiresReconnect, let (_, current, token) = try readSession(), current == session else { return .noToken }
       // Held by another sender, or for its Undo: nothing after it goes either, so order is kept.
       if let feed = pending[index].feedAction, state.localFeedIds?.contains(feed.recordId) == true { return .idle }
-      if pending[index].held(at: now) || pending[index].heldForUndo(at: now) { return .idle }
+      guard !pending[index].held(at: now) else { return .idle }
+      if background {
+        // Leave other widget taps to their existing senders. Never let a newer feed tap overtake the head.
+        guard pending[index].feedTap != nil else { return .idle }
+      } else if pending[index].heldForUndo(at: now) { return .idle }
+      pending[index].backgroundScheduled = background ? true : nil
+      pending[index].uploadTaskId = nil
       pending[index].claim = claim
       pending[index].claimBoot = now.boot
       pending[index].claimUptime = now.uptime
       try writePending(pending)
       return .tap(pending[index], session, token)
+    }
+  }
+
+  func attachUpload(_ taskId: Int, tap id: String, claim: String) throws -> Bool {
+    try withFileLock {
+      var pending = try readPendingStrictly()
+      let state = try readState()
+      guard let index = pending.firstIndex(where: {
+        $0.id == id && $0.claim == claim && $0.backgroundScheduled == true &&
+        $0.binding == state.session?.binding && $0.identity == state.session?.identity
+      }) else { return false }
+      pending[index].uploadTaskId = taskId
+      try writePending(pending)
+      return true
     }
   }
 
@@ -1332,7 +1365,7 @@ final class BabyCareStore: @unchecked Sendable {
   }
 
   /// Not sent this time. It stays, unheld, for the next intent, timeline refresh or app foreground.
-  func release(_ id: String, claim: String, error: String?, at now: Date = Date()) throws {
+  func release(_ id: String, claim: String, error: String?, at now: Date = Date(), attempted: Bool = true) throws {
     try withFileLock {
       var released: BabyCarePendingTap?
       try writePending(try readPending().map { tap in
@@ -1341,9 +1374,13 @@ final class BabyCareStore: @unchecked Sendable {
         tap.claim = nil
         tap.claimBoot = nil
         tap.claimUptime = nil
-        tap.attempts += 1
-        tap.lastFailedAt = now
-        tap.lastError = error
+        tap.backgroundScheduled = nil
+        tap.uploadTaskId = nil
+        if attempted {
+          tap.attempts += 1
+          tap.lastFailedAt = now
+          tap.lastError = error
+        }
         released = tap
         return tap
       })
@@ -1394,6 +1431,8 @@ final class BabyCareStore: @unchecked Sendable {
         tap.claim = nil
         tap.claimBoot = nil
         tap.claimUptime = nil
+        tap.backgroundScheduled = nil
+        tap.uploadTaskId = nil
         tap.attempts += 1
         tap.lastError = BabyCareError.reconnectRequired.errorDescription
         return tap
@@ -1554,7 +1593,7 @@ actor BabyCareSyncClient {
     self.now = now
   }
 
-  private func request(_ base: String, _ path: String, method: String, token: String, body: Data? = nil,
+  static func request(_ base: String, _ path: String, method: String, token: String, body: Data? = nil,
                        query: [URLQueryItem] = []) -> URLRequest? {
     guard var url = URL(string: base) else { return nil }
     for component in path.split(separator: "/") { url.appendPathComponent(String(component)) }
@@ -1581,6 +1620,7 @@ actor BabyCareSyncClient {
     let claim = UUID().uuidString
     let encoder = JSONEncoder()
     for _ in 0..<50 {
+      if Task.isCancelled { break }
       let next = (try? store.claimNext(claim: claim, now: now(), owner: owner)) ?? .idle
       guard case .tap(let tap, let session, let token) = next else {
         if case .noToken = next { result.reconnect = true }
@@ -1589,7 +1629,7 @@ actor BabyCareSyncClient {
       #if HAFA_BABY_CARE_TESTS
       afterClaim?(tap)
       #endif
-      guard let request = request(session.apiBaseUrl, tap.path, method: "POST", token: token, body: try? encoder.encode(tap.body)) else {
+      guard let request = Self.request(session.apiBaseUrl, tap.path, method: "POST", token: token, body: try? encoder.encode(tap.body)) else {
         try? store.release(tap.id, claim: claim, error: "Open Håfa Baby to reconnect.", at: now().date)
         result.reconnect = true
         break
@@ -1644,9 +1684,9 @@ actor BabyCareSyncClient {
     return written || flushed.sent > 0 || flushed.dropped > 0 || access() != before
   }
 
-  private func fetchSnapshot() async -> Bool {
+  func fetchSnapshot() async -> Bool {
     guard let (session, token) = try? store.currentSession(),
-      let request = request(session.apiBaseUrl, "api/v1/baby/care/snapshot", method: "GET", token: token,
+      let request = Self.request(session.apiBaseUrl, "api/v1/baby/care/snapshot", method: "GET", token: token,
                             query: [URLQueryItem(name: "show_child_name", value: session.showChildName ? "true" : "false")])
     else { return false }
     do {
