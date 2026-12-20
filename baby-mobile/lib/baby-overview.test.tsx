@@ -21,7 +21,7 @@ const ui = vi.hoisted(() => ({ Chips: "Chips", Copy: "Copy", Grouped: "Grouped",
   radii: { card: 24 }, typeScale: { caption: {} }, useColors: () => ({ surface: "#fff", muted: "#999" }) }));
 vi.mock("../components/ui", () => ui);
 import { BabyOverview, atBirthWords, lastGrowth, latestPhoto, nextVisit, photoHeight } from "../components/baby-overview";
-import { galleryItems } from "./gallery";
+import { galleryItems, type GalleryItem } from "./gallery";
 import { goingHomeTitle } from "./birth-sync";
 import { rememberAttachmentType } from "./concerns";
 import { birthWords, measuredOn } from "./growth-chart";
@@ -115,9 +115,32 @@ it("opens Well visits and Milestones for another baby by name, leaving the baby 
   expect(m.baby.state.selectedChild).toBe("mia");
 });
 
+describe("the cover photo", () => {
+  const item = (id: string, source: string, day: number, data: RecordData = {}, kind: BabyRecord["kind"] = "journal") =>
+    ({ id, source, record: record(id, kind, `2026-12-0${day}T02:00:00Z`, data) });
+  it("is the newest moment or first, never a newer diaper, health, journal, visit or birth record photo", async () => {
+    setup(mia());
+    m.gallery = [item("stool.jpg", "diaper", 8, {}, "diaper"), item("rash.jpg", "concern", 7, { concern: true }), item("note.jpg", "journal", 6),
+      item("visit.jpg", "visit", 5, {}, "event"), item("papers.jpg", "birth", 5, { birth_record: true }, "event"),
+      item("bath.jpg", "milestone", 4, {}, "milestone"), item("smile.jpg", "moment", 3, { moment: true })];
+    await mount(mia());
+    expect(renderer!.root.findByType("SavedThumb" as never).props.id).toBe("bath.jpg");
+    expect(latestPhoto(m.gallery.slice(0, 5) as GalleryItem[])).toBeUndefined();
+  });
+  it("leaves the empty frame, at its height, when the only photos are a diaper's or a visit's", async () => {
+    setup(mia());
+    m.gallery = [item("stool.jpg", "diaper", 8, {}, "diaper"), item("visit.jpg", "visit", 5, {}, "event")];
+    await mount(mia());
+    const frame = renderer!.root.findByProps({ accessibilityHint: "Opens Photos & papers" });
+    expect(frame.props.accessibilityLabel).toBe("No photos yet");
+    expect([frame.props.style].flat()[0].height).toBe(photoHeight);
+    expect(renderer!.root.findAll((n) => String(n.type) === "SavedThumb")).toHaveLength(0);
+  });
+});
+
 it("passes over a file that turns out not to be a photo, and shows the newest one that is", async () => {
   setup(mia());
-  m.gallery = [{ id: "scan.pdf", source: "journal", record: record("note", "journal", "2026-12-08T02:00:00Z", {}) },
+  m.gallery = [{ id: "scan.pdf", source: "moment", record: record("note", "journal", "2026-12-08T02:00:00Z", {}) },
     { id: "smile.jpg", source: "moment", record: record("moment", "journal", "2026-12-05T02:00:00Z", { moment: true }) }];
   await mount(mia());
   const thumb = () => renderer!.root.findByType("SavedThumb" as never);

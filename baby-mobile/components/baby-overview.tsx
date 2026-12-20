@@ -15,7 +15,7 @@ import { birthEntries, birthWords, measurementDay } from "../lib/growth-chart";
 import { isGoingHome } from "../lib/birth-sync";
 import { recordedShots } from "../lib/well-visits";
 import { checkedMilestones, customFirsts, keepsakes } from "../lib/milestones";
-import { isPaper, type GalleryItem } from "../lib/gallery";
+import { isPaper, type GalleryItem, type GallerySource } from "../lib/gallery";
 import { canChangeBaby } from "../lib/spaces";
 import { configuration } from "../lib/config";
 import { homeOrder, olderChild, type HomeLine } from "../lib/child-home";
@@ -67,8 +67,13 @@ export function lastGrowth(rows: readonly BabyRecord[], child: Child, today: str
 export const nextVisit = (items: readonly EventOccurrence[], child: Pick<Child, "id">, now: Date, timeZone?: string | null) =>
   nextEvent(items.filter((item) => item.category === "appointment" && item.child_id === child.id), now, timeZone);
 
-/** The newest photo she may see. Papers have their own page. */
-export const latestPhoto = (items: readonly GalleryItem[]) => items.find((item) => !isPaper(item));
+/** The photos that may be a baby's cover: their memories, a good moment or a first. */
+const coverSources: ReadonlySet<GallerySource> = new Set(["moment", "milestone"]);
+/**
+ * The cover: the newest memory she may see. Never a diaper's, a health concern's, a journal note's, a visit's or the
+ * birth record's, which are kept for reference, so a stool photo can't become the baby's picture. Papers have their own page.
+ */
+export const latestPhoto = (items: readonly GalleryItem[]) => items.find((item) => coverSources.has(item.source) && !isPaper(item));
 
 const counted = (rows: readonly BabyRecord[], one: string, many: string, today: string, timeZone?: string | null) => rows.length
   ? `${rows.length} ${rows.length === 1 ? one : many} · latest ${rows[0].title.trim() || one}, ${shortDay(recordDay(rows[0].occurred_at, timeZone), today)}` : null;
@@ -80,7 +85,7 @@ const counted = (rows: readonly BabyRecord[], one: string, many: string, today: 
 interface Line { key: HomeLine; title: string; detail: string; lines?: number; icon: IconName; open: () => void }
 
 /**
- * A baby's page (D7): the newest photo, the next visit, the last growth, shots and firsts so far, and the Birth record,
+ * A baby's page (D7): the newest memory's photo, the next visit, the last growth, shots and firsts so far, and the Birth record,
  * each opening its list. Read only, from what the lists already read, so with no signal it shows what's on this phone.
  * Every card is there from the first draw at its height, with an empty line until it has something (UI-07). A caregiver
  * sees what they can open already: no Edit details, no Birth record, and only the photos a parent showed them.
