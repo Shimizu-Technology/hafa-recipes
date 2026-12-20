@@ -1,6 +1,6 @@
 """The saved profile answers Ask's model may read about a child, on the old path and the new one alike."""
 
-from datetime import datetime, time
+from datetime import time
 
 from pydantic import ValidationError
 
@@ -16,9 +16,11 @@ ASK_DETAILS = (
 )
 PROFILE_RULE = (
     "A child's profile holds answers a parent saved: born is the local date and time of birth, so state it as written and "
-    "never convert it, and write birth_weight as written, like 7 lb 8 oz. If an answer isn't there, say it isn't saved in "
+    "never convert it, and write birth_weight exactly as written, like 3402 g (7 lb 8 oz), in a short sentence or line of its own, apart from "
+    "any length, weeks or bottle. If an answer isn't there, say it isn't saved in "
     "the child's profile. State these as saved, without judging them. "
 )
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 FEEDING_WORDS = {"nursing": "nursing", "bottle": "bottle", "both": "nursing and bottle"}
 
 
@@ -35,6 +37,25 @@ def weight_words(grams):
     return f"{grams} g ({ounces // 16} lb {ounces % 16} oz)"
 
 
+def sent_weights(pack):
+    """The exact birth weight texts in this context_pack, whole or either half, with or without the thousands comma. The
+    dose check excuses these and no other weight (``ask_safety.without_known_weight``)."""
+    found = set()
+    for child in pack["children"]:
+        if whole := child.get("profile", {}).get("birth_weight"):
+            grams, pounds = whole.removesuffix(")").split(" g (")
+            found.add(pounds)
+            for number in (grams, f"{int(grams):,}"):
+                found.update((f"{number} g", f"{number} g ({pounds})"))
+    return tuple(sorted(found))
+
+
+def born_words(day, clock):
+    """ "Dec 13, 2026 at 11:58 AM", the same on every platform and in every locale."""
+    return (f"{MONTHS[day.month - 1]} {day.day}, {day.year} at "
+            f"{clock.hour % 12 or 12}:{clock.minute:02d} {'AM' if clock.hour < 12 else 'PM'}")
+
+
 def profile_details(child):
     """``{"profile": {...}}`` in plain words, or nothing at all when nothing is saved."""
     stored = child.details if isinstance(child.details, dict) else {}
@@ -45,8 +66,7 @@ def profile_details(child):
     if child.birth_date is not None:
         if "birth_time" in saved:
             # The clock where the baby was born, so no time zone is applied.
-            born = datetime.combine(child.birth_date, time.fromisoformat(saved["birth_time"]))
-            shown["born"] = born.strftime("%b %-d, %Y at %-I:%M %p")
+            shown["born"] = born_words(child.birth_date, time.fromisoformat(saved["birth_time"]))
         if "weight_at_birth_g" in saved:
             shown["birth_weight"] = weight_words(saved["weight_at_birth_g"])
         if "length_at_birth_cm" in saved:

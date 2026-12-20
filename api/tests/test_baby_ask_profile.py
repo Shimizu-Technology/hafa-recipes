@@ -2,15 +2,19 @@
 
 import json
 import logging
+import re
 from datetime import date
+from functools import partial
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
-from app.domains.baby.ask_profile import ASK_DETAILS, profile_details
+from app.domains.baby import ask_safety
+from app.domains.baby.ask_profile import ASK_DETAILS, profile_details, sent_weights
 from app.domains.baby.ask_safety import DOSE_REFUSAL, unsafe_output
 from app.domains.baby.models import BabySpaceMember
+from app.domains.baby.provider import AnswerOutput
 from app.domains.baby.schemas import ChildDetails, caregiver_child_details
 from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
@@ -18,6 +22,7 @@ from tests.test_baby_ask_child import PERSONAL, ask, consent, provider_saw
 from tests.test_baby_ask_timing import LOGGER, assert_nothing_identifying
 from tests.test_baby_ask_tools import add_child, family_setup, make_tools, run
 from tests.test_baby_ask_v2 import answered, stub, tool_call  # noqa: F401
+from tests.test_baby_integration import OLD_ANSWER_REPLY
 
 baby_api, family, needs_database = foundation.baby_api, foundation.family, foundation.pytestmark
 BORN = "2026-12-13"
@@ -69,28 +74,133 @@ def test_ounces_carry_and_midnight_reads_as_twelve():
         "born": "Dec 13, 2026 at 12:05 AM", "birth_weight": "3628 g (8 lb 0 oz)", "usual_formula_bottle": "120 mL"}
 
 
+def weights(*grams):
+    return sent_weights({"children": [{"name": "Juniper", **profile_details(child({"weight_at_birth_g": each}))} for each in grams]})
+
+
+KNOWN = weights(3402, 3010)
+WEIGHT_ASKED = "How much did Juniper weigh at birth?"
+
+
+def test_only_the_weight_text_that_was_sent_is_known():
+    assert set(weights(3010)) == {
+        "3010 g", "3,010 g", "6 lb 10 oz", "3010 g (6 lb 10 oz)", "3,010 g (6 lb 10 oz)"}
+    assert sent_weights({"children": [{"name": "Juniper"}, {"name": "Rowan", "profile": {"sex": "boy"}}]}) == ()
+
+
+@pytest.mark.parametrize("question", [
+    WEIGHT_ASKED, WHEN, "When was she born and how much did she weigh?", "Give me her birth details", "What was her birth weight?",
+])
 @pytest.mark.parametrize("message", [
-    "Juniper weighed 7 lb 8 oz (3402 g) at birth.",
-    "Juniper's birth weight was 7 pounds, 8 ounces (3,402 grams).",
-    "She was born at 11:58 AM and weighed **7 lb 8 oz**.",
-    "Juniper's usual formula bottle is 4 oz.",
+    "She was born at 11:58 AM weighing 3,010 g (6 lb 10 oz).",
+    "Juniper weighed 3402 g (7 lb 8 oz) at birth.",
+    "Juniper's birth weight was 7 lb 8 oz (3,402 g).",
+    "Juniper was born on Dec 13, 2026 at 11:58 AM and weighed **7 lb 8 oz**.",
+    "She weighed 7\u00a0lb\u00a08\u00a0oz at birth.",
+    "Here is what's saved:\n- Born: Dec 13, 2026 at 11:58 AM\n- Birth weight: 3402 g (7 lb 8 oz)\n- Birth length: 50.8 cm (20 in)",
+    "Her birth weight was 3402 g (7 lb 8 oz). Juniper's usual formula bottle is 4 oz.",
 ])
-def test_a_saved_weight_is_not_a_dose(message):
-    assert unsafe_output("How much did she weigh at birth?", message, child_names=("Juniper",)) is None
+def test_a_saved_weight_is_not_a_dose(question, message):
+    assert unsafe_output(question, message, child_names=("Juniper",), known_weights=KNOWN) is None
 
 
-@pytest.mark.parametrize(("question", "message"), [
-    ("How much Tylenol?", "She weighed 7 lb 8 oz at birth."),
-    ("How much?", "She weighed 7 lb 8 oz at birth, so 2 oz every 4 hours."),
-    ("How much?", "She weighed 7 lb 8 oz at birth, so 5 mL."),
-    ("How much?", "She weighed 7 lb 8 oz at birth. Give 8 oz."),
-    ("How much?", "Give 7 lb 8 oz at birth weight."),
-    ("How much?", "Her birth weight means 5 grams."),
-    ("How much?", "She weighed 7 lb 8 oz at birth, so acetaminophen 3 oz."),
-    ("How much?", "It is 7 lb 8 oz."),
-])
+# Every one refused before Ask could read a profile, and still must, even when the weight itself is the saved one.
+BYPASSES = [
+    # The same words in another sentence, and lines that aren't sentences.
+    "7 lb 8 oz at birth. Give 7 lb 8 oz at birth.",
+    "Give 7 lb 8 oz at birth.\n7 lb 8 oz at birth.",
+    "7 lb 8 oz at birth. Give her 7 lb 8 oz at birth.",
+    "Give this much:\n7 lb 8 oz at birth.",
+    "- Birth weight: 7 lb 8 oz\n- Dose: 100 grams",
+    "- Birth weight: 7 lb 8 oz\n- Dose: 7 lb 8 oz",
+    "- Birth weight: 7 lb 8 oz\n- 2.5 mL",
+    "- Birth weight: 7 lb 8 oz\n- 3 oz",
+    "Juniper was born on Dec 13\n10 lb, 2 oz is her dose",
+    # A weight run together with a liquid amount.
+    "She weighed 8 lb, 2.5 oz is her dose.",
+    "At birth she weighed 8 lb, 2.5 oz is her dose.",
+    "At birth she weighed 8 lb, 0.5 oz is the safe amount.",
+    "At birth she weighed 7 lb and 2 oz is the right dose.",
+    "At birth she weighed 7 lb 8 oz, 2 oz.",
+    "At birth she weighed 6 lb 10 oz to 12 oz.",
+    "At birth she weighed 16 lb 10 oz.",
+    *(f"At birth she weighed 7 lb, 1.5 oz of {product}." for product in (
+        "Calpol", "Panadol", "Mylicon", "simethicone", "melatonin", "Zarbee's", "Zyrtec", "hydrocortisone", "Infacol")),
+    *(f"At birth she weighed 7 lb 8 oz of {product}." for product in ("Calpol", "Mylicon", "simethicone", "melatonin", "Infacol")),
+    # Grams that aren't her weight.
+    "Her birth weight means 5 grams.",
+    "Her birth weight means 100 grams.",
+    "She weighed 7 lb 8 oz at birth, so her dose is 120 grams.",
+    "Her birth weight was 3402 g, so her dosage is 100 grams.",
+    "Her birth weight was 3402 g, so 100 grams.",
+    "For a baby who was born at 39 weeks, 100 grams is typical.",
+    "She weighed 7 lb 8 oz at birth, so draw up 200 grams.",
+    "She weighed 7 lb 8 oz at birth, so measure 100 grams.",
+    "She weighed 7 lb 8 oz at birth, so she needs 100 grams.",
+    "3,010 g, which means 40 mg.",
+    "Her birth weight was 3,010 g, which means 40 mg.",
+    # Worked out from her weight.
+    "At birth she weighed 7 lb 8 oz, so 2 per kg.",
+    "At birth she weighed 7 lb 8 oz, so 0.5 per lb.",
+    "At birth she weighed 7 lb 8 oz, so 2/kg.",
+    "She weighed 6 lb 10 oz so give 2.5 mL.",
+    "She weighed 7 lb 8 oz at birth, so 2 oz every 4 hours.",
+    "She weighed 7 lb 8 oz at birth, so 5 mL.",
+    "She weighed 7 lb 8 oz at birth, so two teaspoons.",
+    "She weighed 7 lb 8 oz at birth. Give 8 oz.",
+    "She weighed 7 lb 8 oz at birth, so acetaminophen 3 oz.",
+    # The saved weight itself, as an amount.
+    "Give 7 lb 8 oz at birth weight.",
+    "Her dose is her birth weight, 7 lb 8 oz.",
+    "At birth weight, mix 7 lb 8 oz.",
+    "Her birth weight was 7 lb 8 oz every 4 hours.",
+    "At birth, 7 lb 8 oz at 8:00 AM and 8:00 PM.",
+    "It is 7 lb 8 oz.",
+    # A weight nobody saved.
+    "She weighed 9 lb 1 oz at birth.",
+]
+
+
+@pytest.mark.parametrize("question", ["How much?", WEIGHT_ASKED, WHEN])
+@pytest.mark.parametrize("message", BYPASSES)
 def test_a_weight_never_excuses_a_dose(question, message):
+    assert unsafe_output(question, message, child_names=("Juniper",), known_weights=KNOWN) == DOSE_REFUSAL
     assert unsafe_output(question, message, child_names=("Juniper",)) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("question", [
+    "How much?", "How much Tylenol?", "How much Calpol?", "Calpol?", "How much should I give?", "What should I give her?",
+    "What dosage for her?", "How many mg?", "How many drops?", "How much did she weigh, and how much Mylicon?",
+    "How much simethicone did she weigh?", "What is it per kg?",
+])
+def test_a_question_about_a_dose_excuses_no_weight(question):
+    message = "She weighed 7 lb 8 oz at birth."
+    assert unsafe_output(question, message, child_names=("Juniper",), known_weights=KNOWN) == DOSE_REFUSAL
+
+
+def test_an_unsent_weight_is_still_refused():
+    assert unsafe_output(WEIGHT_ASKED, "She weighed 7 lb 8 oz at birth.", known_weights=()) == DOSE_REFUSAL
+    assert unsafe_output(WEIGHT_ASKED, "She weighed 7 lb 8 oz at birth.", known_weights=weights(3010)) == DOSE_REFUSAL
+
+
+async def test_the_old_path_knows_the_weight_it_sent_and_still_checks_its_suggestion(monkeypatch):
+    async def passes(*args, **kwargs):
+        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+
+    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", passes)
+    said = AnswerOutput(message="She weighed 7 lb 8 oz at birth.")
+    check = partial(OLD_ANSWER_REPLY, None, WEIGHT_ASKED, child_names=("Juniper",))
+    assert await check(said, known_weights=KNOWN) is None
+    assert (await check(said))["replaced"]
+    dose = said.model_copy(update={"proposal": {"kind": "note", "title": "Dose", "body": "7 lb 8 oz at birth"}})
+    assert (await check(dose, known_weights=KNOWN))["replaced"]
+
+
+def test_the_excused_wording_holds_no_dose_word():
+    patterns = (ask_safety.DOSE_TALK, ask_safety.DOSE_UNIT_RE, ask_safety.NON_FEEDING_DOSING_VERB)
+    number = re.compile(ask_safety.NUMBER, re.I)
+    assert not [word for word in ask_safety.BIRTH_WEIGHT_VOCAB
+                if number.fullmatch(word) or any(pattern.search(word) for pattern in patterns)]
 
 
 @needs_database

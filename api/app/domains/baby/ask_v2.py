@@ -153,13 +153,16 @@ def published_answer(question, result, tools, *, child_names=None):
     records = [settled_links(line, ()) for line in records]
     citations = list(dict.fromkeys([*result.citation_ids, *quoted]))
     names = tuple(getattr(tools, "child_names", ())) if child_names is None else tuple(child_names)
-    refusal = unsafe_output(question, message, child_names=names)
+    weights = tuple(getattr(tools, "known_weights", ()))
+    refusal = unsafe_output(question, message, child_names=names, known_weights=weights)
     # Beside a medicine log it cites, any amount in its own words is that dose, whatever the question said.
     if not refusal and any(identifier in tools.logged for identifier in citations) and LIQUID_AMOUNT.search(message):
         refusal = DOSE_REFUSAL
     if refusal:
         return replaced_answer(refusal, records, citations)
-    message, help_kind, extra = answer_checks(question, result.model_copy(update={"message": message}), child_names=names)
+    message, help_kind, extra = answer_checks(
+        question, result.model_copy(update={"message": message}), child_names=names, known_weights=weights
+    )
     if tools.research_failed and not sources:
         message = f"{message}\n\n{UNAVAILABLE_NOTICE}"
     if PRODUCT_QUESTION.search(question) and not citations:
@@ -326,7 +329,7 @@ async def old_path_reply(provider, question):
     return {**reply, "message": settled_links(reply["message"], ())} if reply else None
 
 
-async def checked_old_answer_reply(provider, question, result, *, child_names=()):
+async def checked_old_answer_reply(provider, question, result, *, child_names=(), known_weights=()):
     """Old Ask has no research or separate saved-record block. Check all its generated words."""
     from app.domains.baby.ask_check import CheckFailed, check_answer
     from app.domains.baby.ask_research import settled_links, settled_proposal, strings_in
@@ -347,9 +350,9 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
     settled_message = settled_links(result.message, ())
     settled_prop = settled_proposal(result.proposal)
     settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
-    refusal = unsafe_output(question, written, child_names=child_names)
+    refusal = unsafe_output(question, written, child_names=child_names, known_weights=known_weights)
     if not refusal and settled_written != written:
-        refusal = unsafe_output(question, settled_written, child_names=child_names)
+        refusal = unsafe_output(question, settled_written, child_names=child_names, known_weights=known_weights)
     if not refusal:
         try:
             verdict = await check_answer(provider, question, settled_written)
@@ -360,7 +363,7 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
     if refusal:
         return fixed_answer(settled_links(cant_answer(refusal), ()), CANT_ANSWER, replaced=True)
     message, kind, sources = answer_checks(
-        question, result.model_copy(update={"message": settled_message}), child_names=child_names
+        question, result.model_copy(update={"message": settled_message}), child_names=child_names, known_weights=known_weights
     )
     message = settled_links(message, ())
     if kind or message != result.message or sources or settled_prop != result.proposal:

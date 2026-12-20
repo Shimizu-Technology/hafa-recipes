@@ -31,7 +31,7 @@ from app.domains.baby.ask_child import (
 )
 from app.domains.baby.ask_dates import date_window, without_dates
 from app.domains.baby.ask_gate import ask_v2_allowed, ask_v2_flag_on
-from app.domains.baby.ask_profile import profile_details
+from app.domains.baby.ask_profile import profile_details, sent_weights
 from app.domains.baby.ask_research import settled_links, settled_proposal, strings_in
 from app.domains.baby.ask_safety import (
     CANT_ANSWER,
@@ -1190,6 +1190,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
     pack = await context_pack(db, readable, generation, body, zone, focus=child_focus, care=care,
                               family=access.enabled, **({"tracked": tracked} if tracked is not None else {}))
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
+    pack_weights = sent_weights(pack)
     context, displays, requested_range = [], {}, None
     if use_v2 and body.record_id:
         focus = await owned(db, BabyRecord, readable, generation, body.record_id)
@@ -1271,7 +1272,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
                     child_id=body.child_id, check=checked_access, provider=provider, question=body.message,
                     focus_id=body.record_id,
                     history=[item["message"] for item in history if item["message"] != body.message],
-                    child_names=pack_child_names, focus=child_focus,
+                    child_names=pack_child_names, focus=child_focus, known_weights=pack_weights,
                 )
                 focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (
                     {"kind": "day", "date": focus_day} if focus_day else None
@@ -1327,7 +1328,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
                         )
                     with ask_timing.phase("answer_check"):
                         published = await ask_v2.checked_old_answer_reply(
-                            provider, body.message, result, child_names=pack_child_names
+                            provider, body.message, result, child_names=pack_child_names, known_weights=pack_weights
                         )
                     ask_timing.published_outcome(published, result)
         ask_timing.begin("publish")
