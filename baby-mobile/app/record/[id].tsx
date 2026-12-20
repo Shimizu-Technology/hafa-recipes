@@ -39,7 +39,7 @@ import { ApiError } from "../../lib/api";
 import { useOpenJournal } from "../../lib/use-open-journal";
 import { DeleteQuestions, RecordMenu } from "../../components/record-menu";
 import { AskButton } from "../../components/detail-chrome";
-import { concernLabel, isConcern, photoCount, waitingFiles } from "../../lib/concerns";
+import { bottlePhotos, concernLabel, isConcern, photoCount, waitingFiles } from "../../lib/concerns";
 import { isMoment, momentLabel } from "../../lib/moments";
 import { isBirthStep } from "../../lib/hospital-visit";
 import { paperProblems, visitPapers, withoutWaitingPaper } from "../../lib/visit-papers";
@@ -273,8 +273,8 @@ export default function RecordDetail() {
           <Copy kind="heading">{careSummary("diaper", data, record.occurred_at)}</Copy>
         </Card>
       )}
-      {/* After the log, never in its way: a photo to show the doctor goes on from here or from Edit. */}
-      {(record.kind === "diaper" || record.kind === "milestone") && !record.cache_partial && addsDiaperPhotos(b.state.bootstrap, record.space_id) && <Button secondary icon="camera-outline" title={photoCount(record, localFiles) ? "Add or remove photos" : "Add a photo"}
+      {/* After the log, never in its way: a photo to show the doctor goes on from here or from Edit. A saved bottle too (#1242). */}
+      {(record.kind === "diaper" || record.kind === "milestone" || bottlePhotos(record)) && !record.cache_partial && addsDiaperPhotos(b.state.bootstrap, record.space_id) && <Button secondary icon="camera-outline" title={photoCount(record, localFiles) ? "Add or remove photos" : "Add a photo"}
         onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })} />}
       {record.kind === "contraction" && (() => {
         const now = new Date(),

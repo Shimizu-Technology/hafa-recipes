@@ -47,6 +47,7 @@ vi.mock("../components/feed-timing", () => ({ FeedTiming: "FeedTiming" }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/collection-sources", () => ({ CollectionSources: "CollectionSources" }));
 vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening" }));
+vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 vi.mock("@/modules/hafa-baby-share/src", () => ({
   get nativeSharingAvailable() { return scope.native; }, pendingShare: scope.pending, acknowledgeShare: scope.acknowledge, blockShare: scope.block, returnClaim: scope.returnClaim,
 }));

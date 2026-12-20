@@ -44,10 +44,11 @@ export const chosenFor = (bootstrap: Chosen | null | undefined, childId: string)
 
 /**
  * What a gallery item may be on the strip: a photo, never a paper (a visit's, the birth record's, or any file), and never
- * a diaper's or a health concern's, which stay in Photos & papers.
+ * a diaper's, a bottle's (#1242) or a health concern's, which stay in Photos & papers. A bottle's photo stays off even
+ * where another entry also holds it (`onFeed`); the API refuses it too.
  */
-export const canShow = (item: Pick<GalleryItem, "id" | "source"> & Partial<Pick<GalleryItem, "record">>) =>
-  item.source !== "diaper" && item.source !== "concern" && !isPaper(item) && !knownNotPhoto(item.id) && !item.record?.data.private_recovery && !isLaborRecord(item.record);
+export const canShow = (item: Pick<GalleryItem, "id" | "source"> & Partial<Pick<GalleryItem, "record" | "onFeed">>) =>
+  !item.onFeed && item.source !== "diaper" && item.source !== "feed" && item.source !== "concern" && !isPaper(item) && !knownNotPhoto(item.id) && !item.record?.data.private_recovery && !isLaborRecord(item.record);
 
 type Shared = Partial<Pick<Bootstrap, "children" | "shared_today" | "spaces">>;
 /**

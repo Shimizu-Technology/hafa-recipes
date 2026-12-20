@@ -63,6 +63,7 @@ from app.domains.baby.attachments import (
     asset_scope,
     attachment_references,
     cleanup_job,
+    entry_references,
     read_bytes,
     retire_unreferenced_attachments,
     stored_prefix,
@@ -364,11 +365,21 @@ async def photos_kept(db, access, row):
     if row.kind in KEPT_KINDS:
         return True
     enabled = getattr(access, "enabled", False)
+    caregiver = enabled and row.kind in HIDDEN_PHOTO_KINDS and access.grant(row, kinds=False).role == "caregiver"
+    if caregiver and row.kind == "feeding":
+        # A caregiver logs and undoes bottles all day, so every one of theirs is deleted alike, pictured or not: its
+        # photos on no other entry are kept for the parents, and one also on another entry stays there (`lone_photos`).
+        # Nothing is lost and the answer is the same either way. A nursing feed holds no photos, so it always goes.
+        # Only their own revisions (077) keep a hidden photo's removal out of their sync: without them a pictured
+        # bottle would reset it and a plain one wouldn't. So without those, or without 072, no bottle of theirs goes.
+        from app.domains.baby import viewer_revisions
+
+        return row.data.get("method") != "bottle" or (await available(db) and await viewer_revisions.available(db))
     recovery = enabled and await available(db)
     if recovery and shared_holds_enabled():
         return True
     # With the writer paused, accepting only unshared photos would disclose a hidden link.
-    if enabled and row.kind in HIDDEN_PHOTO_KINDS and access.grant(row, kinds=False).role == "caregiver":
+    if caregiver:
         return False
     photos = await photos_of(db, access, row.generation, row.data.get("attachment_ids") or [])
     if not photos or not recovery:
@@ -380,6 +391,12 @@ async def photos_kept(db, access, row):
         attachment_references(access, row.generation, BabyAttachment.id, deleting=row.id),
     ).limit(1))
     return remaining is None
+
+
+def lone_photos(access, row):
+    """A caregiver's bottle delete while shared holds are paused keeps only the photos no other entry has (#1242)."""
+    return (row.kind == "feeding" and not shared_holds_enabled() and getattr(access, "enabled", False)
+            and access.grant(row, kinds=False).role == "caregiver")
 
 
 async def keep_photos(db, access, generation, row, snapshot, identifiers, *, unchanged=None):
@@ -403,7 +420,22 @@ async def keep_photos(db, access, generation, row, snapshot, identifiers, *, unc
                                           unchanged=unchanged)
     retired = held + others
     shared_files = await still_used(db, access, generation, photos)
-    if photos != {str(file.id) for file in retired + shared_files}:
+    elsewhere = set()
+    if lone_photos(access, row):
+        # Not held, since the writer is paused: they stay on the other entry, which keeps them.
+        elsewhere = {str(value) for value in await db.scalars(select(BabyAttachment.id).where(
+            BabyAttachment.id.in_([UUID(key) for key in photos]), asset_scope(access, generation, BabyAttachment),
+            BabyAttachment.state == "ready", entry_references(access, generation, BabyAttachment.id)))}
+        # An import doesn't keep a photo once it's done, so one only an import still reads is held for the parents
+        # like a shared one: it stays ready for the import, and nothing erases it as unused while it's held.
+        imported = list(await db.scalars(select(BabyAttachment).where(
+            BabyAttachment.id.in_([UUID(key) for key in photos - elsewhere]), asset_scope(access, generation, BabyAttachment),
+            BabyAttachment.state == "ready", attachment_references(access, generation, BabyAttachment.id),
+        ).order_by(BabyAttachment.id).execution_options(populate_existing=True)))
+        for file in imported:
+            await acquire_asset_lock(db, file.id)
+        shared_files += imported
+    if photos != {str(file.id) for file in retired + shared_files} | elsewhere:
         # Roll back the whole delete if a reference changed after preflight.
         raise gone("recovery_unavailable")
     # Kept in the entry's own order, so a recovery lists them as she chose them.
@@ -1246,6 +1278,14 @@ async def restore_file(db, access, grant, item, record, at, choice):
             raise gone("stays_on_entry")
         # Never followed into another space or generation, and never named there.
         raise HTTPException(409, {"code": "restricted_only", "reason": "deleted" if same else "moved"})
+    if record.kind == "feeding" and record.data.get("method") != "bottle":
+        # Only a bottle holds photos (#1242). A feed that has since become a nursing feed can't take one back, so the
+        # parent keeps it privately instead. Older builds read "moved", which is near enough: the bottle isn't there.
+        if not parent:
+            raise gone("entry_gone")
+        if must_return:
+            raise gone("stays_on_entry")
+        raise HTTPException(409, {"code": "restricted_only", "reason": "moved", "not_bottle": True})
     kept = [str(value) for value in record.data.get("attachment_ids") or []]
     merged = kept + [str(row.id) for row in rows if str(row.id) not in kept]
     if len(merged) > MAX_FILES.get(record.kind, 20):

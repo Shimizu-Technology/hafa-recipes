@@ -14,7 +14,7 @@ import { moreKinds, trackerFor } from "./trackers";
 import { noTitle } from "./journal-title";
 import { onceEachShot } from "./well-visits";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "./medical-wording";
-import { holdsPhotos, inAppWords, isConcern, knownVideo, photoCount, waitingFiles } from "./concerns";
+import { bottlePhotos, holdsPhotos, inAppWords, isConcern, knownVideo, photoCount, waitingFiles } from "./concerns";
 import { isMoment } from "./moments";
 import { birthSteps, dilationWords, groupBirthTimeline, hospitalSummaryLines, hospitalVisitSummary, isBirthStep, isCheckStep, type VisitGroup } from "./hospital-visit";
 import { familySpaces, isCaregiver, spaceOf, spacesLive } from "./spaces";
@@ -88,8 +88,15 @@ export function isPrivateEntry(row: Pick<BabyRecord, "space_id" | "data">, child
 /** Videos stay out of summary and report exports (#1112). */
 export const isVideoFile = (file: Pick<LocalFile, "mime_type">) => file.mime_type.toLowerCase().startsWith("video/");
 
-/** Strip known video attachments and waiting video files before counting or describing attachments in a summary. */
+/**
+ * Strip known video attachments and waiting video files before counting or describing attachments in a summary. A
+ * bottle's photos are the parents' own (#1242) and never reach the doctor: on the page, its feed has no files at all.
+ */
 export function withoutVideos(row: BabyRecord, waiting?: readonly Pick<LocalFile, "mime_type">[]) {
+  if (bottlePhotos(row)) {
+    const { attachment_ids: _album, ...data } = row.data;
+    return { row: { ...row, data }, waiting: waiting && [] };
+  }
   const ids = row.data.attachment_ids;
   const filteredIds = ids ? ids.filter((id) => !knownVideo(id)) : undefined;
   const cleanRow = filteredIds && filteredIds.length !== ids!.length

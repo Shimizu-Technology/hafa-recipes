@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { photoWords } from "./concerns";
 import { accessFence, backupState, sanitizeFamilyAccess } from "./family-access";
 import { selectAuthorizedLaborAssociations } from "./labor-association";
 import { emptyState, optimisticRecord, type BabyRecord, type Bootstrap, type DeviceState, type ImportJob, type LaborAssociation, type Mutation } from "./models";
@@ -599,6 +600,15 @@ describe("#988: moments and photos a caregiver holds", () => {
     expect(result.drafts.m.data.attachment_ids).toEqual(["parents-2", "hers"]);
     expect(result.heldDrafts![0].draft.data.attachment_ids).toEqual(["parents-2", "hers"]);
     expect(result.outbox.map((m) => m.type === "save" && m.record.data.attachment_ids)).toEqual([["parents-1"]]);
+  });
+  it("#1242: a bottle's photos leave the feed she has cached once she's a caregiver, and its photo count with them", () => {
+    const feed = { ...record("b", "f", 2), kind: "feeding" as const, data: { method: "bottle", amount: 90, unit: "ml", attachment_ids: ["parents-1", "parents-2"] } } as ReturnType<typeof record>;
+    const before = { ...phone([personal, family]), records: [feed] };
+    expect(photoWords(sanitizeFamilyAccess(before).records[0])).toBe("2 photos");
+    const demoted = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: caregiving } }, { previous: before });
+    expect(demoted.records.map((item) => item.id)).toEqual(["b"]);
+    expect(demoted.records[0].data).toEqual({ method: "bottle", amount: 90, unit: "ml" });
+    expect(photoWords(demoted.records[0])).toBe("");
   });
   it("leaves a parent's photos alone", () => {
     const milestone = row("m", "milestone", { attachment_ids: ["parents-2"] });

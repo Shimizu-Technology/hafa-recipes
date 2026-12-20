@@ -89,7 +89,7 @@ afterEach(async () => { await act(async () => renderer?.unmount()); renderer = u
 it("asks only for this baby's entries with files, and shows a parent every one", async () => {
   const records = setup("parent");
   await mount();
-  expect(records).toHaveBeenCalledWith(expect.objectContaining({ files: true, child_id: "mia", kinds: ["event", "milestone", "diaper", "journal"] }));
+  expect(records).toHaveBeenCalledWith(expect.objectContaining({ files: true, child_id: "mia", kinds: ["event", "milestone", "diaper", "feeding", "journal"] }));
   expect(tiles()).toEqual(read.map((one) => `${one.id}-file`));
 });
 it("rechecks a late detail and a restored file without drawing omitted photos", async () => {

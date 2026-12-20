@@ -29,8 +29,9 @@ CAREGIVER_KINDS = frozenset({
 })
 # A caregiver reads a diaper's log but never its photos, which can be intimate or clinical (#977), nor an event's
 # papers and photos, which are checkup summaries and vaccine cards (#987). A milestone's photos and a moment are the
-# family's, and reach a caregiver only on the entries a parent also shows them (#988).
-CAREGIVER_PHOTO_KINDS = CAREGIVER_KINDS - {"diaper", "event", "milestone"}
+# family's, and reach a caregiver only on the entries a parent also shows them (#988). A bottle's photos are the parents',
+# as a diaper's are, until a later choice shows them (#1242).
+CAREGIVER_PHOTO_KINDS = CAREGIVER_KINDS - {"diaper", "event", "milestone", "feeding"}
 HIDDEN_PHOTO_KINDS = CAREGIVER_KINDS - CAREGIVER_PHOTO_KINDS
 
 

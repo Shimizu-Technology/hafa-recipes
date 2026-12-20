@@ -432,11 +432,12 @@ async def test_paused_shared_recovery_covers_every_photo_capable_caregiver_delet
     fam.api.settings.baby_shared_photo_holds_enabled = False
     photo = await recheck.upload(fam.api, fam.family, "owner")
     await save(fam, fam.h, data={"moment": True, "attachment_ids": [photo]})
-    feed = {"method": "bottle", "amount": 60, "unit": "ml"}
+    # Only a bottle holds a feed's photos (#1242), so a nursing feed hints at none and a caregiver still deletes it.
+    nursing = {"method": "breast", "side": "left"}
     pictured = await fam.c.post(f"{API}/records", headers=fam.h, json=shared.payload(
-        "feeding", data={**feed, "attachment_ids": [photo]}))
+        "feeding", data={**nursing, "attachment_ids": [photo]}))
     assert pictured.status_code == 422, pictured.text
-    plain = await save(fam, fam.h, "feeding", data=feed)
+    plain = await save(fam, fam.h, "feeding", data=nursing)
     await delete(fam, fam.hc, plain)
 
 
@@ -451,7 +452,13 @@ async def test_without_recovery_a_photographed_log_is_never_deleted(fam):
     for record in (plain, diaper):
         caregiver = await fam.c.delete(f"{API}/records/{record['id']}?revision=1", headers=fam.hc)
         assert caregiver.status_code == 409 and caregiver.json()["detail"] == {"code": "recovery_unavailable"}
-    feed = await save(fam, fam.h, "feeding", data={"method": "bottle", "amount": 60, "unit": "ml"})
+    # A bottle too, pictured or not (#1242).
+    bottle = {"method": "bottle", "amount": 60, "unit": "ml"}
+    for data in (bottle, {**bottle, "attachment_ids": [await recheck.upload(fam.api, fam.family, "owner")]}):
+        feed = await save(fam, fam.h, "feeding", data=data)
+        refused = await fam.c.delete(f"{API}/records/{feed['id']}?revision=1", headers=fam.hc)
+        assert refused.status_code == 409 and refused.json()["detail"] == {"code": "recovery_unavailable"}
+    feed = await save(fam, fam.h, "feeding", data={"method": "breast", "side": "left"})
     await delete(fam, fam.hc, feed)
     await delete(fam, fam.h, plain)
     async with fam.api.sessions() as db:

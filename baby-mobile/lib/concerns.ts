@@ -11,7 +11,10 @@ export const isConcern = (row: Pick<BabyRecord, "kind" | "data">) => row.kind ==
 /** What a concern or a moment goes by where it has no words of its own. Any other journal entry has none. */
 export const entryLabel = (row: Pick<BabyRecord, "kind" | "data">) => (isConcern(row) ? concernLabel : isMoment(row) ? momentLabel : "");
 /** The entries a parent adds photos to: for the doctor, or to keep (lib/moments.ts), and any journal entry (#989). Other rows say nothing about their files. */
-export const holdsPhotos = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "diaper" || row.kind === "milestone" || row.kind === "journal";
+export const holdsPhotos = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "diaper" || row.kind === "milestone" || row.kind === "journal"
+  || bottlePhotos(row);
+/** A saved bottle keeps an album of its own (#1242). Only a bottle: the API refuses photos on any other feed. */
+export const bottlePhotos = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "feeding" && row.data.method === "bottle";
 
 /**
  * This phone's copies of files queued for a record and not yet on the row it has, so one waiting to upload still counts.
@@ -39,14 +42,14 @@ export const knownPhoto = (id: string) => knownTypes.get(id)?.startsWith("image/
 /** Read as a video: kept out of summary and report exports (#1112). */
 export const knownVideo = (id: string) => knownTypes.get(id)?.startsWith("video/") === true;
 /**
- * What an entry holds, by type where that's known. A diaper or milestone takes photos only (Edit offers no files for one). A concern's
+ * What an entry holds, by type where that's known. A diaper, milestone or bottle takes photos only (Edit offers no files for one). A concern's
  * saved items can be either: once their metadata is read they're photos or files, and until then attachments (which `photoWords`
  * counts as photos, as the album does). Waiting copies are known.
  */
 export function attachmentTally(row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
   const ids = row.data.attachment_ids ?? [], localPhotos = waiting.filter((file) => file.mime_type.startsWith("image/")).length,
     localFiles = waiting.length - localPhotos;
-  if (row.kind === "diaper" || row.kind === "milestone") {
+  if (row.kind === "diaper" || row.kind === "milestone" || bottlePhotos(row)) {
     // The app adds only photos to these, but the API takes any file, so a PDF read as one is counted as a file.
     const files = ids.filter(knownNotPhoto).length;
     return { photos: ids.length - files + localPhotos, files: files + localFiles, attachments: 0 };
