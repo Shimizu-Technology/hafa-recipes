@@ -206,6 +206,40 @@ export function useBabyIfSignedIn() {
 }
 /** The cleanup mark for a sign-out before this phone knew whose data it was: still a mark, matching no account's files. */
 export const unknownOwner = "(owner unknown)";
+type FeedMutation = Extract<Mutation, { type: "feed_action" }>;
+type LeavingFeed = {
+  api: BabyApi;
+  lease: ReturnType<BabyApi["lease"]>;
+  mutation: FeedMutation;
+  outcome?: { record?: BabyRecord; moved?: MovedError };
+};
+
+function acknowledgeFeedAction(s: DeviceState, next: FeedMutation, row: BabyRecord): DeviceState {
+  const current = s.records.find(r => r.id === row.id);
+  return {
+    ...(feedTapTooLate(next.action, row) ? withNotice(s, finishedFeedNotice) : s),
+    settled: withSettled(s, next.id, settledRecord(s, next, row)).settled,
+    records: !current || row.revision >= current.revision ? replaceRecord(s.records, row) : s.records,
+    outbox: s.outbox.filter(m => m.id !== next.id).map(m => advancePending(m, next, row)),
+  };
+}
+
+function applyLeavingFeed(s: DeviceState, entry: LeavingFeed): DeviceState {
+  const { mutation, outcome } = entry;
+  const next = s.outbox.find(m => m.id === mutation.id);
+  if (next?.type !== "feed_action" || next.action.id !== mutation.action.id ||
+      next.space_id !== mutation.space_id || next.generation !== mutation.generation ||
+      next.generation !== generationOf(s.bootstrap, next.space_id) || next.left_space || next.localOnly) return s;
+  if (outcome?.record) return acknowledgeFeedAction(s, next, outcome.record);
+  const sent = { ...next, sent: true, hold_until: undefined };
+  const released = { ...s, outbox: s.outbox.map(m => m === next ? sent : m) };
+  const moved = outcome?.moved?.moved;
+  // The leave POST can see a family change before bootstrap does. Keep the original fence until the sync pass refreshes it.
+  if (moved && generationOf(s.bootstrap, moved.space_id) === moved.generation)
+    return retargeted(released, sent, moved, Crypto.randomUUID);
+  return released;
+}
+
 const unitsKey = (id: string) => storageKey("display-units:" + configuration.apiBase + ":" + id);
 const displayChoice = (saved: string | null) => saved === "us" || saved === "metric" ? saved : defaultDisplayUnits();
 
@@ -270,6 +304,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
     reconnects = useRef(0), freshIn = useRef<{ api?: BabyApi; at: number }>({ at: -1 }),
     vault = useRef<ReturnType<typeof createDeviceVault> | null>(null),
     serialized = useRef<Promise<unknown>>(Promise.resolve()),
+    leavingFeeds = useRef(new Map<string, LeavingFeed>()),
+    leavingSend = useRef<Promise<unknown> | null>(null),
+    leaveGeneration = useRef(0),
+    removing = useRef(new Set<string>()),
     dailyPhotoRetry = useRef<{ api: BabyApi; until: number } | null>(null),
     busy = useRef(false),
     pushRegistered = useRef(false),
@@ -302,7 +340,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
           throw Error("Restore your private device data before saving. Existing files have not been overwritten.");
         api.assertLease(lease);
         const before = ref.current;
-        const candidate = change(before);
+        // A leave send can finish while the vault is locked. Fold its result into the next writable
+        // commit. Even before the result comes back, an Undo racing the POST sees that it started.
+        const leaving = [...leavingFeeds.current.values()].filter(entry => entry.api === api && entry.lease === lease);
+        const sending = !!leavingSend.current;
+        const candidate = change(leaving.reduce((s, entry) =>
+          applyLeavingFeed(s, sending ? { ...entry, outcome: undefined } : entry), before));
         const clean = sanitizeFamilyAccess(candidate, { previous: before, currentUserId: ownerRef.current });
         const value = withPendingTracking(withPendingBirths(trackRoutineIntents(before, clean, ownerRef.current)));
         if (deleting.current && value.bootstrap) throw Error("Baby data deletion is in progress.");
@@ -329,12 +372,23 @@ export function BabyProvider({ children }: PropsWithChildren) {
         const persisted: DeviceState = pendingDeletes.length
           ? { ...value, pendingFileDeletes: pendingDeletes }
           : (() => { const { pendingFileDeletes: _, ...rest } = value; return rest; })();
-        await vault.current.write(persisted);
-        api.assertLease(lease);
-        if (!current() || closing.current) return;
-        if (routineStateChanged(before, persisted)) routineVersion.current++;
-        ref.current = persisted;
-        setState(persisted);
+        const kept = new Set(persisted.outbox.map(m => m.id));
+        const removed = before.outbox.filter(m => m.type === "feed_action" && !kept.has(m.id));
+        for (const m of removed) removing.current.add(m.id);
+        try {
+          await vault.current.write(persisted);
+          api.assertLease(lease);
+          if (!current() || closing.current) return;
+          if (!sending) {
+            for (const entry of leaving)
+              if (entry.outcome && leavingFeeds.current.get(entry.mutation.id) === entry) leavingFeeds.current.delete(entry.mutation.id);
+          }
+          if (routineStateChanged(before, persisted)) routineVersion.current++;
+          ref.current = persisted;
+          setState(persisted);
+        } finally {
+          for (const m of removed) removing.current.delete(m.id);
+        }
         if (pendingDeletes.length) {
           const results = await Promise.allSettled(pendingDeletes.map((uri) => removeLocal(ownerRef.current, uri)));
           const remaining = pendingDeletes.filter((_, index) => results[index].status === "rejected");
@@ -710,9 +764,52 @@ export function BabyProvider({ children }: PropsWithChildren) {
   });
   function readyCare(boot: Bootstrap, tried?: Set<string>) {
     const state = ref.current;
-    return state.outbox.find((m) => !tried?.has(m.id) && quickCare(m) &&
+    return state.outbox.find((m) => !tried?.has(m.id) && !leaveSending(m) && quickCare(m) &&
       m.generation === generationOf(boot, m.space_id) && !m.conflict && !m.error && !m.localOnly && !heldUntil(m) &&
       !waitingForEarlier(state.outbox, m) && !waitingForImport(state.imports, m));
+  }
+  function leaveSending(m: Mutation) {
+    const entry = leavingFeeds.current.get(m.id);
+    return m.type === "feed_action" && entry?.api === api && entry.lease === api.lease() && !!leavingSend.current;
+  }
+  function currentLeavingFeeds(lease = api.lease()) {
+    const entries = leavingFeeds.current;
+    for (const [id, entry] of entries)
+      if (entry.api !== api || entry.lease !== lease) entries.delete(id);
+    return [...entries.values()];
+  }
+  async function sendLeavingFeeds(releaseHolds: (state: DeviceState) => DeviceState, stillLeaving: () => boolean) {
+    const lease = api.lease();
+    const acknowledged = new Set(currentLeavingFeeds(lease).filter(entry => entry.outcome?.record).map(entry => entry.mutation.id));
+    const tried = new Set<string>();
+    while (stillLeaving() && keeps() && !reauthenticating.current && !offlineRef.current && onlineRef.current && api.lease() === lease) {
+      const state = releaseHolds(ref.current);
+      // Successful POSTs unblock the next tap on the same feed even while the vault can't save either answer.
+      const outbox = state.outbox.filter(m => !acknowledged.has(m.id));
+      const ready = outbox.filter((m): m is FeedMutation => {
+        const previous = leavingFeeds.current.get(m.id);
+        return m.type === "feed_action" && !tried.has(m.id) && !removing.current.has(m.id) &&
+          (!previous || (!!previous.outcome && !previous.outcome.moved)) &&
+          m.generation === generationOf(state.bootstrap, m.space_id) &&
+          !m.conflict && !m.error && !m.localOnly && !m.left_space && !heldUntil(m) &&
+          !waitingForEarlier(outbox, m) && !waitingForImport(state.imports, m);
+      });
+      if (!ready.length) return;
+      await Promise.all(ready.map(async mutation => {
+        if (!stillLeaving() || removing.current.has(mutation.id)) return;
+        tried.add(mutation.id);
+        const entry: LeavingFeed = { api, lease, mutation };
+        leavingFeeds.current.set(mutation.id, entry);
+        let outcome: LeavingFeed["outcome"];
+        try {
+          outcome = { record: await api.feedAction(mutation.record_id, mutation.action, fenceOf(mutation)) };
+          acknowledged.add(mutation.id);
+        } catch (failure) {
+          outcome = failure instanceof MovedError ? { moved: failure } : {};
+        }
+        if (leavingFeeds.current.get(mutation.id) === entry) leavingFeeds.current.set(mutation.id, { ...entry, outcome });
+      }));
+    }
   }
   function sync() {
     return pass(false);
@@ -722,13 +819,20 @@ export function BabyProvider({ children }: PropsWithChildren) {
     return !deleting.current && !closing.current && !reauthenticating.current && !initializing.current && !offlineRef.current &&
       !needsSignIn && current() && onlineRef.current && pullsFor(ref.current.bootstrap);
   }
-  /** After a light pull: a pass asked for while it ran (the 15-second timer, a queued change, leaving the app) runs now. */
-  function afterPull() {
+  async function withLeaveBackgroundTask(work: () => Promise<void>) {
+    const widget = care.current;
+    const background = await widget.beginLeaveBackgroundTask();
+    try { await work(); }
+    finally { await widget.endLeaveBackgroundTask(background); }
+  }
+  /** Run a pass queued during another pass or pull, renewing the iOS assertion if it was queued on leave. */
+  function runAgain() {
     if (!rerun.current || !alive.current) return;
-    const leaving = rerunLeaving.current;
+    const leaving = rerunLeaving.current, generation = leaveGeneration.current;
     rerun.current = false;
     rerunLeaving.current = false;
-    void funcs.current.pass(leaving);
+    if (leaving) void withLeaveBackgroundTask(() => funcs.current.pass(leaveGeneration.current === generation));
+    else void funcs.current.pass(false);
   }
   /** One pass. `leavingNow`: the app is going to the background with held changes just released, so it runs anyway. */
   async function pass(leavingNow: boolean) {
@@ -764,6 +868,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     // Set once this pass's bootstrap answered and merged: only then do the widgets learn anything from it.
     let confirmedAt: Date | null = null;
     try {
+      if (!leavingSend.current && currentLeavingFeeds().length)
+        await commit(s => s);
       // Widget taps the extension still holds go first, every online pass (foreground, back online, the 15-second timer
       // and Sync now), so a tap a 503 released is retried once the service is back, and the rows read below include it.
       await care.current.flush(onlineRef.current, ownerRef.current);
@@ -794,7 +900,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         const pending = work[index] ?? careWaiting();
         if (!pending) break;
         const next = ref.current.outbox.find((m) => m.id === pending.id);
-        if (!next || tried.has(next.id)) continue;
+        if (!next || tried.has(next.id) || leaveSending(next)) continue;
         if (!current() || reauthenticating.current) return;
         if (!onlineRef.current) break;
         if (next.generation !== generationOf(latest, next.space_id) || next.conflict || next.error || next.localOnly) continue;
@@ -1145,11 +1251,17 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 ...s.imports.filter((j) => j.id !== job.id)] }));
             }
           }
+          if (next.type === "feed_action" && result) {
+            const row = result;
+            // A leave send can acknowledge this same tap while this pass is out.
+            await commit(s => s.outbox.some(m => m.id === next.id) ? acknowledgeFeedAction(s, next, row) : s);
+            continue;
+          }
           // A diaper's 409 was settled by reading the row, fenced like any reread (`rereadHeld`).
           // A paper taken off while this save was on its way comes off again (`keepTakenOff`).
           const takenOff = Crypto.randomUUID();
           await commit((before) => { const s = result && next.type === "save" ? keepTakenOff(before, next, sentFiles, result, takenOff) : before; return didReread && !rereadHeld(s, next.id, result, reread) ? s : ({
-            ...(next.type === "feed_action" && result && feedTapTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
+            ...s,
             ...(result ? acknowledgedBirthDrafts(s, next, result) : {}),
             ...(result ? { settled: withSettled(s, next.id, settledRecord(s, next, result)).settled } : {}),
             ...(!result && next.type === "delete" ? confirmedLaborRemoval(s, next.record, next.space_id) : {}),
@@ -1369,28 +1481,37 @@ export function BabyProvider({ children }: PropsWithChildren) {
       clearTimeout(heldSync.current);
       if (held.length && alive.current)
         heldSync.current = setTimeout(() => void funcs.current.sync(), Math.max(0, Math.min(...held) - Date.now()) + 50);
-      if (rerun.current && alive.current) {
-        const leavingAgain = rerunLeaving.current;
-        rerun.current = false;
-        rerunLeaving.current = false;
-        void funcs.current.pass(leavingAgain);
-      }
+      runAgain();
     }
   }
-  /** Leaving the app: held changes go now, in one last pass the background doesn't stop (`withHeldReleased`). */
-  async function release() {
-    // Offline, or before this phone knows its account, nothing could go now: the holds stay, and so does every Undo. With
-    // nothing held, and no care free to go (behind a pass still sending photos, say: Build 86), there's nothing to do.
-    // Mid-start-up the pass below wouldn't run, so releasing would only take Undo away.
-    if (offlineRef.current || !onlineRef.current || !ref.current.bootstrap || initializing.current) return;
-    if (withHeldReleased(ref.current) !== ref.current) {
-      await commit((s) => withHeldReleased(s));
-      heldReleased();
-    } else if (!readyCare(ref.current.bootstrap)) return;
-    await pass(true);
+  /** Inactive can be Control Center. Send ready feed actions then, but keep Undo until the app actually backgrounds. */
+  async function release(inactive: boolean) {
+    const before = ref.current, boot = before.bootstrap, generation = leaveGeneration.current, lease = api.lease();
+    if (!keeps() || reauthenticating.current || offlineRef.current || !onlineRef.current || !boot ||
+        boot.active === false || initializing.current) return;
+    const stillLeaving = () => leaveGeneration.current === generation && api.lease() === lease && keeps() &&
+      !reauthenticating.current && !offlineRef.current && onlineRef.current;
+    const releaseHolds = (s: DeviceState) => !inactive && stillLeaving() ? withHeldReleased(s) : s;
+    const released = releaseHolds(before);
+    if (released === before && !leavingSend.current && !readyCare(boot) && !currentLeavingFeeds(lease).length) return;
+    await withLeaveBackgroundTask(async () => {
+      // Background can follow inactive while its request is out. It still gets its own chance to send or retry.
+      while (leavingSend.current && stillLeaving()) await leavingSend.current;
+      if (!stillLeaving()) return;
+      if (releaseHolds(ref.current) !== ref.current) heldReleased();
+      leavingSend.current = sendLeavingFeeds(releaseHolds, stillLeaving).finally(() => { leavingSend.current = null; });
+      await leavingSend.current;
+      if (!stillLeaving()) {
+        // Foreground sync may have skipped this in-flight POST. Let it now fold in the result.
+        if (current() && api.lease() === lease && currentLeavingFeeds(lease).length) await funcs.current.sync();
+        return;
+      }
+      if (releaseHolds(ref.current) !== ref.current || currentLeavingFeeds(lease).length) await commit(releaseHolds);
+      if (stillLeaving()) await pass(true);
+    });
   }
-  const funcs = useRef({ refresh, sync, release, pass, pullChanges, pullReady, afterPull });
-  funcs.current = { refresh, sync, release, pass, pullChanges, pullReady, afterPull };
+  const funcs = useRef({ refresh, sync, release, pass, pullChanges, pullReady, runAgain });
+  funcs.current = { refresh, sync, release, pass, pullChanges, pullReady, runAgain };
   useLayoutEffect(() => {
     alive.current = true;
     // Another account, or none: no picture, file type or token read as this one is kept for the next.
@@ -1480,12 +1601,14 @@ export function BabyProvider({ children }: PropsWithChildren) {
       busy: () => busy.current,
       ready: () => funcs.current.pullReady(),
       pull: (signal) => funcs.current.pullChanges(signal),
-      settled: () => funcs.current.afterPull(),
+      settled: () => funcs.current.runAgain(),
     });
     puller.current = pulls;
     pulls.brisk();
     const app = AppState.addEventListener("change", (status) => {
       if (status === "active") {
+        leaveGeneration.current++;
+        rerunLeaving.current = false;
         setForeground(n => n + 1);
         void funcs.current.sync();
         pulls.brisk();
@@ -1493,7 +1616,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
       else {
         // `inactive` too (Control Center, the app switcher, a call): nothing to show it to until she's back.
         pulls.stop();
-        if (status === "background") void funcs.current.release().catch(() => undefined);
+        if (status === "background" || status === "inactive")
+          void funcs.current.release(status === "inactive").catch(() => undefined);
       }
     });
     const net = NetInfo.addEventListener((network) => {
@@ -1692,8 +1816,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
         discardQueued: async (id, server, child) => {
           let discardedHeld = false;
           await commit((s) => {
-            if (busy.current) throw Error("Wait for the current sync to finish before discarding a queued change.");
             const removed = s.outbox.find((m) => m.id === id);
+            if (busy.current || (removed && leaveSending(removed)))
+              throw Error("Wait for the current sync to finish before discarding a queued change.");
             if (!removed) return s;
             discardedHeld = !!removed.left_space;
             const left = withoutChain(s, removed, discardedHeld ? undefined : server);

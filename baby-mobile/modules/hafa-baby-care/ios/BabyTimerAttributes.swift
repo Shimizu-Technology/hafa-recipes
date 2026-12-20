@@ -42,6 +42,11 @@ struct BabyTimerAttributes: Codable, Hashable {
     /// this, so its card takes the name from this phone instead (`named`).
     var labelled: Bool? = nil
     var isPaused: Bool { paused == true && endedAt == nil }
+    var activityStaleDate: Date? {
+      if let undo { return undo.until }
+      guard endedAt == nil else { return nil }
+      return isPaused ? sideStartedAt.addingTimeInterval(30 * 60) : staleAt
+    }
     var activeStart: Date { sideStartedAt.addingTimeInterval(-leftSeconds - rightSeconds) }
     var activeSeconds: Double { leftSeconds + rightSeconds }
 

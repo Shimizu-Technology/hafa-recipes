@@ -7,7 +7,9 @@ enum BabyTimerWords {
   static func other(_ side: String) -> String { side == "left" ? "Right" : "Left" }
 
   static let stillFeeding = "Still feeding?"
-  static let staleHint = "Open Håfa Baby to finish it"
+  static func staleHint(_ state: BabyTimerAttributes.ContentState) -> String {
+    state.isPaused ? "Open Håfa Baby to resume or finish" : "Open Håfa Baby to finish it"
+  }
   static let stop = "Stop"
 
   /// "Feeding · Left side", "Mia · Feeding · Left side" with the name setting on, "Feed ended", or "Feed stopped" while
@@ -83,8 +85,11 @@ enum BabyTimerWords {
       let (left, right) = state.seconds(at: ended)
       return "\(name)\(self.ended(state, undoOpen: undoOpen)), \(minutes(left + right)). Left \(minutes(left)), right \(minutes(right)).\(note)"
     }
-    if state.isPaused { return "\(name)Feeding paused, \(side(state.side).lowercased()) side.\(note)" }
-    if stale { return "\(name)Still feeding? Started \(started). Open Håfa Baby to finish it." }
+    if state.isPaused {
+      let detail = stale ? " \(staleHint(state))." : note
+      return "\(name)Feeding paused, \(side(state.side).lowercased()) side.\(detail)"
+    }
+    if stale { return "\(name)Still feeding? Started \(started). \(staleHint(state))." }
     return "\(name)Feeding, \(side(state.side).lowercased()) side, started \(started).\(note)"
   }
 

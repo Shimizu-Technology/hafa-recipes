@@ -1,5 +1,6 @@
 import ActivityKit
 import ExpoModulesCore
+import UIKit
 import WidgetKit
 
 public final class HafaBabyCareModule: Module {
@@ -9,9 +10,12 @@ public final class HafaBabyCareModule: Module {
     OnCreate { Task { await BabyTimerPushTokens.watch() } }
     Function("areActivitiesEnabled") { () -> Bool in ActivityAuthorizationInfo().areActivitiesEnabled }
     Function("reloadWidgets") { WidgetCenter.shared.reloadAllTimelines() }
+    AsyncFunction("beginLeaveBackgroundTask") { () async -> String? in await LeaveBackgroundTask.begin() }
+    AsyncFunction("endLeaveBackgroundTask") { (id: String) async in await LeaveBackgroundTask.end(id) }
 
     Function("configureSession") { (token: String, apiBaseURL: String, snapshot: String, owner: String, installation: String) in
       try BabyCareStore.shared.configure(token: token, apiBaseURL: apiBaseURL, snapshot: Data(snapshot.utf8), owner: owner, installation: installation)
+      Task { await BabyTimerBackgroundDelivery.shared.reconcile() }
       WidgetCenter.shared.reloadAllTimelines()
     }
     // False when the token is missing or for another account, installation or binding: the app issues one first.
@@ -53,6 +57,9 @@ public final class HafaBabyCareModule: Module {
     }
     // Only the signed-in account's session sends from the app.
     AsyncFunction("flushPending") { (owner: String) async -> [String: Any] in
+      if (try? BabyCareStore.shared.pending(owner: owner).contains { $0.backgroundScheduled == true }) == true {
+        await BabyTimerBackgroundDelivery.shared.reconcile()
+      }
       let result = await BabyCareSyncClient.shared.flushPending(owner: owner)
       if result.sent + result.dropped > 0 || result.reconnect { WidgetCenter.shared.reloadAllTimelines() }
       // A token the API revoked while sending (the family may be gone): the feed cards go too, not only the widget.
@@ -61,6 +68,7 @@ public final class HafaBabyCareModule: Module {
     }
     Function("purgeSpace") { (spaceId: String, keepGeneration: Int?, owner: String) -> Int in
       let dropped = try BabyCareStore.shared.purge(spaceId: spaceId, keepGeneration: keepGeneration, owner: owner)
+      Task { await BabyTimerBackgroundDelivery.shared.reconcile() }
       WidgetCenter.shared.reloadAllTimelines()
       // That family's feed timers go from the Lock Screen at once too.
       Task { await BabyTimerActivities.endWhere { $0.spaceId == spaceId && $0.generation != keepGeneration } }
@@ -73,6 +81,7 @@ public final class HafaBabyCareModule: Module {
     Function("evictForeign") { (owner: String) -> [String: Any] in
       let (evicted, token, failure) = try BabyCareStore.shared.evict(owner: owner)
       if evicted {
+        Task { await BabyTimerBackgroundDelivery.shared.reconcile() }
         WidgetCenter.shared.reloadAllTimelines()
         // Another account's feed timers go from the Lock Screen at once too.
         Task { await BabyTimerActivities.endAll() }
@@ -100,23 +109,59 @@ public final class HafaBabyCareModule: Module {
     Function("dropSession") { (owner: String) in
       let child = (try? BabyCareStore.shared.state())?.session.flatMap { $0.identity.owner == owner ? $0.binding.childId : nil }
       try BabyCareStore.shared.dropSession(owner: owner)
+      Task { await BabyTimerBackgroundDelivery.shared.reconcile() }
       WidgetCenter.shared.reloadAllTimelines()
       // The removed baby's feed timer goes too.
       if let child { Task { await BabyTimerActivities.endWhere { $0.childId == child } } }
     }
     Function("discardTaps") { (ids: [String], owner: String) -> Int in
       let dropped = try BabyCareStore.shared.discard(ids, owner: owner)
-      if dropped > 0 { WidgetCenter.shared.reloadAllTimelines() }
+      if dropped > 0 {
+        Task { await BabyTimerBackgroundDelivery.shared.reconcile() }
+        WidgetCenter.shared.reloadAllTimelines()
+      }
       return dropped
     }
     // The token it took off the phone, which the app revokes with itself (#936), or nil when there was none.
     Function("clearSession") { () -> String? in
       // Sign-out and erase end every feed timer at once (design section 3). The store is cleared first, so a reconcile
       // resuming meanwhile finds no session and starts nothing; the cards end after, whether or not the clear succeeded.
-      defer { Task { await BabyTimerActivities.endAll() } }
+      defer {
+        Task { await BabyTimerBackgroundDelivery.shared.reconcile() }
+        Task { await BabyTimerActivities.endAll() }
+      }
       let token = try BabyCareStore.shared.clearSession()
       WidgetCenter.shared.reloadAllTimelines()
       return token
     }
+  }
+}
+
+@MainActor
+private enum LeaveBackgroundTask {
+  private static var active: [String: UIBackgroundTaskIdentifier] = [:]
+
+  static func begin() -> String? {
+    let id = UUID().uuidString
+    let task = UIApplication.shared.beginBackgroundTask(withName: "Håfa Baby leave sync") {
+      MainActor.assumeIsolated { end(id) }
+    }
+    guard task != .invalid else { return nil }
+    active[id] = task
+    return id
+  }
+
+  static func end(_ id: String) {
+    if let task = active.removeValue(forKey: id) { UIApplication.shared.endBackgroundTask(task) }
+  }
+}
+
+public final class BabyTimerBackgroundSubscriber: ExpoAppDelegateSubscriber {
+  @MainActor
+  @objc
+  public func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                          completionHandler: @escaping () -> Void) {
+    guard identifier == BabyTimerBackgroundDelivery.identifier else { return completionHandler() }
+    BabyTimerBackgroundDelivery.shared.reconnect(completionHandler)
   }
 }
