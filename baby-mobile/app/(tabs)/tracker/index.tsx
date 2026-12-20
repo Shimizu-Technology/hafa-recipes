@@ -128,9 +128,11 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
   }, [params.day, params.view, params.at]);
   // Search opens its places on the baby this Tracker shows, which can be another than Today's (#1206).
   const searchButton = <HeaderIconButton icon="search" label="Search everything" onPress={() => router.push(scope ? { pathname: "/search", params: { child: scope } } : "/search")} />;
-  /** A day tapped on a Stats chart opens as that day, from its name down, as a day opened from Calendar does. */
+  /** A day tapped on a Stats chart opens as that day, from its name down, as a day opened from Calendar does. With its name
+   *  already in view the page stays put: under a large title that hasn't moved, `scrolled` doesn't know where it rests. */
   const statsDay = (key: string, picker: View | null) => {
-    picker?.measureInWindow((_x, y) => startAt(Math.max(0, scrolled.current + y - insets.top - barHeight)));
+    const top = insets.top + barHeight;
+    picker?.measureInWindow((_x, y) => { if (y < top) startAt(Math.max(0, scrolled.current + y - top)); });
     setStatsChoice({ view: viewAround("day", key, today) });
   };
   const addEvent = (key: string) => router.push({ pathname: "/edit", params: { kind: "event", day: key, ...(pushed && scope ? { child: scope } : {}) } }),

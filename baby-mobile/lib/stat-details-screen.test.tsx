@@ -213,6 +213,14 @@ describe("the list (#6)", () => {
     expect(listed()).toEqual([["formula", true]]);
     expect(copies()).toContain("Yesterday · 1 feed");
   });
+  it("reads out her own logs' total by the name on its chip, not the one it's saved under", async () => {
+    mock.params = { kind: "custom", child: "a", start: "2026-12-02T14:00:00Z", end: "2026-12-10T02:00:00Z", filter: "Vitamins and medicine" };
+    mock.care.mockReturnValue({ read: true, all: [{ id: "iron", kind: "custom", title: "", body: "", child_id: null, occurred_at: "2026-12-09T20:00:00Z", data: { label: "Vitamins and medicine", value: "Iron" } }] });
+    await act(async () => { screen = create(<StatDetails />); });
+    expect(chips("Show").props.options.map((o: { label: string }) => o.label)).toContain("My vitamins & medicine");
+    const total = screen.root.findAll(n => String(n.type) === "View" && n.props.accessible && !n.props.accessibilityRole);
+    expect(total.map(n => n.props.accessibilityLabel)).toEqual([expect.stringMatching(/^My vitamins & medicine: 1 /)]);
+  });
   it("keeps all bottles as one more chip when Compare days opens it that way", async () => {
     mock.params = { kind: "feeding", child: "a", start: "2026-12-02T14:00:00Z", end: "2026-12-10T02:00:00Z", filter: "Bottle", part: "period" };
     mock.care.mockReturnValue({ read: true, all: rows });

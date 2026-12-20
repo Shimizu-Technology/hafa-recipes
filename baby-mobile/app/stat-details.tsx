@@ -39,6 +39,8 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
     : kind === "feeding" ? [...statFilters.feeding, ...(initial && feedExtras.includes(initial) ? [initial] : [])]
     : kind === "custom" ? ["All", ...trackers.flatMap(t => t.about === "her" && t.dataLabel ? [t.dataLabel] : [])] : [];
   const [filter, choose] = useState(initial && choices.includes(initial) ? initial : "All");
+  // Her own trackers go by the name on their button, not the one their logs are saved under.
+  const named = (value: string) => kind === "custom" ? trackers.find(t => t.dataLabel === value)?.label ?? value : filterLabel(value);
   const [limit, show] = useState(40);
   const care = useTodayCare({ kinds: [kind], child: kind === "custom" ? null : child, poll: false, pages: 50, limit: 5000,
     accepts: row => matchesStat(row, kind, child, b.owner, range, "All"),
@@ -57,13 +59,13 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
     }} />
     {/* The picker says which days. A window of its own, opened from another report, says so itself. */}
     {own && <Copy kind="small" tone="muted">{date(range.from)} {clockIn(new Date(range.from), zone)} – {date(range.to)} {clockIn(new Date(range.to), zone)}</Copy>}
-    {!!choices.length && <FilterChips label="Show" value={filter} options={choices.map(value => ({ label: kind === "custom" ? trackers.find(t => t.dataLabel === value)?.label ?? value : filterLabel(value), value }))}
+    {!!choices.length && <FilterChips label="Show" value={filter} options={choices.map(value => ({ label: named(value), value }))}
       onChange={value => { choose(value); show(40); }} />}
     {!!offline && <Notice error>{care.error || "Couldn’t refresh logs."} Only logs on this phone are shown.</Notice>}
     {care.incomplete ? <Notice>Some entries may be missing. Refresh or choose a shorter range.</Notice>
       : care.multiPage && <Notice>This list may miss logs changed while loading. Pull down to refresh.</Notice>}
     {!care.read && !offline ? <Loading label="Loading logs…" /> : rows.length ? <>
-      <View accessible accessibilityLabel={`${filter === "All" ? "Total" : filterLabel(filter)}: ${totals.spoken}`} style={{ gap: 2 }}>
+      <View accessible accessibilityLabel={`${filter === "All" ? "Total" : named(filter)}: ${totals.spoken}`} style={{ gap: 2 }}>
         <Copy numeric kind="heading">{totals.text}</Copy>
         <Copy kind="small" tone="muted">Newest first</Copy>
       </View>

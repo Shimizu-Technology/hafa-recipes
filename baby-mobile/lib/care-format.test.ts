@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { birthMeasureLines, bothUnits, bottleNote, bottleTotal, bottleUnit, careSummary, defaultChild, duration, friendlyDate, friendlyTime, shortHours, timeAgo } from "./care-format";
+import { birthMeasureLines, bothUnits, bottleIn, bottleNote, bottleTotal, bottleUnit, careSummary, defaultChild, duration, friendlyDate, friendlyTime, shortHours, timeAgo } from "./care-format";
 
 const now = new Date(2026, 9, 20, 18, 30);
 const at = (day: number, hour: number, min = 0) => new Date(2026, 9, day, hour, min).toISOString();
@@ -158,6 +158,18 @@ it("keeps a bottle total logged in one unit exact, with nothing to bracket", () 
 it("converts a total into a unit chosen for a wider range, keeping what was logged in brackets", () => {
   expect(bottleTotal({ ml: 0, oz: 18 }, "mL")).toEqual({ text: "about 540 mL (18 oz)", spoken: "about 540 milliliters, or 18 ounces", converted: true });
   expect(bottleNote).toBe("Some bottles were in oz and some in mL, so totals count 1 oz as about 30 mL.");
+});
+
+it("caps a bar with the same number its spoken total gives once a day mixes mL and oz", () => {
+  const cap = (ml: number, oz: number, unit: "mL" | "oz") => bottleIn({ ml, oz }, unit).text;
+  expect(bottleTotal({ ml: 70, oz: 10 }, "oz")!.text).toBe("about 12 oz (370 mL)");
+  expect(cap(70, 10, "oz")).toBe("12");
+  // Under 10 oz keeps its tenth, and so does what was logged in oz alone.
+  expect(cap(70, 5, "oz")).toBe("7.3");
+  expect(cap(0, 12.5, "oz")).toBe("12.5");
+  // A day logged only in the other unit is converted too.
+  expect(cap(400, 0, "oz")).toBe("13");
+  expect(cap(2.5, 0, "mL")).toBe("2.5");
 });
 
 it("keeps a positive bar cap above zero, as a midnight sleep fragment", () => {

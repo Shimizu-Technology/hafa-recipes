@@ -369,6 +369,17 @@ describe("Stats", () => {
     // 900 down, less the 300 it sits above the window and the 103 of status bar, title bar and gap.
     expect(scrollTo).toHaveBeenCalledWith({ y: 497, animated: false });
   });
+  it("leaves the page where it is when a tapped day's name is already in view, as under a large title that hasn't been scrolled", async () => {
+    mock.params = { view: "stats" };
+    await mount();
+    const scrollTo = vi.fn();
+    screen().props.scrollRef.current = { scrollTo };
+    // iOS rests a tab's page below 0 and says nothing until it's dragged, so there's no scroll to go by.
+    const picker = { measureInWindow: (told: (x: number, y: number) => void) => told(0, 258) };
+    await act(async () => stats().props.onDay("2026-11-03", picker));
+    expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "custom", from: "2026-11-03", to: "2026-11-03" });
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
   it("pull to refresh reads the numbers again", async () => {
     await mount();
     await act(async () => views().props.onChange("stats"));
