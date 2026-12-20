@@ -1094,11 +1094,14 @@ one that nothing uses for a week may be cleared.
 
 `BABY_VIDEO_ALLOWANCE_GB`, 100 by default: about 28 hours at 1080p. It's per family, with a separate one for each personal
 space, and photos and papers keep their own 250 MB. It's checked on every way in: a new upload and a move answer 429
-`baby_video_storage_full`, and a restore 429 `no_room`. What's in Recently Deleted doesn't count, as with photos, though S3
-bills for it until its 30 days are up. At S3's $0.023 per GB a month, a full family costs about $2.30 a month and a
-typical 10 GB about $0.23. Sending costs almost nothing (an hour-long clip is about 220 requests, a tenth of a cent).
-Watching is the cost to keep an eye on from slice (c): $0.09 per GB after AWS's free 100 GB a month, or about $0.32 to
-watch that hour once.
+`baby_video_storage_full`, and a restore 429 `no_room`. Unlike photos, a video in Recently Deleted still counts for its 30
+days, because S3 still holds it and bills for it. Otherwise uploading, deleting and uploading again could store many times
+the allowance. So restoring one always fits, unless the allowance was lowered since, and Delete now frees its room at once.
+Slice (b) needs to say so when a family is full: deleting a video isn't enough until it's erased there too.
+
+At S3's $0.023 per GB a month, a full family costs about $2.30 a month and a typical 10 GB about $0.23. Sending costs
+almost nothing (an hour-long clip is about 220 requests, a tenth of a cent). Watching is the cost to keep an eye on from
+slice (c): $0.09 per GB after AWS's free 100 GB a month, or about $0.32 to watch that hour once.
 
 ### Turning it on
 
@@ -1111,7 +1114,10 @@ before moving the API to a role, shorten `WINDOW` in `videos.py` or have the pho
    `s3:ListBucketMultipartUploads` on the bucket. Do this before the flag: with it on, Baby media cleanup needs them.
 3. Add a bucket lifecycle rule for `baby-private/` that aborts incomplete multipart uploads after 30 days. It's the
    backstop for a part that lands just after its upload was dropped.
-4. Set `BABY_VIDEO_UPLOADS_ENABLED=true`, then send, finish and delete a synthetic clip.
+4. Check that the deployed API counts videos in Recently Deleted against the allowance (`has_room` in `videos.py`). It's in
+   the same PR as the uploads, and the flag must not go on without it.
+5. Set `BABY_VIDEO_UPLOADS_ENABLED=true`, then send and finish a synthetic clip, attach it, delete its entry, and use Delete
+   now in Recently Deleted.
 
 To roll back, turn the flag off: none can start, and any under way can still finish. After a code rollback, finished clips
 stay stored but list at size 0 and don't open, and only the lifecycle rule clears unfinished parts. Leave 078 in place; its

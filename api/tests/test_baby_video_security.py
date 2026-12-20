@@ -1,5 +1,6 @@
 """Regressions from the security review of video uploads (#1311): who can touch an unfinished one, the allowance on every
 way into a space, what passes for a video, and cleanups that fail."""
+import asyncio
 import importlib
 from datetime import timedelta
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from app import baby_video_cleanup, deletion_cleanup
 from app.domains.baby import media, security, storage, videos
 from app.domains.baby.lifecycle import now
 from app.domains.baby.models import BabyAttachment, BabyMembership, BabyRecord, BabySpaceMember
+from app.domains.baby.trash import BabyTrash
 from app.models.deletion import DeletionCleanupJob
 from app.models.identity import AppUser
 from tests import test_baby_family_records as records
@@ -120,34 +122,156 @@ async def test_moving_videos_into_the_family_cannot_pass_its_allowance(baby_api,
     assert (await moved(await save(c, mine, await clip(c, mine, 400), kind="journal"), mine, family)).status_code == 200
 
 
-@needs_database
-@pytest.mark.parametrize("removed", ["entry", "file"])
-async def test_restoring_a_deleted_video_cannot_pass_the_allowance(baby_api, family, videos_on, removed):
-    c, mine = baby_api.client, records.headers(family)
+async def recently_deleted_on(api):
     for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
-        async with baby_api.engine.begin() as db:
+        async with api.engine.begin() as db:
             await db.execute(text(ddl))
-    video = await clip(c, mine, 600)
-    entry = await save(c, mine, video)
+
+
+async def trashed(c, headers, video, removed="entry"):
+    """Put a finished video in Recently Deleted: with the entry it's on, or taken off one that stays."""
+    entry = await save(c, headers, video)
     path = f"{API}/records/{entry['id']}"
     if removed == "entry":
-        assert (await c.delete(path + "?revision=1", headers=mine)).status_code == 204
+        assert (await c.delete(path + "?revision=1", headers=headers)).status_code == 204
     else:
-        taken = await c.patch(path, headers=mine, json={"revision": 1, "data": {"attachment_ids": []}})
+        taken = await c.patch(path, headers=headers, json={"revision": 1, "data": {"attachment_ids": []}})
         assert taken.status_code == 200, taken.text
-    [item] = (await c.get(API + "/trash", headers=mine)).json()["items"]
-    assert item["kind"] == removed and [file["id"] for file in item["files"]] == [video["id"]]
-    # Deleting freed its room, and another video took it.
-    another = await start(c, mine, size=600)
-    full = await c.post(f"{API}/trash/{item['id']}/restore", headers=mine)
-    assert full.status_code == 429 and full.json()["detail"] == {"code": "no_room"}
+    items = (await c.get(API + "/trash", headers=headers)).json()["items"]
+    [item] = [item for item in items if video["id"] in [file["id"] for file in item["files"]]]
+    assert item["kind"] == removed
+    return item
+
+
+@needs_database
+@pytest.mark.parametrize("removed", ["entry", "file"])
+async def test_deleting_a_video_does_not_make_room_for_another(baby_api, family, videos_on, removed):
+    """Upload, delete, upload again: storage holds the first for 30 days, so it still counts for that long."""
+    c, mine = baby_api.client, records.headers(family)
+    await recently_deleted_on(baby_api)
+    video = await clip(c, mine, 600)
+    item = await trashed(c, mine, video, removed)
     assert (await stored(baby_api, video))[0].state == "deleted"
-    assert len((await c.get(API + "/trash", headers=mine)).json()["items"]) == 1
-    # With room again, it comes back.
-    assert (await c.delete(f"{VIDEOS}/{another['id']}", headers=mine)).status_code == 204
+    full = await start(c, mine, size=600, expected=429)
+    assert full["detail"] == {"code": "baby_video_storage_full"}
+    # What's left can be used, to the byte. Now the space is full, and what it already counts still comes back.
+    await start(c, mine, size=401, expected=429)
+    await start(c, mine, size=400)
     back = await c.post(f"{API}/trash/{item['id']}/restore", headers=mine)
-    assert back.status_code == 200 and back.json()["record"]["data"]["attachment_ids"] == [video["id"]]
+    assert back.status_code == 200 and back.json()["record"]["data"]["attachment_ids"] == [video["id"]], back.text
     assert (await stored(baby_api, video))[0].state == "ready"
+    # It counts once, as before: not twice, and not for nothing.
+    await start(c, mine, size=1, expected=429)
+
+
+@needs_database
+async def test_a_restore_is_refused_only_once_the_allowance_is_lowered(baby_api, family, videos_on, monkeypatch):
+    c, mine = baby_api.client, records.headers(family)
+    await recently_deleted_on(baby_api)
+    video = await clip(c, mine, 600)
+    item = await trashed(c, mine, video)
+    with monkeypatch.context() as lowered:
+        lowered.setattr(videos, "allowance", lambda: 599)
+        full = await c.post(f"{API}/trash/{item['id']}/restore", headers=mine)
+        assert full.status_code == 429 and full.json()["detail"] == {"code": "no_room"}
+    assert (await stored(baby_api, video))[0].state == "deleted"
+    assert (await c.post(f"{API}/trash/{item['id']}/restore", headers=mine)).status_code == 200
+
+
+@needs_database
+async def test_delete_now_makes_room_at_once(baby_api, family, videos_on):
+    c, mine = baby_api.client, records.headers(family)
+    await recently_deleted_on(baby_api)
+    item, kept = [await trashed(c, mine, await clip(c, mine, 500)) for _ in range(2)]
+    await start(c, mine, size=1, expected=429)
+    assert (await c.delete(f"{API}/trash/{item['id']}", headers=mine)).status_code == 204
+    # Before any cleanup has run, and only the room of the one erased.
+    await start(c, mine, size=501, expected=429)
+    await start(c, mine, size=500)
+    assert (await c.post(f"{API}/trash/{kept['id']}/restore", headers=mine)).status_code == 200
+
+
+@needs_database
+async def test_a_deleted_video_stops_counting_when_its_30_days_are_up(baby_api, family, videos_on):
+    c, mine = baby_api.client, records.headers(family)
+    await recently_deleted_on(baby_api)
+    item = await trashed(c, mine, await clip(c, mine, 1000))
+
+    async def due(after):
+        async with baby_api.sessions() as db:
+            row = await db.get(BabyTrash, UUID(item["id"]))
+            row.deleted_at, row.purge_after = now() + after - timedelta(days=30), now() + after
+            await db.commit()
+
+    await due(timedelta(minutes=1))
+    await start(c, mine, size=1, expected=429)
+    # The sweep hasn't taken its row yet, but the cleanup of its bytes is due.
+    await due(-timedelta(seconds=1))
+    await start(c, mine, size=1000)
+
+
+@needs_database
+async def test_one_spaces_deleted_videos_never_count_in_another(baby_api, family, videos_on):
+    c, personal = baby_api.client, await personal_of(baby_api)
+    mine, ours = records.headers(personal, generation=1), records.headers(family)
+    await recently_deleted_on(baby_api)
+    async with baby_api.engine.begin() as db:
+        await db.execute(text("INSERT INTO schema_migrations VALUES (58,'test') ON CONFLICT DO NOTHING"))
+    item = await trashed(c, ours, await clip(c, ours, 1000))
+    note = await save(c, mine, await clip(c, mine, 1000), kind="journal")
+    # A move into a space that's full only of deleted videos is refused too, until there's room.
+    move = {"space_id": str(family), "revision": note["revision"]}
+    full = await c.post(f"{API}/records/{note['id']}/move", headers=mine, json=move)
+    assert full.status_code == 429 and full.json()["detail"] == {"code": "baby_video_storage_full"}
+    assert (await c.delete(f"{API}/trash/{item['id']}", headers=ours)).status_code == 204
+    assert (await c.post(f"{API}/records/{note['id']}/move", headers=mine, json=move)).status_code == 200
+    await start(c, mine, size=1000)
+
+
+@needs_database
+async def test_only_a_hold_in_the_same_space_and_generation_counts(baby_api, family, videos_on):
+    c, mine, personal = baby_api.client, records.headers(family), await personal_of(baby_api)
+    await recently_deleted_on(baby_api)
+    item = await trashed(c, mine, await clip(c, mine, 1000))
+    for changes, expected in (({"space_id": personal, "generation": 1}, 200), ({"space_id": family, "generation": 6}, 200),
+                              ({"space_id": family, "generation": 7}, 429)):
+        async with baby_api.sessions() as db:
+            row = await db.get(BabyTrash, UUID(item["id"]))
+            for key, value in changes.items():
+                setattr(row, key, value)
+            await db.commit()
+        video = await start(c, mine, size=1, expected=expected)
+        if expected == 200:
+            assert (await c.delete(f"{VIDEOS}/{video['id']}", headers=mine)).status_code == 204
+
+
+@needs_database
+async def test_two_uploads_at_once_cannot_both_take_the_last_room_beside_a_deleted_video(baby_api, family, videos_on):
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    await recently_deleted_on(baby_api)
+    await trashed(c, mine, await clip(c, mine, 500))
+    body = {"name": "Juniper.mov", "mime_type": "video/quicktime", "size": 400}
+    both = await asyncio.gather(*(c.post(VIDEOS, headers=headers, json={**body, "id": str(uuid4())})
+                                  for headers in (mine, theirs)))
+    assert sorted(result.status_code for result in both) == [200, 429]
+
+
+@needs_database
+async def test_deleted_videos_count_after_the_flag_goes_off_and_photos_ask_nothing(baby_api, family, videos_on, monkeypatch):
+    c, mine = baby_api.client, records.headers(family)
+    await recently_deleted_on(baby_api)
+    video = await clip(c, mine, 1000)
+    item = await trashed(c, mine, video)
+    baby_api.settings.baby_video_uploads_enabled = False
+    assert (await start(c, mine, size=1, expected=404))["detail"] == "Not found"
+    assert (await c.post(f"{API}/trash/{item['id']}/restore", headers=mine)).status_code == 200
+
+    async def asked(*args):
+        raise AssertionError("looked for videos")
+
+    # A move or restore with no video in it never touches the video or trash tables here.
+    monkeypatch.setattr(videos, "table_exists", asked)
+    assert await videos.has_room(None, None, family, 7, [SimpleNamespace(id=uuid4(), size=5)])
 
 
 def box(brand, *compatible, size=None):

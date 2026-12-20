@@ -17,11 +17,23 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
-from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Integer, Text, func, select, text
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Text,
+    cast,
+    func,
+    or_,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID as PostgresUUID
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.domains.baby import security, storage
+from app.domains.baby import security, storage, trash
 from app.domains.baby.access import touch
 from app.domains.baby.attachments import (
     DAILY_FILES,
@@ -123,9 +135,12 @@ def allowance():
     return getattr(security.get_settings(), "baby_video_allowance_gb", 100) * 1024 * MIB
 
 
-async def has_room(db, scope, files=(), size=0):
+async def has_room(db, scope, space_id, generation, files=(), size=0):
     """Whether videos fit the allowance of the space `scope` picks out: a new one of `size`, or `files` moved in or
-    restored. The caller holds the space's write lock, as every way in does. Other files cost no query."""
+    restored. The caller holds the space's write lock, as every way in and every delete does. Other files cost no query.
+
+    What storage still holds counts, so a deleted video does too for as long as Recently Deleted keeps it here. A
+    restored one is already in that count, so it's left out of `used` and only its arrival is added."""
     if arriving := [row.id for row in files if row.size == 0]:
         if not await table_exists(db):
             return True
@@ -133,9 +148,16 @@ async def has_room(db, scope, files=(), size=0):
             BabyVideoUpload.attachment_id.in_(arriving))))
     if not size:
         return True
+    stored = BabyAttachment.state != "deleted"
+    if await trash.table_exists(db):
+        # Read once for the whole space, through `ix_baby_trash_space`, not once per video.
+        held = select(func.jsonb_array_elements_text(trash.BabyTrash.attachment_ids)).where(
+            trash.BabyTrash.space_id == space_id, trash.BabyTrash.generation == generation,
+            trash.BabyTrash.purge_after > now())
+        stored = or_(stored, cast(BabyAttachment.id, Text).in_(held))
     used = await db.scalar(select(func.coalesce(func.sum(BabyVideoUpload.size_bytes), 0))
         .join(BabyAttachment, BabyAttachment.id == BabyVideoUpload.attachment_id)
-        .where(scope, BabyAttachment.state != "deleted"))
+        .where(scope, stored, BabyAttachment.id.not_in(arriving)))
     return used + size <= allowance()
 
 
@@ -210,7 +232,8 @@ async def start_video(body: VideoStart, user: User, db: Database, generation: Ge
             return view(row, video, access)
         job = await unexpired(db, row)
     else:
-        if not await has_room(db, asset_scope(access, generation, BabyAttachment), size=body.size):
+        space_id = access.target.id if access.enabled else access.member.personal_space_id
+        if not await has_room(db, asset_scope(access, generation, BabyAttachment), space_id, generation, size=body.size):
             raise HTTPException(429, {"code": "baby_video_storage_full"})
         if await files_today(db, user.id) >= DAILY_FILES:
             raise HTTPException(429, "Daily file allowance reached")
@@ -220,7 +243,7 @@ async def start_video(body: VideoStart, user: User, db: Database, generation: Ge
         await db.flush()
         row = BabyAttachment(
             id=body.id, app_user_id=user.id, generation=generation, mime_type=body.mime_type, size=0,
-            space_id=access.target.id if access.enabled else access.member.personal_space_id,
+            space_id=space_id,
             name=re.sub(r"[\x00-\x1f\x7f/\\]", "_", body.name), object_key=prefix + "asset",
             byte_hash=declared, state="pending", cleanup_job_id=job.id)
         db.add(row)

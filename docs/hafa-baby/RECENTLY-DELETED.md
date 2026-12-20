@@ -197,7 +197,8 @@ since lost.
 - Everything is checked before anything is saved: a refusal never leaves half a restore behind.
 - **Storage:** what's in Recently Deleted doesn't count toward the 250 MB file allowance (it's already `deleted`). A
   restore that would take the space past the allowance answers 429 `no_room`, and the app says to delete something
-  first.
+  first. Videos sent in parts are the exception: they have their own, much larger allowance, and one kept here counts
+  toward it until it's erased (ROADMAP, "Video clips").
 
 ### Answers
 
@@ -211,7 +212,7 @@ since lost.
 | 409 | `stays_on_entry` | a birth-day photo asked to come back apart | "This photo can only go back on its own entry." |
 | 403 | `needs_parent` | a caregiver's photo whose milestone has another baby or audience | "Its entry changed. A parent needs to restore this photo." |
 | 410 | `erased` | past its cleanup's start: the job is claimed, has been tried, or is due; or nothing is left to restore | "This was already erased." Removes the tile |
-| 429 | `no_room` | the restore would pass the 250 MB allowance | "Not enough room to restore this. Delete something first." |
+| 429 | `no_room` | the restore would pass the 250 MB allowance, or the video allowance was lowered | "Not enough room to restore this. Delete something first." |
 | 403 | `not_yours` | a caregiver's Delete now on an item holding someone else's file | "Only a parent can erase this." |
 
 ## Delete now and the purge

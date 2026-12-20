@@ -976,8 +976,10 @@ async def check_room(db, access, item, returning):
             raise gone("no_room", 429)
         from app.domains.baby.videos import has_room
 
-        # Videos have their own allowance, and what's deleted stopped counting against it.
-        if not await has_room(db, asset_scope(access, item.generation, BabyAttachment), returning):
+        # Videos have their own allowance, and one kept here never stopped counting against it. So this refuses a
+        # restore only if the allowance was lowered since.
+        if not await has_room(db, asset_scope(access, item.generation, BabyAttachment), item.space_id, item.generation,
+                              returning):
             raise gone("no_room", 429)
 
 

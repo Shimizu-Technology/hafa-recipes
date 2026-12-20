@@ -364,7 +364,8 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
         raise HTTPException(409, "An attached file is unavailable")
     # Under both spaces' locks, as a new upload's check is, so neither can fill the room the other just counted.
     if not await has_room(db, and_(BabyAttachment.space_id == destination.id,
-                                   BabyAttachment.generation == destination.generation), assets):
+                                   BabyAttachment.generation == destination.generation),
+                          destination.id, destination.generation, assets):
         raise HTTPException(429, {"code": "baby_video_storage_full"})
     jobs = list(await db.scalars(select(BabyImport).where(BabyImport.record_id == row.id,
                                                           BabyImport.space_id == source.id)))
