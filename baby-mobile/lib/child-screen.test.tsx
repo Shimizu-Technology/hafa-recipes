@@ -237,6 +237,19 @@ describe("opened from a row on the baby's page", () => {
     act(() => view.unmount());
     expect((await land({ ...born(), due_date: "2026-11-04" }, "due")).scrollTo).toHaveBeenCalledOnce();
   });
+  it("waits for the birth-day Growth read before landing, so boxes drawn above it can't move it after", async () => {
+    f.read = false;
+    const { scrollTo, measureLayout } = await land(born(), "weeks");
+    expect(measureLayout).not.toHaveBeenCalled();
+    expect(view.root.findAll((n) => (n.type as unknown) === "Field" && n.props.label === "Weight, lb")).toHaveLength(0);
+    f.read = true;
+    await act(async () => { view.update(<ChildEditor />); });
+    expect(field("Weight, lb")).toBeTruthy();
+    expect(measureLayout).toHaveBeenCalledOnce();
+    expect(scrollTo).toHaveBeenCalledOnce();
+    await layout();
+    expect(scrollTo).toHaveBeenCalledOnce();
+  });
   it("opened as before, with no field, never moves the page", async () => {
     expect((await land(born({ feeding: "both" }))).scrollTo).not.toHaveBeenCalled();
   });

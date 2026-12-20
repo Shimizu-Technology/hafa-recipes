@@ -42,10 +42,12 @@ const Half = ({ children }: { children: React.ReactNode }) => <View style={{ fle
  * she has touched anything: a new page arriving where she asked, never the page moving under her. A field already in
  * view stays where it is.
  */
-function Landing({ on, done, scroller, children }: { on: boolean; done: React.RefObject<boolean>; scroller: React.RefObject<ScrollView | null>; children: React.ReactNode }) {
+function Landing({ on, done, scroller, ready = true, children }: { on: boolean; done: React.RefObject<boolean>; scroller: React.RefObject<ScrollView | null>; ready?: boolean; children: React.ReactNode }) {
   const box = useRef<View>(null), { height } = useWindowDimensions();
+  // Fields still to appear above (the birth boxes wait for Growth) would move it after it lands, so it waits for them.
+  useEffect(() => { if (on && ready) arrive(); }, [on, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   function arrive() {
-    if (done.current) return;
+    if (done.current || !ready) return;
     // `getInnerViewRef` is ScrollView's own (its JS has it; its types don't yet): the content the field sits in.
     const target = box.current, page = scroller.current,
       content = (page as { getInnerViewRef?: () => HostInstance | null } | null)?.getInnerViewRef?.();
@@ -59,7 +61,7 @@ function Landing({ on, done, scroller, children }: { on: boolean; done: React.Re
   }
   return <View ref={box} onLayout={on ? arrive : undefined}>{children}</View>;
 }
-type AtBirthTaken = { weight: boolean; length: boolean };
+type AtBirthTaken = { weight: boolean; length: boolean; settled: boolean };
 /**
  * The Growth entries from the birth day, in place of the boxes they fill. The birth screen saves its measurements both
  * here and as the first Growth entry (#978); once that entry has one, it's the one place to change it, so the two can't differ.
@@ -75,7 +77,7 @@ function AtBirth({ child, children }: { child: Child; children: (taken: AtBirthT
     {/* One line a measure in both systems, every line shown, so none is cut at large text. */}
     {entries.map((entry) => <Row key={entry.id} numericTitle wrap title={birthMeasureLines(entry.data).join("\n")} detail="At birth, in Growth" icon="trending-up-outline"
       onPress={() => router.push({ pathname: "/record/[id]", params: { id: entry.id } })} />)}
-    {children({ weight: has("weight"), length: has("length") })}
+    {children({ weight: has("weight"), length: has("length"), settled })}
   </>;
 }
 
@@ -199,15 +201,15 @@ function ChildEditor() {
   // Live profile summaries can appear, wrap or disappear during sync. Keep them below all inputs.
   const birthDetails = (taken: AtBirthTaken) => <>
     {measures(taken)}
-    <Landing on={landing === "weeks"} done={landingDone} scroller={scroller}>
+    <Landing on={landing === "weeks"} ready={taken.settled} done={landingDone} scroller={scroller}>
       <Field label="Weeks pregnant at birth" numeric value={form.weeksAtBirth} maxLength={4} onChange={(weeksAtBirth) => edit("weeksAtBirth", (current) => ({ ...current, weeksAtBirth }))} />
     </Landing>
-    <Landing on={landing === "feeding"} done={landingDone} scroller={scroller}><View style={{ gap: 8 }}>
+    <Landing on={landing === "feeding"} ready={taken.settled} done={landingDone} scroller={scroller}><View style={{ gap: 8 }}>
       <Copy kind="small">How are you feeding?</Copy>
       <Chips label="How are you feeding" value={form.feeding || "unsure"} onChange={(value) => edit("feeding", (current) => ({ ...current, feeding: value === "unsure" ? "" : value as ChildForm["feeding"] }))}
         options={[{ label: "Nursing", value: "nursing" }, { label: "Bottle", value: "bottle" }, { label: "Both", value: "both" }, { label: "Not sure", value: "unsure" }]} />
     </View></Landing>
-    {!!form.due && <Landing on={landing === "due"} done={landingDone} scroller={scroller}>
+    {!!form.due && <Landing on={landing === "due"} ready={taken.settled} done={landingDone} scroller={scroller}>
       <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />
     </Landing>}
     {!taken.weight && !!details.weight_at_birth_g &&
@@ -464,7 +466,7 @@ function ChildEditor() {
         {sex}
         {here && <Disclosure title={hasMore ? "More details" : "Add more details"} startOpen={hasMore || ["weeks", "feeding", "due"].includes(landing ?? "")}>
           {/* Keep the controls mounted if another parent sets or clears the birth date. */}
-          {child ? <AtBirth child={child}>{birthDetails}</AtBirth> : birthDetails({ weight: false, length: false })}
+          {child ? <AtBirth child={child}>{birthDetails}</AtBirth> : birthDetails({ weight: false, length: false, settled: true })}
         </Disclosure>}
         {/* Saved straight away, for the whole family: not part of this screen's Save. */}
         {here && !!child && <UsualBottle child={child} startOpen={startBottleOpen} />}
