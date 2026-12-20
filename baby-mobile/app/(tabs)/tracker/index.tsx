@@ -21,6 +21,7 @@ import { CareActions, HeaderIconButton, HeaderPill, TabActions, headerActions } 
 import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
 import { DeleteQuestions } from "../../../components/record-menu";
+import { TrackerLogRow } from "../../../components/row-menu";
 import { useMinuteClock } from "@/components/care-glance";
 import { QuickLog } from "@/components/quick-log";
 import { MoreLogs } from "@/components/more-logs";
@@ -138,7 +139,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
   };
   const addEvent = (key: string) => router.push({ pathname: "/edit", params: { kind: "event", day: key, ...(pushed && scope ? { child: scope } : {}) } }),
     pick = (key: string) => setPicked(key === today ? null : key),
-    logRow = (entry: (typeof rows)[number]) => <TimelineRow key={entry.id} record={entry} units={b.units} rows={care.all} day={day} timeZone={timezone} personalSpace={b.state.bootstrap?.personal_space_id} now={now} logged={familyLine(entry, care.all, b.state.bootstrap, b.owner)} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === entry.id)} waiting={waitingFiles(b.state, entry)} />,
+    // Day's own list has a long-press menu on each log (`TrackerLogRow`); the calendar's day keeps plain rows.
+    logRow = (entry: (typeof rows)[number], menu = false) => { const Row = menu ? TrackerLogRow : TimelineRow; return <Row key={entry.id} record={entry} units={b.units} rows={care.all} day={day} timeZone={timezone} personalSpace={b.state.bootstrap?.personal_space_id} now={now} logged={familyLine(entry, care.all, b.state.bootstrap, b.owner)} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === entry.id)} waiting={waitingFiles(b.state, entry)} />; },
     blank = (() => {
       if (future) return { title: "Nothing planned yet", body: "This day is still ahead. The calendar is where to add to it.", action: <HeaderPill title="Open the calendar" onPress={() => setView("month")} /> };
       const title = day === today ? "Nothing logged today" : "Nothing logged this day";
@@ -172,7 +174,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       </View>
       {view === "month" ? <>
         <TrackerMonth today={today} day={day} childId={scope} birthDate={child?.birth_date} onPick={pick} onOpen={(key) => { pick(key); setView("day"); }}>
-          <CalendarDay key={day} day={day} today={today} items={dayEvents} known={!events.failed && events.complete} logged={future ? undefined : dayWords} logs={rows.map(logRow)} onAdd={() => addEvent(day)} onOpen={future ? undefined : () => { setView("day"); startAt(0); }} />
+          <CalendarDay key={day} day={day} today={today} items={dayEvents} known={!events.failed && events.complete} logged={future ? undefined : dayWords} logs={rows.map((entry) => logRow(entry))} onAdd={() => addEvent(day)} onOpen={future ? undefined : () => { setView("day"); startAt(0); }} />
         </TrackerMonth>
         <ComingUp childId={scope} today={today} except={dayEvents} />
         <View>{reports}</View>
@@ -209,7 +211,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         </View>
         <Grouped separatorInset={0}>{timeline.map((entry) => "event_id" in entry
           ? <EventRow key={`${entry.event_id}:${entry.original_start}`} item={entry} day={day} />
-          : logRow(entry)
+          : logRow(entry, true)
         )}</Grouped>
       </View> : <Empty icon="calendar-outline" {...blank} />}
       {/* The logs, searched across every day. Today has it too. */}

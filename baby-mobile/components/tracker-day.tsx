@@ -1,7 +1,7 @@
 import type { DisplayUnits } from "../lib/units";
-import { useEffect, useRef, useState } from "react";
-import { ScrollView, Text, View, useWindowDimensions } from "react-native";
-import { router } from "expo-router";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { ScrollView, Text, View, useWindowDimensions, type PressableProps } from "react-native";
+import { router, type Href } from "expo-router";
 import { careSummary, summaryHoldsTitle } from "@/lib/care-format";
 import { kindName, type BabyRecord, type LocalFile } from "@/lib/models";
 import { feedProgress, runningFeedLabel } from "@/lib/feed-reducer";
@@ -71,9 +71,11 @@ export function timelineDetail(record: BabyRecord, { rows = [record], day, timeZ
 }
 
 /** One thing that happened: when, what, and a way in to change it. */
-export function TimelineRow({ record, rows, day, timeZone, personalSpace, pending, now, logged, waiting, units }: { record: BabyRecord; rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; personalSpace?: string | null; pending?: boolean; now: Date; units?: DisplayUnits; logged?: string;
+export function TimelineRow({ record, rows, day, timeZone, personalSpace, pending, now, logged, waiting, units, wrap }: { record: BabyRecord; rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; personalSpace?: string | null; pending?: boolean; now: Date; units?: DisplayUnits; logged?: string;
   /** Photos queued for this entry and not on it yet, so one still uploading counts. */
-  waiting?: readonly Pick<LocalFile, "mime_type">[] }) {
+  waiting?: readonly Pick<LocalFile, "mime_type">[];
+  /** Puts the row in a long-press menu (`TrackerLogRow`), which then opens `href` on a tap. Without it, a tap opens the entry. */
+  wrap?: (row: ReactElement<PressableProps>, href: Href, title: string) => ReactNode }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), when = datedOnly(record) ? "" : timeOf(record.occurred_at, timeZone), stacked = fontScale >= 1.5,
     summary = careSummary(record.kind, record.data, record.occurred_at, now, timeZone, units),
     named = entryLabel(record),
@@ -85,8 +87,9 @@ export function TimelineRow({ record, rows, day, timeZone, personalSpace, pendin
     // A note or question with one line has that line as its title too, and says it once. Who logged it leads, and how
     // many photos it has comes next, so a long note can't push either past the two lines.
     detail = [logged, photos, typed, said === typed.trim() ? "" : said, whoseLog(record), pending ? "Saved on this phone" : ""].filter(Boolean).join(" · ");
-  return <PressTarget accessibilityRole="button" accessibilityLabel={`${when ? `${when}, ` : ""}${title}${detail ? `. ${detail}` : ""}`} accessibilityHint="Opens this entry to change it"
-    onPress={() => router.push({ pathname: "/record/[id]", params: { id: record.id } })}
+  const href = { pathname: "/record/[id]" as const, params: { id: record.id } };
+  const row = <PressTarget accessibilityRole="button" accessibilityLabel={`${when ? `${when}, ` : ""}${title}${detail ? `. ${detail}` : ""}`} accessibilityHint="Opens this entry to change it"
+    onPress={wrap ? undefined : () => router.push(href)}
     style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 4 : 10, minHeight: 62, paddingVertical: 9, paddingLeft: 14, paddingRight: 12, backgroundColor: c.surface }}>
     {!!when && <Text key={`w:${fontScale}`} maxFontSizeMultiplier={0} style={{ width: stacked ? undefined : Math.ceil(66 * Math.min(fontScale, 1.5)), ...typeScale.caption, fontSize: 13, lineHeight: 18, color: c.muted, fontVariant: ["tabular-nums"] }}>{when}</Text>}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: stacked ? undefined : 1, minWidth: 0, alignSelf: stacked ? "stretch" : undefined }}>
@@ -102,6 +105,7 @@ export function TimelineRow({ record, rows, day, timeZone, personalSpace, pendin
       <Icon name="chevron-forward" size={18} color={c.muted} />
     </View>
   </PressTarget>;
+  return wrap ? wrap(row, href, title) : row;
 }
 
 /** Newest first, or flipped. */

@@ -94,6 +94,7 @@ const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton:
 vi.mock("@/components/tab-stack", () => tabStack);
 vi.mock("../components/tab-stack", () => tabStack);
 vi.mock("@/components/tracker-day", () => ({ OrderToggle: "OrderToggle", TimelineRow: "TimelineRow", WeekStrip: "WeekStrip", dayTitle: () => "Today" }));
+vi.mock("../components/row-menu", () => ({ TrackerLogRow: "TimelineRow" }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 vi.mock("../components/feed-timer", () => ({ useSecondClock: () => new Date(), LegacyTimer: "LegacyTimer" }));
 const { default: Today } = await import("../app/(tabs)/(today)/index");

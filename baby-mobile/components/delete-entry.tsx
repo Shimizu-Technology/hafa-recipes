@@ -8,23 +8,17 @@ import { inheritedFiles } from "../lib/outbox";
 import { dayKey, recordDay } from "../lib/tracker";
 import { profileToday } from "../lib/timing";
 import { useToast } from "@/components/ui";
-import { parentsVisit, visitNotes, visitQuestions } from "../lib/visits";
+import { visitNotes, visitQuestions } from "../lib/visits";
 import { undoableDelete } from "../lib/quick-care";
 import { attachmentTally, concernLabel, isConcern, knownPhoto, waitingFiles } from "../lib/concerns";
 import { isMoment, momentLabel } from "../lib/moments";
-import { caregiverCanWrite, familySpaces } from "../lib/spaces";
+import { familySpaces } from "../lib/spaces";
 import { goesToRecentlyDeleted, keepsPhotosApart, keptPhotosNote } from "../lib/recently-deleted";
 import { ActionSheet, type MenuAction } from "./detail-chrome";
 import { deleteWithUndo } from "./record-menu";
+import { deletable } from "../lib/row-actions";
 
-/**
- * Whether she can delete it. A caregiver can't delete the birth record, a parent's own visit, or a moment a parent showed
- * them (#986, Dec 10, #988): those have no Edit either.
- */
-export function deletable(bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, row: BabyRecord, owner: string) {
-  const caregiver = familySpaces(bootstrap).some((space) => space.id === row.space_id && space.role === "caregiver");
-  return !caregiver || (row.kind === "event" ? row.data.birth_record !== true && !row.data.completed_test && !parentsVisit(bootstrap, row, owner) : caregiverCanWrite(row.kind));
-}
+export { deletable };
 
 /**
  * What a saved entry's Delete says, naming it: "Delete feed", "Delete diaper", "Delete moment". A log's own label
