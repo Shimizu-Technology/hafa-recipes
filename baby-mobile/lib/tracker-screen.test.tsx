@@ -54,6 +54,8 @@ vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => now }));
 vi.mock("@/components/more-logs", () => ({ MoreLogs: (props: any) => { mock.more.push(props); return "more-logs"; } }));
 vi.mock("@/components/quick-log", () => ({ QuickLog: (props: any) => { mock.quick.push(props); return "quick-log"; } }));
 vi.mock("@/components/tracker-day", () => import("../components/tracker-day"));
+// The long-press menu has its own tests (row-menu.test.tsx); here Day's rows are the plain row.
+vi.mock("../components/row-menu", async () => ({ TrackerLogRow: (await import("../components/tracker-day")).TimelineRow }));
 vi.mock("@/components/tracker-month", () => ({ TrackerMonth: "TrackerMonth" }));
 vi.mock("@/components/calendar-day", () => import("../components/calendar-day"));
 vi.mock("@/components/tracker-stats", () => import("../components/tracker-stats"));

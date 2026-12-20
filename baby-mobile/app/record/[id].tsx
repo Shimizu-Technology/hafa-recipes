@@ -6,15 +6,14 @@ import { FeedEnded } from "../../components/feed-ended";
 import { sourceTitle } from "@/lib/source-title";
 import { writtenTitle } from "../../lib/journal-title";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, View } from "react-native";
+import { View } from "react-native";
 import { Image } from "expo-image";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { careSummary, duration, friendlyTime, isCare, summaryHoldsTitle } from "@/lib/care-format";
 import { contractionDetail, contractionLimit, isContractionTiming, lasted, ownContractions, restBefore, secondsWords } from "../../lib/contractions";
-import { holdLonger, queueSessionAction, queueSleepEnds, sleepsChanged, takeBack } from "../../lib/quick-care";
-import { undoGrace, undoShown } from "../../lib/running-feed";
+import { queueSessionAction } from "../../lib/quick-care";
 import { feedOverdue, feedProgress, feedTotals, reduceFeed, runningFeedLabel } from "@/lib/feed-reducer";
 import { clockText } from "../../lib/feed-timer";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
@@ -46,6 +45,7 @@ import { isMoment, momentLabel } from "../../lib/moments";
 import { isBirthStep } from "../../lib/hospital-visit";
 import { paperProblems, visitPapers, withoutWaitingPaper } from "../../lib/visit-papers";
 import { useDeleteEntry } from "../../components/delete-entry";
+import { endSleepWithUndo } from "../../lib/quick-undo";
 
 function PrivateRecovery({ id }: { id: string }) {
   const deletion = useDeleteEntry(id, undefined, () => router.canGoBack() ? router.back() : router.replace("/"));
@@ -127,20 +127,8 @@ export default function RecordDetail() {
   async function finishSleep() {
     if (!record || ending.current) return;
     ending.current = true;
-    const at = new Date(), before = b.state.bootstrap?.spaces;
     try {
-      const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)),
-        ids = await queueSleepEnds(b, [record.id], at, shown + undoGrace, before);
-      if (!ids) return toast(sleepsChanged);
-      // Undo's time starts when its toast shows, and the End waits that long too.
-      const until = Date.now() + shown;
-      await holdLonger(b, ids, until + undoGrace);
-      toast("Sleep ended.", { label: "Undo", until, held: true, onPress: async () => {
-        try {
-          if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker.");
-          toast("Undone.");
-        } catch (e) { toast(messageFor(e)); }
-      } });
+      await endSleepWithUndo(b, toast, record.id);
     } catch (e) {
       fail(messageFor(e));
     } finally {

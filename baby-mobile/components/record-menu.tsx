@@ -15,35 +15,15 @@ import { CareActions, HeaderIconButton, HeaderPill, headerActions } from "@/comp
 import { ActionSheet, MenuButton, type MenuAction } from "./detail-chrome";
 import { caregiverCanWrite, familySpaces } from "../lib/spaces";
 import { goesToRecentlyDeleted } from "../lib/recently-deleted";
+import { recordMenuKeys, shareableLink } from "../lib/row-actions";
 
-/** A saved post's own link, when it's one that can be shared. */
-export function shareableLink(record: BabyRecord) {
-  if (record.kind !== "source" || !record.data.url) return null;
-  try {
-    const url = new URL(record.data.url);
-    return ["http:", "https:"].includes(url.protocol) ? url.toString() : null;
-  } catch { return null; }
-}
+export { recordMenuKeys, shareableLink };
 
 /** The More actions heading: a saved post by its own title, so she knows which post she's acting on. */
 export function recordMenuTitle(record: BabyRecord, label: string) {
   if (record.kind !== "source") return label;
   const title = sourceTitle(record).trim();
   return title && title !== "Saved source" ? title : "Saved post";
-}
-
-/**
- * What an entry offers at the top right, in order. Edit opens the editor, where Delete is (#1054); the rest are behind
- * More actions. Organizing comes first on a saved post, since that's what Saved is for.
- */
-export function recordMenuKeys(record: BabyRecord, readOnly = false): ("category" | "edit" | "share")[] {
-  // A moment a parent shows a caregiver is theirs to see, not to change (#988).
-  if (readOnly) return [];
-  return [
-    ...(record.kind === "source" && !record.cache_partial ? ["category" as const] : []),
-    "edit" as const,
-    ...(shareableLink(record) ? ["share" as const] : []),
-  ];
 }
 
 const deletedWords = (label: string, kept: boolean) => kept ? `${label} moved to Recently Deleted.` : `${label} deleted.`;
