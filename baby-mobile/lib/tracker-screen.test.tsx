@@ -6,7 +6,7 @@ import { emptyState, optimisticRecord, type BabyRecord, type DeviceState } from 
 const mock = vi.hoisted(() => ({ more: [] as any[], events: { items: [], byDay: new Map(), failed: false, complete: true } as any, summaries: [] as unknown[][], otherAsks: [] as unknown[][], others: undefined as ReadonlyMap<string, string[]> | undefined, gone: new Set<string>(), baby: null as any, care: [] as any[], requests: [] as any[], params: {} as Record<string, string>, push: vi.fn(), fontScale: 1, quick: [] as any[], error: "", summary: undefined as any, statsAsks: [] as unknown[][], statsRefresh: vi.fn() }));
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView",
-  useWindowDimensions: () => ({ fontScale: mock.fontScale }),
+  useWindowDimensions: () => ({ width: 390, fontScale: mock.fontScale }),
 }));
 vi.mock("expo-router", async () => {
   const { useEffect } = await import("react");
@@ -22,6 +22,8 @@ vi.mock("@/lib/feed-reducer", () => import("./feed-reducer"));
 vi.mock("@/lib/contractions", () => import("./contractions"));
 vi.mock("@/lib/kicks", () => import("./kicks"));
 vi.mock("@/lib/care-summary", () => import("./care-summary"));
+vi.mock("@/lib/care-stats", () => import("./care-stats"));
+vi.mock("@/lib/doctor-summary", () => ({ summaryMaxDays: 31 }));
 vi.mock("@/lib/care-days", () => import("./care-days"));
 vi.mock("@/lib/use-care-summary", () => ({ useCareSummary: (...args: unknown[]) => { mock.summaries.push(args); return mock.summary; },
   useOtherDays: (...args: unknown[]) => { mock.otherAsks.push(args); return mock.others; }, useDeleted: () => mock.gone }));
@@ -32,11 +34,11 @@ vi.mock("../components/event-row", () => ({ EventRow: "EventRow", ComingUp: "Com
 vi.mock("@/components/feed-timer", () => ({ LegacyTimer: "LegacyTimer" }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: any = {}) => {
   mock.requests.push(options);
-  return { all: mock.care, rows: mock.care, loading: false, error: options.occurred_from ? mock.error : "", refresh: vi.fn() };
+  return { all: mock.care, rows: mock.care, read: true, loading: false, error: options.occurred_from ? mock.error : "", refresh: vi.fn() };
 } }));
 const ui = vi.hoisted(() => ({ undoSettle: 0, 
-  Button: "Button", FilterChips: "FilterChips", Segmented: "Segmented", QuietRow: "QuietRow", PressTarget: "Pressable", Icon: "Icon", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Empty: "Empty",
-  fonts: {}, radii: {}, typeScale: { caption: {} }, useColors: () => ({}), sectionHeadingLimit: 2.2,
+  Button: "Button", Card: "Card", FilterChips: "FilterChips", Segmented: "Segmented", QuietRow: "QuietRow", PressTarget: "Pressable", Icon: "Icon", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Empty: "Empty",
+  fonts: {}, radii: {}, tap: vi.fn(), space: { gutter: 16, card: 22 }, typeScale: { caption: {}, headline: { lineHeight: 23 }, footnote: { lineHeight: 19 } }, useColors: () => ({}), sectionHeadingLimit: 2.2,
 }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
@@ -47,17 +49,20 @@ vi.mock("../components/tab-stack", () => tabStack);
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("../components/record-menu", () => ({ DeleteQuestions: "DeleteQuestions" }));
-vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date() }));
+vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => now }));
 vi.mock("@/components/more-logs", () => ({ MoreLogs: (props: any) => { mock.more.push(props); return "more-logs"; } }));
 vi.mock("@/components/quick-log", () => ({ QuickLog: (props: any) => { mock.quick.push(props); return "quick-log"; } }));
 vi.mock("@/components/tracker-day", () => import("../components/tracker-day"));
 vi.mock("@/components/tracker-month", () => ({ TrackerMonth: "TrackerMonth" }));
 vi.mock("@/components/calendar-day", () => import("../components/calendar-day"));
-vi.mock("@/components/tracker-stats", () => ({ TrackerStats: "TrackerStats" }));
+vi.mock("@/components/tracker-stats", () => import("../components/tracker-stats"));
+vi.mock("../components/stat-bars", () => ({ useSeriesColors: () => [] }));
+vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/lib/use-care-stats", () => ({ useCareStats: (choice: unknown, child: unknown) => { mock.statsAsks.push([choice, child]); return { loading: false, refresh: mock.statsRefresh }; } }));
 import Tracker, { TrackerContent } from "../app/(tabs)/tracker/index";
 import Day from "../app/day";
 import { TimelineRow, timelineDetail } from "../components/tracker-day";
+import { TrackerStats } from "../components/tracker-stats";
 import { timelineKinds } from "./tracker";
 import { setStatsChoice } from "./stats-choice";
 import { ChildFilter } from "@/components/child-filter";
@@ -240,14 +245,34 @@ describe("opened on top of an entry, for its baby and day", () => {
 });
 
 describe("Stats", () => {
-  const stats = () => renderer!.root.findByType("TrackerStats" as never);
+  const stats = () => renderer!.root.findByType(TrackerStats);
   const views = () => renderer!.root.findAll((n) => String(n.type) === "Segmented").find((n) => n.props.label === "Tracker view")!;
   it("is one tap from Day, and asks for nothing until it's open", async () => {
     await mount();
     expect(mock.statsAsks.at(-1)![0]).toBeNull();
+    expect(mock.requests.find(request => request.kinds?.includes("growth") && !request.occurred_from)).toMatchObject({ skip: true });
     await act(async () => views().props.onChange("stats"));
     expect(mock.statsAsks.at(-1)).toEqual([{ range: "7d" }, "baby"]);
     expect(stats().props.childId).toBe("baby");
+    expect(mock.requests.at(-1)).toEqual({ kinds: ["growth"], child: "baby", pages: 5, limit: 500, poll: false, skip: false });
+  });
+  it("shows a fresh growth save before the next clock tick and still excludes future readings", async () => {
+    mock.params = { view: "stats" };
+    mock.baby.units = "us";
+    await mount();
+    expect(copy()).toContain("No measurements yet.");
+    const add = renderer!.root.findByProps({ title: "Add measurement" });
+    await act(async () => add.props.onPress());
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/log/[tracker]", params: { tracker: "growth", child: "baby" } });
+
+    // The sheet closes and local care updates while the mounted Tracker clock is still on `now`.
+    vi.setSystemTime(now.getTime() + 5000);
+    const reading = (id: string, at: Date, weight: number) => optimisticRecord({ id, kind: "growth", title: "", body: "",
+      child_id: "baby", occurred_at: at.toISOString(), data: { weight, weight_unit: "lb" } });
+    mock.care = [reading("saved", new Date(), 8.25), reading("future", new Date(Date.now() + 1000), 9)];
+    await act(async () => renderer!.update(<Tracker />));
+    expect(target("Weight, 8 lb 4 oz, Nov 4")).toBeDefined();
+    expect(target("Weight, 9 lb")).toBeUndefined();
   });
   it("opens on Stats from a link, from Today or a baby's page, and again from the next one (#11)", async () => {
     mock.params = { view: "stats", at: "1" };
@@ -272,6 +297,7 @@ describe("Stats", () => {
     await act(async () => { renderer = create(<Day />); });
     expect(views().props.value).toBe("stats");
     expect(stats().props.childId).toBe("sister");
+    expect(mock.requests.at(-1)).toMatchObject({ kinds: ["growth"], child: "sister", skip: false });
     // Over the baby's page, so Back returns there, and the selected baby stays who it was.
     expect(screen().props.back).toBe(true);
     expect(mock.baby.commit).not.toHaveBeenCalled();
@@ -294,6 +320,14 @@ describe("Stats", () => {
     await act(async () => views().props.onChange("stats"));
     await act(async () => { await screen().props.onRefresh(); });
     expect(mock.statsRefresh).toHaveBeenCalled();
+    expect(stats().props.growthCare.refresh).toHaveBeenCalled();
+  });
+  it("doesn't read growth for an expected baby", async () => {
+    mock.baby.state.bootstrap.children = [{ id: "baby", name: "Juniper", revision: 1, due_date: "2026-11-20" }];
+    mock.params = { view: "stats" };
+    await mount();
+    expect(mock.requests.at(-1)).toMatchObject({ kinds: ["growth"], child: "baby", skip: true });
+    expect(stats().props.growth).toBe(false);
   });
 });
 
@@ -555,8 +589,9 @@ describe("each view has its own things, once", () => {
   it("Stats keeps its numbers to itself, and tells Stats whether Growth belongs", async () => {
     await mount();
     await show("stats");
-    expect(quiet()).toEqual([]);
-    expect(renderer!.root.findAll((n) => String(n.type) === "TrackerStats")[0].props.growth).toBe(true);
+    const stats = renderer!.root.findByType(TrackerStats);
+    expect(renderer!.root.findAllByType("QuietRow" as never)).toEqual(stats.findAllByType("QuietRow" as never));
+    expect(stats.props.growth).toBe(true);
   });
   it("before the birth, lands on the calendar with no tools in the way", async () => {
     expecting();

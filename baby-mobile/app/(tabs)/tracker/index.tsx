@@ -6,6 +6,7 @@ import { askV2Active } from "@/lib/ask-sources";
 import { careLogs } from "../../../lib/use-open-journal";
 import { careLogsStarted, profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
+import { useGrowthCare } from "../../../lib/growth-care";
 import { dayKey, dayRange, summaryLine, keyDate, addDays, onDay, timelineKinds, weekOf } from "@/lib/tracker";
 import { dayOverlay } from "@/lib/care-summary";
 import { otherDayMark } from "@/lib/care-days";
@@ -54,7 +55,9 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
 }
 
 function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: string }) {
-  const b = useBaby(), c = useColors(), now = useMinuteClock(), params = useLocalSearchParams<{ day?: string; at?: string; child?: string; view?: string }>(),
+  // Keep elapsed times ticking while idle, but include saves made since the last tick on every render.
+  useMinuteClock();
+  const b = useBaby(), c = useColors(), now = new Date(), params = useLocalSearchParams<{ day?: string; at?: string; child?: string; view?: string }>(),
     timezone = b.state.bootstrap!.profile.timezone,
     today = dayKey(profileToday(now, timezone)),
     [picked, setPicked] = useState<string | null>(dayLink(params.day) === today ? null : dayLink(params.day)),
@@ -88,6 +91,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     // Before the birth she lands on the calendar. Day has what she can log, Today and Add have it too.
     view = chosenView ?? (expecting ? "month" : "day"),
     stats = useCareStats(view === "stats" ? statsChoice : null, scope),
+    growthCare = useGrowthCare(scope, view !== "stats" || !logging),
     summary = useCareSummary(scope, strip[0], strip[strip.length - 1], { poll: day === today }),
     others = useOtherDays(scope, strip[0], strip[strip.length - 1]),
     gone = useDeleted(),
@@ -132,7 +136,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     </>,
     quickLog = logging && !future ? <QuickLog key={day} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={fontScale < dockBelow} /> : null;
   return (
-    <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh(), busiestRefresh.current?.()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
+    <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh(), growthCare.refresh(), busiestRefresh.current?.()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
       {/* One search across notes, questions, visits and logs (D6). Saved keeps its own. */}
       <Stack.Screen options={{ title: "Tracker", ...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />) }} />
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? (child) => router.setParams({ child }) : undefined} />}
@@ -149,7 +153,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         </TrackerMonth>
         <ComingUp childId={scope} today={today} except={dayEvents} />
         <View>{reports}</View>
-      </> : view === "stats" ? <TrackerStats answer={stats} choice={statsChoice} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} rows={recent.all} busiestRefresh={busiestRefresh} /> : <>
+      </> : view === "stats" ? <TrackerStats answer={stats} choice={statsChoice} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} growthCare={growthCare} rows={recent.all} busiestRefresh={busiestRefresh} /> : <>
       <WeekStrip day={day} today={today} marked={marked} onPick={pick} />
       <View style={{ gap: 4 }}>
         {/* At the largest text its controls go under the day, rather than breaking the day mid-word beside them. */}

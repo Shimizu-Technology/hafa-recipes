@@ -186,7 +186,7 @@ export const displayChartUnit = (measure: Measure, units: DisplayUnits): ChartUn
 export const chartUnit = (points: readonly GrowthPoint[], measure: Measure): ChartUnit => points[points.length - 1]?.unit ?? (measure === "weight" ? "lb" : "in");
 
 /** A difference in the latest one's unit, from the numbers as typed when both are in it, so nothing is rounded twice. */
-function changeText(latest: GrowthPoint, previous: GrowthPoint, measure: Measure, units?: DisplayUnits) {
+export function growthChange(latest: GrowthPoint, previous: GrowthPoint, measure: Measure, units?: DisplayUnits) {
   const raw = previous.unit === latest.unit ? latest.shown - previous.shown : fromMetric(latest.metric - previous.metric, latest.unit);
   if (measure === "weight" && latest.unit === "lb") {
     const ounces = Math.round(Math.abs(raw) * 160) / 10;
@@ -228,7 +228,7 @@ export function latestChange(points: readonly GrowthPoint[], measure: Measure, {
     const converted = plottedIn(previous, latest.unit),
       before = previous.unit === latest.unit ? previous.text
         : `${measure === "weight" ? weightText(latest.unit === "kg" ? Math.round(converted * 100) / 100 : converted, latest.unit) : `${Math.round(converted * 100) / 100} ${latest.unit}`}, saved as ${previous.text}`,
-      { sign, text } = changeText(latest, previous, measure, units),
+      { sign, text } = growthChange(latest, previous, measure, units),
       days = Math.round((keyDate(latest.day).getTime() - keyDate(previous.day).getTime()) / 86_400_000),
       over = days === 0 ? "on the same day" : `over ${days} day${days === 1 ? "" : "s"}`;
     lines.push(`Before: ${before} (${from(previous)})`, sign ? `${sign > 0 ? "Up" : "Down"} ${text} ${over}` : `No change ${over}`);

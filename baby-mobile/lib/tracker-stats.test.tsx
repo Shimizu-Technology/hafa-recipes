@@ -1,21 +1,22 @@
 import React from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyState } from "./models";
+import { emptyState, type BabyRecord } from "./models";
+import { expectNothingAboveMoves } from "./expect-ui07";
 import { answer, day } from "./care-stats-fixtures";
 import type { CareStats, StatsChoice } from "./care-stats";
 
-const mock = vi.hoisted(() => ({ baby: null as any, fontScale: 1, push: vi.fn() }));
-vi.mock("expo-router", () => ({ router: { push: mock.push } }));
+const mock = vi.hoisted(() => ({ baby: null as any, width: 390, fontScale: 1, push: vi.fn() }));
+vi.mock("expo-router", () => ({ router: { push: mock.push }, useFocusEffect: () => undefined }));
 vi.mock("@/lib/doctor-summary", () => ({ summaryMaxDays: 31 }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: mock.fontScale }), useColorScheme: () => "dark" }));
+vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", useWindowDimensions: () => ({ width: mock.width, fontScale: mock.fontScale }), useColorScheme: () => "dark" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/care-stats", () => import("./care-stats"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/contractions", () => import("./contractions"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
-const ui = vi.hoisted(() => ({ QuietRow: "QuietRow", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Notice: "Notice", Section: "Section", fonts: {}, useColors: () => ({ progressFill: "#E0A894", muted: "#B5A39A" }) }));
+const ui = vi.hoisted(() => ({ QuietRow: "QuietRow", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Notice: "Notice", Section: "Section", fonts: {}, tap: vi.fn(), space: { gutter: 16, card: 22 }, typeScale: { headline: { lineHeight: 23 }, footnote: { lineHeight: 19 } }, useColors: () => ({ progressFill: "#E0A894", muted: "#B5A39A" }) }));
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("../components/disclosure", () => ({ Disclosure: "Disclosure" }));
@@ -39,7 +40,7 @@ const feeds = (count: number) => ({ feeding: { ...day("x").feeding, count } });
 const week = () => [...["10-29", "10-30", "10-31", "11-01", "11-02", "11-03"].map((d) => day(`2026-${d}`)), day(today, true)];
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); clearStatsChoice(); vi.spyOn(console, "error").mockImplementation(() => undefined);
-  mock.push.mockClear(); onOpen.mockClear(); refresh.mockClear(); mock.fontScale = 1; patterns.read.mockClear();
+  mock.push.mockClear(); onOpen.mockClear(); refresh.mockClear(); mock.width = 390; mock.fontScale = 1; patterns.read.mockClear();
   patterns.care = { all: [], read: false, error: "", incomplete: false, stale: false };
   mock.baby = { state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } } };
 });
@@ -440,6 +441,146 @@ it("opens comparisons and growth for the child on Stats even before totals arriv
     links.find(n => n.props.title === title)!.props.onPress();
     expect(mock.push).toHaveBeenLastCalledWith({ pathname, params: { child: "shown" } });
   }
+});
+
+describe("Growth first in Stats", () => {
+  const child = { id: "baby", name: "Juniper", birth_date: "2026-10-15", revision: 1 };
+  const stats = answer([{ ...day(today), ...feeds(2) }]);
+  function reading(id: string, date: string, data: BabyRecord["data"], child_id = child.id): BabyRecord {
+    const at = `${date}T03:00:00Z`;
+    return { id, kind: "growth", title: "Growth", body: "", child_id, occurred_at: at, data, revision: 1, created_at: at, updated_at: at };
+  }
+  const previous = reading("previous", "2026-10-28", { weight: 8, weight_unit: "lb", length: 50, length_unit: "cm", head: 35.56, head_unit: "cm" });
+  const latest = reading("latest", "2026-11-03", { weight: 8.375, weight_unit: "lb", length: 53.34, length_unit: "cm", head: 13.9, head_unit: "in" });
+  const care = (all: BabyRecord[] = [], read = true) => ({ all, read, answer: null, error: "", incomplete: false, stale: false });
+  const screen = (growthCare = care(), growth = true) => <TrackerStats answer={{ stats, loading: false, refresh }} choice={{ range: "7d" }}
+    today={today} childId={child.id} on={[]} now={now} growth={growth} growthCare={growthCare} />;
+  const render = async (growthCare = care(), growth = true) => {
+    await act(async () => { renderer = create(screen(growthCare, growth)); });
+  };
+  const add = () => renderer!.root.find((node) => String(node.type) === "Button" && node.props.title === "Add measurement");
+  const openGrowth = () => renderer!.root.findByProps({ accessibilityLabel: "View all Growth" });
+
+  beforeEach(() => {
+    mock.baby.state.bootstrap.children = [child];
+    mock.baby.records = [];
+    mock.baby.units = "us";
+  });
+
+  it.each([
+    ["us", "8 lb 6 oz", "+6 oz", "21 in", "+1.3 in", "13.9 in", "−0.1 in"],
+    ["metric", "3,799 g", "+170 g", "53.3 cm", "+3.3 cm", "35.3 cm", "−0.3 cm"],
+  ])("reads the latest two of each measure in %s even outside the care range", async (units, weight, weightChange, length, lengthChange, head, headChange) => {
+    mock.baby.units = units;
+    const newerWeightOnly = reading("weight only", today, { weight: 8.375, weight_unit: "lb" });
+    await render(care([latest, newerWeightOnly, previous]));
+    expect(flat()).toContain(`Weight, ${weight}, Nov 4 · No change since Nov 3`);
+    expect(flat()).toContain(`Length, ${length}, Nov 3 · ${lengthChange} since Oct 28`);
+    expect(flat()).toContain(`Head circumference, ${head}, Nov 3 · ${headChange} since Oct 28`);
+    await act(async () => renderer!.update(screen(care([latest, previous]))));
+    expect(flat()).toContain(`Weight, ${weight}, Nov 3 · ${weightChange} since Oct 28`);
+  });
+
+  it("uses profile birth readings once, and leaves the comparison off for single readings", async () => {
+    mock.baby.state.bootstrap.children = [{ ...child, details: { weight_at_birth_g: 3500, length_at_birth_cm: 50 } }];
+    mock.baby.units = "metric";
+    await render();
+    expect(flat()).toContain("Weight, 3,500 g, Oct 15");
+    expect(flat()).toContain("Length, 50 cm, Oct 15");
+    expect(flat()).not.toContain("since Oct 15");
+    await act(async () => renderer!.update(screen(care([latest]))));
+    expect(flat()).toContain("Weight, 3,799 g, Nov 3 · +299 g since Oct 15");
+    expect(flat()).toContain('"accessibilityLabel":"Head circumference, 35.3 cm, Nov 3"');
+    const loggedBirth = reading("birth", child.birth_date, { weight: 3.55, weight_unit: "kg" });
+    await act(async () => renderer!.update(screen(care([loggedBirth]))));
+    expect(flat()).toContain('"accessibilityLabel":"Weight, 3,550 g, Oct 15"');
+    expect(flat()).not.toContain("since Oct 15");
+  });
+
+  it.each([[8.25, "Up 2 oz"], [8.375, "No change"]])("compares two readings on the same day with %s lb first", async (weight, change) => {
+    const morning = reading("morning", "2026-11-03", { weight, weight_unit: "lb" });
+    const evening = { ...latest, occurred_at: "2026-11-03T08:00:00Z" };
+    await render(care([morning, evening]));
+    expect(flat()).toContain(`Weight, 8 lb 6 oz, Nov 3 · ${change} on the same day`);
+  });
+
+  it.each([[8.374, "Up"], [8.376, "Down"]])("describes a sub-precision change from %s lb", async (weight, direction) => {
+    await render(care([latest, { ...previous, data: { weight, weight_unit: "lb" } }]));
+    expect(flat()).toContain(`Nov 3 · ${direction} less than 0.1 oz since Oct 28`);
+    expect(flat()).not.toMatch(/[+−-]0 oz/);
+  });
+
+  it("keeps available readings through a partial result and shows unavailable when there are none", async () => {
+    const weightOnly = { ...latest, data: { weight: 8.375, weight_unit: "lb" } };
+    await render({ ...care([weightOnly]), incomplete: true });
+    expect(flat()).toContain("Weight, 8 lb 6 oz, Nov 3");
+    expect(flat()).toContain("Length, Not recorded");
+    expect(flat()).toContain("Head circumference, Not recorded");
+    expect(flat()).toContain("Some measurements may be missing.");
+    await act(async () => renderer!.update(screen({ ...care([], false), error: "offline" })));
+    expect(flat()).toContain("Measurements are unavailable right now.");
+    expect(flat()).not.toMatch(/Loading measurements|No measurements yet/);
+    expect(add()).toBeDefined();
+  });
+
+  it("recalculates after editing and deleting the latest reading", async () => {
+    await render(care([previous, latest]));
+    expect(flat()).toContain("Weight, 8 lb 6 oz, Nov 3 · +6 oz since Oct 28");
+    const edited = { ...latest, revision: 2, data: { weight: 8.5, weight_unit: "lb" } };
+    await act(async () => renderer!.update(screen(care([previous, edited]))));
+    expect(flat()).toContain("Weight, 8 lb 8 oz, Nov 3 · +8 oz since Oct 28");
+    expect(flat()).toContain('"accessibilityLabel":"Length, 19.7 in, Oct 28"');
+    await act(async () => renderer!.update(screen(care([previous]))));
+    expect(flat()).toContain('"accessibilityLabel":"Weight, 8 lb 0 oz, Oct 28"');
+    expect(flat()).not.toContain("Nov 3 ·");
+  });
+
+  it("opens a caregiver's Growth and existing add sheet for the child on Stats", async () => {
+    mock.baby.state.bootstrap.spaces = [{ id: "family", kind: "family", role: "caregiver", generation: 1, access_version: 1 }];
+    mock.baby.state.bootstrap.children = [{ ...child, space_id: "family" }, { ...child, id: "sibling", space_id: "family" }];
+    mock.baby.state.selectedChild = "sibling";
+    const other = reading("sibling reading", today, { weight: 19, weight_unit: "lb" }, "sibling");
+    const future = reading("future", "2026-11-09", { weight: 21, weight_unit: "lb" });
+    await render(care([other, future, latest]));
+    expect(flat()).toContain("Weight, 8 lb 6 oz, Nov 3");
+    expect(flat()).not.toMatch(/19 lb|21 lb/);
+    openGrowth().props.onPress();
+    const readingButton = renderer!.root.findByProps({ accessibilityLabel: "Weight, 8 lb 6 oz, Nov 3" });
+    readingButton.props.onPress();
+    expect(mock.push.mock.calls).toEqual(Array(2).fill([{ pathname: "/growth", params: { child: child.id } }]));
+    add().props.onPress();
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/log/[tracker]", params: { tracker: "growth", child: child.id } });
+  });
+
+  it("shows a calm empty line and Add measurement, and hides Growth before birth", async () => {
+    await render();
+    expect(flat()).toContain("No measurements yet.");
+    expect(add()).toBeDefined();
+    mock.baby.state.bootstrap.children = [{ ...child, birth_date: null, due_date: "2026-12-15" }];
+    await act(async () => renderer!.update(screen(care(), false)));
+    expect(flat()).not.toMatch(/View all Growth|Add measurement|growth-readings/);
+  });
+
+  it.each([[375, 1.05], [390, 1.1], [320, 2], [1280, 1]])("holds controls and allows wrapping at width %s and font scale %s", async (width, fontScale) => {
+    mock.width = width;
+    mock.fontScale = fontScale;
+    await render(care([], false));
+    expect(flat()).toContain("Loading measurements…");
+    const panel = () => renderer!.root.findByProps({ testID: "growth-readings" });
+    const rows = () => panel().findAllByProps({ accessibilityHint: "Opens Growth" });
+    expect(rows()[0].props.style({ pressed: true }).opacity).toBe(0.6);
+    const fixed = (node: ReactTestInstance) => node.props.testID === "growth-readings";
+    const feeding = (root: ReactTestInstance) => root.findByProps({ accessibilityLabel: "View all Feeding" });
+    const lastYear = reading("last year", "2025-12-28", { weight: 7.09375, weight_unit: "lb" });
+    const secondYear = { ...child, birth_date: "2025-10-15" };
+    mock.baby.state.bootstrap.children = [secondYear];
+    await expectNothingAboveMoves(renderer!, add, () => renderer!.update(screen({ ...care([latest, lastYear]), incomplete: true })), { fixed });
+    expect(flat()).toContain("Nov 3 · +1 lb 4.5 oz since Dec 28, 2025");
+    expect(rows().every(row => row.props.style({ pressed: true }).opacity === 0.6)).toBe(true);
+    expect(panel().findAllByType("Copy" as never).every(node => node.props.lines === undefined)).toBe(true);
+    await expectNothingAboveMoves(renderer!, feeding, () => renderer!.update(screen()), { fixed });
+    expect(flat().indexOf("View all Growth")).toBeLessThan(flat().indexOf("View all Feeding"));
+  });
 });
 
 describe("At a glance first", () => {
