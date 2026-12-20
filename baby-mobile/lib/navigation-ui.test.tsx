@@ -1760,6 +1760,10 @@ it.each(["feeding", "spit_up"] as const)("keeps Add a photo in place on a %s whe
 
 it("names an empty Spit-ups filter", async () => {
   mock.params = { filter: "spit_up" };
+  mock.baby.records = [];
+  mock.baby.state = { ...mock.baby.state, records: [] };
+  mock.baby.api.records = async () => ({ items: [], total: 0, has_more: false });
   await mount(<CareLogs />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   expect(renderer!.root.findAllByType("Text" as React.ElementType).map(n => n.props.children)).toContain("No spit-ups logged yet");
 });
