@@ -244,6 +244,7 @@ async def test_a_bottles_photo_never_goes_on_today_even_if_a_moment_also_holds_i
 
 
 async def test_cover_proof_uses_live_feeds_outside_the_childs_gallery(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
     baby, sibling = await child(fam), await child(fam, "Sibling")
     sibling_photo, unassigned_photo, clean = [await recheck.upload(fam.api, fam.family) for _ in range(3)]
     feeds = [await bottle(fam, child_id=child_id, attachment_ids=[photo])
