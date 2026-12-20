@@ -78,8 +78,9 @@ enum BabyTimerActivities {
   /// `endedShown`. `endedAt` is when the feed ended, if known (on the other phone, say); otherwise `date`. An Undo of a
   /// Start, a purge, sign-out, or a baby no longer born ends at once.
   static func end(_ recordId: String, final: BabyTimerAttributes.ContentState? = nil, at date: Date = Date(), immediately: Bool = false) async {
-    // Ended here, so the app may start it again (an Undo of Done) without asking the API.
-    await BabyLiveActivityRegistrar.shared.endingHere(recordId)
+    // Ended here, so the app may start it again (an Undo of Done) without asking the API. Its token stops being followed
+    // first, so one handed over before the end lands can't register it again.
+    await BabyLiveActivityRegistrar.shared.endingHere(recordId, activities: BabyTimerPushTokens.stop(all(for: recordId)))
     for activity in all(for: recordId) {
       let last = (final ?? (activity.content.state.endedAt == nil ? activity.content.state.ended(at: date) : activity.content.state)).finished()
       let policy: ActivityUIDismissalPolicy = immediately ? .immediate : .after((last.endedAt ?? date).addingTimeInterval(BabyTimerRequests.endedShown))
@@ -89,15 +90,18 @@ enum BabyTimerActivities {
 
   /// Sign-out, an erase, another account on this phone, or a token the API revoked: every activity goes at once.
   static func endAll() async {
-    await BabyLiveActivityRegistrar.shared.endingAll()
+    await BabyLiveActivityRegistrar.shared.endingAll(BabyTimerPushTokens.stop(Activity<BabyTimerAttributes>.activities))
     for activity in Activity<BabyTimerAttributes>.activities { await activity.end(nil, dismissalPolicy: .immediate) }
   }
 
   /// A lost family (or an older generation of it) or a removed baby: its timers go at once.
   static func endWhere(_ matches: @Sendable (BabyTimerAttributes) -> Bool) async {
-    for activity in Activity<BabyTimerAttributes>.activities where matches(activity.attributes) {
-      await activity.end(nil, dismissalPolicy: .immediate)
+    let ending = Activity<BabyTimerAttributes>.activities.filter { matches($0.attributes) }
+    // As `end` does, for each of its records.
+    for recordId in Set(ending.map(\.attributes.recordId)) {
+      await BabyLiveActivityRegistrar.shared.endingHere(recordId, activities: BabyTimerPushTokens.stop(ending.filter { $0.attributes.recordId == recordId }))
     }
+    for activity in ending { await activity.end(nil, dismissalPolicy: .immediate) }
   }
 
   /// The app's view of which feeds this phone started are running, applied: see BabyTimerPlan. Records with a tap from
@@ -105,8 +109,7 @@ enum BabyTimerActivities {
   /// activities: read before it, an intent landing in between would have its Undo card overwritten or its new card ended.
   /// A queue that can't be read changes nothing (it isn't an empty one). A revoked token ends every card. Each start
   /// checks the session again, since the actor lets a sign-out run while this one waits. False when the work isn't all
-  /// done (a start refused or skipped, a waiting tap held a change back, or a card's token not yet with the API), so the
-  /// app sends the list again.
+  /// done (a start refused or skipped, or a waiting tap held a change back), so the app sends the list again.
   @discardableResult
   static func reconcile(_ desired: BabyTimerDesired, store: BabyCareStore = .shared) async -> Bool {
     defer { BabyTimerPushTokens.watch() }
@@ -143,7 +146,6 @@ enum BabyTimerActivities {
       case .end(let record): await end(record)
       }
     }
-    let registering = await BabyLiveActivityRegistrar.shared.pending()
-    return done && !registering
+    return done
   }
 }

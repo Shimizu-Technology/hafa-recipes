@@ -419,23 +419,38 @@ describe("Håfa Baby care widget target", () => {
     expect(reconcile).toContain("defer { BabyTimerPushTokens.watch() }");
     expect(reconcile.indexOf("mayStart(attributes.recordId)")).toBeGreaterThan(-1);
     expect(reconcile.indexOf("mayStart(attributes.recordId)")).toBeLessThan(reconcile.indexOf("BabyTimerPlan.startable(attributes"));
-    // A tap that landed while mayStart waited holds the card; a card whose token isn't with the API keeps the reconcile unfinished.
+    // A tap that landed while mayStart waited holds the card.
     expect(reconcile).toMatch(/mayStart\(attributes\.recordId\),[^\n]*\n[^\n]*\n\s*let latest = try\? store\.feedTaps\(\),\s*!BabyTimerPlan\.held\(taps: latest,[^\n]*\.contains\(attributes\.recordId\),\s*BabyTimerPlan\.startable/);
-    expect(reconcile).toMatch(/let registering = await BabyLiveActivityRegistrar\.shared\.pending\(\)\s*return done && !registering/);
-    // Ending here goes through the registrar, before the cards end, so a registration still out can't list them again.
-    expect(activities).toMatch(/static func end\([^\n]*\n[^\n]*\n\s*await BabyLiveActivityRegistrar\.shared\.endingHere\(recordId\)\s*for activity in all/);
-    expect(activities).toMatch(/static func endAll\(\) async \{\s*await BabyLiveActivityRegistrar\.shared\.endingAll\(\)\s*for activity/);
+    // Whether the cards are drawn doesn't wait on their tokens: a card the API hasn't taken is sent again from each
+    // confirmed sync (registerFeedCards), at the pace each card's wait allows, not from every change to her rows.
+    expect(reconcile).not.toContain("pending()");
+    expect(section(activities, "static func reconcile(", "\n  }\n")).toMatch(/\n    return done$/);
+    // Ending here stops following the cards' tokens, then goes through the registrar, before the cards end: a token or a
+    // registration still out can't list them again. A purge or a removed baby does the same for each of its records.
+    expect(activities).toMatch(/static func end\([^\n]*\n(?:\s*\/\/[^\n]*\n)+\s*await BabyLiveActivityRegistrar\.shared\.endingHere\(recordId, activities: BabyTimerPushTokens\.stop\(all\(for: recordId\)\)\)\s*for activity in all/);
+    expect(activities).toMatch(/static func endAll\(\) async \{\s*await BabyLiveActivityRegistrar\.shared\.endingAll\(BabyTimerPushTokens\.stop\(Activity<BabyTimerAttributes>\.activities\)\)\s*for activity/);
+    expect(section(activities, "static func endWhere(", "static func reconcile(")).toMatch(/let ending = [^\n]*\n[\s\S]*endingHere\(recordId, activities: BabyTimerPushTokens\.stop\(ending\.filter[^\n]*\n\s*\}\s*for activity in ending \{ await activity\.end/);
     expect(activities).not.toContain("updatePushedCards { $0.remove");
-    expect(readFileSync(join(moduleRoot, "ios", "HafaBabyCareModule.swift"), "utf8")).toContain("OnCreate { Task { await BabyTimerPushTokens.watch() } }");
+    const module = readFileSync(join(moduleRoot, "ios", "HafaBabyCareModule.swift"), "utf8");
+    expect(module).toContain("OnCreate { Task { await BabyTimerPushTokens.watch() } }");
+    expect(module).toContain('Function("registerFeedCards") { _ = Task { await BabyTimerPushTokens.watch() } }');
+    expect(readFileSync(join(moduleRoot, "src", "index.ts"), "utf8")).toContain("bridge?.registerFeedCards?.()");
     const settle = intents.slice(intents.indexOf("static func settle("));
     expect(settle).toContain("await BabyTimerPushTokens.tapSent(recordId)");
     // A card that ended there isn't registered again: its watcher takes the registration back.
     expect(settle).toMatch(/return await BabyTimerActivities\.end\(recordId, at: BabyTimerRequests\.endedAt/);
     // A tap that woke the app sends the card's token itself; the watcher the tap started may not have yet.
     const push = readFileSync(pushSource, "utf8"), tapSent = push.slice(push.indexOf("static func tapSent(_ recordId: String) async"));
-    expect(tapSent).toMatch(/let activity = BabyTimerActivities\.activity\(for: recordId\)\s*await BabyLiveActivityRegistrar\.shared\.tapSent\(recordId, token: activity\?\.pushToken/);
+    expect(tapSent).toMatch(/let activity = BabyTimerActivities\.activity\(for: recordId\)\s*await BabyLiveActivityRegistrar\.shared\.tapSent\(recordId, token: activity\?\.pushToken, binding: activity\.map\(binding\), activity: activity\?\.id\)/);
     // Swiping a card away mid-feed lets the app put it back without asking the API.
-    expect(push).toMatch(/let running = dismissed && activity\.content\.state\.endedAt == nil[\s\S]*ended\(recordId, running: running\)/);
+    expect(push).toMatch(/let running = dismissed && activity\.content\.state\.endedAt == nil[\s\S]*ended\(recordId, activity: id, running: running\)/);
+    // Each card's token task is kept by activity, so ending it here can call it off at once, before ActivityKit says it
+    // ended; its token and its end carry the activity, so an older card for the record can't touch a newer one.
+    const follow = section(push, "private static func follow(", "private static func take(");
+    expect(follow).toMatch(/let tokens = Task \{[\s\S]*take\(token, recordId, binding, id\)[\s\S]*\}\s*following\[id\] = tokens\s*Task \{/);
+    expect(follow).toMatch(/tokens\.cancel\(\)\s*following\[id\] = nil/);
+    expect(section(push, "static func stop(", "static func tapSent(")).toContain("for activity in activities { following[activity.id]?.cancel() }");
+    expect(push).toContain("took(token, recordId: recordId, binding: binding, activity: activity)");
     const card = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8");
     expect(card).toContain("let state = shown(context), stale");
     expect(card).not.toContain("spoken(context.state");

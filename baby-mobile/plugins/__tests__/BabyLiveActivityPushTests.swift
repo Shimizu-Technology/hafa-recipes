@@ -30,6 +30,8 @@ final class FakeAPI: @unchecked Sendable {
   private var log: [String] = [], statuses: [Int] = []
   var snapshotBody = snapshot()
   var snapshotDelay: UInt64 = 0
+  /// Sent with every answer to a card's request (a 503's Retry-After).
+  var headers: [String: String]?
   /// Runs while a request is out.
   var during: (@Sendable (String) async -> Void)?
   func answer(_ next: [Int]) { lock.withLock { statuses = next } }
@@ -52,7 +54,7 @@ final class FakeAPI: @unchecked Sendable {
       await during?(method)
       guard !Task.isCancelled else { throw URLError(.cancelled) }
       guard status > 0 else { throw URLError(.notConnectedToInternet) }
-      return (Data(), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+      return (Data(), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: lock.withLock { headers })!)
     }
   }
 }
@@ -72,6 +74,22 @@ final class Sender: @unchecked Sendable {
       await Task.yield()
     }
   }
+}
+
+/// The registrar's clock, moved on by the test.
+final class Clock: @unchecked Sendable {
+  private let lock = NSLock()
+  private var time = Date(timeIntervalSinceReferenceDate: 819_514_800)
+  func advance(_ seconds: TimeInterval) { lock.withLock { time.addTimeInterval(seconds) } }
+  var now: @Sendable () -> Date { { [self] in lock.withLock { time } } }
+}
+
+/// What happened, in order, across tasks.
+final class Lines: @unchecked Sendable {
+  private let lock = NSLock()
+  private var lines: [String] = []
+  func add(_ line: String) { lock.withLock { lines.append(line) } }
+  var all: [String] { lock.withLock { lines } }
 }
 
 final class Waits: @unchecked Sendable {
@@ -166,39 +184,44 @@ struct BabyLiveActivityPushTests {
 
     let first = Data([0x0A, 0xFF]), second = Data([0x0B, 0x01])
     func registrar(_ store: BabyCareStore, _ api: FakeAPI, delays: [TimeInterval] = [], waits: Waits = Waits(), answerWithin: TimeInterval = 4,
-                   sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil, client: BabyCareSyncClient? = nil) -> BabyLiveActivityRegistrar {
+                   sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil, client: BabyCareSyncClient? = nil,
+                   clock: Clock = Clock()) -> BabyLiveActivityRegistrar {
       BabyLiveActivityRegistrar(store: store, client: client ?? BabyCareSyncClient(store: store, transport: api.transport), environment: .production,
-                                delays: delays, sleep: sleep ?? { waits.add($0) }, answerWithin: answerWithin)
+                                delays: delays, sleep: sleep ?? { waits.add($0) }, answerWithin: answerWithin, now: clock.now)
+    }
+    /// Until `done`, for work the registrar does in tasks of its own (its early tries), at most two seconds.
+    func until(_ done: () throws -> Bool) async throws {
+      for _ in 0..<200 where !(try done()) { try await Task.sleep(nanoseconds: 10_000_000) }
     }
     do {
       let care = try store("register"), api = FakeAPI(), cards = registrar(care, api)
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       try check(api.take() == ["PUT \(path) 0aff production one"], "the token goes as hex, with the care token and the APNs it came from")
       try check(try care.state().pushedCards == ["r1"], "and the card is known to end by push")
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       await cards.registerAll()
       try check(api.take().isEmpty, "once")
-      await cards.took(second, recordId: "r1", binding: binding)
+      await cards.took(second, recordId: "r1", binding: binding, activity: "a1")
       try check(api.take() == ["PUT \(path) 0b01 production one"], "again when ActivityKit changes it")
       try configure(care, secret: "two")
       await cards.registerAll()
       try check(api.take() == ["PUT \(path) 0b01 production two"], "and with a new care token")
-      await cards.ended("r1")
-      await cards.ended("r1")
+      await cards.ended("r1", activity: "a1")
+      await cards.ended("r1", activity: "a1")
       try check(api.take() == ["DELETE \(path) two"], "taken back once when the card goes")
     }
     do {
       // Started from the widget: held for Undo, so the API has no such feed yet.
       let care = try store("start-held"), api = FakeAPI(), cards = registrar(care, api)
       let started = try care.enqueueFeedStart(side: "left")!
-      await cards.took(first, recordId: started.recordId, binding: binding)
+      await cards.took(first, recordId: started.recordId, binding: binding, activity: "a1")
       try check(api.take().isEmpty, "nothing while its Start is held here")
       try care.complete(started.tap.id)
       await cards.register(started.recordId)
       try check(api.take().count == 1, "goes once the Start has")
       // Started in the app: its Start is in the app's own queue.
       try care.localStarts(["r1"], owner: "leon")
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a2")
       try check(api.take().isEmpty, "nothing while its Start is in the app's queue")
       try care.localStarts([], owner: "leon")
       await cards.registerAll()
@@ -208,34 +231,91 @@ struct BabyLiveActivityPushTests {
       // Not saved yet, not ready, refused, offline: tried again later, quietly, and not for ever.
       let care = try store("retry"), api = FakeAPI(), waits = Waits(), cards = registrar(care, api, delays: [5, 20, 60], waits: waits)
       api.answer([404, 503, 0, 204])
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       for _ in 0..<200 where try care.state().pushedCards == nil { try await Task.sleep(nanoseconds: 10_000_000) }
       try check(api.take().count == 4 && waits.all == [5, 20, 60], "a 404, a 503 and no signal are each tried again")
       try check(try care.state().requiresReconnect == false, "and never ask her to reconnect")
       let bad = registrar(care, api, delays: [5])
       api.answer([422])
-      await bad.took(second, recordId: "r1", binding: binding)
+      await bad.took(second, recordId: "r1", binding: binding, activity: "a1")
       await bad.registerAll()
       try check(api.take().count == 1, "a token the API won't take isn't sent again")
-      let stuck = registrar(care, api, delays: [])
-      api.answer([500, 204])
-      await stuck.took(second, recordId: "r1", binding: binding)
+    }
+    do {
+      // Out of early tries (no route yet, say): each sync the API answers asks again, but not within 15 minutes, however
+      // often the app syncs.
+      let care = try store("cooldown"), api = FakeAPI(), clock = Clock(), stuck = registrar(care, api, delays: [], clock: clock)
+      api.answer([500, 404, 503])
+      await stuck.took(second, recordId: "r1", binding: binding, activity: "a1")
       try check(api.take().count == 1, "out of tries")
-      // So the app's reconcile stays unfinished: its next sync calls again even with nothing new to draw.
-      let waiting = await stuck.pending()
-      try check(waiting, "a card the API hasn't taken keeps the reconcile unfinished")
+      for _ in 0..<5 { await stuck.registerAll() }
+      await stuck.register("r1")
+      await stuck.tapSent("r1", token: second, binding: binding, activity: "a1")
+      clock.advance(14 * 60)
       await stuck.registerAll()
-      try check(api.take().count == 1, "until the next reconcile or tap")
-      let taken = await stuck.pending()
-      try check(!taken, "which sends it")
-      let refused = await bad.pending()
-      try check(!refused, "a token the API won't take doesn't hold it for ever")
+      try check(api.take().isEmpty, "syncs and taps within 15 minutes send nothing")
+      clock.advance(60)
+      await stuck.registerAll()
+      await stuck.registerAll()
+      try check(api.take().count == 1, "the first after them sends it again, once")
+      clock.advance(15 * 60)
+      await stuck.registerAll()
+      try check(api.take().count == 1 && (try care.state().pushedCards) == nil, "and again each 15 minutes")
+      // A new care token, or a new push token, goes at once.
+      try configure(care, secret: "two")
+      await stuck.registerAll()
+      try check(api.take() == ["PUT \(path) 0b01 production two"], "a new care token goes at once")
+      api.answer([503])
+      await stuck.took(first, recordId: "r1", binding: binding, activity: "a1")
+      try check(api.take() == ["PUT \(path) 0aff production two"], "so does a new push token")
+      clock.advance(15 * 60)
+      await stuck.registerAll()
+      try check(api.take().count == 1 && (try care.state().pushedCards) == ["r1"], "and once the API takes it, it's done")
+      await stuck.registerAll()
+      try check(api.take().isEmpty, "with nothing more sent")
+    }
+    do {
+      // Its token came after the app's last list, and every early try failed: a later sync the API answered still sends it.
+      let care = try store("late-token"), api = FakeAPI(), waits = Waits(), clock = Clock()
+      let cards = registrar(care, api, delays: [5, 20], waits: waits, clock: clock)
+      api.answer([0, 0, 0])
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
+      try await until { waits.all.count == 2 }
+      try await Task.sleep(nanoseconds: 50_000_000)
+      try check(api.take().count == 3 && waits.all == [5, 20], "the early tries all fail")
+      await cards.registerAll()
+      try check(api.take().isEmpty, "a sync just after waits")
+      clock.advance(15 * 60)
+      await cards.registerAll()
+      try check(api.take() == ["PUT \(path) 0aff production one"] && (try care.state().pushedCards) == ["r1"], "one after the wait registers it")
+    }
+    do {
+      // The API is deployed but not ready (its migration): a 503 says when to come back, and that's never cut short.
+      let care = try store("retry-after"), api = FakeAPI(), waits = Waits(), clock = Clock()
+      let cards = registrar(care, api, delays: [5], waits: waits, clock: clock)
+      api.headers = ["Retry-After": "300"]
+      api.answer([503, 503])
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
+      try await until { !waits.all.isEmpty }
+      try await Task.sleep(nanoseconds: 50_000_000)
+      try check(api.take().count == 2 && waits.all == [300], "its early try waits for the Retry-After")
+      api.headers = ["Retry-After": "1200"]
+      api.answer([503])
+      clock.advance(15 * 60)
+      await cards.registerAll()
+      try check(api.take().count == 1, "then a later sync")
+      clock.advance(15 * 60)
+      await cards.registerAll()
+      try check(api.take().isEmpty, "waits the Retry-After when it's longer than 15 minutes")
+      clock.advance(5 * 60)
+      await cards.registerAll()
+      try check(api.take().count == 1, "and goes after it")
     }
     do {
       // A care token the API refuses won't do for this card: only a new one asks again.
       let care = try store("refused"), api = FakeAPI(), cards = registrar(care, api)
       api.answer([401])
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       await cards.registerAll()
       try check(api.take().count == 1, "a 401 isn't sent again with the same care token")
       try configure(care, secret: "two")
@@ -247,16 +327,19 @@ struct BabyLiveActivityPushTests {
     }
     do {
       // Waiting to try again when ActivityKit hands over a token.
-      let care = try store("retry-token"), api = FakeAPI(), called = Waits()
+      let care = try store("retry-token"), api = FakeAPI(), called = Waits(), clock = Clock()
       let cards = registrar(care, api, delays: [5], sleep: { seconds in
         do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { called.add(seconds); throw error }
-      })
+      }, clock: clock)
       api.answer([503])
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       try check(api.take().count == 1, "tried once, and waiting")
-      await cards.took(first, recordId: "r1", binding: binding)
-      try check(api.take().isEmpty, "the same token again is left to that try")
-      await cards.took(second, recordId: "r1", binding: binding)
+      // Even once its time has come, a sync leaves it to that try, which is on its way.
+      clock.advance(10)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
+      await cards.registerAll()
+      try check(api.take().isEmpty, "the same token again, or a sync, is left to that try")
+      await cards.took(second, recordId: "r1", binding: binding, activity: "a1")
       try check(api.take() == ["PUT \(path) 0b01 production one"], "a new one goes at once")
       for _ in 0..<200 where called.all.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
       try check(called.all == [5], "and the old token's try is called off")
@@ -265,52 +348,52 @@ struct BabyLiveActivityPushTests {
       // iOS woke the app for a Lock Screen tap: the card's watcher hasn't taken its token yet, and the tap's background
       // time ends when the tap's work does.
       let care = try store("tap-wake"), api = FakeAPI(), cards = registrar(care, api)
-      await cards.tapSent("r1", token: first, binding: binding)
+      await cards.tapSent("r1", token: first, binding: binding, activity: "a1")
       try check(api.take() == ["PUT \(path) 0aff production one"], "the tap sends the card's token itself")
-      await cards.tapSent("r1", token: first, binding: binding)
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.tapSent("r1", token: first, binding: binding, activity: "a1")
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       try check(api.take().isEmpty, "once, when the watcher catches up too")
-      await cards.tapSent("r2", token: nil, binding: nil)
+      await cards.tapSent("r2", token: nil, binding: nil, activity: nil)
       try check(api.take().isEmpty, "a card with no token yet waits for it")
     }
     do {
       // The card ends while its registration is out: it mustn't stay on the API's list.
       let care = try store("end-race"), api = FakeAPI(), cards = registrar(care, api)
-      api.during = { method in if method == "PUT" { await cards.ended("r1") } }
-      await cards.took(first, recordId: "r1", binding: binding)
+      api.during = { method in if method == "PUT" { await cards.ended("r1", activity: "a1") } }
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       try check(api.take() == ["PUT \(path) 0aff production one", "DELETE \(path) one"], "taken back after it lands")
       // As on the phone: the card's end cancels the task that follows its token, while that task's request is out.
       let sender = Sender()
       api.during = { method in
         guard method == "PUT" else { return }
         await sender.cancel()
-        await cards.ended("r1")
+        await cards.ended("r1", activity: "a2")
       }
-      await sender.start { await cards.took(second, recordId: "r1", binding: binding) }.value
+      await sender.start { await cards.took(second, recordId: "r1", binding: binding, activity: "a2") }.value
       try check(api.take() == ["PUT \(path) 0b01 production one", "DELETE \(path) one"], "taken back even when the task that sent it was cancelled")
       try check(try care.state().pushedCards == nil, "and never listed as ending by push")
       api.during = nil
       // The card ends before its watcher gets its token onto the registrar: `ended` finds nothing, so nothing may go.
       let late = Task {
         while !Task.isCancelled { await Task.yield() }
-        await cards.took(first, recordId: "r1", binding: binding)
+        await cards.took(first, recordId: "r1", binding: binding, activity: "a3")
       }
       late.cancel()
-      await cards.ended("r1")
+      await cards.ended("r1", activity: "a3")
       await late.value
       await cards.registerAll()
       try check(api.take().isEmpty && (try care.state().pushedCards) == nil, "a watcher called off before its token lands sends nothing")
       // Sign-out and erase clear the session first, then end the cards.
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a4")
       _ = api.take()
       try care.clearSession()
-      await cards.ended("r1")
+      await cards.ended("r1", activity: "a4")
       try check(api.take() == ["DELETE \(path) one"], "taken back after sign-out too")
       // The widget moved to another baby: this card's baby isn't the session's.
       try configure(care, snapshot(child: "child-b"), secret: "three")
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a5")
       try check(api.take().isEmpty, "never registered with another baby's token")
-      await cards.ended("r1")
+      await cards.ended("r1", activity: "a5")
       try check(api.take().isEmpty, "and nothing to take back")
     }
     do {
@@ -319,7 +402,7 @@ struct BabyLiveActivityPushTests {
       let care = try store("no-comeback"), api = FakeAPI(), cards = registrar(care, api)
       let fresh = await cards.mayStart("r1")
       try check(fresh, "a feed with no card yet starts one, with no request")
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       let gone = await cards.mayStart("r1")
       try check(!gone, "a card that ended by push doesn't come back from old rows")
       api.snapshotBody = snapshot(running: true)
@@ -337,7 +420,7 @@ struct BabyLiveActivityPushTests {
     do {
       // The API is slow to answer: the cards after this one wait a few seconds at most.
       let care = try store("slow-api"), api = FakeAPI(), cards = registrar(care, api, answerWithin: 0.2)
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       api.snapshotBody = snapshot(running: true)
       api.snapshotDelay = 10_000_000_000
       let began = Date()
@@ -349,40 +432,37 @@ struct BabyLiveActivityPushTests {
       let care = try store("unmarked"), api = FakeAPI(), cards = registrar(care, api)
       let root = folder.appendingPathComponent("unmarked")
       api.during = { _ in try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path) }
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
       api.during = nil
-      let unsaved = await cards.pending()
-      try check(try care.state().pushedCards == nil && unsaved, "a note that didn't save leaves the card waiting")
+      try check(try care.state().pushedCards == nil, "a note that didn't save")
       await cards.registerAll()
       try check(api.take() == ["PUT \(path) 0aff production one"] && (try care.state().pushedCards) == ["r1"], "the next call saves it, with no second request")
-      let saved = await cards.pending()
-      try check(!saved, "and then it's done")
     }
     do {
       // This phone ends the card (Done) while its registration is out: an Undo of Done may start it again offline.
       let care = try store("ending-here"), api = FakeAPI(), cards = registrar(care, api)
-      api.during = { method in if method == "PUT" { await cards.endingHere("r1") } }
-      await cards.took(first, recordId: "r1", binding: binding)
+      api.during = { method in if method == "PUT" { await cards.endingHere("r1", activities: ["a1"]) } }
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       try check(try care.state().pushedCards == nil, "a registration landing after this phone ended the card doesn't list it")
       try check(api.take() == ["PUT \(path) 0aff production one", "DELETE \(path) one"], "and it's taken back")
       let undone = await cards.mayStart("r1")
       try check(undone, "so the card can come back with no answer from the API")
       // The same for sign-out.
-      api.during = { method in if method == "PUT" { await cards.endingAll() } }
-      await cards.took(first, recordId: "r1", binding: binding)
+      api.during = { method in if method == "PUT" { await cards.endingAll(["a2"]) } }
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a2")
       try check(try care.state().pushedCards == nil, "sign-out while a registration is out leaves none listed")
       api.during = nil
       // A push ending the card keeps it listed.
-      await cards.took(second, recordId: "r1", binding: binding)
-      await cards.ended("r1")
+      await cards.took(second, recordId: "r1", binding: binding, activity: "a3")
+      await cards.ended("r1", activity: "a3")
       try check(try care.state().pushedCards == ["r1"], "one a push ended stays listed")
     }
     do {
       // The API says the feed has stopped, but the app publishes its older rows (still running) just after.
       let care = try store("stale-rows"), api = FakeAPI()
       let client = BabyCareSyncClient(store: care, transport: api.transport), cards = registrar(care, api, client: client)
-      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       await client.setAfterFetch { try? care.publish(snapshot(running: true), owner: "leon", installation: "install-1") }
       let stale = await cards.mayStart("r1")
       try check(try care.state().snapshot?.running.isEmpty == false, "the app's rows landed over the API's answer")
@@ -391,15 +471,53 @@ struct BabyLiveActivityPushTests {
     do {
       // She swiped a running card away, maybe with no signal: it isn't one a push ended.
       let care = try store("swiped"), api = FakeAPI(), cards = registrar(care, api)
-      await cards.took(first, recordId: "r1", binding: binding)
-      await cards.ended("r1", running: true)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
+      await cards.ended("r1", activity: "a1", running: true)
       try check(api.take() == ["PUT \(path) 0aff production one", "DELETE \(path) one"], "taken back")
       try check(try care.state().pushedCards == nil, "and no longer listed as ending by push")
       let back = await cards.mayStart("r1")
       try check(back, "so the app can put it back from its rows without asking")
-      await cards.took(first, recordId: "r1", binding: binding)
-      await cards.ended("r1")
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a2")
+      await cards.ended("r1", activity: "a2")
       try check(try care.state().pushedCards == ["r1"], "while one a push ended stays listed")
+    }
+    do {
+      // Done, then Undo of Done: this phone ends the card and starts another for the same feed. The old card's token
+      // and its end, landing late, leave the new card alone.
+      let care = try store("undo-done"), api = FakeAPI(), cards = registrar(care, api)
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
+      _ = api.take()
+      await cards.endingHere("r1", activities: ["a1"])
+      await cards.took(second, recordId: "r1", binding: binding, activity: "a1")
+      try check(api.take().isEmpty && (try care.state().pushedCards) == nil, "a token the ended card is handed late sends nothing, and doesn't list it")
+      await cards.took(second, recordId: "r1", binding: binding, activity: "a2")
+      try check(api.take() == ["PUT \(path) 0b01 production one"], "the new card registers")
+      await cards.ended("r1", activity: "a1")
+      try check(api.take().isEmpty && (try care.state().pushedCards) == ["r1"], "the old card's end doesn't take the new one back")
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
+      await cards.registerAll()
+      try check(api.take().isEmpty, "nor does a late token of the old one replace it")
+      await cards.ended("r1", activity: "a2")
+      try check(api.take() == ["DELETE \(path) one"], "the new card's own end does")
+    }
+    do {
+      // The same, with the old card's DELETE still out when the new card's token comes: it goes after, so the API keeps it.
+      let care = try store("undo-forget"), api = FakeAPI(), cards = registrar(care, api), order = Lines()
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
+      _ = api.take()
+      let undo = Sender()
+      api.during = { method in
+        if method == "DELETE" {
+          _ = undo.start { await cards.took(second, recordId: "r1", binding: binding, activity: "a2") }
+          try? await Task.sleep(nanoseconds: 100_000_000)
+          order.add("DELETE answered")
+        } else { order.add("PUT sent") }
+      }
+      await cards.ended("r1", activity: "a1")
+      try await until { order.all.count == 2 }
+      try check(order.all == ["DELETE answered", "PUT sent"], "the new card's PUT waits for the old card's DELETE")
+      try check(api.take() == ["DELETE \(path) one", "PUT \(path) 0b01 production one"], "and both go")
+      api.during = nil
     }
 
     print("live activity push cases passed: \(count)")

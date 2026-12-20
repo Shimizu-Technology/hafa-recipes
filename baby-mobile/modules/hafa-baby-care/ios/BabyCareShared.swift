@@ -1743,11 +1743,11 @@ actor BabyCareSyncClient {
     return request
   }
 
-  /// One request that isn't a queued tap, about this phone's own card: its status, or nil with no answer.
-  func send(_ method: String, _ path: String, body: Data? = nil, session: BabyCareSession, token: String) async -> Int? {
+  /// One request that isn't a queued tap, about this phone's own card: its answer, or nil with none.
+  func send(_ method: String, _ path: String, body: Data? = nil, session: BabyCareSession, token: String) async -> HTTPURLResponse? {
     guard let request = Self.request(session.apiBaseUrl, path, method: method, token: token, body: body),
       let (_, response) = try? await transport(request) else { return nil }
-    return (response as? HTTPURLResponse)?.statusCode
+    return response as? HTTPURLResponse
   }
 
   /// The session's taps, oldest first, until one can't be sent. Each has one sender at a time, across the app and the

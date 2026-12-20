@@ -99,6 +99,7 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
     feedChanges: vi.fn((_owner: string): FeedChange[] => []),
     feedStoppedOutsideApp: vi.fn((recordId: string): boolean | null => recordId === "stopped-on-lock-screen"),
     reconcileFeedActivities: vi.fn(async (desired: FeedActivities) => { calls.push(`activities ${desired.feeds.map((one) => one.record_id).join(",")}`); return true; }),
+    registerFeedCards: vi.fn(() => undefined),
     evictForeignCare: vi.fn((owner: string) => {
       let evicted = false, token: string | null = null;
       const held = identity();
@@ -676,6 +677,21 @@ describe("the feed Live Activity (M4)", () => {
     expect(calls.filter((call) => call.startsWith("activities") || call === "first done")).toEqual(["activities first", "first done", "activities "]);
     releaseIssue();
     await publishing;
+  });
+  it("sends a card's push token again after each sync the API answered, not on every change to her rows", async () => {
+    const { native } = fakeNative({ session: liveSession(binding) });
+    const { widget } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    // The same card on every change: the list goes once, and no change asks the native side to register.
+    for (let i = 0; i < 3; i++) await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    expect(native.reconcileFeedActivities).toHaveBeenCalledTimes(1);
+    expect(native.registerFeedCards).not.toHaveBeenCalled();
+    // A sync that couldn't reach the API asks nothing; each one it answered does, with the card unchanged.
+    await widget.publish(state(), rows, "leon", alive, null);
+    expect(native.registerFeedCards).not.toHaveBeenCalled();
+    await widget.publish(state(), rows, "leon", alive, now);
+    await widget.publish(state(), rows, "leon", alive, now);
+    expect(native.registerFeedCards).toHaveBeenCalledTimes(2);
+    expect(native.reconcileFeedActivities).toHaveBeenCalledTimes(1);
   });
   it("asks again for a card the system wouldn't start", async () => {
     const { native } = fakeNative({ session: liveSession(binding) });
