@@ -17,6 +17,7 @@ on:
       # Baby app files API tests read (test_baby_ci_paths.py checks the list), such as familyNotice (#1001).
       - baby-mobile/lib/family.ts
       - baby-mobile/lib/trackers.ts
+      - baby-mobile/plugins/__tests__/fixtures/live_activity/**
       - .github/workflows/import-health.yml
       - .github/workflows/ci.yml
       - .github/requirements-ci.txt
@@ -34,6 +35,7 @@ on:
       # Baby app files API tests read (test_baby_ci_paths.py checks the list), such as familyNotice (#1001).
       - baby-mobile/lib/family.ts
       - baby-mobile/lib/trackers.ts
+      - baby-mobile/plugins/__tests__/fixtures/live_activity/**
       - .github/workflows/import-health.yml
       - .github/workflows/ci.yml
       - .github/requirements-ci.txt

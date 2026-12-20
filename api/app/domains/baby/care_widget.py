@@ -28,6 +28,7 @@ from app.domains.baby.care_glance import (
 from app.domains.baby.dependencies import Database
 from app.domains.baby.feeds import instant, paused_ever
 from app.domains.baby.lifecycle import FEED_START_TOLERANCE, now
+from app.domains.baby.live_activities import drop_tokens, save_token, tokens_available
 from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.router import (
     add_feed_action,
@@ -44,6 +45,7 @@ from app.domains.baby.schemas import (
     SessionActionRequest,
 )
 from app.domains.baby.security import BabyRoute, legacy_feed_reader
+from app.domains.baby.share_models import BabyLiveActivityToken
 from app.domains.baby.stats import care_query, kind_query
 
 router = APIRouter(prefix="/api/v1/baby/care", tags=["baby"], route_class=BabyRoute)
@@ -325,3 +327,33 @@ async def undo_log(identifier: UUID, context: Log, db: Database):
     if revision != 1 or now() - row.created_at >= UNDO_WINDOW:
         raise HTTPException(409, {"code": "undo_expired", "message": "This entry changed. Open Håfa Baby to change it."})
     return await delete_record(identifier, None, db, credential.generation, revision, "3", access)
+
+
+class LiveActivityToken(DomainModel):
+    """The push token ActivityKit gave this phone for one feed's card, as hex, and which APNs issued it."""
+    push_token: str = Field(min_length=32, max_length=512, pattern="^(?:[0-9a-fA-F]{2})+$")
+    apns_environment: Literal["production", "sandbox"]
+
+
+@router.put("/live-activities/{record_id}", status_code=204)
+async def register_live_activity(record_id: UUID, body: LiveActivityToken, context: FeedTap, db: Database):
+    """Keep this phone's card for the feed up to date by push. Sent again with each token ActivityKit rotates to. A feed
+    outside the token's space, child or generation, or not saved yet, is a 404."""
+    if not await tokens_available(db):
+        raise HTTPException(503, "Live Activity updates are being prepared", headers={"Retry-After": "300"})
+    credential = context.credential
+    row = await bound_row(db, context, as_app(context), record_id)
+    if (row.kind != "feeding" or row.space_id != credential.space_id or row.generation != credential.generation
+            or not row.data.get("actions")):
+        raise HTTPException(404, "Item unavailable")
+    await save_token(db, credential, row, body.push_token.lower(), body.apns_environment)
+    await db.commit()
+
+
+@router.delete("/live-activities/{record_id}", status_code=204)
+async def forget_live_activity(record_id: UUID, context: FeedTap, db: Database):
+    """The card ended on this phone. Only ever this phone's own token, so it says nothing about the feed."""
+    table, credential = BabyLiveActivityToken, context.credential
+    await drop_tokens(db, table.app_user_id == credential.app_user_id,
+                      table.installation_hash == credential.installation_hash, table.record_id == record_id)
+    await db.commit()

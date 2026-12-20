@@ -58,3 +58,25 @@ class BabyCareCredential(Base):
     __table_args__ = (
         UniqueConstraint("app_user_id", "installation_hash", name="uq_baby_care_credential_installation"),
     )
+
+
+class BabyLiveActivityToken(Base):
+    """One phone's ActivityKit push token for one feed's card, and the last revision it got (migration 080)."""
+    __tablename__ = "baby_live_activity_tokens"
+    id = identifier()
+    app_user_id = owner()
+    installation_hash = Column(String(64), nullable=False)
+    space_id = space_column()
+    space_id.nullable = False
+    child_id = Column(UUID(as_uuid=True), ForeignKey("baby_children.id", ondelete="CASCADE"), nullable=False)
+    generation = Column(Integer, nullable=False)
+    record_id = Column(UUID(as_uuid=True), ForeignKey("baby_records.id", ondelete="CASCADE"), nullable=False)
+    push_token = Column(String(512), nullable=False)
+    apns_environment = Column(String(10), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    sent_revision = Column(Integer, nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    retry_at = Column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (UniqueConstraint("installation_hash", "record_id", name="uq_baby_live_activity_token"),)

@@ -72,6 +72,12 @@ def push_enabled():
     return getattr(settings, "baby_api_enabled", False) and getattr(settings, "baby_push_enabled", False)
 
 
+def live_activity_push_enabled():
+    settings = get_settings()
+    return (getattr(settings, "baby_api_enabled", False)
+            and getattr(settings, "baby_live_activity_push_enabled", False))
+
+
 def push_access_token():
     secret = getattr(get_settings(), "expo_access_token", None)
     return secret.get_secret_value() if secret else ""

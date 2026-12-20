@@ -29,11 +29,12 @@ from app.domains.baby.access import (
 )
 from app.domains.baby.dependencies import Database, Generation, User
 from app.domains.baby.lifecycle import now
+from app.domains.baby.live_activities import drop_installations, drop_tokens
 from app.domains.baby.models import BabyChild
 from app.domains.baby.schemas import DomainModel
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.sessions import SESSION_KINDS
-from app.domains.baby.share_models import BabyCareCredential
+from app.domains.baby.share_models import BabyCareCredential, BabyLiveActivityToken
 from app.models.identity import AppUser
 
 TOKEN_PREFIX = "hfbc_v1"
@@ -109,15 +110,19 @@ async def revoke_care_credentials(db, *conditions):
 
 
 async def _revoke(db, *conditions):
-    """Retire matching live tokens, once the table is known to be there."""
-    await db.execute(update(BabyCareCredential).where(BabyCareCredential.revoked_at.is_(None), *conditions)
-                     .values(revoked_at=now()).execution_options(synchronize_session=False))
+    """Retire matching live tokens, once the table is known to be there, and their phones' Live Activity push tokens."""
+    retired = await db.execute(update(BabyCareCredential).where(BabyCareCredential.revoked_at.is_(None), *conditions)
+                               .values(revoked_at=now())
+                               .returning(BabyCareCredential.app_user_id, BabyCareCredential.installation_hash)
+                               .execution_options(synchronize_session=False))
+    await drop_installations(db, [tuple(row) for row in retired])
 
 
 async def erase_care_credentials(db, owner):
     if await care_schema_available(db):
         await db.execute(delete(BabyCareCredential).where(BabyCareCredential.app_user_id == owner)
                          .execution_options(synchronize_session=False))
+    await drop_tokens(db, BabyLiveActivityToken.app_user_id == owner)
 
 
 def _valid(row, presented):
@@ -245,6 +250,9 @@ async def issue(body: IssueRequest, request: Request, user: User, db: Database, 
             raise HTTPException(409, "Widgets are on too many phones; sign out of Håfa Baby on one first")
         row = BabyCareCredential(id=uuid4(), app_user_id=user.id, installation_hash=installation)
         db.add(row)
+    elif (row.space_id, row.child_id, row.generation) != (access.target.id, body.child_id, access.target.generation):
+        # This phone follows another baby now, so its old cards get no more pushes.
+        await drop_installations(db, [(user.id, installation)])
     secret = secrets.token_urlsafe(32)
     row.space_id, row.child_id, row.generation = access.target.id, body.child_id, access.target.generation
     row.token_hash, row.scope = token_hash(secret), " ".join(scopes)

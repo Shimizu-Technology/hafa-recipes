@@ -1,0 +1,16 @@
+{
+  "aps": {
+    "timestamp": 1797822720,
+    "event": "update",
+    "content-state": {
+      "side": "left",
+      "startedAt": 819514800.0,
+      "sideStartedAt": 819514800.0,
+      "leftSeconds": 0.0,
+      "rightSeconds": 0.0,
+      "staleAt": 819518400.0,
+      "childLabel": ""
+    },
+    "stale-date": 1797825600
+  }
+}
