@@ -48,7 +48,7 @@ IPA SHA-256: `64ba4ef0a6a9d41a92f18eba11b8dbaa501a6a3e182b00ceaaf586c251c823ee`.
 - Delivery UUID and build id: `14513be4-fe0f-4b09-b61d-e33a137c7dfe`.
 - Processing state: **`VALID`** at 08:01:28Z.
 - Group: **`Håfa Baby — Leon`** (internal, 2 testers, the app's only group), attached with 204. Internal state `IN_BETA_TESTING`. External state `READY_FOR_BETA_SUBMISSION`, not submitted.
-- What to Test was read back and matches:
+- What to Test was read back and matches. Note: its Add measurement line doesn't say to date the test reading now; a backdated reading won't show as the latest. device-checks.md step 95 is the authoritative wording (dated now); the TestFlight text was left as uploaded.
 
 ```
 Please update both phones and check that your existing records look right. Use test entries only. If you see the wrong child, stop before saving and tell us which screen you opened.

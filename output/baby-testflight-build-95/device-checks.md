@@ -8,6 +8,7 @@ Use test entries, and delete them when you're done. Every entry you save reaches
 
 ## Correction to earlier steps
 
+- **Step 77.** For a born baby, Growth is now the first section on Stats, above At a glance (step 92). Check At a glance as the first card below Growth.
 - **Step 78.** The version line now reads "Håfa Baby · 1.2.0 (95) · Built-in".
 
 ## Growth in Stats
@@ -18,7 +19,7 @@ Use test entries, and delete them when you're done. Every entry you save reaches
     - Expected: nothing below Growth moves when the readings appear. At a large text size, lines wrap and nothing is cut off.
 
 93. **Change since the last reading.** Look at the line under each reading.
-    - Expected: with an earlier reading, it shows the change and that reading's date, such as "+… since" and a date. Measurements saved at birth count as readings.
+    - Expected: with an earlier reading, it shows the change and that reading's date, such as "+… since" and a date. If the two latest readings are on the same day, it ends with "on the same day" instead (step 96). Measurements saved at birth count as readings.
     - With only one reading, expected: just its date, with no change.
 
 94. **Units.** Switch Settings > Units, then come back to Stats.
@@ -30,7 +31,7 @@ Use test entries, and delete them when you're done. Every entry you save reaches
     - Expected: the other parent's phone shows it after a sync.
 
 96. **Two on the same day.** Add a second test weight, a little different, dated now.
-    - Expected: the change says "Up" or "Down" and ends with "on the same day", not "since" a date.
+    - Expected: if both saves fall on the same calendar day in your baby's time zone, the change says "Up" or "Down" and ends with "on the same day". If they cross midnight, it says "since" the earlier date instead, which is also correct.
     - Delete both test weights. Expected: Stats goes back to the reading and change you saw in step 93.
 
 97. **Open the charts.** Tap a reading in Growth.
