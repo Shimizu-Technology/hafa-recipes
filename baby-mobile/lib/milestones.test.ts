@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptableDay, checkedMilestones, keepsakes, milestoneInstant, milestones, openingAge } from "./milestones";
+import { acceptableDay, checkedMilestones, keepsakes, milestoneInstant, milestones, openingAge, pastCdcLists } from "./milestones";
 import type { BabyRecord } from "./models";
 import { recordDay } from "./tracker";
 
@@ -44,6 +44,12 @@ describe("which list opens", () => {
     expect(openingAge("2026-10-10", today).id).toBe("6mo");
     expect(openingAge("2020-01-01", today).id).toBe("5yr");
     expect(openingAge(null, today).id).toBe("2mo");
+  });
+  it("defaults to saved milestones once the child is past the last checklist's age", () => {
+    expect(pastCdcLists("2022-03-11", today)).toBe(false);
+    expect(pastCdcLists("2022-03-10", today)).toBe(false);
+    expect(pastCdcLists("2022-03-09", today)).toBe(true);
+    expect(pastCdcLists(null, today)).toBe(false);
   });
 });
 

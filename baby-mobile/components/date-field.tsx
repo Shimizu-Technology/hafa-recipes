@@ -31,6 +31,7 @@ export function DateField({
   dateOnly = false,
   optional = false,
   timeZone,
+  minimumDate,
   maximumDate,
   trailing,
   nudges,
@@ -47,6 +48,8 @@ export function DateField({
   timeZone?: string | null;
   /** The latest date the picker allows. */
   maximumDate?: Date;
+  /** The earliest date the picker allows. */
+  minimumDate?: Date;
   /** Something that belongs on the same row, as All day does. */
   trailing?: React.ReactNode;
   /** Offer the minute fixes, kept inside these bounds, read when one is pressed (now moves on). A care time only. */
@@ -118,6 +121,7 @@ export function DateField({
         <DateTimePicker
           value={valid}
           mode={mode}
+          minimumDate={minimumDate}
           maximumDate={maximumDate}
           {...zone}
           onChange={(event, date) => {
@@ -136,6 +140,7 @@ export function DateField({
               <DateTimePicker
                 value={draft}
                 mode={mode}
+                minimumDate={minimumDate}
                 maximumDate={maximumDate}
                 display="spinner"
                 {...zone}

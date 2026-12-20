@@ -103,7 +103,7 @@ export function firstsWhere(state: Pick<DeviceState, "bootstrap">, draft: Pick<E
 /** Where a diaper begun from a quick log's Add photo & details is kept: one per baby. */
 export const diaperDetailsSlot = (child: string) => `new:diaper-details:${child}`;
 /** What a route to `/edit` says, as far as choosing its draft goes. */
-export interface EditRoute { kind?: string; id?: string; draft?: string; details?: string; from?: string; scope?: string; at?: string; child?: string; startFor?: string; concern?: string; moment?: string; photo?: string; born?: string; mode?: EntryMode; category?: string; done?: string }
+export interface EditRoute { kind?: string; id?: string; draft?: string; details?: string; from?: string; scope?: string; at?: string; child?: string; startFor?: string; concern?: string; moment?: string; photo?: string; born?: string; mode?: EntryMode; category?: string; done?: string; milestoneForm?: string }
 /** Where a route kept its new draft before D2. Those slots still hold what she left in them. */
 export const oldSlot = (route: EditRoute) =>
   "new:" + (route.concern ? `concern:${route.child ?? ""}` : route.moment ? (route.born ? "moment:born" : route.photo ? "moment:photos" : "moment") : route.photo ? "photo" : route.kind ?? "journal");
@@ -113,11 +113,13 @@ export const oldSlot = (route: EditRoute) =>
  * one is a Photo (a first, from Add a first) or a Note (a worry, from a concern). A draft already kept in the old slot
  * opens there as it was, so nothing she started is stranded. A plain journal route still opens the journal composer.
  */
-export function doorFor(route: EditRoute, drafts: Readonly<Record<string, unknown>>): { slot: string; mode?: EntryMode; first?: true; concern?: true; test?: true; details?: true } {
+export function doorFor(route: EditRoute, drafts: Readonly<Record<string, unknown>>): { slot: string; mode?: EntryMode; first?: true; concern?: true; test?: true; details?: true; milestoneForm?: true } {
   if (route.draft) return isTestSlot(route.draft) ? { slot: route.draft, test: true } : { slot: route.draft, mode: route.mode ?? slotMode(route.draft) };
   if (route.from) return { slot: "book:" + route.from };
   if (route.scope) return { slot: `event:${route.id}:${route.scope}:${route.at}` };
   if (route.id) return { slot: "record:" + route.id };
+  // The text form resumes only this child's draft, apart from Add a first's Photo and older milestone drafts.
+  if (route.kind === "milestone" && route.milestoneForm === "1" && route.child) return { slot: `new:milestone:${route.child}`, milestoneForm: true };
   if (route.mode) return { slot: route.born && keptFor(drafts, "new:photo-mode:born", route.child) ? "new:photo-mode:born" : modeSlot(route.mode, !!route.born, route.child), mode: route.mode };
   // A diaper with its photo and details, from a quick log, keeps one draft per baby apart from Edit's own, so it never
   // takes over another draft or moves to another baby.

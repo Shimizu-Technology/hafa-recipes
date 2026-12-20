@@ -1,6 +1,8 @@
 import cdc from "../content/cdc_milestones.json";
+import { babyAge } from "./care-glance";
+import { instant, newestFirst } from "./feed-reducer";
 import type { BabyRecord } from "./models";
-import { recordDay, zonedInstant } from "./tracker";
+import { dayKey, keyDate, recordDay, zonedInstant } from "./tracker";
 
 /**
  * CDC's milestones, word for word (read 2026-11-05; re-read the pages before each release, as CDC asks of anyone
@@ -21,6 +23,21 @@ export function openingAge(birthDate: string | null | undefined, today: Date, ag
   return ages.find((age) => age.months >= months) ?? ages[ages.length - 1];
 }
 
+export function pastCdcLists(birthDate: string | null | undefined, today: Date) {
+  if (!birthDate) return false;
+  const lastAge = keyDate(birthDate);
+  lastAge.setMonth(lastAge.getMonth() + cdc.ages[cdc.ages.length - 1].months);
+  return dayKey(today) > dayKey(lastAge);
+}
+
+/** Age on the family's saved calendar day, using the same units as the child profile. */
+export function ageAtMilestone(birthDate: string | null | undefined, day: string) {
+  if (!birthDate || !day || day < birthDate) return "";
+  if (day === birthDate) return "at birth";
+  const age = babyAge({ birth_date: birthDate, due_date: null }, keyDate(day));
+  return age ? `at ${age.replace(/ old$/, "")}` : "";
+}
+
 /** A date becomes noon on the family's clock, so it stays on that day wherever the phone is. */
 export const milestoneInstant = (day: string, timeZone?: string | null) => zonedInstant(day, 12, 0, timeZone);
 
@@ -31,7 +48,7 @@ export function checkedMilestones(rows: readonly BabyRecord[], childId: string |
     const id = row.data.milestone_id;
     if (row.kind === "milestone" && id && row.child_id === childId) found.set(id, [...(found.get(id) ?? []), row]);
   }
-  for (const list of found.values()) list.sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+  for (const list of found.values()) list.sort((a, b) => instant(a.occurred_at) - instant(b.occurred_at));
   return found;
 }
 
@@ -41,7 +58,7 @@ export const customFirsts = (rows: readonly BabyRecord[], childId: string | null
 
 /** Everything checked, and every first she added, newest first: the keepsake list. */
 export const keepsakes = (checked: ReadonlyMap<string, BabyRecord[]>, firsts: readonly BabyRecord[] = []) =>
-  [...[...checked.values()].map((list) => list[0]), ...firsts].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  [...[...checked.values()].map((list) => list[0]), ...firsts].sort(newestFirst);
 
 /** A date she can give: from the birth date to today. */
 export function acceptableDay(day: string, birthDate: string | null | undefined, todayKey: string) {

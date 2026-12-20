@@ -1557,6 +1557,92 @@ describe("D1: one Photo editor and one Note editor", () => {
   };
   const photoMode = (over: Record<string, string> = {}) => { scope.params = { kind: "journal", mode: "photo", child: "mia", ...over }; };
 
+  describe("Add a milestone", () => {
+    const juniper = { id: "juniper", name: "Juniper", revision: 1, space_id: "fam", birth_date: "2019-12-20" } as never;
+    const screen = () => renderer!.root.findByType("Screen" as never);
+    const field = (label: string) => renderer!.root.findAllByType("Field" as never).find((node) => node.props.label === label)!;
+    const date = () => renderer!.root.findByType("DateField" as never);
+    const photos = () => renderer!.root.findAllByType("Section" as never).find((node) => node.props.title === "Photos (optional)");
+    const saveMilestone = async () => {
+      await act(async () => screen().props.footer.props.onPress());
+      await act(async () => { await scope.account.drain(); });
+      return scope.account.state.outbox.at(-1);
+    };
+    beforeEach(() => {
+      vi.setSystemTime(new Date("2026-12-19T23:00:00Z")); // December 20 on the family's clock.
+      scope.params = { kind: "milestone", child: "juniper", milestoneForm: "1" };
+      scope.pickPhotos.mockReset();
+    });
+    it("shows a text form dated today and saves just a title for the named child", async () => {
+      const account = family([mia, juniper]);
+      account.state.selectedChild = "mia";
+      await open();
+      expect(screen().props.title).toBe("Add a milestone");
+      expect(renderer!.root.findAllByType("Copy" as never).map((node) => node.props.children)).toContain("For Juniper");
+      expect(renderer!.root.findAllByType("Chips" as never)).toHaveLength(0);
+      expect(date().props).toMatchObject({
+        dateOnly: true, value: "2026-12-20", minimumDate: new Date(2019, 11, 20), maximumDate: new Date(2026, 11, 20),
+      });
+      expect(field("Note (optional)").props.value).toBe("");
+      expect(photos()).toBeTruthy();
+      await saveMilestone();
+      expect(scope.toast).toHaveBeenCalledWith("Give this milestone a title.");
+      expect(account.state.outbox).toHaveLength(0);
+      await act(async () => field("Title").props.onChange("  Rode a bike  "));
+      await act(async () => date().props.onChange("2026-12-21"));
+      await saveMilestone();
+      expect(account.state.outbox).toHaveLength(0);
+      expect(scope.toast).toHaveBeenCalledWith("Choose a day from the birth to today.");
+      await act(async () => date().props.onChange("2026-12-20"));
+      expect(await saveMilestone()).toMatchObject({ space_id: "fam", files: [], record: {
+        kind: "milestone", child_id: "juniper", title: "Rode a bike", body: "", occurred_at: "2026-12-20T02:00:00.000Z", data: {},
+      } });
+      expect(scope.pickPhotos).not.toHaveBeenCalled();
+      expect(scope.back).toHaveBeenCalled();
+    });
+    it("resumes a past-dated note draft and adds a photo only when requested", async () => {
+      const account = family([mia, juniper]);
+      await open();
+      await act(async () => field("Title").props.onChange("First school play"));
+      await act(async () => date().props.onChange("2024-06-05"));
+      await act(async () => field("Note (optional)").props.onChange("Remembered every line."));
+      await act(async () => renderer!.unmount());
+      await open();
+      expect(date().props.value).toBe("2024-06-05");
+      expect(field("Note (optional)").props.value).toBe("Remembered every line.");
+      expect(scope.pickPhotos).not.toHaveBeenCalled();
+      picks("play");
+      await act(async () => photos()!.findAllByType("Button" as never).find((node) => node.props.title === "Choose photos")!.props.onPress());
+      expect(scope.pickPhotos).toHaveBeenCalledWith(expect.objectContaining({ mediaTypes: ["images"] }));
+      expect(await saveMilestone()).toMatchObject({ files: [{ id: "play" }], record: {
+        kind: "milestone", child_id: "juniper", title: "First school play", body: "Remembered every line.", occurred_at: "2024-06-05T02:00:00.000Z",
+      } });
+      expect(account.state.drafts["new:milestone:juniper"]).toBeUndefined();
+    });
+    it("lets a caregiver add their own photo without managing who can see it", async () => {
+      family([mia, juniper], "caregiver");
+      await open();
+      expect(renderer!.root.findAllByType("Choice" as never).some((node) => node.props.label === "Also show to caregivers")).toBe(false);
+      expect(scope.pickPhotos).not.toHaveBeenCalled();
+      await act(async () => field("Title").props.onChange("Learned to skate"));
+      picks("skates");
+      await act(async () => photos()!.findAllByType("Button" as never).find((node) => node.props.title === "Choose photos")!.props.onPress());
+      const saved = await saveMilestone();
+      expect(saved).toMatchObject({ space_id: "fam", files: [{ id: "skates" }], record: {
+        kind: "milestone", child_id: "juniper", title: "Learned to skate",
+      } });
+      expect(saved.record.data.caregivers).toBeUndefined();
+    });
+    it("does not open a newborn sibling's form when the named profile is gone", async () => {
+      const account = family([mia]);
+      await open();
+      expect(renderer!.root.findByType("Notice" as never).props.children).toContain("child profile or draft changed");
+      expect(field("Title")).toBeUndefined();
+      expect(account.state.outbox).toHaveLength(0);
+      expect(scope.pickPhotos).not.toHaveBeenCalled();
+    });
+  });
+
   it("Photo: the same library photo picked twice, at once or again later, is added once and says so (#1030)", async () => {
     const account = family([mia]);
     photoMode();
