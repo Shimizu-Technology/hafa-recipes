@@ -69,6 +69,11 @@ def test_birth_answers_wait_for_a_birth_date():
         "profile": {key: SHOWN[key] for key in ("sex", "feeding", "usual_formula_bottle")}}
 
 
+@pytest.mark.parametrize("clock", ["01:5\uff18", "\u0661\u0662:30"])
+def test_a_time_in_other_digits_is_left_out_rather_than_breaking_ask(clock):
+    assert profile_details(child({"birth_time": clock})) == {}
+
+
 def test_midnight_reads_as_twelve():
     assert profile_details(child({"birth_time": "00:05"})) == {"profile": {"born": "Dec 13, 2026 at 12:05 AM"}}
 

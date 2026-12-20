@@ -41,6 +41,16 @@ def born_words(day, clock):
             f"{clock.hour % 12 or 12}:{clock.minute:02d} {'AM' if clock.hour < 12 else 'PM'}")
 
 
+def birth_clock(value):
+    """A saved ``HH:MM`` in ASCII digits as a time; anything else (the schema's ``\\d`` takes any digit) is left out."""
+    if not isinstance(value, str) or not value.isascii():
+        return None
+    try:
+        return time.fromisoformat(value)
+    except ValueError:
+        return None
+
+
 def profile_details(child):
     """``{"profile": {...}}`` in plain words, or nothing at all when nothing is saved."""
     stored = child.details if isinstance(child.details, dict) else {}
@@ -49,9 +59,10 @@ def profile_details(child):
     if "sex" in saved:
         shown["sex"] = saved["sex"]
     if child.birth_date is not None:
-        if "birth_time" in saved:
+        clock = birth_clock(saved.get("birth_time"))
+        if clock is not None:
             # The clock where the baby was born, so no time zone is applied.
-            shown["born"] = born_words(child.birth_date, time.fromisoformat(saved["birth_time"]))
+            shown["born"] = born_words(child.birth_date, clock)
         if "weight_at_birth_g" in saved:
             shown["birth_weight"] = BIRTH_WEIGHT_PLACE
         if "length_at_birth_cm" in saved:
