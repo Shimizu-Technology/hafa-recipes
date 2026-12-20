@@ -46,6 +46,9 @@ import { useShowOnToday } from "../lib/use-today-photos";
 import { acceptableDay, milestoneInstant } from "../lib/milestones";
 import { paperTooBig, withoutTakenOff } from "../lib/visit-papers";
 import { LogFields } from "../components/log-fields";
+import { olderChild } from "../lib/child-home";
+import { measurementDay } from "../lib/growth-chart";
+import { useVisitInfo } from "../lib/visit-titles";
 import { isGoingHome } from "../lib/birth-sync";
 import { ComposerOpening, JournalComposer, Row, RowLine, SwitchRow, rowChipLimit } from "../components/journal-composer";
 import { doorFor, firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, startingAbout, type EntryMode } from "../lib/entry-shape";
@@ -108,6 +111,7 @@ export default function Edit() {
     openedSlot = door.slot;
   // A Photo or a Note reopened from Journal's drafts comes with only its slot, and opens as the mode it was kept in.
   const entryMode = door.mode;
+  const childBooking = openedSlot.startsWith("new:visit:") ? params.startFor : undefined;
   // A diaper from a quick log's Add photo & details: for the baby and time she chose there, saved once from here.
   const diaperDetails = !!door.details, milestoneForm = !!door.milestoneForm;
   // Write or Create from a page showing every baby (#1206): a new entry is for no baby in particular until she chooses one.
@@ -206,7 +210,7 @@ export default function Edit() {
     </>;
   /** A journal entry opened and left as it was is no unfinished draft. Nor is Add → Visit's, whose name comes filled in. */
   const keeps = (d: EditorDraft) => (keepDraft(d, changed.current || (diaperDetails && restored.current)) || (!!door.test && !d.existing && testWords(d))) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
-    (slotRef.current !== "new:visit" || changed.current || restored.current);
+    (!(slotRef.current === "new:visit" || slotRef.current.startsWith("new:visit:")) || changed.current || restored.current);
   /**
    * Keeps what she has on the page, or lets its slot go when there's nothing worth keeping. Letting go only ever takes this
    * page's own draft: another, kept there by an editor before this one, stays for her to come back to (#1206).
@@ -341,6 +345,12 @@ export default function Edit() {
         // was changed to, even on reload or when a save lands as this opens (#1206).
         // Everything, chosen there, starts it for no baby in particular, never for the one Today shows.
         const startBaby = startsForAll ? null : params.startFor && liveState.bootstrap.children.some((known) => known.id === params.startFor) ? params.startFor : undefined;
+        const bookingChild = childBooking ? liveState.bootstrap.children.find((one) => one.id === childBooking) : undefined;
+        if (childBooking && (!bookingChild || !canChangeBaby(liveState.bootstrap, bookingChild))) {
+          retired.current = true;
+          if (active) setError("This child’s profile or your access changed. Go back and reopen their visits.");
+          return;
+        }
         // A baby gone before anything was kept isn't swapped for whoever else is selected.
         if (!d && params.startFor && startBaby === undefined) {
           retired.current = true;
@@ -426,7 +436,11 @@ export default function Edit() {
           : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : params.moment ? { moment: true } : {});
         // Add → Visit is the event form as a doctor's appointment, as its suggestion makes one.
         if (made && target) d = { ...testDraft(d, target.child_id), ...target };
-        else if (made && d.kind === "event" && params.category === "appointment") d = { ...d, ...quickEvent(d, doctorVisit) };
+        else if (made && d.kind === "event" && params.category === "appointment") {
+          d = { ...d, ...quickEvent(d, doctorVisit) };
+          const space = bookingChild?.space_id, boot = liveState.bootstrap;
+          if (space) d = { ...d, space_id: space, generation: generationOf(boot, space), shared: space !== boot.personal_space_id };
+        }
         // A first she can't keep here (a baby on the way, or Me) is a moment again, so nothing hidden decides what Save sends.
         if (d.first && !firstHeld(b.state.bootstrap, d)) d = { ...d, first: undefined };
         // Photos of the baby from Today's welcome or the birth record go on the birth day, so they stay with the birth.
@@ -1010,6 +1024,8 @@ export default function Edit() {
           throw Error("Your access changed. Go back and reopen the diaper.");
         if (milestoneForm && (!from || from.child_id !== params.child || !boot.children.some((child) => child.id === params.child && child.birth_date)))
           throw Error("This child’s profile changed. Go back and reopen Firsts & memories.");
+        if (childBooking && !boot.children.some((child) => child.id === childBooking && canChangeBaby(boot, child)))
+          throw Error("This child’s profile or your access changed. Go back and reopen their visits.");
         if (!from) return null;
         if (parentAssignment && (!saved || !canChangeBaby(boot, saved) || from.child_id !== about.child_id))
           throw Error("Only a parent can assign this entry. Check the baby and try again.");
@@ -1326,6 +1342,12 @@ export default function Edit() {
     if (draft.log_form && opened) { try { dataFrom(opened.id, draft.log_form, draft.data); logFormProblem.current = ""; } catch (e) { logFormProblem.current = messageFor(e); } }
   }
   const log = draft ? openedAs.current?.tracker : undefined, isLog = log?.opens === "panel";
+  const growthVisit = draft?.kind === "growth" ? draft.data.event_id : undefined,
+    growthVisitInfo = useVisitInfo(b, typeof growthVisit === "string" ? [growthVisit] : []),
+    growthChild = draft?.kind === "growth" ? b.state.bootstrap?.children.find((child) => child.id === draft.child_id) : undefined,
+    growthZone = b.state.bootstrap?.profile.timezone,
+    standingGrowth = !!growthChild && !!draft && olderChild(growthChild, keyDate(
+      measurementDay(draft, recordDay(draft.occurred_at, growthZone), growthZone, growthVisitInfo)));
   // A diaper's photos go where it does: a saved one stays in its space, and a new one follows its baby.
   const diaperSpace = draft?.kind === "diaper" ? draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft) : undefined,
     diaperPhotos = draft?.kind === "diaper" && addsDiaperPhotos(b.state.bootstrap, diaperSpace);
@@ -1557,7 +1579,7 @@ export default function Edit() {
       {draft.kind === "question" && !draft.existing && <QuestionVisit draft={draft} change={change} child={params.child ?? (startsForAll ? undefined : params.startFor)} restored={restored.current || startsForAll} />}
       {writing && <Button variant="ghost" title={showDetails ? "Hide optional details" : "Add photo, title or details"} onPress={() => setShowDetails(!showDetails)} />}
       {detailsOnly && showDetails && whoShown}
-      {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title, b.units)} onChange={(form) => logForm(form, draft.data)} />}
+      {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title, b.units)} standing={standingGrowth} onChange={(form) => logForm(form, draft.data)} />}
       {!isLog && draft.kind !== "contraction" && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (
         <Field
           label={["feeding", "sleep", "diaper"].includes(draft.kind) ? "Label (optional)" : writing ? "Title (optional)" : draft.kind === "milestone" && !milestoneForm ? "What was it?" : "Title"}

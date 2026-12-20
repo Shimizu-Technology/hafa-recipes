@@ -176,7 +176,7 @@ async def kind_storable(db, kind):
     """Whether the database takes this kind yet. `spit_up` waits for migration 079; its check would refuse the row."""
     return kind != "spit_up" or bool(await db.scalar(text("""SELECT EXISTS(SELECT 1 FROM pg_constraint
         WHERE conrelid=to_regclass('public.baby_records') AND conname='ck_baby_record_kind'
-        AND pg_get_constraintdef(oid) LIKE '%spit_up%')""")))
+        AND convalidated AND pg_get_constraintdef(oid) LIKE '%spit_up%')""")))
 
 
 async def check_spit_up(db, owner, generation, kind, child_id, data, *, row=None):

@@ -13,6 +13,7 @@ export const statsChangeWaitMs = 1_500;
 /**
  * `/care/stats` while Stats is showing, and when it was read. Reads on focus, on coming back to the app, whenever the
  * queue changes, shortly after another phone's changes arrive (`changeTick`), and each minute for a rolling range. Only the API's numbers: `waitingEntries` says what they're missing.
+ * The last answer is kept while nothing's chosen, so a range that comes back has its old numbers until `reading` ends.
  */
 export function useCareStats(choice: StatsChoice | null, childId: string | null) {
   const b = useBaby(), key = choice && JSON.stringify([b.owner, b.state.bootstrap?.generation, b.state.bootstrap?.profile.timezone, childId, choice]),
@@ -87,5 +88,5 @@ export function useCareStats(choice: StatsChoice | null, childId: string | null)
   }, [read, rolling]));
   // Always an asked-for read, whatever a caller passes it.
   const refresh = useCallback(() => read(), [read]), current = answer?.key === key ? answer : undefined;
-  return { stats: current?.stats, queueCurrent: !reading && current?.queue === queue, fetchedAt: current?.fetchedAt, error: current?.error, loading: !!choice && !current, refresh };
+  return { stats: current?.stats, queueCurrent: !reading && current?.queue === queue, fetchedAt: current?.fetchedAt, error: current?.error, loading: !!choice && !current, reading: !!choice && reading, refresh };
 }

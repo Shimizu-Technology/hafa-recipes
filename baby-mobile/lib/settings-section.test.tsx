@@ -86,7 +86,7 @@ it.each([
 it("keeps everything that used to be here within reach", async () => {
   f.reminders = { push: true };
   await open();
-  expect(titles()).toEqual(expect.arrayContaining(["Reminders", "Notifications", "Privacy & data", "Add a baby profile"]));
+  expect(titles()).toEqual(expect.arrayContaining(["Reminders", "Notifications", "Privacy & data", "Add a child"]));
   expect(buttons()).toEqual(["Sign out"]);
   await open(<PrivacyData />);
   expect(titles()).toEqual(["Saved changes & recovery"]);
@@ -144,10 +144,10 @@ it.each([
   ["a caregiver with only the family's baby", [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], [{ id: "b", name: "Noa", space_id: "f" }], true],
   ["a caregiver with no baby to see", [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], [], false],
   ["a caregiver with a baby of their own", [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], [{ id: "m", name: "Mine", space_id: "p" }], true],
-])("Your little ones for %s", async (_, spaces, children, shown) => {
+])("Your children for %s", async (_, spaces, children, shown) => {
   f.bootstrap = { spaces, children };
   await open();
-  expect(view.root.findAll((n) => String(n.type) === "SettingsGroup" && n.props.title === "Your little ones").length).toBe(shown ? 1 : 0);
+  expect(view.root.findAll((n) => String(n.type) === "SettingsGroup" && n.props.title === "Your children").length).toBe(shown ? 1 : 0);
 });
 it("gives a caregiver's baby the caregiver's detail line, and a parent's their own (D7)", async () => {
   f.bootstrap = { spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], children: [{ id: "b", name: "Noa", space_id: "f" }, { id: "m", name: "Mine", space_id: "p" }] };

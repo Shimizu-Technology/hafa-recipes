@@ -31,6 +31,7 @@ from app.domains.baby.models import (
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.share_models import BabyShareCapture, BabyShareCredential
 from app.domains.baby.today import today_lists
+from app.domains.baby.videos import fill_sizes
 from app.domains.baby.viewer_revisions import available as viewer_revisions_available
 from app.domains.baby.viewer_revisions import load as load_viewer_revisions
 from app.domains.baby.viewer_revisions import visible_sequence
@@ -203,6 +204,7 @@ async def changes(db: Database, access: ChangesAccess,
             else:
                 payload = {"id": str(row.id), "revoked": row.revoked_at is not None, "expires_at": row.expires_at}
             items.append({**payload, "seq": seq, **({"entity": entity} if entity != "removed" else {})})
+        await fill_sizes(db, [item for item in items if item.get("entity") == "attachment"])
         more = len(candidates) > limit
         # No visible rows remain below the locked frontier, including filtered
         # kinds. Advancing to it avoids rescanning hidden rows on every poll.

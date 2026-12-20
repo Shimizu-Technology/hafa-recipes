@@ -76,7 +76,7 @@ NOT_IN_DAY_LOG = ("source", "collection", "journal")
 LOG_QUESTION = re.compile(
     r"\b(feed\w*|fed|ate|eat\w*|nurs\w*|breast\w*|bottle\w*|formula|pump\w*|sleep\w*|slept|nap\w*|woke|awake|diaper\w*|"
     r"poo\w*|pee\w*|wet|dirty|stool\w*|texture\w*|contraction\w*|kick\w*|medicine\w*|meds?|medication\w*|prescri\w*|antibiotic\w*|dose\w*|dosage|gave|given|"
-    r"spit\w*|spat|vomit\w*|puk(?:e\w*|ing)|thr(?:ow|ew|owing|own) up|"
+    r"spit\w*|spat|vomit\w*|puk(?:e\w*|ing)|thr(?:ows?|ew|owing|own) up|"
     r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|vitamin\w*|prenatal\w*|supplement\w*|blood pressure|bp|temperature|growth|weight|"
     r"stats?|totals?|calendar|appointment\w*|visit\w*|event\w*|schedule\w*|birthday\w*|baptism|due|doctor)\b",
     re.I,

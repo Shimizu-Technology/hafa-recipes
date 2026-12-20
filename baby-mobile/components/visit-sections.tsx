@@ -8,7 +8,8 @@ import { messageFor, type BabyRecord, type EventOccurrence, type RecordWrite } f
 import { useUpcomingEvents } from "@/lib/use-events";
 import { useVisitEvent, useVisitRecords } from "@/lib/use-visit";
 import { heldDrafts, holdDraft, heldChoices, holdChoice, looseQuestions, nextAppointment, nextFitting, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, checkupZone, visitBaby, visitDayOf, visitIsSeries, visitMember, visitReturn, visitStage } from "@/lib/visits";
-import { dayKey } from "@/lib/tracker";
+import { dayKey, keyDate } from "@/lib/tracker";
+import { olderChild } from "../lib/child-home";
 import { profileToday } from "@/lib/timing";
 import { Button, Card, Choice, Copy, Field, FilterChips, Grouped, Row, tap, useToast } from "./ui";
 import { kindIcon } from "./record-row";
@@ -193,7 +194,7 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
         <Row title="Doctor summary" detail={visitOnly ? "Questions and notes for this visit" : detached ? "Choose whose daily totals to include" : "One page with your questions, notes and daily totals"} icon="document-text-outline"
           onPress={() => detached ? setChoosing(!choosing) : summary(visit.child_id ?? undefined)} />
         {detached && choosing && children.map(child => <Row key={child.id} title={babyLabel(child, b.state.bootstrap)} onPress={() => summary(child.id)} />)}
-        {!!baby && <Row title="Growth chart" detail={`${assignmentLabel(baby, b.state.bootstrap!) || "This baby"}’s weight, length and head circumference so far`} icon="trending-up-outline"
+        {!!baby && <Row title="Growth chart" detail={`${assignmentLabel(baby, b.state.bootstrap!) || "This baby"}’s weight, ${olderChild(baby, keyDate(today)) ? "height" : "length"} and head circumference so far`} icon="trending-up-outline"
           onPress={() => router.push({ pathname: "/growth", params: { child: baby.id } })} />}
       </Grouped>}
     </View>

@@ -109,7 +109,7 @@ def test_a_spit_up_changes_no_other_number():
     assert beside == plain
 
 
-@pytest.mark.parametrize("question", ["How often did she spit up this week?", "Did she vomit?", "When did she last throw up?", "Has he been puking?"])
+@pytest.mark.parametrize("question", ["How often did she spit up this week?", "Did she vomit?", "When did she last throw up?", "Has he been puking?", "Did she spit up?", "Did she throw up?", "She throws up after every feed, is that normal?"])
 def test_ask_may_read_the_logs_for_a_spit_up_question(question):
     assert "logs" in permissions_for(question)
 

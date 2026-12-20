@@ -188,6 +188,11 @@ async def test_every_endpoint_with_legacy_client(baby_api, family, legacy_client
     await call("GET", f"/api/v1/baby/attachments/{asset['id']}/metadata")
     await call("POST", f"/api/v1/baby/attachments/{asset['id']}/release", expected=204)
     await call("DELETE", f"/api/v1/baby/attachments/{asset['id']}", expected=204)
+    # Videos sent in parts are off, and to these builds the routes don't exist.
+    for method, suffix, body in (("POST", "", {"id": str(uuid4()), "name": "a.mov", "mime_type": "video/quicktime", "size": 1}),
+                                 ("GET", f"/{uuid4()}", None), ("DELETE", f"/{uuid4()}", None),
+                                 ("POST", f"/{uuid4()}/parts", {"numbers": [1]}), ("POST", f"/{uuid4()}/complete", None)):
+        await call(method, "/api/v1/baby/attachments/videos" + suffix, expected=404, **({"json": body} if body else {}))
     capture = {"id": str(uuid4()), "text": "Legacy import original"}
     await call("POST", "/api/v1/baby/imports", json=capture)
     await call("GET", f"/api/v1/baby/imports/{capture['id']}")

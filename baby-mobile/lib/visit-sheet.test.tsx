@@ -66,7 +66,7 @@ it("lets the keyboard go first, and opens Journal's editor only once the sheet h
   expect(m.goBack.mock.invocationCallOrder[0]).toBeLessThan(go.mock.invocationCallOrder[0]);
 });
 it("adds nothing for a caregiver, a visit this phone doesn't hold, or a part it doesn't know", async () => {
-  for (const [part, role, id] of [["shots", "caregiver", "visit"], ["numbers", "parent", "gone"], ["papers", "parent", "visit"]]) {
+  for (const [part, role, id] of [["numbers", "caregiver", "visit"], ["shots", "caregiver", "visit"], ["numbers", "parent", "gone"], ["papers", "parent", "visit"]]) {
     await open(part, role);
     if (id === "gone") { m.params = { ...m.params, id }; await act(async () => { renderer!.update(<VisitSheet />); }); }
     expect(all("Notice").map((n) => n.props.children)).toEqual(["This can’t be added to this visit from here. Nothing has changed."]);

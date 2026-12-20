@@ -27,14 +27,16 @@ export function StageOptions({ labels, value, onChoose }: { labels: Record<Setup
 /** What Today leads with until it knows a date. No baby yet says why there's nothing to track; a named baby just needs its date. */
 export function BabySetupCard({ child }: { child?: Child | null }) {
   const name = child?.name.trim(), { fontScale } = useWindowDimensions(), large = fontScale >= 1.5,
-    why = <Copy tone="muted">{name ? "Add a due date or birth date and Today fills in." : "Feeds, kicks and everything else you can track start here once your baby has a profile."}</Copy>;
+    why = <Copy tone="muted">{name ? "Add a due date or birth date and Today fills in." : "Create a profile to keep their memories, visits and care in one place."}</Copy>;
   return <Card tone="hero" style={{ gap: 14 }}>
-    <Copy kind={large ? "label" : "heading"}>{name ? `Is ${name} here yet?` : "Is your baby here yet?"}</Copy>
+    <Copy kind={large ? "label" : "heading"}>{name ? `Is ${name} here yet?` : "Add a child"}</Copy>
     {/* At the largest text the choices can't wait below a screenful of words. */}
     {!large && why}
-    <StageOptions labels={{ expecting: "I’m expecting", here: "Baby’s here" }}
+    <StageOptions labels={{ expecting: "I’m expecting", here: child ? "Baby’s here" : "Already born" }}
       // A named baby's birth goes through the one birth screen, as Today's "Baby's here?" does.
-      onChoose={(stage) => router.push(child && stage === "here" ? { pathname: "/birth", params: { id: child.id } } : { pathname: "/child", params: { stage, ...(child ? { id: child.id } : {}) } })} />
+      onChoose={(stage) => router.push(child && stage === "here" ? { pathname: "/birth", params: { id: child.id } } : {
+        pathname: "/child", params: { stage: stage === "here" ? "born" : stage, ...(child ? { id: child.id } : {}) },
+      })} />
     {large && why}
     {/* F7b's "join your family" line goes under these. */}
   </Card>;

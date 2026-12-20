@@ -2,16 +2,18 @@ import { useState, type RefObject } from "react";
 import { AccessibilityInfo, Platform, View, useWindowDimensions, type TextInput } from "react-native";
 import { methodWords } from "../lib/care-format";
 import { changeLengthUnit, changeWeightUnit, type LogForm } from "../lib/more-logs";
-import { Chips, Copy, Field, Notice } from "@/components/ui";
+import { Button, Chips, Copy, Field, Notice } from "@/components/ui";
 
 export const sideWords = { left: "Left", right: "Right", both: "Both" } as const;
 
 /** The fields for one kind of log. It holds what she has typed; the panel and the editor each decide what to do with it. */
-export function LogFields({ id, start, autoFocus, focusRef, onChange }: { id: string; start: LogForm; autoFocus?: boolean;
+export function LogFields({ id, start, autoFocus, focusRef, onChange, standing = false }: { id: string; start: LogForm; autoFocus?: boolean; standing?: boolean;
   /** The field that `autoFocus` would focus, for focusing it later. */
   focusRef?: RefObject<TextInput | null>; onChange?: (form: LogForm) => void }) {
   // Follows `start` until she changes something.
   const [unitProblem, setUnitProblem] = useState(""), [typed, setTyped] = useState<LogForm | null>(null), form = typed ?? start, { fontScale } = useWindowDimensions(),
+    [showHead, setShowHead] = useState(() => !!start.head),
+    lengthLabel = standing ? "Height" : "Length",
     // Side by side until the text is large, then one under the other, as on the birth screen and in Settings.
     pair = { flexDirection: fontScale >= 1.3 ? "column" as const : "row" as const, gap: 8 }, half = { flex: 1, flexBasis: "auto" as const },
     set = (change: Partial<LogForm>) => { const next = { ...form, ...change }; setUnitProblem(""); setTyped(next); onChange?.(next); },
@@ -64,11 +66,13 @@ export function LogFields({ id, start, autoFocus, focusRef, onChange }: { id: st
       <View style={half}><Field numeric label="Ounces" value={form.oz} onChange={(oz) => set({ oz })} /></View>
     </View> : <Field numeric label={`Weight in ${form.weightUnit}`} value={form[form.weightUnit] ?? ""} onChange={(value) => set({ [form.weightUnit]: value })} />}
     {/* Each its own unit, as a saved entry can be, and changing one converts the number rather than relabelling it. */}
-    {unit(form.lengthUnit, [["in", "in"], ["cm", "cm"]], (next) => convert(form.lengthUnit, next, changeLengthUnit(form, "length", next as LogForm["lengthUnit"]), "length"), "Length unit")}
-    {feedback("length")}
-    <Field numeric label={`Length (${form.lengthUnit})`} value={form.length} onChange={(length) => set({ length })} />
-    {unit(form.headUnit, [["in", "in"], ["cm", "cm"]], (next) => convert(form.headUnit, next, changeLengthUnit(form, "head", next as LogForm["headUnit"]), "head circumference"), "Head circumference unit")}
-    {feedback("head circumference")}
-    <Field numeric label={`Head circumference (${form.headUnit})`} value={form.head} onChange={(head) => set({ head })} />
+    {unit(form.lengthUnit, [["in", "in"], ["cm", "cm"]], (next) => convert(form.lengthUnit, next, changeLengthUnit(form, "length", next as LogForm["lengthUnit"]), lengthLabel.toLowerCase()), `${lengthLabel} unit`)}
+    {feedback(lengthLabel.toLowerCase())}
+    <Field numeric label={`${lengthLabel} (${form.lengthUnit})`} placeholder={standing ? "Standing height" : undefined} value={form.length} onChange={(length) => set({ length })} />
+    {standing && !showHead && !form.head ? <Button secondary title="Add head circumference (optional)" onPress={() => setShowHead(true)} /> : <>
+      {unit(form.headUnit, [["in", "in"], ["cm", "cm"]], (next) => convert(form.headUnit, next, changeLengthUnit(form, "head", next as LogForm["headUnit"]), "head circumference"), "Head circumference unit")}
+      {feedback("head circumference")}
+      <Field numeric label={`Head circumference (${form.headUnit})`} value={form.head} onChange={(head) => { setShowHead(true); set({ head }); }} />
+    </>}
   </>;
 }

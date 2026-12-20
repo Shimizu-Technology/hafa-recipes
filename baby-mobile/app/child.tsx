@@ -11,6 +11,7 @@ import { canAddBaby, canChangeBaby, rowFence, spaceFence, spaceForChild } from "
 import { messageFor, type Child, type ChildEdits, type ChildField, type ChildRosterReview } from "@/lib/models";
 import { mergeChildToday, sharedToday } from "../lib/child-today";
 import { dayKey, dayRange } from "@/lib/tracker";
+import { olderChild } from "../lib/child-home";
 import { birthEntries } from "../lib/growth-chart";
 import { birthMeasureLines, bothUnits } from "../lib/care-format";
 import { useTodayCare } from "@/lib/today-care";
@@ -23,6 +24,7 @@ import { familyTarget, heldReview, lookAlikes, readRoster, type FamilyRoster } f
 import { UsualBottle } from "@/components/usual-bottle";
 import { Button, Chips, Copy, Field, Notice, Row, Screen, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
+import { TimeField } from "@/components/time-field";
 import { ExpectingProfile } from "@/components/expecting-ask";
 import { Disclosure } from "@/components/disclosure";
 import { StageOptions } from "@/components/stage-options";
@@ -105,19 +107,21 @@ function ChildEditor() {
     // The route says what this is. A profile that's gone stays that profile, and never becomes a new one.
     slot = id ?? "new",
     removed = !!id && !child,
-    asked = param === "expecting" || param === "here" ? param : null,
+    asked = param === "born" ? "here" : param === "expecting" || param === "here" ? param : null,
     [restored] = useState(() => {
       const saved = b.state.childDrafts?.[slot];
       // Without the baby's doctor boxes an older build had: never sent from here (withoutRetired).
       return saved?.generation === generation && Array.isArray(saved.touched) ? withoutRetired(saved) : undefined;
     }),
+    [creationId, setCreationId] = useState(() => restored?.creation_id ?? Crypto.randomUUID()),
+    // A create that already went out may be a retry of a previous build's suggested date.
+    suggestBirthToday = !!id || param === "here" || (!!restored?.attempted && creationId === restored.creation_id),
     [edits, setEdits] = useState<ChildEdits>(() => {
       // Today's choice is hers: she tapped it there.
       const start = restored ?? noEdits(formFor(child, null, today, startingUnit(b.records, b.units)));
       return asked && !(start.touched.includes("stage") && start.form.stage === asked) ? touch(start, "stage", (form) => ({ ...form, stage: asked })) : start;
     }),
-    form = shownForm(child, edits, today),
-    [creationId, setCreationId] = useState(() => restored?.creation_id ?? Crypto.randomUUID()),
+    form = shownForm(child, edits, today, suggestBirthToday),
     [kept, setKept] = useState(!!restored),
     [fromEarlier, setFromEarlier] = useState(!!restored),
     // A new family baby: the list she confirmed it against (kept with the draft), and the list she's looking at now.
@@ -138,10 +142,13 @@ function ChildEditor() {
     // Once she starts typing, a landing still waiting (on the birth-day read) never moves the page under her.
     landingStopped = useRef(false),
     expecting = form.stage === "expecting", here = form.stage === "here",
+    older = olderChild({ birth_date: form.birth || child?.birth_date }, today),
+    birthdayFirst = !child && param !== "here",
+    feedingLabel = older ? "Feeding as a newborn" : "How are you feeding",
     startBottleOpen = landing === "bottle" && here && !!child && !landingDone.current,
     details = child?.details ?? {},
-    hasMore = !!(details.weight_at_birth_g || details.length_at_birth_cm || details.weeks_at_birth || details.feeding)
-      || edits.touched.some((field) => ["weight", "length", "weeksAtBirth", "feeding"].includes(field));
+    birthDetailsTouched = edits.touched.some((field) => ["birthTime", "weight", "length", "weeksAtBirth", "feeding"].includes(field)),
+    hasMore = !!(form.birthTime || details.weight_at_birth_g || details.length_at_birth_cm || details.weeks_at_birth || details.feeding) || birthDetailsTouched;
   /** Anything she does clears the last problem, which no longer applies. */
   const edit = (field: ChildField, change: (current: ChildForm) => ChildForm) => {
     setError("");
@@ -206,19 +213,26 @@ function ChildEditor() {
     </>}
   </>;
 
+  const dueField = <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />;
+
   // Live profile summaries can appear, wrap or disappear during sync. Keep them below all inputs.
   const birthDetails = (taken: AtBirthTaken) => <>
+    {(older || birthdayFirst || edits.touched.includes("birthTime") || !!form.birthTime) && !!form.birth && <>
+      <TimeField label="Time of birth (optional)" value={form.birthTime ?? null}
+        onChange={(birthTime) => edit("birthTime", (current) => ({ ...current, birthTime }))} />
+      {!!form.birthTime && <Button variant="ghost" title="Remove the time" onPress={() => edit("birthTime", (current) => ({ ...current, birthTime: null }))} />}
+    </>}
     {measures(taken)}
     <Landing on={landing === "weeks"} ready={taken.settled} done={landingDone} stopped={landingStopped} scroller={scroller}>
       <Field label="Weeks pregnant at birth" numeric value={form.weeksAtBirth} maxLength={4} onChange={(weeksAtBirth) => edit("weeksAtBirth", (current) => ({ ...current, weeksAtBirth }))} />
     </Landing>
     <Landing on={landing === "feeding"} ready={taken.settled} done={landingDone} stopped={landingStopped} scroller={scroller}><View style={{ gap: 8 }}>
-      <Copy kind="small">How are you feeding?</Copy>
-      <Chips label="How are you feeding" value={form.feeding || "unsure"} onChange={(value) => edit("feeding", (current) => ({ ...current, feeding: value === "unsure" ? "" : value as ChildForm["feeding"] }))}
+      <Copy kind="small">{older ? feedingLabel : `${feedingLabel}?`}</Copy>
+      <Chips label={feedingLabel} value={form.feeding || "unsure"} onChange={(value) => edit("feeding", (current) => ({ ...current, feeding: value === "unsure" ? "" : value as ChildForm["feeding"] }))}
         options={[{ label: "Nursing", value: "nursing" }, { label: "Bottle", value: "bottle" }, { label: "Both", value: "both" }, { label: "Not sure", value: "unsure" }]} />
     </View></Landing>
-    {!!form.due && <Landing on={landing === "due"} ready={taken.settled} done={landingDone} stopped={landingStopped} scroller={scroller}>
-      <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />
+    {!!child && !!form.due && <Landing on={landing === "due"} ready={taken.settled} done={landingDone} stopped={landingStopped} scroller={scroller}>
+      {dueField}
     </Landing>}
     {!taken.weight && !!details.weight_at_birth_g &&
       <Copy kind="small" numeric>Saved · {bothUnits("weight", details.weight_at_birth_g / 1000, "kg", b.units)}</Copy>}
@@ -255,11 +269,11 @@ function ChildEditor() {
   }
 
   const profileRows = (items: Child[], open: (id: string) => void, local = false) => <>
-      <Copy kind="label">{local ? "Family profiles on this phone" : "Babies already in your family"}</Copy>
+      <Copy kind="label">{local ? "Family profiles on this phone" : older ? "Children already in your family" : "Babies already in your family"}</Copy>
       {items.length ? items.map((item) => <Row key={item.id} title={item.name} icon="person-outline"
         detail={item.id === creationId ? "Saved from this phone" : babyDetailLine(item)}
         onPress={() => open(item.id)} />)
-        : <Copy kind="small" tone="muted">{local ? "Tap Save profile to check the latest family list." : "No babies in your family yet."}</Copy>}
+        : <Copy kind="small" tone="muted">{local ? "Tap Save profile to check the latest family list." : older ? "No child profiles in your family yet." : "No babies in your family yet."}</Copy>}
   </>;
   // Conflict recovery shows current profiles without fetching a new proof.
   // Only Save profile opens the review that can authorize another attempt.
@@ -269,15 +283,16 @@ function ChildEditor() {
   /** The family's babies, as she checks this one isn't already here. Any of them opens; adding is her own tap. */
   const familyRoster = (list: FamilyRoster) => {
     const name = form.name.trim(), landed = list.items.some((item) => item.id === creationId), alike = lookAlikes(list.items, form);
+    const noun = older ? "child" : "baby";
     return <View style={{ gap: 10 }}>
       {profileRows(list.items, id => openListed(list, id))}
       {/* This phone's own earlier save that landed: the same baby, finished by the same id. */}
       {landed ? <Button title="Finish saving" busy={busy} onPress={() => confirm(list)} />
-        : !list.open ? <Notice>Adding a baby to your family isn’t open on this phone yet. What you typed is kept here.</Notice>
+        : !list.open ? <Notice>{`Adding a ${noun} to your family isn’t open on this phone yet. What you typed is kept here.`}</Notice>
           : <>
-            {alike.length > 0 && <Notice>{`${alike[0].name} is already in your family with these details. Open their profile above, or add a new baby only if this is a different child.`}</Notice>}
-            <Copy kind="small" tone="muted">Two babies can share a name and birthday. Add one only if this is a different child.</Copy>
-            <Button title={name ? `Add ${name} as a new baby` : "Add as a new baby"} busy={busy} onPress={() => confirm(list)} />
+            {alike.length > 0 && <Notice>{`${alike[0].name} is already in your family with these details. Open their profile above, or add a new ${noun} only if this is a different child.`}</Notice>}
+            <Copy kind="small" tone="muted">{`Two ${older ? "children" : "babies"} can share a name and birthday. Add one only if this is a different child.`}</Copy>
+            <Button title={`Add${name ? ` ${name}` : ""} as a new ${noun}`} busy={busy} onPress={() => confirm(list)} />
           </>}
     </View>;
   };
@@ -342,6 +357,11 @@ function ChildEditor() {
       setError(answer.error);
       return;
     }
+    if (!suggestBirthToday && here && !form.birth) return setError("Choose their birthday.");
+    if (child && edits.touched.includes("birthTime") && b.latest().outbox.some((change) =>
+      change.type === "child_birth" && change.child_id === child.id && change.details?.birth_time !== undefined)) {
+      return setError("The birth time is still syncing. Try again after it’s synced. What you typed is kept.");
+    }
     const proof = target ? heldReview(confirmed ?? latest.current.review, target)?.roster : undefined;
     if (target && !proof) return void check();
     working.current = true;
@@ -358,7 +378,7 @@ function ChildEditor() {
         bootstrap: { ...s.bootstrap!, children: [mergeChildToday(s.bootstrap!.children.find((c) => c.id === result.id), result, sharedToday(s.bootstrap)),
           ...s.bootstrap!.children.filter((c) => c.id !== result.id)] },
       }, slot, null, generation) : s);
-      toast(!child?.birth_date && result.birth_date === dayKey(today) ? "Birth date set to today. You can change it in Settings." : "Profile saved.");
+      toast(suggestBirthToday && !child?.birth_date && result.birth_date === dayKey(today) ? "Birth date set to today. You can change it in Settings." : "Profile saved.");
       router.back();
     } catch (e) {
       finished.current = false;
@@ -412,7 +432,7 @@ function ChildEditor() {
     ]);
   }
   // Each baby's photos and papers, for anyone who can see the baby: what a caregiver may open is decided on that screen.
-  const photos = child && <Row title="Photos & papers" detail="Every photo and paper saved for this baby" icon="images-outline"
+  const photos = child && <Row title="Photos & papers" detail={`Every photo and paper saved for ${child.name.trim() || "this child"}`} icon="images-outline"
     onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })} />;
   if (removed) return (
     <Screen key="removed" title="Baby profile" back>
@@ -422,7 +442,7 @@ function ChildEditor() {
     </Screen>
   );
   if (child ? !canChangeBaby(b.state.bootstrap, child) : !canAddBaby(b.state.bootstrap)) return (
-    <Screen title="Baby profile" back><Notice>Only a parent can add a baby or change a profile. You can still log for them.</Notice>{photos}</Screen>
+    <Screen title="Child profile" back><Notice>Only a parent can add a child or change a profile. You can still log for them.</Notice>{photos}</Screen>
   );
   const sex = <Landing on={landing === "sex"} done={landingDone} stopped={landingStopped} scroller={scroller}><View style={{ gap: 8 }}>
     <Copy kind="small">Girl or boy?</Copy>
@@ -431,15 +451,16 @@ function ChildEditor() {
       : <Chips label="Girl or boy" value={form.sex} onChange={(value) => edit("sex", (current) => ({ ...current, sex: value === form.sex ? "" : value as ChildForm["sex"] }))}
         options={[{ label: "Girl", value: "girl" }, { label: "Boy", value: "boy" }]} />}
   </View></Landing>;
+  const neutralStage = !child || older;
   return (
-    <Screen title={child ? "Edit details" : "Add your baby"} subtitle="Only a name is needed. Everything else can wait." back scrollRef={scroller}>
+    <Screen title={child ? "Edit details" : "Add a child"} subtitle={birthdayFirst && here ? "Start with their name and birthday." : "Only a name is needed. Everything else can wait."} back scrollRef={scroller}>
       {kept && <View style={{ gap: 8 }}>
         {fromEarlier && <Notice>Restored what you typed earlier.</Notice>}
         <Button variant="ghost" title="Discard what you typed" onPress={discard} />
       </View>}
       <View style={{ gap: 10 }}>
-        <Copy kind="label">Is your baby here yet?</Copy>
-        <StageOptions labels={{ expecting: "Still expecting", here: "Baby’s here" }} value={form.stage ?? null}
+        <Copy kind="label">{neutralStage ? "Has your child been born?" : "Is your baby here yet?"}</Copy>
+        <StageOptions labels={{ expecting: "Still expecting", here: neutralStage ? "Already born" : "Baby’s here" }} value={form.stage ?? null}
           onChoose={(stage) => {
             landingDone.current = true;
             stageFromToday.current = false;
@@ -450,7 +471,7 @@ function ChildEditor() {
         <Field label="Name or nickname" capitalize="words" value={form.name} onChange={(name) => edit("name", (current) => ({ ...current, name }))} placeholder="Their name or a nickname" maxLength={120} />
         {expecting && <>
           <Landing on={landing === "due"} done={landingDone} stopped={landingStopped} scroller={scroller}>
-            <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />
+            {dueField}
           </Landing>
           <View style={{ gap: 8 }}>
             <Copy kind="small" tone="muted">Or how far along are you?</Copy>
@@ -467,17 +488,19 @@ function ChildEditor() {
           {/* Saved straight away, for the whole family: not part of this screen's Save. */}
           {!!child && <ExpectingProfile child={child} />}
         </>}
-        {here && <View style={{ gap: 8 }}>
-          <DateField label="Birth date" value={form.birth} onChange={(birth) => edit("birth", (current) => ({ ...current, birth }))} dateOnly optional maximumDate={today} />
-          {!child?.birth_date && form.birth === dayKey(today) && <Copy kind="small" tone="muted">Set to today. Change it if it was another day.</Copy>}
-        </View>}
+        {here && <Landing on={landing === "birth"} done={landingDone} stopped={landingStopped} scroller={scroller}><View style={{ gap: 8 }}>
+          <DateField label={birthdayFirst || older ? "Birthday" : "Birth date"} value={form.birth} onChange={(birth) => edit("birth", (current) => ({ ...current, birth }))} dateOnly optional={!birthdayFirst} maximumDate={today} />
+          {suggestBirthToday && !child?.birth_date && form.birth === dayKey(today) && <Copy kind="small" tone="muted">Set to today. Change it if it was another day.</Copy>}
+        </View></Landing>}
+        {here && !child && !!form.due && dueField}
         {sex}
-        {here && <Disclosure title={hasMore ? "More details" : "Add more details"} startOpen={hasMore || ["weeks", "feeding", "due"].includes(landing ?? "")}>
+        {here && <Disclosure title={birthdayFirst || older ? "Birth details (optional)" : hasMore ? "More details" : "Add more details"}
+          startOpen={(hasMore && !older && !birthdayFirst) || birthDetailsTouched || ["weeks", "feeding", "due"].includes(landing ?? "")}>
           {/* Keep the controls mounted if another parent sets or clears the birth date. */}
           {child ? <AtBirth child={child}>{birthDetails}</AtBirth> : birthDetails({ weight: false, length: false, settled: true })}
         </Disclosure>}
         {/* Saved straight away, for the whole family: not part of this screen's Save. */}
-        {here && !!child && <UsualBottle child={child} startOpen={startBottleOpen} />}
+        {here && !!child && (!older || !!details.bottle || landing === "bottle") && <UsualBottle child={child} startOpen={startBottleOpen} />}
         {/* Saved on its own screen, not by this one's Save. */}
         {here && !!child?.birth_date && <Row title="Birth record" detail="Hospital papers and photos, Apgar, blood type and going home"
           icon="document-text-outline" onPress={() => router.push({ pathname: "/birth-record", params: { id: child.id } })} />}
