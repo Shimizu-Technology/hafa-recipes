@@ -1,5 +1,5 @@
 import type { BabyRecord, DeviceState, Kind, RecordData } from "./models";
-import { bottleTotal, bottleUnit, diaperColorSwatches, type PoopColor } from "./care-format";
+import { bottleTotal, bottleUnit, diaperColorSwatches, duration, type PoopColor } from "./care-format";
 import { mutationRecordId, pendingRecords } from "./outbox";
 import { clockIn, dayRange, keyDate, recordDay, type CareDay } from "./tracker";
 import { trackerFor } from "./trackers";
@@ -108,6 +108,7 @@ export function diaperStack({ count, pee, poo, dry }: { count: number; pee: numb
     spoken: both ? `${peeOnly} pee only, ${poo - both} poo only, ${both} with both, ${dry} dry` : `${pee} pee, ${poo} poo, ${dry} dry`,
   };
 }
+/** What the API can be asked for. Stats asks for calendar days, and the last 24 hours beside today. */
 export type StatsChoice = { range: "24h" | "7d" | "30d" } | { range: "custom"; from: string; to: string };
 
 export function diaperColorsForDay({ diapers }: StatsDay) {
@@ -117,7 +118,6 @@ export function diaperColorsForDay({ diapers }: StatsDay) {
   });
 }
 
-export const statsRanges = [{ label: "24 hours", value: "24h" }, { label: "7 days", value: "7d" }, { label: "30 days", value: "30d" }, { label: "Custom", value: "custom" }];
 const maxCustomDays = 92;
 
 /** "based on 6 logged days of 7". A day with nothing logged isn't a zero, so it's never in an average. */
@@ -140,11 +140,13 @@ export function blankStats(on: readonly string[]) {
   const said = andList(words);
   return `${said[0].toUpperCase()}${said.slice(1)} will add up here as you log them.`;
 }
+/** "Nothing logged today yet", for one day or several. */
+export const nothingLogged = (day: string | null, today: string) => `Nothing logged ${!day ? "in these days" : day === today ? "today yet" : "this day"}`;
 /** What has a button and nothing in these days, in place of an empty chart. A tracker she's switched off just isn't mentioned. */
-export function nothingYet(stats: CareStats, on: readonly string[], rolling: boolean) {
+export function nothingYet(stats: CareStats, on: readonly string[], nothing: string) {
   const words = statWords(on, { feeds: !stats.feeding.count, diapers: !stats.diapers.count, sleep: !stats.sleep.total_minutes && !stats.sleep.open.length && !stats.sleep.unusable,
     kicks: !stats.kicks.sessions, contractions: !stats.contractions.count, own: !stats.own?.count });
-  return words.length ? `Nothing logged in ${rolling ? "the last 24 hours" : "these days"}: ${andList(words)}.` : "";
+  return words.length ? `${nothing}: ${andList(words)}.` : "";
 }
 
 /** Why these dates can't be asked for, in the API's own words, or nothing. */
@@ -186,4 +188,31 @@ export function statsNote(fetchedAt: Date, behind: boolean, waiting: number, tim
   const day = recordDay(fetchedAt.toISOString(), timeZone),
     on = day === recordDay(now.toISOString(), timeZone) ? "" : `${keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric" })}, `;
   return `Showing numbers from ${on}${clockIn(fetchedAt, timeZone)}.${waiting ? ` ${waiting} ${waiting === 1 ? "entry is" : "entries are"} still waiting to sync.` : ""}`;
+}
+
+/** A sleep cut at this day's midnight, so its hours are shared with the day before or after. */
+export function splitAtMidnight(day: StatsDay, timeZone?: string | null) {
+  const { from, to } = dayRange(day.date, timeZone), start = time(from), end = time(to);
+  return (day.sleep.spans ?? []).some((span) => time(span.from) <= start || time(span.to) >= end);
+}
+
+/**
+ * The last 24 hours in a line, which is how a pediatrician asks and what's useful just after midnight, when today has
+ * hardly begun. A night's sleep is whole here. Only what was logged, and nothing when nothing was.
+ */
+export function last24(stats: CareStats) {
+  const { feeding, diapers, sleep, contractions, kicks } = stats, n = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`,
+    milk = bottleTotal({ ml: feeding.bottle_ml, oz: feeding.bottle_oz }),
+    longest = sleep.sleeps > 1 ? `, longest ${duration(sleep.longest_minutes)}` : "",
+    parts = ([
+      milk && [`${milk.text} in bottles`, `${milk.spoken} in bottles`],
+      feeding.count > 0 && n(feeding.count, "feed"),
+      feeding.breast_minutes > 0 && `${duration(feeding.breast_minutes)} nursing`,
+      diapers.count > 0 && `${diapers.pee} pee`,
+      diapers.count > 0 && `${diapers.poo} poo`,
+      sleep.total_minutes > 0 && `${duration(sleep.total_minutes)} of sleep${longest}`,
+      contractions.count > 0 && n(contractions.count, "contraction"),
+      kicks.sessions > 0 && `${n(kicks.movements, "movement")} in ${n(kicks.sessions, "kick count")}`,
+    ].filter(Boolean) as (string | [string, string])[]).map((part) => (typeof part === "string" ? [part, part] : part));
+  return parts.length ? { text: parts.map(([text]) => text).join(" · "), spoken: parts.map(([, spoken]) => spoken).join(", ") } : null;
 }

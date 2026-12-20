@@ -1,7 +1,8 @@
 import { Pressable, View } from "react-native";
-import { averageNote, feedingMix, perLoggedDay, type CareStats } from "@/lib/care-stats";
+import { averageNote, feedingMix, last24, perLoggedDay, type CareStats } from "@/lib/care-stats";
 import { bottleTotal, duration, timeAgo } from "@/lib/care-format";
 import type { BabyRecord } from "@/lib/models";
+import { clockIn, dayTitle, recordDay } from "@/lib/tracker";
 import type { StatKind } from "../lib/stat-details";
 import { Card, Copy, useColors } from "./ui";
 import { Legend, SplitBar, useSeriesColors } from "./stat-bars";
@@ -29,29 +30,33 @@ const joined = (...parts: (Spoken | null | undefined | false | "")[]): Spoken | 
 /** How far ahead of this phone's clock a log can be and still be "just now": another phone's clock may run a little fast. */
 const skewMs = 60_000;
 /**
- * "last 2 h ago", from the newest matching log this phone has, even when that's from before the 24 hours: a poo-only
- * diaper today with the last wet one 2 days ago says "last 2 days ago". A log with no usable time, or one still in the
- * future, isn't the last of anything.
+ * "last 2 h ago", from the newest matching log this phone has, even when that's from before today: a poo-only
+ * diaper today with the last wet one 2 days ago says "last pee 2 days ago" (`named` is the "pee"). A log with no usable
+ * time, or one still in the future, isn't the last of anything.
  */
-export function lastAt(rows: readonly BabyRecord[], childId: string | null, now: Date, match: (row: BabyRecord) => boolean, what: string): Spoken | null {
+export function lastAt(rows: readonly BabyRecord[], childId: string | null, now: Date, match: (row: BabyRecord) => boolean, what: string, named = ""): Spoken | null {
   const latest = now.getTime() + skewMs,
     newest = rows.map((row) => ({ row, at: Date.parse(row.occurred_at) }))
       .filter(({ row, at }) => row.child_id === childId && Number.isFinite(at) && at <= latest && match(row))
       .sort((x, y) => y.at - x.at)[0],
     ago = newest && timeAgo(newest.row.occurred_at, now);
   if (!ago) return null;
-  return ago === "just now" ? { text: "just now", spoken: `Last ${what} just now` } : { text: `last ${ago}`, spoken: `Last ${what} ${ago}` };
+  return ago === "just now" ? { text: named ? `${named} just now` : "just now", spoken: `Last ${what} just now` } : { text: `last ${named && `${named} `}${ago}`, spoken: `Last ${what} ${ago}` };
 }
 
 /**
- * What a parent checks first, before any chart: per day over a range of days, or counts and how long ago over the last
- * 24 hours. Then how feeds split between nursing, breast-milk bottles and formula, by count.
+ * What a parent checks first, before any chart: one day's totals (and how long ago, for today), or per day over a range
+ * of days. How much was in the bottles has its own row, as the number asked for most. Then how feeds split between
+ * nursing, breast-milk bottles and formula, by count.
  */
-export function StatsGlance({ stats, averages, rolling, rows, childId, now, open }: {
+export function StatsGlance({ stats, averages, title = "At a glance", single = false, isToday = false, rows, childId, now, open }: {
   stats: CareStats;
   /** Finished days to average over. Without them, totals stand in. */
   averages: boolean;
-  rolling: boolean;
+  /** "Yesterday", for one day. */
+  title?: string;
+  single?: boolean;
+  isToday?: boolean;
   /** Recent logs on this phone, for "last 2 h ago". */
   rows: readonly BabyRecord[];
   childId: string | null;
@@ -67,29 +72,54 @@ export function StatsGlance({ stats, averages, rolling, rows, childId, now, open
     bottles = averages
       ? bottleDays.length ? bottleTotal({ ml: bottleDays.reduce((sum, day) => sum + day.feeding.bottle_ml, 0) / bottleDays.length, oz: bottleDays.reduce((sum, day) => sum + day.feeding.bottle_oz, 0) / bottleDays.length }) : null
       : bottleTotal({ ml: feeding.bottle_ml, oz: feeding.bottle_oz }),
+    inAll = bottleTotal({ ml: feeding.bottle_ml, oz: feeding.bottle_oz }),
     logged = (n: number, total: number) => plain(averageNote(n, total)),
     sleeping = sleep.open.length > 0;
   // Its rows are a baby's care. Before the birth, or with only contractions, kicks or her own logs, there's nothing here.
   if (!feeding.count && !diapers.count && !sleep.total_minutes && !sleeping) return null;
   return <Card>
-    <Copy kind="heading">At a glance</Copy>
+    <Copy kind="heading">{title}</Copy>
     {feeding.count > 0 && <Row label="Feeds" spoken={averages ? "Feeds per day" : "Feeds"} onPress={() => open("feeding")}
       value={averages ? perDay(feeding.average_per_day) : plain(String(feeding.count))}
-      note={averages ? joined(plain(`${feeding.count} in all`), logged(feeding.days_logged, feeding.days_total)) : rolling ? joined(lastAt(rows, childId, now, (row) => row.kind === "feeding", "feed")) : undefined} />}
-    {diapers.count > 0 && <Row label="Wet diapers" spoken={averages ? "Wet diapers per day" : "Wet diapers"} onPress={() => open("diaper", "Pee")}
+      note={averages ? joined(plain(`${feeding.count} in all`), logged(feeding.days_logged, feeding.days_total)) : isToday ? joined(lastAt(rows, childId, now, (row) => row.kind === "feeding", "feed")) : undefined} />}
+    {feeding.bottle_count > 0 && <Row label="Bottles" spoken={averages ? "Bottles per day" : "Bottles"} onPress={() => open("feeding", "Bottle")}
+      value={bottles ? averages ? { text: `${bottles.text} a day`, spoken: bottles.spoken } : bottles : plain(averages ? "–" : "No amounts")}
+      note={joined(plain(`${feeding.bottle_count} ${feeding.bottle_count === 1 ? "bottle" : "bottles"}${averages ? " in all" : ""}`), averages && inAll)} />}
+    {single && feeding.timed_breast_feeds > 0 && <Row label="Nursing" spoken="Nursing" onPress={() => open("feeding", "Breast")} value={plain(duration(feeding.breast_minutes))}
+      note={plain(`${feeding.timed_breast_feeds} timed ${feeding.timed_breast_feeds === 1 ? "feed" : "feeds"}`)} />}
+    {diapers.count > 0 && single && <Row label="Diapers" spoken="Diapers" onPress={() => open("diaper")} value={plain(String(diapers.count))}
+      note={joined(plain([`${diapers.pee} pee`, `${diapers.poo} poo`, diapers.dry > 0 && `${diapers.dry} dry`].filter(Boolean).join(", ")),
+        isToday && lastAt(rows, childId, now, (row) => row.kind === "diaper" && (row.data.type === "wet" || row.data.type === "both"), "wet diaper", "pee"))} />}
+    {diapers.count > 0 && !single && <Row label="Wet diapers" spoken={averages ? "Wet diapers per day" : "Wet diapers"} onPress={() => open("diaper", "Pee")}
       value={averages ? perDay(wetPerDay) : plain(String(diapers.pee))}
-      note={averages ? logged(diapers.days_logged, diapers.days_total) : rolling ? joined(lastAt(rows, childId, now, (row) => row.kind === "diaper" && (row.data.type === "wet" || row.data.type === "both"), "wet diaper")) : undefined} />}
+      note={averages ? logged(diapers.days_logged, diapers.days_total) : undefined} />}
     {sleep.total_minutes + sleep.open.length > 0 && <Row label="Sleep" spoken={averages ? "Sleep per day" : "Sleep"} onPress={() => open("sleep")}
       value={averages ? perDay(sleep.average_minutes_per_day, duration) : plain(duration(sleep.total_minutes))}
       note={joined(averages && logged(sleep.days_logged, sleep.days_total), sleep.longest_minutes > 0 && plain(`longest ${duration(sleep.longest_minutes)}`), sleeping && plain("sleeping now"))} />}
     {!!mix && <View style={{ gap: 6, paddingTop: 4 }}>
       <Copy kind="label">Feeding mix</Copy>
-      <SplitBar colors={mixColors} values={mix.values} label={[mix.spoken, bottles && `Bottles: ${bottles.spoken}${averages ? " a day" : ""}`].filter(Boolean).join(". ")} />
+      <SplitBar colors={mixColors} values={mix.values} label={mix.spoken} />
       <Legend colors={mixColors} items={mix.items} />
       {/* The bar's label already says it. */}
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <Copy numeric kind="small" tone="muted">{["By number of feeds", bottles && `bottles ${bottles.text}${averages ? " a day" : ""}`].filter(Boolean).join(" · ")}</Copy>
+        <Copy numeric kind="small" tone="muted">By number of feeds</Copy>
       </View>
     </View>}
+  </Card>;
+}
+
+/** The last 24 hours beside today, in one card. Its numbers come with today's, so nothing lands late. */
+export function StatsLast24({ stats, today, timeZone }: { stats?: CareStats; today: string; timeZone?: string | null }) {
+  const line = stats && last24(stats);
+  if (stats && !line) return null;
+  const at = (iso: string) => new Date(iso),
+    when = stats ? `${dayTitle(recordDay(at(stats.range.start).toISOString(), timeZone), today)} ${clockIn(at(stats.range.start), timeZone)} to ${clockIn(at(stats.range.end), timeZone)}` : "",
+    text = line?.text ?? "Couldn’t be read just now. Pull down to try again.";
+  return <Card>
+    <View accessible accessibilityLabel={["Last 24 hours", line?.spoken ?? text, when].filter(Boolean).join(". ")} style={{ gap: 4 }}>
+      <Copy kind="label">Last 24 hours</Copy>
+      <Copy numeric>{text}</Copy>
+      {!!when && <Copy numeric kind="small" tone="muted">{when}</Copy>}
+    </View>
   </Card>;
 }
