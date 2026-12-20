@@ -25,13 +25,13 @@ from app.models.identity import AppUser
 
 CAREGIVER_KINDS = frozenset({
     "feeding", "sleep", "diaper", "routine", "event", "contraction", "kick_session",
-    "pumping", "medicine", "temperature", "growth", "milestone", "custom",
+    "pumping", "medicine", "temperature", "growth", "milestone", "custom", "spit_up",
 })
-# A caregiver reads a diaper's log but never its photos, which can be intimate or clinical (#977), nor an event's
+# A caregiver reads a diaper's or spit-up's log but never its photos, which can be intimate or clinical (#977), nor an event's
 # papers and photos, which are checkup summaries and vaccine cards (#987). A milestone's photos and a moment are the
 # family's, and reach a caregiver only on the entries a parent also shows them (#988). A bottle's photos are the parents',
 # as a diaper's are, until a later choice shows them (#1242).
-CAREGIVER_PHOTO_KINDS = CAREGIVER_KINDS - {"diaper", "event", "milestone", "feeding"}
+CAREGIVER_PHOTO_KINDS = CAREGIVER_KINDS - {"diaper", "spit_up", "event", "milestone", "feeding"}
 HIDDEN_PHOTO_KINDS = CAREGIVER_KINDS - CAREGIVER_PHOTO_KINDS
 
 

@@ -31,12 +31,13 @@ DEFAULT_SOURCE_TITLE = "Saved source"
 Kind = Literal[
     "source", "journal", "feeding", "sleep", "diaper", "routine", "question", "collection",
     "event", "contraction", "kick_session", "pumping", "medicine", "temperature", "growth",
-    "milestone", "custom",
+    "milestone", "custom", "spit_up",
 ]
-# Writable only after migration 055 widens ck_baby_record_kind, and never by an older client.
+# Writable only after migration 055 widens ck_baby_record_kind, and never by an older client. `spit_up` also needs 079,
+# which lifecycle.kind_storable reads from the constraint itself, since the setting was already on before it.
 NEW_KINDS = (
     "event", "contraction", "kick_session", "pumping", "medicine", "temperature", "growth",
-    "milestone", "custom",
+    "milestone", "custom", "spit_up",
 )
 V1_KINDS = tuple(kind for kind in get_args(Kind) if kind not in NEW_KINDS)
 Revision = Annotated[int, Field(strict=True, ge=1, le=2_147_483_647)]
@@ -703,6 +704,22 @@ class DiaperData(DomainModel):
         return self
 
 
+class SpitUpData(DomainModel):
+    """What came back up, as the parent saw it. Kept beside what she drank and never taken off it."""
+
+    type: Literal["spit_up", "vomit"]
+    # How much of the feed, by eye. Never an amount, so nothing can subtract it.
+    size: Literal["small", "half", "most"]
+    # The feed it followed. Checked when set or changed (lifecycle.check_spit_up); that feed can be deleted later.
+    feed_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    bile: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    blood: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    # Photos to show the doctor, kept and hidden from caregivers as a diaper's are (HIDDEN_PHOTO_KINDS).
+    attachment_ids: list[UUID] = Field(
+        default_factory=list, max_length=20, exclude_if=lambda value: not value
+    )
+
+
 class RoutineItem(DomainModel):
     id: str = Field(min_length=1, max_length=80)
     label: str = Field(min_length=1, max_length=500)
@@ -1284,6 +1301,7 @@ DATA_MODELS = {
     "growth": GrowthData,
     "milestone": MilestoneData,
     "custom": CustomData,
+    "spit_up": SpitUpData,
 }
 # Where each kind that ends later keeps its end. Feeds are absent: clock differences
 # between phones can put a finish before a start, and the reducer owns that.

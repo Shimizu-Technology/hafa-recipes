@@ -140,7 +140,7 @@ class WorldTools:
             if name == "milestones":
                 records = [("milestone", row) for row in result.get("milestones", [])]
             else:
-                records = [(kind, result.get(kind) or {}) for kind in ("feeding", "diaper", "sleep")]
+                records = [(kind, result.get(kind) or {}) for kind in ("feeding", "diaper", "sleep", "spit_up")]
                 records.append(("feeding", (result.get("feeding") or {}).get("previous") or {}))
             self._entries([{"id": row["record_id"], "kind": kind, "title": row.get("title") or kind}
                            for kind, row in records if row.get("record_id")])

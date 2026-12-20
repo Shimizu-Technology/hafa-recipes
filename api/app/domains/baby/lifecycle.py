@@ -155,6 +155,48 @@ async def validate_relations(db, owner, generation, child_id, data, *, record_id
 
 
 BOTTLE_LINK = "Choose a formula bottle for the same baby"
+SPIT_UP_LINK = "Choose a feed of the same baby"
+
+
+async def linked_here(db, owner, generation, link, refusal):
+    """The live record a link names, readable to this person and in the space being saved to; else a 422."""
+    try:
+        identifier = UUID(str(link))
+        if not getattr(owner, "enabled", False):
+            return await owned(db, BabyRecord, owner, generation, identifier)
+        source = await owner.row(db, BabyRecord, identifier)
+    except (HTTPException, ValueError):
+        raise HTTPException(422, refusal) from None
+    if source.space_id != owner.target.id:
+        raise HTTPException(422, refusal)
+    return source
+
+
+async def kind_storable(db, kind):
+    """Whether the database takes this kind yet. `spit_up` waits for migration 079; its check would refuse the row."""
+    return kind != "spit_up" or bool(await db.scalar(text("""SELECT EXISTS(SELECT 1 FROM pg_constraint
+        WHERE conrelid=to_regclass('public.baby_records') AND conname='ck_baby_record_kind'
+        AND pg_get_constraintdef(oid) LIKE '%spit_up%')""")))
+
+
+async def check_spit_up(db, owner, generation, kind, child_id, data, *, row=None):
+    """A spit-up is a born baby's, and the feed it followed is a live feed of the same baby in the same space.
+
+    As `check_from_bottle`, an edit checks only what it changes, so one whose feed was deleted since still saves.
+    """
+    if kind != "spit_up":
+        return
+    if row is None or child_id != row.child_id:
+        child = await owned(db, BabyChild, owner, generation, child_id) if child_id else None
+        # Already that day somewhere: a phone's date can be ahead of the server's.
+        if child is None or child.birth_date is None or child.birth_date > (now() + timedelta(hours=14)).date():
+            raise HTTPException(422, "Choose a baby who's been born")
+    link = data.get("feed_id")
+    if not link or (row is not None and str(link) == str(row.data.get("feed_id"))):
+        return
+    feed = await linked_here(db, owner, generation, link, SPIT_UP_LINK)
+    if feed.kind != "feeding" or feed.child_id != child_id:
+        raise HTTPException(422, SPIT_UP_LINK)
 
 
 async def check_from_bottle(db, owner, generation, child_id, data, *, record_id, stored=None):
@@ -166,16 +208,7 @@ async def check_from_bottle(db, owner, generation, child_id, data, *, record_id,
     link = data.get("from_bottle")
     if not link or (stored is not None and str(link) == str(stored)):
         return
-    try:
-        identifier = UUID(str(link))
-        if getattr(owner, "enabled", False):
-            source = await owner.row(db, BabyRecord, identifier)
-            if source.space_id != owner.target.id:
-                raise HTTPException(422, BOTTLE_LINK)
-        else:
-            source = await owned(db, BabyRecord, owner, generation, identifier)
-    except (HTTPException, ValueError):
-        raise HTTPException(422, BOTTLE_LINK) from None
+    source = await linked_here(db, owner, generation, link, BOTTLE_LINK)
     source_data = source.data if isinstance(source.data, dict) else {}
     if (str(source.id) == str(record_id) or source.kind != "feeding"
             or str(source.child_id or "") != str(child_id or "") or source_data.get("method") != "bottle"
@@ -208,7 +241,8 @@ async def space_relations(db, access, child_id, data, *, record_id, kind):
         personal_journal = kind == "journal" and target.space.kind == "personal"
         if child.space_id != target.id and not personal_journal:
             if kind in {"feeding", "sleep", "diaper", "contraction", "kick_session", "pumping",
-                        "medicine", "temperature", "growth", "milestone", "custom", "routine", "event", "question", "import"}:
+                        "medicine", "temperature", "growth", "milestone", "custom", "spit_up", "routine", "event",
+                        "question", "import"}:
                 # Reuse the moved-row protocol so queued care can retarget to its child.
                 await access.row(db, BabyChild, child_id, write=True)
             raise HTTPException(422, "Related items must be in the same Baby space")

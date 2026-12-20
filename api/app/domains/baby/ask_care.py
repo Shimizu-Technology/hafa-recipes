@@ -76,6 +76,9 @@ def care_details(kind, data, at, zone):
         return (IN_PROGRESS if running_feed(data) else LOGGED), feed_details(data)
     if kind == "diaper":
         return LOGGED, {"type": text_in(data, "type")}
+    if kind == "spit_up":
+        return LOGGED, {"type": text_in(data, "type"), "size": text_in(data, "size"),
+                        "bile": data.get("bile") is True, "blood": data.get("blood") is True}
     stop = sleep_end(data)
     if stop is None:
         return IN_PROGRESS, {}
@@ -95,7 +98,7 @@ async def newest_care(db, owner, generation, child, at, kind, *, count=1):
 
 
 async def latest_care(tools, db, owner, child, at, cite):
-    """The newest feed, diaper and sleep, each cited. A feed still going also gives the newest finished one."""
+    """The newest feed, diaper, sleep and spit-up, each cited. A feed still going also gives the newest finished one."""
     result = {"child_id": str(child) if child else None, "time_zone": zone_name(tools.zone),
               "now": at.astimezone(tools.zone).isoformat(timespec="minutes"), "coverage": LATEST_COVERAGE}
     for kind in CARE_KINDS:
@@ -173,7 +176,7 @@ def total_sources(tools, child, rows, stats_range):
             data = row.data if isinstance(row.data, dict) else {}
             at, summary = row.occurred_at.astimezone(tools.zone).isoformat(), care_summary(row)
             tools.citable.setdefault(str(row.id), {
-                "id": str(row.id), "title": kind.capitalize(), "kind": kind, "occurred_at": at,
+                "id": str(row.id), "title": kind.replace("_", "-").capitalize(), "kind": kind, "occurred_at": at,
                 "revision": row.revision, "child_id": str(child) if child else None, "excerpt": summary, "partial": False,
                 "source_url": None, "evidence_type": data.get("provenance", "caregiver_observation"),
             })
@@ -214,6 +217,8 @@ async def range_totals(tools, db, owner, child, stats_range):
             "status": LOGGED if result["diapers"]["count"] else NONE_LOGGED,
             "finished_days_with_nothing_logged": gaps("diapers", "count", days),
         },
+        # No list of days with nothing logged, as the others have: most days have none to log.
+        "spit_ups": {"status": LOGGED if result["spit_ups"]["count"] else NONE_LOGGED},
         "sleep": {
             "status": (LOGGED if result["sleep"]["sleeps"] else IN_PROGRESS if result["sleep"]["open"]
                        else END_NOT_USABLE if result["sleep"]["unusable"] else NONE_LOGGED),

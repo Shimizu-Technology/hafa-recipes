@@ -274,6 +274,8 @@ async def clean_links(db, access, row, source, batch_ids):
         if data.get("from_bottle") == str(row.id):
             # A leftover feed keeps what she drank; only its link to a bottle now in another space goes.
             data.pop("from_bottle")
+        if data.get("feed_id") == str(row.id):
+            data.pop("feed_id")
         if data != related.data:
             related.data, related.revision, related.updated_at = data, related.revision + 1, now()
             await touch(related, source)
@@ -384,7 +386,7 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
                 BabyRecord.space_id == destination.id, BabyRecord.deleted_at.is_(None)))) | set(batch_ids)
             data[key] = [value for value in data[key] if UUID(value) in readable]
     for key, identifier in (("event_id", data.get("event_id")), ("from_visit", data.get("from_visit")),
-                            ("from_bottle", data.get("from_bottle")),
+                            ("from_bottle", data.get("from_bottle")), ("feed_id", data.get("feed_id")),
                             ("suggested_category", (data.get("suggested_category") or {}).get("collection_id"))):
         if identifier and UUID(identifier) not in batch_ids:
             related = await db.get(BabyRecord, UUID(identifier))

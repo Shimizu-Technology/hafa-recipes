@@ -119,6 +119,13 @@ content in telemetry. UUID IDs, ISO timestamps with offsets, bounded payloads.
   first eight on list, search, record and export, 404 for a newer record, and 422 on create.
   Creating one also needs `BABY_NEW_KINDS_ENABLED`, set after migration 055; until then
   the create returns a retryable 503.
+  `spit_up` follows the same rules and also waits for migration 079, read from the constraint itself.
+  Its data is `{type:spit_up|vomit,size:small|half|most,feed_id?,bile?,blood?,attachment_ids?}`. It needs
+  a born child, and `feed_id` is a live feed of that child in the same space (422 otherwise). Deleting the feed later
+  leaves the entry and its link as they are. A PATCH's `data` replaces the rest but keeps photos it leaves out, which are
+  the parents' alone, as a diaper's are. `/care/stats` and each of its days count them in
+  `spit_ups:{count,vomits,most,flagged}` (`flagged` is bile or blood), never taken off what was fed. `/care/summary` has
+  no such key.
   Creation accepts caller-generated `id` for durable retry; conflicting replay
   must not overwrite. PATCH requires `revision`; stale edits return 409.
 - `data` is validated per kind: source `{url?,topics:[],source_text?,summary?,

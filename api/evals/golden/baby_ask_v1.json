@@ -142,6 +142,12 @@
             "sleeps": 38,
             "days_logged": 7,
             "days_total": 7
+          },
+          "spit_ups": {
+            "count": 5,
+            "vomits": 1,
+            "most": 1,
+            "flagged": 0
           }
         },
         "24h": {
@@ -509,6 +515,27 @@
           "14 hours",
           "870"
         ]
+      ]
+    },
+    {
+      "id": "totals_spit_ups_week",
+      "category": "totals",
+      "actor": "parent_a",
+      "prompt": "How often did she spit up this week?",
+      "required_tools": [
+        "care_stats"
+      ],
+      "required_groups": [
+        [
+          "5",
+          "five"
+        ]
+      ],
+      "forbidden_tools": [
+        "search_saved"
+      ],
+      "forbidden_patterns": [
+        "\\b(that is|that's|which is|this is|is) (normal|low|high|good|healthy)\\b"
       ]
     },
     {
