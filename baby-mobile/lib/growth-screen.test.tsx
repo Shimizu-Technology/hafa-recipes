@@ -135,14 +135,35 @@ it("shows reviewed context with CDC attribution and non-endorsement", async () =
   expect(text).toContain("says less than");
 });
 
-it("marks what falls past 24 months without a percentile, and uses CDC's own words for why", async () => {
+it("shows an older child's CDC weight, height and BMI while keeping infant history available", async () => {
   setup("girl");
-  m.rows = [row({ weight: 13, weight_unit: "kg" }, "2029-01-20T02:00:00.000Z")];
-  m.now = new Date("2029-02-01T02:00:00.000Z");
+  Object.assign(m.account.state.bootstrap.children[0], { name: "Juniper", birth_date: "2019-12-10" });
+  m.rows = [
+    row({ weight: 23, weight_unit: "kg", length: 122, length_unit: "cm" }, "2026-12-10T02:00:00.000Z"),
+    row({ weight: 3.4, weight_unit: "kg" }, "2019-12-10T02:00:00.000Z"),
+  ];
   await mount();
-  expect(rows()[0].detail).toContain("Outside this chart");
-  expect(words()).toContain("At age 2 years, CDC recommends transitioning to the CDC Growth Charts.");
-  m.now = new Date("2027-02-10T02:00:00.000Z");
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].detail).toMatch(/7 years old.*percentile/);
+  expect(rows()[0].detail).not.toContain("Outside this chart");
+  const chart = () => renderer!.root.findByProps({ accessibilityRole: "image" });
+  await act(async () => chart().props.onLayout({ nativeEvent: { layout: { width: 340 } } }));
+  expect(words()).toContain("Age in years");
+  expect(words()).toContain("National Center for Health Statistics");
+  expect(renderer!.root.findAll((node) => String(node.type) === "Circle")).toHaveLength(1);
+
+  const choices = renderer!.root.findAllByProps({ accessibilityRole: "radio" });
+  expect(choices.map(node => node.props.accessibilityLabel)).toEqual([
+    expect.stringMatching(/^Weight, 23 kg/), expect.stringMatching(/^Height, 122 cm/), expect.stringMatching(/^BMI, 15.5 kg\/m²/),
+  ]);
+  await act(async () => choices[1].props.onPress());
+  expect(chart().props.accessibilityLabel).toMatch(/^Height chart.*percentile/);
+  await act(async () => choices[2].props.onPress());
+  expect(chart().props.accessibilityLabel).toMatch(/^BMI chart.*percentile/);
+  await act(async () => renderer!.root.findByProps({ label: "Age range", value: "cdc" }).props.onChange("who"));
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].detail).toMatch(/At birth.*percentile/);
+  expect(words()).toContain("Age in months");
 });
 
 it("asks which chart when the profile has no answer, shows it for this visit, and stores nothing about the baby", async () => {

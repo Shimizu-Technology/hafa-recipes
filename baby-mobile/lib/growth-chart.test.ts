@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-import { ageMonths, chartFromChild, leadingGrowth, curve, latestChange, plottedIn, growthNotes, lmsAt, measuredOn, normalCdf, percentile, percentileWords, visibleGrowthNotes, whoGrowth, zScore, type ChartSex, type Measure } from "./growth-chart";
+import { ageMonths, cdcGrowthSource, chartFromChild, leadingGrowth, curve, latestChange, plottedIn, growthNotes, lmsAt, measuredOn, normalCdf, percentile, percentileWords, referenceFor, visibleGrowthNotes, whoGrowth, zScore, type ChartSex, type Measure } from "./growth-chart";
 import type { BabyRecord } from "./models";
 
 const row = (data: Record<string, unknown>, at: string, child = "baby") =>
@@ -43,7 +43,7 @@ describe("CDC's own columns", () => {
       for (const line of whoGrowth.charts[sex][measure]) {
         const [month, L, M, S, ...printed] = line;
         printed.forEach((value, index) => expect(zScore(value, { L, M, S })).toBeCloseTo(z[index], 2));
-        expect(lmsAt(sex, measure, month)).toEqual({ L, M, S });
+        expect(lmsAt(sex, measure, month, "who")).toEqual({ L, M, S });
       }
     }
   });
@@ -56,6 +56,52 @@ describe("CDC's own columns", () => {
     expect(curve("boys", "weight", 50, "kg")[6]).toEqual({ months: 6, value: 7.934 });
     expect(curve("boys", "length", 50, "in")[0].value).toBeCloseTo(49.8842 / 2.54, 6);
     expect(curve("boys", "weight", 98, "lb")[0].value).toBeCloseTo(4.419354 / 0.45359237, 6);
+  });
+});
+
+describe("CDC growth from age two", () => {
+  it.each([
+    ["weight", 28.97979428, 22.86804258, "kg"],
+    ["length", 129.1126986, 121.7616844, "cm"],
+    ["bmi", 18.34873428, 15.45356545, "kg/m²"],
+  ] as const)("matches the published girls' %s columns at 84.5 months", (measure, p90, median, unit) => {
+    expect(percentile("girls", measure, 84.5, median)).toBeCloseTo(50, 4);
+    expect(percentile("girls", measure, 84.5, p90)).toBeCloseTo(90, 1);
+    expect(curve("girls", measure, 90, unit, "cdc").find(row => row.months === 84.5)?.value).toBe(p90);
+  });
+
+  it("uses the second birthday as the cutoff and includes the twentieth birthday", () => {
+    const birth = "2019-12-01";
+    expect(referenceFor("weight", ageMonths(birth, "2021-11-30"))).toBe("who");
+    expect(ageMonths(birth, "2021-12-01")).toBe(24);
+    expect(lmsAt("girls", "weight", 24.25)?.M).toBeCloseTo((12.05503983 + 12.13455523) / 2, 8);
+    expect(lmsAt("boys", "weight", 24)?.M).toBe(12.6707633);
+    expect(referenceFor("head", 24)).toBeNull();
+    expect(referenceFor("bmi", 23.99)).toBeNull();
+    expect(lmsAt("girls", "bmi", ageMonths(birth, "2039-12-01"))?.M).toBe(21.71699934);
+    expect(lmsAt("girls", "bmi", ageMonths(birth, "2039-12-02"))).toBeNull();
+  });
+
+  it("uses both readings from one child and entry for BMI, with metric or US units", () => {
+    const child = { id: "juniper", birth_date: "2019-12-01" };
+    const rows = [
+      row({ weight: 23, weight_unit: "kg", length: 122, length_unit: "cm" }, "2026-12-01T12:00:00Z", child.id),
+      row({ weight: 23 / 0.45359237, weight_unit: "lb", length: 122 / 2.54, length_unit: "in" }, "2026-12-02T12:00:00Z", child.id),
+      row({ weight: 23, weight_unit: "kg" }, "2026-12-03T12:00:00Z", child.id),
+      row({ length: 122, length_unit: "cm" }, "2026-12-03T12:00:00Z", child.id),
+      row({ weight: 9, weight_unit: "kg", length: 74, length_unit: "cm" }, "2021-01-01T12:00:00Z", child.id),
+      row({ weight: 23, weight_unit: "kg", length: 125, length_unit: "cm" }, "2026-12-04T12:00:00Z", "sibling"),
+    ];
+    const points = measuredOn(rows, child, "girls", "bmi", "Pacific/Guam");
+    expect(points).toHaveLength(2);
+    for (const point of points) {
+      expect(point.metric).toBeCloseTo(23 / 1.22 ** 2, 8);
+      expect(point).toMatchObject({ text: "15.5 kg/m²", onChart: true });
+      expect(point.percentile).toBeCloseTo(50, 0);
+    }
+    expect(percentileWords(99, "cdc")).toBe("Above the 97th percentile line");
+    expect(percentileWords(1, "cdc")).toBe("Below the 3rd percentile line");
+    expect(cdcGrowthSource.files.bmi).toBe("https://www.cdc.gov/growthcharts/data/zscore/bmiagerev.csv");
   });
 });
 
@@ -81,7 +127,7 @@ describe("the words", () => {
     expect(growthNotes.cdc.attribution).toContain("Source: CDC");
     expect(growthNotes.cdc.attribution).toContain("available for free on CDC's website");
     expect(growthNotes.cdc.non_endorsement).toContain("does not imply endorsement");
-    for (const line of [...growthNotes.cdc.lines, growthNotes.cdc.after_two]) expect(line.url).toMatch(/^https:\/\/www\.cdc\.gov\//);
+    for (const line of growthNotes.cdc.lines) expect(line.url).toMatch(/^https:\/\/www\.cdc\.gov\//);
   });
 });
 
@@ -108,8 +154,8 @@ describe("a baby's measurements", () => {
     expect(point.day).toBe("2026-12-11");
     expect(point.months).toBeCloseTo(1 / 30.4375, 6);
   });
-  it("gives no percentile outside the chart: before birth, past 24 months, or with no chart chosen", () => {
-    const rows = [row({ weight: 3, weight_unit: "kg" }, "2026-12-01T02:00:00.000Z"), row({ weight: 13, weight_unit: "kg" }, "2029-01-01T02:00:00.000Z")];
+  it("gives no percentile outside the chart: before birth, past 20 years, or with no chart chosen", () => {
+    const rows = [row({ weight: 3, weight_unit: "kg" }, "2026-12-01T02:00:00.000Z"), row({ weight: 55, weight_unit: "kg" }, "2047-01-01T02:00:00.000Z")];
     const points = measuredOn(rows, child, "girls", "weight", "Pacific/Guam");
     expect(points.map((point) => point.percentile)).toEqual([null, null]);
     expect(points.map((point) => point.onChart)).toEqual([false, false]);
