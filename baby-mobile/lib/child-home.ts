@@ -13,7 +13,7 @@ export function olderCareChild(child: Pick<Child, "birth_date">, today: Date) {
   return atLeastMonthsOld(child, today, 48);
 }
 
-function atLeastMonthsOld(child: Pick<Child, "birth_date">, today: Date, months: number) {
+export function atLeastMonthsOld(child: Pick<Child, "birth_date">, today: Date, months: number) {
   const [year, month, date] = (child.birth_date ?? "").split("-").map(Number);
   if (!year || !month || !date) return false;
   return (today.getFullYear() - year) * 12 + today.getMonth() + 1 - month - (today.getDate() < date ? 1 : 0) >= months;

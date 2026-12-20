@@ -18,7 +18,7 @@ export const unassignedFilters: readonly { label: string; value: UnassignedFilte
 export const unassignedFilter = (value?: string): UnassignedFilter => value === "photos" || value === "care" ? value : "all";
 
 /** Logs about a baby. Contractions, kicks and her own trackers are about the pregnancy, so they never go to a child. */
-const careKinds = new Set<BabyRecord["kind"]>(["feeding", "sleep", "diaper", "pumping", "medicine", "temperature", "growth", "milestone", "custom"]);
+const careKinds = new Set<BabyRecord["kind"]>(["feeding", "sleep", "diaper", "spit_up", "pumping", "medicine", "temperature", "growth", "milestone", "custom"]);
 
 export interface UnassignedEntries {
   /** Ones this parent can open and give a baby in their own space, newest first. */

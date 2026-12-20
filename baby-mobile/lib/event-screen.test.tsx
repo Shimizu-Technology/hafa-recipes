@@ -2,14 +2,14 @@ import { testWords } from "./test-log";
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type Mutation } from "./models";
+import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type Mutation, type RecordPage } from "./models";
 
-const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, compactTitle: undefined as boolean | undefined, push: vi.fn(), back: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, reader: undefined as Promise<boolean> | undefined, toast: vi.fn(), alerts: [] as any[], ids: 0 }));
+const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, compactTitle: undefined as boolean | undefined, push: vi.fn(), back: vi.fn(), replace: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, reader: undefined as Promise<boolean> | undefined, toast: vi.fn(), alerts: [] as any[], ids: 0, focus: false }));
 vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: (...args: unknown[]) => mock.alerts.push(args) }, AppState: { addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { isScreenReaderEnabled: () => mock.reader ?? Promise.resolve(false) }, Platform: { OS: "ios" }, Modal: "Modal", ScrollView: "ScrollView" }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
 vi.mock("@/components/tab-stack", () => import("../components/tab-stack"));
-vi.mock("expo-router", () => ({ useNavigation: () => ({ getState: () => mock.nav, addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), Stack: { Screen: ({ options }: any) => options?.unstable_headerRightItems?.()[0]?.element ?? null }, useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: mock.push, back: mock.back, dismiss: mock.dismiss, canDismiss: () => true, dismissTo: mock.dismissTo } }));
+vi.mock("expo-router", () => ({ useFocusEffect: (effect: React.EffectCallback) => React.useEffect(() => mock.focus ? effect() : undefined, [effect]), useNavigation: () => ({ getState: () => mock.nav, addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), Stack: { Screen: ({ options }: any) => options?.unstable_headerRightItems?.()[0]?.element ?? null }, useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: mock.push, back: mock.back, replace: mock.replace, dismiss: mock.dismiss, canDismiss: () => true, dismissTo: mock.dismissTo } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image", () => ({ Image: "Image" }));
@@ -46,6 +46,7 @@ import { openEvent } from "@/components/event-row";
 import { EventFields } from "../components/event-fields";
 import Edit from "../app/edit";
 import { expectNothingAboveMoves } from "./expect-ui07";
+import { carePollMs } from "./today-care";
 
 const guam = "Pacific/Guam";
 let renderer: ReactTestRenderer | undefined;
@@ -77,7 +78,7 @@ const tapEdit = () => act(async () => { await sheetItem("Edit").props.onPress();
 /** Opens the event in the editor and taps Delete event at the bottom (#1054). */
 const editorDelete = async (params: Record<string, string>) => { mock.params = { kind: "event", ...params }; await mount(Edit); await press("Button", "Delete event"); };
 // Event fixtures are in November 2026; relative labels must not depend on the run date.
-beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.alerts = []; mock.ids = 0; mock.nav = undefined; mock.reader = undefined; });
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.alerts = []; mock.ids = 0; mock.nav = undefined; mock.reader = undefined; mock.focus = false; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it.each([true, false])("keeps the recorded Guam checkup date in Los Angeles detail (all day %s)", async all_day => {
@@ -2313,4 +2314,242 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
 
 it.each([{ clinician_age: "12w6d" }, { attendees: ["Aunt"] }])("keeps an unnamed test draft with only visit details %j", data => {
   expect(testWords({ ...event(data), title: "", body: "", files: [] } as EditorDraft)).toBe(true);
+});
+
+it("records a backdated spit-up from the editor offline with the same-child feed and note", async () => {
+  const at = "2026-11-04T11:30:00.000Z";
+  const feed = (id: string, child_id: string, occurred_at: string) =>
+    optimisticRecord({ id, kind: "feeding", title: "Bottle", body: "", child_id, occurred_at, data: { method: "bottle", amount: 90, unit: "ml" } });
+  setup([feed("before", "baby", "2026-11-04T11:15:00Z"), feed("later", "baby", "2026-11-04T12:00:00Z"),
+    feed("other-child", "sibling", "2026-11-04T11:29:00Z")], false);
+  mock.baby.state.bootstrap.children[0] = { id: "baby", name: "Juniper", birth_date: "2026-10-05", revision: 1 };
+  mock.params = { kind: "spit_up", child: "baby" };
+  await mount(Edit);
+  await act(async () => found("DateField", props => props.label === "Date and time").props.onChange(at));
+  await act(async () => found("Chips", props => props.label === "How much did it look like?").props.onChange("half"));
+  await act(async () => found("Field", props => props.label === "Note (optional)").props.onChange("After burping"));
+  await press("Button", "Save spit-up");
+  const saved = mock.baby.state.outbox.find((change: Mutation) => change.type === "save");
+  expect(saved?.record).toMatchObject({ kind: "spit_up", child_id: "baby", occurred_at: at, body: "After burping",
+    data: { type: "spit_up", size: "half", feed_id: "before" } });
+  expect(mock.back).toHaveBeenCalled();
+});
+
+it("keeps a reopened spit-up draft that holds only its choices, with no note or photo", async () => {
+  const b = setup([], false);
+  mock.baby.state.bootstrap.children[0] = { id: "baby", name: "Juniper", birth_date: "2026-10-05", revision: 1 };
+  const kept = () => Object.values(b.state.drafts).find((d: any) => d?.kind === "spit_up") as any;
+  mock.params = { kind: "spit_up", child: "baby" };
+  await mount(Edit);
+  await act(async () => found("Chips", props => props.label === "How much did it look like?").props.onChange("half"));
+  await act(async () => renderer!.unmount());
+  await act(async () => { await b.pendingWrites?.(); await new Promise(resolve => setTimeout(resolve, 500)); });
+  expect(kept()?.data).toMatchObject({ size: "half" });
+  for (let round = 0; round < 2; round++) {
+    mock.params = { kind: "spit_up", child: "baby" };
+    await mount(Edit);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 500)); });
+    await act(async () => renderer!.unmount());
+    await act(async () => { await b.pendingWrites?.(); await new Promise(resolve => setTimeout(resolve, 500)); });
+    expect(kept()?.data).toMatchObject({ size: "half" });
+  }
+});
+
+it("opens the recorded feed in the spit-up form, allows None, and shows AAP guidance for a flag", async () => {
+  setup([optimisticRecord({ id: "feed", kind: "feeding", title: "Bottle", body: "", child_id: "baby",
+    occurred_at: "2026-11-04T11:20:00Z", data: { method: "bottle", amount: 90, unit: "ml" } })], false);
+  mock.baby.state.bootstrap.children[0] = { id: "baby", name: "Juniper", birth_date: "2026-10-05", revision: 1 };
+  mock.params = { kind: "spit_up", child: "baby", feed: "feed" };
+  await mount(Edit);
+  const feedChoice = () => found("Row", props => props.title === "After which feed?");
+  expect(feedChoice().props.detail).toContain("Bottle");
+  expect(feedChoice().props).toMatchObject({ numericDetail: true, expanded: false });
+  await act(async () => feedChoice().props.onPress());
+  expect(feedChoice().props.expanded).toBe(true);
+  const none = found("Choice", p => p.label === "None");
+  expect(none.props.radio).toBe(true);
+  expect(none.parent!.props.style).toMatchObject({ paddingHorizontal: 16 });
+  await act(async () => found("Choice", props => props.label === "None").props.onPress());
+  await act(async () => found("Choice", props => props.label === "Blood").props.onPress());
+  expect(found("Copy", props => props.children === "Call your pediatrician now")).toBeDefined();
+  await act(async () => found("Chips", props => props.label === "How much did it look like?").props.onChange("small"));
+  await press("Button", "Save spit-up");
+  expect(mock.baby.state.outbox.find((change: Mutation) => change.type === "save")?.record.data).toEqual({ type: "spit_up", size: "small", feed_id: null, blood: true });
+  await acknowledgeSpitUpCall();
+  expect(mock.replace).toHaveBeenLastCalledWith({ pathname: "/record/[id]", params: { id: expect.any(String) } });
+});
+
+const acknowledgeSpitUpCall = () => act(async () => {
+  const [title, message, buttons] = mock.alerts.at(-1) ?? [];
+  expect(title).toBe("Call your pediatrician now");
+  expect(message).toContain("repeated forceful vomiting");
+  expect(mock.replace).not.toHaveBeenCalled();
+  buttons[0].onPress();
+});
+const spitEntry = (id: string, occurred_at: string, child_id: string | null = "baby") =>
+  optimisticRecord({ id, kind: "spit_up", child_id, occurred_at, title: "Spit-up", body: "", data: { type: "vomit", size: "half" } });
+const whenCall = () => found("Copy", props => props.children === "Call your pediatrician now");
+const spitType = () => found("Chips", props => props.label === "What happened?");
+const spitSize = () => found("Chips", props => props.label === "How much did it look like?");
+function openSpitUp(records: BabyRecord[] = [], online = false) {
+  const b = setup(records, online);
+  b.state.bootstrap.children = [{ id: "baby", name: "Juniper", birth_date: "2026-10-05", revision: 1 }];
+  mock.params = { kind: "spit_up", child: "baby" };
+  return b;
+}
+
+it("includes spit-up in the guidance when a non-forceful entry is marked green or yellow", async () => {
+  openSpitUp();
+  await mount(Edit);
+  await act(async () => found("Choice", p => p.label === "Green or yellow").props.onPress());
+  expect(whenCall()).toBeDefined();
+  expect(found("Copy", p => String(p.children).includes("green or yellow spit-up or vomit"))).toBeDefined();
+});
+
+it("keeps the editor Note and Photos controls in place when remote vomiting guidance arrives", async () => {
+  mock.focus = true;
+  const b = openSpitUp([], true);
+  let answer!: (page: RecordPage) => void;
+  const response = new Promise<RecordPage>(resolve => { answer = resolve; });
+  b.api.records = ({ kinds }: { kinds: string[] }) => kinds.includes("spit_up") ? response : Promise.resolve({ items: [], has_more: false });
+  await mount(Edit);
+  await act(async () => spitType().props.onChange("vomit"));
+  const note = () => found("Field", p => p.label === "Note (optional)");
+  const photos = () => found("Button", p => p.title === "Choose photos");
+  const rows = [spitEntry("a", "2026-11-07T23:00Z"), spitEntry("b", "2026-11-07T22:00Z")];
+  expect(whenCall()).toBeUndefined();
+  await expectNothingAboveMoves(renderer!, note, () => expectNothingAboveMoves(renderer!, photos, () => answer({ items: rows, total: 2, has_more: false })));
+  expect(whenCall()).toBeDefined();
+});
+
+it.each([false, true])("checks the eager remote window and the latest pending rows after saving (one pending: %s)", async pending => {
+  mock.focus = true;
+  const b = openSpitUp([], true);
+  const cachedView: BabyRecord[] = [];
+  // React is still showing the old provider snapshot during this save.
+  Object.defineProperty(b, "records", { value: cachedView });
+  let answer!: (page: RecordPage) => void;
+  const response = new Promise<RecordPage>(resolve => { answer = resolve; });
+  b.api.records = vi.fn(({ kinds }: { kinds: string[] }) => kinds.includes("spit_up") ? response : Promise.resolve({ items: [], has_more: false }));
+  await mount(Edit);
+  const readsBeforeChoosingVomit = b.api.records.mock.calls.filter(([query]: [{ kinds: string[] }]) => query.kinds.includes("spit_up")).length;
+  await act(async () => spitType().props.onChange("vomit"));
+  await act(async () => spitSize().props.onChange("half"));
+  const first = spitEntry("a", "2026-11-07T23:00Z"), second = spitEntry("b", "2026-11-07T22:00Z");
+  if (pending) await b.queue({ type: "save", id: "local-vomit", generation: 1, record: second, files: [] });
+  await press("Button", "Save spit-up");
+  expect(mock.alerts).toEqual([]);
+  const rows = pending ? [first] : [first, second];
+  await act(async () => answer({ items: rows, total: rows.length, has_more: false }));
+  await acknowledgeSpitUpCall();
+  expect(mock.replace).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "uuid-1" } });
+  expect(readsBeforeChoosingVomit).toBe(1);
+});
+
+it.each(["blood", "repeated vomiting"])("does not repeat the pediatrician alert on a note edit for %s", async reason => {
+  const entry = spitEntry("edit", "2026-11-07T23:00Z");
+  if (reason === "blood") entry.data = { ...entry.data, type: "spit_up", blood: true };
+  openSpitUp([entry, spitEntry("a", "2026-11-07T21:00Z"), spitEntry("b", "2026-11-07T22:00Z")]);
+  mock.params = { kind: "spit_up", id: entry.id };
+  await mount(Edit);
+  await act(async () => found("Field", p => p.label === "Note (optional)").props.onChange("After burping"));
+  await press("Button", "Save changes");
+  expect(mock.alerts).toEqual([]);
+  expect(mock.dismissTo).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: entry.id } });
+});
+
+it.each(["new bile flag", "new vomiting cluster"])("alerts on edit for a %s", async reason => {
+  const entry = spitEntry("edit", "2026-11-07T23:00Z");
+  entry.data = { ...entry.data, type: "spit_up", ...(reason === "new bile flag" && { blood: true }) };
+  openSpitUp([entry, spitEntry("a", "2026-11-07T21:00Z"), spitEntry("b", "2026-11-07T22:00Z")]);
+  mock.params = { kind: "spit_up", id: entry.id };
+  await mount(Edit);
+  await act(async () => {
+    if (reason === "new bile flag") found("Choice", p => p.label === "Green or yellow").props.onPress();
+    else spitType().props.onChange("vomit");
+  });
+  await press("Button", "Save changes");
+  expect(mock.dismissTo).not.toHaveBeenCalled();
+  await acknowledgeSpitUpCall();
+  expect(mock.dismissTo).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: entry.id } });
+});
+
+it.each(["timeout", "unreachable", "offline"])("finishes a vomit save from local rows with a pending read (%s)", async connection => {
+  vi.useRealTimers();
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-08T00:00:00Z"));
+  mock.focus = true;
+  const rows = [spitEntry("a", "2026-11-07T23:00Z"), spitEntry("b", "2026-11-07T22:00Z")];
+  const b = openSpitUp(rows, true);
+  b.api.records = ({ kinds }: { kinds: string[] }) => kinds.includes("spit_up") ? new Promise<RecordPage>(() => {}) : Promise.resolve({ items: [], has_more: false });
+  await mount(Edit);
+  await act(async () => { spitType().props.onChange("vomit"); spitSize().props.onChange("half"); });
+  if (connection === "unreachable") b.unreachable = true;
+  if (connection === "offline") b.online = false;
+  await press("Button", "Save spit-up");
+  if (connection === "timeout") {
+    expect(mock.alerts).toEqual([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  }
+  await acknowledgeSpitUpCall();
+  expect(mock.replace).toHaveBeenCalledOnce();
+});
+
+it("does not alert or navigate after leaving the editor during the vomiting read", async () => {
+  mock.focus = true;
+  const b = openSpitUp([], true);
+  let answer!: (page: RecordPage) => void;
+  const response = new Promise<RecordPage>(resolve => { answer = resolve; });
+  b.api.records = ({ kinds }: { kinds: string[] }) => kinds.includes("spit_up") ? response : Promise.resolve({ items: [], has_more: false });
+  await mount(Edit);
+  await act(async () => { spitType().props.onChange("vomit"); spitSize().props.onChange("half"); });
+  await press("Button", "Save spit-up");
+  expect(b.state.outbox).toHaveLength(1);
+  await act(async () => { renderer!.unmount(); renderer = undefined; });
+  await act(async () => answer({ items: [], total: 0, has_more: false }));
+  expect(mock.alerts).toEqual([]);
+  expect(mock.back).not.toHaveBeenCalled();
+  expect(mock.replace).not.toHaveBeenCalled();
+  expect(mock.dismissTo).not.toHaveBeenCalled();
+});
+
+it("reads feed and spit-up history on open without starting polling intervals", async () => {
+  mock.focus = true;
+  const b = openSpitUp([], true);
+  b.api.records = vi.fn().mockResolvedValue({ items: [], has_more: false });
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  await mount(Edit);
+  expect(b.api.records).toHaveBeenCalledWith(expect.objectContaining({ kinds: ["feeding"] }));
+  expect(b.api.records).toHaveBeenCalledWith(expect.objectContaining({ kinds: ["spit_up"] }));
+  expect(intervals.mock.calls.filter(([, delay]) => delay === carePollMs)).toHaveLength(0);
+});
+
+it("resumes a different day's spit-up draft with its original time clearly named", async () => {
+  const b = openSpitUp();
+  const kept = { ...spitEntry("kept", "2026-11-05T01:00:00Z"), files: [], body: "After burping" };
+  b.state.drafts["new:spit-up:baby"] = kept;
+  mock.params.day = "2026-11-03";
+  await mount(Edit);
+  expect(found("DateField", p => p.label === "Date and time").props.value).toBe(kept.occurred_at);
+  expect(found("Notice", p => String(p.children).includes("unfinished spit-up") && String(p.children).includes("Nov 5"))).toBeDefined();
+  expect(found("Field", p => p.label === "Note (optional)").props.value).toBe("After burping");
+});
+
+it.each(["Assign", "Edit"])("keeps the spit-up child picker visible after the first selection from %s", async route => {
+  const unassigned = { ...spitEntry("unassigned", "2026-11-05T01:00:00Z", null), revision: 1 };
+  const b = openSpitUp([unassigned]);
+  b.state.bootstrap.children.push({ id: "second", name: "Juniper", birth_date: "2026-10-06", revision: 1 });
+  mock.params = { kind: "spit_up", id: unassigned.id, ...(route === "Assign" && { assign: "1" }) };
+  const who = () => found("Chips", p => p.label === "Who is this for?");
+  await mount(Edit);
+  const options = who().props.options;
+  await expectNothingAboveMoves(renderer!, () => found("DateField", p => p.label === "Date and time"), () => who().props.onChange("baby"));
+  expect(who()?.props.value).toBe("baby");
+  expect(who().props.options).toEqual(options);
+  await act(async () => who().props.onChange("second"));
+  await press("Button", "Save changes");
+  const confirm = mock.alerts.at(-1)?.[2]?.at(-1);
+  expect(confirm).toBeDefined();
+  await act(async () => confirm.onPress());
+  expect(b.state.outbox).toContainEqual(expect.objectContaining({ assignment: true, record: expect.objectContaining({ id: unassigned.id, child_id: "second" }) }));
 });

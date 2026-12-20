@@ -19,8 +19,8 @@ describe("the one list of trackers", () => {
   it("starts each stage as EXACT_PLAN section 16's table says", () => {
     expect(on("expecting")).toEqual(["kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"]);
     // Growth too, from the birth: the hospital's measurements and every checkup's go on its chart (#978).
-    expect(on("born")).toEqual(["breast", "bottle", "diaper", "sleep", "growth", "milestone"]);
-    expect(ids(trackersFor("born"))).toEqual(["breast", "bottle", "diaper", "sleep", "kicks", "contractions", "pumping", "medicine", "temperature", "growth", "note", "custom", "feeling", "my_weight", "blood_pressure", "vitamins", "shot", "milestone"]);
+    expect(on("born")).toEqual(["breast", "bottle", "diaper", "sleep", "spit_up", "growth", "milestone"]);
+    expect(ids(trackersFor("born"))).toEqual(["breast", "bottle", "diaper", "sleep", "spit_up", "kicks", "contractions", "pumping", "medicine", "temperature", "growth", "note", "custom", "feeling", "my_weight", "blood_pressure", "vitamins", "shot", "milestone"]);
     expect(ids(panelTrackers("expecting"))).toEqual(["feeling", "my_weight", "blood_pressure", "vitamins"]);
   });
   it("turns Growth on when the baby is born, leaves it off if she turned it off, and changes nothing while expecting", () => {
@@ -225,7 +225,7 @@ describe("from the review of #543", () => {
   it("12: offers feeds, diapers, sleep, kicks and contractions in both stages, and her logs after birth", () => {
     for (const id of ["breast", "bottle", "diaper", "sleep", "kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"])
       expect(trackerById(id)!.offeredIn).toEqual(["expecting", "born"]);
-    expect(trackers.filter((tracker) => tracker.defaultOn.includes("born")).map((tracker) => tracker.id)).toEqual(["breast", "bottle", "diaper", "sleep", "growth", "milestone"]);
+    expect(trackers.filter((tracker) => tracker.defaultOn.includes("born")).map((tracker) => tracker.id)).toEqual(["breast", "bottle", "diaper", "sleep", "spit_up", "growth", "milestone"]);
     expect(trackers.filter((tracker) => tracker.defaultOn.includes("expecting")).map((tracker) => tracker.id)).toEqual(["kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"]);
     expect(panelTrackers("born").map((tracker) => tracker.id)).toEqual(expect.arrayContaining(["blood_pressure", "pumping", "custom"]));
   });

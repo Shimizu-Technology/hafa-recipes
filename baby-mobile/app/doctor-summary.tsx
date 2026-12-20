@@ -1,3 +1,4 @@
+import { spitUpCountsLine, spitUpFlags, spitUpLabel } from "../lib/spit-up";
 import { ApiError } from "../lib/api";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Linking, View, useWindowDimensions } from "react-native";
@@ -766,6 +767,7 @@ function SummaryReport() {
       {mePage || visitOnly ? null : ready && clinicOnly ? <Notice>Only completed checkup records are included. These dates haven’t started in your time zone, so there are no care totals yet.</Notice> : ready && stats ? <Section title="Totals">
         <Card>
           <Copy numeric>{`Feeds: ${stats.feeding.count}`}</Copy>
+          {!!stats.spit_ups?.count && <Copy numeric>{spitUpCountsLine(stats.spit_ups)}</Copy>}
           <Copy numeric>{`Diapers: ${stats.diapers.pee} pee · ${stats.diapers.poo} poo · ${stats.diapers.dry} dry`}</Copy>
           {stats.sleep.total_minutes > 0 && <Copy numeric>{`Sleep: ${duration(stats.sleep.total_minutes)}`}</Copy>}
           {stats.contractions.count > 0 && <Copy numeric>{`Contractions: ${stats.contractions.count}`}</Copy>}
@@ -792,7 +794,7 @@ function SummaryReport() {
           {list(rows.concerns, (row) => [when(row), privateRow(row) ? "Just me" : "", nonVideoPhotoWords(row), summaryWords(row).detail].filter(Boolean).join(". "), concernTitle)}
         </Section>}
         {rows.logNotes.length > 0 && <Section title="Notes on your logs">
-          {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), nonVideoPhotoWords(row), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
+          {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), row.kind === "spit_up" && spitUpFlags(row.data), nonVideoPhotoWords(row), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.kind === "spit_up" ? spitUpLabel(row.data) : row.data.label ?? kindWord(row.kind))}
         </Section>}
         {hospitalChoices}
         {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth)) && <Section title="Also on the page">

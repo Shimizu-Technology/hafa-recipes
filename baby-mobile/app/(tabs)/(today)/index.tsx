@@ -9,11 +9,11 @@ import { contractionLimit, runningContractions } from "../../../lib/contractions
 import { routineToday, routineReminderLabel } from "@/lib/today-routines";
 import { activeTimer } from "@/lib/feed-timer";
 import { runningFeed } from "@/lib/feed-reducer";
-import { dayKey, summaryLine } from "@/lib/tracker";
+import { dayKey, dayRange, recordDay, summaryLine } from "@/lib/tracker";
 import { dayOverlay } from "@/lib/care-summary";
 import { useCareSummary } from "@/lib/use-care-summary";
 import { Button, Card, Copy, Grouped, PressTarget, Icon, Notice, Row, Screen, radii, tap, typeScale, useColors, type IconName } from "@/components/ui";
-import { kindIcon } from "@/components/record-row";
+import { kindIcon, RecordRow } from "@/components/record-row";
 import { ChildFilter } from "@/components/child-filter";
 import { SyncMark, SyncStatus } from "@/components/sync-status";
 import { DueReminders } from "@/components/due-reminders";
@@ -31,7 +31,7 @@ import { LegacyTimer } from "@/components/feed-timer";
 import { QuickLog } from "@/components/quick-log";
 import { MoreLogs } from "@/components/more-logs";
 import { TrackerSuggestion } from "@/components/tracker-suggestion";
-import { trackerOn } from "../../../lib/trackers";
+import { trackerOnForChild } from "../../../lib/trackers";
 import { BabyAgeCard, PregnancyHero, TipSection, WeekDetails } from "@/components/tips";
 import { NextEvent } from "@/components/event-row";
 import { useVisitDrafts } from "@/components/visit-sections";
@@ -81,6 +81,9 @@ export default function Today() {
     running = runningFeed(latestCare.all, child?.id ?? null, now),
     timezone = b.state.bootstrap!.profile.timezone,
     todayKey = dayKey(today),
+    todayWindow = dayRange(todayKey, timezone),
+    spitUpCare = useTodayCare({ kinds: ["spit_up"], child: child?.id ?? null, skip: !showCare,
+      occurred_from: todayWindow.from, occurred_to: todayWindow.to }),
     summary = useCareSummary(child?.id ?? null, todayKey, todayKey, { poll: true });
   const sleepEntry = glance.openSleep ?? glance.lastSleep,
     sleepTitle = glance.openSleeps.length > 1 ? `${glance.openSleeps.length} sleeps running` : glance.openSleep ? "Sleeping now" : glance.lastSleep ? "Awake" : "Sleep",
@@ -89,7 +92,7 @@ export default function Today() {
     routine = routines[0],
     trackerAge = child ? trackerStage(child, today) : "born",
     // A sleep already running keeps its button until it's ended, switched off or not.
-    tiles = child ? offeredTrackers(b.state.bootstrap, child, trackerAge).filter((tracker) => trackerOn(tracker, trackerAge, child.details, older) || (tracker.id === "sleep" && !!glance.openSleep)) : [],
+    tiles = child ? offeredTrackers(b.state.bootstrap, child, trackerAge).filter((tracker) => trackerOnForChild(tracker, trackerAge, child, today) || (tracker.id === "sleep" && !!glance.openSleep)) : [],
     showing = (...ids: string[]) => tiles.some((tracker) => ids.includes(tracker.id)),
     parentHere = child ? canChangeBaby(b.state.bootstrap, child) : canAddBaby(b.state.bootstrap),
     whatShows = child && parentHere && <Row title="Buttons & cards" detail={tiles.length ? "Choose which trackers show here" : "Everything’s off. Choose what gets a button."}
@@ -206,6 +209,7 @@ export default function Today() {
     feedGlance = child && showCare && (running || (feedsShow && (!older || recentFeeds.length > 0)))
       && <CareGlance child={child} rows={older ? recentFeeds : latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}
         whoLogged={(row) => loggedWord(row, b.state.bootstrap, b.owner)} />,
+    spitUpsToday = spitUpCare.all.filter(row => row.kind === "spit_up" && row.child_id === child?.id && recordDay(row.occurred_at, timezone) === todayKey),
     todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now)(summary?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
     todayLine = `Today: ${todayWords}`;
   const nextOnCalendar = <NextEvent childId={child?.id ?? null} today={todayKey} now={now} drafts={visitDrafts} quiet={showCare}
@@ -270,6 +274,11 @@ export default function Today() {
       {!older && stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
       {/* The older child's glance has its place at the end from the first draw, so a late read can't move a control. */}
       {older && !timer && feedGlance}
+      {showCare && spitUpsToday.length > 0 && <Grouped>
+        {spitUpsToday.slice(0, 3).map(record => <RecordRow key={record.id} record={record} now={now}
+          pending={b.state.outbox.some(change => change.type === "save" && change.record.id === record.id)} />)}
+        {spitUpsToday.length > 3 && <Row title="All spit-up logs" onPress={() => router.push({ pathname: "/care-logs", params: { filter: "spit_up", child: child?.id } })} />}
+      </Grouped>}
       {/* A visit can wrap at large text sizes or bring in questions after the calendar loads. */}
       {older && nextOnCalendar}
     </Screen>

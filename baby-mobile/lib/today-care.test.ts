@@ -8,7 +8,7 @@ import { emptyState, optimisticRecord, type DeviceState } from "./models";
 import { arrivedSince, carePollMs, todayCareRows, useTodayCare } from "./today-care";
 
 const scope = vi.hoisted(() => ({ account: null as unknown, focused: true, appState: "active" }));
-vi.mock("./context", () => ({ useBaby: () => scope.account }));
+vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("react-native", () => ({ AppState: { get currentState() { return scope.appState; } } }));
 vi.mock("expo-router", async () => {
   const React = await import("react");

@@ -5,7 +5,7 @@ import type { BabyRecord, EditorDraft, LocalFile } from "./models";
 export function keepDraft(draft: EditorDraft, changed = false) {
   return !!(draft.existing || draft.title.trim() || draft.body.trim() || draft.files.length ||
     draft.data.url?.trim() || draft.data.attachment_ids?.length || draft.data.record_ids?.length ||
-    draft.data.items?.length || (changed && ["feeding", "sleep", "diaper"].includes(draft.kind)));
+    draft.data.items?.length || (changed && ["feeding", "sleep", "diaper", "spit_up"].includes(draft.kind)));
 }
 
 /** The same value however its keys were ordered or left out, for telling a draft from what's saved. */

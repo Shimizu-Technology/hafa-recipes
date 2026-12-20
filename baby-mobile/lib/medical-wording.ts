@@ -218,3 +218,18 @@ export const helpLines: readonly { name: string; source?: { name: string; url: s
 ];
 
 export const cdcReuseNote = "CDC material is available free on CDC’s website. Its use does not imply CDC, HHS or US Government endorsement of Håfa Baby or Shimizu Technology.";
+
+// AAP HealthyChildren, “Why Babies Spit Up” and “Causes of Vomiting in Infants & Children”.
+// https://www.healthychildren.org/English/ages-stages/baby/feeding-nutrition/Pages/Why-Babies-Spit-Up.aspx
+// https://www.healthychildren.org/english/health-issues/conditions/abdominal/pages/infant-vomiting.aspx
+export const spitUpSource = "https://www.healthychildren.org/English/ages-stages/baby/feeding-nutrition/Pages/Why-Babies-Spit-Up.aspx";
+export const vomitingSource = "https://www.healthychildren.org/english/health-issues/conditions/abdominal/pages/infant-vomiting.aspx";
+export const spitUpDistinction = "Spit-up flows out, often with a burp. Vomiting is forceful.";
+export const spitUpIntake = "Spit-up can look like more than it is. Intake stays what your baby drank. Log any re-feed as a new feed.";
+// Three in 24 hours is the app’s reminder threshold, not an AAP cutoff or a reason to wait.
+// Newborn reference: https://www.uwmedicine.org/sites/stevie/files/2018-11/Newborn-Warning-Signs-English.pdf
+// Emergency signs: https://www.seattlechildrens.org/conditions/a-z/emergency-symptoms-not-to-miss/
+export const spitUpCallTitle = "Call your pediatrician now";
+export const spitUpCallLine = "Call for blood, green or yellow spit-up or vomit, or repeated forceful vomiting. Call right away if your baby can’t keep feeds down, seems unwell, or has fewer wet diapers. Mention poor weight gain.";
+export const spitUpFeedWarning = "Forceful vomiting within 15–30 minutes of every feed can be a sign of pyloric stenosis and needs prompt medical care.";
+export const spitUpEmergency = "Call 911 if your baby is choking and can’t breathe, turns blue, or goes limp.";

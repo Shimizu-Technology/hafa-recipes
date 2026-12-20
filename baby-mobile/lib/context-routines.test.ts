@@ -594,6 +594,27 @@ describe("from the review of #543: when the queue meets a failure", () => {
         expect(bare).toBe(refusal.reason ? 0 : 1);
       });
   });
+
+  it.each([true, false])("keeps a flagged offline vomit when its feed is gone (specific refusal: %s)", async gone => {
+    const data = { type: "vomit" as const, size: "most" as const, bile: true, blood: true, feed_id: "undone-feed" };
+    const record = optimisticRecord({ id: "vomit", kind: "spit_up", title: "Vomit", body: "", child_id: "baby", occurred_at: "2026-11-04T03:00:00Z", data });
+    mock.saved = { ...emptyState(), bootstrap, outbox: [{ id: "m-vomit", type: "save", generation: 1, record, files: [] }] } as DeviceState;
+    const save = vi.fn(async (value: BabyRecord) => {
+      if (value.data.feed_id) throw new ApiError("Feed unavailable", 422, false, gone ? "spit_up_link" : undefined);
+      return { ...optimisticRecord(value), revision: 1 };
+    });
+    mock.api = { ...base(), save };
+    await mount(); await flush();
+    if (gone) {
+      expect(save.mock.calls.map(([value]) => value.data.feed_id ?? null)).toEqual(["undone-feed", null]);
+      expect(baby.state.outbox).toEqual([]);
+      expect(baby.state.records.find(row => row.id === "vomit")?.data).toMatchObject({ type: "vomit", size: "most", bile: true, blood: true });
+    } else {
+      expect(save).toHaveBeenCalledOnce();
+      expect(baby.state.outbox[0]).toMatchObject({ record: { data }, error: expect.any(String) });
+    }
+  });
+
   describe("a feed from a bottle's leftover (#1291)", () => {
     const feed = (id: string, data: Record<string, unknown>, at = "2026-11-04T02:00:00.000Z") =>
       ({ id: `m-${id}`, generation: 1, type: "save" as const, files: [], record: { id, kind: "feeding" as const, title: "Feeding", body: "", child_id: "baby", occurred_at: at,

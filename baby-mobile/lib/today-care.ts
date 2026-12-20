@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { currentListRows } from "./changes";
-import { useBaby } from "./context";
-import { careKinds, messageFor, type BabyRecord, type DeviceState, type Kind, type RecordPage } from "./models";
+import { useBaby } from "@/lib/context";
+import { messageFor, type BabyRecord, type DeviceState, type Kind, type RecordPage } from "./models";
 import { instant, newestFirst, runningFeed } from "./feed-reducer";
 import { pendingRecords } from "./outbox";
 import { spacesLive } from "./spaces";
 import { ApiError } from "./api";
+
+const glanceKinds: readonly Kind[] = ["feeding", "sleep", "diaper"];
 
 /** A successful scoped response replaces cached matches; private cached care is
  * a fallback only before the first response or while offline. Local saves and
@@ -20,7 +22,7 @@ export function todayCareRows(
   retainedLocal: readonly string[] = [],
   retainedDeleted: readonly string[] = [],
   limit = 3,
-  kinds: readonly Kind[] = careKinds,
+  kinds: readonly Kind[] = glanceKinds,
   accepts?: (row: BabyRecord) => boolean,
   arrived?: (row: BabyRecord) => boolean
 ) {
@@ -60,7 +62,7 @@ export const carePollMs = 15_000;
 
 const noRows: BabyRecord[] = [];
 /** Today's latest care by default. Tracker asks for a day's window instead, of every kind, over more pages, for one baby. */
-export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pages = 1, limit = glanceLimit, poll = true, child, accepts, skip = false }: {
+export function useTodayCare({ kinds = glanceKinds, occurred_from, occurred_to, pages = 1, limit = glanceLimit, poll = true, child, accepts, skip = false }: {
   kinds?: readonly Kind[]; occurred_from?: string; occurred_to?: string; pages?: number; limit?: number; poll?: boolean; child?: string | null;
   /** Reads nothing until it's false: a read only some taps ask for (the contraction timer's earlier days). */
   skip?: boolean;
@@ -77,6 +79,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     viewKey = useRef(key),
     active = useRef(false),
     request = useRef(0),
+    reading = useRef<{ key: string; result: ReturnType<typeof readWindow> } | undefined>(undefined),
     answers = useRef(0),
     looking = useRef(false),
     // A change arrived while a look was out: that look may predate it, so one more follows.
@@ -101,8 +104,14 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     [staleFor, setStaleFor] = useState<string | null>(null),
     // Only for the view whose look failed. Another baby's hasn't had a failed look yet.
     stale = staleFor === key;
+  function refresh(options?: { quiet?: boolean }) {
+    const result = readWindow(options);
+    reading.current = { key, result };
+    return result.then(() => undefined);
+  }
+
   /** `quiet` is the background look: no spinner, and a failure leaves what's on screen alone. */
-  async function refresh({ quiet = false } = {}) {
+  async function readWindow({ quiet = false } = {}) {
     if (!active.current) return;
     const account = latest.current,
       arrivalVersion = account.state.laborArrivalVersion,
@@ -235,6 +244,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
             // Neither a missing row nor an unavailable lookup proves the cached timer is live.
           });
         }
+        return { items, arrivalVersion };
       }
     } catch (failure) {
       if (valid() && quiet) setStaleFor(capturedKey);
@@ -297,6 +307,21 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     absentFeeds = new WeakSet(b.state.records.filter(row =>
       row.child_id === childId && row.kind === "feeding" && !visible.has(row.id)));
   }
+  async function finishRead() {
+    // Save can happen while the first answer is still on its way. Read its rows even if React hasn't rendered them yet.
+    let read = reading.current;
+    while (read?.key === key) {
+      const result = await read.result;
+      if (read === reading.current) {
+        if (!result || viewKey.current !== key) return all;
+        const account = latest.current;
+        return currentListRows(account.latest?.() ?? account.state, result.items, result.arrivalVersion)
+          .filter(row => !local.current.deleted.has(row.id));
+      }
+      read = reading.current;
+    }
+    return all;
+  }
   return {
     rows: all.slice(0, 3),
     all,
@@ -315,5 +340,6 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     error,
     stale,
     refresh,
+    finishRead,
   };
 }

@@ -13,7 +13,7 @@ import { SyncStatus } from "@/components/sync-status";
 import { CareActions, headerActions } from "@/components/tab-stack";
 
 const empty: Record<string, string> = {
-  feeding: "No feeds logged yet", diaper: "No diapers logged yet", sleep: "No sleep logged yet", contraction: "No contractions logged yet",
+  feeding: "No feeds logged yet", spit_up: "No spit-ups logged yet", diaper: "No diapers logged yet", sleep: "No sleep logged yet", contraction: "No contractions logged yet",
 };
 /** Every care log, newest first, with its own chips and search. Today and Tracker open it; Journal is her writing only (D5). */
 export default function CareLogs() {
@@ -53,6 +53,7 @@ function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string | nu
         options={[
           { label: "All care", value: "care" },
           { label: "Feeds", value: "feeding" },
+          { label: "Spit-ups", value: "spit_up" },
           { label: "Diapers", value: "diaper" },
           { label: "Sleep", value: "sleep" },
           { label: "Contractions", value: "contraction" },
@@ -75,7 +76,7 @@ function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string | nu
         <Empty
           icon="time-outline"
           title={q.trim() ? "No matching logs" : empty[filter] ?? "No care logged yet"}
-          body={q.trim() ? "Try a different phrase or clear your search." : "Log a feed, sleep or diaper from Today. Your care logs will be here."}
+          body={q.trim() ? "Try a different phrase or clear your search." : filter === "spit_up" ? "Use Spit-up in Add or open a feed to log what happened." : "Log a feed, sleep or diaper from Today. Your care logs will be here."}
           action={q.trim() ? <Button secondary title="Clear search" onPress={() => setQ("")} />
             : filter !== "care" ? <Button secondary title="Show all care" onPress={() => setFilter("care")} /> : undefined}
         />

@@ -110,7 +110,7 @@ describe("Add", () => {
   it("goes Track, then Keep, then the rest for the baby, then the rest for her", async () => {
     setup([newborn]);
     await mount();
-    expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep", "Growth", "Milestones",
+    expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep", "Spit-up", "Growth", "Milestones",
       "Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit", "Test",
       "For Mia", "Medicine", "Temperature", "Shots",
       "For you", "Pumping", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "Buttons & cards"]);
@@ -362,7 +362,7 @@ describe("Add", () => {
     /** The sheet down to a tile, which is everything that could move it. */
     const above = (label: string) => page().slice(0, page().indexOf(`"accessibilityLabel":"${label}"`));
     const labels = () => tiles().map((n) => n.props.accessibilityLabel as string);
-    const row = ["Breastfeed", "Bottle", "Diaper", "Sleep", "Growth", "Milestones"];
+    const row = ["Breastfeed", "Bottle", "Diaper", "Sleep", "Spit-up", "Growth", "Milestones"];
 
     /** Where a panel opened from `tapped` sits: right after the last tile of its row, with every tile before that where it was. */
     const opensUnder = (before: string[], tapped: string, rowEnd: string, choice: string) => {
@@ -520,7 +520,7 @@ describe("Add", () => {
     setup([{ ...newborn, details: { tracking: { diaper: false, pumping: true, kicks: true } } }]);
     await mount();
     const seen = shown();
-    expect(seen.slice(1, seen.indexOf("Save"))).toEqual(["Breastfeed", "Bottle", "Sleep", "Kick counter", "Pumping", "Growth", "Milestones"]);
+    expect(seen.slice(1, seen.indexOf("Save"))).toEqual(["Breastfeed", "Bottle", "Sleep", "Spit-up", "Kick counter", "Pumping", "Growth", "Milestones"]);
     expect(seen.slice(seen.indexOf("For Mia"))).toContain("Diaper");
   });
   it("leads with setting up a baby when there is none, with nothing to track", async () => {

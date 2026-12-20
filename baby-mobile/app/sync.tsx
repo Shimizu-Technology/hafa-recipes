@@ -203,15 +203,15 @@ export default function Sync() {
               )}
               {m.error && <Notice error>{m.error}</Notice>}
               {m.type === "save" && diaperPhotosStopped(b.state, m) && <Button secondary title="Send without photos" disabled={b.syncing || busy}
-                onPress={() => Alert.alert("Send this diaper without photos?", "The original time and details will still be sent. The photos will be removed from this queued entry.", [
+                onPress={() => Alert.alert(m.record.kind === "spit_up" ? "Send this spit-up without photos?" : "Send this diaper without photos?", "The original time and details will still be sent. The photos will be removed from this queued entry.", [
                   { text: "Cancel", style: "cancel" },
                   { text: "Send without photos", onPress: () => void run(async () => {
                     // A previous create may have succeeded before its reply was lost. Keep the same ID even after a 404.
                     const saved = await b.api.record(m.record.id).catch(e => {
                       if (e instanceof ApiError && !e.local && e.status === 404) return null;
-                      throw Error("Reconnect to check whether this diaper was already saved.");
+                      throw Error("Reconnect to check whether this entry was already saved.");
                     });
-                    if (saved) throw Error("This diaper is already saved. Check the saved entry before discarding this change.");
+                    if (saved) throw Error("This entry is already saved. Check the saved entry before discarding this change.");
                     await b.commit(s => diaperWithoutPhotos(s, m));
                     await b.sync();
                   }) },

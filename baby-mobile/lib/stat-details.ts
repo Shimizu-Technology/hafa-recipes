@@ -1,10 +1,11 @@
 import type { BabyRecord } from "./models";
 import { bottleTotal, duration, hasPoo } from "./care-format";
+import { countSpitUps, spitUpCountsLine } from "./spit-up";
 import { trackerFor } from "./trackers";
 import { dayRange, dayTitle, mergedMs, recordDay } from "./tracker";
 
 export const statTitles = {
-  feeding: "Feeds", diaper: "Diapers", sleep: "Sleep", contraction: "Contractions", kick_session: "Kicks", custom: "Your logs",
+  feeding: "Feeds", spit_up: "Spit-ups", diaper: "Diapers", sleep: "Sleep", contraction: "Contractions", kick_session: "Kicks", custom: "Your logs",
 };
 export type StatKind = keyof typeof statTitles;
 export const statFilters = {
@@ -54,7 +55,7 @@ export function statRows(rows: readonly BabyRecord[], kind: StatKind, child: str
 }
 
 const nouns: Record<StatKind, [string, string]> = {
-  feeding: ["feed", "feeds"], diaper: ["diaper", "diapers"], sleep: ["sleep", "sleeps"], contraction: ["contraction", "contractions"],
+  feeding: ["feed", "feeds"], spit_up: ["entry", "entries"], diaper: ["diaper", "diapers"], sleep: ["sleep", "sleeps"], contraction: ["contraction", "contractions"],
   kick_session: ["session", "sessions"], custom: ["entry", "entries"],
 };
 export const statCount = (n: number, kind: StatKind) => `${n} ${nouns[kind][n === 1 ? 0 : 1]}`;
@@ -64,6 +65,10 @@ export const statCount = (n: number, kind: StatKind) => `${n} ${nouns[kind][n ==
  * filter, since it's these rows. Sleep's hours are the part inside `range`, overlaps once; without a range they're left out.
  */
 export function statTotals(rows: readonly BabyRecord[], kind: StatKind, range?: StatRange) {
+  if (kind === "spit_up" && rows.length) {
+    const text = spitUpCountsLine(countSpitUps(rows));
+    return { text, spoken: text.replaceAll(" · ", ", ") };
+  }
   const usable = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0,
     add = (values: unknown[]) => values.filter(usable).reduce((sum, value) => sum + value, 0), data = rows.map((row) => row.data),
     of = (types: string[]) => data.filter((one) => types.includes(one.type as string)).length, parts: [string, string][] = [], say = (text: string, spoken = text) => parts.push([text, spoken]);

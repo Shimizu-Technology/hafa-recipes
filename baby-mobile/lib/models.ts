@@ -1,4 +1,4 @@
-export type Kind = "source" | "journal" | "feeding" | "sleep" | "diaper" | "routine" | "question" | "collection" | "contraction" | "kick_session" | "pumping" | "medicine" | "temperature" | "growth" | "milestone" | "custom" | "event";
+export type Kind = "source" | "journal" | "feeding" | "sleep" | "diaper" | "spit_up" | "routine" | "question" | "collection" | "contraction" | "kick_session" | "pumping" | "medicine" | "temperature" | "growth" | "milestone" | "custom" | "event";
 export type Scope = "all" | "library" | "journal" | "care";
 export interface Profile {
   display_name: string;
@@ -487,7 +487,11 @@ export interface RecordData {
   /** A contraction: how strong it felt and where she was, her own notes, both optional. Sent as null to clear (ContractionData). */
   strength?: "mild" | "medium" | "strong" | null;
   position?: "up" | "lying" | null;
-  type?: "wet" | "dirty" | "both" | "dry";
+  type?: "wet" | "dirty" | "both" | "dry" | "spit_up" | "vomit";
+  size?: "small" | "half" | "most";
+  feed_id?: string | null;
+  bile?: boolean;
+  blood?: boolean;
   /** A poo's colour, as the API stores it. */
   color?: "black" | "green" | "yellow" | "brown" | "red" | "white" | null;
   texture?: "runny" | "seedy" | "soft" | "formed" | "hard" | "sticky" | "other" | null;
@@ -1083,6 +1087,7 @@ export const kindName: Record<Kind, string> = {
   feeding: "Feeding",
   sleep: "Sleep",
   diaper: "Diaper",
+  spit_up: "Spit-up",
   routine: "Routine",
   question: "Doctor question",
   collection: "Category",
@@ -1098,7 +1103,7 @@ export const kindName: Record<Kind, string> = {
 };
 /** A kind's name, for words built around it. A kind from a newer build has none yet, and must not crash the screen. */
 export const kindWord = (kind: Kind) => kindName[kind] ?? "Entry";
-export const careKinds: Kind[] = ["feeding", "sleep", "diaper"];
+export const careKinds: Kind[] = ["feeding", "sleep", "diaper", "spit_up"];
 // Only the transient iOS SecureStore read failure. Other Keychain errors need separate review.
 export function lockedKeychainRead(message: string) {
   return /getValueWithKeyAsync/i.test(message) && /user interaction is not allowed/i.test(message)

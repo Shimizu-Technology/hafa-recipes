@@ -1,5 +1,7 @@
 import { PhotoPreview } from "../../components/photo-preview";
 import { toggleChecklistItem } from "../../lib/checklist-toggle";
+import { FeedSpitUps, SpitUpRecordDetail } from "../../components/spit-up";
+import { spitUpLine } from "../../lib/spit-up";
 import { FeedEnded } from "../../components/feed-ended";
 import { sourceTitle } from "@/lib/source-title";
 import { writtenTitle } from "../../lib/journal-title";
@@ -199,7 +201,7 @@ export default function RecordDetail() {
     // Care and the timers read on the family's clock, as they do in Tracker. Everything else keeps the phone's.
     clock = isCare(record.kind) || record.kind === "contraction" || record.kind === "kick_session" || moreKinds.includes(record.kind) ? b.state.bootstrap?.profile.timezone : undefined,
     dateOnly = datedOnly(record),
-    summary = moreKinds.includes(record.kind) ? careSummary(record.kind, data, record.occurred_at, undefined, undefined, b.units) : "",
+    summary = record.kind !== "spit_up" && moreKinds.includes(record.kind) ? careSummary(record.kind, data, record.occurred_at, undefined, undefined, b.units) : "",
     // From the latest queued save, so a photo added and then taken off again offline isn't shown or counted.
     stuck = paperProblems(b.state, record.id),
     // The latest save's waiting photos, and any a refused save still holds, with its Remove. One a later save took off
@@ -247,6 +249,7 @@ export default function RecordDetail() {
           {(progress === "running" || progress === "no_end") && <FeedEnded record={record} timeZone={clock} strong={feedOverdue(record)} />}
         </Card>
       )}
+      {record.kind === "spit_up" && <Card tone="hero"><Copy kind="heading">{spitUpLine(data)}</Copy></Card>}
       {record.kind === "sleep" && (
         <Card tone="hero">
           <Copy kind="heading">{data.end_at ? "Sleep recorded" : "Sleep in progress"}</Copy>
@@ -274,7 +277,7 @@ export default function RecordDetail() {
         </Card>
       )}
       {/* After the log, never in its way: a photo to show the doctor goes on from here or from Edit. A saved bottle too (#1242). */}
-      {(record.kind === "diaper" || record.kind === "milestone" || bottlePhotos(record)) && !record.cache_partial && addsDiaperPhotos(b.state.bootstrap, record.space_id) && <Button secondary icon="camera-outline" title={photoCount(record, localFiles) ? "Add or remove photos" : "Add a photo"}
+      {(record.kind === "diaper" || record.kind === "spit_up" || record.kind === "milestone" || bottlePhotos(record)) && !record.cache_partial && addsDiaperPhotos(b.state.bootstrap, record.space_id) && <Button secondary icon="camera-outline" title={photoCount(record, localFiles) ? "Add or remove photos" : "Add a photo"}
         onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })} />}
       {record.kind === "contraction" && (() => {
         const now = new Date(),
@@ -401,6 +404,9 @@ export default function RecordDetail() {
       {source ? <SourceMore record={record} onError={fail} onTiming={(relevance) => void update({ ...data, relevance })} /> : data.private_recovery ? <PrivateRecovery id={record.id} /> : <ShareToggle record={record} />}
       {/* Said to the parents, who chose it in Edit. A caregiver reading it already knows. */}
       {data.caregivers === true && !isCaregiver(b.state.bootstrap) && familySpaces(b.state.bootstrap).some((space) => space.id === record.space_id) && <Copy kind="small" tone="muted">{record.kind === "milestone" ? "Caregivers can see its photos too." : "Caregivers can see this too."}</Copy>}
+      {/* Related logs and guidance can arrive after the notes and photo controls are already on screen. */}
+      {record.kind === "feeding" && <FeedSpitUps feed={record} />}
+      {record.kind === "spit_up" && <SpitUpRecordDetail record={record} />}
       <View style={{ height: 20 }} />
     </Screen>
   );

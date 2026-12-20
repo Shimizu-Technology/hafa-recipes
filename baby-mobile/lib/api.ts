@@ -69,6 +69,7 @@ export const familyFileMessage = `${familyFileDetail}.`;
 export const seriesLimitMessage = `${seriesLimit}. Delete one you no longer need, or save this one without repeating.`;
 /** The API's one refusal of a leftover feed's `from_bottle` (lifecycle.BOTTLE_LINK). */
 export const bottleLinkDetail = "Choose a formula bottle for the same baby";
+const spitUpLinkDetail = "Choose a feed of the same baby";
 /** Fixed server-owned 422 messages that tell the parent what to do next. Any other detail stays private. */
 const knownDetails = new Set([
   "Add the birth date to see what is relevant now",
@@ -119,7 +120,7 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly local = false,
-    readonly reason?: "related_space" | "parents_visit" | "bottle_link",
+    readonly reason?: "related_space" | "parents_visit" | "bottle_link" | "spit_up_link",
     /** The API's own `detail.code`, for the answers a screen acts on (Recently Deleted's, `trashRefusals`). */
     readonly code?: string,
     /** For a Recently Deleted question (`restoreQuestion`), the API's `detail`, which that screen reads field by field. */
@@ -375,7 +376,7 @@ export function createBabyApi(
         if (response.status === 401) reportSignIn(true);
         // Only this exact server-owned code selects a fixed local message.
         // Never reflect arbitrary backend/provider detail into private screens.
-        let dailyLimit = false, relatedSpace = false, parentsVisit = false, bottleLink = false,
+        let dailyLimit = false, relatedSpace = false, parentsVisit = false, bottleLink = false, spitUpLink = false,
           known = "", refusal = "", code = "", question: unknown;
         const trash = path.startsWith("/trash/") && [403, 409, 410, 429].includes(response.status);
         if (trash) {
@@ -398,9 +399,14 @@ export function createBabyApi(
             if (path.endsWith("/today-photos") && Array.isArray(error?.detail) &&
                 error.detail.some((issue: { type?: string; loc?: string[] }) => issue?.type === "extra_forbidden" && ["after", "automatic"].includes(issue.loc?.at(-1) ?? "")))
               throw new ApiError("Today’s photos can’t be changed on this server version. Try again later.", 409, true);
+            if (/^\/(records|search)\?/.test(path) && Array.isArray(error?.detail) &&
+                error.detail.some((issue: { type?: string; loc?: unknown[]; input?: unknown }) =>
+                  issue.type === "literal_error" && issue.loc?.[0] === "query" && ["kind", "kinds"].includes(String(issue.loc[1])) && issue.input === "spit_up"))
+              throw new ApiError("Spit-up logs are unavailable on this server version.", 422, false, undefined, "spit_up_kind");
             relatedSpace = error?.detail === "Related items must be in the same Baby space";
             // A leftover feed's bottle that's gone, moved or no longer a formula bottle (#1289): the outbox saves it without the link.
             bottleLink = error?.detail === bottleLinkDetail;
+            spitUpLink = error?.detail === spitUpLinkDetail;
             known = knownDetails.has(error?.detail) ? error.detail : "";
             refusal = sourceRefusalMessages[error?.detail?.code] ?? "";
           } catch (failure) {
@@ -491,7 +497,7 @@ export function createBabyApi(
                                 ? askFailedMessage
                                 : "Håfa Baby could not save this change. It is safe on this phone. Retry later."
                             : "Håfa Baby could not accept this change. Review its details before retrying.");
-        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : bottleLink ? "bottle_link" : undefined, code || undefined, question);
+        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : bottleLink ? "bottle_link" : spitUpLink ? "spit_up_link" : undefined, code || undefined, question);
       }
       if (response.status === 204) {
         reportSignIn(false);
@@ -556,6 +562,18 @@ export function createBabyApi(
       signal?.removeEventListener("abort", stop);
     }
   }
+  async function recordPage(path: "/records" | "/search", filters: RecordFilters & { q?: string }) {
+    const captured = lease();
+    const read = (values: typeof filters) => request<RecordPage>(path + "?" + query({ ...values }));
+    try { return await read(filters); } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== "spit_up_kind") throw error;
+      assertLease(captured);
+      const kinds = filters.kinds?.filter(kind => kind !== "spit_up");
+      if (filters.kind === "spit_up" || !kinds?.length) return { items: [], total: 0, has_more: false };
+      return read({ ...filters, kinds });
+    }
+  }
+
   function query(values: Record<string, string | number | boolean | readonly string[] | undefined | null>) {
     return Object.entries(values)
       .flatMap(([key, value]) => (Array.isArray(value) ? value : [value])
@@ -671,10 +689,10 @@ export function createBabyApi(
     deleteChild: (child: Child, g: Fence) =>
       request<void>(`/children/${child.id}?revision=${child.revision}`, "DELETE", undefined, typeof g === "number" ? rowFence(child, g) : g),
     records: (filters: RecordFilters = {}) =>
-      request<RecordPage>("/records?" + query({ ...filters })),
+      recordPage("/records", filters),
     search: (q: string, kind?: Kind, child_id?: string | null,
       filters: Pick<RecordFilters, "kinds" | "include_general" | "offset" | "limit" | "collection_id" | "topic" | "uncategorized"> = {}) =>
-      request<RecordPage>("/search?" + query({ q, kind, child_id, limit: 100, ...filters })),
+      recordPage("/search", { q, kind, child_id, limit: 100, ...filters }),
     visitDefaults: (g: Fence) => request<{ doctor: string | null; location: string | null } | null>("/visit-defaults/read", "POST", {}, g),
     record: (id: string) => request<BabyRecord>(`/records/${encodeURIComponent(id)}`, "GET", undefined, undefined, undefined, undefined, true),
     /** Totals and dots per calendar day, inclusive, on the profile's clock. No child means the logs that have none. */

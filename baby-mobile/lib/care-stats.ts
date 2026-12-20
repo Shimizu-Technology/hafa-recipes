@@ -4,13 +4,17 @@ import { mutationRecordId, pendingRecords } from "./outbox";
 import { clockIn, dayRange, keyDate, recordDay, type CareDay } from "./tracker";
 import { trackerFor } from "./trackers";
 
+import { spitUpCountsLine, type SpitUpCounts } from "./spit-up";
+
 /** One range as the API works it out. Every number here comes from `GET /care/stats`. */
+
 export interface StatsDay extends Omit<CareDay, "dots" | "feeding" | "sleep" | "diapers"> {
   partial: boolean;
   diapers: CareDay["diapers"] & {
     color_counts?: Partial<Record<PoopColor, number>>;
     texture_counts?: Partial<Record<NonNullable<RecordData["texture"]>, number>>;
   };
+  spit_ups?: SpitUpCounts;
   feeding: { count: number; left: number; right: number; both: number; bottle_ml: number; bottle_oz: number; breast_minutes: number };
   sleep: { total_minutes: number; longest_minutes: number; spans?: NonNullable<CareDay["sleep"]["spans"]> };
   contractions: { count: number; timed: number; average_seconds: number | null };
@@ -22,6 +26,7 @@ export interface OwnLog { label: string; count: number; latest_title: string; la
 /** The newest one as she entered it: a weight's number and unit, or the words in the title. */
 export const ownLatest = ({ latest_title, latest_value, latest_unit }: OwnLog) => (typeof latest_value === "number" ? [latest_value, latest_unit].filter(Boolean).join(" ") : latest_title);
 export interface CareStats {
+  spit_ups?: SpitUpCounts;
   range: { kind: string; start: string; end: string };
   complete: boolean;
   days: StatsDay[];
@@ -157,7 +162,7 @@ export function customProblem(from: string, to: string, today: string, limit = m
   return days >= limit ? `Choose ${limit} days or fewer` : null;
 }
 
-const statKinds: readonly Kind[] = ["feeding", "sleep", "diaper", "contraction", "kick_session", "custom"];
+const statKinds: readonly Kind[] = ["feeding", "sleep", "diaper", "spit_up", "contraction", "kick_session", "custom"];
 const time = (iso: string) => new Date(iso).getTime();
 
 /**
@@ -207,13 +212,15 @@ export function splitAtMidnight(day: StatsDay, timeZone?: string | null, records
  * hardly begun. A night's sleep is whole here. Only what was logged, and nothing when nothing was.
  */
 export function last24(stats: CareStats) {
-  const { feeding, diapers, sleep, contractions, kicks } = stats, n = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`,
+  const { feeding, diapers, sleep, contractions, kicks, spit_ups } = stats, n = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`,
     milk = bottleTotal({ ml: feeding.bottle_ml, oz: feeding.bottle_oz }),
+    spitUps = spitUpCountsLine(spit_ups),
     longest = sleep.sleeps > 1 ? `, longest ${duration(sleep.longest_minutes)}` : "",
     parts = ([
       milk && [`${milk.text} in bottles`, `${milk.spoken} in bottles`],
       feeding.count > 0 && n(feeding.count, "feed"),
       feeding.breast_minutes > 0 && `${duration(feeding.breast_minutes)} nursing`,
+      spitUps && [spitUps, spitUps.replaceAll(" · ", ", ")],
       diapers.count > 0 && `${diapers.pee} pee`,
       diapers.count > 0 && `${diapers.poo} poo`,
       diapers.dry > 0 && `${diapers.dry} dry`,

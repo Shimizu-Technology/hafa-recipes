@@ -6,7 +6,7 @@ import { SyncStatus } from "@/components/sync-status";
 import { useBaby } from "@/lib/context";
 import { setTracking } from "@/lib/quick-care";
 import { profileToday, timingChild, trackerStage } from "@/lib/timing";
-import { listedFor, listedWhileOn, trackerOn, trackersFor, trackingKey, type Tracker } from "../lib/trackers";
+import { listedFor, listedWhileOn, trackerOnForChild, trackersFor, trackingKey, type Tracker } from "../lib/trackers";
 import { babyLabel, canAddBaby, canChangeBaby, remindersOn } from "../lib/spaces";
 import { hiddenOnToday, withHidden } from "../lib/this-week";
 import { olderCareChild } from "../lib/child-home";
@@ -35,7 +35,7 @@ export default function WhatShows() {
   </Screen>;
   // Note is Add's now; it stays here only while it's on, so its tile can go. Custom stays.
   const stage = trackerStage(child, today), older = olderCareChild(child, today),
-    isOn = (tracker: Tracker) => trackerOn(tracker, stage, child.details, older),
+    isOn = (tracker: Tracker) => trackerOnForChild(tracker, stage, child, today),
     listed = trackersFor(stage).filter((tracker) => listedWhileOn(tracker, isOn(tracker))),
     group = (title: string, rows: Tracker[]) => <View style={{ gap: 8 }}>
       <Copy kind="small" tone="muted">{title}</Copy>
