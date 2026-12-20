@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Line, Path, Text as SvgText } from "react-native-svg";
 import { cdcPercentileLines, curve, lastCdcMonth, lastMonth, plottedIn, type ChartMeasure, type ChartSex, type ChartUnit, type GrowthPoint, type GrowthReference } from "@/lib/growth-chart";
@@ -32,7 +32,16 @@ export function GrowthChart({ sex, measure, unit, points, label, reference }: { 
     ticks = Array.from({ length: Math.round((ceiling - floor) / step) + 1 }, (_, index) => floor + index * step),
     ageStep = older ? 36 : end === 6 ? 1 : end === 12 ? 3 : 6,
     months = Array.from({ length: (end - start) / ageStep + 1 }, (_, index) => start + index * ageStep),
-    path = (values: { months: number; value: number }[]) => values.map((one, index) => `${index ? "L" : "M"}${x(one.months).toFixed(1)} ${y(one.value).toFixed(1)}`).join(" ");
+    path = (values: { months: number; value: number }[]) => values.map((one, index) => `${index ? "L" : "M"}${x(one.months).toFixed(1)} ${y(one.value).toFixed(1)}`).join(" "),
+    labelSize = text * 0.9, labelGap = labelSize + 2,
+    labelEnds = lines.map(({ values }) => y(values[values.length - 1].value)),
+    labelY: number[] = [];
+  for (const [index, endY] of labelEnds.entries()) {
+    // Place labels bottom to top, keeping enough room at the top for the remaining labels.
+    const highest = top + labelSize + (labelEnds.length - 1 - index) * labelGap;
+    const lowest = index === 0 ? Infinity : labelY[index - 1] - labelGap;
+    labelY.push(Math.max(highest, Math.min(lowest, endY + labelSize / 3)));
+  }
   return <View accessible accessibilityRole="image" accessibilityLabel={label} onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ height }}>
     {width > 0 && <Svg width={width} height={height}>
       {ticks.map((tick) => <Line key={tick} x1={left} x2={width - right} y1={y(tick)} y2={y(tick)} stroke={c.outline} strokeWidth={0.5} />)}
@@ -40,7 +49,10 @@ export function GrowthChart({ sex, measure, unit, points, label, reference }: { 
       {months.map((month) => <SvgText key={month} x={x(month)} y={height - bottom + text * 1.4} fontSize={text} fontFamily={fonts.regular} fill={c.muted} textAnchor="middle">{String(older ? month / 12 : month)}</SvgText>)}
       <SvgText x={left + (width - left - right) / 2} y={height - text * 0.3} fontSize={text} fontFamily={fonts.regular} fill={c.muted} textAnchor="middle">{`Age in ${older ? "years" : "months"} · ${axisUnits[unit]}`}</SvgText>
       {lines.map(({ line, values }) => <Path key={line} d={path(values)} fill="none" stroke={c.muted} strokeWidth={line === 50 ? 1.5 : 0.75} opacity={line === 50 ? 0.9 : 0.6} />)}
-      {lines.map(({ line, values }) => <SvgText key={`l${line}`} x={width - right + 4} y={y(values[values.length - 1].value) + text / 3} fontSize={text * 0.9} fontFamily={fonts.regular} fill={c.muted}>{String(line)}</SvgText>)}
+      {lines.map(({ line }, index) => <Fragment key={`l${line}`}>
+        <Line x1={width - right} x2={width - right + 5} y1={labelEnds[index]} y2={labelY[index] - labelSize / 3} stroke={c.muted} strokeWidth={0.5} />
+        <SvgText x={width - right + 7} y={labelY[index]} fontSize={labelSize} fontFamily={fonts.regular} fill={c.muted}>{String(line)}</SvgText>
+      </Fragment>)}
       {plotted.length > 1 && <Path d={path(plotted.map((point) => ({ months: point.months, value: plottedIn(point, unit) })))} fill="none" stroke={c.accent} strokeWidth={2} />}
       {/* Below the dot, where the next measurement isn't, on a ground of its own so the lines don't run through it. */}
       {plotted.filter((point) => point.atBirth).map((point) => [c.groupedBackground, c.text].map((ink, layer) => <SvgText key={`birth${layer}`} x={x(point.months) + 8} y={y(plottedIn(point, unit)) + text + 6} fontSize={text} fontFamily={fonts.semibold}

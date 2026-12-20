@@ -76,10 +76,17 @@ describe("CDC growth from age two", () => {
     expect(ageMonths(birth, "2021-12-01")).toBe(24);
     expect(lmsAt("girls", "weight", 24.25)?.M).toBeCloseTo((12.05503983 + 12.13455523) / 2, 8);
     expect(lmsAt("boys", "weight", 24)?.M).toBe(12.6707633);
-    expect(referenceFor("head", 24)).toBeNull();
+    expect(referenceFor("head", 24)).toBe("who");
+    expect(referenceFor("head", 24.01)).toBeNull();
     expect(referenceFor("bmi", 23.99)).toBeNull();
     expect(lmsAt("girls", "bmi", ageMonths(birth, "2039-12-01"))?.M).toBe(21.71699934);
     expect(lmsAt("girls", "bmi", ageMonths(birth, "2039-12-02"))).toBeNull();
+  });
+
+  it("keeps interpolated stature percentiles accurate where L crosses zero", () => {
+    const value = percentile("girls", "length", 57.76623278516685, 118)!;
+    expect.soft(percentileWords(value, "cdc")).toBe("Above the 97th percentile line");
+    expect.soft(zScore(118, { L: 1e-16, M: 108.54, S: 0.0419 })).toBeCloseTo(1.994, 3);
   });
 
   it("uses both readings from one child and entry for BMI, with metric or US units", () => {
