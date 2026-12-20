@@ -421,13 +421,14 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     // has all gone, nothing of this account's is set up over it.
     if (!live()) return;
     if (!await adopt(owner) || !confirmedAt || !live()) return;
-    // The API answered: a feed card's push token it hasn't taken yet goes again (each card waits its own turn natively),
-    // whether or not the card has changed since the last list.
-    if (native.nativeCareAvailable) native.registerFeedCards();
     const bootstrap = state.bootstrap;
     // Unknown is never loss: with no confirmed spaces (#923's rule), nothing is purged, issued or published.
     if (!native.nativeCareAvailable || retired || !bootstrap || !owner || !accessConfirmed(bootstrap)) return;
     await purgeLost(bootstrap, owner, live);
+    if (!live()) return;
+    // The API answered: a feed card's push token it hasn't taken yet goes again (each card waits its own turn natively),
+    // whether or not the card has changed since the last list. After the purge, so a lost family's cards have ended first.
+    native.registerFeedCards();
     const binding = careBinding(state);
     if (!binding || !live()) return;
     let session = native.careSessionState();

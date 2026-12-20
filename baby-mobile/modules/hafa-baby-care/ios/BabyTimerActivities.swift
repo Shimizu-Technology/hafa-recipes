@@ -80,12 +80,15 @@ enum BabyTimerActivities {
   static func end(_ recordId: String, final: BabyTimerAttributes.ContentState? = nil, at date: Date = Date(), immediately: Bool = false) async {
     // Ended here, so the app may start it again (an Undo of Done) without asking the API. Its token stops being followed
     // first, so one handed over before the end lands can't register it again.
-    await BabyLiveActivityRegistrar.shared.endingHere(recordId, activities: BabyTimerPushTokens.stop(all(for: recordId)))
-    for activity in all(for: recordId) {
+    let ending = all(for: recordId), card = Self.binding(for: recordId)
+    let taking = await BabyLiveActivityRegistrar.shared.endingHere(recordId, activities: BabyTimerPushTokens.stop(ending), binding: card)
+    for activity in ending {
       let last = (final ?? (activity.content.state.endedAt == nil ? activity.content.state.ended(at: date) : activity.content.state)).finished()
       let policy: ActivityUIDismissalPolicy = immediately ? .immediate : .after((last.endedAt ?? date).addingTimeInterval(BabyTimerRequests.endedShown))
       await activity.end(ActivityContent(state: last, staleDate: nil), dismissalPolicy: policy)
     }
+    // A registration an earlier launch made, taken back now: a Lock Screen tap's time lasts until it lands.
+    await taking?.value
   }
 
   /// Sign-out, an erase, another account on this phone, or a token the API revoked: every activity goes at once.

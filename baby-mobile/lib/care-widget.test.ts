@@ -948,6 +948,13 @@ describe("losing a family or a generation (#908, #920)", () => {
     expect(issue).toHaveBeenCalledWith("install-1", { space_id: "personal", child_id: "own", generation: 1 });
     expect(JSON.parse(secrets.get(tokenKey)!).token.space_id).toBe("personal");
   });
+  it("ends the lost family's cards before asking for any card's token", async () => {
+    const { native } = fakeNative({ session: liveSession(binding), taps: [tap("t-family")] });
+    const { widget } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    await widget.publish(state({ spaces: [personal], children: bootstrap().children.slice(1) }, "own"), rows, "leon", alive, now);
+    expect(native.registerFeedCards).toHaveBeenCalledTimes(1);
+    expect(native.purgeCareSpace.mock.invocationCallOrder[0]).toBeLessThan(native.registerFeedCards.mock.invocationCallOrder[0]);
+  });
   it("keeps the new generation's taps and replaces the token when the family's generation moves on", async () => {
     const { native, store, calls } = fakeNative({ session: liveSession(binding), taps: [tap("old"), tap("new", "family", 5)] });
     const { widget, issue } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
@@ -1016,12 +1023,15 @@ describe("losing a family or a generation (#908, #920)", () => {
     await publishing;
     expect(native.purgeCareSpace).not.toHaveBeenCalled();
     expect(store.taps).toHaveLength(1);
+    // Nor does it ask for a card's token just before whatever replaced it tears the cards down.
+    expect(native.registerFeedCards).not.toHaveBeenCalled();
   });
   it("touches nothing for an inactive account that doesn't list its spaces: unknown is never loss (#923)", async () => {
     const { native, store } = fakeNative({ session: liveSession(binding), taps: [tap("one")] });
     const { widget, issue, revoke, secrets } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
     await widget.publish(state({ active: false, spaces: undefined }), rows, "leon", alive, now);
     expect(native.purgeCareSpace).not.toHaveBeenCalled();
+    expect(native.registerFeedCards).not.toHaveBeenCalled();
     expect(store.taps).toHaveLength(1);
     expect(store.session).not.toBeNull();
     expect(issue).not.toHaveBeenCalled();

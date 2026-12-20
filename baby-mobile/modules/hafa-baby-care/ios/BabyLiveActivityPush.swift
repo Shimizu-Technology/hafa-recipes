@@ -59,8 +59,10 @@ actor BabyLiveActivityRegistrar {
   }
 
   private var cards: [String: Card] = [:]
-  /// Activities that have ended: a token or an end of one that lands late can't touch a newer card for its record.
-  private var finished: Set<String> = []
+  /// Activities that have ended: a token or an end of one that lands late can't touch a newer card for its record. Only
+  /// the last few are kept: those only race just after their card ends.
+  private var finished: [String] = []
+  private static let remembered = 64
   /// DELETEs still out, by record: a card started again sends its own token only once the old one's is taken back.
   private var forgetting: [String: Task<HTTPURLResponse?, Never>] = [:]
   private let store: BabyCareStore
@@ -136,13 +138,13 @@ actor BabyLiveActivityRegistrar {
         return
       }
       if let waiting = card.waiting {
-        if waiting.care == session.tokenVersion, card.retry != nil || now() < waiting.until { return }
-        // Another care token: asked again at once, with the early tries again.
-        if waiting.care != session.tokenVersion {
-          card.retry?.cancel()
-          cards[recordId]?.retry = nil
-          cards[recordId]?.tries = 0
-        }
+        if waiting.care == session.tokenVersion, now() < waiting.until { return }
+        // Its time has come but its try is still asleep (so was the phone), or another care token: asked again now. A
+        // try that wakes after this is called off.
+        card.retry?.cancel()
+        cards[recordId]?.retry = nil
+        // Another care token: with the early tries again.
+        if waiting.care != session.tokenVersion { cards[recordId]?.tries = 0 }
         cards[recordId]?.waiting = nil
       }
       cards[recordId]?.sending = true
@@ -151,6 +153,10 @@ actor BabyLiveActivityRegistrar {
       let answer = await send("PUT", recordId, body: body, session: session, token: token)
       cards[recordId]?.sending = false
       if cards[recordId]?.over == true { return await forget(recordId) }
+      // Another card, push token or care token while that was out (Undo of Done, say): this answer isn't the new one's,
+      // which goes at once.
+      guard let current = cards[recordId], current.activity == card.activity, current.token == card.token,
+        (try? store.currentSession())?.0.tokenVersion == session.tokenVersion else { continue }
       switch answer?.statusCode ?? 0 {
       case 200..<300:
         cards[recordId]?.settled = (card.token, session.tokenVersion)
@@ -175,7 +181,7 @@ actor BabyLiveActivityRegistrar {
   /// mid-feed, so no push ended it, and the app may put it back from its rows without asking the API (which may be out
   /// of reach).
   func ended(_ recordId: String, activity: String, running: Bool = false) async {
-    finished.insert(activity)
+    finish([activity])
     // An older card for the record, ending after its Undo of Done started this one: this one stays.
     if let card = cards[recordId], card.activity != activity { return }
     if running { try? store.updatePushedCards { $0.remove(recordId) } }
@@ -187,16 +193,24 @@ actor BabyLiveActivityRegistrar {
 
   /// This phone is ending the card (its `activities`), so the app may start it again (an Undo of Done) without asking the
   /// API. Done here, before it goes: a registration still out would list it again. Its watcher takes the registration back.
-  func endingHere(_ recordId: String, activities: [String]) {
-    finished.formUnion(activities)
+  /// One an earlier launch registered (a Lock Screen Stop woke the app) has nothing here to take it back: it's taken back
+  /// now, if the session is still the card's baby's. Returns that request, for the caller to hold its time until it lands.
+  @discardableResult
+  func endingHere(_ recordId: String, activities: [String], binding: BabyCareBinding? = nil) -> Task<Void, Never>? {
+    finish(activities)
+    let listed = (try? store.state())?.pushedCards?.contains(recordId) == true
     try? store.updatePushedCards { $0.remove(recordId) }
     cards[recordId]?.over = true
     cards[recordId]?.retry?.cancel()
+    guard listed, cards[recordId]?.sender == nil, let binding, let (session, token) = try? store.currentSession(),
+      session.binding == binding else { return nil }
+    let request = taking(recordId, session: session, token: token)
+    return Task { await self.taken(recordId, request) }
   }
 
   /// Sign-out, an erase or a revoked token: every card goes at once.
   func endingAll(_ activities: [String]) {
-    finished.formUnion(activities)
+    finish(activities)
     try? store.updatePushedCards { $0.removeAll() }
     for recordId in cards.keys {
       cards[recordId]?.over = true
@@ -209,11 +223,29 @@ actor BabyLiveActivityRegistrar {
     // A renewal replaced the care token it was registered with.
     let current = (try? store.currentSession()).flatMap { $0.0.binding == card.binding ? $0 : nil }
     let (session, token) = current ?? (sender.session, sender.token)
+    await taken(recordId, taking(recordId, session: session, token: token))
+  }
+
+  /// The one try at taking a card's registration back. Kept until it lands, so a card started again waits for it.
+  private func taking(_ recordId: String, session: BabyCareSession, token: String) -> Task<HTTPURLResponse?, Never> {
     let request = sending("DELETE", recordId, session: session, token: token)
     forgetting[recordId] = request
+    return request
+  }
+
+  private func taken(_ recordId: String, _ request: Task<HTTPURLResponse?, Never>) async {
     _ = await request.value
     if forgetting[recordId] == request { forgetting[recordId] = nil }
   }
+
+  private func finish(_ activities: [String]) {
+    finished.append(contentsOf: activities.filter { !finished.contains($0) })
+    if finished.count > Self.remembered { finished.removeFirst(finished.count - Self.remembered) }
+  }
+
+  #if HAFA_BABY_CARE_TESTS
+  var finishedCount: Int { finished.count }
+  #endif
 
   /// Out of the caller's task: the card ending cancels the task that follows its token, often while that task's request
   /// is out, and URLSession drops a cancelled task's requests. Each request still finishes, and the hold its caller took

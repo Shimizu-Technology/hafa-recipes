@@ -334,8 +334,8 @@ struct BabyLiveActivityPushTests {
       api.answer([503])
       await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       try check(api.take().count == 1, "tried once, and waiting")
-      // Even once its time has come, a sync leaves it to that try, which is on its way.
-      clock.advance(10)
+      // Within its wait, a sync leaves it to that try.
+      clock.advance(2)
       await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
       await cards.registerAll()
       try check(api.take().isEmpty, "the same token again, or a sync, is left to that try")
@@ -343,6 +343,73 @@ struct BabyLiveActivityPushTests {
       try check(api.take() == ["PUT \(path) 0b01 production one"], "a new one goes at once")
       for _ in 0..<200 where called.all.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
       try check(called.all == [5], "and the old token's try is called off")
+    }
+    do {
+      // The phone slept through the wait: the try's sleep stood still with it, but the clock has passed its time.
+      let care = try store("frozen-sleep"), api = FakeAPI(), called = Waits(), clock = Clock()
+      let cards = registrar(care, api, delays: [5], sleep: { seconds in
+        do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { called.add(seconds); throw error }
+      }, clock: clock)
+      api.answer([503, 503])
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
+      try check(api.take().count == 1, "tried once, and its try asleep")
+      clock.advance(20 * 60)
+      await cards.registerAll()
+      try check(api.take().count == 1, "a sync after its time asks again, though its try is still asleep")
+      try await until { !called.all.isEmpty }
+      try check(called.all == [5], "and that try is called off")
+      // Out of early tries: the 15 minutes still hold.
+      await cards.registerAll()
+      clock.advance(14 * 60)
+      await cards.registerAll()
+      try check(api.take().isEmpty, "then nothing within 15 minutes")
+      clock.advance(60)
+      await cards.registerAll()
+      try check(api.take() == ["PUT \(path) 0aff production one"] && (try care.state().pushedCards) == ["r1"], "and it registers after them")
+    }
+    do {
+      // Done, then Undo of Done, while the old card's PUT is out: the old answer, even a 503 that says to wait, isn't
+      // the new card's, which goes at once.
+      let care = try store("superseded"), api = FakeAPI(), waits = Waits(), once = Lines()
+      let cards = registrar(care, api, delays: [5], sleep: { seconds in waits.add(seconds); try await Task.sleep(nanoseconds: 30_000_000_000) })
+      api.headers = ["Retry-After": "300"]
+      api.answer([503, 204])
+      api.during = { method in
+        guard method == "PUT", once.all.isEmpty else { return }
+        once.add("undo")
+        await cards.endingHere("r1", activities: ["a1"])
+        await cards.took(second, recordId: "r1", binding: binding, activity: "a2")
+      }
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
+      try check(api.take() == ["PUT \(path) 0aff production one", "PUT \(path) 0b01 production one"] && waits.all.isEmpty, "a 503 for the old card doesn't hold up the new one")
+      try check(try care.state().pushedCards == ["r1"], "which is listed once the API has it")
+    }
+    do {
+      // The same with a 204 for the old card: it isn't listed for it, so a new one the API never got isn't either.
+      let care = try store("superseded-ok"), api = FakeAPI(), once = Lines(), cards = registrar(care, api)
+      api.answer([204, 0])
+      api.during = { method in
+        guard method == "PUT", once.all.isEmpty else { return }
+        once.add("undo")
+        await cards.endingHere("r1", activities: ["a1"])
+        await cards.took(second, recordId: "r1", binding: binding, activity: "a2")
+      }
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
+      try check(api.take().count == 2 && (try care.state().pushedCards) == nil, "the old card's 204 doesn't list the new one")
+    }
+    do {
+      // A new care token while the PUT is out: the old one's 503 doesn't make the new one wait.
+      let care = try store("superseded-care"), api = FakeAPI(), waits = Waits(), once = Lines()
+      let cards = registrar(care, api, delays: [5], sleep: { seconds in waits.add(seconds); try await Task.sleep(nanoseconds: 30_000_000_000) })
+      api.headers = ["Retry-After": "300"]
+      api.answer([503, 204])
+      api.during = { method in
+        guard method == "PUT", once.all.isEmpty else { return }
+        once.add("renewed")
+        try? care.configure(token: "hfbc_v1.id.two", apiBaseURL: "https://api.example.test", snapshot: snapshot(), owner: "leon", installation: "install-1")
+      }
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a1")
+      try check(api.take() == ["PUT \(path) 0aff production one", "PUT \(path) 0aff production two"] && waits.all.isEmpty, "the new care token goes at once")
     }
     do {
       // iOS woke the app for a Lock Screen tap: the card's watcher hasn't taken its token yet, and the tap's background
@@ -518,6 +585,52 @@ struct BabyLiveActivityPushTests {
       try check(order.all == ["DELETE answered", "PUT sent"], "the new card's PUT waits for the old card's DELETE")
       try check(api.take() == ["DELETE \(path) one", "PUT \(path) 0b01 production one"], "and both go")
       api.during = nil
+    }
+    do {
+      // A Lock Screen Stop woke the app: an earlier launch registered the card, and this one has nothing to take back.
+      let care = try store("cold-stop"), api = FakeAPI(), order = Lines()
+      await registrar(care, api).took(first, recordId: "r1", binding: binding, activity: "a1")
+      _ = api.take()
+      let cold = registrar(care, api)
+      await cold.endingHere("r1", activities: ["a1"], binding: binding)?.value
+      try check(api.take() == ["DELETE \(path) one"] && (try care.state().pushedCards) == nil, "the Stop takes it back itself")
+      await cold.endingHere("r1", activities: ["a1"], binding: binding)?.value
+      await cold.ended("r1", activity: "a1")
+      try check(api.take().isEmpty, "once")
+      // Undo of Done before that DELETE lands: the new card's PUT waits for it.
+      await registrar(care, api).took(first, recordId: "r1", binding: binding, activity: "a2")
+      _ = api.take()
+      let woken = registrar(care, api), undo = Sender()
+      api.during = { method in
+        if method == "DELETE" {
+          _ = undo.start { await woken.took(second, recordId: "r1", binding: binding, activity: "a3") }
+          try? await Task.sleep(nanoseconds: 100_000_000)
+          order.add("DELETE answered")
+        } else { order.add("PUT sent") }
+      }
+      await woken.endingHere("r1", activities: ["a2"], binding: binding)?.value
+      try await until { order.all.count == 2 }
+      try check(order.all == ["DELETE answered", "PUT sent"], "an Undo just after waits for it")
+      api.during = nil
+      _ = api.take()
+      // Another baby's card: the session's care token isn't for it.
+      var twin = binding
+      twin.childId = "child-b"
+      await registrar(care, api).took(first, recordId: "r1", binding: binding, activity: "a4")
+      _ = api.take()
+      await registrar(care, api).endingHere("r1", activities: ["a4"], binding: twin)?.value
+      try check(api.take().isEmpty && (try care.state().pushedCards) == nil, "nothing goes for another baby's card")
+    }
+    do {
+      // Every card ever ended isn't kept: only the last few, which are the ones that can still race.
+      let care = try store("finished-bound"), api = FakeAPI(), cards = registrar(care, api)
+      for n in 0..<100 { await cards.ended("old-\(n)", activity: "old-\(n)") }
+      await cards.endingHere("r1", activities: ["a1"])
+      await cards.endingAll(["a2"])
+      let kept = await cards.finishedCount
+      try check(kept == 64, "at most 64 ended cards are remembered")
+      await cards.took(first, recordId: "r1", binding: binding, activity: "a2")
+      try check(api.take().isEmpty, "and a late token of the latest still sends nothing")
     }
 
     print("live activity push cases passed: \(count)")
