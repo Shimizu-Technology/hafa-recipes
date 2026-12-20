@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Child, ChildDraft } from "./models";
 
 const f = vi.hoisted(() => ({
-  params: {} as { id?: string; stage?: string; edit?: string },
+  params: {} as { id?: string; stage?: string; edit?: string; field?: string },
   back: vi.fn(), toast: vi.fn(), child: vi.fn(), request: vi.fn(), roster: vi.fn(), refreshProfiles: vi.fn(async () => true), refresh: vi.fn(async () => {}), alert: vi.fn(),
   children: [] as unknown[],
   generation: 3, commits: 0, spaces: undefined as unknown, commitError: undefined as Error | undefined,
@@ -12,35 +12,38 @@ const f = vi.hoisted(() => ({
   contacts: undefined as object | undefined,
   growth: [] as unknown[], push: vi.fn(), read: true, careError: "",
 }));
-vi.mock("react-native", () => ({ Alert: { alert: f.alert }, View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
+vi.mock("react-native", () => ({ Alert: { alert: f.alert }, View: "View", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1, height: 844 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back, push: f.push }, useLocalSearchParams: () => f.params }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: f.growth, read: f.read, error: f.careError }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new-id" }));
 const accountApi = { child: f.child, request: f.request, childRoster: f.roster, deleteChild: async () => undefined };
 vi.mock("@/lib/context", () => ({ useBaby: () => ({
-  state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.contacts ? { contacts: f.contacts } : {}), ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts },
+  state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.contacts ? { contacts: f.contacts } : {}), ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts, records: [], outbox: [] },
   latest: () => ({ bootstrap: { generation: f.generation, children: f.children, personal_space_id: "p", spaces: f.spaces } }),
   records: [], refresh: f.refresh, refreshProfiles: f.refreshProfiles,
   commit: async (update: (s: any) => any) => { if (f.commitError) throw f.commitError; f.commits++; f.drafts = update({ bootstrap: { generation: f.generation, children: f.children }, childDrafts: f.drafts }).childDrafts; },
   api: accountApi,
 }) }));
-vi.mock("@/components/ui", () => ({
-  Button: "Button", Chips: "Chips", Copy: "Copy", Field: "Field", Notice: "Notice", Row: "Row", Screen: "Screen", useToast: () => f.toast,
+vi.mock("../components/ui", () => ({
+  Button: "Button", Chips: "Chips", Copy: "Copy", Field: "Field", Icon: "Icon", Notice: "Notice", Row: "Row", Screen: "Screen",
+  useToast: () => f.toast, useColors: () => ({}), tap: vi.fn(),
 }));
+vi.mock("@/components/ui", () => import("../components/ui"));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/expecting-ask", () => ({ ExpectingProfile: "ExpectingProfile" }));
-// Only which baby, so nothing else of the baby's shows up in the rendered tree.
-vi.mock("@/components/usual-bottle", async () => { const { createElement } = await import("react");
-  return { UsualBottle: ({ child }: { child: Child }) => createElement("UsualBottle", { childId: child.id }) }; });
+vi.mock("@/components/usual-bottle", () => import("../components/usual-bottle"));
+vi.mock("../components/sheet", () => ({ Sheet: "Sheet", SheetProblem: "SheetProblem" }));
+vi.mock("../components/quick-log", () => ({ AmountStepper: "AmountStepper" }));
 vi.mock("@/components/stage-options", () => ({ StageOptions: "StageOptions" }));
 vi.mock("@/components/baby-overview", () => ({ BabyOverview: "BabyOverview" }));
-vi.mock("@/components/disclosure", () => ({ Disclosure: (props: { startOpen?: boolean; children: React.ReactNode }) => props.startOpen ? props.children : null }));
+vi.mock("@/components/disclosure", () => import("../components/disclosure"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/api", () => import("./api"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/child-setup", () => import("./child-setup"));
 import ChildEditor from "../app/child";
+import { UsualBottle } from "../components/usual-bottle";
 import { OfflineAccount, type OfflineSession } from "./offline-account";
 const reloadSaves = new Set<() => Promise<unknown>>();
 const offlineSession: OfflineSession = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {},
@@ -181,6 +184,85 @@ it("opens saved details instead of hiding them, and re-reads the profile after a
   expect(f.refresh).toHaveBeenCalledOnce();
   expect(shown("Notice").flat()).toEqual(["This profile changed on another phone. Check it, then save again."]);
   expect(field("Name or nickname").props.value).toBe("Mia Rose");
+});
+
+describe("opened from a row on the baby's page", () => {
+  const born = (details = {}) => saved({ name: "Bean", birth_date: "2026-11-01", details });
+  const bottleSheet = () => view.root.find((n) => String(n.type) === "Sheet" && n.props.title === "Usual formula bottle");
+  const feeding = () => view.root.findAll((n) => String(n.type) === "Chips" && n.props.label === "How are you feeding");
+  const layout = () => act(async () => {
+    for (const spot of view.root.findAll((n) => String(n.type) === "View" && !!n.props.onLayout)) spot.props.onLayout();
+  });
+  /** The page's scroller, and every field she might land on drawn this far down the page. */
+  async function land(child: Child, field?: string, y = 900) {
+    f.children = [child]; f.params = { edit: "1", id: "kid", ...(field ? { field } : {}) };
+    const scrollTo = vi.fn(), measureLayout = vi.fn((_to: unknown, done: (x: number, y: number, width: number, height: number) => void) => done(0, y, 390, 60));
+    await act(async () => { view = create(<ChildEditor />, { createNodeMock: () => ({ measureLayout }) }); });
+    view.root.find((n) => (n.type as unknown) === "Screen").props.scrollRef.current = { getInnerViewRef: () => ({}), scrollTo };
+    await layout();
+    return { scrollTo, measureLayout };
+  }
+  it("opens the bottle sheet once and keeps it closed after toggling the stage", async () => {
+    await land(born(), "bottle");
+    expect(bottleSheet().props.visible).toBe(true);
+    await act(async () => button("Cancel")[0].props.onPress());
+    expect(bottleSheet().props.visible).toBe(false);
+    await choose("expecting");
+    expect(view.root.findAllByType(UsualBottle)).toHaveLength(0);
+    await choose("here");
+    expect(bottleSheet().props.visible).toBe(false);
+  });
+  it("lands on feeding once, even after More details is collapsed and reopened", async () => {
+    const { scrollTo } = await land(born(), "feeding");
+    expect(feeding()).toHaveLength(1);
+    expect(scrollTo.mock.calls).toEqual([[{ y: 900 - 120, animated: false }]]);
+    expect(bottleSheet().props.visible).toBe(false);
+    const toggle = view.root.findByProps({ accessibilityLabel: "Add more details" });
+    await act(async () => toggle.props.onPress());
+    expect(feeding()).toHaveLength(0);
+    await act(async () => toggle.props.onPress());
+    expect(feeding()).toHaveLength(1);
+    await layout();
+    expect(scrollTo).toHaveBeenCalledOnce();
+  });
+  it("leaves an already-visible field where it is", async () => {
+    const { scrollTo, measureLayout } = await land(born(), "sex", 520);
+    expect(measureLayout).toHaveBeenCalledOnce();
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+  it("lands on weeks at birth and on a born baby's due date", async () => {
+    expect((await land(born(), "weeks")).scrollTo).toHaveBeenCalledOnce();
+    act(() => view.unmount());
+    expect((await land(born(), "due")).scrollTo).not.toHaveBeenCalled();
+    act(() => view.unmount());
+    expect((await land({ ...born(), due_date: "2026-11-04" }, "due")).scrollTo).toHaveBeenCalledOnce();
+  });
+  it("waits for the birth-day Growth read before landing, so boxes drawn above it can't move it after", async () => {
+    f.read = false;
+    const { scrollTo, measureLayout } = await land(born(), "weeks");
+    expect(measureLayout).not.toHaveBeenCalled();
+    expect(view.root.findAll((n) => (n.type as unknown) === "Field" && n.props.label === "Weight, lb")).toHaveLength(0);
+    f.read = true;
+    await act(async () => { view.update(<ChildEditor />); });
+    expect(field("Weight, lb")).toBeTruthy();
+    expect(measureLayout).toHaveBeenCalledOnce();
+    expect(scrollTo).toHaveBeenCalledOnce();
+    await layout();
+    expect(scrollTo).toHaveBeenCalledOnce();
+  });
+  it("drops a landing still waiting on the birth-day read once she starts typing", async () => {
+    f.read = false;
+    const { scrollTo, measureLayout } = await land(born(), "weeks");
+    await type("Name or nickname", "Bean Rose");
+    f.read = true;
+    await act(async () => { view.update(<ChildEditor />); });
+    await layout();
+    expect(measureLayout).not.toHaveBeenCalled();
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+  it("opened as before, with no field, never moves the page", async () => {
+    expect((await land(born({ feeding: "both" }))).scrollTo).not.toHaveBeenCalled();
+  });
 });
 
 it("has no baby's doctor boxes, which People to call holds now, and a save leaves a doctor saved here as it was", async () => {
@@ -1176,9 +1258,9 @@ it("offers the usual formula bottle on a born baby's profile, saved apart from S
   f.children = [saved({ birth_date: "2026-11-01" }), saved({ id: "due", name: "Bean", due_date: "2027-03-01" })];
   f.params = { edit: "1", id: "kid" };
   await open();
-  expect(view.root.findAll((n) => (n.type as unknown) === "UsualBottle").map((n) => n.props.childId)).toEqual(["kid"]);
+  expect(view.root.findAllByType(UsualBottle).map((n) => n.props.child.id)).toEqual(["kid"]);
   act(() => view.unmount());
   f.params = { edit: "1", id: "due" };
   await open();
-  expect(view.root.findAll((n) => (n.type as unknown) === "UsualBottle")).toHaveLength(0);
+  expect(view.root.findAllByType(UsualBottle)).toHaveLength(0);
 });

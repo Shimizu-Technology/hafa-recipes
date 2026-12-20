@@ -8,29 +8,29 @@ import { rowFence } from "../lib/spaces";
 import { sameSpace } from "../lib/child-setup";
 import { pendingRecords } from "../lib/outbox";
 import { lastAmountUnit } from "../lib/quick-care";
-import { amountWords, bottleFits, bottleMax } from "../lib/bottle-leftover";
+import { amountWords, bottleFits, bottleMax, readBottleSize } from "../lib/bottle-leftover";
 import { Button, Copy, tap, useToast } from "./ui";
 import { Sheet, SheetProblem } from "./sheet";
 import { AmountStepper } from "./quick-log";
 
 const sameSize = (a: BottleSize | null | undefined, b: BottleSize | null | undefined) => (!a && !b) || (!!a && !!b && a.amount === b.amount && a.unit === b.unit);
-const readSize = (value: unknown): BottleSize | null => {
-  const size = value as BottleSize | null | undefined;
-  return size && typeof size.amount === "number" && (size.unit === "ml" || size.unit === "oz") && bottleFits(size) ? size : null;
-};
 
 /**
  * How much formula the family makes per bottle, saved with the baby so every phone that logs for them starts a formula bottle from it
  * and count down its leftover on Today. Only a parent sees this screen. Saving needs a signal: it is never queued, so a
  * failed save says nothing was saved (as with When to go).
  */
-export function UsualBottle({ child }: { child: Child }) {
-  const b = useBaby(), toast = useToast(), saved = readSize(child.details?.bottle),
-    [draft, setDraft] = useState<BottleSize | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), inFlight = useRef(false);
+export function UsualBottle({ child, startOpen = false }: { child: Child; startOpen?: boolean }) {
+  const b = useBaby(), toast = useToast(), saved = readBottleSize(child.details?.bottle),
+    // Opened from the row on the baby's page: the sheet is the field, so it opens over the page and nothing moves.
+    [draft, setDraft] = useState<BottleSize | null>(() => startOpen ? start() : null), [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), inFlight = useRef(false);
+  function start(): BottleSize {
+    return saved ?? (lastAmountUnit(pendingRecords(b.state)) === "ml" ? { amount: 60, unit: "ml" } : { amount: 2, unit: "oz" });
+  }
   function open() {
     tap();
     setProblem("");
-    setDraft(saved ?? (lastAmountUnit(pendingRecords(b.state)) === "ml" ? { amount: 60, unit: "ml" } : { amount: 2, unit: "oz" }));
+    setDraft(start());
   }
   async function save(next: BottleSize | null) {
     // A second tap while the first is on its way would arrive with the old revision and read as a conflict.
@@ -41,13 +41,13 @@ export function UsualBottle({ child }: { child: Child }) {
     try {
       const generation = b.state.bootstrap!.generation,
         result = await b.api.child({ id: child.id, revision: child.revision, details: { bottle: next } }, rowFence(child, generation)),
-        kept = readSize(result.details?.bottle);
+        kept = readBottleSize(result.details?.bottle);
       // An API that hasn't learned the setting drops it without saying so: that isn't a save.
       if (!sameSize(kept, next)) throw Error("That couldn’t be saved yet. Try again after updating Håfa Baby.");
       let applied = false;
       await b.commit((s) => {
         const held = s.bootstrap?.children.find((one) => one.id === result.id);
-        const alreadyHere = !!held && held.revision === result.revision && sameSize(readSize(held.details?.bottle), next);
+        const alreadyHere = !!held && held.revision === result.revision && sameSize(readBottleSize(held.details?.bottle), next);
         applied = sameSpace(s, generation) && !!held && held.space_id === child.space_id && held.generation === child.generation && (result.revision > held.revision || alreadyHere);
         return applied ? { ...s, bootstrap: withSavedChild(s.bootstrap!, result) } : s;
       });

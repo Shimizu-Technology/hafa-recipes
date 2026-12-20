@@ -1239,7 +1239,8 @@ export function Row({
    * (UI-07). `null` keeps the chevron in a slot that wide, for rows that may have one, so a photo arriving never rewraps the words.
    */
   thumb?: React.ReactNode | null;
-  onPress: () => void;
+  /** Without it the row is read only: no chevron, and VoiceOver reads it as text rather than a button. */
+  onPress?: () => void;
   trailing?: React.ReactNode;
   hint?: string;
   numericTitle?: boolean;
@@ -1251,31 +1252,14 @@ export function Row({
   const stacked = fontScale >= 2,
     firstLineTop = !stacked && (icon || leading) ? Math.max(0, (44 - firstLineHeight) / 2) : 0,
     iconTop = stacked ? 0 : Math.max(0, (firstLineHeight - 44) / 2),
-    chevron = thumb ? <View style={{ width: 44, height: 44, marginLeft: stacked ? "auto" : 0, marginTop: iconTop }} />
-      : <View style={{ marginLeft: stacked ? "auto" : 0, paddingTop: stacked ? 13 : firstLineTop + Math.max(0, (firstLineHeight - 17) / 2),
+    accessory = thumb ? <View style={{ width: 44, height: 44, marginLeft: stacked ? "auto" : 0, marginTop: iconTop }} />
+      : (onPress || trailing != null || thumb === null) && <View style={{ marginLeft: stacked ? "auto" : 0, paddingTop: stacked ? 13 : firstLineTop + Math.max(0, (firstLineHeight - 17) / 2),
         ...(thumb === null ? { width: 44, alignItems: "flex-end" } : {}) }}>
-        {trailing ?? <Icon name="chevron-forward" size={17} color={c.muted} />}
+        {trailing ?? (onPress && <Icon name="chevron-forward" size={17} color={c.muted} />)}
       </View>;
-  const main = (
-    <PressTarget
-      accessibilityRole="button"
-      accessibilityLabel={[title, detail].filter(Boolean).join(". ")}
-      accessibilityHint={hint}
-      onPress={onPress}
-      style={({ pressed: on }) => ({
-        minHeight: 68,
-        backgroundColor: c.surface,
-
-        paddingVertical: 14,
-        paddingHorizontal: 16,
-        borderRadius: radii.grouped,
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "flex-start",
-        gap: 12,
-
-      })}
-    >
+  const box = { minHeight: 68, backgroundColor: c.surface, paddingVertical: 14, paddingHorizontal: 16, borderRadius: radii.grouped,
+    flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 12 } as const;
+  const content = <>
       {/* A blush tile around the glyph, the same family as the monogram tiles on saved posts. */}
       {leading ? <View style={{ marginTop: iconTop }}>{leading}</View>
         : icon && <View style={{ width: 44, minHeight: 44, marginTop: iconTop, alignItems: "center", justifyContent: "center" }}>
@@ -1283,7 +1267,7 @@ export function Row({
           <Icon name={icon} size={20} color={c.placeholderInk} />
         </View>
       </View>}
-      {stacked && chevron}
+      {stacked && accessory}
       <View style={{ ...(stacked ? { flexBasis: "100%" } : { flex: 1 }), minWidth: 0, gap: 2, paddingTop: firstLineTop }}>
         {/* A long word has nowhere to wrap at the very largest sizes, so that title stops just short of clipping. */}
         <Copy numeric={numericTitle} kind="label" limit={stacked && title.split(/\s+/).some((word) => word.length >= 10) ? 2.6 : 0} lines={fontScale >= 1.3 || wrap ? undefined : 2}>{title}</Copy>
@@ -1296,9 +1280,12 @@ export function Row({
           </Copy>
         )}
       </View>
-      {!stacked && chevron}
-    </PressTarget>
-  );
+      {!stacked && accessory}
+  </>;
+  const label = [title, detail].filter(Boolean).join(". ");
+  const main = onPress
+    ? <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} onPress={onPress} style={box}>{content}</PressTarget>
+    : <View accessible accessibilityRole="text" accessibilityLabel={label} style={box}>{content}</View>;
   // Sibling controls keep tapping and VoiceOver activation separate from row navigation.
   return thumb ? <View>{main}<View style={{ position: "absolute", right: 16, top: 14, marginTop: iconTop }}>{thumb}</View></View> : main;
 }
