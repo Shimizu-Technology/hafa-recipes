@@ -34,6 +34,7 @@ import Milestones from "../app/milestones";
 import { milestones } from "./milestones";
 
 const born = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: null } as unknown as Child;
+const juniper = { id: "juniper", name: "Juniper", birth_date: "2020-03-10", due_date: null };
 const first = milestones.ages[0].domains[0].items[0];
 let renderer: ReactTestRenderer | undefined;
 const mount = () => act(async () => { renderer = create(<Milestones />); });
@@ -74,6 +75,59 @@ describe("the list", () => {
     await mount();
     expect(words()).not.toContain(first.text);
     expect(renderer!.root.findAll((n) => String(n.type) === "Empty")[0].props.title).toBe("Milestones start after birth");
+  });
+});
+
+describe("Firsts & memories for an older child", () => {
+  it("opens on the selected child's saved milestones in date order, with their age at each one", async () => {
+    m.others = [juniper];
+    m.params = { child: juniper.id };
+    m.rows = [
+      saved(), // The baby sibling's checked milestone.
+      { ...saved(), id: "bike", child_id: juniper.id, data: {}, title: "Rode a bike", occurred_at: "2026-08-12T02:00:00Z" },
+      { ...saved(), id: "play", child_id: juniper.id, data: {}, title: "First school play", occurred_at: "2027-03-09T15:00:00Z" },
+      { ...saved(), id: "checked", child_id: juniper.id, occurred_at: "2020-05-10T02:00:00Z" },
+    ];
+    await mount();
+    expect(renderer!.root.findByType("Screen" as never).props).toMatchObject({ title: "Firsts & memories", subtitle: "Juniper" });
+    const views = renderer!.root.findByType("FilterChips" as never);
+    expect(views.props.value).toBe("kept");
+    expect(views.props.options).toContainEqual({ label: "CDC checklist history", value: "age" });
+    expect(words()).not.toContain("What most children do by 5 years");
+    expect(renderer!.root.findAllByType("PressTarget" as never)).toEqual([]);
+    const kept = renderer!.root.findAllByType("Row" as never);
+    expect(kept.map((node) => [node.props.title, node.props.detail])).toEqual([
+      ["First school play", "March 10, 2027 · at 7 years"],
+      ["Rode a bike", "August 12, 2026 · at 6 years"],
+      [first.text, "May 10, 2020 · at 2 months"],
+    ]);
+    await act(async () => kept[1].props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "bike" } });
+    await act(async () => button("Add a milestone").props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "milestone", child: juniper.id, milestoneForm: "1" } });
+  });
+
+  it("keeps earlier CDC checks and opens the baby's normal checklist when switching siblings", async () => {
+    m.others = [juniper];
+    m.params = { child: juniper.id };
+    m.rows = [{ ...saved(), child_id: juniper.id, occurred_at: "2020-05-10T02:00:00Z" }];
+    await mount();
+    const chips = (label: string) => renderer!.root.findAllByType("FilterChips" as never).find((node) => node.props.label === label)!;
+    await act(async () => chips("View").props.onChange("age"));
+    expect(chips("Age").props.value).toBe("5yr");
+    await act(async () => chips("Age").props.onChange("2mo"));
+    expect(row(first.text).props.accessibilityState.checked).toBe(true);
+    expect(words()).toContain(milestones.attribution);
+
+    await act(async () => { m.params = { child: born.id }; renderer!.update(<Milestones />); });
+    expect(chips("View").props.value).toBe("age");
+    expect(chips("Age").props.value).toBe("2mo");
+    expect(row(first.text).props.accessibilityState.checked).toBe(false);
+    expect(button("Add a first")).toBeTruthy();
+    expect(button("Add a milestone")).toBeUndefined();
+
+    await act(async () => { m.params = { child: juniper.id }; renderer!.update(<Milestones />); });
+    expect(chips("View").props.value).toBe("kept");
   });
 });
 
