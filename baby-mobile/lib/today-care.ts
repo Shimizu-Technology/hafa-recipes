@@ -244,7 +244,7 @@ export function useTodayCare({ kinds = glanceKinds, occurred_from, occurred_to, 
             // Neither a missing row nor an unavailable lookup proves the cached timer is live.
           });
         }
-        return { items, arrivalVersion };
+        return { items, arrivalVersion, complete: !response.has_more && !overlapped };
       }
     } catch (failure) {
       if (valid() && quiet) setStaleFor(capturedKey);
@@ -308,19 +308,25 @@ export function useTodayCare({ kinds = glanceKinds, occurred_from, occurred_to, 
       row.child_id === childId && row.kind === "feeding" && !visible.has(row.id)));
   }
   async function finishRead() {
-    // Save can happen while the first answer is still on its way. Read its rows even if React hasn't rendered them yet.
+    // Save can happen before React renders the answer. Reconcile it for this calculation without rewriting the cache.
     let read = reading.current;
     while (read?.key === key) {
       const result = await read.result;
       if (read === reading.current) {
-        if (!result || viewKey.current !== key) return all;
-        const account = latest.current;
-        return currentListRows(account.latest?.() ?? account.state, result.items, result.arrivalVersion)
+        if (!result || viewKey.current !== key) return;
+        const account = latest.current, state = account.latest?.() ?? account.state;
+        const received = new Set(result.items.map(row => row.id));
+        const rows = currentListRows(state, result.items, result.arrivalVersion)
           .filter(row => !local.current.deleted.has(row.id));
+        const cached = state.records.filter(row => !received.has(row.id) && (
+          !result.complete || !kinds.includes(row.kind) || (!!childId && row.child_id !== childId) ||
+          !inWindow(row, occurred_from, occurred_to) || (accepts && !accepts(row))
+        ));
+        // The outbox still has the last word, including edits and deletes queued while the read was in flight.
+        return pendingRecords({ ...state, records: [...rows, ...cached] });
       }
       read = reading.current;
     }
-    return all;
   }
   return {
     rows: all.slice(0, 3),

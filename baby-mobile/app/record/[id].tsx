@@ -405,8 +405,8 @@ export default function RecordDetail() {
       {/* Said to the parents, who chose it in Edit. A caregiver reading it already knows. */}
       {data.caregivers === true && !isCaregiver(b.state.bootstrap) && familySpaces(b.state.bootstrap).some((space) => space.id === record.space_id) && <Copy kind="small" tone="muted">{record.kind === "milestone" ? "Caregivers can see its photos too." : "Caregivers can see this too."}</Copy>}
       {/* Related logs and guidance can arrive after the notes and photo controls are already on screen. */}
-      {record.kind === "feeding" && <FeedSpitUps feed={record} />}
-      {record.kind === "spit_up" && <SpitUpRecordDetail record={record} />}
+      {record.kind === "feeding" && <FeedSpitUps feed={record} baby={b} />}
+      {record.kind === "spit_up" && <SpitUpRecordDetail record={record} baby={b} />}
       <View style={{ height: 20 }} />
     </Screen>
   );

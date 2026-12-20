@@ -1,4 +1,4 @@
-import { SpitUpFields, SpitUpGuidance } from "../components/spit-up";
+import { SpitUpFeedHistory, SpitUpFields, SpitUpGuidance, SpitUpHistoryError, type SpitUpHistory, type SpitUpRead } from "../components/spit-up";
 import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
 import { feedsBeforeSpitUp, spitUpCall, spitUpFlags, validSpitUpTime } from "../lib/spit-up";
 import { FeedTiming } from "../components/feed-timing";
@@ -16,7 +16,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type BabyRecord, type Bootstrap, type Child, type DeviceState, type EditorDraft, type Kind, type LocalFile, type Mutation, type RecordData } from "@/lib/models";
 import { currentListRows, readAccessKey, readStillFits, observeRemovals, removedFrom } from "../lib/changes";
-import { replaceRecord, addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, mutationRecordId, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { replaceRecord, addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
@@ -135,7 +135,7 @@ export default function Edit() {
     // Photos being made ready from one big pick: how many are done, of how many.
     [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null);
   const spitUp = draft?.kind === "spit_up";
-  const autoFeed = useRef<string | null>(null), spitUpRead = useRef<(() => Promise<BabyRecord[]>) | null>(null);
+  const autoFeed = useRef<string | null>(null), spitUpRead = useRef<SpitUpRead | null>(null);
   const latest = useRef<EditorDraft | null>(null),
     // Where this draft is kept. A new concern's moves with its baby (`chooseBaby`), so it's a ref, not the route's.
     slotRef = useRef(openedSlot),
@@ -1211,14 +1211,14 @@ export default function Edit() {
       let callForSpitUp = false;
       if (mutation.type === "save" && mutation.record.kind === "spit_up") {
         const entry = mutation.record, read = spitUpRead.current;
-        let window: BabyRecord[] = [];
+        let history: BabyRecord[] | undefined;
         // Either flag is enough by itself. Give an in-flight read a short chance to complete before falling back to the phone's rows.
         if (read && entry.data.type === "vomit" && !spitUpFlags(entry.data) && b.online !== false && !b.unreachable) {
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
-            window = await Promise.race([
-              read().catch(() => []),
-              new Promise<BabyRecord[]>(resolve => { timer = setTimeout(() => resolve([]), 3000); }),
+            history = await Promise.race([
+              read().catch(() => undefined),
+              new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 3000); }),
             ]);
           } finally {
             clearTimeout(timer);
@@ -1229,9 +1229,7 @@ export default function Edit() {
           void b.sync();
           return;
         }
-        const state = b.latest?.() ?? b.state, local = pendingRecords(state),
-          known = new Set([...local.map(row => row.id), ...state.outbox.map(mutationRecordId)]),
-          rows = [...local, ...window.filter(row => !known.has(row.id))],
+        const rows = history ?? pendingRecords(b.latest?.() ?? b.state),
           previous = d.existing ? saved : undefined;
         callForSpitUp = spitUpCall(entry, rows) && (!previous || !spitUpCall(previous, rows) ||
           (!!entry.data.bile && !previous.data.bile) || (!!entry.data.blood && !previous.data.blood));
@@ -1623,7 +1621,7 @@ export default function Edit() {
         {!!draft.data.paste_origin && (!row?.created_by || row.created_by === b.owner) && <Button secondary title="Remove original words" disabled={busy} onPress={() => data({ paste_origin: null })} />}
       </>} />;
   }
-  return (
+  const renderEditor = (spitUpFeeds?: SpitUpHistory) => (
     <Screen
       title={
         draft.existing
@@ -1652,10 +1650,10 @@ export default function Edit() {
       {draft.kind === "question" && !draft.existing && <QuestionVisit draft={draft} change={change} child={params.child ?? (startsForAll ? undefined : params.startFor)} restored={restored.current || startsForAll} />}
       {writing && <Button variant="ghost" title={showDetails ? "Hide optional details" : "Add photo, title or details"} onPress={() => setShowDetails(!showDetails)} />}
       {detailsOnly && showDetails && whoShown}
-      {spitUp && <>
+      {spitUpFeeds && <>
         <DateField label="Date and time" value={draft.occurred_at} timeZone={b.state.bootstrap!.profile.timezone}
           onChange={occurred_at => change({ occurred_at })} nudges={() => ({ latest: new Date() })} />
-        <SpitUpFields entry={draft} existing={draft.existing} autoFeed={autoFeed} change={data} />
+        <SpitUpFields entry={draft} existing={draft.existing} autoFeed={autoFeed} change={data} feeds={spitUpFeeds.all} baby={b} />
       </>}
       {!spitUp && isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title, b.units)} standing={standingGrowth} onChange={(form) => logForm(form, draft.data)} />}
       {!spitUp && !isLog && draft.kind !== "contraction" && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (
@@ -2047,6 +2045,8 @@ export default function Edit() {
         <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={discard} />}
       {deleteButton}
       {spitUp && <SpitUpGuidance entry={draft} read={spitUpRead} />}
+      {spitUpFeeds && <SpitUpHistoryError care={spitUpFeeds} retry="Try loading feeds again" offline={b.online === false || b.unreachable} />}
     </Screen>
   );
+  return spitUp ? <SpitUpFeedHistory entry={draft}>{renderEditor}</SpitUpFeedHistory> : renderEditor();
 }

@@ -2398,6 +2398,49 @@ function openSpitUp(records: BabyRecord[] = [], online = false) {
   return b;
 }
 
+it("shows and retries a failed feed picker read without moving the editor controls", async () => {
+  mock.focus = true;
+  const b = openSpitUp([], true);
+  const feed = optimisticRecord({ id: "feed", kind: "feeding", title: "Bottle", body: "", child_id: "baby",
+    occurred_at: "2026-11-07T23:00Z", data: { method: "bottle", amount: 90, unit: "ml" } });
+  let failRead!: (error: Error) => void;
+  const empty = { items: [], total: 0, has_more: false };
+  const records = vi.fn()
+    .mockImplementationOnce(() => new Promise<RecordPage>((_, reject) => { failRead = reject; }))
+    .mockResolvedValue({ ...empty, items: [feed], total: 1 });
+  b.api.records = ({ kinds }: { kinds: string[] }) => kinds.includes("feeding") ? records() : Promise.resolve(empty);
+  await mount(Edit);
+  const note = () => found("Field", p => p.label === "Note (optional)");
+  await expectNothingAboveMoves(renderer!, note, () => failRead(Error("Feeds are temporarily unavailable.")));
+  const notice = () => found("Notice", p => p.error && String(p.children).includes("Feeds are temporarily unavailable."));
+  expect(notice()).toBeDefined();
+  b.online = false;
+  await act(async () => renderer!.update(<Edit />));
+  expect(notice()).toBeUndefined();
+  b.online = true;
+  await act(async () => renderer!.update(<Edit />));
+  await press("Button", "Try loading feeds again");
+  expect(notice()).toBeUndefined();
+  expect(found("Row", p => p.title === "After which feed?").props.detail).toContain("Bottle");
+});
+
+it("does not count a cached vomit deleted on another device", async () => {
+  mock.focus = true;
+  const first = spitEntry("a", "2026-11-07T23:00Z");
+  const stale = spitEntry("b", "2026-11-07T22:00Z");
+  const b = openSpitUp([{ ...stale, revision: 1 }], true);
+  let answer!: (page: RecordPage) => void;
+  const response = new Promise<RecordPage>(resolve => { answer = resolve; });
+  b.api.records = ({ kinds }: { kinds: string[] }) => kinds.includes("spit_up") ? response : Promise.resolve({ items: [], has_more: false });
+  await mount(Edit);
+  await act(async () => spitType().props.onChange("vomit"));
+  await act(async () => spitSize().props.onChange("half"));
+  await press("Button", "Save spit-up");
+  await act(async () => answer({ items: [first], total: 1, has_more: false }));
+  expect(mock.alerts).toEqual([]);
+  expect(mock.back).toHaveBeenCalled();
+});
+
 it("includes spit-up in the guidance when a non-forceful entry is marked green or yellow", async () => {
   openSpitUp();
   await mount(Edit);
