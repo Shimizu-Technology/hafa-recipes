@@ -9,11 +9,11 @@ vi.mock("@/lib/context", () => ({ useBaby: () => ({ owner: "parent", state: { ou
   children: [{ id: "a", name: "Mika" }, { id: "b", name: "Sam" }], profile: { timezone: "Pacific/Guam" },
 } } }) }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: mock.care }));
-const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Screen: "Screen" }));
+const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", useColors: () => ({}), Screen: "Screen" }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
-vi.mock("react-native", () => ({ View: "View" }));
-vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
+vi.mock("react-native", () => ({ AccessibilityInfo: { announceForAccessibility: vi.fn() }, Platform: { OS: "ios" }, View: "View" }));
+vi.mock("../components/date-field", () => ({ DateField: "DateField", DatePicker: "DatePicker" }));
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
 import StatDetails from "../app/stat-details";
 import { StatsRangePicker } from "../components/stats-range";
@@ -24,7 +24,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mock.params = { kind: "diaper", child: "a", start: "2026-12-01T00:00:00.000Z", end: "2026-12-02T00:00:00.000Z", filter: "Poo" };
   mock.care.mockReset();
-  setStatsChoice({ choice: { range: "7d" }, custom: null });
+  setStatsChoice({ view: { unit: "week", day: null }, custom: null });
 });
 afterEach(async () => { await act(async () => screen.unmount()); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
@@ -92,30 +92,30 @@ describe("changing the range on the logs page", () => {
   it("reads the new window for the same baby and keeps Poo, and Stats shows the same range", async () => {
     // Stats stays mounted under this page; its picker stands in for it.
     await act(async () => { screen = create(<><StatDetails /><StatsRangePicker today="2026-12-10" /></>); });
-    expect(chips("Date range").props.value).toBe("7d");
-    await act(async () => chips("Date range").props.onChange("24h"));
+    expect(chips("Date range").props.value).toBe("week");
+    await act(async () => chips("Date range").props.onChange("day"));
     expect(request()).toEqual(expect.objectContaining({ child: "a", kinds: ["diaper"],
-      occurred_from: "2026-12-09T02:00:00.000Z", occurred_to: now.toISOString() }));
+      occurred_from: "2026-12-09T14:00:00.000Z", occurred_to: now.toISOString() }));
     expect(chips("Show").props.value).toBe("Poo");
-    expect(chips("Stats range").props.value).toBe("24h");
+    expect(chips("Stats range").props.value).toBe("day");
     const poo = { id: "poo", kind: "diaper", child_id: "a", occurred_at: "2026-12-09T20:00:00Z", data: { type: "both" } };
     expect(request().accepts(poo)).toBe(true);
     expect(request().accepts({ ...poo, child_id: "b" })).toBe(false);
-    // Seven full days in Guam plus today so far, as Stats asks the API for.
-    await act(async () => chips("Date range").props.onChange("7d"));
-    expect(request()).toEqual(expect.objectContaining({ child: "a", occurred_from: "2026-12-02T14:00:00.000Z", occurred_to: now.toISOString() }));
-    expect(chips("Stats range").props.value).toBe("7d");
+    // Six full days in Guam plus today so far, as Stats asks the API for.
+    await act(async () => chips("Date range").props.onChange("week"));
+    expect(request()).toEqual(expect.objectContaining({ child: "a", occurred_from: "2026-12-03T14:00:00.000Z", occurred_to: now.toISOString() }));
+    expect(chips("Stats range").props.value).toBe("week");
   });
 
   it("opened for one tapped day, shows no range as chosen until she picks one, then reads that whole range", async () => {
     mock.params = { ...mock.params, part: "day" };
     await act(async () => { screen = create(<><StatDetails /><StatsRangePicker today="2026-12-10" /></>); });
     expect(chips("Date range").props.value).toBe("");
-    expect(chips("Stats range").props.value).toBe("7d");
+    expect(chips("Stats range").props.value).toBe("week");
     expect(request()).toEqual(expect.objectContaining({ occurred_from: mock.params.start, occurred_to: mock.params.end }));
-    await act(async () => chips("Date range").props.onChange("7d"));
-    expect(chips("Date range").props.value).toBe("7d");
-    expect(request()).toEqual(expect.objectContaining({ child: "a", occurred_from: "2026-12-02T14:00:00.000Z", occurred_to: now.toISOString() }));
+    await act(async () => chips("Date range").props.onChange("week"));
+    expect(chips("Date range").props.value).toBe("week");
+    expect(request()).toEqual(expect.objectContaining({ child: "a", occurred_from: "2026-12-03T14:00:00.000Z", occurred_to: now.toISOString() }));
     expect(chips("Show").props.value).toBe("Poo");
   });
   it("opened for one day, Custom with unfinished dates left from before starts again at two weeks, so Stats never asks for them", async () => {
@@ -147,13 +147,13 @@ describe("changing the range on the logs page", () => {
     const field = (label: string) => screen.root.find(n => String(n.type) === "DateField" && n.props.label === label).props.value;
     expect([field("From"), field("To")]).toEqual(["2026-11-27", "2026-12-10"]);
   });
-  it("goes back to 7 days and no dates of hers at a sign-in boundary", async () => {
+  it("goes back to today and no dates of hers at a sign-in boundary", async () => {
     await act(async () => { screen = create(<StatsRangePicker today="2026-12-10" />); });
     await act(async () => chips("Stats range").props.onChange("custom"));
     const from = () => screen.root.find(n => String(n.type) === "DateField" && n.props.label === "From");
     await act(async () => from().props.onChange("2026-12-01"));
     await act(async () => clearStatsChoice());
-    expect(chips("Stats range").props.value).toBe("7d");
+    expect(chips("Stats range").props.value).toBe("day");
     // Her dates are gone too: Custom starts again at the default two weeks.
     await act(async () => chips("Stats range").props.onChange("custom"));
     expect(from().props.value).toBe("2026-11-27");
@@ -180,12 +180,12 @@ describe("changing the range on the logs page", () => {
   it("looks back from the new range's own start for sleep", async () => {
     mock.params = { kind: "sleep", child: "a", statsStart: "2026-10-01T00:00:00Z", start: "2026-10-04T00:00:00Z", end: "2026-10-05T00:00:00Z" };
     await act(async () => { screen = create(<StatDetails />); });
-    await act(async () => chips("Date range").props.onChange("7d"));
-    // Two days before Dec 3 starts in Guam, not before the October Stats it was opened from.
-    expect(request()).toEqual(expect.objectContaining({ kinds: ["sleep"], occurred_from: "2026-11-30T14:00:00.000Z", occurred_to: now.toISOString() }));
-    const sleep = { id: "night", kind: "sleep", child_id: "a", occurred_at: "2026-12-02T10:00:00Z", data: { end_at: "2026-12-02T20:00:00Z" } };
+    await act(async () => chips("Date range").props.onChange("week"));
+    // Two days before Dec 4 starts in Guam, not before the October Stats it was opened from.
+    expect(request()).toEqual(expect.objectContaining({ kinds: ["sleep"], occurred_from: "2026-12-01T14:00:00.000Z", occurred_to: now.toISOString() }));
+    const sleep = { id: "night", kind: "sleep", child_id: "a", occurred_at: "2026-12-03T10:00:00Z", data: { end_at: "2026-12-03T20:00:00Z" } };
     expect(request().accepts(sleep)).toBe(true);
-    expect(request().accepts({ ...sleep, data: { end_at: "2026-12-02T13:00:00Z" } })).toBe(false);
+    expect(request().accepts({ ...sleep, data: { end_at: "2026-12-03T13:00:00Z" } })).toBe(false);
   });
 });
 

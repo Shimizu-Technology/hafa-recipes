@@ -33,7 +33,7 @@ import { TrackerMonth } from "@/components/tracker-month";
 import { CalendarDay } from "@/components/calendar-day";
 import { TrackerStats } from "@/components/tracker-stats";
 import { useCareStats } from "@/lib/use-care-stats";
-import { useStatsChoice } from "../../../lib/stats-choice";
+import { singleDay, useStatsChoice, viewChoice } from "../../../lib/stats-choice";
 import { olderCareChild, olderChild } from "../../../lib/child-home";
 import { OlderChildPlaces } from "../../../components/older-child-places";
 
@@ -68,8 +68,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     scroller = useRef<ScrollView>(null),
     // Busiest times on Stats reads its own logs. While it shows, pulling to refresh reads them again too.
     busiestRefresh = useRef<(() => Promise<void>) | null>(null),
-    // Shared with the logs a stat opens, so a range chosen there is the one here on coming back.
-    { choice: statsChoice } = useStatsChoice(),
+    // Shared with the logs a stat opens, so a day chosen there is the one here on coming back.
+    { view: statsView } = useStatsChoice(),
     day = picked ?? today,
     range = dayRange(day, timezone),
     children = b.state.bootstrap!.children,
@@ -95,7 +95,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       : onNow.filter((tracker) => tracker.opens !== "quick-log" || !logging)).filter((tracker) => !elsewhere || tracker.opens === "panel"),
     // Before the birth she lands on the calendar. Day has what she can log, Today and Add have it too.
     view = chosenView ?? (expecting ? "month" : "day"),
-    stats = useCareStats(view === "stats" ? statsChoice : null, scope),
+    lately = useCareStats(view === "stats" && singleDay(statsView, today) === today ? { range: "24h" } : null, scope),
+    stats = useCareStats(view === "stats" ? viewChoice(statsView, today) : null, scope),
     growthCare = useGrowthCare(scope, view !== "stats" || !logging),
     summary = useCareSummary(scope, strip[0], strip[strip.length - 1], { poll: day === today }),
     others = useOtherDays(scope, strip[0], strip[strip.length - 1]),
@@ -143,7 +144,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     </>,
     quickLog = logging && !future ? <QuickLog key={`${scope}:${day}`} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={dockQuickLog} /> : null;
   return (
-    <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh(), growthCare.refresh(), busiestRefresh.current?.()])} footer={dockQuickLog && view === "day" ? quickLog : undefined}>
+    <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh(), lately.refresh(), growthCare.refresh(), busiestRefresh.current?.()])} footer={dockQuickLog && view === "day" ? quickLog : undefined}>
       {/* One search across notes, questions, visits and logs (D6). Saved keeps its own. */}
       <Stack.Screen options={{ title: "Tracker", ...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />) }} />
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? (child) => router.setParams({ child }) : undefined} />}
@@ -160,7 +161,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         </TrackerMonth>
         <ComingUp childId={scope} today={today} except={dayEvents} />
         <View>{reports}</View>
-      </> : view === "stats" ? <TrackerStats answer={stats} choice={statsChoice} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} growthCare={growthCare} rows={recent.all} busiestRefresh={busiestRefresh} /> : <>
+      </> : view === "stats" ? <TrackerStats answer={stats} lately={lately} view={statsView} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} growthCare={growthCare} rows={recent.all} busiestRefresh={busiestRefresh} /> : <>
       <WeekStrip day={day} today={today} marked={marked} onPick={pick} />
       <View style={{ gap: 4 }}>
         {/* At the largest text its controls go under the day, rather than breaking the day mid-word beside them. */}

@@ -1077,6 +1077,30 @@ are available free of charge. Use of these data and links does not imply
 endorsement of Håfa Baby or Shimizu Technology by CDC, ATSDR, HHS or the United
 States Government.
 
+## Stats: reading any day
+
+A parent saw "275 ml" for the last 24 hours, wanted yesterday's number, couldn't find it and gave up. Stats read
+rolling ranges (24 hours, 7 days, 30 days), so a plain day meant setting two custom dates.
+
+Taps from Stats open, counted in the code:
+
+| Question | Before | After |
+| --- | --- | --- |
+| How much milk yesterday? | 7, and two date wheels | 1: the back arrow |
+| How did last night's sleep go? | 1: 24 hours | 0: the Last 24 hours line keeps the night whole |
+| How many pee and poo diapers yesterday? | 1, then count the list | 1 |
+| Today against yesterday? | 0 for counts; 14 for milk | 1 |
+| A day last week? | 7, and two date wheels | 2, and one date wheel: tap the date |
+| The 24-hour intake for the pediatrician? | 1 | 0: beside today |
+
+- **Day** is the default: midnight to midnight on the family's clock, the same day Today's and Tracker's summary lines
+  count. Today reads "so far". A sleep across midnight is split, and the Sleep card says so.
+- **Week** and **Month** are the last 7 and 30 days including today, and the arrows step by that many days. Calendar weeks
+  and months would be nearly empty on a Sunday or the 1st.
+- **The last 24 hours** stay as one card under today, which is also what helps at 1 am, when today has hardly begun.
+- **No API change.** A day is `GET /care/stats?range=custom` with the same `from` and `to`. The 24 hours are a second read.
+- Stats doesn't total pumping, medicine or temperature: the API doesn't add them up. They're in Tracker's Day view.
+
 ## Construction and ownership
 
 1. API core, models, additive migration, owner/revision/idempotency boundaries.

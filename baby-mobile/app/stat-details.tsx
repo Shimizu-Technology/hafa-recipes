@@ -29,7 +29,7 @@ export default function StatDetails() {
 function Entries({ kind, range: opened, child, name, initial, part }: {
   kind: StatKind; range: StatRange; child: string | null; name: string; initial?: string; part?: boolean;
 }) {
-  // Opened for one day or period: no range chip is on until she picks one, which then shows Stats' whole range.
+  // Opened for one day or period: nothing in the picker is on until she picks one, which then shows Stats' whole range.
   const [own, leave] = useState(!!part);
   const b = useBaby(), zone = b.state.bootstrap?.profile.timezone,
     // Starts as the window Stats opened, then follows the range she picks here, which Stats also shows on going back.
@@ -50,8 +50,8 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
   const date = (at: number) => keyDate(recordDay(new Date(at).toISOString(), zone)).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   return <Screen title={statTitles[kind]} back onRefresh={care.refresh}>
     {kind !== "custom" && <Copy kind="label">{name}</Copy>}
-    <StatsRangePicker label="Date range" selected={!own} today={today} onChoose={choice => {
-      const next = choiceWindow(choice, new Date(), zone);
+    <StatsRangePicker label="Date range" selected={!own} today={today} onChoose={view => {
+      const next = choiceWindow(view, new Date(), zone);
       // The chips light up only with a window the list now shows.
       if (next) { leave(false); setRange(next); show(40); }
     }} />
