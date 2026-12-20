@@ -17,7 +17,7 @@ vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
 vi.mock("@/components/birth-day", () => ({ BirthTimeline: "BirthTimeline" }));
 vi.mock("@/lib/use-events", () => ({ keepEvents: m.keep }));
 vi.mock("../lib/today-care", () => ({ useTodayCare: () => ({ all: [] }) }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Screen: "Screen", tap: vi.fn(), useToast: () => m.toast }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Choice: "Choice", Chips: "Chips", Copy: "Copy", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Screen: "Screen", tap: vi.fn(), useToast: () => m.toast }));
 import BirthRecord from "../app/birth-record";
 import { birthSyncId, goingHomeWrite, hepBWrite } from "./birth-sync";
 import { optimisticRecord } from "./models";
@@ -54,6 +54,20 @@ describe("the birth record (#986)", () => {
     expect(withoutBirth(m.baby.state, change).bootstrap!.children[0].details!.hospital).toEqual({ place: "Guam Memorial", apgar_1: 8 });
     expect(m.toast).toHaveBeenCalledWith("Birth record saved.");
     expect(m.back).toHaveBeenCalled();
+  });
+  it("keeps a 3010 g going-home weight intact when opened in US units or when switching units", async () => {
+    setup("parent", { ...born, details: { ...born.details, hospital: { discharge_weight_g: 3010 } } });
+    m.baby.units = "us";
+    await mount();
+    const fields = () => all("HospitalFields")[0].props;
+    expect(fields()).toMatchObject({ unit: "imperial", form: { lb: "6", oz: "10.2" } });
+    await act(async () => { fields().onWeightUnitChange("grams"); });
+    expect(fields()).toMatchObject({ unit: "grams", form: { g: "3010" } });
+    await act(async () => { fields().onWeightUnitChange("imperial"); });
+    await act(async () => { fields().onChange({ notes: "Packed the papers." }); });
+    await save();
+    expect(m.baby.state.outbox[0].details.hospital).toEqual({ notes: "Packed the papers." });
+    expect(withPendingBirths(m.baby.state).bootstrap!.children[0].details?.hospital?.discharge_weight_g).toBe(3010);
   });
   it("shows the papers first, on the birth record once there is one, or on a new one with the same id each time", async () => {
     await mount();

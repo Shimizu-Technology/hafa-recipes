@@ -1,3 +1,4 @@
+import { type DisplayUnits } from "../lib/units";
 import { useState } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
@@ -35,33 +36,32 @@ export function shortDay(key: string, today: string) {
 }
 
 /**
- * The birth's measurements in words, from the birth day's entries and then setup's answers, which read in the unit of
- * her latest measurement as the Growth chart's do. The birth day's own entries aren't passed as logs, or they'd be left out.
+ * The birth day’s entries take precedence over setup’s answers. The viewer’s units lead when both are shown.
  */
-export function atBirthWords(rows: readonly BabyRecord[], child: Child, timeZone?: string | null) {
+export function atBirthWords(rows: readonly BabyRecord[], child: Child, timeZone?: string | null, units?: DisplayUnits, dual = false) {
   const entries = birthEntries(rows, child, timeZone),
     later = rows.filter((row) => row.kind === "growth" && row.child_id === child.id && !entries.includes(row)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
-  return birthWords(child, later, timeZone, entries);
+  return birthWords(child, later, timeZone, entries, units, dual);
 }
 
 /**
  * The newest measurement and where it's from: the birth, going home, the checkup it was taken at, or only its day. With
  * none logged, what setup says the baby measured at birth.
  */
-export function lastGrowth(rows: readonly BabyRecord[], child: Child, today: string, timeZone?: string | null, visitInfo?: ReturnType<typeof useVisitInfo>, now = new Date()) {
+export function lastGrowth(rows: readonly BabyRecord[], child: Child, today: string, timeZone?: string | null, visitInfo?: ReturnType<typeof useVisitInfo>, now = new Date(), units?: DisplayUnits) {
   const dated = rows.filter(row => row.kind === "growth" && row.child_id === child.id && Date.parse(row.occurred_at) <= now.getTime() && growthWords(row.data))
     .map(row => ({ row, day: measurementDay(row, recordDay(row.occurred_at, timeZone), timeZone, visitInfo) }))
     .filter(({ day }) => !child.birth_date || day >= child.birth_date)
     .sort((a, b) => b.day.localeCompare(a.day) || Date.parse(b.row.occurred_at) - Date.parse(a.row.occurred_at));
   const latest = dated[0]?.row;
   if (!latest) {
-    const words = atBirthWords([], child, timeZone);
+    const words = atBirthWords([], child, timeZone, units);
     return words.length && child.birth_date ? `${words.join(", ")} · At birth, ${shortDay(child.birth_date, today)}` : null;
   }
   const visit = latest.data.event_id as string | undefined,
     from = isGoingHome(latest) ? "Going home" : visit ? visitInfo?.(visit)?.title ?? "At a visit"
       : birthEntries(rows, child, timeZone).some((row) => row.id === latest.id) ? "At birth" : "";
-  return `${growthWords(latest.data)} · ${[from, shortDay(dated[0].day, today)].filter(Boolean).join(", ")}`;
+  return `${growthWords(latest.data, units)} · ${[from, shortDay(dated[0].day, today)].filter(Boolean).join(", ")}`;
 }
 
 /** The baby's next visit: an appointment on their calendar, never one of hers on no baby. */
@@ -133,7 +133,7 @@ export function BabyOverview({ child }: { child: Child }) {
     { key: "visit", title: "Next visit", icon: "medkit-outline", lines: 2,
       detail: visit ? `${visit.title}\n${eventWhen(visit, todayKey, timeZone)}` : "No visit booked\nAdd a visit",
       open: () => visit ? openEvent(visit) : router.push({ pathname: "/edit", params: { kind: "event", day: todayKey, child: child.id } }) },
-    { key: "growth", title: "Measurements & growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitInfo, now) ?? "Nothing measured yet" : later,
+    { key: "growth", title: "Measurements & growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitInfo, now, b.units) ?? "Nothing measured yet" : later,
       open: () => router.push({ pathname: "/growth", params: { child: child.id } }) },
     // Tracker's Stats on this baby, over Tracker, so Back comes here and Today's baby stays as it was.
     ...(born ? [{ key: "stats" as const, title: "Stats", icon: "stats-chart-outline" as const, detail: "Feeds, diapers and sleep by day",
@@ -144,7 +144,7 @@ export function BabyOverview({ child }: { child: Child }) {
       open: () => router.push({ pathname: "/milestones", params: { child: child.id } }) },
     // Parents only: the hospital's papers aren't a caregiver's to open.
     ...(parent && born && child.birth_date ? [{ key: "birth" as const, title: "Birth record", icon: "document-text-outline" as const,
-      detail: [`Born ${shortDay(child.birth_date, todayKey)}`, ...atBirthWords(growth.all, child, timeZone)].join(" · "),
+      detail: [`Born ${shortDay(child.birth_date, todayKey)}`, ...atBirthWords(growth.all, child, timeZone, b.units, true)].join(" · "),
       open: () => router.push({ pathname: "/birth-record", params: { id: child.id } }) }] : []),
     ...(homes && born ? [
       { key: "results" as const, title: "Visits & results", icon: "clipboard-outline" as const, detail: "Checkups, completed tests and their results",

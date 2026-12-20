@@ -206,7 +206,7 @@ it("logs what she says about herself with no baby on it, and adds nothing to her
   await press("Tired");
   expect(saved()[0]).toMatchObject({ kind: "custom", child_id: null, title: "Tired", data: { label: "How I'm feeling" } });
   await press("My weight");
-  await type("Weight", "145.5");
+  await type("Weight (lb)", "145.5");
   await save("Save my weight");
   expect(saved()[1]).toMatchObject({ kind: "custom", child_id: null, title: "My weight", data: { label: "My weight", value: 145.5, unit: "lb" } });
   await press("Blood pressure");
@@ -673,7 +673,7 @@ describe("from the re-check of #543", () => {
     setup();
     await mount(undefined, "expecting");
     await press("My weight");
-    await type("Weight", "145.5");
+    await type("Weight (lb)", "145.5");
     await act(async () => renderer!.update(<Inline child={other} now={now} shown={panelTrackers("expecting")} />));
     await save("Save my weight");
     expect(saved()[0]).toMatchObject({ child_id: null, data: { value: 145.5 } });

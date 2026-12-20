@@ -1,3 +1,4 @@
+import { maternalWeightWords } from "../lib/hospital-visit";
 import { router } from "expo-router";
 import { babyFeverLine, babyFeverUrl, babyTemperatureNote, babyIllnessUrl, cdcWarningSignsUrl, postpartumBloodPressureLine, postpartumBloodPressureRoute, postpartumBloodPressureUrl } from "../lib/medical-wording";
 import { MedicalSource } from "./medical-source";
@@ -188,7 +189,7 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
   };
   // A future measurement, or one dated before birth, supplies neither the last reading nor the units for this one.
   const history = id === "growth" ? leadingGrowth(rows, current, child, timeZone, visitInfo) : rows;
-  const start = startForm(id, history, childId), last = lastLog(history, id, childId);
+  const start = startForm(id, history, childId, b.units), last = lastLog(history, id, childId);
   return <>
     {behind && <OnThisPhone />}
     {id === "temperature" && <>
@@ -228,7 +229,7 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
       {!!recentCustomLabels(rows, childId).length && <Choices>{recentCustomLabels(rows, childId).map((label) => <Option key={label} height={64} label={label} onPress={() => void log({ label }, label, label)} />)}</Choices>}
     </FormPanel>
     : id === "temperature" ? <FormPanel id={id} title={tracker.label} detail={who} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, (data) => `${data.value} °${data.unit === "c" ? "C" : "F"}`)} />
-    : id === "my_weight" ? <FormPanel id={id} title={tracker.label} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, (data) => `${data.value} ${data.unit}`)} />
+    : id === "my_weight" ? <FormPanel id={id} title={tracker.label} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, (data) => maternalWeightWords(Number(data.value), data.unit === "kg" ? "kg" : "lb", b.units))} />
     : id === "blood_pressure" ? <FormPanel id={id} title={tracker.label} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, () => logTitle(id, form))} />
     : <FormPanel id={id} title={tracker.label} detail={[who, last && `Last: ${friendlyTime(last.occurred_at, id === "growth" ? current : now, timeZone)}`].filter(Boolean).join(" · ") || undefined} start={start} panelProps={panelProps} saveAs={(form) => saveForm(form, () => tracker.label)} />}
   </>;

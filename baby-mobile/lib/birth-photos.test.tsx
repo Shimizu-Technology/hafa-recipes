@@ -20,7 +20,7 @@ vi.mock("@/components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
 vi.mock("@/components/birth-day", () => ({ BirthTimeline: "BirthTimeline" }));
 vi.mock("../components/record-menu", () => ({ deleteWithUndo: async () => true }));
-const ui = vi.hoisted(() => ({ Button: "Button", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row",
+const ui = vi.hoisted(() => ({ Button: "Button", Choice: "Choice", Chips: "Chips", Copy: "Copy", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row",
   Screen: "Screen", Section: "Section", fonts: {}, typeScale: {}, tap: vi.fn(), useColors: () => ({}), useToast: () => m.toast }));
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/ui", () => ui);

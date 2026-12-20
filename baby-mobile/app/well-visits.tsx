@@ -140,7 +140,7 @@ function VisitHistory() {
   } });
   /** What the baby measured at a visit, the newest first, as the visit's page lists them. A repeating visit's own date only. */
   const measured = (item: EventOccurrence) => growth.filter((row: BabyRecord) => row.data.event_id === item.event_id && (!item.repeats || recordDay(row.occurred_at, timeZone) === occurrenceDays(item, timeZone)[0]))
-    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).map((row) => growthWords(row.data as Record<string, unknown>)).filter(Boolean)[0];
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).map((row) => growthWords(row.data, b.units)).filter(Boolean)[0];
   const visitRow = ({ visit, day: visitDay }: { visit: WellVisit; day: string }) => <View key={visit.id} style={{ backgroundColor: c.surface, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
     <Copy kind="label">{visit.title}</Copy>
     <Copy numeric kind="small" tone="muted">{visit.id === "3-5-days" ? "3 to 5 days after birth. Ask your baby’s doctor for the date." : `Around ${dayName(visitDay)}`}</Copy>

@@ -7,7 +7,7 @@ import { addMutation } from "../lib/outbox";
 import { messageFor } from "../lib/models";
 import { canChangeBaby, familySpaces, startsShared } from "../lib/spaces";
 import { startingUnit } from "../lib/child-setup";
-import { birthMoments, birthRecords, hospitalEdit, hospitalForm, hospitalReverse, newBirthRecord, type HospitalForm } from "../lib/birth";
+import { birthMoments, birthRecords, hospitalEdit, hospitalForm, hospitalIn, hospitalRead, hospitalReverse, newBirthRecord, type HospitalForm } from "../lib/birth";
 import { HospitalFields } from "@/components/hospital-fields";
 import { VisitPapers } from "@/components/visit-papers";
 import { keepEvents } from "@/lib/use-events";
@@ -28,7 +28,7 @@ export default function BirthRecord() {
   const b = useBaby(), toast = useToast(), { id } = useLocalSearchParams<{ id?: string }>(), bootstrap = b.state.bootstrap!,
     child = bootstrap.children.find((one) => one.id === id),
     // Fixed for this visit to the screen, so a bottle logged in other units meanwhile can't empty the weight she typed.
-    [unit] = useState(() => startingUnit(b.records ?? [])),
+    [unit, setUnit] = useState(() => startingUnit(b.records ?? [], b.units)),
     [form, setForm] = useState<HospitalForm>(() => hospitalForm(child?.details?.hospital, unit)),
     // What she opened: only the fields she changes from it are saved, and the API merges them over the other parent's.
     [opened] = useState(() => child?.details?.hospital ?? null),
@@ -111,7 +111,7 @@ export default function BirthRecord() {
       detail={!form.hepB ? (dropShot ? "Comes off Shots when you save" : "Tick it to add it to Shots") : shot ? "In Shots" : opened?.hep_b ? "Not in Shots" : "Goes in Shots when you save"} /></View>
     {form.hepB && shot && <Button variant="ghost" title="Open" accessibilityLabel="Open the Hep B shot in Shots" onPress={() => router.push({ pathname: "/record/[id]", params: { id: shot.id } })} />}
   </View>;
-  const weighed = !!(form.lb.trim() || form.oz.trim() || form.kg.trim() || form.grams != null),
+  const weighed = !!(form.lb.trim() || form.oz.trim() || form.kg.trim() || form.g?.trim() || form.grams != null),
     // Drawn from the start at a fixed height, so typing the weight never moves the day or the notes under it.
     weightNote = <View style={{ minHeight: 50, flexDirection: "row", alignItems: "center", gap: 8 }}>
       <View style={{ flex: 1 }}><Copy kind="small" tone="muted">{weighed ? form.home ? "Also on the Growth chart" : "Add the day you went home to put this on the Growth chart"
@@ -134,7 +134,13 @@ export default function BirthRecord() {
       <Button secondary size="lg" icon="time-outline" title="Add or change the birth day" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />
     </View>
     <Copy kind="heading">What the papers say</Copy>
-    <HospitalFields form={form} unit={unit} onChange={(change) => setForm((current) => ({ ...current, ...change }))} hepBRow={hepBRow} weightNote={weightNote} />
+    <HospitalFields form={form} unit={unit} onChange={(change) => setForm((current) => ({ ...current, ...change }))}
+      onWeightUnitChange={(next) => {
+        const read = hospitalRead(form, unit);
+        if ("error" in read) return toast(read.error);
+        setForm(hospitalIn(form, unit, next));
+        setUnit(next);
+      }} hepBRow={hepBRow} weightNote={weightNote} />
     {/* Last, since they can arrive after the page opens: nothing she can see moves when they do (UI-07). */}
     <BirthDayMoments child={child} />
   </Screen>;

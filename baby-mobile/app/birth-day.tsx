@@ -1,3 +1,4 @@
+import type { DisplayUnits } from "../lib/units";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import * as Crypto from "expo-crypto";
@@ -60,6 +61,7 @@ function StepRow({
   timeZone,
   born,
   photos,
+  units,
   onEdit,
   onNote,
 }: {
@@ -68,12 +70,13 @@ function StepRow({
   timeZone: string;
   born: Date | null;
   photos: string;
+  units: DisplayUnits;
   onEdit: () => void;
   onNote: () => void;
 }) {
   const c = useColors();
   const time = friendlyTime(row.occurred_at, now, timeZone);
-  const details = stepDetailWords(row, born);
+  const details = stepDetailWords(row, born, units);
   const instructions = row.data.sent_home?.instructions?.trim() ?? "";
   const note = row.body.trim();
   const subline = [time, details, photos].filter(Boolean).join(" · ");
@@ -124,9 +127,9 @@ const unplaced: Record<AuthorizedLaborProjection["visitStatus"], string> = {
 };
 
 /** One of her own private checks (#1114). Read only here: it isn't a shared step, so it never opens the step editor. */
-function PrivateRow({ item, now, timeZone, born }: { item: AuthorizedLaborProjection; now: Date; timeZone: string; born: Date | null }) {
+function PrivateRow({ item, now, timeZone, born, units }: { item: AuthorizedLaborProjection; now: Date; timeZone: string; born: Date | null; units: DisplayUnits }) {
   const c = useColors(), row = item.record, note = row.body.trim(),
-    subline = [privateCheckTime(item, friendlyTime(row.occurred_at, now, timeZone)), stepDetailWords(row, born), unplaced[item.visitStatus], item.pending && "Waiting to sync"].filter(Boolean).join(" · ");
+    subline = [privateCheckTime(item, friendlyTime(row.occurred_at, now, timeZone)), stepDetailWords(row, born, units), unplaced[item.visitStatus], item.pending && "Waiting to sync"].filter(Boolean).join(" · ");
   return <View
     accessible
     accessibilityLabel={[`${row.title}, only you see this`, subline, note].filter(Boolean).join(". ")}
@@ -418,8 +421,8 @@ export default function BirthDay() {
     family = familySpaces(bootstrap).some((spaceItem) => spaceItem.id === child.space_id),
     privateLatest = latestPrivateCheck(labor, steps),
     lastCheck = latestCheck(steps),
-    lastCheckText = latestCheckLine(steps, timeZone, now),
-    lastCheckExtra = lastCheck ? checkExtrasWords(lastCheck.data.check) : "",
+    lastCheckText = latestCheckLine(steps, timeZone, now, undefined, b.units),
+    lastCheckExtra = lastCheck ? checkExtrasWords(lastCheck.data.check, b.units) : "",
     timeline = timelineBlocks(labor.timeline),
     laborRow = steps.find((row) => row.data.birth_step === "labor"),
     suggestion = laborRow ? null : laborSuggestion(b.records, child.id, now);
@@ -571,7 +574,7 @@ export default function BirthDay() {
     {/* Everything logged goes under the buttons, so logging never shifts any control she's reaching for (UI-07). */}
     <Section title="Timeline">
       {privateLatest ? <Card tone="hero">
-        <Copy kind="label" numeric>{latestCheckLine([privateLatest], timeZone, now)}</Copy>
+        <Copy kind="label" numeric>{latestCheckLine([privateLatest], timeZone, now, undefined, b.units)}</Copy>
         <Copy kind="small" tone="muted">Only you</Copy>
       </Card> : !!lastCheck && <PressTarget
         accessibilityRole="button"
@@ -604,7 +607,7 @@ export default function BirthDay() {
                 {[...block.steps, ...block.privateChecks]
                   .sort(compareVisitTimes)
                   .map(row => "record" in row ? (
-                    <PrivateRow key={row.id} item={row} now={now} timeZone={timeZone} born={born} />
+                    <PrivateRow key={row.id} item={row} now={now} timeZone={timeZone} born={born} units={b.units} />
                   ) : (
                     <StepRow
                       key={row.id}
@@ -612,6 +615,7 @@ export default function BirthDay() {
                       now={now}
                       timeZone={timeZone}
                       born={born}
+                      units={b.units}
                       photos={photoWords(row, waitingFiles(b.state, row))}
                       onEdit={() => openEditor(row, false)}
                       onNote={() => openEditor(row, true)}
@@ -628,6 +632,7 @@ export default function BirthDay() {
                   now={now}
                   timeZone={timeZone}
                   born={born}
+                  units={b.units}
                   photos={photoWords(row, waitingFiles(b.state, row))}
                   onEdit={() => openEditor(row, false)}
                   onNote={() => openEditor(row, true)}
@@ -639,7 +644,7 @@ export default function BirthDay() {
             <Copy kind="label">Not in a visit</Copy>
             <Grouped>
               {labor.ungrouped.map((item) => (
-                <PrivateRow key={item.id} item={item} now={now} timeZone={timeZone} born={born} />
+                <PrivateRow key={item.id} item={item} now={now} timeZone={timeZone} born={born} units={b.units} />
               ))}
             </Grouped>
           </View>}

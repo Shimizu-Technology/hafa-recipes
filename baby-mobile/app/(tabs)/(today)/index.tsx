@@ -172,7 +172,7 @@ export default function Today() {
         hint="Opens one short screen" onPress={() => router.push({ pathname: "/birth", params: { id: child.id } })} />}
       {/* From 37 weeks, under Baby's here?: when they left, checked in and labor started, for remembering later. */}
       {pregnant && parentHere && birthDayDue(child, pregnancyProgress(child.due_date!, today)?.week) && <Row title="Birth day" numericDetail detailLines={1}
-        detail={birthDayDetail(birthSteps(b.records, child.id), now, timezone)} icon="time-outline" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />}
+        detail={birthDayDetail(birthSteps(b.records, child.id), now, timezone, undefined, b.units)} icon="time-outline" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />}
       {/* Cards that arrive after the page has drawn go under the week and the tiles, so one showing up never moves them. */}
       <NewsAsk />
       <NotifyPrompt />

@@ -199,7 +199,7 @@ export default function RecordDetail() {
     // Care and the timers read on the family's clock, as they do in Tracker. Everything else keeps the phone's.
     clock = isCare(record.kind) || record.kind === "contraction" || record.kind === "kick_session" || moreKinds.includes(record.kind) ? b.state.bootstrap?.profile.timezone : undefined,
     dateOnly = datedOnly(record),
-    summary = moreKinds.includes(record.kind) ? careSummary(record.kind, data, record.occurred_at) : "",
+    summary = moreKinds.includes(record.kind) ? careSummary(record.kind, data, record.occurred_at, undefined, undefined, b.units) : "",
     // From the latest queued save, so a photo added and then taken off again offline isn't shown or counted.
     stuck = paperProblems(b.state, record.id),
     // The latest save's waiting photos, and any a refused save still holds, with its Remove. One a later save took off

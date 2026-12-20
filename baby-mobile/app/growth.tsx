@@ -4,7 +4,7 @@ import { useState } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { dayKey, recordDay } from "../lib/tracker";
-import { chartFromChild, chartUnit, growthNotes, latestChange, measureWords, measuredOn, percentileWords, visibleGrowthNotes, type ChartSex, type GrowthPoint, type Measure } from "../lib/growth-chart";
+import { chartFromChild, displayChartUnit, growthNotes, latestChange, measureWords, measuredOn, percentileWords, visibleGrowthNotes, type ChartSex, type GrowthPoint, type Measure } from "../lib/growth-chart";
 import { trackerById, trackerRoute } from "@/lib/trackers";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
@@ -64,13 +64,13 @@ function AvailableGrowth() {
     })),
     // A visit may only record weight. Each measurement keeps its own date and unit.
     recorded = care.all.filter(row => Date.parse(row.occurred_at) <= now.getTime()),
-    history = (one: Measure) => child ? measuredOn(recorded, child, one === measure ? sex : null, one, timeZone, dayKey(today), visitInfo) : [],
+    history = (one: Measure) => child ? measuredOn(recorded, child, one === measure ? sex : null, one, timeZone, dayKey(today), visitInfo, b.units) : [],
     series = { weight: history("weight"), length: history("length"), head: history("head") },
     // Keep entries dated before birth reachable for correction, below the chart history.
     sinceBirth = (one: Measure) => series[one].filter(point => point.months >= 0),
     points = sinceBirth(measure),
     listed = [...series[measure].filter(point => point.months < 0), ...points].reverse(),
-    unit = chartUnit(points, measure),
+    unit = displayChartUnit(measure, b.units),
     latestFor = (one: Measure) => sinceBirth(one).at(-1),
     latest = latestFor(measure),
     partial = care.incomplete || care.stale || !!care.error,
@@ -86,7 +86,7 @@ function AvailableGrowth() {
     // Setup's "At birth" is changed in Edit details. A caregiver can't, so they get the baby's page.
     parent = !!child && canChangeBaby(b.state.bootstrap, child);
   // The latest beside the one before, under the button so nothing above it moves when one is added (UI-07).
-  const change = child ? latestChange(points, measure, { child, entries: care.all, now, timeZone, visitInfo, source: (point) => point.atBirth ? "At birth" : point.goingHome ? "Going home" : visitTitle(point) || "Logged" }) : null;
+  const change = child ? latestChange(points, measure, { child, entries: care.all, now, timeZone, visitInfo, units: b.units, source: (point) => point.atBirth ? "At birth" : point.goingHome ? "Going home" : visitTitle(point) || "Logged" }) : null;
   const summary = latest ? `${measureWords[measure]} chart. ${points.length} measurement${points.length === 1 ? "" : "s"}. The latest is ${latest.text}${latest.percentile === null ? "" : `, ${percentileWords(latest.percentile)}`}.` : `${measureWords[measure]} chart, with no measurements yet.`;
   const chooser = <Section title="Which chart">
     <Copy kind="small" tone="muted">CDC’s charts are separate for boys and girls.</Copy>

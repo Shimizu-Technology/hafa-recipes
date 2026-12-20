@@ -7,6 +7,7 @@ import { messageFor, type BabyRecord, type CheckDetails, type Child, type Record
 import { amendCare, undoSaved } from "../lib/quick-care";
 import { friendlyTime } from "../lib/care-format";
 import { startingUnit } from "../lib/child-setup";
+import { adultWeightUnit } from "../lib/units";
 import { clockIn, keyDate, recordDay } from "../lib/tracker";
 import {
   activeVisit,
@@ -165,11 +166,11 @@ export function StepEditor({ row, onDone, onDraftText, week, voice = "mine", cal
   autoFocus?: boolean;
 }) {
   const b = useBaby(), c = useColors(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone, [problem, setProblem] = useState(""),
-    defaultWeightUnit: WeightUnit = startingUnit(b.records) === "metric" ? "kg" : "lb",
+    defaultWeightUnit: WeightUnit = b.units ? adultWeightUnit(b.units) : startingUnit(b.records) === "metric" ? "kg" : "lb",
     initialWeightInput = row.data.check?.weight != null ? String(row.data.check.weight) : "",
     initialWeightUnit: WeightUnit = row.data.check?.weight_unit ?? defaultWeightUnit,
     initialWeightDraft = switchWeightDraftUnit(initWeightDraft(initialWeightInput, initialWeightUnit),
-      initialWeightInput ? b.state.checkDisplayUnits?.[row.id]?.unit ?? initialWeightUnit : initialWeightUnit),
+      initialWeightInput ? b.state.checkDisplayUnits?.[row.id]?.unit ?? (b.units ? defaultWeightUnit : initialWeightUnit) : initialWeightUnit),
     initialInstructions = row.data.sent_home?.instructions ?? "",
     [note, setNote] = useState(row.body),
     [weightDraft, setWeightDraft] = useState(initialWeightDraft),
@@ -242,7 +243,8 @@ export function StepEditor({ row, onDone, onDraftText, week, voice = "mine", cal
 
     try {
       if (isCheck) {
-        const display = parsedWeight !== null && draft.weight.unit !== targetWeightUnit ? draft.weight.unit : undefined;
+        const preferred = b.units ? defaultWeightUnit : targetWeightUnit;
+        const display = parsedWeight !== null && draft.weight.unit !== preferred ? draft.weight.unit : undefined;
         if (b.latest().checkDisplayUnits?.[row.id]?.unit !== display) {
           await b.commit((state) => {
             const units = { ...state.checkDisplayUnits };
@@ -614,10 +616,10 @@ const whenWords = (iso: string, timeZone: string) => `${dayWords(recordDay(iso, 
 /** The birth day in order, for the birth record: each step, the birth with what the hospital measured, and how long it all took. */
 export function BirthTimeline({ child }: { child: Child }) {
   const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, steps = birthSteps(b.records, child.id), born = bornAt(child, timeZone),
-    measures = bornMeasures(b.records, child, timeZone), name = child.name.trim() || "Your baby",
+    measures = bornMeasures(b.records, child, timeZone, b.units), name = child.name.trim() || "Your baby",
     birth = child.birth_date ? [{ id: "born", at: born?.toISOString() ?? null, title: `${name} was born` }] : [],
     // A birth with no time known goes last: everything else that day was before it.
-    entries = [...steps.map((row) => ({ id: row.id, at: row.occurred_at as string | null, title: [stepTitle(row, born), row.data.sent_home?.instructions?.trim() && `What they said to do: ${row.data.sent_home.instructions.trim()}`, row.body.trim()].filter(Boolean).join(" · ") })), ...birth]
+    entries = [...steps.map((row) => ({ id: row.id, at: row.occurred_at as string | null, title: [stepTitle(row, born, b.units), row.data.sent_home?.instructions?.trim() && `What they said to do: ${row.data.sent_home.instructions.trim()}`, row.body.trim()].filter(Boolean).join(" · ") })), ...birth]
       .sort((one, two) => (one.at && two.at ? byInstant(one.at, two.at) : Number(!one.at) - Number(!two.at)));
   if (!entries.length) return <Copy kind="small" tone="muted">When you left, checked in and labor started, as you log them.</Copy>;
   return <View style={{ gap: 6 }}>

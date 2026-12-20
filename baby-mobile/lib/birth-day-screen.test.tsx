@@ -232,7 +232,7 @@ describe("hospital visits, checks, outcomes and one-tap notes (Leon & Kami, Dec 
     await expectNothingAboveMoves(renderer!, button("Check"), () => button("Check")(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
     expect(all("Modal")).toHaveLength(1);
     expect(all("CheckPhotos")).toHaveLength(1);
-    // Tap one-tap range 2–3 cm, 60% effaced, -1 station, enter 189 lb weight and note; nothing above Done moves (UI-07).
+    // Tap one-tap range 2–3 cm, 60% effaced, -1 station, enter 189.0 lb weight and note; nothing above Done moves (UI-07).
     await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Dilation range (cm)").props.onChange("2-3"));
     await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Effacement").props.onChange("60"));
     await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Station").props.onChange("-1"));
@@ -248,7 +248,7 @@ describe("hospital visits, checks, outcomes and one-tap notes (Leon & Kami, Dec 
     });
     // Prominent latest check card + timeline row.
     expect(copyTexts()).toContain("Last check: 2–3 cm at 10:30 PM");
-    expect(copyTexts()).toContain("60% effaced · -1 station · 189 lb");
+    expect(copyTexts()).toContain("60% effaced · -1 station · 189.0 lb");
     expect(copyTexts()).toContain("Still about 2-3cm dilated");
   });
 
@@ -262,6 +262,19 @@ describe("hospital visits, checks, outcomes and one-tap notes (Leon & Kami, Dec 
     await press(button("Done"));
     const saved = m.baby.records.find((one: BabyRecord) => one.data.birth_step === "check")!;
     expect(saved.data.check).toEqual({ weight: 85.7, weight_unit: "kg" });
+  });
+
+  it.each([false, true])("opens a Check in the viewer's metric units (saved weight: %s)", async (existing) => {
+    const check = { weight: 189, weight_unit: "lb" } as const;
+    const saved = { id: "check", kind: "journal", title: "Check", body: "", child_id: "c", occurred_at: NOW,
+      data: { birth_step: "check", check }, revision: 1, created_at: NOW, updated_at: NOW } as BabyRecord;
+    setup("parent", expecting, existing ? [saved] : []);
+    m.baby.units = "metric";
+    await mount();
+    await press(existing ? stepTarget("Check") : button("Check"));
+    expect(field("Her weight, kg (optional)").props.value).toBe(existing ? "85.7" : "");
+    await press(button("Done"));
+    if (existing) expect(m.baby.records.find((row: BabyRecord) => row.id === saved.id).data.check).toEqual(check);
   });
 
   it("logs Sent home with reason chips, 'What they said to do' shown plainly, and starts Visit 2 after", async () => {

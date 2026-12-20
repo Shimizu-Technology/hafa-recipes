@@ -78,7 +78,7 @@ export function RecordRow({ record, pending = false, now, onPress, wrap, underDa
     tracker = trackerFor(record), dated = datedOnly(record),
     // Logs read on the family's clock, as they do in Tracker. Everything else keeps the phone's.
     clock = tracker ? bootstrap?.profile.timezone : undefined,
-    summary = careSummary(record.kind, record.data, record.occurred_at, now, clock),
+    summary = careSummary(record.kind, record.data, record.occurred_at, now, clock, baby.units),
     quick = tracker?.opens === "quick-log",
     label = record.title && record.title !== kindName[record.kind] ? record.title : "",
     // A shot or milestone goes by its own name, and its noon is only how the date is stored.

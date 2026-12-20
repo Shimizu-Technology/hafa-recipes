@@ -47,7 +47,7 @@ export function LogFields({ id, start, autoFocus, focusRef, onChange }: { id: st
   if (id === "feeling") return <Field label="How you’re feeling" value={form.name} maxLength={240} autoFocus={autoFocus} inputRef={focusRef} onChange={(name) => set({ name })} />;
   if (id === "vitamins") return <Field label="What you took" value={form.name} maxLength={240} autoFocus={autoFocus} inputRef={focusRef} onChange={(name) => set({ name })} />;
   if (id === "my_weight") return <>
-    <Field numeric label="Weight" value={form.myWeight} autoFocus={autoFocus} inputRef={focusRef} onChange={(myWeight) => set({ myWeight })} />
+    <Field numeric label={`Weight (${form.myWeightUnit})`} value={form.myWeight} autoFocus={autoFocus} inputRef={focusRef} onChange={(myWeight) => set({ myWeight })} />
     {unit(form.myWeightUnit, [["lb", "lb"], ["kg", "kg"]], (next) => set({ myWeightUnit: next as LogForm["myWeightUnit"] }), "Weight unit")}
     {feedback("weight")}
   </>;
@@ -57,12 +57,12 @@ export function LogFields({ id, start, autoFocus, focusRef, onChange }: { id: st
   </View>;
   return <>
     <Copy kind="small" tone="muted">Choose units first. Changing units converts the numbers you’ve entered.</Copy>
-    {unit(form.weightUnit, [["lb", "lb & oz"], ["kg", "kg"]], (next) => convert(form.weightUnit, next, changeWeightUnit(form, next as LogForm["weightUnit"]), "weight"), "Weight unit")}
+    {unit(form.weightUnit, [["g", "g"], ["kg", "kg"], ["lb", "lb & oz"]], (next) => convert(form.weightUnit, next, changeWeightUnit(form, next as LogForm["weightUnit"]), "weight"), "Weight unit")}
     {feedback("weight")}
     {form.weightUnit === "lb" ? <View style={pair}>
       <View style={half}><Field numeric label="Pounds" value={form.lb} onChange={(lb) => set({ lb })} /></View>
       <View style={half}><Field numeric label="Ounces" value={form.oz} onChange={(oz) => set({ oz })} /></View>
-    </View> : <Field numeric label="Weight in kg" value={form.kg} onChange={(kg) => set({ kg })} />}
+    </View> : <Field numeric label={`Weight in ${form.weightUnit}`} value={form[form.weightUnit] ?? ""} onChange={(value) => set({ [form.weightUnit]: value })} />}
     {/* Each its own unit, as a saved entry can be, and changing one converts the number rather than relabelling it. */}
     {unit(form.lengthUnit, [["in", "in"], ["cm", "cm"]], (next) => convert(form.lengthUnit, next, changeLengthUnit(form, "length", next as LogForm["lengthUnit"]), "length"), "Length unit")}
     {feedback("length")}

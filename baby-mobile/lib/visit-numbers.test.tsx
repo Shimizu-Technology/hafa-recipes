@@ -77,13 +77,13 @@ it("saves her weight from her own visit as her own log, linked to the family's v
   // First under the sheet's title.
   expect(words()[0]).toBe("Only you can see this.");
   expect(all("FilterChips")[0].props.options.map((o: { label: string }) => o.label)).toEqual(["My weight", "Blood pressure"]);
-  await enter({ Weight: "142" }, "Save my weight");
+  await enter({ "Weight (lb)": "142" }, "Save my weight");
   expect(saved(b)).toEqual([expect.objectContaining({ kind: "custom", child_id: null, data: expect.objectContaining({ label: "My weight", own_event_id: "visit" }) })]);
   expect(saved(b)[0].data).not.toHaveProperty("event_id");
   // Into her own space, never the family's the visit is in.
   expect(spaces(b)).toEqual(["me"]);
   expect(done).toHaveBeenCalledOnce();
-  expect(scope.toast.mock.calls[0][0]).toMatch(/^Saved: /);
+  expect(scope.toast.mock.calls[0][0]).toBe("Saved: 142.0 lb");
 });
 
 it("keeps the blood pressure sheet's reviewed words, and links a visit in her own space directly", async () => {
@@ -102,7 +102,7 @@ it("lets her keep her numbers from her visit before her baby has a profile", asy
   await mount(<VisitNumbers visit={visit} at={visit.occurred_at} adding />);
   expect(words()[0]).toBe("Only you can see this.");
   expect(all("Notice")).toHaveLength(0);
-  await enter({ Weight: "142" }, "Save my weight");
+  await enter({ "Weight (lb)": "142" }, "Save my weight");
   expect(saved(b)).toEqual([expect.objectContaining({ child_id: null, data: expect.objectContaining({ label: "My weight", own_event_id: "visit" }) })]);
   expect(spaces(b)).toEqual(["me"]);
 });
@@ -123,7 +123,7 @@ it("gives Leon nothing to save on the visit he booked for Kami, and lists none o
 it("lists her numbers on her visit, each saying only she can see it, and waits for the day on one still to come", async () => {
   setup("kami", [visit, { ...optimisticRecord({ id: "w", kind: "custom", title: "My weight", body: "", child_id: null, occurred_at: now.toISOString(), data: { label: "My weight", value: 142, unit: "lb", own_event_id: "visit" } as unknown as BabyRecord["data"] }) }]);
   await mount(<VisitNumbers visit={visit} at={visit.occurred_at} />);
-  expect(all("Row").map((n) => [n.props.title, n.props.detail])).toEqual([["142 lb", "My weight · Only you can see this."]]);
+  expect(all("Row").map((n) => [n.props.title, n.props.detail])).toEqual([["142.0 lb", "My weight · Only you can see this."]]);
   await act(async () => renderer!.unmount());
   const later = { ...visit, occurred_at: "2026-12-20T00:00:00Z" };
   setup("kami", [later]);
@@ -149,7 +149,7 @@ describe("when her numbers are dated (CodeRabbit)", () => {
     const b = setup("kami", [on("2026-12-06T00:00:00Z")]);
     await mount(<VisitNumbers visit={on("2026-12-06T00:00:00Z")} at="2026-12-06T00:00:00Z" adding />);
     await act(async () => renderer!.update(<VisitNumbers visit={on("2026-12-05T00:00:00Z")} at="2026-12-06T00:00:00Z" adding />));
-    await enter({ Weight: "142" }, "Save my weight");
+    await enter({ "Weight (lb)": "142" }, "Save my weight");
     expect(saved(b)[0].occurred_at).toBe("2026-12-05T00:00:00.000Z");
   });
   it("keeps a time she chose herself", async () => {
@@ -157,7 +157,7 @@ describe("when her numbers are dated (CodeRabbit)", () => {
     await mount(<VisitNumbers visit={on("2026-12-06T00:00:00Z")} at="2026-12-06T00:00:00Z" adding />);
     await act(async () => panel().props.onTime("2026-12-06T03:30:00.000Z"));
     await act(async () => renderer!.update(<VisitNumbers visit={on("2026-12-05T00:00:00Z")} at="2026-12-06T00:00:00Z" adding />));
-    await enter({ Weight: "142" }, "Save my weight");
+    await enter({ "Weight (lb)": "142" }, "Save my weight");
     expect(saved(b)[0].occurred_at).toBe("2026-12-06T03:30:00.000Z");
   });
 });

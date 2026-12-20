@@ -121,11 +121,11 @@ describe("what each log saves", () => {
   });
   it("takes pounds and ounces as the doctor says them, so 7 lb 8 oz is never saved as 7.8 lb", () => {
     const data = dataFrom("growth", form("growth", { lb: "7", oz: "8" }));
-    expect(data).toEqual({ weight: 7.5, weight_unit: "lb" });
+    expect(data).toEqual({ weight: 3.402, weight_unit: "kg" });
     expect(() => dataFrom("growth", form("growth", { lb: "7", oz: "16" }))).toThrow("ounces");
-    expect(dataFrom("growth", form("growth", { oz: "12" }))).toEqual({ weight: 0.75, weight_unit: "lb" });
+    expect(dataFrom("growth", form("growth", { oz: "12" }))).toEqual({ weight: 0.34, weight_unit: "kg" });
     expect(dataFrom("growth", form("growth", { weightUnit: "kg", kg: "3.4", length: "50.8", lengthUnit: "cm", head: "14", headUnit: "in" })))
-      .toEqual({ weight: 3.4, weight_unit: "kg", length: 50.8, length_unit: "cm", head: 14, head_unit: "in" });
+      .toEqual({ weight: 3.4, weight_unit: "kg", length: 50.8, length_unit: "cm", head: 35.6, head_unit: "cm" });
     expect(() => dataFrom("growth", form("growth"))).toThrow("measurement");
     expect(() => dataFrom("growth", form("growth", { length: "301", lengthUnit: "cm" }))).toThrow("Check");
   });
@@ -136,9 +136,10 @@ describe("what each log saves", () => {
     expect(weightText(3.4, "kg")).toBe("3.4 kg");
   });
   it("opens an entry for editing with what it holds, keeping fields the form doesn't show", () => {
-    const growth = formFrom("growth", { weight: 7.5, weight_unit: "lb", length: 20, length_unit: "in" });
+    const data = { weight: 7.5, weight_unit: "lb", length: 20, length_unit: "in" };
+    const growth = formFrom("growth", data);
     expect(growth).toMatchObject({ weightUnit: "lb", lb: "7", oz: "8", length: "20", lengthUnit: "in", head: "" });
-    expect(dataFrom("growth", growth)).toEqual({ weight: 7.5, weight_unit: "lb", length: 20, length_unit: "in" });
+    expect(dataFrom("growth", growth, data)).toEqual(data);
     const end = "2026-11-04T10:20:00.000Z";
     expect(dataFrom("pumping", formFrom("pumping", { side: "both", amount: 4, unit: "oz", duration_minutes: 20, end_at: end }), { end_at: end }))
       .toEqual({ side: "both", amount: 4, unit: "oz", duration_minutes: 20, end_at: end });
@@ -229,17 +230,17 @@ describe("from the review of #543", () => {
     expect(panelTrackers("born").map((tracker) => tracker.id)).toEqual(expect.arrayContaining(["blood_pressure", "pumping", "custom"]));
   });
   it("14: moving between lb and kg keeps the weight, in either direction", () => {
-    expect(changeWeightUnit({ ...form("growth", { lb: "7", oz: "8" }) }, "kg")).toMatchObject({ weightUnit: "kg", kg: "3.4", lb: "", oz: "" });
+    expect(changeWeightUnit({ ...form("growth", { lb: "7", oz: "8" }) }, "kg")).toMatchObject({ weightUnit: "kg", kg: "3.402", lb: "", oz: "" });
     expect(changeWeightUnit({ ...form("growth", { weightUnit: "kg", kg: "3.4" }) }, "lb")).toMatchObject({ weightUnit: "lb", lb: "7", oz: "7.9", kg: "" });
     const switched = changeWeightUnit(form("growth", { lb: "7", oz: "8", length: "20" }), "kg");
-    expect(dataFrom("growth", switched)).toMatchObject({ weight: 3.4, weight_unit: "kg", length: 20 });
+    expect(dataFrom("growth", switched)).toMatchObject({ weight: 3.402, weight_unit: "kg", length: 50.8 });
     expect(changeWeightUnit(form("growth"), "kg")).toMatchObject({ weightUnit: "kg", kg: "" });
   });
   it("converts length and head circumference on a unit change, never relabelling a typed number", () => {
     const inches = form("growth", { length: "20.25", head: "13.5" });
     const metric = changeLengthUnit(inches, "length", "cm");
     expect(metric).toMatchObject({ length: "51.44", lengthUnit: "cm", head: "13.5", headUnit: "in" });
-    expect(dataFrom("growth", metric)).toEqual({ length: 51.44, length_unit: "cm", head: 13.5, head_unit: "in" });
+    expect(dataFrom("growth", metric)).toEqual({ length: 51.4, length_unit: "cm", head: 34.3, head_unit: "cm" });
     // Changing back, untouched, gives back exactly what she typed: no drift from rounding twice.
     expect(changeLengthUnit(metric, "length", "in")).toMatchObject({ length: "20.25", lengthUnit: "in" });
     expect(changeLengthUnit(changeLengthUnit(changeLengthUnit(metric, "length", "in"), "length", "cm"), "length", "in").length).toBe("20.25");
@@ -255,13 +256,15 @@ describe("from the review of #543", () => {
     expect(changeLengthUnit(form("growth", { length: "20." }), "length", "cm")).toMatchObject({ length: "50.8", lengthUnit: "cm" });
   });
   it("edits an entry saved in mixed units without touching the measure she didn't change", () => {
-    const saved = formFrom("growth", { weight: 7.5, weight_unit: "lb", length: 50, length_unit: "cm", head: 13.5, head_unit: "in" } as never);
+    const data = { weight: 7.5, weight_unit: "lb", length: 50, length_unit: "cm", head: 13.5, head_unit: "in" };
+    const saved = formFrom("growth", data as never);
     expect(saved).toMatchObject({ length: "50", lengthUnit: "cm", head: "13.5", headUnit: "in" });
-    expect(dataFrom("growth", saved)).toEqual({ weight: 7.5, weight_unit: "lb", length: 50, length_unit: "cm", head: 13.5, head_unit: "in" });
+    expect(dataFrom("growth", saved, data)).toEqual(data);
     const head = changeLengthUnit(saved, "head", "cm");
-    expect(dataFrom("growth", head)).toEqual({ weight: 7.5, weight_unit: "lb", length: 50, length_unit: "cm", head: 34.29, head_unit: "cm" });
+    expect(dataFrom("growth", head, data)).toEqual(data);
+    expect(dataFrom("growth", { ...head, head: "35.12" }, data)).toEqual({ ...data, head: 35.1, head_unit: "cm" });
     // Back again, it's the saved number, not 13.5 rounded through centimetres.
-    expect(dataFrom("growth", changeLengthUnit(head, "head", "in"))).toMatchObject({ head: 13.5, head_unit: "in" });
+    expect(dataFrom("growth", changeLengthUnit(head, "head", "in"), data)).toMatchObject({ head: 13.5, head_unit: "in" });
   });
   it("gives back the pounds and ounces she typed after a trip through kg, and a saved weight exactly", () => {
     const typed = form("growth", { lb: "7", oz: "8.5" });
@@ -317,22 +320,23 @@ describe("from the re-check of #543", () => {
     const data = { weight: 7.5156, weight_unit: "lb", length: 20, length_unit: "in" };
     const next = dataFrom("growth", { ...formFrom("growth", data as never), length: "21" }) as unknown as typeof data;
     expect(next.weight).toBe(7.5156);
-    expect(next.length).toBe(21);
+    expect(next.length).toBe(53.3);
   });
   it("editing the weight itself takes what she typed", () => {
     const data = { weight: 7.5156, weight_unit: "lb" };
     const next = dataFrom("growth", { ...formFrom("growth", data as never), oz: "9" }) as unknown as typeof data;
-    expect(next.weight).toBe(7.5625);
+    expect(next.weight).toBe(3.43);
   });
   it("still lets a saved weight carry over to kg", () => {
     const form = changeWeightUnit(formFrom("growth", { weight: 7.5156, weight_unit: "lb" } as never), "kg");
-    expect(dataFrom("growth", form)).toMatchObject({ weight: 3.41, weight_unit: "kg" });
+    expect(form.kg).toBe("3.409");
+    expect(dataFrom("growth", form)).toMatchObject({ weight: 7.5156, weight_unit: "lb" });
   });
 });
 
 it("keeps a growth entry on the visit it was measured at through an edit, and takes it off when that's asked", () => {
   const typed = { ...startForm("growth", [], "baby"), lb: "11", oz: "8" };
-  expect(dataFrom("growth", typed, { weight: 11, weight_unit: "lb", event_id: "visit" })).toEqual({ weight: 11.5, weight_unit: "lb", event_id: "visit" });
-  expect(dataFrom("growth", typed, { event_id: null })).toEqual({ weight: 11.5, weight_unit: "lb", event_id: null });
-  expect(dataFrom("growth", typed)).toEqual({ weight: 11.5, weight_unit: "lb" });
+  expect(dataFrom("growth", typed, { weight: 11, weight_unit: "lb", event_id: "visit" })).toEqual({ weight: 5.216, weight_unit: "kg", event_id: "visit" });
+  expect(dataFrom("growth", typed, { event_id: null })).toEqual({ weight: 5.216, weight_unit: "kg", event_id: null });
+  expect(dataFrom("growth", typed)).toEqual({ weight: 5.216, weight_unit: "kg" });
 });

@@ -1,3 +1,4 @@
+import type { DisplayUnits } from "./units";
 import type { BabyRecord, Bootstrap, CheckDetails, Child, DeviceState } from "./models";
 import { friendlyTime } from "./care-format";
 import { callSheetText, type CallSheet } from "./contractions";
@@ -334,6 +335,7 @@ export function buildCallSheetModel(
   timeZone: string | null | undefined,
   born?: Date | null,
   labor?: LaborDisplay,
+  units?: DisplayUnits,
 ): CallSheetModel {
   const steps = labor ? laborSteps(labor.timeline) : authorizedCallSheetSteps(records, child, bootstrap, owner);
   const privateLatest = labor && latestPrivateCheck(labor, steps, row => isCheckStep(row) && !!checkWordsWithoutWeight(row.data.check));
@@ -369,7 +371,7 @@ export function buildCallSheetModel(
     });
   }
 
-  const onScreenSummary = hospitalSummaryLines(steps, timeZone, now, { mode: "call_sheet", born });
+  const onScreenSummary = hospitalSummaryLines(steps, timeZone, now, { mode: "call_sheet", born, units });
   const hospitalLines = [privateLatest ? "" : onScreenSummary.latestCheck, ...onScreenSummary.visits].filter(Boolean);
 
   const latest = steps.filter((row) => isCheckStep(row) && checkWordsWithoutWeight(row.data.check)).at(-1);
@@ -397,7 +399,7 @@ export function buildCallSheetModel(
   // Maternal weight: bound to its exact latest authorized source check and exported only as a standalone line.
   const latestWeightCheck = steps.filter((row) => isCheckStep(row) && !!maternalWeightWords(row.data.check?.weight, row.data.check?.weight_unit)).at(-1);
   if (latestWeightCheck) {
-    const weightText = maternalWeightWords(latestWeightCheck.data.check?.weight, latestWeightCheck.data.check?.weight_unit);
+    const weightText = maternalWeightWords(latestWeightCheck.data.check?.weight, latestWeightCheck.data.check?.weight_unit, units);
     const weightAt = friendlyTime(latestWeightCheck.occurred_at, now, timeZone);
     const isPrivate = isPrivateBirthStep(latestWeightCheck, bootstrap);
     const key = `weight:${latestWeightCheck.id}`;

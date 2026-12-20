@@ -195,7 +195,7 @@ describe("Today while expecting, with each form in a sheet (UI-07)", () => {
 
     await show(false);
     await open("My weight");
-    await type("Weight", "152");
+    await type("Weight (lb)", "152");
     await save("Save my weight");
     expect(scope.back).toHaveBeenCalledOnce();
     await show(false);
@@ -290,10 +290,10 @@ describe("Tracker's Day view, with each form in a sheet (UI-07)", () => {
 
     await show(false);
     await open("My weight");
-    await type("Weight", "152");
+    await type("Weight (lb)", "152");
     await save("Save my weight");
     expect(scope.back).toHaveBeenCalledOnce();
-    expect(scope.toast.mock.calls.at(-1)![0]).toBe("Saved: 152 lb");
+    expect(scope.toast.mock.calls.at(-1)![0]).toBe("Saved: 152.0 lb");
     await show(false);
     // What she logged joins the day's list, under the tiles.
     expect(above("My weight")).toBe(upTo);
@@ -468,13 +468,13 @@ describe("the log sheet", () => {
   it("doesn't focus a field, and raise the keyboard, until the sheet has finished presenting", async () => {
     setup([expecting]);
     await sheet("my_weight", expecting);
-    const weight = field("Weight"), focus = input("Weight");
+    const weight = field("Weight (lb)"), focus = input("Weight (lb)");
     expect(weight.props.autoFocus).toBe(false);
     expect(focus).not.toHaveBeenCalled();
     await arrive();
     expect(focus).toHaveBeenCalledOnce();
     // Focused where it is, not remounted, so nothing she's typed or tapped is lost.
-    expect(field("Weight")).toBe(weight);
+    expect(field("Weight (lb)")).toBe(weight);
   });
 
   it("slides up to full height in one motion, so focus after it arrives has nothing left to raise (Leon, Dec 9)", async () => {
@@ -521,7 +521,7 @@ describe("the log sheet", () => {
     it("saves once from the bar above the keyboard and the form's Save", async () => {
       const b = setup([expecting]);
       await sheet("my_weight", expecting);
-      await type("Weight", "152");
+      await type("Weight (lb)", "152");
       await act(async () => all("KeyboardSave")[0].props.value.onPress());
       await save("Save my weight");
       expect(b.state.outbox.filter((m: Mutation) => m.type === "save")).toHaveLength(1);
@@ -546,7 +546,7 @@ describe("the log sheet", () => {
   it("lets the keyboard finish going before the sheet goes, so the page underneath never makes room for it", async () => {
     setup([expecting]);
     await sheet("my_weight", expecting);
-    await type("Weight", "152");
+    await type("Weight (lb)", "152");
     scope.keyboard = true;
     await save("Save my weight");
     expect(scope.dismiss).toHaveBeenCalledOnce();
@@ -650,7 +650,7 @@ describe("the log sheet", () => {
       await act(async () => { scope.keyboard = false; scope.hidden.forEach((hidden) => hidden()); });
       expect(scope.back).not.toHaveBeenCalled();
       expect(scope.prevent).toBe(false);
-      await type("Weight", "152");
+      await type("Weight (lb)", "152");
       await save("Save my weight");
       expect(b.state.outbox.filter((m: Mutation) => m.type === "save")).toHaveLength(1);
       expect(scope.back).toHaveBeenCalledOnce();

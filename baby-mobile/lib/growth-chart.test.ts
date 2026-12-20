@@ -165,6 +165,13 @@ describe("the measurement at birth", () => {
     // A length logged that day says nothing about the weight.
     expect(measuredOn([row({ length: 51, length_unit: "cm" }, "2026-11-01T22:00:00.000Z")], kid(born), "girls", "weight", "UTC", "2027-01-01")[0].atBirth).toBe(true);
   });
+  it.each(["metric", "us"] as const)("shows the same dual-unit text for either source of the birth measurement in %s", (units) => {
+    const birth = kid({ weight_at_birth_g: 3010 }), entry = row({ weight: 3.01, weight_unit: "kg" }, "2026-11-01T22:00:00Z");
+    const points = (rows: BabyRecord[]) => measuredOn(rows, birth, "girls", "weight", "UTC", undefined, undefined, units);
+    expect(points([entry])).toHaveLength(1);
+    expect(points([entry])[0].text).toBe(points([])[0].text);
+    expect(points([entry])[0].text).toBe(units === "us" ? "6 lb 10.2 oz (3,010 g)" : "3,010 g (6 lb 10.2 oz)");
+  });
   it("has nothing to add without an answer, a birth date, or for head", () => {
     expect(measuredOn([], kid({}), "girls", "weight", "UTC", "2027-01-01")).toEqual([]);
     expect(measuredOn([], { id: "baby", birth_date: null, details: born }, "girls", "weight", "UTC", "2027-01-01")).toEqual([]);
