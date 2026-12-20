@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Modal, Platform, View, useColorScheme } from "react-native";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { clockIn, keyDate, recordDay, withDay } from "@/lib/tracker";
+import { pickerBounds } from "../lib/date-bounds";
 import { Button, Card, Copy, useColors } from "./ui";
 
 /** Small fixes for "that was a few minutes earlier", in minutes. Two taps cover 20 minutes. */
@@ -31,6 +32,7 @@ export function DateField({
   dateOnly = false,
   optional = false,
   timeZone,
+  minimumDate,
   maximumDate,
   trailing,
   nudges,
@@ -47,6 +49,8 @@ export function DateField({
   timeZone?: string | null;
   /** The latest date the picker allows. */
   maximumDate?: Date;
+  /** The earliest date the picker allows. */
+  minimumDate?: Date;
   /** Something that belongs on the same row, as All day does. */
   trailing?: React.ReactNode;
   /** Offer the minute fixes, kept inside these bounds, read when one is pressed (now moves on). A care time only. */
@@ -60,6 +64,7 @@ export function DateField({
     c = useColors(),
     scheme = useColorScheme(),
     zone = !dateOnly && timeZone ? { timeZoneName: timeZone } : {};
+  const { lower, upper } = pickerBounds(!!dateOnly, minimumDate, maximumDate);
   const parsed = value ? new Date(dateOnly ? value + "T12:00:00" : value) : initialValue ? new Date(initialValue) : new Date(),
     valid = Number.isFinite(parsed.getTime()) ? parsed : new Date();
   function change(date: Date, picked: "date" | "time") {
@@ -118,7 +123,8 @@ export function DateField({
         <DateTimePicker
           value={valid}
           mode={mode}
-          maximumDate={maximumDate}
+          minimumDate={lower}
+          maximumDate={upper}
           {...zone}
           onChange={(event, date) => {
             setMode(null);
@@ -136,7 +142,8 @@ export function DateField({
               <DateTimePicker
                 value={draft}
                 mode={mode}
-                maximumDate={maximumDate}
+                minimumDate={lower}
+                maximumDate={upper}
                 display="spinner"
                 {...zone}
                 themeVariant={scheme === "dark" ? "dark" : "light"}

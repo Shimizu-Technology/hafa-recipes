@@ -4,10 +4,10 @@ import { Modal, Platform, View, useColorScheme, useWindowDimensions } from "reac
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { acceptableDay, checkedMilestones, customFirsts, dayOfRecord, keepsakes, milestoneInstant, milestones, openingAge, type Milestone } from "@/lib/milestones";
+import { acceptableDay, ageAtMilestone, checkedMilestones, customFirsts, dayOfRecord, keepsakes, milestoneInstant, milestones, openingAge, pastCdcLists, type Milestone } from "@/lib/milestones";
 import { photoWords, waitingFiles } from "../lib/concerns";
 import { addsDiaperPhotos } from "../lib/spaces";
-import { messageFor, type BabyRecord } from "@/lib/models";
+import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { amendCare, careWrite, logCare } from "@/lib/quick-care";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
@@ -69,24 +69,25 @@ function DayPicker({ day, earliest, latest, onPick, onClose }: { day: string; ea
  * or "due" here: the app records what she saw, and never measures a child against the list.
  */
 export default function Milestones() {
-  const b = useBaby(), { child } = useLocalSearchParams<{ child?: string }>();
+  const b = useBaby(), { child } = useLocalSearchParams<{ child?: string }>(), minute = useMinuteClock(),
+    timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(minute, timeZone),
+    linked = b.state.bootstrap!.children.find((one) => one.id === child);
   // Opened for one baby, it stays theirs. One whose profile has gone, or who this account no longer sees, isn't swapped for a sibling (#1206).
-  if (child && !b.state.bootstrap!.children.some((one) => one.id === child)) return <Screen title="Milestones" back>
+  if (child && !linked) return <Screen title="Milestones" back>
     <Notice>That baby’s profile is no longer available.</Notice>
     <Button secondary title="Open Milestones" onPress={() => router.setParams({ child: undefined })} />
   </Screen>;
-  return <AvailableMilestones />;
+  const shown = linked ?? timingChild(b.state, today);
+  return <AvailableMilestones key={shown?.id} child={shown} linked={!!linked} today={today} timeZone={timeZone} />;
 }
 
-function AvailableMilestones() {
-  const b = useBaby(), toast = useToast(), minute = useMinuteClock(), largeText = useWindowDimensions().fontScale >= 1.5,
-    timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(minute, timeZone), todayKey = dayKey(today),
-    // Opened from a baby's page, it's that baby's, whoever Today shows, and the choice stays on this screen (D7).
-    params = useLocalSearchParams<{ child?: string }>(),
-    child = b.state.bootstrap!.children.find((one) => one.id === params.child) ?? timingChild(b.state, today), childId = child?.id ?? null,
+function AvailableMilestones({ child, linked, today, timeZone }: { child: Child | null; linked: boolean; today: Date; timeZone?: string | null }) {
+  const b = useBaby(), toast = useToast(), largeText = useWindowDimensions().fontScale >= 1.5,
+    todayKey = dayKey(today), childId = child?.id ?? null, older = pastCdcLists(child?.birth_date, today),
     care = useTodayCare({ kinds: ["milestone"], limit: 500, pages: 2, poll: false, child: childId }),
     checked = checkedMilestones(care.all, childId), kept = keepsakes(checked, customFirsts(care.all, childId)),
-    [view, setView] = useState("age"), [ageId, setAgeId] = useState<string | null>(null), [openId, setOpenId] = useState<string | null>(null), [menu, setMenu] = useState(false), [dating, setDating] = useState<string | null>(null),
+    [chosenView, setView] = useState<string>(), [ageId, setAgeId] = useState<string | null>(null), [openId, setOpenId] = useState<string | null>(null), [menu, setMenu] = useState(false), [dating, setDating] = useState<string | null>(null),
+    view = chosenView ?? (older ? "kept" : "age"), showCdcInfo = !older || view === "age",
     age = milestones.ages.find((one) => one.id === ageId) ?? openingAge(child?.birth_date, today);
   async function check(item: Milestone) {
     if (!childId) return;
@@ -123,17 +124,18 @@ function AvailableMilestones() {
     <Copy kind="small">{milestones.non_endorsement}</Copy>
     <MedicalSource source={`CDC, milestones by ${age.label}`} url={age.url} />
   </View>;
-  return <Screen title="Milestones" subtitle={child?.name} back>
-    <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
+  return <Screen title={older ? "Firsts & memories" : "Milestones"} subtitle={child?.name} back>
+    <ChildFilter only={childId ?? undefined} onChoose={linked ? (id) => router.setParams({ child: id || undefined }) : undefined} />
     {notBorn ? <Empty icon="ribbon-outline" title="Milestones start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       {/* Both views in sight and whole at every text size: "Photos and firsts" is wider than the screen at the largest. */}
-      <FilterChips label="View" wrap maxFontSizeMultiplier={2} value={view} onChange={setView} options={[{ label: "By age", value: "age" }, { label: "Photos and firsts", value: "kept" }]} />
-      {/* In both views, in the same place, so changing view never moves it. It opens Photo with First on (`doorFor`), or a
-          first she'd started in the old form, as she left it. */}
-      <Button secondary icon="add" title="Add a first" onPress={() => router.push({ pathname: "/edit", params: { kind: "milestone", child: childId! } })} />
+      <FilterChips label="View" wrap maxFontSizeMultiplier={2} value={view} onChange={setView} options={older
+        ? [{ label: "Saved milestones", value: "kept" }, { label: "CDC checklist history", value: "age" }]
+        : [{ label: "By age", value: "age" }, { label: "Photos and firsts", value: "kept" }]} />
+      <Button secondary={!older} icon="add" title={older ? "Add a milestone" : "Add a first"}
+        onPress={() => router.push({ pathname: "/edit", params: { kind: "milestone", child: childId!, ...(older ? { milestoneForm: "1" } : {}) } })} />
       {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {view === "age" && <FilterChips label="Age" value={age.id} onChange={setAgeId} options={milestones.ages.map((one) => ({ label: one.label, value: one.id }))} />}
-      {!largeText && credit}
+      {showCdcInfo && !largeText && credit}
       {view === "age" ? <>
         <Copy kind="heading">{age.heading}</Copy>
         {age.domains.map((domain) => <Section key={domain.id} title={domain.title}>
@@ -146,11 +148,16 @@ function AvailableMilestones() {
           </Grouped>
         </Section>)}
       </> : kept.length ? <Grouped>
-        {kept.map((row) => <Row key={row.id} numericDetail title={row.title} detail={[longDay(dayOfRecord(row, timeZone)), photoWords(row, waitingFiles(b.state, row))].filter(Boolean).join(" · ")} icon="ribbon-outline"
-          onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />)}
-      </Grouped> : <Empty icon="ribbon-outline" title="Nothing kept yet" body="Milestones you check off and firsts you add show up here, with their dates." />}
-      {largeText && credit}
-      <Card tone="soft" style={{ gap: 8, borderRadius: radii.card }}>
+        {kept.map((row) => {
+          const day = dayOfRecord(row, timeZone);
+          return <Row key={row.id} numericDetail title={row.title}
+            detail={[longDay(day), older && ageAtMilestone(child?.birth_date, day), photoWords(row, waitingFiles(b.state, row))].filter(Boolean).join(" · ")}
+            icon="ribbon-outline" onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />;
+        })}
+      </Grouped> : <Empty icon="ribbon-outline" title={older ? "No milestones yet" : "Nothing kept yet"}
+        body={older ? "Add a milestone from today or a memory from years ago." : "Milestones you check off and firsts you add show up here, with their dates."} />}
+      {showCdcInfo && largeText && credit}
+      {showCdcInfo && <Card tone="soft" style={{ gap: 8, borderRadius: radii.card }}>
         <Copy kind="small">{milestones.not_a_screening_tool}</Copy>
         <Disclosure title={milestones.concerned.title}>
           <View style={{ gap: 8 }}>
@@ -159,11 +166,13 @@ function AvailableMilestones() {
             <MedicalSource source="CDC, find your early intervention program" url={milestones.concerned.more_url} />
           </View>
         </Disclosure>
-      </Card>
+      </Card>}
     </>}
-    <Copy kind="small">These lists count age from birth. For a baby born early, ask your doctor about adjusted age when following development.</Copy>
-    <MedicalSource source="AAP, adjusted age" url="https://www.healthychildren.org/English/ages-stages/baby/preemie/Pages/Preemie-Milestones.aspx" />
-    <HealthNote />
+    {showCdcInfo && <>
+      <Copy kind="small">These lists count age from birth. For a baby born early, ask your doctor about adjusted age when following development.</Copy>
+      <MedicalSource source="AAP, adjusted age" url="https://www.healthychildren.org/English/ages-stages/baby/preemie/Pages/Preemie-Milestones.aspx" />
+      <HealthNote />
+    </>}
     {/* A checked line's choices open over the page, so nothing under it moves. */}
     <ActionSheet visible={menu && !!opened} title={opened?.item.text} message={opened ? longDay(opened.day) : undefined} onClose={() => setMenu(false)}
       actions={opened ? [
