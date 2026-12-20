@@ -27,7 +27,7 @@ export function SpitUpHistoryError({ care, retry, offline }: { care: Pick<SpitUp
   if (!care.error || offline) return null;
   return <View style={{ gap: 8 }}>
     <Notice error>{care.error}</Notice>
-    <Button secondary title={retry} busy={care.loading} onPress={() => void care.refresh()} />
+    <Button secondary title={retry} busy={care.loading} onPress={() => void care.refresh({ keepError: true })} />
   </View>;
 }
 
