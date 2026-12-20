@@ -12,6 +12,7 @@ vi.mock("expo-router", async () => {
   const { useEffect } = await import("react");
   return { Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null }, router: { push: mock.push, setParams: (next: { child: string }) => { mock.params = { ...mock.params, ...next }; } }, useLocalSearchParams: () => mock.params, useFocusEffect: (fn: () => void) => useEffect(fn, [fn]) };
 });
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@/lib/ask-sources", async () => await import("./ask-sources"));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/timing", () => import("./timing"));
@@ -347,6 +348,26 @@ describe("Stats", () => {
     expect(views().props.value).toBe("day");
     await act(async () => views().props.onChange("stats"));
     expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "custom", from: "2026-11-03", to: "2026-11-03" });
+  });
+  it("a day tapped on a chart becomes the day shown, and Week goes back to the same week", async () => {
+    mock.params = { view: "stats" };
+    await mount();
+    await act(async () => setStatsChoice({ view: { unit: "week", day: null } }));
+    await act(async () => stats().props.onDay("2026-10-31", null));
+    expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "custom", from: "2026-10-31", to: "2026-10-31" });
+    await act(async () => renderer!.root.findAll((n) => String(n.type) === "FilterChips" && n.props.label === "Stats range")[0].props.onChange("week"));
+    expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "custom", from: "2026-10-29", to: "2026-11-04" });
+  });
+  it("shows a tapped day from its name down, under the title bar", async () => {
+    mock.params = { view: "stats" };
+    await mount();
+    const scrollTo = vi.fn();
+    screen().props.scrollRef.current = { scrollTo };
+    await act(async () => screen().props.onScrollY(900));
+    const picker = { measureInWindow: (told: (x: number, y: number) => void) => told(0, -300) };
+    await act(async () => stats().props.onDay("2026-11-03", picker));
+    // 900 down, less the 300 it sits above the window and the 103 of status bar, title bar and gap.
+    expect(scrollTo).toHaveBeenCalledWith({ y: 497, animated: false });
   });
   it("pull to refresh reads the numbers again", async () => {
     await mount();

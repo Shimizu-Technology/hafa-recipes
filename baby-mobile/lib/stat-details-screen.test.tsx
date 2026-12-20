@@ -202,7 +202,7 @@ describe("the list (#6)", () => {
     mock.params = { kind: "feeding", child: "a", start: "2026-12-02T14:00:00Z", end: "2026-12-10T02:00:00Z" };
     mock.care.mockReturnValue({ read: true, all: rows });
     await act(async () => { screen = create(<StatDetails />); });
-    expect(copies()).toEqual(expect.arrayContaining(["3 feeds · Newest first", "Today · 1 feed", "Yesterday · 2 feeds"]));
+    expect(copies()).toEqual(expect.arrayContaining(["3 feeds", "Newest first", "Today · 1 feed", "Yesterday · 2 feeds"]));
     expect(copies().join(" ")).not.toContain("Logs load separately");
     // Each day is a header VoiceOver can jump to, read without the middle dot.
     const headers = screen.root.findAll(n => String(n.type) === "View" && n.props.accessibilityRole === "header");

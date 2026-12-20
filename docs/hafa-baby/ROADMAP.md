@@ -1090,13 +1090,15 @@ Taps from Stats open, counted in the code:
 | How did last night's sleep go? | 1: 24 hours | 0: the Last 24 hours line keeps the night whole |
 | How many pee and poo diapers yesterday? | 1, then count the list | 1 |
 | Today against yesterday? | 0 for counts; 14 for milk | 1 |
-| A day last week? | 7, and two date wheels | 2, and one date wheel: tap the date |
+| A day last week? | 7, and two date wheels | 3: Week, back, then the day's bar |
 | The 24-hour intake for the pediatrician? | 1 | 0: beside today |
 
 - **Day** is the default: midnight to midnight on the family's clock, the same day Today's and Tracker's summary lines
   count. Today reads "so far". A sleep across midnight is split, and the Sleep card says so.
 - **Week** and **Month** are the last 7 and 30 days including today, and the arrows step by that many days. Calendar weeks
   and months would be nearly empty on a Sunday or the 1st.
+- **The bars** show milk per day beside feed counts. Tapping one opens that day's totals, and Week goes back to the same
+  week. Each list of logs leads with what it adds up to.
 - **The last 24 hours** stay as one card under today, which is also what helps at 1 am, when today has hardly begun.
 - **No API change.** A day is `GET /care/stats?range=custom` with the same `from` and `to`. The 24 hours are a second read.
 - Stats doesn't total pumping, medicine or temperature: the API doesn't add them up. They're in Tracker's Day view.

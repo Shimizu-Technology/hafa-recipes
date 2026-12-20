@@ -29,21 +29,21 @@ import { clearStatsChoice } from "./stats-choice";
 import { StatBars } from "../components/stat-bars";
 import { StatsRangePicker } from "../components/stats-range";
 
-const onOpen = vi.fn(), now = new Date("2026-11-04T10:00:00Z"), today = "2026-11-04";
+const onOpen = vi.fn(), onDay = vi.fn(), now = new Date("2026-11-04T10:00:00Z"), today = "2026-11-04";
 let renderer: ReactTestRenderer | undefined;
 const refresh = vi.fn(), fetchedAt = new Date("2026-11-04T04:14:00Z"); // 2:14 PM in Guam.
 const week7: StatsView = { unit: "week", day: null }, todayView: StatsView = { unit: "day", day: null }, month30: StatsView = { unit: "month", day: null };
 async function mount(stats?: CareStats, { view = week7 as StatsView, lately = undefined as { stats?: CareStats; loading: boolean } | undefined, expecting = false, error = undefined as string | undefined, on = undefined as string[] | undefined, growth = false, rows = [] as never[] } = {}) {
   on ??= expecting ? ["kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"] : ["breast", "bottle", "diaper", "sleep"];
-  await act(async () => { renderer = create(<TrackerStats on={on} answer={{ stats, fetchedAt, error, loading: !stats && !error, refresh }} view={view} lately={lately} today={today} childId="baby" now={now} growth={growth} rows={rows} />); });
+  await act(async () => { renderer = create(<TrackerStats onDay={onDay} on={on} answer={{ stats, fetchedAt, error, loading: !stats && !error, refresh }} view={view} lately={lately} today={today} childId="baby" now={now} growth={growth} rows={rows} />); });
 }
 const flat = () => JSON.stringify(renderer!.toJSON());
-const bars = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens this day");
+const bars = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Shows this day's totals" || n.props.accessibilityHint === "Opens this day");
 const feeds = (count: number) => ({ feeding: { ...day("x").feeding, count } });
 const week = () => [...["10-29", "10-30", "10-31", "11-01", "11-02", "11-03"].map((d) => day(`2026-${d}`)), day(today, true)];
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); clearStatsChoice(); vi.spyOn(console, "error").mockImplementation(() => undefined);
-  mock.push.mockClear(); onOpen.mockClear(); refresh.mockClear(); mock.width = 390; mock.fontScale = 1; patterns.read.mockClear();
+  mock.push.mockClear(); onOpen.mockClear(); onDay.mockClear(); refresh.mockClear(); mock.width = 390; mock.fontScale = 1; patterns.read.mockClear();
   patterns.care = { all: [], read: false, error: "", incomplete: false, stale: false };
   mock.baby = { state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } } };
 });
@@ -256,7 +256,10 @@ describe("what the charts do", () => {
     const result = answer(days); result.range.start = "2026-10-29T00:00:00+10:00";
     await mount(result);
     await act(async () => bars().find((bar) => String(bar.props.accessibilityLabel).includes("October 31"))!.props.onPress());
-    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "feeding", child: "baby", start: "2026-10-30T14:00:00.000Z", end: "2026-10-31T14:00:00.000Z", part: "day" } });
+    // That day's totals, not a list to count up.
+    expect(onDay).toHaveBeenCalledWith("2026-10-31", null);
+    expect(mock.push).not.toHaveBeenCalled();
+    expect(flat()).toContain("Feeds by day · tap a day for its totals");
   });
   it("speaks each diaper day in words", async () => {
     const days = week(); days[5] = day("2026-11-03", false, { diapers: { count: 4, pee: 3, poo: 2, dry: 0 } });
@@ -370,7 +373,7 @@ describe("following the stage", () => {
     expect(labels[0]).toContain("My weight");
     const bar = bars().find((n) => String(n.props.accessibilityLabel).includes("3 entries"))!;
     await act(async () => bar.props.onPress());
-    expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params: { kind: "custom", child: "baby", start: "2026-11-03T10:00:00.000Z", end: "2026-11-03T14:00:00.000Z", part: "day" } });
+    expect(onDay).toHaveBeenCalledWith("2026-11-03", null);
   });
   it("never reads a number she typed", async () => {
     const stats = own(answer(logged())); stats.own!.logs[1].latest_title = "190/120";
@@ -407,6 +410,18 @@ describe("Bottles", () => {
       await act(async () => renderer?.unmount()); renderer = undefined;
     }
   });
+  it("draws milk by day in one unit, beside the feed counts, and says which days had no bottle", async () => {
+    const days = week(), fed = (ml: number, oz = 0) => ({ feeding: { ...day("x").feeding, count: 6, bottle_ml: ml, bottle_oz: oz } });
+    days[4] = day("2026-11-02", false, fed(1120)); days[5] = day("2026-11-03", false, fed(560, 2)); days[6] = day(today, true, feeds(1));
+    const stats = answer(days); Object.assign(stats.feeding, { bottle_count: 9, bottle_ml: 1680, bottle_oz: 2 });
+    await mount(stats);
+    const [milk, counts] = renderer!.root.findAllByType(StatBars).map((chart) => chart.props.bars);
+    expect(milk.slice(4).map((bar: { cap: string; values: number[] }) => [bar.cap, bar.values[0]])).toEqual([["1,120", 1120], ["620", 620], ["–", 0]]);
+    expect(milk[4].spoken).toContain("1,120 milliliters in bottles");
+    expect(milk[6].spoken).toContain("No bottle amounts");
+    expect(counts.slice(4).map((bar: { cap: string }) => bar.cap)).toEqual(["6", "6", "1"]);
+    expect(flat()).toContain("Milk in bottles, mL, by day · tap a day for its totals");
+  });
   it("leaves it out for an older API, and for bottles that never said", async () => {
     const stats = answer(week()); Object.assign(stats.feeding, { count: 2, bottle_count: 2, bottle_oz: 4 });
     await mount(stats);
@@ -436,7 +451,7 @@ it("opens all diapers or just poo for this baby and the exact rolling window, wi
 
 it("opens comparisons and growth for the child on Stats even before totals arrive", async () => {
   await act(async () => {
-    renderer = create(<TrackerStats growth on={["diaper"]} answer={{ loading: true, refresh }} view={week7}
+    renderer = create(<TrackerStats onDay={onDay} growth on={["diaper"]} answer={{ loading: true, refresh }} view={week7}
       today={today} childId="shown" now={now} />);
   });
   const links = renderer!.root.findAll(n => String(n.type) === "QuietRow");
@@ -456,7 +471,7 @@ describe("Growth first in Stats", () => {
   const previous = reading("previous", "2026-10-28", { weight: 8, weight_unit: "lb", length: 50, length_unit: "cm", head: 35.56, head_unit: "cm" });
   const latest = reading("latest", "2026-11-03", { weight: 8.375, weight_unit: "lb", length: 53.34, length_unit: "cm", head: 13.9, head_unit: "in" });
   const care = (all: BabyRecord[] = [], read = true) => ({ all, read, answer: null, error: "", incomplete: false, stale: false });
-  const screen = (growthCare = care(), growth = true) => <TrackerStats answer={{ stats, loading: false, refresh }} view={week7}
+  const screen = (growthCare = care(), growth = true) => <TrackerStats onDay={onDay} answer={{ stats, loading: false, refresh }} view={week7}
     today={today} childId={child.id} on={[]} now={now} growth={growth} growthCare={growthCare} />;
   const render = async (growthCare = care(), growth = true) => {
     await act(async () => { renderer = create(screen(growthCare, growth)); });
@@ -793,7 +808,7 @@ describe("Busiest times, read with care", () => {
     const button = () => renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Try again");
     for (const failure of [{ error: "Couldn't connect." }, { stale: true }]) {
       patterns.care = { all: [], read: true, error: "", incomplete: false, stale: false, ...failure, refresh: again };
-      await act(async () => { renderer = create(<TrackerStats on={["breast"]} answer={{ stats: answer(month(7)), fetchedAt, loading: false, refresh }} view={week7} today={today} childId="baby" now={now} growth busiestRefresh={refresher} />); });
+      await act(async () => { renderer = create(<TrackerStats onDay={onDay} on={["breast"]} answer={{ stats: answer(month(7)), fetchedAt, loading: false, refresh }} view={week7} today={today} childId="baby" now={now} growth busiestRefresh={refresher} />); });
       expect(flat()).toContain("Busiest times couldn’t be read just now.");
       await act(async () => button()[0].props.onPress());
       await act(async () => refresher.current!());
