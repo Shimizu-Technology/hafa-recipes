@@ -1520,7 +1520,7 @@ export default function Edit() {
       {deleteButton}
     </Screen>
   );
-  const assigningSpitUp = spitUp && draft.existing && !openedEntry.current?.child_id;
+  const assigningSpitUp = spitUp && draft.existing && !stored?.child_id;
   const whoFor = <Chips
     value={fittingChild(b.state.bootstrap!, draft, b.records.find((row) => row.id === draft.id)) ?? ""}
     label="Who is this for?"
