@@ -1758,6 +1758,29 @@ it.each(["feeding", "spit_up"] as const)("keeps Add a photo in place on a %s whe
   expect(renderer!.root.findAllByType("Text" as React.ElementType).map(n => n.props.children)).toContain(kind === "feeding" ? "Vomited about half" : "Call your pediatrician now");
 });
 
+it.each([false, true])("shows and retries a feed detail spit-up read failure (cached row: %s)", async cached => {
+  const feed: BabyRecord = { ...row("feed", "feeding"), child_id: "baby", data: { method: "bottle", amount: 90, unit: "ml" } };
+  const event: BabyRecord = { ...feed, id: "spit-up", kind: "spit_up", occurred_at: "2026-10-30T00:10:00Z",
+    data: { type: "vomit", size: "half", feed_id: feed.id } };
+  const records = cached ? [feed, event] : [feed];
+  mock.baby.state = { ...mock.baby.state, records, bootstrap: { ...mock.baby.state.bootstrap, children: [{ id: "baby", name: "Juniper", birth_date: "2026-10-05" }] } };
+  mock.baby.records = records;
+  mock.baby.commit = async (change: any) => { mock.baby.state = change(mock.baby.state); mock.baby.records = mock.baby.state.records; };
+  let failRead!: (error: Error) => void;
+  mock.baby.api.records = vi.fn()
+    .mockImplementationOnce(() => new Promise((_, reject) => { failRead = reject; }))
+    .mockResolvedValue({ items: [event], total: 1, has_more: false });
+  mock.params = { id: feed.id };
+  await mount(<RecordDetail />);
+  const words = () => renderer!.root.findAllByType("Text" as React.ElementType).map(n => n.props.children);
+  await expectNothingAboveMoves(renderer!, chip("Spit up after this"), () => failRead(Error("Spit-up history is temporarily unavailable.")));
+  expect(words()).toContain("Spit-up history is temporarily unavailable.");
+  expect(words().includes("Vomited about half")).toBe(cached);
+  await press("Try loading spit-ups again");
+  expect(words()).not.toContain("Spit-up history is temporarily unavailable.");
+  expect(words()).toContain("Vomited about half");
+});
+
 it("names an empty Spit-ups filter", async () => {
   mock.params = { filter: "spit_up" };
   mock.baby.records = [];

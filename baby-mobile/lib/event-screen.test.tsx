@@ -2398,6 +2398,129 @@ function openSpitUp(records: BabyRecord[] = [], online = false) {
   return b;
 }
 
+it("shows and retries a failed feed picker read without moving the editor controls", async () => {
+  mock.focus = true;
+  const b = openSpitUp([], true);
+  const feed = optimisticRecord({ id: "feed", kind: "feeding", title: "Bottle", body: "", child_id: "baby",
+    occurred_at: "2026-11-07T23:00Z", data: { method: "bottle", amount: 90, unit: "ml" } });
+  let failRead!: (error: Error) => void;
+  let finishRetry!: (page: RecordPage) => void;
+  const empty = { items: [], total: 0, has_more: false };
+  const records = vi.fn()
+    .mockImplementationOnce(() => new Promise<RecordPage>((_, reject) => { failRead = reject; }))
+    .mockImplementationOnce(() => new Promise<RecordPage>(resolve => { finishRetry = resolve; }));
+  b.api.records = ({ kinds }: { kinds: string[] }) => kinds.includes("feeding") ? records() : Promise.resolve(empty);
+  await mount(Edit);
+  const note = () => found("Field", p => p.label === "Note (optional)");
+  await expectNothingAboveMoves(renderer!, note, () => failRead(Error("Feeds are temporarily unavailable.")));
+  const notice = () => found("Notice", p => p.error && String(p.children).includes("Feeds are temporarily unavailable."));
+  expect(notice()).toBeDefined();
+  b.online = false;
+  await act(async () => renderer!.update(<Edit />));
+  expect(notice()).toBeUndefined();
+  b.online = true;
+  await act(async () => renderer!.update(<Edit />));
+  const retry = () => found("Button", p => p.title === "Try loading feeds again");
+  await expectNothingAboveMoves(renderer!, retry, () => retry().props.onPress());
+  expect(notice()).toBeDefined();
+  expect(retry().props.busy).toBe(true);
+  await expectNothingAboveMoves(renderer!, note, () => finishRetry({ ...empty, items: [feed], total: 1 }));
+  expect(notice()).toBeUndefined();
+  expect(retry()).toBeUndefined();
+  expect(found("Row", p => p.title === "After which feed?").props.detail).toContain("Bottle");
+});
+
+it("does not count a cached vomit deleted on another device", async () => {
+  mock.focus = true;
+  const first = spitEntry("a", "2026-11-07T23:00Z");
+  const stale = spitEntry("b", "2026-11-07T22:00Z");
+  const b = openSpitUp([{ ...stale, revision: 1 }], true);
+  let answer!: (page: RecordPage) => void;
+  const response = new Promise<RecordPage>(resolve => { answer = resolve; });
+  b.api.records = ({ kinds }: { kinds: string[] }) => kinds.includes("spit_up") ? response : Promise.resolve({ items: [], has_more: false });
+  await mount(Edit);
+  await act(async () => spitType().props.onChange("vomit"));
+  await act(async () => spitSize().props.onChange("half"));
+  await press("Button", "Save spit-up");
+  await act(async () => answer({ items: [first], total: 1, has_more: false }));
+  expect(mock.alerts).toEqual([]);
+  expect(mock.back).toHaveBeenCalled();
+});
+
+it.each([
+  { cachedType: "vomit", serverType: "spit_up", shouldAlert: false },
+  { cachedType: "spit_up", serverType: "vomit", shouldAlert: true },
+] as const)("uses revision 2 ($serverType) over cached revision 1 ($cachedType) for the reminder", async ({ cachedType, serverType, shouldAlert }) => {
+  mock.focus = true;
+  const first = { ...spitEntry("a", "2026-11-07T23:00Z"), revision: 1 };
+  const second = spitEntry("b", "2026-11-07T22:00Z");
+  const cached = { ...second, revision: 1, data: { ...second.data, type: cachedType } };
+  const updated = { ...second, revision: 2, data: { ...second.data, type: serverType } };
+  const b = openSpitUp([first, cached], true);
+  let answer!: (page: RecordPage) => void;
+  const response = new Promise<RecordPage>(resolve => { answer = resolve; });
+  b.api.records = ({ kinds }: { kinds: string[] }) => kinds.includes("spit_up") ? response : Promise.resolve({ items: [], has_more: false });
+  await mount(Edit);
+  await act(async () => { spitType().props.onChange("vomit"); spitSize().props.onChange("half"); });
+  await press("Button", "Save spit-up");
+  expect(mock.alerts).toEqual([]);
+  expect(mock.back).not.toHaveBeenCalled();
+  await act(async () => answer({ items: [first, updated], total: 2, has_more: false }));
+  if (shouldAlert) {
+    await acknowledgeSpitUpCall();
+    expect(mock.replace).toHaveBeenCalledOnce();
+  } else {
+    expect(mock.alerts).toEqual([]);
+    expect(mock.back).toHaveBeenCalledOnce();
+  }
+});
+
+it("counts a queued vomit that finishes syncing after the history read and before Save", async () => {
+  mock.focus = true;
+  const first = { ...spitEntry("a", "2026-11-07T23:00Z"), revision: 1 };
+  const second = spitEntry("b", "2026-11-07T22:00Z");
+  const b = openSpitUp([first], true);
+  await b.queue({ type: "save", id: "local-vomit", generation: 1, record: second, files: [] });
+  const server_now = "2026-11-07T23:58:00Z";
+  b.api.records = vi.fn(async ({ kinds }: { kinds: string[] }) => {
+    const items = kinds.includes("spit_up") ? [first] : [];
+    return { items, total: items.length, has_more: false, server_now };
+  });
+  await mount(Edit);
+  // The POST settled without a new history read. Its update time cannot qualify it as a change-feed arrival.
+  b.state = { ...b.state, outbox: [], records: [first, { ...second, revision: 1, updated_at: server_now }] };
+  await act(async () => { spitType().props.onChange("vomit"); spitSize().props.onChange("half"); });
+  expect(whenCall()).toBeDefined();
+  expect(b.api.records.mock.calls.filter(([query]: [{ kinds: string[] }]) => query.kinds.includes("spit_up"))).toHaveLength(1);
+  await press("Button", "Save spit-up");
+  await acknowledgeSpitUpCall();
+  expect(mock.replace).toHaveBeenCalledOnce();
+});
+
+it("counts a vomit from /changes newer than the history read's server time", async () => {
+  mock.focus = true;
+  const first = { ...spitEntry("a", "2026-11-07T23:00Z"), revision: 1 };
+  const b = openSpitUp([first], true);
+  const server_now = "2026-11-07T23:58:00Z";
+  b.api.records = async ({ kinds }: { kinds: string[] }) => {
+    const items = kinds.includes("spit_up") ? [first] : [];
+    return { items, total: items.length, has_more: false, server_now };
+  };
+  await mount(Edit);
+  await act(async () => { spitType().props.onChange("vomit"); spitSize().props.onChange("half"); });
+  expect(whenCall()).toBeUndefined();
+  // /changes updated the provider cache, before the editor's quiet reread can see it.
+  const second = { ...spitEntry("b", "2026-11-07T22:00Z"), revision: 1, updated_at: "2026-11-07T23:59:00Z" };
+  await act(async () => {
+    b.state = { ...b.state, records: [first, second] };
+    renderer!.update(<Edit />);
+  });
+  expect(whenCall()).toBeDefined();
+  await press("Button", "Save spit-up");
+  await acknowledgeSpitUpCall();
+  expect(mock.replace).toHaveBeenCalledOnce();
+});
+
 it("includes spit-up in the guidance when a non-forceful entry is marked green or yellow", async () => {
   openSpitUp();
   await mount(Edit);

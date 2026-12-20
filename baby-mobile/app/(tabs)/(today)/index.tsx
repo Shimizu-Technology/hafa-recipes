@@ -84,6 +84,7 @@ export default function Today() {
     todayWindow = dayRange(todayKey, timezone),
     spitUpCare = useTodayCare({ kinds: ["spit_up"], child: child?.id ?? null, skip: !showCare,
       occurred_from: todayWindow.from, occurred_to: todayWindow.to }),
+    careError = latestCare.error || medicineCare.error || (showCare && spitUpCare.error),
     summary = useCareSummary(child?.id ?? null, todayKey, todayKey, { poll: true });
   const sleepEntry = glance.openSleep ?? glance.lastSleep,
     sleepTitle = glance.openSleeps.length > 1 ? `${glance.openSleeps.length} sleeps running` : glance.openSleep ? "Sleeping now" : glance.lastSleep ? "Awake" : "Sleep",
@@ -251,10 +252,6 @@ export default function Today() {
       {showCare && (older || !tiles.length) && whatShows}
       {!older && !!child && parentHere && stage === "baby" && <TrackerSuggestion child={child} today={today} now={now} />}
       {!older && nextOnCalendar}
-      {!!child && !!(latestCare.error || medicineCare.error) && <View style={{ gap: 8 }}>
-        <Notice error>{latestCare.error || medicineCare.error} Care already on this device is shown below.</Notice>
-        <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading} onPress={() => void Promise.all([latestCare.refresh(), medicineCare.refresh()])} />
-      </View>}
       {/* The places come before the long week cards, so at the largest text they're a few swipes down, not forty (#909). */}
       <Grouped>
         {showCare && showing("sleep") && <Row title={sleepTitle} detail={sleepDetail} numericDetail icon={kindIcon.sleep}
@@ -281,6 +278,11 @@ export default function Today() {
       </Grouped>}
       {/* A visit can wrap at large text sizes or bring in questions after the calendar loads. */}
       {older && nextOnCalendar}
+      {!!child && !!careError && <View style={{ gap: 8 }}>
+        <Notice error>{careError} Showing care already on this device.</Notice>
+        <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading || (showCare && spitUpCare.loading)}
+          onPress={() => void Promise.all([latestCare.refresh({ keepError: true }), medicineCare.refresh({ keepError: true }), ...(showCare ? [spitUpCare.refresh({ keepError: true })] : [])])} />
+      </View>}
     </Screen>
   );
   return child && showCare ? <QuickLog key={child.id} child={child} rows={latestCare.all} absentFeeds={latestCare.absentFeeds} now={now} tiles={tiles}

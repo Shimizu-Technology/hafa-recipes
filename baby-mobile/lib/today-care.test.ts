@@ -5,7 +5,7 @@ import { replaceRecord } from "./outbox";
 import { currentListRows } from "./changes";
 import { createBabyApi } from "./api";
 import { emptyState, optimisticRecord, type DeviceState } from "./models";
-import { arrivedSince, carePollMs, todayCareRows, useTodayCare } from "./today-care";
+import { arrivedSince, carePollMs, glanceLimit, todayCareRows, useTodayCare } from "./today-care";
 
 const scope = vi.hoisted(() => ({ account: null as unknown, focused: true, appState: "active" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
@@ -79,6 +79,20 @@ it("switches child scope and refuses an older child's late response", async () =
   await act(async () => release(page([care("first-care", "first")])));
   expect(result.rows.map((row) => row.id)).toEqual(["second-care"]);
   expect(account.state.records.map((row) => row.id)).toEqual(["second-care"]);
+});
+it("keeps a cached row missing from a finished offset read with no overlap", async () => {
+  const cached = care("skipped", "juniper", "2026-10-18T23:00:00Z");
+  const first = Array.from({ length: glanceLimit }, (_, i) => care(`feed-${i}`, "juniper"));
+  const last = care("older", "juniper", "2026-10-18T22:00:00Z");
+  const transport = vi.fn(async (url: string) => new URL(url).searchParams.has("offset")
+    ? Response.json({ items: [last], total: glanceLimit + 1, has_more: false })
+    : Response.json({ items: first, total: glanceLimit + 2, has_more: true }));
+  const account = setup(transport);
+  account.state.records = [cached];
+  function History() { result = useTodayCare({ child: "juniper", pages: 2, limit: 200 }); return null; }
+  await act(async () => { renderer = TestRenderer.create(React.createElement(History)); });
+  expect(transport).toHaveBeenCalledTimes(2);
+  expect((await result.finishRead())?.find(row => row.id === cached.id)).toEqual(cached);
 });
 it.each([true, false])("only excludes the original cached feed after a complete response (more: %s)", async more => {
   const account = setup(async () => Response.json({ items: [], total: more ? 1 : 0, has_more: more }));

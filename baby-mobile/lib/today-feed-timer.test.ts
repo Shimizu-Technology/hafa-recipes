@@ -11,7 +11,10 @@ const scope = vi.hoisted(() => ({
   reads: [] as { kinds?: string[]; child?: string | null }[],
   medicine: [] as unknown[],
   medicineError: "",
+  spitUpError: "",
+  spitUpLoading: false,
   refreshed: [] as string[],
+  retryOptions: [] as unknown[],
   account: null as unknown,
   care: [] as unknown[],
   tint: "#59453B",
@@ -48,10 +51,11 @@ vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/today-care", () => ({
   useTodayCare: (options: { kinds?: string[]; child?: string | null } = {}) => {
     scope.reads.push(options);
-    const all = options.kinds?.includes("medicine") ? scope.medicine : scope.care;
-    const which = options.kinds?.includes("medicine") ? "medicine" : "care";
-    return { rows: all.slice(0, 3), all, loading: false, error: which === "medicine" ? scope.medicineError : scope.careError, answer: null,
-      refresh: vi.fn(async () => { scope.refreshed.push(which); }) };
+    const which = options.kinds?.[0] ?? "care";
+    const all = which === "medicine" ? scope.medicine : which === "spit_up" ? [] : scope.care;
+    const error = which === "medicine" ? scope.medicineError : which === "spit_up" ? scope.spitUpError : scope.careError;
+    return { rows: all.slice(0, 3), all, loading: which === "spit_up" && scope.spitUpLoading, error, answer: null,
+      refresh: vi.fn(async (options?: { keepError?: boolean }) => { scope.refreshed.push(which); scope.retryOptions.push(options); }) };
   },
 }));
 const ui = await vi.hoisted(async () => {
@@ -155,6 +159,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.clearAllMocks();
   scope.alerts = []; scope.care = []; scope.fontScale = 1; scope.albumRow = false; scope.reads = []; scope.medicine = []; scope.medicineError = ""; scope.refreshed = [];
+  scope.spitUpError = ""; scope.spitUpLoading = false;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
     if (!String(args[0]).includes("react-test-renderer is deprecated")) throw Error(String(args[0]));
@@ -892,8 +897,29 @@ it("Try loading care again asks for the medicine too, and a medicine read that f
   scope.medicineError = "Could not connect.";
   await render();
   expect(find("Notice", () => true).map((n) => n.props.children).flat()).toContain("Could not connect.");
+  scope.retryOptions = [];
   await press("Try loading care again");
-  expect(scope.refreshed.sort()).toEqual(["care", "medicine"]);
+  expect(scope.refreshed.sort()).toEqual(["care", "medicine", "spit_up"]);
+  // The notice and its busy button stay while the retry runs; a read that works clears its own error.
+  expect(scope.retryOptions).toEqual([{ keepError: true }, { keepError: true }, { keepError: true }]);
+});
+
+it("shows and retries a spit-up read failure even when care and medicine load", async () => {
+  const account = setup();
+  Object.assign(account.state.bootstrap!.children[0], { name: "Juniper", birth_date: "2026-10-01" });
+  await render();
+  await expectNothingAboveMoves(renderer!, () => find("Row", p => p.title === "Care logs")[0], async () => {
+    scope.spitUpError = "Could not load spit-up history.";
+    scope.spitUpLoading = true;
+    await render();
+  });
+  const retry = () => find("Button", p => p.title === "Try loading care again")[0];
+  expect(find("Notice", () => true).flatMap(n => n.props.children)).toContain(scope.spitUpError);
+  expect(retry().props.busy).toBe(true);
+  scope.spitUpLoading = false;
+  await render();
+  await press("Try loading care again");
+  expect(scope.refreshed.sort()).toEqual(["care", "medicine", "spit_up"]);
 });
 
 it("with two babies and none picked, the care reads follow the baby Today shows", async () => {

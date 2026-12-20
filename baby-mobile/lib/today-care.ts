@@ -61,6 +61,7 @@ export const glanceLimit = 100;
 export const carePollMs = 15_000;
 
 const noRows: BabyRecord[] = [];
+type CareReadOptions = { quiet?: boolean; keepError?: boolean };
 /** Today's latest care by default. Tracker asks for a day's window instead, of every kind, over more pages, for one baby. */
 export function useTodayCare({ kinds = glanceKinds, occurred_from, occurred_to, pages = 1, limit = glanceLimit, poll = true, child, accepts, skip = false }: {
   kinds?: readonly Kind[]; occurred_from?: string; occurred_to?: string; pages?: number; limit?: number; poll?: boolean; child?: string | null;
@@ -104,14 +105,14 @@ export function useTodayCare({ kinds = glanceKinds, occurred_from, occurred_to, 
     [staleFor, setStaleFor] = useState<string | null>(null),
     // Only for the view whose look failed. Another baby's hasn't had a failed look yet.
     stale = staleFor === key;
-  function refresh(options?: { quiet?: boolean }) {
+  function refresh(options?: CareReadOptions) {
     const result = readWindow(options);
     reading.current = { key, result };
     return result.then(() => undefined);
   }
 
   /** `quiet` is the background look: no spinner, and a failure leaves what's on screen alone. */
-  async function readWindow({ quiet = false } = {}) {
+  async function readWindow({ quiet = false, keepError = false }: CareReadOptions = {}) {
     if (!active.current) return;
     const account = latest.current,
       arrivalVersion = account.state.laborArrivalVersion,
@@ -132,7 +133,7 @@ export function useTodayCare({ kinds = glanceKinds, occurred_from, occurred_to, 
       latest.current.owner === account.owner && latest.current.api === account.api && account.api.lease() === lease;
     if (!quiet) {
       setLoading(true);
-      setError("");
+      if (!keepError) setError("");
     }
     try {
       const items: BabyRecord[] = [], seen = new Set<string>(), accepted = new Set<string>();
@@ -244,7 +245,7 @@ export function useTodayCare({ kinds = glanceKinds, occurred_from, occurred_to, 
             // Neither a missing row nor an unavailable lookup proves the cached timer is live.
           });
         }
-        return { items, arrivalVersion };
+        return { items, arrivalVersion, serverAt, complete: onePage && !overlapped };
       }
     } catch (failure) {
       if (valid() && quiet) setStaleFor(capturedKey);
@@ -308,19 +309,27 @@ export function useTodayCare({ kinds = glanceKinds, occurred_from, occurred_to, 
       row.child_id === childId && row.kind === "feeding" && !visible.has(row.id)));
   }
   async function finishRead() {
-    // Save can happen while the first answer is still on its way. Read its rows even if React hasn't rendered them yet.
+    // Save can happen before React renders the answer. Reconcile it for this calculation without rewriting the cache.
     let read = reading.current;
     while (read?.key === key) {
       const result = await read.result;
       if (read === reading.current) {
-        if (!result || viewKey.current !== key) return all;
-        const account = latest.current;
-        return currentListRows(account.latest?.() ?? account.state, result.items, result.arrivalVersion)
+        if (!result || viewKey.current !== key) return;
+        const account = latest.current, state = account.latest?.() ?? account.state;
+        const received = new Set(result.items.map(row => row.id));
+        const arrivedAfterRead = arrivedSince(result.serverAt, occurred_from, occurred_to);
+        const rows = currentListRows(state, result.items, result.arrivalVersion)
           .filter(row => !local.current.deleted.has(row.id));
+        const cached = state.records.filter(row => !received.has(row.id) && !local.current.deleted.has(row.id) && (
+          !result.complete || local.current.ids.has(row.id) || arrivedAfterRead?.(row) ||
+          !kinds.includes(row.kind) || (!!childId && row.child_id !== childId) ||
+          !inWindow(row, occurred_from, occurred_to) || (accepts && !accepts(row))
+        ));
+        // The outbox still has the last word, including edits and deletes queued while the read was in flight.
+        return pendingRecords({ ...state, records: [...rows, ...cached] });
       }
       read = reading.current;
     }
-    return all;
   }
   return {
     rows: all.slice(0, 3),
