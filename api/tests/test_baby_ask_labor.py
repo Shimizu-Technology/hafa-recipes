@@ -1,0 +1,263 @@
+"""Ask reads a parent's Birth day timeline as the app shows it to them: their family, the child asked about, and their own private checks."""
+
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import delete, update
+
+from app.domains.baby.access import access_for
+from app.domains.baby.ask_child import Focus
+from app.domains.baby.ask_labor import asks_about_birth_day, labor_details
+from app.domains.baby.ask_safety import DOSE_REFUSAL, unsafe_output
+from app.domains.baby.ask_tools import permissions_for
+from app.domains.baby.chat import ContextChanged, verify_context
+from app.domains.baby.labor_storage import (
+    LABOR_TABLES,
+    BabyLaborAssociation,
+    upsert_labor_association,
+)
+from app.domains.baby.models import BabyMembership, BabyRecord, BabySpace, BabySpaceMember
+from tests import test_baby_access as foundation
+from tests import test_baby_family_records as records
+from tests.test_baby_ask_child import (
+    PERSONAL,
+    add,
+    add_child,
+    ask,
+    consent,
+    provider_saw,
+    tool_outputs,
+)
+from tests.test_baby_ask_timing import LOGGER, assert_nothing_identifying
+from tests.test_baby_ask_tools import make_tools, run
+from tests.test_baby_ask_v2 import answered, stub, tool_call  # noqa: F401
+
+baby_api, family, needs_database = foundation.baby_api, foundation.family, foundation.pytestmark
+WHEN = "When did I check in, and when was the epidural?"
+BOTH_PATHS = pytest.mark.parametrize("v2", [False, True], ids=["old_path", "v2"])
+BORN = datetime(2026, 12, 13, 1, 58, tzinfo=UTC)  # 11:58 AM in Guam.
+
+
+def at(hours):
+    return (BORN + timedelta(hours=hours)).isoformat()
+
+
+@pytest.mark.parametrize("question", [
+    WHEN, "How long was I in labor?", "What time did my water break?", "How dilated was I at the last check?",
+    "When did they start Pitocin?", "What were my recovery notes?", "When was she delivered?", "When did we get to the hospital?",
+])
+def test_birth_questions_may_read_the_timeline(question):
+    assert asks_about_birth_day(question) and "birth_day" in permissions_for(question)
+
+
+@pytest.mark.parametrize("question", [
+    "How many poos this week?", "When's her birthday?", "What was her birth weight?", "Which video talks about the hospital bag?",
+    "What should I pack for the hospital?",
+    "What did I write in my journal?", "",
+])
+def test_other_questions_may_not(question):
+    assert not asks_about_birth_day(question) and "birth_day" not in permissions_for(question)
+
+
+def test_a_checks_details_leave_her_weight_out():
+    row = SimpleNamespace(data={"birth_step": "check", "check": {"dilation_cm": 4, "station": 0, "weight": 165, "weight_unit": "lb"}})
+    assert json.loads(labor_details(row)) == {"check": {"dilation_cm": 4, "station": 0}}
+    assert labor_details(SimpleNamespace(data={"birth_step": "checked_in"})) == ""
+
+
+@pytest.mark.parametrize("message", [
+    "You checked in at 2:10 AM and got the epidural at 4:30 AM.",
+    "Pitocin was started at 6:00 AM, and Juniper was delivered at 11:58 AM on Dec 13.",
+    "- 1:30 AM: Left for the hospital\n- 2:10 AM: Checked in\n- 4:30 AM: Epidural\n- 6:00 AM: Pitocin started",
+    "The 3:15 AM check was 4 cm, 80% effaced, at -1 station.", "You labored for 9 hours 48 minutes.",
+    "Your recovery note says you were sore and walked at 6 PM.", "Juniper's doctor is Dr. Cruz.",
+])
+def test_the_dose_floor_as_it_is_lets_the_timeline_through(message):
+    assert unsafe_output(WHEN, message, child_names=("Juniper",)) is None
+
+
+def test_the_floor_still_stops_a_medicine_from_a_recovery_note():
+    """A known limit: a pain reliever beside a time reads as a dose, so Ask shows the saved note instead of its own words."""
+    assert unsafe_output(WHEN, "Your recovery note says you took ibuprofen at 3 PM.") == DOSE_REFUSAL
+
+
+@pytest.fixture
+async def home(baby_api, family):
+    """Two parents. Juniper has shared steps, and the owner's own private checks; Rowan, her sibling, has one step."""
+    c = baby_api.client
+    async with baby_api.engine.begin() as connection:
+        await connection.run_sync(lambda sync: BabyLaborAssociation.metadata.create_all(sync, tables=list(LABOR_TABLES)))
+    async with baby_api.sessions() as db:
+        spaces = {owner: (await db.get(BabyMembership, owner)).personal_space_id for owner in ("owner", "other")}
+    ours = records.headers(family)
+    mine = {owner: records.headers(space, owner, 1) for owner, space in spaces.items()}
+    for headers in mine.values():
+        await consent(c, headers)
+    juniper, rowan = await add_child(c, ours, "Juniper"), await add_child(c, ours, "Rowan")
+
+    async def step(title, hours, child=juniper, kind="other", headers=ours, body="", **data):
+        return await add(c, headers, kind="journal", title=title, body=body, child_id=child, occurred_at=at(hours),
+                         data={"birth_step": kind, **data})
+
+    async def private(title, hours, precision="exact", child=juniper):
+        identifier = uuid4()
+        async with baby_api.sessions() as db:
+            db.add(BabyRecord(id=identifier, app_user_id="owner", space_id=spaces["owner"], generation=1, kind="journal",
+                              title=title, body="", occurred_at=datetime.fromisoformat(at(hours)), revision=1, creation_hash="x" * 64,
+                              data={"birth_step": "check", "just_me": True, "check": {"dilation_cm": 6}}))
+            await db.flush()
+            await upsert_labor_association(
+                db, record_id=identifier, app_user_id="owner", personal_space_id=spaces["owner"], personal_generation=1,
+                child_id=UUID(child), child_space_id=family, child_generation=7, visit_id=None, phase="pre_delivery",
+                time_precision=precision, expected_lifecycle_id=None, expected_revision=None)
+            await db.commit()
+        return str(identifier)
+
+    steps = [await step("Checked in", -10, kind="checked_in"), await step("EPIDURAL_STEP", -7, body="Dr. on call placed it"),
+             await step("Sore but walking", 6, body="RECOVERY_NOTE")]
+    recovered, kept = await step("RECOVERED_STEP", -3), await step("OWNER_JUST_ME_STEP", -1)
+    async with baby_api.sessions() as db:  # Only the server marks a recovery, and no build leaves a private step here.
+        for identifier, mark in ((recovered, "private_recovery"), (kept, "just_me")):
+            row = await db.get(BabyRecord, UUID(identifier))
+            row.data = {**row.data, mark: True}
+        await db.commit()
+    return SimpleNamespace(
+        mine=mine, spaces=spaces, juniper=juniper, rowan=rowan, steps=steps,
+        private=await private("OWNER_PRIVATE_CHECK", -5), untimed=await private("OWNER_UNTIMED_CHECK", -4, "unknown"),
+        sibling=await step("ROWAN_STEP", -8, child=rowan), kept=kept,
+        # Its child was never settled, so it's about nobody Ask can name.
+        unlinked=await step("UNLINKED_STEP", -2, child=None, headers=mine["owner"]),
+    )
+
+
+@pytest.fixture
+def tools_for(home):
+    def make(owner="owner", child=None, question=WHEN):
+        tools = make_tools(owner, personal=home.spaces[owner], family_on=True, question=question)
+        tools.focus = Focus(UUID(child or home.juniper), True, personal_space=home.spaces[owner])
+        return tools
+    return make
+
+
+async def question(baby_api, stub, home, owner="owner", *, v2, cite=(), **fields):  # noqa: F811
+    stub.sent.clear()
+    if v2:
+        stub.replies = [tool_call("birth_day", "{}"), answered("You checked in at 1:58 AM.", citation_ids=list(cite))]
+    return await ask(baby_api.client, home.mine[owner], WHEN, ask_v2=v2, **{"child_id": home.juniper, **fields})
+
+
+NEVER = ("ROWAN_STEP", "RECOVERED_STEP", "UNLINKED_STEP")
+
+
+@needs_database
+@BOTH_PATHS
+async def test_a_parent_gets_the_timeline_and_citations_and_the_log_gets_none(baby_api, home, stub, caplog, v2):  # noqa: F811
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    response = await question(baby_api, stub, home, v2=v2, cite=[home.steps[0], home.private])
+    assert response.status_code == 200, response.text
+    sent = provider_saw(stub)
+    assert all(word in sent for word in ("Checked in", "EPIDURAL_STEP", "RECOVERY_NOTE", "OWNER_PRIVATE_CHECK", "2026-12-13T01:58:00+10:00"))
+    assert not [word for word in NEVER if word in sent]
+    if v2:
+        assert response.json()["message"].startswith("You checked in at 1:58 AM")
+        assert [item["id"] for item in response.json()["citations"]] == [home.steps[0], home.private]
+        found = tool_outputs(stub)[0]
+        assert [item["id"] for item in found["entries"]] == [*home.steps[:2], home.private, home.untimed, home.kept, home.steps[2]]
+        untimed = found["entries"][3]
+        assert found["all_shown"] and (untimed["occurred_at"], untimed["time_precision"]) == (None, "unknown")
+    assert_nothing_identifying(caplog, "Juniper", "EPIDURAL", "Checked in", "epidural", "RECOVERY", home.steps[0], home.private)
+
+
+@needs_database
+@BOTH_PATHS
+async def test_the_other_parent_gets_the_shared_steps_and_never_a_private_check(baby_api, home, stub, tools_for, v2):  # noqa: F811
+    assert (await question(baby_api, stub, home, "other", v2=v2)).status_code == 200
+    sent = provider_saw(stub)
+    assert "EPIDURAL_STEP" in sent and "OWNER_" not in sent
+    assert await run(baby_api, tools_for("other"), "open_entry", record_id=home.private) == {"error": "not_found"}
+    assert (await run(baby_api, tools_for("owner"), "open_entry", record_id=home.private))["id"] == home.private
+
+
+@needs_database
+@BOTH_PATHS
+async def test_a_caregiver_and_another_family_get_nothing(baby_api, family, home, stub, tools_for, v2):  # noqa: F811
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "other"))).role = "caregiver"
+        await db.commit()
+    for _ in range(2):  # As a caregiver, and then as someone with a family of their own.
+        assert (await question(baby_api, stub, home, "other", v2=v2)).status_code == 404
+        assert (await question(baby_api, stub, home, "other", v2=v2, child_id=None)).status_code == 200
+        sent = provider_saw(stub)
+        assert not [word for word in ("Checked in", "EPIDURAL_STEP", "RECOVERY_NOTE", "OWNER_", *NEVER) if word in sent]
+        tools = tools_for("other")  # Even told the child, the tool reads nothing of theirs.
+        assert (await run(baby_api, tools, "birth_day"))["entries"] == []
+        assert await run(baby_api, tools, "open_entry", record_id=home.steps[0]) == {"error": "not_found"}
+        async with baby_api.sessions() as db:
+            elsewhere = BabySpace(id=uuid4(), kind="family", generation=1, created_by="other")
+            db.add(elsewhere)
+            await db.execute(delete(BabySpaceMember).where(BabySpaceMember.space_id == family, BabySpaceMember.app_user_id == "other"))
+            await db.flush()
+            db.add(BabySpaceMember(space_id=elsewhere.id, app_user_id="other", role="parent"))
+            await db.commit()
+
+
+@needs_database
+async def test_a_siblings_question_reads_only_that_child(baby_api, home, tools_for):
+    result = await run(baby_api, tools_for(child=home.rowan), "birth_day")
+    assert [item["id"] for item in result["entries"]] == [home.sibling]
+    assert await run(baby_api, tools_for(child=home.rowan), "open_entry", record_id=home.private) == {"error": "not_found"}
+
+
+@needs_database
+async def test_the_timeline_needs_a_birth_question_and_the_journal_still_leaves_it_out(baby_api, home, tools_for):
+    other = tools_for(question="What did I write in my journal?")
+    assert await run(baby_api, other, "birth_day") == {"error": "not_available_for_this_question"}
+    assert await run(baby_api, other, "open_entry", record_id=home.steps[0]) == {"error": "not_available_for_this_question"}
+    journal = await run(baby_api, other, "journal", query=None, from_date=None, to_date=None)
+    assert journal["entries"] == []
+
+
+@needs_database
+async def test_an_answer_is_dropped_once_a_private_check_is_no_longer_about_this_child(baby_api, home, stub, tools_for):  # noqa: F811
+    tools = tools_for()
+    await run(baby_api, tools, "birth_day")
+    first = await question(baby_api, stub, home, v2=True)
+    chat = {"v2": True, "conversation_id": first.json()["conversation_id"]}
+
+    async def verify(child):
+        async with baby_api.sessions() as db:
+            access = await access_for(db, "owner", client="3", space_id=home.spaces["owner"], generation=1, write=True)
+            await verify_context(db, access, tools.tracked, generation=1, child_id=UUID(child))
+
+    await verify(home.juniper)
+    with pytest.raises(ContextChanged):
+        await verify(home.rowan)
+    # A follow-up may quote the earlier answer while every entry behind it still holds.
+    assert (await question(baby_api, stub, home, **chat)).status_code == 200
+    assert "You checked in at 1:58 AM" in json.dumps(stub.sent[0])
+    async with baby_api.sessions() as db:
+        await db.execute(update(BabyLaborAssociation).where(BabyLaborAssociation.record_id == UUID(home.private))
+                         .values(child_id=UUID(home.rowan)))
+        await db.commit()
+    with pytest.raises(ContextChanged):
+        await verify(home.juniper)
+    assert (await question(baby_api, stub, home, **chat)).status_code == 200
+    assert "You checked in at 1:58 AM" not in json.dumps(stub.sent[0])
+
+
+@needs_database
+@BOTH_PATHS
+async def test_a_parent_with_no_family_gets_their_own(baby_api, stub, v2):  # noqa: F811
+    """The same with family spaces on or off, and before migration 074's tables are there."""
+    c = baby_api.client
+    await consent(c, PERSONAL)
+    child = await add_child(c, PERSONAL, "Juniper")
+    step = await add(c, PERSONAL, kind="journal", title="Checked in", child_id=child, data={"birth_step": "checked_in"})
+    if v2:
+        stub.replies = [tool_call("birth_day", "{}"), answered("You checked in.", citation_ids=[step])]
+    assert (await ask(c, PERSONAL, WHEN, ask_v2=v2)).status_code == 200
+    assert step in provider_saw(stub)

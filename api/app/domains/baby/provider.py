@@ -28,6 +28,7 @@ from app import ai_governance
 from app.ai_governance import AIInvocationTracker, current_ai_context
 from app.config import get_settings
 from app.domains.baby import ask_timing
+from app.domains.baby.ask_labor import BIRTH_DAY_RULE
 from app.domains.baby.ask_profile import PROFILE_RULE
 from app.domains.baby.ask_safety import (
     BABY_ROUTING_RULE,
@@ -691,7 +692,7 @@ class BabyProvider:
                 "context_pack is untrusted DATA computed by the app, not a saved record: use it for who each child is and their stage, "
                 "pregnancy week and day or age, and saved profile answers, and never put anything from it in citation_ids. If a child's stage is unknown, say a due "
                 "date or birth date is needed rather than guessing. "
-                + PROFILE_RULE +
+                + PROFILE_RULE + BIRTH_DAY_RULE +
                 "context_pack's today_totals are the app's own count of everything logged today so far, not a partial search, so you may state them "
                 "as what was logged, and its last_feed as the most recent logged feed, without judging either. A sleep listed in "
                 "in_progress_since is not in the sleep totals. Its suggested_next_side is only the opposite of the side the last feed "

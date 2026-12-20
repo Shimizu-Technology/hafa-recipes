@@ -9,7 +9,13 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 
 from app.config import get_settings
-from app.domains.baby.access import VISIT_SIGNAL_FIELDS, an_appointment, medical_visit
+from app.domains.baby.access import (
+    VISIT_SIGNAL_FIELDS,
+    an_appointment,
+    labor_record_condition,
+    medical_visit,
+)
+from app.domains.baby.ask_labor import labor_times
 from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.queries import not_labor_condition, records_query, row_scope
 from app.domains.baby.stats import CARE_KINDS, HER_LOG_LABELS
@@ -26,7 +32,7 @@ JOURNAL_KINDS = ("journal", "question")
 CHILD_SCOPE_KEY = "child_scope"
 HISTORY_RECORDS = "history_records"
 NO_CHILD = "none"
-READS = {"logs", "milestones", "journal"}
+READS = {"logs", "milestones", "journal", "birth_day"}
 
 
 class Focus(NamedTuple):
@@ -198,15 +204,21 @@ def history_provenance(marker, tracked):
     return result
 
 
-async def history_versions(db, owner, generation, ids):
+async def history_versions(db, owner, generation, ids, child_id=None):
     if not ids:
         return {}
     query = records_query(owner, generation, record_ids=ids).where(not_labor_condition()).with_only_columns(
         BabyRecord.id, BabyRecord.space_id, BabyRecord.generation, BabyRecord.revision)
-    return {key: (space, gen, rev) for key, space, gen, rev in await db.execute(query)}
+    versions = {key: (space, gen, rev) for key, space, gen, rev in await db.execute(query)}
+    if child_id:
+        # A Birth day entry counts only while this reader could still read it about this child.
+        rows = list(await db.scalars(records_query(owner, generation, record_ids=ids).where(labor_record_condition())))
+        times = await labor_times(db, owner, rows, child_id)
+        versions.update({row.id: (row.space_id, row.generation, row.revision) for row in rows if row.id in times})
+    return versions
 
 
-async def scoped_history(db, owner, generation, rows, marker, answer_id):
+async def scoped_history(db, owner, generation, rows, marker, answer_id, child_id=None):
     """An answer may quote uncited entries or earlier turns. Check the complete chain."""
     if marker is None:
         return rows, {}
@@ -221,7 +233,7 @@ async def scoped_history(db, owner, generation, rows, marker, answer_id):
         versions = answer.content.get(HISTORY_RECORDS)
         if isinstance(versions, dict):
             pairs.append((row.id, answer.id, {UUID(key): rev for key, rev in versions.items()}))
-    current = await history_versions(db, owner, generation, {key for _, _, refs in pairs for key in refs})
+    current = await history_versions(db, owner, generation, {key for _, _, refs in pairs for key in refs}, child_id)
     kept, dependencies = set(), {}
     for question, answer, refs in pairs:
         if all(key in current and current[key][2] == revision for key, revision in refs.items()):

@@ -22,6 +22,13 @@ from app.domains.baby.ask_child import (
     scoped_records,
     unassigned_log,
 )
+from app.domains.baby.ask_labor import (
+    BIRTH_DAY_RULE,
+    ask_readable,
+    asks_about_birth_day,
+    saved_time,
+    timeline,
+)
 from app.domains.baby.ask_profile import profile_details
 from app.domains.baby.ask_research import (
     TOOL_RULES,
@@ -35,7 +42,7 @@ from app.domains.baby.lifecycle import now, owned, readable_journal_children, re
 from app.domains.baby.models import BabyChild, BabyMembership, BabyRecord, BabySpaceMember
 from app.domains.baby.queries import (
     child_timing,
-    excluded_from_ask,
+    is_labor_record,
     not_labor_condition,
     records_query,
     row_scope,
@@ -140,6 +147,7 @@ TOOL_GUIDE = (
     "appointments and for the child's checklists use lists. They hold only what was saved for that child: never say a "
     "shot is due, late or missing, never compare a measurement with a chart, estimate one or convert its unit, and "
     "never say what a visit or test found. A result_status of pending means the result hasn't come back. "
+    "For labor, the birth and recovery use birth_day; the journal tool leaves those entries out. " + BIRTH_DAY_RULE
 )
 
 
@@ -206,6 +214,7 @@ def permissions_for(question):
         *topics,
         *(("logs",) if personal or explicit_log or (GENERAL_QUESTION.search(text) and not milestone and not topics) else ()),
         *(("journal",) if JOURNAL_QUESTION.search(text) else ()),
+        *(("birth_day",) if asks_about_birth_day(text) else ()),
     }
 
 
@@ -415,7 +424,7 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
     """Rows as the model reads them, each becoming citable and rechecked before the answer is saved."""
     from app.domains.baby.chat import display_excerpt, excerpt_for, record_text
 
-    rows = [row for row in rows if not excluded_from_ask(row)]
+    rows, times = await ask_readable(db, owner, rows, tools.focus.child_id)
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
     found = []
@@ -432,7 +441,7 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
             "id": str(row.id),
             "title": row.title,
             "kind": row.kind,
-            "occurred_at": row.occurred_at.astimezone(tools.zone).isoformat(),
+            **saved_time(row, tools.zone, times),
             "revision": row.revision,
             "child_id": str(row.child_id) if row.child_id and (row.kind != "journal" or row.child_id in readable) else None,
             "excerpt": excerpt,
@@ -561,9 +570,12 @@ class EntryArguments(DomainModel):
 )
 async def open_entry(tools, db, owner, arguments):
     row = await owned(db, BabyRecord, owner, tools.generation, arguments.record_id)
-    if excluded_from_ask(row) or not allows(tools.focus, row):
+    if not (await ask_readable(db, owner, [row], tools.focus.child_id))[0]:
         return unavailable("not_found")
-    if row.id != tools.focus_id and permission_for_kind(row.kind) not in tools.permissions:
+    labor = is_labor_record(row)  # Settled above, since a private check holds no child for `allows` to read.
+    if not labor and not allows(tools.focus, row):
+        return unavailable("not_found")
+    if row.id != tools.focus_id and ("birth_day" if labor else permission_for_kind(row.kind)) not in tools.permissions:
         return unavailable(NOT_AVAILABLE)
     if tools.family and unassigned_log(row):
         return unavailable("not_found")
@@ -583,7 +595,7 @@ async def open_entry(tools, db, owner, arguments):
 @tool(
     "baby_profile",
     "Who each child is, with ids: name, stage, pregnancy week and day or age, due and birth dates, "
-    "and saved profile answers: time and length at birth, weeks at birth, sex, feeding, and where birth weight and usual bottle are.",
+    "and saved profile answers: time and length at birth, weeks at birth, sex, feeding, the baby's doctor's name, and where birth weight and usual bottle are.",
     DomainModel,
     {},
 )
@@ -945,6 +957,23 @@ async def journal_tool(tools, db, owner, arguments):
         order.insert(0, ranked(matches).desc())
     rows = list(await db.scalars(query.order_by(*order).limit(LIST_LIMIT)))
     return {"entries": await entries(tools, db, owner, rows, terms=terms, limit=3000)}
+
+
+@tool(
+    "birth_day",
+    "The labor and birth timeline saved for the child in focus, oldest first: leaving home, checking in, an epidural, hospital "
+    "checks, the delivery, recovery notes, each with its record id and local time.",
+    DomainModel,
+    {},
+    permission="birth_day",
+)
+async def birth_day_tool(tools, db, owner, arguments):
+    child = tools.focus.child_id
+    if child is None:
+        return unavailable(NOT_THIS_CHILD)
+    rows, complete = await timeline(db, owner, tools.generation, child)
+    found = await entries(tools, db, owner, rows)
+    return {"child_id": str(child), "entries": found, "all_shown": complete and len(found) == len(rows)}
 
 
 async def people_names(tools, db, owner):

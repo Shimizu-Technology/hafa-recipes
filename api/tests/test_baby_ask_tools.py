@@ -316,6 +316,7 @@ async def test_a_long_citation_list_with_someone_elses_record_is_refused_as_befo
         ("When's my next appointment?", {"saved", "logs"}),
         ("What has happened?", {"saved", "logs"}),
         ("What did I write in my journal?", {"saved", "journal"}),
+        ("How long was I in labor?", {"saved", "birth_day"}),
         ("How have I been feeling?", {"saved", "logs", "journal"}),
         ("", {"saved"}),
     ],

@@ -31,6 +31,13 @@ from app.domains.baby.ask_child import (
 )
 from app.domains.baby.ask_dates import date_window, without_dates
 from app.domains.baby.ask_gate import ask_v2_allowed, ask_v2_flag_on
+from app.domains.baby.ask_labor import (
+    ask_readable,
+    asks_about_birth_day,
+    labor_details,
+    saved_time,
+    timeline,
+)
 from app.domains.baby.ask_profile import profile_details
 from app.domains.baby.ask_research import settled_links, settled_proposal, strings_in
 from app.domains.baby.ask_safety import (
@@ -55,6 +62,7 @@ from app.domains.baby.provider import (
 from app.domains.baby.queries import (
     child_timing,
     excluded_from_ask,
+    is_labor_record,
     legacy_client,
     not_labor_condition,
     records_query,
@@ -102,7 +110,8 @@ PACK_CHILDREN = 12
 BRIEF_EXCERPT = 1500  # So one long saved video cannot crowd out a day of care logs.
 
 
-# Server-only provenance marker on assistant replies generated under labor-record exclusion.
+# Server-only provenance marker on assistant replies generated under labor-record exclusion or, since Ask may read a
+# parent's Birth day entries, with every entry read kept in HISTORY_RECORDS and rechecked for this reader and child.
 # Older assistant replies without it may quote labor content (even without citations); they
 # stay visible in conversation history but are excluded from model and tool context.
 LABOR_SAFE_HISTORY_KEY = "labor_excluded"
@@ -259,6 +268,8 @@ def excerpt_for(record, terms, *, limit=7000, zone=None):
     text = record_text(record)
     if record.kind not in {"source", "journal", "question", "collection"}:
         text += "\n" + json.dumps(local_data(record.data, zone), ensure_ascii=False)
+    elif is_labor_record(record) and (details := labor_details(record)):
+        text += "\n" + details
     return bounded(text, terms, limit)
 
 
@@ -498,6 +509,7 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
             )),
         ))
     family = getattr(owner, "enabled", False)
+    child_focus = focus  # `focus` becomes the opened entry below.
     query = scoped_records(query, focus, family)
     if recap:
         # "Know" or "partner" in a saved source must not crowd out the rest of a recap.
@@ -509,13 +521,15 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
         terms = [*terms, "medicine"]
     if request.scope not in SCOPE_KINDS or "journal" in SCOPE_KINDS[request.scope]:
         query = query.where(not_labor_condition())
+    # A question about the birth gets that child's own timeline beside this search, which still leaves it out.
+    with_birth_day = (child_focus.child_id and not request.record_id and asks_about_birth_day(request.message)
+                      and (request.scope not in SCOPE_KINDS or "journal" in SCOPE_KINDS[request.scope]))
     if legacy:
         query = query.where(BabyRecord.kind.in_(V1_KINDS))
     if request.scope in SCOPE_KINDS:
         query = query.where(BabyRecord.kind.in_(SCOPE_KINDS[request.scope]))
     outside, in_full, complete = [], set(), True
     if request.record_id:
-        child_scope = focus
         focus = await owned(db, BabyRecord, owner, generation, request.record_id)
         if excluded_from_ask(focus):
             raise HTTPException(404, "Item unavailable")
@@ -523,17 +537,21 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
             raise HTTPException(404, "Item unavailable")
         if request.child_id and focus.child_id is not None and focus.child_id != request.child_id:
             raise HTTPException(422, "The selected entry belongs to a different child")
-        if not allows(child_scope, focus) or (family and unassigned_log(focus)):
+        if not allows(child_focus, focus) or (family and unassigned_log(focus)):
             raise HTTPException(404, "Item unavailable")
         if request.scope in SCOPE_KINDS and focus.kind not in SCOPE_KINDS[request.scope]:
             raise HTTPException(422, "The selected entry is outside this conversation scope")
         rows, in_full = [focus], {focus.id}
-        if child_scope.source_id and focus.kind == "collection":
+        if child_focus.source_id and focus.kind == "collection":
             rows.extend(await db.scalars(category_posts(owner, generation, focus)))
     elif window:
         rows, complete, outside = await dated_rows(db, query, window, terms)
     else:
         rows, in_full = await undated_rows(db, query, request, terms)
+    if with_birth_day:
+        steps, every_step = await timeline(db, owner, generation, child_focus.child_id,
+                                           start=window and window.start, end=window and window.end)
+        rows, complete = steps + rows, complete and every_step
     in_range = len(rows)
     rows, in_full = rows + outside, in_full | {row.id for row in outside}
     context, displays, available = [], {}, 45000
@@ -541,8 +559,10 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
 
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
+    allowed, times = await ask_readable(db, owner, rows, child_focus.child_id)
+    allowed = {row.id for row in allowed}
     for position, row in enumerate(rows):
-        if excluded_from_ask(row):
+        if row.id not in allowed:
             continue
         from app.domains.baby.access import visit_for_reader
 
@@ -559,7 +579,7 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
                 "id": str(row.id),
                 "title": row.title,
                 "kind": row.kind,
-                "occurred_at": row.occurred_at.astimezone(zone).isoformat(),
+                **saved_time(row, zone, times),
                 "revision": row.revision,
                 "child_id": str(row.child_id) if row.child_id and (row.kind != "journal" or row.child_id in readable) else None,
                 "excerpt": excerpt,
@@ -740,18 +760,18 @@ def conversation_scope(model, access):
         [str(g.id) for g in readable.spaces])
 
 
-async def verify_context(db, access, tracked, *, generation=None):
+async def verify_context(db, access, tracked, *, generation=None, child_id=None):
     readable = chat_scopes(access)[0] if access.enabled else access.actor
     for model, key in ((BabyRecord, "records"), (BabyChild, "children")):
         snapshots = tracked[key]
         if not snapshots:
             continue
         filters = [model.id.in_(snapshots), row_scope(model, readable, generation), model.deleted_at.is_(None)]
-        if model is BabyRecord:
-            filters.append(not_labor_condition())
         rows = list(await db.scalars(select(model).where(
             *filters
         ).order_by(model.id).with_for_update().execution_options(populate_existing=True)))
+        if model is BabyRecord:
+            rows, _ = await ask_readable(db, readable, rows, child_id)
         if len(rows) != len(snapshots) or any(
             (row.space_id, row.generation, row.revision) != snapshots[row.id] for row in rows
         ):
@@ -1178,7 +1198,8 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
     )
     safe_rows, dependencies = await scoped_history(
         db, readable, generation, history_rows, history_marker,
-        lambda question: uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{question}"))
+        lambda question: uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{question}"),
+        child_focus.child_id)
     history = model_history(safe_rows)
     # A day's chat stays on its day when reopened, whatever the next request remembers.
     focus_day = None
@@ -1236,7 +1257,8 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
         if access_snapshot(fresh) != question_access:
             raise ContextChanged()
         scope = chat_scopes(fresh)[0] if fresh.enabled else user.id
-        if dependencies and await history_versions(check, scope, generation, dependencies.keys()) != dependencies:
+        if dependencies and await history_versions(check, scope, generation, dependencies.keys(),
+                                                     child_focus.child_id) != dependencies:
             raise ContextChanged()
         if child_focus.category_version:
             category = await owned(check, BabyRecord, scope, generation, child_focus.source_id)
@@ -1371,7 +1393,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
                 403, "AI processing permission changed; this response was discarded"
             )
         if access.enabled or use_v2:
-            await verify_context(db, access, tracked, generation=generation)
+            await verify_context(db, access, tracked, generation=generation, child_id=child_focus.child_id)
         # Legacy completion retains its existing citation revision check.
         for citation in citations if not access.enabled else []:
             current_record = await owned(db, BabyRecord, user.id, generation, UUID(citation["id"]))
