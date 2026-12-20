@@ -1,3 +1,4 @@
+import { countSpitUps, spitUpCountsLine } from "../lib/spit-up";
 import { useState } from "react";
 import { useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
@@ -62,7 +63,7 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
     {care.incomplete ? <Notice>Some entries may be missing. Refresh or choose a shorter range.</Notice>
       : care.multiPage && <Notice>This list may miss logs changed while loading. Pull down to refresh.</Notice>}
     {!care.read && !offline ? <Loading label="Loading logs…" /> : rows.length ? <>
-      <Copy kind="small">{statCount(rows.length, kind)} · Newest first</Copy>
+      <Copy kind="small">{kind === "spit_up" ? spitUpCountsLine(countSpitUps(rows)) : statCount(rows.length, kind)} · Newest first</Copy>
       {/* Each day under its own header with its count, so the rows need only their time (#6). */}
       {statDays(rows, kind, today, zone, limit).map(day => <View key={day.key} style={{ gap: 8 }}>
         {/* A header VoiceOver can jump between, read without the middle dot. */}

@@ -4,13 +4,17 @@ import { mutationRecordId, pendingRecords } from "./outbox";
 import { clockIn, dayRange, keyDate, recordDay, type CareDay } from "./tracker";
 import { trackerFor } from "./trackers";
 
+import type { SpitUpCounts } from "./spit-up";
+
 /** One range as the API works it out. Every number here comes from `GET /care/stats`. */
+
 export interface StatsDay extends Omit<CareDay, "dots" | "feeding" | "sleep" | "diapers"> {
   partial: boolean;
   diapers: CareDay["diapers"] & {
     color_counts?: Partial<Record<PoopColor, number>>;
     texture_counts?: Partial<Record<NonNullable<RecordData["texture"]>, number>>;
   };
+  spit_ups?: SpitUpCounts;
   feeding: { count: number; left: number; right: number; both: number; bottle_ml: number; bottle_oz: number; breast_minutes: number };
   sleep: { total_minutes: number; longest_minutes: number; spans?: NonNullable<CareDay["sleep"]["spans"]> };
   contractions: { count: number; timed: number; average_seconds: number | null };
@@ -22,6 +26,7 @@ export interface OwnLog { label: string; count: number; latest_title: string; la
 /** The newest one as she entered it: a weight's number and unit, or the words in the title. */
 export const ownLatest = ({ latest_title, latest_value, latest_unit }: OwnLog) => (typeof latest_value === "number" ? [latest_value, latest_unit].filter(Boolean).join(" ") : latest_title);
 export interface CareStats {
+  spit_ups?: SpitUpCounts;
   range: { kind: string; start: string; end: string };
   complete: boolean;
   days: StatsDay[];
@@ -155,7 +160,7 @@ export function customProblem(from: string, to: string, today: string, limit = m
   return days >= limit ? `Choose ${limit} days or fewer` : null;
 }
 
-const statKinds: readonly Kind[] = ["feeding", "sleep", "diaper", "contraction", "kick_session", "custom"];
+const statKinds: readonly Kind[] = ["feeding", "sleep", "diaper", "spit_up", "contraction", "kick_session", "custom"];
 const time = (iso: string) => new Date(iso).getTime();
 
 /**

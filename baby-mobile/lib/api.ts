@@ -398,6 +398,10 @@ export function createBabyApi(
             if (path.endsWith("/today-photos") && Array.isArray(error?.detail) &&
                 error.detail.some((issue: { type?: string; loc?: string[] }) => issue?.type === "extra_forbidden" && ["after", "automatic"].includes(issue.loc?.at(-1) ?? "")))
               throw new ApiError("Today’s photos can’t be changed on this server version. Try again later.", 409, true);
+            if (/^\/(records|search)\?/.test(path) && Array.isArray(error?.detail) &&
+                error.detail.some((issue: { type?: string; loc?: unknown[]; input?: unknown }) =>
+                  issue.type === "literal_error" && issue.loc?.[0] === "query" && ["kind", "kinds"].includes(String(issue.loc[1])) && issue.input === "spit_up"))
+              throw new ApiError("Spit-up logs are unavailable on this server version.", 422, false, undefined, "spit_up_kind");
             relatedSpace = error?.detail === "Related items must be in the same Baby space";
             // A leftover feed's bottle that's gone, moved or no longer a formula bottle (#1289): the outbox saves it without the link.
             bottleLink = error?.detail === bottleLinkDetail;
@@ -556,6 +560,18 @@ export function createBabyApi(
       signal?.removeEventListener("abort", stop);
     }
   }
+  async function recordPage(path: "/records" | "/search", filters: RecordFilters & { q?: string }) {
+    const captured = lease();
+    const read = (values: typeof filters) => request<RecordPage>(path + "?" + query({ ...values }));
+    try { return await read(filters); } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== "spit_up_kind") throw error;
+      assertLease(captured);
+      const kinds = filters.kinds?.filter(kind => kind !== "spit_up");
+      if (filters.kind === "spit_up" || !kinds?.length) return { items: [], total: 0, has_more: false };
+      return read({ ...filters, kinds });
+    }
+  }
+
   function query(values: Record<string, string | number | boolean | readonly string[] | undefined | null>) {
     return Object.entries(values)
       .flatMap(([key, value]) => (Array.isArray(value) ? value : [value])
@@ -671,10 +687,10 @@ export function createBabyApi(
     deleteChild: (child: Child, g: Fence) =>
       request<void>(`/children/${child.id}?revision=${child.revision}`, "DELETE", undefined, typeof g === "number" ? rowFence(child, g) : g),
     records: (filters: RecordFilters = {}) =>
-      request<RecordPage>("/records?" + query({ ...filters })),
+      recordPage("/records", filters),
     search: (q: string, kind?: Kind, child_id?: string | null,
       filters: Pick<RecordFilters, "kinds" | "include_general" | "offset" | "limit" | "collection_id" | "topic" | "uncategorized"> = {}) =>
-      request<RecordPage>("/search?" + query({ q, kind, child_id, limit: 100, ...filters })),
+      recordPage("/search", { q, kind, child_id, limit: 100, ...filters }),
     visitDefaults: (g: Fence) => request<{ doctor: string | null; location: string | null } | null>("/visit-defaults/read", "POST", {}, g),
     record: (id: string) => request<BabyRecord>(`/records/${encodeURIComponent(id)}`, "GET", undefined, undefined, undefined, undefined, true),
     /** Totals and dots per calendar day, inclusive, on the profile's clock. No child means the logs that have none. */

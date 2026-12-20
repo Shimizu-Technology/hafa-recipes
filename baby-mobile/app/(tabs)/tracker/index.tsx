@@ -23,7 +23,7 @@ import { DeleteQuestions } from "../../../components/record-menu";
 import { useMinuteClock } from "@/components/care-glance";
 import { QuickLog } from "@/components/quick-log";
 import { MoreLogs } from "@/components/more-logs";
-import { listedWhileOn, loggableWords, trackerOn, trackingKey, type Tracker as CareTracker } from "../../../lib/trackers";
+import { listedWhileOn, loggableWords, trackerOnForChild, trackingKey, type Tracker as CareTracker } from "../../../lib/trackers";
 import { LegacyTimer } from "@/components/feed-timer";
 import { OrderToggle, TimelineRow, WeekStrip, dayTitle } from "@/components/tracker-day";
 import { waitingFiles } from "../../../lib/concerns";
@@ -85,7 +85,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     expecting = !!child && !logging && todayStage(child, keyDate(today)) !== "none",
     stage = child ? trackerStage(child, keyDate(today)) : "born",
     older = !!child && olderCareChild(child, keyDate(today)),
-    isOn = (tracker: CareTracker) => trackerOn(tracker, stage, child?.details, older),
+    isOn = (tracker: CareTracker) => trackerOnForChild(tracker, stage, child, keyDate(today)),
     offered = offeredTrackers(b.state.bootstrap, child, stage),
     onNow = child ? offered.filter(isOn) : [],
     // A link can show a baby other than the selected one. A screen a tile opens goes by the selected one, so those wait until she switches.

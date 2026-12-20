@@ -160,7 +160,7 @@ it("offers each stage its own trackers, from the list", async () => {
   setup();
   await mount();
   // Hers stay available after the birth, after the baby's.
-  expect(labels()).toEqual(["Pumping", "Medicine", "Temperature", "Growth", "Note", "Custom", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine"]);
+  expect(labels()).toEqual(["Spit-up", "Pumping", "Medicine", "Temperature", "Growth", "Note", "Custom", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine"]);
   await act(async () => renderer!.unmount());
   setup();
   await mount(undefined, "expecting");

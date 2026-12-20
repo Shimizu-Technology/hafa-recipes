@@ -816,3 +816,15 @@ it("at large text, a long tile value can shrink in its row rather than run off s
   await mount(stats);
   expect(renderer!.root.find((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === "Diapers: 3").findAll((n) => String(n.type) === "Text")[0].props.style.flexShrink).toBeUndefined();
 });
+
+it("shows separate spit-up stats and day bars when the API supplies them", async () => {
+  const stats = answer(week());
+  await mount(stats);
+  expect(flat()).not.toContain("Spit-ups");
+  const spit_ups = { count: 4, vomits: 1, most: 1, flagged: 0 };
+  await mount({ ...stats, spit_ups, days: stats.days.map(d => d.date === today ? { ...d, spit_ups } : d) });
+  expect(flat()).toContain("3 spit-ups · 1 vomit · 1 most of a feed");
+  const bar = bars().find(node => node.props.accessibilityLabel.includes("3 spit-ups"))!;
+  await act(async () => bar.props.onPress());
+  expect(mock.push).toHaveBeenCalledWith(expect.objectContaining({ pathname: "/stat-details", params: expect.objectContaining({ kind: "spit_up", child: "baby", part: "day" }) }));
+});

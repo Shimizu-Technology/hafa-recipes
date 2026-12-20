@@ -10,13 +10,13 @@ export interface HistoryView {
 }
 /** No child assigned's own view (#1207): every kind it lists or explains, read on no baby. */
 export const unassignedView = "unassigned";
-const unassignedKinds: Kind[] = ["journal", "event", "contraction", "kick_session", "feeding", "sleep", "diaper", "pumping", "medicine", "temperature", "growth", "milestone", "custom"];
+const unassignedKinds: Kind[] = ["journal", "event", "contraction", "kick_session", "feeding", "sleep", "diaper", "spit_up", "pumping", "medicine", "temperature", "growth", "milestone", "custom"];
 export function historyKinds(filter: string): Kind[] {
   if (filter === unassignedView) return unassignedKinds;
   if (filter === "timeline") return ["event", "journal"];
   if (filter === "writing") return ["journal", "question"];
   if (filter === "care") return trackedKinds.filter((kind) => kind !== "milestone");
-  if (filter === "journal" || filter === "question" || filter === "feeding" || filter === "diaper" || filter === "sleep" || filter === "contraction") return [filter];
+  if (filter === "journal" || filter === "question" || filter === "feeding" || filter === "diaper" || filter === "spit_up" || filter === "sleep" || filter === "contraction") return [filter];
   return ["journal", "question", ...careKinds];
 }
 

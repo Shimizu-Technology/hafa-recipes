@@ -57,7 +57,7 @@ export default function LogSheet() {
     child = childId ? b.state.bootstrap!.children.find((known) => known.id === childId) : timingChild(b.state, profileToday(now, timezone)),
     tracker = trackerById(id ?? ""),
     // Only what this baby's stage offers: a link can't open a newborn's form for a baby who's due.
-    form = tracker?.opens === "panel" ? tracker : undefined,
+    form = tracker?.opens === "panel" && tracker.id !== "spit_up" ? tracker : undefined,
     offered = !!child && !!form && offeredTrackers(b.state.bootstrap, child, trackerStage(child, profileToday(now, timezone))).includes(form),
     /** She lands back on the page exactly where she left it, with Undo in the toast that outlives the sheet. */
     back = () => (navigation.canGoBack() ? navigation.goBack() : router.replace("/(tabs)/(today)")),

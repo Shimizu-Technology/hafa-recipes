@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { currentListRows } from "./changes";
-import { useBaby } from "./context";
-import { careKinds, messageFor, type BabyRecord, type DeviceState, type Kind, type RecordPage } from "./models";
+import { useBaby } from "@/lib/context";
+import { messageFor, type BabyRecord, type DeviceState, type Kind, type RecordPage } from "./models";
 import { instant, newestFirst, runningFeed } from "./feed-reducer";
 import { pendingRecords } from "./outbox";
 import { spacesLive } from "./spaces";
 import { ApiError } from "./api";
+
+const glanceKinds: readonly Kind[] = ["feeding", "sleep", "diaper"];
 
 /** A successful scoped response replaces cached matches; private cached care is
  * a fallback only before the first response or while offline. Local saves and
@@ -20,7 +22,7 @@ export function todayCareRows(
   retainedLocal: readonly string[] = [],
   retainedDeleted: readonly string[] = [],
   limit = 3,
-  kinds: readonly Kind[] = careKinds,
+  kinds: readonly Kind[] = glanceKinds,
   accepts?: (row: BabyRecord) => boolean,
   arrived?: (row: BabyRecord) => boolean
 ) {
@@ -60,7 +62,7 @@ export const carePollMs = 15_000;
 
 const noRows: BabyRecord[] = [];
 /** Today's latest care by default. Tracker asks for a day's window instead, of every kind, over more pages, for one baby. */
-export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pages = 1, limit = glanceLimit, poll = true, child, accepts, skip = false }: {
+export function useTodayCare({ kinds = glanceKinds, occurred_from, occurred_to, pages = 1, limit = glanceLimit, poll = true, child, accepts, skip = false }: {
   kinds?: readonly Kind[]; occurred_from?: string; occurred_to?: string; pages?: number; limit?: number; poll?: boolean; child?: string | null;
   /** Reads nothing until it's false: a read only some taps ask for (the contraction timer's earlier days). */
   skip?: boolean;

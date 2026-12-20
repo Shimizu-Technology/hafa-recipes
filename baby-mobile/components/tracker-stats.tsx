@@ -3,6 +3,7 @@ import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { summaryMaxDays } from "@/lib/doctor-summary";
+import { spitUpCountsLine } from "../lib/spit-up";
 import { averageNote, blankStats, bottleSplit, feedingMix, diaperColorsForDay, diaperStack, nothingYet, ownLatest, statsNote, waitingEntries, type CareStats, type StatsChoice, type StatsDay } from "@/lib/care-stats";
 import { statWindow, type StatKind } from "../lib/stat-details";
 import { bottleNote, bottleTotal, duration, shortHours, textureOptions, diaperColorSwatches } from "@/lib/care-format";
@@ -204,7 +205,7 @@ export function TrackerStats({ answer, choice, today, childId, on, now, growth, 
       end: new Date(range.to).toISOString(), ...(kind === "sleep" && day && stats ? { statsStart: stats.range.start } : {}), ...(day ? { part: "day" } : {}), ...(filter ? { filter } : {}) } });
   }
   const care = stats ? stats.feeding.count + stats.diapers.count + stats.sleep.total_minutes + stats.sleep.open.length > 0 : false,
-    logged = stats ? stats.feeding.count + stats.diapers.count + stats.sleep.total_minutes + stats.sleep.open.length + stats.contractions.count + stats.kicks.sessions + (stats.own?.count ?? 0) > 0 : false,
+    logged = stats ? stats.feeding.count + stats.diapers.count + stats.sleep.total_minutes + stats.sleep.open.length + stats.contractions.count + stats.kicks.sessions + (stats.spit_ups?.count ?? 0) + (stats.own?.count ?? 0) > 0 : false,
     ownLogs = stats?.own?.logs ?? [], ownOrder = trackers.filter((tracker) => tracker.about === "her").map((tracker) => tracker.dataLabel),
     quiet = stats && logged ? nothingYet(stats, on, rolling) : "",
     averages = !rolling && days.some((day) => !day.partial),
@@ -260,6 +261,15 @@ export function TrackerStats({ answer, choice, today, childId, on, now, growth, 
             {stats.feeding.unknown_end_feeds > 0 && <Copy numeric kind="small" tone="muted">{`${words(stats.feeding.unknown_end_feeds, "feed")} with no end time ${stats.feeding.unknown_end_feeds === 1 ? "isn’t" : "aren’t"} in those minutes.`}</Copy>}
           </Card>
         </StatSection>}
+      {!!stats.spit_ups?.count && <StatSection title="Spit-ups" open={() => open("spit_up")}>
+        <Card>
+          <Copy numeric>{spitUpCountsLine(stats.spit_ups)}</Copy>
+          {!rolling && <StatBars colors={single} onOpen={day => open("spit_up", day)} bars={days.map(day => {
+            const count = day.spit_ups?.count ?? 0;
+            return bar(day, [count], String(count), spitUpCountsLine(day.spit_ups));
+          })} />}
+        </Card>
+      </StatSection>}
       {stats.diapers.count > 0 && <StatSection title="Diapers" open={() => open("diaper")}>
           <Card>
             <Tiles>

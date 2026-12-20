@@ -4,12 +4,12 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type Mutation } from "./models";
 
-const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, compactTitle: undefined as boolean | undefined, push: vi.fn(), back: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, reader: undefined as Promise<boolean> | undefined, toast: vi.fn(), alerts: [] as any[], ids: 0 }));
+const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, compactTitle: undefined as boolean | undefined, push: vi.fn(), back: vi.fn(), replace: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, reader: undefined as Promise<boolean> | undefined, toast: vi.fn(), alerts: [] as any[], ids: 0 }));
 vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: (...args: unknown[]) => mock.alerts.push(args) }, AppState: { addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { isScreenReaderEnabled: () => mock.reader ?? Promise.resolve(false) }, Platform: { OS: "ios" }, Modal: "Modal", ScrollView: "ScrollView" }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
 vi.mock("@/components/tab-stack", () => import("../components/tab-stack"));
-vi.mock("expo-router", () => ({ useNavigation: () => ({ getState: () => mock.nav, addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), Stack: { Screen: ({ options }: any) => options?.unstable_headerRightItems?.()[0]?.element ?? null }, useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: mock.push, back: mock.back, dismiss: mock.dismiss, canDismiss: () => true, dismissTo: mock.dismissTo } }));
+vi.mock("expo-router", () => ({ useFocusEffect: () => undefined, useNavigation: () => ({ getState: () => mock.nav, addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), Stack: { Screen: ({ options }: any) => options?.unstable_headerRightItems?.()[0]?.element ?? null }, useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: mock.push, back: mock.back, replace: mock.replace, dismiss: mock.dismiss, canDismiss: () => true, dismissTo: mock.dismissTo } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image", () => ({ Image: "Image" }));
@@ -2296,4 +2296,41 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
 
 it.each([{ clinician_age: "12w6d" }, { attendees: ["Aunt"] }])("keeps an unnamed test draft with only visit details %j", data => {
   expect(testWords({ ...event(data), title: "", body: "", files: [] } as EditorDraft)).toBe(true);
+});
+
+it("records a backdated spit-up from the editor offline with the same-child feed and note", async () => {
+  const at = "2026-11-04T11:30:00.000Z";
+  const feed = (id: string, child_id: string, occurred_at: string) =>
+    optimisticRecord({ id, kind: "feeding", title: "Bottle", body: "", child_id, occurred_at, data: { method: "bottle", amount: 90, unit: "ml" } });
+  setup([feed("before", "baby", "2026-11-04T11:15:00Z"), feed("later", "baby", "2026-11-04T12:00:00Z"),
+    feed("other-child", "sibling", "2026-11-04T11:29:00Z")], false);
+  mock.baby.state.bootstrap.children[0] = { id: "baby", name: "Juniper", birth_date: "2026-10-05", revision: 1 };
+  mock.params = { kind: "spit_up", child: "baby" };
+  await mount(Edit);
+  await act(async () => found("DateField", props => props.label === "Date and time").props.onChange(at));
+  await act(async () => found("Chips", props => props.label === "How much did it look like?").props.onChange("half"));
+  await act(async () => found("Field", props => props.label === "Note (optional)").props.onChange("After burping"));
+  await press("Button", "Save spit-up");
+  const saved = mock.baby.state.outbox.find((change: Mutation) => change.type === "save");
+  expect(saved?.record).toMatchObject({ kind: "spit_up", child_id: "baby", occurred_at: at, body: "After burping",
+    data: { type: "spit_up", size: "half", feed_id: "before" } });
+  expect(mock.back).toHaveBeenCalled();
+});
+
+it("opens the recorded feed in the spit-up form, allows None, and shows AAP guidance for a flag", async () => {
+  setup([optimisticRecord({ id: "feed", kind: "feeding", title: "Bottle", body: "", child_id: "baby",
+    occurred_at: "2026-11-04T11:20:00Z", data: { method: "bottle", amount: 90, unit: "ml" } })], false);
+  mock.baby.state.bootstrap.children[0] = { id: "baby", name: "Juniper", birth_date: "2026-10-05", revision: 1 };
+  mock.params = { kind: "spit_up", child: "baby", feed: "feed" };
+  await mount(Edit);
+  const feedChoice = () => found("Row", props => props.title === "After which feed?");
+  expect(feedChoice().props.detail).toContain("Bottle");
+  await act(async () => feedChoice().props.onPress());
+  await act(async () => found("Choice", props => props.label === "None").props.onPress());
+  await act(async () => found("Choice", props => props.label === "Blood").props.onPress());
+  expect(found("Copy", props => props.children === "Call your pediatrician now")).toBeDefined();
+  await act(async () => found("Chips", props => props.label === "How much did it look like?").props.onChange("small"));
+  await press("Button", "Save spit-up");
+  expect(mock.baby.state.outbox.find((change: Mutation) => change.type === "save")?.record.data).toEqual({ type: "spit_up", size: "small", feed_id: null, blood: true });
+  expect(mock.replace).toHaveBeenLastCalledWith({ pathname: "/record/[id]", params: { id: expect.any(String) } });
 });

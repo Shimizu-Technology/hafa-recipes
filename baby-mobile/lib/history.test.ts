@@ -36,7 +36,7 @@ describe("journal history recovery", () => {
     pager.reset(view);
     await pager.next();
     expect(fetch.mock.calls[0][0]).toMatchObject({
-      kinds: ["journal", "question", "feeding", "sleep", "diaper"],
+      kinds: ["journal", "question", "feeding", "sleep", "diaper", "spit_up"],
       child_id: "child",
       include_general: true,
       offset: 0,

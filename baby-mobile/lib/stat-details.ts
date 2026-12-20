@@ -4,7 +4,7 @@ import { trackerFor } from "./trackers";
 import { dayRange, dayTitle, recordDay } from "./tracker";
 
 export const statTitles = {
-  feeding: "Feeds", diaper: "Diapers", sleep: "Sleep", contraction: "Contractions", kick_session: "Kicks", custom: "Your logs",
+  feeding: "Feeds", spit_up: "Spit-ups", diaper: "Diapers", sleep: "Sleep", contraction: "Contractions", kick_session: "Kicks", custom: "Your logs",
 };
 export type StatKind = keyof typeof statTitles;
 export const statFilters = {
@@ -57,7 +57,7 @@ export function statRows(rows: readonly BabyRecord[], kind: StatKind, child: str
 }
 
 const nouns: Record<StatKind, [string, string]> = {
-  feeding: ["feed", "feeds"], diaper: ["diaper", "diapers"], sleep: ["sleep", "sleeps"], contraction: ["contraction", "contractions"],
+  feeding: ["feed", "feeds"], spit_up: ["entry", "entries"], diaper: ["diaper", "diapers"], sleep: ["sleep", "sleeps"], contraction: ["contraction", "contractions"],
   kick_session: ["session", "sessions"], custom: ["entry", "entries"],
 };
 export const statCount = (n: number, kind: StatKind) => `${n} ${nouns[kind][n === 1 ? 0 : 1]}`;

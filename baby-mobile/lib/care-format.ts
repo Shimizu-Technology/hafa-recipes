@@ -2,6 +2,8 @@ import { asCm, asGrams, displayAdultWeight, displayMeasure, gramsPerPound, inche
 import { kindName, type Child, type Kind, type RecordData } from "./models";
 import { addDays, clockIn, keyDate, recordDay } from "./tracker";
 
+import { spitUpLine } from "./spit-up";
+
 export const ozToMl = 30;
 
 export type BottleUnit = "mL" | "oz";
@@ -212,9 +214,10 @@ export function careSummary(kind: Kind, data: RecordData, occurredAt: string, no
     const slept = duration((new Date(data.end_at).getTime() - start) / minute);
     return slept ? `Slept ${slept}` : "Sleep recorded";
   }
+  if (kind === "spit_up") return spitUpLine(data);
   if (kind === "diaper") {
     const parts = ["Diaper"];
-    if (data.type && diaperWords[data.type]) parts.push(diaperWords[data.type]);
+    if (data.type && data.type in diaperWords) parts.push(diaperWords[data.type as keyof typeof diaperWords]);
     if (data.color && colorWords[data.color]) parts.push(colorWords[data.color]);
     const texture = diaperTexture(data);
     if (texture) parts.push(texture);
@@ -233,7 +236,7 @@ export function careSummary(kind: Kind, data: RecordData, occurredAt: string, no
 export const summaryHoldsTitle = (kind: Kind, title: string, summary: string) => !!summary && (kind !== "custom" || summary.includes(title));
 
 export function isCare(kind: Kind) {
-  return kind === "feeding" || kind === "sleep" || kind === "diaper";
+  return kind === "feeding" || kind === "sleep" || kind === "diaper" || kind === "spit_up";
 }
 
 /** The child a new entry belongs to. Care goes to the selected baby, the only baby, or the only one born: under

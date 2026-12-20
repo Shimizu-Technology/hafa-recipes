@@ -11,6 +11,7 @@ import { contractionDetail } from "@/lib/contractions";
 import { kickDetail } from "@/lib/kicks";
 import { datedOnly } from "../lib/well-visits";
 import { whoseLog } from "../lib/trackers";
+import { spitUpFeedDetail } from "../lib/spit-up";
 import { recordIcon } from "./record-row";
 import { entryLabel, holdsPhotos, photoWords } from "../lib/concerns";
 
@@ -63,6 +64,7 @@ export function timelineDetail(record: BabyRecord, { rows = [record], day, timeZ
   if (progress === "running") return runningFeedLabel(record, "Still feeding? Add when it ended", now);
   if (progress === "no_end") return "No end time";
   if (record.kind === "contraction") return contractionDetail(record, now);
+  if (record.kind === "spit_up") return spitUpFeedDetail(record, rows, time => timeOf(time, timeZone)) || record.body.trim().split("\n")[0];
   if (record.kind === "kick_session") return kickDetail(record, now);
   return record.body.trim().split("\n")[0] ?? "";
 }

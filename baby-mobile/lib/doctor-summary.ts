@@ -1,3 +1,4 @@
+import { spitUpCountsLine, spitUpFlags, spitUpLabel } from "./spit-up";
 import { displayAdultWeight, type DisplayUnits } from "./units";
 import { birthEntries, birthWords } from "./growth-chart";
 import { contactWords } from "./contacts";
@@ -21,7 +22,7 @@ import { familySpaces, isCaregiver, spaceOf, spacesLive } from "./spaces";
 
 /** A page holds a month of daily rows and still has room for the rest. */
 export const summaryMaxDays = 31;
-const careKinds: readonly Kind[] = ["feeding", "sleep", "diaper", "contraction", "kick_session"],
+const careKinds: readonly Kind[] = ["feeding", "sleep", "diaper", "spit_up", "contraction", "kick_session"],
   pageLimit = 100, pagesLimit = 20;
 
 const time = (iso: string) => new Date(iso).getTime();
@@ -142,7 +143,7 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     .map(row => [row.id, row]));
   const logs: SummaryLog[] = [];
   for (const row of all) {
-    if (!childId || row.child_id !== childId || !moreKinds.includes(row.kind) || isNote(row)) continue;
+    if (!childId || row.child_id !== childId || row.kind === "spit_up" || !moreKinds.includes(row.kind) || isNote(row)) continue;
     const linked = !row.data.visit_time_edited && (row.kind === "growth" || trackerFor(row)?.id === "shot");
     const visit = linked && typeof row.data.event_id === "string" ? visits.get(row.data.event_id) : undefined;
     const zone = visit?.data.timezone;
@@ -157,7 +158,7 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
   return {
     questions: all.filter((row) => row.kind === "question" && ownEntry(row) && ((eventId ? row.data.event_id === eventId : forBaby(row) || !!visitId && row.data.event_id === visitId) || !!visitDay && !!row.data.just_me && forBaby(row) && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay)).sort(newest),
     // A log with no baby isn't this baby's, unlike a general note. A diaper with non-video photos is worth a line too.
-    logNotes: all.filter((row) => !!childId && (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && ownEntry(row) && inRange(row) && (!!row.body.trim() || otherTextureNote(row) || (row.kind === "diaper" && hasNonVideoPhotos(row)))).sort(newest),
+    logNotes: all.filter((row) => !!childId && (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && ownEntry(row) && inRange(row) && (!!row.body.trim() || otherTextureNote(row) || (row.kind === "spit_up" && spitUpFlags(row.data)) || ((row.kind === "diaper" || row.kind === "spit_up") && hasNonVideoPhotos(row)))).sort(newest),
     // What she noticed about this baby, each a line of text, found the way her journal is: by the visit, or these dates. A
     // worry about herself (no baby) is for her own visit's page, or one opened with no baby, never the baby's.
     concerns: all.filter((row) => isConcern(row) && !isBirthEntry(row) && ownEntry(row) && (visitId && row.data.event_id === visitId || (row.child_id ?? null) === childId && (inRange(row) || !!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay))).sort(newest),
@@ -280,6 +281,7 @@ const logged = (day: StatsDay) => day.feeding.count + day.diapers.count + day.sl
 const shownIf = (value: number, text: string | number = value) => (value ? String(text) : "");
 const columns: { title: string; cell: (day: StatsDay) => string }[] = [
   { title: "Feeds", cell: (day) => shownIf(day.feeding.count) },
+  { title: "Spit-ups", cell: day => day.spit_ups?.count ? spitUpCountsLine(day.spit_ups) : "" },
   { title: "L / R / both", cell: (day) => shownIf(day.feeding.left + day.feeding.right + day.feeding.both, `${day.feeding.left} / ${day.feeding.right} / ${day.feeding.both}`) },
   { title: "Breast min", cell: (day) => shownIf(day.feeding.breast_minutes, Math.round(day.feeding.breast_minutes)) },
   { title: "Bottle", cell: (day) => bottle(day.feeding.bottle_oz, day.feeding.bottle_ml) },
@@ -329,6 +331,7 @@ function totals(stats: CareStats) {
     feeding.left + feeding.right + feeding.both > 0 && `left ${feeding.left}, right ${feeding.right}, both ${feeding.both}`,
     feeding.bottle_count > 0 && `${plural(feeding.bottle_count, "bottle")}${bottle(feeding.bottle_oz, feeding.bottle_ml) ? `: ${bottle(feeding.bottle_oz, feeding.bottle_ml)}` : ""}`,
     feeding.timed_breast_feeds > 0 && `${duration(feeding.breast_minutes)} of breastfeeding over ${plural(feeding.timed_breast_feeds, "timed feed")}`].filter(Boolean).join("; "));
+  if (stats.spit_ups?.count) lines.push(`<b>Spit-up &amp; vomiting:</b> ${escape(spitUpCountsLine(stats.spit_ups))}`);
   if (diapers.count) lines.push([`<b>Diapers:</b> ${plural(diapers.count, "diaper")} (${diapers.pee} pee, ${diapers.poo} poo, ${diapers.dry} dry)`,
     diapers.average_per_day !== null && `${diapers.average_per_day} a day (${basedOn(diapers.days_logged, diapers.days_total)})`].filter(Boolean).join("; "));
   if (sleep.total_minutes) lines.push([`<b>Sleep:</b> ${duration(sleep.total_minutes)} in all`,
@@ -410,10 +413,10 @@ export const summaryWords = (row: Pick<BabyRecord, "title" | "body">) => {
 };
 function noteLine(row: BabyRecord, timezone: string, letters: number, prepared: Date, waiting?: readonly Pick<LocalFile, "mime_type">[]) {
   const body = clipped(row.body, letters),
-    title = row.kind === "journal" || row.kind === "question" ? (repeatsTitle(row) ? "" : row.title.trim()) : row.data.label ?? kindWord(row.kind),
+    title = row.kind === "journal" || row.kind === "question" ? (repeatsTitle(row) ? "" : row.title.trim()) : row.kind === "spit_up" ? spitUpLabel(row.data) : row.data.label ?? kindWord(row.kind),
     when = time(row.occurred_at) > prepared.getTime() ? `For ${shortDay(recordDay(row.occurred_at, timezone))}` : `${shortDay(recordDay(row.occurred_at, timezone))}, ${clockIn(new Date(row.occurred_at), timezone)}`,
     colour = row.kind === "diaper" && row.data.color ? ` (colour: ${escape(row.data.color)})` : "",
-    texture = row.kind === "diaper" ? diaperTexture(row.data) : "",
+    texture = row.kind === "diaper" ? diaperTexture(row.data) : row.kind === "spit_up" ? spitUpFlags(row.data) : "",
     from = row.data.provenance === "clinician_instruction" ? " <i>Clinician instruction, labelled by the parent.</i>" : "",
     photos = photosLine(row, from ? "." : body, waiting);
   return `<li><b>${escape(when)}${title ? `, ${escape(title)}` : ""}${colour}${texture ? ` · ${escape(texture)}` : ""}.</b>${body ? ` ${escape(body)}` : ""}${from}${photos}</li>`;
@@ -603,6 +606,7 @@ function buildSummaryDocument(page: SummaryPage, level = 0) {
     questions = page.questions.filter(own), notes = page.notes.filter(own), concerns = (page.concerns ?? []).filter(own),
     logs = (page.logs ?? []).filter(own), her = childPage ? [] : page.her ?? [], selectedHospitalLines = childPage ? undefined : page.hospitalLines;
   const safeNotes = notes.filter((row) => !isBirthEntry(row));
+  const flaggedSpitUp = (row: BabyRecord) => row.kind === "spit_up" && !!spitUpFlags(row.data);
   const safeConcerns = concerns.filter((row) => !isBirthEntry(row));
   const limit = levels[Math.min(level, lastSummaryLevel)], first = stats?.days[0]?.date, last = stats?.days[stats.days.length - 1]?.date,
     // A month of rows takes the space notes would, so its table gets tighter before any note is cut short.
@@ -653,7 +657,8 @@ function buildSummaryDocument(page: SummaryPage, level = 0) {
     listSectionData(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => logLine(row, timezone, limit.letters, `${row.data.label}: ${ownReading(row, units)}`)),
     listSectionData("Questions for the doctor", questions, limit.questions, (row) => `<li>${escape(questionLine(row, limit.letters, labelChildren))}</li>`),
     listSectionData("Health concerns", safeConcerns, limit.notes, (row) => concernLine(row, timezone, limit.letters, waiting[row.id])),
-    listSectionData("Notes", safeNotes, limit.notes, (row) => noteLine(row, timezone, limit.letters, prepared, waiting[row.id])),
+    listSectionData("Spit-up flags", safeNotes.filter(flaggedSpitUp), limit.notes, (row) => noteLine(row, timezone, limit.letters, prepared, waiting[row.id])),
+    listSectionData("Notes", safeNotes.filter(row => !flaggedSpitUp(row)), limit.notes, (row) => noteLine(row, timezone, limit.letters, prepared, waiting[row.id])),
   ];
   for (const sec of optionalSections) if (sec) sections.push(sec);
 

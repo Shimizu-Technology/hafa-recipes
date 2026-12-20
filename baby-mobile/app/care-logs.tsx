@@ -53,6 +53,7 @@ function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string | nu
         options={[
           { label: "All care", value: "care" },
           { label: "Feeds", value: "feeding" },
+          { label: "Spit-ups", value: "spit_up" },
           { label: "Diapers", value: "diaper" },
           { label: "Sleep", value: "sleep" },
           { label: "Contractions", value: "contraction" },

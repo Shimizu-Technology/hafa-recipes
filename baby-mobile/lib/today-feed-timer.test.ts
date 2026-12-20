@@ -792,7 +792,7 @@ describe("Today follows the trackers", () => {
     expect(find("TrackerSuggestion", () => true)).toHaveLength(0);
   });
   it("points to Buttons & cards when she's turned everything off, rather than leave no way back", async () => {
-    baby({ tracking: { breast: false, bottle: false, diaper: false, sleep: false, growth: false, milestone: false } });
+    baby({ tracking: { breast: false, bottle: false, diaper: false, sleep: false, spit_up: false, growth: false, milestone: false } });
     await render();
     const row = find("Row", (p) => p.title === "Buttons & cards")[0];
     expect(row).toBeDefined();
@@ -895,14 +895,15 @@ it("Try loading care again asks for the medicine too, and a medicine read that f
   expect(scope.refreshed.sort()).toEqual(["care", "medicine"]);
 });
 
-it("with two babies and none picked, both reads are for the baby Today shows, so a look gets both answers", async () => {
+it("with two babies and none picked, the care reads follow the baby Today shows", async () => {
   const account = setup();
   account.state.bootstrap!.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-01" }, { id: "twin", name: "Lea", revision: 1, birth_date: "2026-10-01" }] as never;
   account.state.selectedChild = null;
   await render();
-  const [care, medicine] = scope.reads.slice(-2);
+  const [care, medicine, spitUps] = scope.reads.slice(-3);
   expect(care.child).toBeTruthy();
   expect(medicine).toEqual({ kinds: ["medicine"], child: care.child });
+  expect(spitUps).toMatchObject({ kinds: ["spit_up"], child: care.child });
   expect(find("WhileYouSlept", () => true)[0].props.childId).toBe(care.child);
 });
 

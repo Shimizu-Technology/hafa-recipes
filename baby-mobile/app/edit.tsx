@@ -1,3 +1,5 @@
+import { SpitUpFields } from "../components/spit-up";
+import { feedsBeforeSpitUp, spitUpCall, validSpitUpTime } from "../lib/spit-up";
 import { FeedTiming } from "../components/feed-timing";
 import { feedInterval, prepareFeed, timingForEdit } from "../lib/feed-timing";
 import { PhotoPreview } from "../components/photo-preview";
@@ -24,7 +26,7 @@ import { EventFields } from "@/components/event-fields";
 import { QuestionVisit } from "@/components/visit-sections";
 import { doctorVisit, eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, quickEvent, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
 import { nextVisitDraft, parentsVisit, parentsVisitLine, visitDayOf, visitMember, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
-import { dayKey, keyDate, recordDay } from "@/lib/tracker";
+import { dayKey, keyDate, realPastDay, recordDay, zoneParts, zonedInstant } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
 import { careSummary, colorWords, contentWords, defaultChild, diaperWords, friendlyTime, hasPoo, isCare, textureNoteLimit, textureOptions, withDiaperTexture } from "@/lib/care-format";
@@ -98,7 +100,7 @@ function diaperStillFits(boot: Bootstrap | undefined, d: EditorDraft, child?: st
 }
 
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; startFor?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string; done?: string; assign?: string; details?: string; when?: string; milestoneForm?: string }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; startFor?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string; done?: string; assign?: string; details?: string; when?: string; milestoneForm?: string; feed?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
@@ -127,6 +129,8 @@ export default function Edit() {
     [keptNotice, setKeptNotice] = useState(""),
     // Photos being made ready from one big pick: how many are done, of how many.
     [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null);
+  const spitUp = draft?.kind === "spit_up";
+  const autoFeed = useRef<string | null>(null);
   const latest = useRef<EditorDraft | null>(null),
     // Where this draft is kept. A new concern's moves with its baby (`chooseBaby`), so it's a ref, not the route's.
     slotRef = useRef(openedSlot),
@@ -424,6 +428,16 @@ export default function Edit() {
           : entryMode ? { ...fresh(kind, (linkedBaby ?? startBaby) === null ? null : startingAbout(entryMode, liveState.bootstrap.children, linkedBaby ?? startBaby ?? liveState.selectedChild), entryMode === "photo" ? { moment: true } : door.concern ? { concern: true } : {}),
             ...(entryMode === "photo" ? { on_today: true } : {}), ...(door.first ? { first: true } : {}) }
           : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : params.moment ? { moment: true } : {});
+        if (made && d.kind === "spit_up") {
+          if (params.child && !linkedBaby) throw Error("That child’s profile is no longer available.");
+          const now = new Date(), today = dayKey(profileToday(now, timezone));
+          if (params.day && !realPastDay(params.day, today)) throw Error("Choose a date from today or earlier.");
+          if (params.day && params.day !== today) {
+            const { hour, minute } = zoneParts(now, timezone);
+            d.occurred_at = zonedInstant(params.day, hour, minute, timezone).toISOString();
+          }
+          d.data = { type: "spit_up", ...(params.feed ? { feed_id: params.feed } : {}) };
+        }
         // Add → Visit is the event form as a doctor's appointment, as its suggestion makes one.
         if (made && target) d = { ...testDraft(d, target.child_id), ...target };
         else if (made && d.kind === "event" && params.category === "appointment") d = { ...d, ...quickEvent(d, doctorVisit) };
@@ -554,9 +568,10 @@ export default function Edit() {
    * keeps photos only on a bottle).
    */
   const feedHoldsPhotos = (d: EditorDraft) => !!(d.data.attachment_ids ?? []).length || d.files.length > 0;
-  const logAlbum = (d?: EditorDraft | null) => !!d && (d.kind === "diaper" || (!!d.existing && d.kind === "feeding" && (bottlePhotos(d) || feedHoldsPhotos(d))));
+  const logAlbum = (d?: EditorDraft | null) => !!d && (d.kind === "diaper" || d.kind === "spit_up" || (!!d.existing && d.kind === "feeding" && (bottlePhotos(d) || feedHoldsPhotos(d))));
+  const albumName = (d?: EditorDraft | null) => d?.kind === "feeding" ? "bottle" : d?.kind === "spit_up" ? "spit-up entry" : "diaper";
   const albumFull = (d?: EditorDraft | null) =>
-    `A ${d?.kind === "feeding" ? "bottle" : "diaper"} holds up to ${diaperPhotoLimit} photos. Remove a photo before adding another.`;
+    `A ${albumName(d)} holds up to ${diaperPhotoLimit} photos. Remove a photo before adding another.`;
   /** Diapers and firsts always fit one record. Only a new photo album can span records. */
   function photoCap(d: EditorDraft) {
     if (logAlbum(d)) return diaperPhotoLimit;
@@ -857,7 +872,7 @@ export default function Edit() {
       !d.body.trim() &&
       !d.files.length &&
       !d.data.attachment_ids?.length &&
-      !["feeding", "sleep", "diaper", "contraction"].includes(d.kind) &&
+      !["feeding", "sleep", "diaper", "spit_up", "contraction"].includes(d.kind) &&
       !d.data.url
     )
       throw Error(d.kind === "journal" ? "Write something or add a photo to keep." : "Add a title, a note, or a source to keep.");
@@ -869,7 +884,7 @@ export default function Edit() {
     if (logFormProblem.current) throw Error(logFormProblem.current);
     if (trackerFor(d)?.opens === "panel" && new Date(d.occurred_at).getTime() > Date.now() + 60_000) throw Error("That time hasn’t happened yet. Choose an earlier one.");
     if (logAlbum(d) && photoRoom(d) < 0)
-      throw Error(`A ${d.kind === "feeding" ? "bottle" : "diaper"} holds up to ${diaperPhotoLimit} photos. Remove extra photos before saving.`);
+      throw Error(`A ${albumName(d)} holds up to ${diaperPhotoLimit} photos. Remove extra photos before saving.`);
     // The API keeps photos only on a bottle, and never drops them for a change of method: she takes them off first.
     if (d.kind === "feeding" && d.data.method !== "bottle" && feedHoldsPhotos(d))
       throw Error("Take this feed’s photos off before changing it from a bottle.");
@@ -880,6 +895,12 @@ export default function Edit() {
       throw Error("Only a parent can change a bottle to another feed.");
     if (d.kind === "diaper" && !d.data.type) throw Error("Choose Pee, Poo, Both or Dry.");
     if (diaperDetails && !d.existing && new Date(d.occurred_at).getTime() > Date.now() + 60_000) throw Error("That time hasn’t happened yet. Choose an earlier one.");
+    if (d.kind === "spit_up") {
+      if (!d.data.size) throw Error("Choose how much it looked like.");
+      if (!validSpitUpTime(d.occurred_at)) throw Error("Choose a time from now or earlier.");
+      if (!d.existing && !b.state.bootstrap!.children.some(child => child.id === d.child_id && child.birth_date))
+        throw Error("Choose a profile with a birth date.");
+    }
     if (isCare(d.kind) && !d.existing && !d.child_id && b.state.bootstrap!.children.length)
       throw Error("Choose which baby this is for.");
     if (d.kind === "feeding" && d.data.amount != null && (!Number.isFinite(d.data.amount) || d.data.amount <= 0))
@@ -1025,6 +1046,19 @@ export default function Edit() {
         // An edit of a diaper says which photos it keeps, even none, so taking the last one off is said out loud. A copy
         // that held no list (a caregiver's, with the parents' photos kept from her) sends none, which keeps them all, even
         // if she's a parent by the time it syncs. A new one leaves an empty list out, so it hashes as it did before photos.
+        let feedLink: { feed_id: string | null } | undefined;
+        if (from.kind === "spit_up") {
+          if (!from.existing && !boot.children.some(child => child.id === from.child_id && child.birth_date))
+            throw Error("This child’s profile is no longer available.");
+          if (files.length && !addsDiaperPhotos(boot, from.space_id)) throw Error("Only a parent can add spit-up photos.");
+          const choice = from.data.feed_id === undefined && !from.existing ? autoFeed.current : from.data.feed_id ?? null;
+          const feed = choice && pendingRecords(state).find(row => row.id === choice);
+          if (feed && (!feedsBeforeSpitUp([feed], from).length || (feed.space_id ?? boot?.personal_space_id) !== (from.space_id ?? boot?.personal_space_id)))
+            throw Error("Choose a feed for this child at or before the time of the spit-up, or choose None.");
+          if (choice && !feed && choice !== openedEntry.current?.data.feed_id)
+            throw Error("That feed is unavailable. Choose another feed or None.");
+          if (choice !== null || data.feed_id === null) feedLink = { feed_id: choice };
+        }
         const diaperData = from.kind === "diaper"
           ? { ...withDiaperTexture(data, data.texture, data.texture_note), ...(from.existing && data.attachment_ids ? { attachment_ids: data.attachment_ids } : {}) }
           : from.kind === "contraction" ? withTimerEnd(data, records.find((row) => row.id === from.id)) : data;
@@ -1035,7 +1069,7 @@ export default function Edit() {
           // "Saved source" is the API's placeholder for a post with no title (DEFAULT_SOURCE_TITLE), not words she sees: it shows as a Saved post.
           record: { ...record, title: from.title === (from.kind === "journal" ? records.find((row) => row.id === from.id)?.title : undefined) ? from.title
             : from.title.trim() || firstLine(from) || (from.kind === "source" ? "Saved source" : kindWord(from.kind)),
-            data: from.kind === "source" ? { ...data, source_text: data.source_text || from.body || undefined } : diaperData,
+            data: from.kind === "source" ? { ...data, source_text: data.source_text || from.body || undefined } : feedLink ? { ...diaperData, ...feedLink } : diaperData,
             ...(revision ? { revision } : {}) }, files,
           // A draft kept by an older build doesn't know what it saw, so it follows nothing.
           ...(base ?? from.existing ? { base: base ?? { after: [] } } : {}),
@@ -1179,7 +1213,9 @@ export default function Edit() {
         });
         void b.sync();
         // From a quick log's Add photo & details she goes back where she tapped it: Today, Tracker's day, or under Add.
-        if (diaperDetails) router.back();
+        if (d.kind === "spit_up" && spitUpCall(mutation.record, b.records))
+          router.replace({ pathname: "/record/[id]", params: { id: d.id } });
+        else if (diaperDetails || d.kind === "spit_up") router.back();
         else router.dismissTo("/(tabs)/(today)");
         return;
       }
@@ -1327,8 +1363,8 @@ export default function Edit() {
   }
   const log = draft ? openedAs.current?.tracker : undefined, isLog = log?.opens === "panel";
   // A diaper's photos go where it does: a saved one stays in its space, and a new one follows its baby.
-  const diaperSpace = draft?.kind === "diaper" ? draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft) : undefined,
-    diaperPhotos = draft?.kind === "diaper" && addsDiaperPhotos(b.state.bootstrap, diaperSpace);
+  const diaperSpace = draft && (draft.kind === "diaper" || spitUp) ? draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft) : undefined,
+    diaperPhotos = (draft?.kind === "diaper" || spitUp) && addsDiaperPhotos(b.state.bootstrap, diaperSpace);
   // A saved bottle's album (#1242) stays in the feed's space, and is a parent's to add to, as a diaper's is.
   const feedSpace = draft && logAlbum(draft) && draft.kind === "feeding" ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : undefined,
     feedPhotos = !!draft && draft.kind === "feeding" && logAlbum(draft) && addsDiaperPhotos(b.state.bootstrap, feedSpace),
@@ -1376,7 +1412,7 @@ export default function Edit() {
               ? "Your notes or pasted source text"
               : draft.kind === "question"
                 ? "What would you like to ask?"
-                : milestoneForm ? "Note (optional)" : "Notes"
+                : (milestoneForm || spitUp) ? "Note (optional)" : "Notes"
           }
           multiline
           value={draft.body}
@@ -1462,7 +1498,7 @@ export default function Edit() {
   />;
   // A doctor question with several babies says whose it is before Save, not under a toggle (#1206).
   const detailsOnly = ["collection", "source"].includes(draft.kind) || (draft.kind === "question" && b.state.bootstrap!.children.length < 2),
-    detailsBaby = diaperDetails || milestoneForm ? b.state.bootstrap!.children.find((one) => one.id === draft.child_id) : undefined,
+    detailsBaby = diaperDetails || milestoneForm || spitUp ? b.state.bootstrap!.children.find((one) => one.id === draft.child_id) : undefined,
     whoShown = <>
       {/* A milestone or quick diaper from a child's page stays with that child. */}
       {detailsBaby ? <Copy kind="small">{`For ${assignmentLabel(detailsBaby, b.state.bootstrap!)}`}</Copy>
@@ -1542,7 +1578,7 @@ export default function Edit() {
       back
       footerBelow
       footer={<Button title={draft.existing ? "Save changes" : draft.kind === "collection" ? "Save category" : draft.kind === "source" ? "Save post" : "Save " + kindWord(draft.kind).toLowerCase()} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}
-      subtitle={saved ? "Draft saved privately on this device." : "Your draft stays here while you write."}
+      subtitle={spitUp ? undefined : saved ? "Draft saved privately on this device." : "Your draft stays here while you write."}
     >
       {/* For a question, a post or a category it's an optional detail, so it opens under the toggle that shows it. */}
       {!detailsOnly && whoShown}
@@ -1557,8 +1593,13 @@ export default function Edit() {
       {draft.kind === "question" && !draft.existing && <QuestionVisit draft={draft} change={change} child={params.child ?? (startsForAll ? undefined : params.startFor)} restored={restored.current || startsForAll} />}
       {writing && <Button variant="ghost" title={showDetails ? "Hide optional details" : "Add photo, title or details"} onPress={() => setShowDetails(!showDetails)} />}
       {detailsOnly && showDetails && whoShown}
-      {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title, b.units)} onChange={(form) => logForm(form, draft.data)} />}
-      {!isLog && draft.kind !== "contraction" && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (
+      {spitUp && <>
+        <DateField label="Date and time" value={draft.occurred_at} timeZone={b.state.bootstrap!.profile.timezone}
+          onChange={occurred_at => change({ occurred_at })} nudges={() => ({ latest: new Date() })} />
+        <SpitUpFields entry={draft} existing={draft.existing} autoFeed={autoFeed} change={data} />
+      </>}
+      {!spitUp && isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title, b.units)} onChange={(form) => logForm(form, draft.data)} />}
+      {!spitUp && !isLog && draft.kind !== "contraction" && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (
         <Field
           label={["feeding", "sleep", "diaper"].includes(draft.kind) ? "Label (optional)" : writing ? "Title (optional)" : draft.kind === "milestone" && !milestoneForm ? "What was it?" : "Title"}
           maxLength={titleLimit}
@@ -1694,7 +1735,7 @@ export default function Edit() {
         maximumDate={profileToday(new Date(), b.state.bootstrap!.profile.timezone)}
         minimumDate={(birth => birth ? keyDate(birth) : undefined)(b.state.bootstrap!.children.find((one) => one.id === draft.child_id)?.birth_date)}
         onChange={(day) => change({ occurred_at: milestoneInstant(day, b.state.bootstrap!.profile.timezone).toISOString() })} />}
-      {draft.kind !== "collection" && draft.kind !== "milestone" && (!writing || showDetails) && !timesLocked && !finishedBreast && <DateField
+      {!spitUp && draft.kind !== "collection" && draft.kind !== "milestone" && (!writing || showDetails) && !timesLocked && !finishedBreast && <DateField
         label={draft.kind === "feeding" && draft.data.method === "breast" ? "Started" : draft.kind === "sleep" ? "Sleep started" : draft.kind === "contraction" ? "Started" : "Date and time"}
         value={draft.occurred_at}
         timeZone={isCare(draft.kind) || moreKinds.includes(draft.kind) ? b.state.bootstrap!.profile.timezone : undefined}
@@ -1869,7 +1910,7 @@ export default function Edit() {
         />
       )}
       {!writing && draft.kind !== "collection" && notesField}
-      {(["source", "question"].includes(draft.kind) || diaperPhotos || milestonePhotos || feedPhotos) && (!writing || showDetails) && (!logAlbum(draft) || showDetails) && (
+      {(["source", "question"].includes(draft.kind) || diaperPhotos || milestonePhotos || feedPhotos) && (!writing || showDetails) && (!logAlbum(draft) || showDetails || spitUp) && (
         <Section title={milestoneForm ? "Photos (optional)" : logAlbum(draft) || draft.kind === "milestone" ? "Photos" : "Photos & documents"}>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             {logAlbum(draft) ? <>

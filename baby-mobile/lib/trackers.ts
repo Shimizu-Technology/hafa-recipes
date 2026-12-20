@@ -1,5 +1,6 @@
 import type { IconName } from "../components/ui";
-import type { BabyRecord, ChildDetails, Kind } from "./models";
+import { atLeastMonthsOld, olderCareChild } from "./child-home";
+import type { BabyRecord, Child, ChildDetails, Kind } from "./models";
 
 export type Stage = "expecting" | "born";
 export interface Tracker {
@@ -36,6 +37,7 @@ export const trackers: readonly Tracker[] = [
   { id: "bottle", label: "Bottle", icon: "care:baby-bottle-outline", kind: "feeding", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Choose an amount and breast milk or formula. A tap saves it." },
   { id: "diaper", label: "Diaper", icon: "care:human-baby-changing-table", kind: "diaper", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Choose pee, poo, both or dry. A tap saves it." },
   { id: "sleep", label: "Sleep", icon: "moon-outline", kind: "sleep", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Starts a sleep" },
+  { id: "spit_up", label: "Spit-up", icon: "water-outline", kind: "spit_up", defaultOn: born, offeredIn: born, about: "baby", opens: "panel" },
   { id: "kicks", label: "Kick counter", icon: "footsteps-outline", kind: "kick_session", defaultOn: expecting, offeredIn: both, about: "baby", opens: "/kicks", detail: "A tap for each movement, and your history" },
   { id: "contractions", label: "Contraction timer", icon: "pulse-outline", kind: "contraction", defaultOn: expecting, offeredIn: both, about: "baby", opens: "/contractions", detail: "Start, stop, and this session" },
   { id: "pumping", label: "Pumping", icon: "water-outline", kind: "pumping", defaultOn: none, offeredIn: born, about: "baby", listed: "her", opens: "panel" },
@@ -100,6 +102,15 @@ export function trackerOn(tracker: Tracker, stage: Stage, details?: ChildDetails
   return tracker.defaultOn.includes(stage);
 }
 
+export function trackerOnForChild(tracker: Tracker, stage: Stage, child: Child | undefined, today: Date) {
+  if (tracker.id === "spit_up" && (!child?.birth_date || atLeastMonthsOld(child, today, 12)))
+    return !!child?.birth_date && stage === "born" && child.details?.tracking?.spit_up === true;
+  return trackerOn(tracker, stage, child?.details, !!child && olderCareChild(child, today));
+}
+
+export const spitUpRoute = (child?: string, day?: string, feed?: string) =>
+  ({ pathname: "/edit" as const, params: { kind: "spit_up" as const, child, day, feed } });
+
 const spoken: Record<string, string> = { kicks: "kicks", contractions: "contractions", feeling: "how you’re feeling", my_weight: "your weight", vitamins: "vitamins and medicine" };
 /** "kicks, contractions, how you’re feeling and more", for a blank day: what she has a button for, in words. */
 export function loggableWords(list: readonly Tracker[]) {
@@ -114,6 +125,7 @@ export function loggableWords(list: readonly Tracker[]) {
  */
 export const trackerRoute = (tracker: Tracker, { child, day }: { child?: string; day?: string } = {}) =>
   tracker.id === "note" ? { pathname: "/edit" as const, params: { kind: "journal", mode: "note", ...(child ? { child } : {}) } }
+  : tracker.id === "spit_up" ? spitUpRoute(child, day)
   : tracker.opens === "panel" ? { pathname: "/log/[tracker]" as const, params: { tracker: tracker.id, ...(child ? { child } : {}), ...(day ? { day } : {}) } }
   : tracker.opens === "quick-log" ? { pathname: "/add" as const, params: { open: tracker.id } } : tracker.opens;
 

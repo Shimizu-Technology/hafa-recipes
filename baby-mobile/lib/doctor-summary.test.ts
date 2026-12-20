@@ -1006,3 +1006,15 @@ describe("a born child's own page (#1208)", () => {
     expect(summaryHtml(page({ child: null, stats: null, her: leak.her, questions: [leak.questions[2]], notes: [] }))).toMatch(/Blood pressure[\s\S]*q-none words/);
   });
 });
+
+it("includes spit-up counts and selected-day flags without listing a sibling's event", () => {
+  const flagged = row("flag", "spit_up", "2026-11-03T11:32:00Z", "", { data: { type: "vomit", size: "most", bile: true } });
+  const rows = [flagged, { ...flagged, id: "sibling", child_id: "sibling" }, { ...flagged, id: "later", occurred_at: "2026-11-06T11:32:00Z" }];
+  const { logNotes } = localEntries({ ...emptyState(), records: rows }, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam");
+  expect(logNotes.map(entry => entry.id)).toEqual(["flag"]);
+  const spit_ups = { count: 2, vomits: 1, most: 1, flagged: 1 };
+  const stats = { ...answer([day("2026-11-03", false, { spit_ups })]), spit_ups };
+  const html = summaryHtml(page({ child: { name: "Juniper" }, stats, notes: logNotes }));
+  expect(html).toContain("1 spit-up · 1 vomit · 1 most of a feed");
+  expect(html).toContain("9:32 PM, Vomit · Green or yellow");
+});
