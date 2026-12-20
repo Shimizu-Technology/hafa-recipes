@@ -21,6 +21,8 @@ import { AmountStepper, Option, Panel, SavedRow, keepPlace, usePlaceBackOnLeavin
 import type { PastDay } from "./quick-time";
 import { babyLabel } from "../lib/spaces";
 import { leadingGrowth } from "../lib/growth-chart";
+import { olderChild } from "../lib/child-home";
+import { keyDate, recordDay } from "../lib/tracker";
 import { useVisitInfo } from "../lib/visit-titles";
 import { feelingWhere, noteWhere } from "../lib/writing-places";
 
@@ -75,7 +77,7 @@ export function SavedLog({ flow, now, day, timeZone }: { flow: Flow; now: Date; 
 }
 
 /** Fields and a Save, for what can't be one tap. A wrong entry is said here and nothing is queued. */
-function FormPanel({ id, title, detail, start, panelProps, autoFocus, children, offers, hint, saveAs }: { id: string; title: string; detail?: string; start: LogForm; autoFocus?: boolean; children?: React.ReactNode;
+function FormPanel({ id, title, detail, start, panelProps, autoFocus, children, offers, hint, saveAs, standing }: { id: string; title: string; detail?: string; start: LogForm; autoFocus?: boolean; children?: React.ReactNode; standing?: boolean;
   /** What she can fill the form with in one tap. Save still records it. */
   offers?: (form: LogForm, fill: (change: Partial<LogForm>) => void) => React.ReactNode;
   /** A line under the fields that follows what she's typing. */
@@ -90,7 +92,7 @@ function FormPanel({ id, title, detail, start, panelProps, autoFocus, children, 
   return <Panel title={title} detail={detail} {...panelProps}>
     {children}
     {offers?.(form, fill)}
-    <OnSurface><KeyboardSave.Provider value={{ label, onPress: onSave }}><LogFields key={fills} id={id} start={form} autoFocus={focus.autoFocus} focusRef={focus.field} onChange={(next) => { setTyped(next); setProblem(""); }} /></KeyboardSave.Provider></OnSurface>
+    <OnSurface><KeyboardSave.Provider value={{ label, onPress: onSave }}><LogFields key={fills} id={id} start={form} standing={standing} autoFocus={focus.autoFocus} focusRef={focus.field} onChange={(next) => { setTyped(next); setProblem(""); }} /></KeyboardSave.Provider></OnSurface>
     {!!hint?.(form) && <Text key={`h:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted }}>{hint(form)}</Text>}
     {!!problem && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText }}>{problem}</Text>}
     <Button size="lg" icon="checkmark" title="Save" accessibilityLabel={label} onPress={onSave} />
@@ -189,6 +191,8 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
   };
   // A future measurement, or one dated before birth, supplies neither the last reading nor the units for this one.
   const history = id === "growth" ? leadingGrowth(rows, current, child, timeZone, visitInfo) : rows;
+  const standing = id === "growth" && !!child && olderChild(child, keyDate(
+    flow.at ? recordDay(flow.at, timeZone) : pastDay?.key ?? recordDay(current.toISOString(), timeZone)));
   const start = startForm(id, history, childId, b.units), last = lastLog(history, id, childId);
   return <>
     {behind && <OnThisPhone />}
@@ -231,6 +235,6 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
     : id === "temperature" ? <FormPanel id={id} title={tracker.label} detail={who} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, (data) => `${data.value} °${data.unit === "c" ? "C" : "F"}`)} />
     : id === "my_weight" ? <FormPanel id={id} title={tracker.label} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, (data) => maternalWeightWords(Number(data.value), data.unit === "kg" ? "kg" : "lb", b.units))} />
     : id === "blood_pressure" ? <FormPanel id={id} title={tracker.label} start={start} panelProps={panelProps} autoFocus saveAs={(form) => saveForm(form, () => logTitle(id, form))} />
-    : <FormPanel id={id} title={tracker.label} detail={[who, last && `Last: ${friendlyTime(last.occurred_at, id === "growth" ? current : now, timeZone)}`].filter(Boolean).join(" · ") || undefined} start={start} panelProps={panelProps} saveAs={(form) => saveForm(form, () => tracker.label)} />}
+    : <FormPanel id={id} title={tracker.label} detail={[who, last && `Last: ${friendlyTime(last.occurred_at, id === "growth" ? current : now, timeZone)}`].filter(Boolean).join(" · ") || undefined} start={start} standing={standing} panelProps={panelProps} saveAs={(form) => saveForm(form, () => tracker.label)} />}
   </>;
 }

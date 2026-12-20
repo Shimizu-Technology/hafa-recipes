@@ -69,10 +69,27 @@ it.each([false, true])("edits a metric growth record in US units with a length c
   mock.params = { id: "growth" };
   await act(async () => { renderer = create(React.createElement(Edit)); });
   const fields = all("LogFields")[0].props;
+  expect(fields.standing).toBe(false);
   expect(fields.start).toMatchObject({ weightUnit: "lb", lb: "6", oz: "10.2", lengthUnit: "in", length: "20.08", headUnit: "in" });
   if (changeLength) await act(async () => { fields.onChange({ ...fields.start, length: "21" }); });
   await act(async () => { await all("Button").find((n) => n.props.title === "Save changes")!.props.onPress(); });
   expect(b.records.find((row: BabyRecord) => row.id === growth.id)?.data).toEqual(changeLength ? { ...data, length: 53.3 } : data);
+});
+
+it("shows and updates saved head circumference on an older child's visit measurement", async () => {
+  const data = { length: 120, length_unit: "cm", head: 51, head_unit: "cm", event_id: "visit" } as const;
+  const growth = { ...remade, id: "growth", title: "Growth", body: "School checkup", child_id: "juniper", data };
+  const visit = { ...optimisticRecord({ id: "visit", kind: "event", title: "Checkup", body: "", child_id: "juniper",
+    occurred_at: growth.occurred_at, data: { category: "appointment" } }), revision: 1 };
+  const b = setup([growth, visit]);
+  b.state.bootstrap.children.push({ id: "juniper", name: "Juniper", birth_date: "2019-10-01", revision: 1 });
+  mock.params = { id: growth.id };
+  await act(async () => { renderer = create(React.createElement(Edit)); });
+  const fields = all("LogFields")[0].props;
+  expect(fields).toMatchObject({ standing: true, start: { head: "51", headUnit: "cm" } });
+  await act(async () => fields.onChange({ ...fields.start, head: "52" }));
+  await act(async () => { await all("Button").find((n) => n.props.title === "Save changes")!.props.onPress(); });
+  expect(b.records.find((row: BabyRecord) => row.id === growth.id)).toMatchObject({ body: growth.body, data: { ...data, head: 52 } });
 });
 
 it("editing a going-home weight made again keeps it the going-home weight, so At birth stays the birth's (D4 review round 2)", async () => {

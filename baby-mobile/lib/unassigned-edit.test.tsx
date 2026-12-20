@@ -71,6 +71,20 @@ beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(con
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const mount = () => act(async () => { renderer = create(React.createElement(Edit)); });
 
+it("can open the growth editor before the profile bootstrap is available", async () => {
+  const b = setup();
+  const bootstrap = b.state.bootstrap;
+  const pending = Promise.withResolvers<void>();
+  b.state = { ...b.state, bootstrap: undefined };
+  b.pendingWrites = () => b.state.bootstrap ? undefined : pending.promise;
+  mock.params = { kind: "growth" };
+  await mount();
+  expect(all("Loading")).toHaveLength(1);
+  b.state = { ...b.state, bootstrap };
+  await act(async () => pending.resolve());
+  expect(renderer!.root.findAll((node) => node.props.id === "growth" && typeof node.props.onChange === "function")).not.toHaveLength(0);
+});
+
 it("opens on no baby, and says nothing changes until she confirms", async () => {
   setup();
   await mount();

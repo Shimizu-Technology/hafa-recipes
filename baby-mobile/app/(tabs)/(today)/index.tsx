@@ -119,6 +119,7 @@ export default function Today() {
   // One birth path: the same short screen as "Baby's here?".
   const addBirth = () => child && router.push({ pathname: "/birth", params: { id: child.id } });
   const [, setContractionExpiry] = useState(0);
+  const [calendarRefresh, setCalendarRefresh] = useState(0);
   const contractionNow = new Date(Math.max(now.getTime(), Date.now()));
   const activeContractions = child ? runningContractions(b.records, child.id, contractionNow) : [];
   const nextContractionExpiry = activeContractions.reduce<number | null>((soonest, row) => {
@@ -207,9 +208,12 @@ export default function Today() {
         whoLogged={(row) => loggedWord(row, b.state.bootstrap, b.owner)} />,
     todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now)(summary?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
     todayLine = `Today: ${todayWords}`;
+  const nextOnCalendar = <NextEvent childId={child?.id ?? null} today={todayKey} now={now} drafts={visitDrafts} quiet={showCare}
+    visitChild={older ? child ?? undefined : undefined} refreshKey={calendarRefresh} />;
   // In large text the dock fills the bottom half of a small phone, so a running sleep or what just saved leads the page.
   const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode, arrivals?: number) => (
     <Screen title={titleText} subtitle={child && showCare ? babyAge(child, today) : undefined} numericSubtitle={showCare}
+      onRefresh={older ? () => setCalendarRefresh((key) => key + 1) : undefined}
       footer={footer} lead={quickStatus} leadKey={arrivals}>
       <Stack.Screen options={{ title: titleText }} />
       <View style={{ gap: 4 }}>
@@ -242,7 +246,7 @@ export default function Today() {
       {stage === "none" && !showCare && <Copy kind="small" tone="muted">In the meantime</Copy>}
       {showCare && (older || !tiles.length) && whatShows}
       {!older && !!child && parentHere && stage === "baby" && <TrackerSuggestion child={child} today={today} now={now} />}
-      <NextEvent childId={child?.id ?? null} today={todayKey} now={now} drafts={visitDrafts} quiet={showCare} />
+      {!older && nextOnCalendar}
       {!!child && !!(latestCare.error || medicineCare.error) && <View style={{ gap: 8 }}>
         <Notice error>{latestCare.error || medicineCare.error} Care already on this device is shown below.</Notice>
         <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading} onPress={() => void Promise.all([latestCare.refresh(), medicineCare.refresh()])} />
@@ -266,6 +270,8 @@ export default function Today() {
       {!older && stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
       {/* The older child's glance has its place at the end from the first draw, so a late read can't move a control. */}
       {older && !timer && feedGlance}
+      {/* A visit can wrap at large text sizes or bring in questions after the calendar loads. */}
+      {older && nextOnCalendar}
     </Screen>
   );
   return child && showCare ? <QuickLog key={child.id} child={child} rows={latestCare.all} absentFeeds={latestCare.absentFeeds} now={now} tiles={tiles}

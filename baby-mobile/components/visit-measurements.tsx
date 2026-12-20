@@ -3,7 +3,7 @@ import { View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { measurementLabels } from "@/lib/care-format";
-import { messageFor, type DeviceState } from "@/lib/models";
+import { messageFor, type BabyRecord, type DeviceState } from "@/lib/models";
 import { dataFrom, startForm, type LogForm } from "@/lib/more-logs";
 import { occurrenceAt } from "../lib/events";
 import { birthGrant } from "../lib/family-access";
@@ -12,8 +12,9 @@ import { careWrite, logCare } from "@/lib/quick-care";
 import { bodyLimit, overBy, tooLongWords } from "@/lib/text-limits";
 import { assignmentLabel, generationOf } from "../lib/spaces";
 import { profileToday } from "@/lib/timing";
-import { dayKey, recordDay } from "@/lib/tracker";
-import { leadingGrowth } from "../lib/growth-chart";
+import { dayKey, keyDate, recordDay } from "@/lib/tracker";
+import { leadingGrowth, measurementDay } from "../lib/growth-chart";
+import { olderChild } from "../lib/child-home";
 import { measuredAt, measuredBaby, checkupZone, visitDayOf, visitIsSeries, visitMeasurements, type Visit } from "@/lib/visits";
 import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "@/components/ui";
 import { LogFields } from "./log-fields";
@@ -54,10 +55,15 @@ function accessStamp(state: DeviceState, id?: string) {
 export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visit: Visit & { repeats?: boolean }; at?: string; adding?: boolean; onSaved?: () => void }) {
   const b = useBaby();
   const heldForms = formsFor(b.api);
-  const toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
+  const toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", now = new Date(), today = dayKey(profileToday(now, checkupZone(visit.data, timeZone))),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
-    when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
-    child = adding ? measuredBaby(b.state.bootstrap?.children ?? [], visit, visitDay, today) : undefined,
+    when = visit.occurred_at ?? at, visitToday = visitDayOf(now.toISOString(), visit.data, timeZone),
+    visitDay = when ? visitDayOf(when, visit.data, timeZone) : visitToday,
+    children = b.state.bootstrap?.children ?? [],
+    child = adding ? measuredBaby(children, visit, visitDay, today, visitToday) : undefined,
+    takenAt = when ? measuredAt(when, visit.data, timeZone, now) : now,
+    visitInfo = () => when && visit.data ? { child_id: visit.child_id, occurred_at: when, data: visit.data } : undefined,
+    standing = !!child && olderChild(child, keyDate(dayOfMeasurement({ occurred_at: takenAt.toISOString(), child_id: child.id, data: { event_id: visit.id } }))),
     series = visitIsSeries(visit, b.records),
     rows = visitMeasurements(b.records, visit.id).filter((row) => !series || recordDay(row.occurred_at, timeZone) === visitDay),
     // A series' date by the one it was opened for, which a moved date keeps. One visit is one, whatever its date.
@@ -67,12 +73,15 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     key = child ? JSON.stringify([b.owner, ...draftScope(b.state, child.space_id), visit.id, occurrence, child.id]) : "", held = heldForms.get(key),
     // Read from what's held on each render, so a change of baby, date or access shows that one's and never carries this one over.
     // Units come from readings already taken since birth, as on the growth sheet: never a future or pre-birth one.
-    form = held?.form ?? (child ? startForm("growth", leadingGrowth(b.records, new Date(), child, timeZone,
+    form = held?.form ?? (child ? startForm("growth", leadingGrowth(b.records, now, child, timeZone,
       (eventId) => b.records.find((row) => row.id === eventId && row.kind === "event")), child.id, b.units) : null), note = held?.note ?? "",
     [, redraw] = useReducer((n: number) => n + 1, 0),
     setForm = (next: LogForm) => { heldForms.set(key, { form: next, note: heldForms.get(key)?.note ?? note }); redraw(); },
     setNote = (next: string) => { if (form) heldForms.set(key, { form: heldForms.get(key)?.form ?? form, note: next }); redraw(); },
     [problem, setProblem] = useState(""), [busy, setBusy] = useState(false);
+  function dayOfMeasurement(row: Pick<BabyRecord, "occurred_at" | "child_id" | "data">) {
+    return measurementDay(row, recordDay(row.occurred_at, timeZone), timeZone, visitInfo);
+  }
   if (adding) { if (!child || !form) return <Notice>Measurements can be added from the day of the visit, once the baby is born. Nothing has changed.</Notice>; }
   else if (!rows.length) return null;
   async function save() {
@@ -94,7 +103,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
             !!shown.all_day !== !!visit.data?.all_day || latest.data.timezone !== visit.data?.timezone ||
             (visit.data?.category && latest.data.category !== visit.data.category)) return false;
       }
-      const baby = measuredBaby(state.bootstrap?.children ?? [], latest ?? visit, visitDay, today);
+      const baby = measuredBaby(state.bootstrap?.children ?? [], latest ?? visit, visitDay, today, visitToday);
       return b.current() && !!baby && baby.id === child.id && accessStamp(state, baby.space_id) === access &&
         state.bootstrap?.profile.timezone === timeZone &&
         !state.bootstrap?.spaces?.some(space => space.id === baby.space_id && space.role === "caregiver");
@@ -103,7 +112,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     let data;
     try { data = dataFrom("growth", form); } catch (e) { return setProblem(messageFor(e)); }
     if (overBy(note, bodyLimit)) return setProblem(tooLongWords("note", overBy(note, bodyLimit)));
-    const record = { ...careWrite("growth", child.id, { ...data, event_id: visit.id }, when ? measuredAt(when, visit.data, timeZone) : new Date()), body: note.trim() },
+    const record = { ...careWrite("growth", child.id, { ...data, event_id: visit.id }, takenAt), body: note.trim() },
       sent = heldForms.get(key);
     setBusy(true); setProblem("");
     try {
@@ -122,7 +131,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
   }
   if (adding) return <View style={{ gap: 12 }}>
     <Copy kind="heading">{`For ${assignmentLabel(child!, b.state.bootstrap!)}`}</Copy>
-    <LogFields key={key} id="growth" start={form!} onChange={setForm} />
+    <LogFields key={key} id="growth" start={form!} standing={standing} onChange={setForm} />
     <Field label="Note (optional)" value={note} onChange={setNote} multiline placeholder="Optional note about these measurements" />
     <Button size="lg" title="Save measurements" busy={busy} onPress={() => void save()} />
     {/* Under the button, and kept until the next Save, so nothing moves when it shows or goes. */}
@@ -130,7 +139,11 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
   </View>;
   return <View style={{ gap: 10 }}>
     <Copy kind="heading">Measurements</Copy>
-    <Grouped>{rows.map((row) => <Row key={row.id} wrap numericTitle title={measurementLabels(row.data, b.units)} detail={row.body.trim().split("\n")[0] || undefined} icon="trending-up-outline"
-      onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />)}</Grouped>
+    <Grouped>{rows.map((row) => {
+      const measured = children.find((one) => one.id === row.child_id);
+      const date = dayOfMeasurement(row);
+      return <Row key={row.id} wrap numericTitle title={measurementLabels(row.data, b.units, !!measured && olderChild(measured, keyDate(date)))} detail={row.body.trim().split("\n")[0] || undefined} icon="trending-up-outline"
+        onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />;
+    })}</Grouped>
   </View>;
 }

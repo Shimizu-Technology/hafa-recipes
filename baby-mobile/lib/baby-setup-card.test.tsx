@@ -16,12 +16,12 @@ afterEach(() => { act(() => view.unmount()); vi.unstubAllGlobals(); });
 
 it("gives someone with no baby the one choice, says why, and opens setup with it made", async () => {
   await act(async () => { view = create(<BabySetupCard child={null} />); });
-  expect(texts()).toEqual(["Is your baby here yet?", "Feeds, kicks and everything else you can track start here once your baby has a profile."]);
+  expect(texts()).toEqual(["Add a child", "Create a profile to keep their memories, visits and care in one place."]);
   expect(JSON.stringify(view.toJSON())).not.toContain("small moment");
   await act(async () => target("I’m expecting").props.onPress());
   expect(f.push).toHaveBeenLastCalledWith({ pathname: "/child", params: { stage: "expecting" } });
-  await act(async () => target("Baby’s here").props.onPress());
-  expect(f.push).toHaveBeenLastCalledWith({ pathname: "/child", params: { stage: "here" } });
+  await act(async () => target("Already born").props.onPress());
+  expect(f.push).toHaveBeenLastCalledWith({ pathname: "/child", params: { stage: "born" } });
 });
 
 it("opens a named baby's own profile", async () => {
@@ -37,7 +37,7 @@ it("opens a named baby's own profile", async () => {
 it("puts the choices ahead of the explanation at the largest text", async () => {
   f.fontScale = 2;
   await act(async () => { view = create(<BabySetupCard child={null} />); });
-  const order = JSON.stringify(view.toJSON()), why = order.indexOf("Feeds, kicks"), choice = order.indexOf("I’m expecting");
+  const order = JSON.stringify(view.toJSON()), why = order.indexOf("Create a profile"), choice = order.indexOf("I’m expecting");
   expect(choice).toBeGreaterThan(-1);
   expect(why).toBeGreaterThan(choice);
   expect(view.root.findAll((n) => (n.type as unknown) === "Copy")[0].props.kind).toBe("label");

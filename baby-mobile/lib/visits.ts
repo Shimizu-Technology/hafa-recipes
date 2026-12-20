@@ -51,7 +51,8 @@ export const visitBaby = (children: readonly Child[], visit: Visit, today: strin
   ? children.find((child) => child.id === visit.child_id && !!child.birth_date && child.birth_date <= today && (!visit.space_id || !child.space_id || child.space_id === visit.space_id))
   : undefined;
 /** Whose measurements a visit takes: its baby's, and none before the visit's day, since a checkup's numbers come from the checkup. */
-export const measuredBaby = (children: readonly Child[], visit: Visit, visitDay: string, today: string) => visitDay > today ? undefined : visitBaby(children, visit, today);
+export const measuredBaby = (children: readonly Child[], visit: Visit, visitDay: string, today: string, visitToday = today) =>
+  visitDay > visitToday ? undefined : visitBaby(children, visit, today);
 /** What a visit's page offers, in the order things happen at one. */
 export type VisitPart = "numbers" | "shots" | "said" | "paper";
 /**

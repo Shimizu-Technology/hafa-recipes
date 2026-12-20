@@ -30,7 +30,7 @@ vi.mock("@/lib/use-care-summary", () => ({ useCareSummary: (...args: unknown[]) 
   useOtherDays: (...args: unknown[]) => { mock.otherAsks.push(args); return mock.others; }, useDeleted: () => mock.gone }));
 vi.mock("@/lib/events", () => import("./events"));
 vi.mock("@/lib/use-events", () => ({ useEvents: () => mock.events }));
-vi.mock("@/components/event-row", () => ({ ComingUp: "ComingUp", EventRow: "EventRow" }));
+vi.mock("@/components/event-row", () => ({ ComingUp: "ComingUp", EventRow: "EventRow", UpcomingChildVisit: "UpcomingChildVisit" }));
 vi.mock("../components/event-row", () => ({ EventRow: "EventRow", ComingUp: "ComingUp" }));
 vi.mock("@/components/feed-timer", () => ({ LegacyTimer: "LegacyTimer" }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: any = {}) => {
@@ -141,6 +141,11 @@ describe("one baby at a time", () => {
     await act(async () => renderer!.update(<Tracker />));
     const places = () => renderer!.root.findAll(node => String(node.type) === "Row").slice(0, 3);
     expect(places().map(node => node.props.title)).toEqual(["Visits & results", "Photos & papers", "Measurements & growth"]);
+    const upcoming = () => renderer!.root.findByType("UpcomingChildVisit" as never).props;
+    expect(upcoming().child.id).toBe(juniper.id);
+    expect(upcoming().refreshKey).toBe(0);
+    await act(async () => screen().props.onRefresh());
+    expect(upcoming().refreshKey).toBe(1);
     expect(screen().props.footer).toBeUndefined();
     expect(mock.quick.at(-1)).toMatchObject({ child: { id: juniper.id }, tiles: [], rows: mock.care });
     await act(async () => places()[1].props.onPress());
