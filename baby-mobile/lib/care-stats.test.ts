@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
-import { averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, diaperStack, feedingMix, perLoggedDay, statsNote, waitingEntries, wholePercents } from "./care-stats";
+import { averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, splitAtMidnight, diaperStack, feedingMix, perLoggedDay, statsNote, waitingEntries, wholePercents } from "./care-stats";
 import { answer, day } from "./care-stats-fixtures";
 
 const guam = "Pacific/Guam", now = new Date("2026-11-04T10:00:00Z"); // 8 PM on Nov 4 in Guam.
@@ -181,5 +181,22 @@ describe("feeding mix percents", () => {
     // Every part loses 2/3 of a point: a tie, so the earlier parts get the two left over.
     expect(wholePercents([1, 1, 4])).toEqual([17, 17, 66]);
     expect(wholePercents([5])).toEqual([100]);
+  });
+});
+
+describe("a sleep split at midnight", () => {
+  const zone = "UTC";
+  const withSpans = (spans: { record_id: string; from: string; to: string }[]) => { const one = day("2026-11-04", false); (one.sleep as { spans?: unknown }).spans = spans; return one; };
+  const sleep = (id: string, from: string, to: string) => ({ id, occurred_at: from, data: { end_at: to } });
+  it("isn't when a sleep only ends at midnight, and is when the record runs past it", () => {
+    const touching = withSpans([{ record_id: "s", from: "2026-11-04T20:00:00Z", to: "2026-11-05T00:00:00Z" }]);
+    expect(splitAtMidnight(touching, zone, [sleep("s", "2026-11-04T20:00:00Z", "2026-11-05T00:00:00Z")])).toBe(false);
+    expect(splitAtMidnight(touching, zone, [sleep("s", "2026-11-04T20:00:00Z", "2026-11-05T03:00:00Z")])).toBe(true);
+    const fromBefore = withSpans([{ record_id: "n", from: "2026-11-04T00:00:00Z", to: "2026-11-04T05:00:00Z" }]);
+    expect(splitAtMidnight(fromBefore, zone, [sleep("n", "2026-11-03T22:00:00Z", "2026-11-04T05:00:00Z")])).toBe(true);
+    expect(splitAtMidnight(fromBefore, zone, [sleep("n", "2026-11-04T00:00:00Z", "2026-11-04T05:00:00Z")])).toBe(false);
+    // Without the record here, a span at the edge still counts, as before.
+    expect(splitAtMidnight(touching, zone)).toBe(true);
+    expect(splitAtMidnight(withSpans([{ record_id: "m", from: "2026-11-04T10:00:00Z", to: "2026-11-04T12:00:00Z" }]), zone)).toBe(false);
   });
 });

@@ -109,17 +109,20 @@ export function StatsGlance({ stats, averages, title = "At a glance", single = f
 }
 
 /** The last 24 hours beside today, in one card. Its numbers come with today's, so nothing lands late. */
-export function StatsLast24({ stats, today, timeZone }: { stats?: CareStats; today: string; timeZone?: string | null }) {
+export function StatsLast24({ stats, stale, today, timeZone }: { stats?: CareStats; stale?: boolean; today: string; timeZone?: string | null }) {
   const line = stats && last24(stats);
   if (stats && !line) return null;
   const at = (iso: string) => new Date(iso),
     when = stats ? `${dayTitle(recordDay(at(stats.range.start).toISOString(), timeZone), today)} ${clockIn(at(stats.range.start), timeZone)} to ${clockIn(at(stats.range.end), timeZone)}` : "",
-    text = line?.text ?? "Couldn’t be read just now. Pull down to try again.";
+    text = line?.text ?? "Couldn’t be read just now. Pull down to try again.",
+    // Said with the numbers, so a partial or older total is never read as the whole day and night.
+    caveat = !line ? "" : stale ? "Couldn’t be refreshed just now, so these may be behind. Pull down to try again." : stats && !stats.complete ? "Not every log is counted here: there were more than Stats can add up at once." : "";
   return <Card>
-    <View accessible accessibilityLabel={["Last 24 hours", line?.spoken ?? text, when].filter(Boolean).join(". ")} style={{ gap: 4 }}>
+    <View accessible accessibilityLabel={["Last 24 hours", line?.spoken ?? text, when, caveat].filter(Boolean).join(". ")} style={{ gap: 4 }}>
       <Copy kind="label">Last 24 hours</Copy>
       <Copy numeric>{text}</Copy>
       {!!when && <Copy numeric kind="small" tone="muted">{when}</Copy>}
+      {!!caveat && <Copy kind="small" tone="muted">{caveat}</Copy>}
     </View>
   </Card>;
 }
