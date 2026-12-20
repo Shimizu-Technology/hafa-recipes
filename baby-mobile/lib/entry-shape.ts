@@ -127,7 +127,8 @@ export function doorFor(route: EditRoute, drafts: Readonly<Record<string, unknow
   // Add → Test keeps one per baby, apart from a visit's and a booking's, so a half-logged test stays that baby's.
   if (route.kind === "event" && route.category === "appointment" && route.done && route.child) return { slot: testSlot(route.child), test: true };
   // Add → Visit keeps its own draft, so a half-made calendar entry never opens as a visit.
-  if (route.kind === "event" && route.category === "appointment") return { slot: "new:visit" };
+  if (route.kind === "event" && route.category === "appointment")
+    return { slot: route.startFor && route.startFor !== everyBaby ? `new:visit:${route.startFor}` : "new:visit" };
   const kind = route.kind ?? "journal", old = oldSlot(route),
     retired = kind === "milestone" || (kind === "journal" && !!(route.concern || route.moment || route.photo));
   if (!retired || (old === "new:moment:born" ? keptFor(drafts, old, route.child) : drafts[old])) return { slot: old };

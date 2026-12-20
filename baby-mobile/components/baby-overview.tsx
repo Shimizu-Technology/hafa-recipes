@@ -75,7 +75,7 @@ export const latestPhoto = (items: readonly GalleryItem[]) =>
   items.find((item) => coverSources.has(item.source) && !item.onFeed && !isPaper(item));
 
 /** A field of Edit details a row on the baby's page opens it at. */
-export type DetailField = "bottle" | "feeding" | "weeks" | "due" | "sex";
+export type DetailField = "birth" | "bottle" | "feeding" | "weeks" | "due" | "sex";
 const feedingWords = { nursing: "Nursing", bottle: "Bottle", both: "Nursing and bottle" } as const;
 /**
  * What Edit details holds, read only, each with a value: a row with nothing in it says nothing. The usual bottle says
@@ -85,8 +85,9 @@ const feedingWords = { nursing: "Nursing", bottle: "Bottle", both: "Nursing and 
 export function babyDetails(child: Child, born: boolean, today: string) {
   const d = child.details ?? {}, bottle = readBottleSize(d.bottle),
     rows: { field: DetailField; title: string; detail: string; icon: IconName }[] = [];
-  if (born) rows.push({ field: "bottle", title: "Usual formula bottle", detail: bottle ? amountWords(bottle.amount, bottle.unit) : "Not set", icon: "care:baby-bottle-outline" });
-  if (born && d.feeding && feedingWords[d.feeding]) rows.push({ field: "feeding", title: "Feeding", detail: feedingWords[d.feeding], icon: "care:mother-nurse" });
+  const older = born && olderChild(child, keyDate(today));
+  if (born && (!older || bottle)) rows.push({ field: "bottle", title: "Usual formula bottle", detail: bottle ? amountWords(bottle.amount, bottle.unit) : "Not set", icon: "care:baby-bottle-outline" });
+  if (born && d.feeding && feedingWords[d.feeding]) rows.push({ field: "feeding", title: older ? "Feeding as a newborn" : "Feeding", detail: feedingWords[d.feeding], icon: "care:mother-nurse" });
   if (born && d.weeks_at_birth) rows.push({ field: "weeks", title: "Weeks pregnant at birth", detail: `${d.weeks_at_birth} weeks`, icon: "hourglass-outline" });
   if (child.due_date) rows.push({ field: "due", title: "Due date", detail: shortDay(child.due_date, today), icon: "calendar-outline" });
   if (d.sex === "girl" || d.sex === "boy") rows.push({ field: "sex", title: "Girl or boy", detail: d.sex === "girl" ? "Girl" : "Boy", icon: "person-outline" });
@@ -159,8 +160,9 @@ export function BabyOverview({ child }: { child: Child }) {
     ] : []),
   ];
   // Under everything else, so a detail set or cleared on another phone moves nothing above it. A caregiver reads them only.
+  const editField = (field: DetailField) => router.push({ pathname: "/child", params: { id: child.id, edit: "1", field } });
   const details: Line[] = babyDetails(child, born, todayKey).map(({ field, ...line }) => ({ key: field, ...line,
-    open: parent ? () => router.push({ pathname: "/child", params: { id: child.id, edit: "1", field } }) : undefined }));
+    open: parent ? () => editField(field) : undefined }));
   // Off, the cards keep the order they always had, and there's no second group.
   const [lead, rest] = homes ? homeOrder(born, older) : [lines.map((line) => line.key), []],
     group = (keys: Line["key"][]) => keys.flatMap((key) => lines.filter((line) => line.key === key)),
@@ -170,6 +172,8 @@ export function BabyOverview({ child }: { child: Child }) {
     action={parent ? <HeaderAction title="Edit details" onPress={() => router.push({ pathname: "/child", params: { id: child.id, edit: "1" } })} /> : undefined}>
     {/* Siblings, by name: the route changes, so back and reload stay on this child, and Today's choice stays as it was. One child shows none. */}
     {homes && <ChildFilter scroll only={child.id} onChoose={(id) => router.setParams({ id })} />}
+    {older && child.birth_date && <Row title="Birthday" detail={shortDay(child.birth_date, todayKey)} numericDetail icon="calendar-outline"
+      onPress={parent ? () => editField("birth") : undefined} />}
     <PressTarget accessibilityRole="button" accessibilityLabel={photo ? `Latest photo, ${photoDay}` : "No photos yet"} accessibilityHint="Opens Photos & papers"
       onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })}
       style={{ height: photoHeight, borderRadius: radii.card, overflow: "hidden", backgroundColor: c.surface }}>

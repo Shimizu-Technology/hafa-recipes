@@ -120,7 +120,7 @@ export default function BirthRecord() {
         onPress={() => void deleteWithUndo(b, toast, [goingHome], "Going-home weight")} />}
     </View>;
   return <Screen title="Birth record" back footerBelow footer={<Button size="lg" title="Save" busy={saving} onPress={() => void save()} />}>
-    <Copy tone="muted">{`The hospital papers and your baby’s photos. Everything here is optional.${family ? " Both parents see the papers; caregivers don’t." : ""}`}</Copy>
+    <Copy tone="muted">{`Hospital papers and photos from the birth. Everything here is optional.${family ? " Both parents see the papers; caregivers don’t." : ""}`}</Copy>
     {/* The papers first: what she came to add, and saved as soon as each is added, not by this screen's Save. */}
     {!records.length && (lookup === "retry" || (disputed && lookup === "ready")) ? <>
       <Notice>Birth records changed while loading. Check again before adding papers.</Notice>

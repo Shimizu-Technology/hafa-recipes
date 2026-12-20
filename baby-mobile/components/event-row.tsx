@@ -2,8 +2,9 @@ import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { comingUpEvents, eventClock, eventKindName, eventWhen, nextEvent } from "@/lib/events";
-import type { EventCategory, EventOccurrence } from "@/lib/models";
+import type { Child, EventCategory, EventOccurrence } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
+import { canChangeBaby } from "../lib/spaces";
 import { NextVisitQuestions, type useVisitDrafts } from "./visit-sections";
 import { Copy, Grouped, Icon, PressTarget, Row, fonts, typeScale, useColors, type IconName } from "./ui";
 
@@ -39,6 +40,22 @@ const EventListRow = ({ item, today, timeZone }: { item: EventOccurrence; today:
   <Row numericDetail title={item.title} detail={[eventWhen(item, today, timeZone), item.location].filter(Boolean).join(" · ")} leading={<CategoryTile category={item.category} size={44} />}
     hint="Opens this event" onPress={() => openEvent(item)} />;
 
+const childVisit = (items: readonly EventOccurrence[], child: Child, now: Date, timeZone?: string | null) =>
+  nextEvent(items.filter(item => item.category === "appointment" && item.child_id === child.id), now, timeZone);
+
+function ChildVisitRow({ child, visit, today }: { child: Child; visit?: EventOccurrence; today: string }) {
+  const { state: { bootstrap } } = useBaby();
+  if (!visit && !canChangeBaby(bootstrap, child)) return null;
+  return <Row title="Next visit" icon="medkit-outline" numericDetail detailLines={2}
+    detail={visit ? `${visit.title}\n${eventWhen(visit, today, bootstrap?.profile.timezone)}` : "No visit booked\nBook a visit"}
+    onPress={() => visit ? openEvent(visit) : router.push({ pathname: "/edit", params: { kind: "event", category: "appointment", startFor: child.id } })} />;
+}
+
+export function UpcomingChildVisit({ child, today, now }: { child: Child; today: string; now: Date }) {
+  const timeZone = useBaby().state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(child.id, today);
+  return <ChildVisitRow child={child} today={today} visit={childVisit(items, child, now, timeZone)} />;
+}
+
 /** Next on the calendar, under the month. */
 export function ComingUp({ childId, today, except = [] }: { childId: string | null; today: string;
   /** What's already on the page, so it isn't listed twice. */
@@ -51,17 +68,22 @@ export function ComingUp({ childId, today, except = [] }: { childId: string | nu
   </View> : null;
 }
 /** The next thing on the calendar, or the way to add one. It's on Today before and after the birth. */
-export function NextEvent({ childId, today, now, drafts, quiet }: { childId: string | null; today: string; now: Date; drafts: ReturnType<typeof useVisitDrafts>;
+export function NextEvent({ childId, today, now, drafts, quiet, visitChild }: { childId: string | null; today: string; now: Date; drafts: ReturnType<typeof useVisitDrafts>;
+  visitChild?: Child;
   /** With nothing coming up, say nothing: Add has the calendar. */
   quiet?: boolean }) {
   const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(childId, today), next = nextEvent(items, now, timeZone);
   const appointment = next?.category === "appointment";
-  if (!next && quiet) return null;
-  if (!next) return <Row title="Add to the calendar" detail="A visit, a birthday, anything with a date" icon="calendar-outline"
+  const visit = visitChild && childVisit(items, visitChild, now, timeZone);
+  if (!next && quiet && !visitChild) return null;
+  if (!next && !visitChild) return <Row title="Add to the calendar" detail="A visit, a birthday, anything with a date" icon="calendar-outline"
     onPress={() => router.push({ pathname: "/edit", params: { kind: "event", day: today } })} />;
   return <View style={{ gap: 8 }}>
-    <Copy kind="label" tone="muted">Next up</Copy>
-    <EventListRow item={next} today={today} timeZone={timeZone} />
+    {visitChild && <ChildVisitRow child={visitChild} visit={visit} today={today} />}
+    {next && next !== visit && <>
+      <Copy kind="label" tone="muted">Next up</Copy>
+      <EventListRow item={next} today={today} timeZone={timeZone} />
+    </>}
     <NextVisitQuestions items={items} separate={!appointment} drafts={drafts} />
   </View>;
 }

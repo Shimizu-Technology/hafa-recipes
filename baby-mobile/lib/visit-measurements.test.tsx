@@ -95,6 +95,31 @@ it("says what's wrong and saves nothing when there's no measurement", async () =
   expect(all("Notice")).toHaveLength(1);
 });
 
+it("uses the visit's date and child for standing height and lets a parent add head circumference", async () => {
+  const juniper: Child = { ...isla, id: "juniper", name: "Juniper", birth_date: "2019-12-10" };
+  const b = setup([isla, juniper]);
+  b.units = "us";
+  const visit = { id: "visit", child_id: juniper.id, space_id: "fam" };
+  await mount({ ...visit, occurred_at: "2021-12-08T23:00:00Z" });
+  expect(field("Length (in)")).toBeDefined();
+  expect(field("Head circumference (in)")).toBeDefined();
+  await act(async () => renderer!.unmount());
+
+  const secondBirthday = "2021-12-09T23:00:00.000Z";
+  await mount({ ...visit, occurred_at: secondBirthday }, secondBirthday);
+  expect(field("Length (in)")).toBeUndefined();
+  expect(field("Head circumference (in)")).toBeUndefined();
+  await act(async () => field("Height (in)").props.onChange("35"));
+  await act(async () => button("Add head circumference (optional)")!.props.onPress());
+  await act(async () => field("Head circumference (in)").props.onChange("19"));
+  await act(async () => field("Note (optional)").props.onChange("Checkup"));
+  await act(async () => button("Save measurements")!.props.onPress());
+  expect(b.records[0]).toMatchObject({ child_id: juniper.id, occurred_at: secondBirthday, body: "Checkup",
+    data: { event_id: visit.id, length: 88.9, length_unit: "cm", head: 48.3, head_unit: "cm" } });
+  await act(async () => renderer!.update(<VisitMeasurements visit={visit} at={secondBirthday} />));
+  expect(all("Row")[0].props.title).toContain("Height 35 in · Head circumference 19 in");
+});
+
 it("keeps what she typed when the sheet closes without saving, and starts clean once it's saved", async () => {
   const b = setup([isla]);
   b.units = "us";

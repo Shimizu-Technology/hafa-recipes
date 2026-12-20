@@ -15,7 +15,7 @@ import { newestFirst } from "@/lib/feed-reducer";
 import { useEvents } from "@/lib/use-events";
 import { dayTimeline, eventCount } from "@/lib/events";
 import { Button, Copy, Empty, Grouped, Icon, Notice, PressTarget, QuietRow, Screen, Segmented, sectionHeadingLimit, useColors } from "@/components/ui";
-import { ComingUp, EventRow } from "@/components/event-row";
+import { ComingUp, EventRow, UpcomingChildVisit } from "@/components/event-row";
 import { CareActions, HeaderIconButton, HeaderPill, TabActions, headerActions } from "@/components/tab-stack";
 import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
@@ -178,7 +178,10 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         </View>
         {((!future && !!dayWords) || dayEvents.length > 0) && <Copy numeric kind="small" tone="muted">{[!future && dayWords, dayEvents.length > 0 && eventCount(dayEvents.length)].filter(Boolean).join(" · ")}</Copy>}
       </View>
-      {leadWithPlaces && child && <OlderChildPlaces child={child.id} />}
+      {leadWithPlaces && child && <>
+        <OlderChildPlaces child={child.id} />
+        <UpcomingChildVisit child={child} today={today} now={now} />
+      </>}
       {day === today && <LegacyTimer />}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {!dockQuickLog && quickLog}

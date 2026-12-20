@@ -85,7 +85,7 @@ vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 for (const [path, names] of Object.entries({ "@/components/child-filter": ["ChildFilter"], "@/components/sync-status": ["SyncStatus", "SyncMark"], "../components/record-menu": ["DeleteQuestions"],
   "@/components/waiting-shares": ["WaitingShares"], "@/components/due-reminders": ["DueReminders"], "@/components/news-ask": ["NewsAsk"], "@/components/notify-prompt": ["NotifyPrompt"],
   "@/components/stage-options": ["BabySetupCard"], "@/components/while-you-slept": ["WhileYouSlept"], "@/components/medicine-today": ["MedicineToday"],
-  "@/components/tracker-suggestion": ["TrackerSuggestion"], "../components/this-week": ["ThisWeek", "DayOfLife", "BirthWelcome"], "@/components/event-row": ["NextEvent", "ComingUp", "EventRow"],
+  "@/components/tracker-suggestion": ["TrackerSuggestion"], "../components/this-week": ["ThisWeek", "DayOfLife", "BirthWelcome"], "@/components/event-row": ["NextEvent", "ComingUp", "EventRow", "UpcomingChildVisit"],
   "@/components/tips": ["BabyAgeCard", "PregnancyHero", "TipSection", "WeekDetails"], "../components/date-field": ["DateField"],
   "@/components/tracker-month": ["TrackerMonth"], "@/components/calendar-day": ["CalendarDay"], "@/components/tracker-stats": ["TrackerStats"] }))
   vi.doMock(path, () => Object.fromEntries(names.map((name) => [name, name])));
@@ -406,6 +406,16 @@ describe("the log sheet", () => {
     expect(texts()).toContain("Last:");
     expect(texts()).toContain("Weight in kg");
   });
+
+  it.each([["2021-12-04", "Length", false], ["2021-12-05", "Height", true]])(
+    "uses a backdated growth measurement's age on %s", async (day, label, standing) => {
+      const juniper = { id: "juniper", name: "Juniper", revision: 1, birth_date: "2019-12-05" };
+      setup([newborn, juniper]);
+      scope.params = { tracker: "growth", child: juniper.id, day };
+      await act(async () => { renderer = create(<LogSheet />); });
+      expect(field(`${label} (in)`)).toBeDefined();
+      expect(!!field("Head circumference (in)")).toBe(!standing);
+    });
 
   it("ignores a reading dated before birth for both Last and the default measurement units", async () => {
     const b = setup([newborn]);

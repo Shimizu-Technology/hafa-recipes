@@ -59,7 +59,7 @@ function stageOf(child: Child | undefined, today: Date): SetupStage | null {
 export function formFor(child: Child | undefined, requested: SetupStage | null, today: Date, unit: MeasureUnit): ChildForm {
   const details = child?.details ?? {}, stage = requested ?? stageOf(child, today),
     form: ChildForm = {
-      stage: null, name: child?.name ?? "", birth: child?.birth_date ?? "", due: child?.due_date ?? "",
+      stage: null, name: child?.name ?? "", birth: child?.birth_date ?? "", birthTime: details.birth_time ?? null, due: child?.due_date ?? "",
       ...progressFields(child?.due_date ?? "", today),
       sex: details.sex ?? "", unit,
       grams: details.weight_at_birth_g ?? null, ...weightFields(details.weight_at_birth_g, unit),
@@ -117,7 +117,7 @@ export function startingUnit(rows: BabyRecord[], units?: DisplayUnits): MeasureU
 }
 
 const fieldKeys: Record<ChildField, readonly (keyof ChildForm)[]> = {
-  stage: ["stage"], name: ["name"], birth: ["birth"], due: ["due", "weeks", "days"], sex: ["sex"],
+  stage: ["stage"], name: ["name"], birth: ["birth"], birthTime: ["birthTime"], due: ["due", "weeks", "days"], sex: ["sex"],
   weight: ["grams", "lb", "oz", "kg", "g"], length: ["cm", "length"], weeksAtBirth: ["weeksAtBirth"], feeding: ["feeding"],
   doctorName: ["doctorName"], doctorPhone: ["doctorPhone"],
 };
@@ -136,12 +136,12 @@ export function touch(edits: ChildEdits, field: ChildField, change: (form: Child
   return { form: change(edits.form), touched: add(edits.touched), attempted: edits.attempted, since: edits.attempted ? add(edits.since) : edits.since };
 }
 /** The latest profile, with what she touched on top. Nothing else is kept, so an untouched field can't show anything older. */
-export function shownForm(child: Child | undefined, edits: ChildEdits, today: Date): ChildForm {
+export function shownForm(child: Child | undefined, edits: ChildEdits, today: Date, suggestBirthToday = true): ChildForm {
   const form = formFor(child, null, today, edits.form.unit);
   form.lengthUnit = edits.form.lengthUnit;
   form.length = lengthField(form.cm, form.unit, form.lengthUnit);
   for (const field of edits.touched) for (const key of fieldKeys[field]) Object.assign(form, { [key]: edits.form[key] });
-  return form.stage === "here" && !edits.touched.includes("birth") ? chooseStage(form, "here", today) : form;
+  return suggestBirthToday && form.stage === "here" && !edits.touched.includes("birth") ? chooseStage(form, "here", today) : form;
 }
 
 /** A measure she touched that can't be saved. One she didn't isn't hers to fix just for opening the screen. */
@@ -162,6 +162,7 @@ function detailsOf(form: ChildForm, touched: readonly ChildField[]) {
   const here = form.stage === "here", weeks = amount(form.weeksAtBirth);
   return Object.fromEntries(([
     ["sex", "sex", form.sex || null],
+    ["birthTime", "birth_time", here && form.birth ? form.birthTime ?? null : undefined],
     ["weight", "weight_at_birth_g", here ? gramsOf(form) : undefined],
     ["length", "length_at_birth_cm", here ? cmOf(form) : undefined],
     ["weeksAtBirth", "weeks_at_birth", here ? weeks : undefined],

@@ -48,7 +48,7 @@ function setup(child: Child, spaces = parentSpaces) {
 }
 const mount = async (child: Child) => { await act(async () => { renderer = create(<BabyOverview child={child} />); }); };
 /** The places a baby's page opens; the details from Edit details, under them, have their own describe. */
-const detailTitles = new Set(["Usual formula bottle", "Feeding", "Weeks pregnant at birth", "Due date", "Girl or boy"]);
+const detailTitles = new Set(["Birthday", "Usual formula bottle", "Feeding", "Feeding as a newborn", "Weeks pregnant at birth", "Due date", "Girl or boy"]);
 const rows = () => renderer!.root.findAll((n) => String(n.type) === "Row" && !detailTitles.has(n.props.title)).map((n) => n.props);
 const line = (title: string) => rows().find((row) => row.title === title)?.detail;
 /** Everything a baby born Dec 1 has by Dec 9: a photo, a visit coming, a checkup's weight, Hep B and a first smile. */
@@ -442,6 +442,9 @@ describe("each child's home (#1205)", () => {
     for (const title of ["Firsts & memories", "Measurements & growth", "Care logs"]) await act(async () => rows().find((row) => row.title === title)!.onPress());
     expect(m.push.mock.calls.map(([to]) => to)).toEqual([{ pathname: "/milestones", params: { child: "kai" } }, { pathname: "/growth", params: { child: "kai" } },
       { pathname: "/care-logs", params: { filter: "care", child: "kai" } }]);
+    const birthday = renderer!.root.findByProps({ title: "Birthday" });
+    await act(async () => birthday.props.onPress());
+    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/child", params: { id: brother.id, edit: "1", field: "birth" } });
   });
 
   it("a caregiver gets the switch and the places they can open, with no Edit details or Birth record", async () => {

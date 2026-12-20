@@ -64,7 +64,7 @@ export default function Settings() {
         <Row title="Help" detail="Urgent warning signs and numbers to call" icon="medkit-outline" onPress={() => router.push("/help")} />
         {peopleEditable(b.state.bootstrap) && <Row title="People to call" detail="On Help and the contraction call sheet" icon="call-outline" onPress={() => router.push("/people")} />}
       </Grouped>
-      {(addable || babies.length > 0) && <SettingsGroup title="Your little ones">
+      {(addable || babies.length > 0) && <SettingsGroup title="Your children">
         {babies.map((child) => (
           <Row
             key={child.id}
@@ -75,7 +75,7 @@ export default function Settings() {
             onPress={() => router.push({ pathname: "/child", params: { id: child.id } })}
           />
         ))}
-        {addable && <Row title="Add a baby profile" icon="add" onPress={() => router.push("/child")} />}
+        {addable && <Row title="Add a child" icon="add" onPress={() => router.push("/child")} />}
         {/* Older photos and care on no baby, for a parent to give each one a baby (#1207). Before and after a sibling. */}
         {addable && babies.length > 0 && <Row title="No child assigned" numericDetail detail={unassignedLine(unassignedCount(unassignedEntries(b.state.bootstrap, b.records)))}
           icon="help-circle-outline" onPress={() => router.push("/unassigned")} />}

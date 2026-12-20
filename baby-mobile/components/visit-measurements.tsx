@@ -12,8 +12,9 @@ import { careWrite, logCare } from "@/lib/quick-care";
 import { bodyLimit, overBy, tooLongWords } from "@/lib/text-limits";
 import { assignmentLabel, generationOf } from "../lib/spaces";
 import { profileToday } from "@/lib/timing";
-import { dayKey, recordDay } from "@/lib/tracker";
-import { leadingGrowth } from "../lib/growth-chart";
+import { dayKey, keyDate, recordDay } from "@/lib/tracker";
+import { leadingGrowth, measurementDay } from "../lib/growth-chart";
+import { olderChild } from "../lib/child-home";
 import { measuredAt, measuredBaby, checkupZone, visitDayOf, visitIsSeries, visitMeasurements, type Visit } from "@/lib/visits";
 import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "@/components/ui";
 import { LogFields } from "./log-fields";
@@ -57,7 +58,9 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
   const toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
     when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
-    child = adding ? measuredBaby(b.state.bootstrap?.children ?? [], visit, visitDay, today) : undefined,
+    children = b.state.bootstrap?.children ?? [],
+    child = adding ? measuredBaby(children, visit, visitDay, today) : undefined,
+    standing = !!child && olderChild(child, keyDate(visitDay)),
     series = visitIsSeries(visit, b.records),
     rows = visitMeasurements(b.records, visit.id).filter((row) => !series || recordDay(row.occurred_at, timeZone) === visitDay),
     // A series' date by the one it was opened for, which a moved date keeps. One visit is one, whatever its date.
@@ -122,7 +125,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
   }
   if (adding) return <View style={{ gap: 12 }}>
     <Copy kind="heading">{`For ${assignmentLabel(child!, b.state.bootstrap!)}`}</Copy>
-    <LogFields key={key} id="growth" start={form!} onChange={setForm} />
+    <LogFields key={key} id="growth" start={form!} standing={standing} onChange={setForm} />
     <Field label="Note (optional)" value={note} onChange={setNote} multiline placeholder="Optional note about these measurements" />
     <Button size="lg" title="Save measurements" busy={busy} onPress={() => void save()} />
     {/* Under the button, and kept until the next Save, so nothing moves when it shows or goes. */}
@@ -130,7 +133,12 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
   </View>;
   return <View style={{ gap: 10 }}>
     <Copy kind="heading">Measurements</Copy>
-    <Grouped>{rows.map((row) => <Row key={row.id} wrap numericTitle title={measurementLabels(row.data, b.units)} detail={row.body.trim().split("\n")[0] || undefined} icon="trending-up-outline"
-      onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />)}</Grouped>
+    <Grouped>{rows.map((row) => {
+      const measured = children.find((one) => one.id === row.child_id);
+      const date = measurementDay(row, recordDay(row.occurred_at, timeZone), timeZone,
+        () => when && visit.data ? { child_id: visit.child_id, occurred_at: when, data: visit.data } : undefined);
+      return <Row key={row.id} wrap numericTitle title={measurementLabels(row.data, b.units, !!measured && olderChild(measured, keyDate(date)))} detail={row.body.trim().split("\n")[0] || undefined} icon="trending-up-outline"
+        onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />;
+    })}</Grouped>
   </View>;
 }

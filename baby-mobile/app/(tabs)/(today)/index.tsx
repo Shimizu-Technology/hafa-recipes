@@ -242,7 +242,7 @@ export default function Today() {
       {stage === "none" && !showCare && <Copy kind="small" tone="muted">In the meantime</Copy>}
       {showCare && (older || !tiles.length) && whatShows}
       {!older && !!child && parentHere && stage === "baby" && <TrackerSuggestion child={child} today={today} now={now} />}
-      <NextEvent childId={child?.id ?? null} today={todayKey} now={now} drafts={visitDrafts} quiet={showCare} />
+      <NextEvent childId={child?.id ?? null} today={todayKey} now={now} drafts={visitDrafts} quiet={showCare} visitChild={older ? child ?? undefined : undefined} />
       {!!child && !!(latestCare.error || medicineCare.error) && <View style={{ gap: 8 }}>
         <Notice error>{latestCare.error || medicineCare.error} Care already on this device is shown below.</Notice>
         <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading} onPress={() => void Promise.all([latestCare.refresh(), medicineCare.refresh()])} />

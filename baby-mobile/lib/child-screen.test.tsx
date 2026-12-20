@@ -30,6 +30,7 @@ vi.mock("../components/ui", () => ({
 }));
 vi.mock("@/components/ui", () => import("../components/ui"));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
+vi.mock("@/components/time-field", () => ({ TimeField: "TimeField" }));
 vi.mock("@/components/expecting-ask", () => ({ ExpectingProfile: "ExpectingProfile" }));
 vi.mock("@/components/usual-bottle", () => import("../components/usual-bottle"));
 vi.mock("../components/sheet", () => ({ Sheet: "Sheet", SheetProblem: "SheetProblem" }));
@@ -87,6 +88,29 @@ it("opens on the choice Today made", async () => {
   await open();
   expect(stages().value).toBe("here");
   expect(field("Name or nickname")).toBeTruthy();
+});
+
+it.each([false, true])("adds an older sibling by name and birthday with optional birth details opened: %s", async (addTime) => {
+  f.children = [saved({ birth_date: "2026-11-01", details: { feeding: "nursing" } })];
+  await open();
+  expect(stages().labels.here).toBe("Already born");
+  await choose("here");
+  const birthday = view.root.findByProps({ label: "Birthday" });
+  expect(birthday.props.value).toBe("");
+  await type("Name or nickname", "Juniper");
+  await save();
+  expect(shown("Notice").flat()).toContain("Choose their birthday.");
+  expect(f.child).not.toHaveBeenCalled();
+  await act(async () => birthday.props.onChange("2019-10-01"));
+  expect(view.root.findAllByProps({ label: "Time of birth (optional)" })).toHaveLength(0);
+  expect(view.root.findAllByProps({ label: "Due date" })).toHaveLength(0);
+  if (addTime) {
+    await act(async () => view.root.findByProps({ accessibilityLabel: "Birth details (optional)" }).props.onPress());
+    await act(async () => view.root.findByProps({ label: "Time of birth (optional)" }).props.onChange("13:30"));
+  }
+  await save();
+  expect(f.child).toHaveBeenCalledExactlyOnceWith({ id: "new-id", name: "Juniper", birth_date: "2019-10-01", due_date: null,
+    ...(addTime ? { details: { birth_time: "13:30" } } : {}) }, 3);
 });
 
 it("saves expecting with only a name and goes back", async () => {
@@ -1066,7 +1090,7 @@ describe("as a caregiver", () => {
   });
   it("can't rename or delete a baby, and doesn't get the form to try", async () => {
     f.spaces = helper;
-    f.children = [{ id: "baby", name: "Mia", revision: 2, space_id: "f", generation: 1 }];
+    f.children = [{ id: "baby", name: "Juniper", birth_date: "2019-10-01", revision: 2, space_id: "f", generation: 1 }];
     f.params = { edit: "1", id: "baby" };
     await open();
     expect(JSON.stringify(view.toJSON())).toMatch(/Only a parent/);
