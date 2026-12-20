@@ -195,6 +195,9 @@ from app.domains.baby.trash import (
 )
 from app.domains.baby.trash import available as trash_available
 from app.domains.baby.trash import router as trash_router
+from app.domains.baby.videos import fill_sizes
+from app.domains.baby.videos import local_router as videos_local_router
+from app.domains.baby.videos import router as videos_router
 from app.domains.baby.viewer_revisions import before as before_change
 from app.domains.baby.viewer_revisions import check as check_revision
 from app.domains.baby.viewer_revisions import hidden_removal_viewers, record_change, translated
@@ -2430,7 +2433,7 @@ async def export(user: User, db: Database, client: Client = None):
         "children": await child_responses(db, access, children, today),
         # Everything she saved, pauses included, whichever build asks.
         "records": [record_response(row, access, readable, links, hidden, full=True) for row in records],
-        "attachments": [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"],
+        "attachments": await fill_sizes(db, [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"]),
         "conversations": [conversation_response(row) for row in await rows(BabyConversation)],
         "messages": [message_response(row, legacy=legacy_client(client)) for row in await rows(BabyMessage)],
     }
@@ -2522,6 +2525,8 @@ router.include_router(family_router)
 router.include_router(labor_router)
 router.include_router(attachments_router)
 router.include_router(upload_router)
+router.include_router(videos_router)
+router.include_router(videos_local_router)
 router.include_router(chat_router)
 router.include_router(imports_router)
 router.include_router(suggestions_router)

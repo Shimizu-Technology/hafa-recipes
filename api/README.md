@@ -83,6 +83,10 @@ read permissions. Chat and account cleanup fail safely and retry when those
 permissions are unavailable; they do not report a delete marker as a permanent
 image purge.
 
+Before `BABY_VIDEO_UPLOADS_ENABLED`, the role also needs `s3:AbortMultipartUpload`,
+`s3:ListMultipartUploadParts` and, on the bucket itself, `s3:ListBucketMultipartUploads`.
+Once the flag is on, Baby media cleanup fails and retries without them.
+
 ## Error Monitoring (Sentry)
 
 Sentry captures errors, performance data, and Instagram auth failures.

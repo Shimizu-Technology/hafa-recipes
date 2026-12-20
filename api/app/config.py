@@ -323,6 +323,11 @@ class Settings(BaseSettings):
     # Caregivers' record revisions skip parents' hidden-photo-only changes (#1240). 0 is off. Set after migration 077,
     # on every instance; to turn it back on after turning it off, use a new, higher number.
     baby_viewer_revision_epoch: int = 0
+    # Videos of any length, sent straight to S3 in parts. Set after migration 078 and the bucket's multipart permissions
+    # and cleanup rule (docs/hafa-baby/ROADMAP.md, "Video clips").
+    baby_video_uploads_enabled: bool = False
+    # What one family's videos may take up, apart from photos and papers. A personal space has its own.
+    baby_video_allowance_gb: int = Field(default=100, ge=0)
 
     @field_validator("baby_health_release_audience", mode="before")
     @classmethod

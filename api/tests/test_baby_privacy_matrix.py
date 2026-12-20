@@ -272,6 +272,20 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
     await call("DELETE", f"{API}/trash/{erased}", 204 if parent else (404 if member else hidden))
     async with api.sessions() as db:
         assert {row.id for row in await db.scalars(select(BabyTrash))} == (set() if parent else {restored, erased})
+    # A video still going up is its uploader's alone, whatever the role; a member can start their own.
+    api.settings.baby_video_uploads_enabled = True
+    async with api.engine.begin() as connection:
+        for ddl in importlib.import_module("migrations.078_add_baby_video_uploads").DDL:
+            await connection.execute(text(ddl))
+    clip = {"id": str(uuid4()), "name": "OWNER_JOURNAL_SECRET.mov", "mime_type": "video/quicktime", "size": 1000}
+    started = await c.post(API + "/attachments/videos", headers=records.headers(sample["space"], "owner", 1), json=clip)
+    assert started.status_code == 200, started.text
+    going = f"{API}/attachments/videos/{clip['id']}"
+    await call("GET", going, denied)
+    await call("POST", going + "/parts", denied, json={"numbers": [1]})
+    await call("POST", going + "/complete", denied)
+    await call("DELETE", going, denied)
+    await call("POST", API + "/attachments/videos", 200 if member else hidden, json={**clip, "id": str(uuid4()), "name": "own.mov"})
     # Positive exits are exercised by F9c; these test generation and role admission
     # without ending the membership needed by the rest of this inventory.
     wrong = {**h, "X-Baby-Generation": "2"} if member else h

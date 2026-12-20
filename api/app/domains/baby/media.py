@@ -36,6 +36,15 @@ def matches_container(data, mime):
     return False
 
 
+# These start like an MP4 but are photos or sound.
+NOT_VIDEO_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1", b"avif", b"avis", b"M4A ", b"M4B "}
+
+
+def is_video(head, mime):
+    """From the first bytes alone: a clip can be too long to read here."""
+    return mime.startswith("video/") and matches_container(head, mime) and head[8:12] not in NOT_VIDEO_BRANDS
+
+
 async def command(program, args, *, timeout=20):
     process = None
     try:

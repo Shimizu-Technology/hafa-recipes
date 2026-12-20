@@ -41,7 +41,8 @@ from app.services.storage import storage_service
 
 logger = logging.getLogger(__name__)
 MAX_BYTES = 25 * 1024 * 1024
-MAX_TOTAL_BYTES = 250 * 1024 * 1024
+MAX_TOTAL_BYTES = 250 * 1024 * 1024  # Videos sent in parts (videos.py) have their own allowance and count 0 here.
+DAILY_FILES = 100
 ALLOWED = {
     "image/jpeg",
     "image/heic",
@@ -369,15 +370,11 @@ async def reconcile_attachment_quota(db, owner, generation, *, retaining=None):
 
 
 async def _shielded_write(**kwargs):
-    task = asyncio.create_task(
-        asyncio.to_thread(
-            storage.put,
-            kwargs["Key"],
-            kwargs["Body"],
-            kwargs["ContentType"],
-            service=storage_service,
-        )
-    )
+    return await shielded(storage.put, kwargs["Key"], kwargs["Body"], kwargs["ContentType"], service=storage_service)
+
+
+async def shielded(work, *args, **kwargs):
+    task = asyncio.create_task(asyncio.to_thread(work, *args, **kwargs))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -393,6 +390,11 @@ async def _shielded_write(**kwargs):
         if task.done() and not task.cancelled():
             task.exception()
         raise
+
+
+async def files_today(db, actor):
+    return await db.scalar(select(func.count()).select_from(BabyAttachment).where(
+        BabyAttachment.app_user_id == actor, BabyAttachment.created_at > now() - timedelta(days=1)))
 
 
 async def validate_payload(payload, mime):
@@ -503,17 +505,10 @@ async def upload_attachment(
             BabyAttachment.state != "deleted",
         )
     )
-    count = await db.scalar(
-        select(func.count())
-        .select_from(BabyAttachment)
-        .where(
-            BabyAttachment.app_user_id == user.id,
-            BabyAttachment.created_at > now() - timedelta(days=1),
-        )
-    )
+    count = await files_today(db, user.id)
     if total - (prior.size if prior else 0) + len(payload) > MAX_TOTAL_BYTES:
         raise HTTPException(429, {"code": "baby_storage_full"})
-    if prior is None and count >= 100:
+    if prior is None and count >= DAILY_FILES:
         raise HTTPException(429, "Daily file allowance reached")
     if prior is None:
         intent = cleanup_job(
@@ -597,6 +592,8 @@ async def put_payload(key, payload, mime):
 
 
 async def read_bytes(row):
+    if row.size == 0:  # A video sent in parts can be hours long, so its bytes never pass through this API.
+        raise HTTPException(409, "Videos can't be opened here yet")
     if not storage.available(storage_service):
         raise HTTPException(503, "Private file storage is temporarily unavailable")
 
@@ -617,7 +614,9 @@ async def get_attachment_metadata(identifier: UUID, user: User, db: Database, ac
     row = await attachment_for(db, access, identifier)
     if row.state != "ready":
         raise HTTPException(404, "Attachment unavailable")
-    result = metadata(row, access)
+    from app.domains.baby.videos import fill_sizes
+
+    [result] = await fill_sizes(db, [metadata(row, access)])
     if private_copy(row):
         result["private_recovery"] = True
     return result
