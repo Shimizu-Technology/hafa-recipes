@@ -81,7 +81,7 @@ def labor_record_condition(model=BabyRecord):
     )
 
 
-def _same_attachment_scope(attachment_model, record_model=BabyRecord):
+def same_attachment_scope(attachment_model, record_model=BabyRecord):
     return and_(
         record_model.generation == attachment_model.generation,
         or_(
@@ -101,7 +101,7 @@ def labor_linked_attachment(attachment_model=BabyAttachment):
     return (
         select(labor_record.id)
         .where(
-            _same_attachment_scope(attachment_model, labor_record),
+            same_attachment_scope(attachment_model, labor_record),
             labor_record.deleted_at.is_(None),
             labor_record_condition(labor_record),
             labor_record.data["attachment_ids"].contains(func.jsonb_build_array(cast(attachment_model.id, String))),

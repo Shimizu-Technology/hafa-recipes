@@ -70,11 +70,9 @@ export const nextVisit = (items: readonly EventOccurrence[], child: Pick<Child, 
 
 /** The photos that may be a baby's cover: their memories, a good moment or a first. */
 const coverSources: ReadonlySet<GallerySource> = new Set(["moment", "milestone"]);
-/**
- * The cover: the newest memory she may see. Never a diaper's, a health concern's, a journal note's, a visit's or the
- * birth record's, which are kept for reference, so a stool photo can't become the baby's picture. Papers have their own page.
- */
-export const latestPhoto = (items: readonly GalleryItem[]) => items.find((item) => coverSources.has(item.source) && !isPaper(item));
+/** The newest visible memory photo, skipping photos the gallery marks as held by a bottle feed. */
+export const latestPhoto = (items: readonly GalleryItem[]) =>
+  items.find((item) => coverSources.has(item.source) && !item.onFeed && !isPaper(item));
 
 /** A field of Edit details a row on the baby's page opens it at. */
 export type DetailField = "bottle" | "feeding" | "weeks" | "due" | "sex";
@@ -106,7 +104,7 @@ interface Line { key: HomeLine | DetailField; title: string; detail: string; lin
 
 /**
  * A baby's page (D7): the newest memory's photo, the next visit, the last growth, shots and firsts so far, and the Birth record,
- * each opening its list. Read only, from what the lists already read, so with no signal it shows what's on this phone.
+ * each opening its list. The parent's cover waits for the gallery's check for bottle-feed links.
  * Every card is there from the first draw at its height, with an empty line until it has something (UI-07). A caregiver
  * sees what they can open already: no Edit details, no Birth record, and only the photos a parent showed them.
  *
@@ -117,7 +115,7 @@ export function BabyOverview({ child }: { child: Child }) {
   const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), bootstrap = b.state.bootstrap!, timeZone = bootstrap.profile.timezone, now = new Date(),
     today = profileToday(now, timeZone), todayKey = dayKey(today), parent = canChangeBaby(bootstrap, child),
     born = todayStage(child, today) === "baby", name = child.name.trim() || "your baby",
-    { items: gallery } = useGallery(child.id),
+    { coverItems } = useGallery(child.id, parent),
     { items: upcoming } = useUpcomingEvents(child.id, todayKey),
     growth = useTodayCare({ kinds: ["growth"], pages: 5, limit: 500, poll: false, child: child.id }),
     // Notes share this kind, so every page is read, as Well visits & shots does: a shot mustn't fall off behind them.
@@ -126,7 +124,7 @@ export function BabyOverview({ child }: { child: Child }) {
     visitInfo = useVisitInfo(b, growth.all.map((row) => row.data.event_id as string | undefined), growth.answer?.seq),
     // A file that turns out not to be a photo (a PDF on a journal entry) drops out, and the next photo takes the frame.
     [, setKnown] = useState(0),
-    photo = latestPhoto(gallery), visit = nextVisit(upcoming, child, now, timeZone),
+    photo = latestPhoto(coverItems), visit = nextVisit(upcoming, child, now, timeZone),
     firsts = keepsakes(checkedMilestones(milestone.all, child.id), customFirsts(milestone.all, child.id)),
     later = `Starts once ${name} is here`, homes = configuration.childHomes, older = homes && born && olderChild(child, today);
   const lines: Line[] = [

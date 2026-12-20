@@ -3,7 +3,7 @@ import { useBaby } from "@/lib/context";
 import type { BabyRecord, DeviceState } from "./models";
 import { ownUploads } from "./family-access";
 import { readAccessKey, removedFrom } from "./changes";
-import { galleryItems, galleryKinds, galleryReadRevisions, mergeRows, takesUnassigned } from "./gallery";
+import { bottleHeld, galleryItems, galleryKinds, galleryReadRevisions, mergeRows, takesUnassigned } from "./gallery";
 import { spaceOf } from "./spaces";
 import { allPages } from "./use-events";
 import { useDeleted } from "./use-care-summary";
@@ -49,9 +49,10 @@ export function settledRecords(state: State) {
  * The rows stay in memory, so nothing new is kept on the phone. Every screen reads it the same way, so Photos & papers, the
  * Today chooser and the strip always list the same photos (`takesUnassigned`).
  */
-export function useGallery(childId?: string) {
+export function useGallery(childId?: string, verifyCover = false) {
   const b = useBaby(), deleted = useDeleted(), bootstrap = b.state.bootstrap, unassigned = takesUnassigned(bootstrap), key = readKey(b.state, childId),
-    [found, setFound] = useState<{ key: string; rows: BabyRecord[]; seen: ReadonlySet<string>; revisions: ReturnType<typeof galleryReadRevisions> }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
+    [found, setFound] = useState<{ key: string; rows: BabyRecord[]; seen: ReadonlySet<string>; revisions: ReturnType<typeof galleryReadRevisions>; coverIds: ReadonlySet<string> }>(),
+    [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
     state = { ...b.state, records: b.records },
     rows = useMemo(() => found?.key === key ? stillThere(found.rows, found.seen, state) : undefined, [found, key, b.state.removed, bootstrap]);
   // Refresh older gallery results after a detail edit, including saves without a /changes pass.
@@ -71,14 +72,23 @@ export function useGallery(childId?: string) {
     let active = true;
     const lease = b.api.lease(), seen = removedAt(b.latest ? b.latest() : b.state);
     const revisions = galleryReadRevisions(settledRecords(b.state), childId, unassigned);
+    const coverIds = new Set<string>();
     setFailed(false);
-    void allPages((page) => b.api.records({ files: true, child_id: childId, ...(unassigned ? { include_general: true } : {}), kinds: galleryKinds, ...page })).then((rows) => {
+    void allPages((page) => {
+      const read = b.api.records({ files: true, child_id: childId, ...(unassigned ? { include_general: true } : {}),
+        ...(verifyCover ? { cover: true } : {}), kinds: galleryKinds, ...page });
+      if (!verifyCover) return read;
+      return read.then((answer) => {
+        for (const id of answer.cover_attachment_ids ?? []) coverIds.add(id);
+        return answer;
+      });
+    }).then((rows) => {
       b.api.assertLease(lease);
       // A read that lands after what she may see moved is dropped, and the one started after the move is kept.
-      if (active && b.current() && readKey(b.latest ? b.latest() : b.state, childId) === key) setFound({ key, rows, seen, revisions });
+      if (active && b.current() && readKey(b.latest ? b.latest() : b.state, childId) === key) setFound({ key, rows, seen, revisions, coverIds });
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [key, unassigned, b.api, b.owner, bootstrap?.generation, b.changeTick, attempt]);
+  }, [key, unassigned, verifyCover, b.api, b.owner, bootstrap?.generation, b.changeTick, attempt]);
   // With no signal, what's on this phone shows. When `rows` is present, it is an authoritative `files=true` result so
   // equal-revision synced cached copies never overwrite stripped attachments while pending edits still show.
   const items = useMemo(() => {
@@ -112,5 +122,12 @@ export function useGallery(childId?: string) {
       unassigned,
     );
   }, [rows, found, b.records, b.state, deleted, bootstrap, childId, unassigned]);
-  return { rows, failed, items, retry: () => setAttempt((n) => n + 1) };
+  const coverItems = useMemo(() => {
+    if (!verifyCover) return items;
+    if (!rows || !found?.coverIds.size) return [];
+    // A bottle on any child can gain a photo locally while the server read is in flight.
+    const onLocalFeed = bottleHeld(settledRecords(state));
+    return items.filter((item) => found.coverIds.has(item.id) && !onLocalFeed.has(item.id));
+  }, [verifyCover, items, rows, found, b.records, bootstrap, b.state.changes]);
+  return { rows, failed, items, coverItems, retry: () => setAttempt((n) => n + 1) };
 }
