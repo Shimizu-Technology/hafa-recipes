@@ -21,6 +21,11 @@ export const bottleMax: Record<BottleSize["unit"], number> = { ml: 1000, oz: 34 
 /** A bottle size the API keeps: more than none, and no more than `bottleMax`. */
 export const bottleFits = (size: Pick<BottleSize, "amount" | "unit">) => size.amount > 0 && size.amount <= bottleMax[size.unit];
 
+export function readBottleSize(value: unknown): BottleSize | null {
+  const size = value as BottleSize | null | undefined;
+  return size && typeof size.amount === "number" && (size.unit === "ml" || size.unit === "oz") && bottleFits(size) ? size : null;
+}
+
 export interface BottleLeftover {
   /** The feed the bottle was made for. A feed from its leftover links to it (`from_bottle`). */
   bottleId: string;

@@ -114,6 +114,25 @@ it("gives a row's words the full width at the largest text, so 'calendar' isn't 
   await act(async () => renderer!.update(<Row title="Add to the calendar" icon="book-outline" onPress={() => {}} />));
   expect(renderer!.root.findByType("AnimatedPressable" as React.ElementType).findAllByType("View" as React.ElementType).find(v => v.props.style?.gap === 2)!.props.style.flex).toBe(1);
 });
+it.each([1, 3.1])("renders read-only rows as text and keeps their accessories at text size %s", async (scale) => {
+  mock.fontScale = scale;
+  await mount(<>
+    <Row title="Due date" detail="Jan 20" />
+    <Row title="Feeding" trailing={<TestTile id="trailing" />} />
+    <Row title="Park day" thumb={<TestTile id="photo" />} />
+    <Row title="Beach day" thumb={null} />
+  </>);
+  const root = renderer!.root;
+  const row = (label: string) => root.findByProps({ accessibilityRole: "text", accessibilityLabel: label });
+  const spacer = (label: string) => row(label).findAll(n => n.props.style?.width === 44);
+  expect(row("Due date. Jan 20").props.accessible).toBe(true);
+  expect(root.findAllByType("AnimatedPressable" as React.ElementType)).toHaveLength(0);
+  expect(root.findAll(n => String(n.type) === "Icon" && n.props.name === "chevron-forward")).toHaveLength(0);
+  expect(row("Feeding").findAll(n => n.props.testID === "trailing")).toHaveLength(1);
+  expect(root.findAll(n => n.props?.testID === "photo")).toHaveLength(1);
+  expect(spacer("Park day")).toHaveLength(1);
+  expect(spacer("Beach day")).toHaveLength(1);
+});
 it.each([1, 1.6, 3.1])("puts a row's photo level with its leading tile at text size %s, in place of the chevron (#989, UI-07)", async (scale) => {
   mock.fontScale = scale;
   const tile = <TestTile id="lead" />, photo = <TestTile id="photo" />;

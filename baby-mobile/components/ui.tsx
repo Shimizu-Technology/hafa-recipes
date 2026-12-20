@@ -1252,10 +1252,10 @@ export function Row({
   const stacked = fontScale >= 2,
     firstLineTop = !stacked && (icon || leading) ? Math.max(0, (44 - firstLineHeight) / 2) : 0,
     iconTop = stacked ? 0 : Math.max(0, (firstLineHeight - 44) / 2),
-    chevron = thumb ? <View style={{ width: 44, height: 44, marginLeft: stacked ? "auto" : 0, marginTop: iconTop }} />
-      : <View style={{ marginLeft: stacked ? "auto" : 0, paddingTop: stacked ? 13 : firstLineTop + Math.max(0, (firstLineHeight - 17) / 2),
+    accessory = thumb ? <View style={{ width: 44, height: 44, marginLeft: stacked ? "auto" : 0, marginTop: iconTop }} />
+      : (onPress || trailing != null || thumb === null) && <View style={{ marginLeft: stacked ? "auto" : 0, paddingTop: stacked ? 13 : firstLineTop + Math.max(0, (firstLineHeight - 17) / 2),
         ...(thumb === null ? { width: 44, alignItems: "flex-end" } : {}) }}>
-        {trailing ?? <Icon name="chevron-forward" size={17} color={c.muted} />}
+        {trailing ?? (onPress && <Icon name="chevron-forward" size={17} color={c.muted} />)}
       </View>;
   const box = { minHeight: 68, backgroundColor: c.surface, paddingVertical: 14, paddingHorizontal: 16, borderRadius: radii.grouped,
     flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 12 } as const;
@@ -1267,7 +1267,7 @@ export function Row({
           <Icon name={icon} size={20} color={c.placeholderInk} />
         </View>
       </View>}
-      {stacked && onPress && chevron}
+      {stacked && accessory}
       <View style={{ ...(stacked ? { flexBasis: "100%" } : { flex: 1 }), minWidth: 0, gap: 2, paddingTop: firstLineTop }}>
         {/* A long word has nowhere to wrap at the very largest sizes, so that title stops just short of clipping. */}
         <Copy numeric={numericTitle} kind="label" limit={stacked && title.split(/\s+/).some((word) => word.length >= 10) ? 2.6 : 0} lines={fontScale >= 1.3 || wrap ? undefined : 2}>{title}</Copy>
@@ -1280,7 +1280,7 @@ export function Row({
           </Copy>
         )}
       </View>
-      {!stacked && onPress && chevron}
+      {!stacked && accessory}
   </>;
   const label = [title, detail].filter(Boolean).join(". ");
   const main = onPress

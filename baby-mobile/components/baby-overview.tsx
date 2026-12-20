@@ -19,7 +19,7 @@ import { isPaper, type GalleryItem } from "../lib/gallery";
 import { canChangeBaby } from "../lib/spaces";
 import { configuration } from "../lib/config";
 import { homeOrder, olderChild, type HomeLine } from "../lib/child-home";
-import { amountWords } from "../lib/bottle-leftover";
+import { amountWords, readBottleSize } from "../lib/bottle-leftover";
 import type { BabyRecord, Child, EventOccurrence } from "../lib/models";
 import { openEvent } from "./event-row";
 import { SavedThumb } from "./saved-thumb";
@@ -80,7 +80,7 @@ const feedingWords = { nursing: "Nursing", bottle: "Bottle", both: "Nursing and 
  * Growth's, so they aren't repeated. Before the birth there's only the due date and, if they know, girl or boy.
  */
 export function babyDetails(child: Child, born: boolean, today: string) {
-  const d = child.details ?? {}, bottle = d.bottle && typeof d.bottle.amount === "number" ? d.bottle : null,
+  const d = child.details ?? {}, bottle = readBottleSize(d.bottle),
     rows: { field: DetailField; title: string; detail: string; icon: IconName }[] = [];
   if (born) rows.push({ field: "bottle", title: "Usual formula bottle", detail: bottle ? amountWords(bottle.amount, bottle.unit) : "Not set", icon: "care:baby-bottle-outline" });
   if (born && d.feeding && feedingWords[d.feeding]) rows.push({ field: "feeding", title: "Feeding", detail: feedingWords[d.feeding], icon: "care:mother-nurse" });

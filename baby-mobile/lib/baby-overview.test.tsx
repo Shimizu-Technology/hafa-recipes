@@ -381,14 +381,20 @@ describe("the baby's details, read from Edit details", () => {
     await mount(mia());
     expect(groups()[1].map((row) => [row.title, row.detail])).toEqual([["Usual formula bottle", "Not set"]]);
   });
+  it.each([[40, "oz"], [0, "ml"], [NaN, "ml"]] as const)("treats a usual bottle of %s %s as unset", async (amount, unit) => {
+    const child = mia({ name: "Bean", details: { bottle: { amount, unit } } });
+    setup(child);
+    await mount(child);
+    expect(groups()[1].map((row) => [row.title, row.detail])).toEqual([["Usual formula bottle", "Not set"]]);
+  });
   it("wraps every line at large text", async () => {
     const child = mia({ details });
     setup(child); m.fontScale = 1.4;
     await mount(child);
     expect(groups()[1].every((row) => row.detailLines === undefined)).toBe(true);
   });
-  it("before the birth, shows the due date only", async () => {
-    const expecting = mia({ birth_date: null, due_date: "2027-01-20", details: { sex: "boy" } });
+  it("before the birth, shows the due date and sex and hides born-only details", async () => {
+    const expecting = mia({ name: "Bean", birth_date: null, due_date: "2027-01-20", details: { ...details, sex: "boy" } });
     setup(expecting);
     await mount(expecting);
     expect(groups()[1].map((row) => [row.title, row.detail])).toEqual([["Due date", "Jan 20, 2027"], ["Girl or boy", "Boy"]]);
