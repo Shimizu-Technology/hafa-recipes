@@ -117,6 +117,7 @@ READERS = {
     "changes": "/changes, which returns child_response",
     "push_worker": "Expo's own ticket `details`",
     "family_news": "a birth's time, on the recipient's own Today; never a lock screen or a model",
+    "ask_profile": "Ask's allow-list of profile answers, which leaves the doctor and the hospital papers out",
     "today": "a shared Today save's reply to the app, which is child_response",
 }
 
