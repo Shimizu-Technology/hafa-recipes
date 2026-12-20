@@ -41,6 +41,20 @@ it("reads a rolling 24 hours again as the window moves, but only while the app i
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(careStats()).toHaveBeenCalledTimes(2);
 });
+it("says it's reading again when its range comes back, while it still has the old answer", async () => {
+  await mount(rolling);
+  expect(shown.reading).toBe(false);
+  const show = (choice: StatsChoice | null) => act(async () => { renderer!.update(<Probe choice={choice} />); });
+  await show(null);
+  expect(shown.reading).toBe(false);
+  let arrive = (_: unknown) => {};
+  careStats().mockImplementationOnce(() => new Promise((resolve) => { arrive = resolve; }));
+  await act(async () => { vi.setSystemTime(new Date("2026-11-04T04:20:00Z")); });
+  await show(rolling);
+  expect(shown).toMatchObject({ loading: false, reading: true, fetchedAt: new Date("2026-11-04T04:14:00Z") });
+  await act(async () => arrive(answer([day("2026-11-04", true)], "24h")));
+  expect(shown).toMatchObject({ reading: false, fetchedAt: new Date("2026-11-04T04:20:00Z") });
+});
 it("leaves calendar ranges alone between reads", async () => {
   await mount(seven);
   await act(async () => { await vi.advanceTimersByTimeAsync(300_000); });

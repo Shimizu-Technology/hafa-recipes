@@ -165,9 +165,9 @@ const time = (iso: string) => new Date(iso).getTime();
  * never adds them in, since this phone can't tell what the API already has. One kept on this phone on purpose isn't waiting.
  */
 export function waitingEntries(state: DeviceState, childId: string | null, stats: CareStats, timeZone?: string | null) {
-  const from = time(stats.range.start),
+  const from = time(stats.range.start), last = stats.days.at(-1),
     // A rolling range keeps moving, so what's been logged since it was read belongs to it too.
-    to = stats.range.kind === "24h" ? Infinity : time(dayRange(stats.days[stats.days.length - 1].date, timeZone).to),
+    to = stats.range.kind === "24h" ? Infinity : time(last ? dayRange(last.date, timeZone).to : stats.range.end),
     // Her own logs have no baby, and count whichever baby is on screen. Nothing else of that kind is added up.
     mine = (row: BabyRecord) => row.kind === "custom" ? !row.child_id && trackerFor(row)?.about === "her" : row.child_id === childId,
     inside = (row?: BabyRecord) => !!row && statKinds.includes(row.kind) && mine(row) && time(row.occurred_at) < to
@@ -210,6 +210,7 @@ export function last24(stats: CareStats) {
       feeding.breast_minutes > 0 && `${duration(feeding.breast_minutes)} nursing`,
       diapers.count > 0 && `${diapers.pee} pee`,
       diapers.count > 0 && `${diapers.poo} poo`,
+      diapers.dry > 0 && `${diapers.dry} dry`,
       sleep.total_minutes > 0 && `${duration(sleep.total_minutes)} of sleep${longest}`,
       contractions.count > 0 && n(contractions.count, "contraction"),
       kicks.sessions > 0 && `${n(kicks.movements, "movement")} in ${n(kicks.sessions, "kick count")}`,

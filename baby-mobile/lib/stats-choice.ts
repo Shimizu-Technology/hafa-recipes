@@ -60,13 +60,23 @@ export function stepView(view: StatsView, today: string, by: -1 | 1): StatsView 
   return viewAround(view.unit, addDays(view.day && view.day < today ? view.day : today, by * unitDays[view.unit]), today);
 }
 
+/**
+ * Both ends of days all in one past year, with the year once: "Nov 22 – Dec 21, 2025", or "Dec 21–27, 2025" in one month.
+ * A phone that writes the day first has both dates whole.
+ */
+function pastDates(from: string, to: string) {
+  const say = (key: string, how: Intl.DateTimeFormatOptions) => keyDate(key).toLocaleDateString(undefined, how),
+    month = `${say(to, { month: "short" })} `, start = say(from, { month: "short", day: "numeric" }), end = say(to, { month: "short", day: "numeric", year: "numeric" });
+  return from.slice(0, 7) === to.slice(0, 7) && end.startsWith(month) ? `${start}–${end.slice(month.length)}` : `${start} – ${end}`;
+}
 /** The stepper's words: "Yesterday" over "Sat, Dec 19", "Last 7 days" over "Dec 14 – Dec 20". */
 export function viewTitle(view: Exclude<StatsView, { unit: "custom" }>, today: string) {
   const { from, to } = viewDays(view, today), year = (key: string) => (key.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" as const }),
     short = (key: string) => keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric", ...year(key) }),
     size = unitDays[view.unit], latest = to === today;
   if (view.unit !== "day") {
-    const dates = `${short(from)} – ${short(to)}`, said = `${short(from)} to ${short(to)}`;
+    const past = from.slice(0, 4) === to.slice(0, 4) && to.slice(0, 4) !== today.slice(0, 4),
+      dates = past ? pastDates(from, to) : `${short(from)} – ${short(to)}`, said = `${short(from)} to ${short(to)}`;
     return latest ? { title: `Last ${size} days`, detail: dates, spoken: `Last ${size} days, ${said}`, note: `Today so far, and the ${size - 1} days before` }
       : { title: dates, detail: `${size} days`, spoken: `${size} days, ${said}`, note: `${size} whole days` };
   }

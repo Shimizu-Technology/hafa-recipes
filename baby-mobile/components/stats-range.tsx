@@ -41,6 +41,8 @@ export function StatsRangePicker({ today, label = "Stats range", onChoose, selec
   </View>;
 }
 
+/** The date stops growing here, as the view switch above it does, so it still fits between the arrows on a small phone. */
+const dateLimit = 1.6;
 /** ‹ Yesterday ›. Its height and arrows hold still whatever the date says, so quick taps on ‹ keep landing on ‹ (UI-07). */
 function Stepper({ view, today, choose }: { view: Exclude<StatsView, { unit: "custom" }>; today: string; choose: (view: StatsView) => void }) {
   const c = useColors(), [picking, setPicking] = useState(false), words = viewTitle(view, today), latest = atLatest(view, today), span = spans[view.unit],
@@ -58,8 +60,8 @@ function Stepper({ view, today, choose }: { view: Exclude<StatsView, { unit: "cu
       <PressTarget accessibilityRole="button" accessibilityLabel={words.spoken} accessibilityHint="Chooses another date" accessibilityLiveRegion="polite" onPress={() => setPicking(true)}
         style={{ flex: 1, minHeight: 56, paddingVertical: 8, alignItems: "center", justifyContent: "center" }}>
         {/* One line each, shrinking to fit, so a long date is as tall as "Today". */}
-        <Copy fit numeric kind="label" align="center">{words.title}</Copy>
-        <Copy fit numeric kind="small" tone="muted" align="center">{words.detail}</Copy>
+        <Copy fit numeric limit={dateLimit} kind="label" align="center">{words.title}</Copy>
+        <Copy fit numeric limit={dateLimit} kind="small" tone="muted" align="center">{words.detail}</Copy>
       </PressTarget>
       {arrow(1)}
     </View>
