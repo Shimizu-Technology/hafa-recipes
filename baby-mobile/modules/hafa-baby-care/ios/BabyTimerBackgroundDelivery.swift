@@ -8,7 +8,7 @@ final class BabyTimerBackgroundDelivery: NSObject, URLSessionTaskDelegate {
   static let identifier = "com.shimizutechnology.hafababy.care-feed"
   private let store = BabyCareStore.shared
   private var uploads: [String: URLSessionUploadTask] = [:]
-  private var completionHandler: (() -> Void)?
+  private var completionHandlers: [() -> Void] = []
   private var settlement: Task<Void, Never>?
 
   private lazy var session: URLSession = {
@@ -21,13 +21,6 @@ final class BabyTimerBackgroundDelivery: NSObject, URLSessionTaskDelegate {
     return URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
   }()
 
-  private func bodyURL(_ claim: String) throws -> URL {
-    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BabyCareShared.appGroup) else {
-      throw BabyCareError.appGroupUnavailable
-    }
-    return container.appendingPathComponent("care-feed-\(claim).json")
-  }
-
   func schedule() {
     let claim = UUID().uuidString
     guard case .tap(let tap, let care, let token) = try? store.claimNext(claim: claim, now: .now(), background: true) else { return }
@@ -37,8 +30,7 @@ final class BabyTimerBackgroundDelivery: NSObject, URLSessionTaskDelegate {
         throw BabyCareError.invalidBaseURL
       }
       request.httpBody = nil
-      let file = try bodyURL(claim)
-      try body.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      let file = try store.writeUploadBody(body, tap: tap.id, claim: claim)
       let task = session.uploadTask(with: request, fromFile: file)
       task.taskDescription = "\(tap.id):\(claim)"
       task.earliestBeginDate = tap.backgroundStart(at: .now())
@@ -76,6 +68,8 @@ final class BabyTimerBackgroundDelivery: NSObject, URLSessionTaskDelegate {
           matches($0, tap: tap, claim: claim)
         })
       else { return false }
+      guard BabyCarePendingTap.canCancelUpload(state: task.state, bytesSent: task.countOfBytesSent,
+                                               earliestBeginDate: task.earliestBeginDate) else { return false }
       task.cancel()
       return true
     })) ?? nil
@@ -84,28 +78,32 @@ final class BabyTimerBackgroundDelivery: NSObject, URLSessionTaskDelegate {
   /// Recover after an app launch. The delegate normally clears claims, but a task may have vanished after a crash.
   /// Session changes, access purges and explicit discards also remove a transfer's authority to send.
   func reconcile() async {
-    let captured = (try? store.pending(strict: true).filter { $0.backgroundScheduled == true }) ?? []
+    let captured = (try? store.activeUploads()) ?? []
     let tasks = await session.allTasks
-    guard let state = try? store.state(), let pending = try? store.pending(strict: true) else { return }
+    defer { try? store.sweepUploadBodies() }
+    guard let pending = try? store.activeUploads() else {
+      for task in tasks { task.cancel() }
+      for task in uploads.values { task.cancel() }
+      return
+    }
     for task in tasks {
-      guard let (id, claim) = taskKey(task, pending: pending), pending.contains(where: {
-        $0.id == id && $0.claim == claim && $0.identity == state.session?.identity && $0.binding == state.session?.binding
-      }) else {
+      if !pending.contains(where: { tap in
+        tap.claim.map { matches(task, tap: tap, claim: $0) } ?? false
+      }) {
         task.cancel()
-        continue
       }
     }
+    for (claim, task) in uploads where !pending.contains(where: { $0.claim == claim }) { task.cancel() }
     for tap in captured {
       guard let claim = tap.claim, uploads[claim] == nil,
         !tasks.contains(where: { matches($0, tap: tap, claim: claim) })
       else { continue }
       try? store.release(tap.id, claim: claim, error: nil, attempted: false)
-      if let file = try? bodyURL(claim) { try? FileManager.default.removeItem(at: file) }
     }
   }
 
   func reconnect(_ handler: @escaping () -> Void) {
-    completionHandler = handler
+    completionHandlers.append(handler)
     _ = session
   }
 
@@ -128,13 +126,20 @@ final class BabyTimerBackgroundDelivery: NSObject, URLSessionTaskDelegate {
   }
 
   private func completed(_ task: URLSessionTask, error: Error?) {
+    defer { try? store.sweepUploadBodies() }
     let pending = (try? store.pending(strict: true)) ?? []
-    guard let (id, claim) = taskKey(task, pending: pending) else { return }
+    let undone = (try? store.state())?.undoneFeedUploads ?? []
+    guard let (id, claim) = taskKey(task, pending: pending + undone) else { return }
     uploads.removeValue(forKey: claim)
-    if let file = try? bodyURL(claim) { try? FileManager.default.removeItem(at: file) }
+    let responseStatus = (task.response as? HTTPURLResponse)?.statusCode
+    let accepted = responseStatus.map { (200..<300).contains($0) } ?? false
+    if let undone = try? store.resolveUndoneUpload(id, claim: claim, succeeded: accepted) {
+      if accepted, let record = undone.feedTap?.recordId { settle(record, refresh: true, advance: true) }
+      return
+    }
     guard let tap = pending.first(where: { $0.id == id && $0.claim == claim }),
       let record = tap.feedTap?.recordId else { return }
-    let status = error == nil ? (task.response as? HTTPURLResponse)?.statusCode : nil
+    let status = error == nil || accepted ? responseStatus : nil
     var advance = false, refresh = false
     switch status {
     case (200..<300)?:
@@ -153,6 +158,10 @@ final class BabyTimerBackgroundDelivery: NSObject, URLSessionTaskDelegate {
       let cancelled = (error as? URLError)?.code == .cancelled
       try? store.release(id, claim: claim, error: cancelled ? nil : "Waiting to sync", attempted: !cancelled)
     }
+    settle(record, refresh: refresh, advance: advance)
+  }
+
+  private func settle(_ record: String, refresh: Bool, advance: Bool) {
     let preceding = settlement
     settlement = Task {
       await preceding?.value
@@ -164,11 +173,11 @@ final class BabyTimerBackgroundDelivery: NSObject, URLSessionTaskDelegate {
 
   nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
     MainActor.assumeIsolated {
-      let handler = completionHandler, settling = settlement
-      completionHandler = nil
+      let handlers = completionHandlers, settling = settlement
+      completionHandlers.removeAll()
       Task {
         await settling?.value
-        handler?()
+        handlers.forEach { $0() }
       }
     }
   }

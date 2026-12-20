@@ -128,8 +128,88 @@ struct BabyTimerTests {
       }
       try check(cancelled == "upload" && Set(undone?.map(\.id) ?? []) == [held.tap.id, queuedPause.id] && scheduled.pending().isEmpty,
                 "Juniper can undo the scheduled Start and its dependent Pause at the end of the window")
-      try scheduled.complete(held.tap.id)
-      try check(scheduled.feedTaps().isEmpty, "a late background callback can't acknowledge Juniper's undone tap")
+      _ = try scheduled.resolveUndoneUpload(held.tap.id, claim: "upload", succeeded: false)
+      try check(scheduled.feedTaps().isEmpty && scheduled.state().undoneFeedUploads?.isEmpty == true,
+                "a canceled upload clears the Undo receipt without acknowledging the tap")
+
+      let jumped = try store("juniper-background-clock")
+      let jumpStop = try jumped.enqueueFeedAction(recordId: "r1", action: "finish", now: start)!
+      let beforeJump = BabyCareInstant(date: start, boot: "another-boot", uptime: 0)
+      guard case .tap = try jumped.claimNext(claim: "jump", now: beforeJump, background: true)
+      else { throw NSError(domain: "Stop scheduled before the clock jumps", code: 1) }
+      let afterJump = BabyCareInstant(date: start.addingTimeInterval(60), boot: beforeJump.boot, uptime: 1)
+      let jumpedUndo = try jumped.undoFeedTap(id: jumpStop.id, now: afterJump) { _ in true }
+      try check(jumpedUndo == nil && jumped.pending().first?.id == jumpStop.id,
+                "Undo refuses a scheduled Stop when the wall clock jumps past the hold but uptime hasn't")
+
+      let uploading = try store("juniper-background-bytes")
+      let uploadAt = at("2026-12-06T03:13:00Z")
+      let uploadStop = try uploading.enqueueFeedAction(recordId: "r1", action: "finish", now: uploadAt)!
+      guard case .tap = try uploading.claimNext(claim: "bytes", now: .wall(uploadAt), background: true)
+      else { throw NSError(domain: "Stop scheduled with a task", code: 1) }
+      let late = uploadAt.addingTimeInterval(9.9), earliest = uploadAt.addingTimeInterval(10.5)
+      let sentBytes = try uploading.undoFeedTap(id: uploadStop.id, now: .wall(late)) { _ in
+        BabyCarePendingTap.canCancelUpload(state: .running, bytesSent: 1, earliestBeginDate: earliest, now: late)
+      }
+      try check(sentBytes == nil && uploading.pending().first?.id == uploadStop.id, "Undo refuses a Stop already uploading")
+      let refusal = try uploading.state()
+      guard case .glance(let refused) = BabyCareTimeline.content(at: late, state: refusal, pending: try uploading.pending())
+      else { throw NSError(domain: "widget has a refusal to show", code: 1) }
+      try check(refused.feedUndo == nil && BabyCareWords.note(refused) == BabyCareShared.feedUndoTooLate,
+                "the widget drops the refused Undo button and directs the parent to Håfa Baby")
+      try check(BabyCarePendingTap.canCancelUpload(state: .running, bytesSent: 0, earliestBeginDate: earliest, now: late),
+                "a scheduled upload with zero bytes sent can still be canceled near the end of the window")
+      for (state, date) in [(URLSessionTask.State.completed, earliest), (.running, nil), (.running, late.addingTimeInterval(0.25))] {
+        try check(!BabyCarePendingTap.canCancelUpload(state: state, bytesSent: 0, earliestBeginDate: date, now: late),
+                  "Undo needs a running task with a known start more than a quarter second away")
+      }
+
+      let cleanup = try store("juniper-upload-cleanup")
+      let cleanupRoot = folder.appendingPathComponent("juniper-upload-cleanup")
+      let cleanupStop = try cleanup.enqueueFeedAction(recordId: "r1", action: "finish", now: start)!
+      let claim = UUID().uuidString
+      guard case .tap = try cleanup.claimNext(claim: claim, now: .wall(start), background: true)
+      else { throw NSError(domain: "Stop scheduled for file protection", code: 1) }
+      let body = Data("{}".utf8)
+      let file = try cleanup.writeUploadBody(body, tap: cleanupStop.id, claim: claim)
+      let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+      try check(file.path == cleanupRoot.appendingPathComponent("care-feed-\(claim).json").path &&
+        (attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600 && Data(contentsOf: file) == body,
+        "the upload body lives in the protected care directory and is 0600")
+      let orphan = cleanupRoot.appendingPathComponent("care-feed-orphan.json")
+      try body.write(to: orphan)
+      try cleanup.sweepUploadBodies()
+      try check(FileManager.default.fileExists(atPath: file.path) && !FileManager.default.fileExists(atPath: orphan.path),
+                "reconcile keeps active bodies and sweeps orphaned files")
+      let stateFile = cleanupRoot.appendingPathComponent(BabyCareShared.stateFile)
+      let savedState = try Data(contentsOf: stateFile)
+      try Data("broken".utf8).write(to: stateFile)
+      do {
+        _ = try cleanup.activeUploads()
+        try check(false, "unreadable state must throw to the task-cancel path")
+      } catch is DecodingError {}
+      try cleanup.sweepUploadBodies()
+      try check(!FileManager.default.fileExists(atPath: file.path), "unreadable state gives no upload body authority")
+      try savedState.write(to: stateFile)
+      let pendingFile = cleanupRoot.appendingPathComponent(BabyCareShared.pendingFile)
+      let savedPending = try Data(contentsOf: pendingFile)
+      try Data("broken".utf8).write(to: pendingFile)
+      do {
+        _ = try cleanup.activeUploads()
+        try check(false, "unreadable pending taps must throw to the task-cancel path")
+      } catch is DecodingError {}
+      try savedPending.write(to: pendingFile)
+      _ = try cleanup.writeUploadBody(body, tap: cleanupStop.id, claim: claim)
+      _ = try cleanup.clearSession()
+      try check(!FileManager.default.fileExists(atPath: file.path), "sign-out sweeps bodies even after the queue is gone")
+      try cleanup.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshot(),
+                            owner: "leon", installation: "install-1")
+      let evictedStop = try cleanup.enqueueFeedAction(recordId: "r1", action: "finish", now: start)!
+      guard case .tap = try cleanup.claimNext(claim: claim, now: .wall(start), background: true)
+      else { throw NSError(domain: "Stop scheduled before eviction", code: 1) }
+      _ = try cleanup.writeUploadBody(body, tap: evictedStop.id, claim: claim)
+      try check(try cleanup.evictForeign(owner: "another-owner") && !FileManager.default.fileExists(atPath: file.path),
+                "eviction also sweeps the old account's bodies")
 
       let ordered = try store("juniper-background-order", snapshot(showName: true, label: "Juniper"))
       let feeding = try ordered.enqueueFeedStart(now: start)!
@@ -863,6 +943,10 @@ struct BabyTimerTests {
       }
       try check(held.feedUndo == BabyCareFeedUndo(tapId: stop.id, action: "finish", side: nil, at: clock) && !held.feeding, "Feed stopped, with Undo")
       try check(BabyCareWords.fed(held.feedUndo!) == "Feed stopped" && BabyCareWords.spokenUndo(held.feedUndo!) == "Undo stopping the feed", "its words")
+      guard case .tap = try care.claimNext(claim: "scheduled-stop", now: .wall(clock), background: true),
+        case .glance(let scheduled) = BabyCareTimeline.content(at: clock.addingTimeInterval(1), state: try care.state(), pending: try care.pending())
+      else { return try check(false, "scheduled widget Stop") }
+      try check(scheduled.feedUndo == held.feedUndo && !scheduled.feeding, "the medium widget keeps Undo after scheduling the Stop upload")
       guard case .glance(let over) = BabyCareTimeline.content(at: clock.addingTimeInterval(10), state: try care.state(), pending: try care.pending()) else {
         return try check(false, "glance")
       }
@@ -876,11 +960,25 @@ struct BabyTimerTests {
       }
       try check(both.undo != nil && both.feedUndo == nil, "one Undo, the newer tap's")
       // Undone: the feed is running again on the widget.
-      _ = try care.undoFeedTap(id: stop.id, now: .wall(clock.addingTimeInterval(4)))
+      _ = try care.undoFeedTap(id: stop.id, now: .wall(clock.addingTimeInterval(4))) { _ in true }
       guard case .glance(let undone) = BabyCareTimeline.content(at: clock.addingTimeInterval(5), state: try care.state(), pending: try care.pending()) else {
         return try check(false, "glance")
       }
       try check(undone.feeding && undone.feedingRecordId == "r1", "running again after Undo")
+      let relaunched = BabyCareStore(directory: folder.appendingPathComponent("widget-undo"), tokens: Tokens())
+      let confirmedAt = clock.addingTimeInterval(5)
+      try check(try relaunched.resolveUndoneUpload(stop.id, claim: "wrong-claim", succeeded: true, now: confirmedAt) == nil,
+                "only the original upload's completion can reconcile the Undo")
+      let accepted = try relaunched.resolveUndoneUpload(stop.id, claim: "scheduled-stop", succeeded: true, now: confirmedAt)
+      try check(accepted?.id == stop.id && relaunched.pending().map(\.kind) == [.log] && relaunched.runningFeed(now: confirmedAt) == nil,
+                "a late successful POST survives relaunch and ends the feed without requeueing the Stop")
+      guard case .glance(let reconciled) = BabyCareTimeline.content(at: confirmedAt, state: try relaunched.state(),
+                                                                   pending: try relaunched.pending())
+      else { return try check(false, "reconciled widget") }
+      try check(!reconciled.feeding && BabyCareWords.note(reconciled) == BabyCareShared.feedUndoTooLate,
+                "the widget matches the accepted Stop")
+      try check(try relaunched.resolveUndoneUpload(stop.id, claim: "scheduled-stop", succeeded: true, now: confirmedAt) == nil,
+                "a duplicate completion doesn't settle the same Undo twice")
       let switched = BabyCareFeedUndo(tapId: "t", action: "switch", side: "right", at: clock)
       try check(BabyCareWords.fed(switched) == "Switched to Right" && BabyCareWords.fed(BabyCareFeedUndo(tapId: "t", action: "start", side: nil, at: clock)) == "Feed started",
                 "switch and start words")
@@ -975,6 +1073,13 @@ struct BabyTimerTests {
       try care.enqueueFeedAction(recordId: "r1", action: "finish", now: now)
       try check(!BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: .wall(now.addingTimeInterval(5))), "the head held for Undo: no fetch")
       try check(BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: .wall(now.addingTimeInterval(10))), "once the hold is over, it fetches")
+      guard case .tap = try care.claimNext(claim: "scheduled-stop", now: .wall(now), background: true)
+      else { return try check(false, "Stop scheduled") }
+      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: .wall(now.addingTimeInterval(10))),
+                "a fresh snapshot doesn't need a fetch while the scheduled head still owns its claim")
+      let expiredClaim = BabyCareInstant(date: now.addingTimeInterval(60), boot: "wall-clock-only", uptime: 60)
+      try check(BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: expiredClaim),
+                "a lapsed claim can be recovered by a fetch")
       let diaper = try store("needs-fetch-diaper")
       try diaper.enqueueDiaper(type: "wet", now: now)
       try check(BabyCareTimeline.needsFetch(try diaper.state(), pending: try diaper.pending(), now: .wall(now)), "an unheld tap fetches at once")

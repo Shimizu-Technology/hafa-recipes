@@ -31,6 +31,7 @@ enum BabyCareShared {
   static let undoReach: TimeInterval = 15 * 60
   /// How long the widget says "Too late to undo" after the API refused an undo.
   static let tooLateShown: TimeInterval = 60
+  static let feedUndoTooLate = "Too late to undo. Fix it in Håfa Baby."
   /// A second widget tap of the same diaper type this soon after one is a double tap, not another diaper.
   static let diaperRepeatWindow: TimeInterval = 5
   /// How far ahead of this phone's clock a confirmation may be (the API's clock, or a phone set slightly behind).
@@ -351,6 +352,9 @@ struct BabyCareState: Codable, Hashable {
   var localFeedIds: Set<String>?
   var appFeeds: [BabyAppFeed]?
   var unobserved: [BabyCareSentFeedTap]?
+  /// Canceled uploads stay identifiable until URLSession delivers their final result, even after relaunch.
+  var undoneFeedUploads: [BabyCarePendingTap]?
+  var feedUndoRefusal: BabyCareFeedUndoRefusal?
 
   // A later action in the app replaces Switch Undo, just as a later Lock Screen tap does.
   // The switch itself stays queued and still counts towards the time on each side.
@@ -359,6 +363,16 @@ struct BabyCareState: Codable, Hashable {
       let app = appFeeds?.first(where: { $0.binding == pending.binding && $0.recordId == tap.recordId }),
       let latest = app.latest else { return false }
     return app.included.contains(tap.actionId) && latest != tap.actionId
+  }
+}
+
+struct BabyCareFeedUndoRefusal: Codable, Hashable {
+  var tapId: String
+  var at: Date
+
+  func visible(at date: Date) -> Bool {
+    let age = date.timeIntervalSince(at)
+    return age >= 0 && age < BabyCareShared.tooLateShown
   }
 }
 
@@ -444,6 +458,11 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
   /// Give an Undo received at the end of the visible window time to cancel the scheduled upload.
   func backgroundStart(at now: BabyCareInstant) -> Date? {
     holdRemaining(at: now).map { now.date.addingTimeInterval($0 + 0.5) }
+  }
+
+  static func canCancelUpload(state: URLSessionTask.State, bytesSent: Int64, earliestBeginDate: Date?, now: Date = Date()) -> Bool {
+    guard state == .running, bytesSent == 0, let earliestBeginDate else { return false }
+    return earliestBeginDate.timeIntervalSince(now) > 0.25
   }
 
   /// A queued log's client ID, the record ID the API saves it under. Nil for any other tap.
@@ -647,9 +666,12 @@ final class BabyCareStore: @unchecked Sendable {
   /// An empty 0600 file, protected and checked, then filled, then renamed over the old one. Nothing is ever readable
   /// unprotected, and a protection that can't be set leaves the old file as it was.
   private func write<T: Encodable>(_ value: T, _ name: String) throws {
+    try writeProtected(encoder.encode(value), name)
+  }
+
+  private func writeProtected(_ data: Data, _ name: String) throws {
     let folder = try directory(), url = folder.appendingPathComponent(name)
     let temporary = folder.appendingPathComponent(".\(name).\(UUID().uuidString).tmp")
-    let data = try encoder.encode(value)
     let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
     guard descriptor >= 0 else { throw POSIXError(.EIO) }
     close(descriptor)
@@ -672,6 +694,11 @@ final class BabyCareStore: @unchecked Sendable {
   }
 
   private func readState() throws -> BabyCareState { try read(BabyCareState.self, BabyCareShared.stateFile, empty: BabyCareState()) }
+  private func readStateStrictly() throws -> BabyCareState {
+    let url = try directory().appendingPathComponent(BabyCareShared.stateFile)
+    guard FileManager.default.fileExists(atPath: url.path) else { return BabyCareState() }
+    return try decoder.decode(BabyCareState.self, from: Data(contentsOf: url))
+  }
   private func readPending() throws -> [BabyCarePendingTap] { try read([BabyCarePendingTap].self, BabyCareShared.pendingFile, empty: []) }
   /// For counting what she'd lose: a queue file that's there but can't be read or decoded throws, never reads as empty.
   private func readPendingStrictly() throws -> [BabyCarePendingTap] {
@@ -681,6 +708,51 @@ final class BabyCareStore: @unchecked Sendable {
   }
   private func writePending(_ pending: [BabyCarePendingTap]) throws {
     if pending.isEmpty { try remove(BabyCareShared.pendingFile) } else { try write(pending, BabyCareShared.pendingFile) }
+  }
+
+  /// Only claims still authorized by the current session can keep a background upload alive.
+  private func readActiveUploads() throws -> [BabyCarePendingTap] {
+    let state = try readStateStrictly(), pending = try readPendingStrictly()
+    guard let session = state.session, !state.requiresReconnect else { return [] }
+    return pending.filter { $0.backgroundScheduled == true && $0.claim != nil && $0.identity == session.identity && $0.binding == session.binding }
+  }
+
+  func activeUploads() throws -> [BabyCarePendingTap] {
+    try withFileLock { try readActiveUploads() }
+  }
+
+  private static func uploadBodyName(_ claim: String) -> String { "care-feed-\(claim).json" }
+
+  func writeUploadBody(_ body: Data, tap id: String, claim: String) throws -> URL {
+    try withFileLock {
+      guard UUID(uuidString: claim) != nil,
+        try readActiveUploads().contains(where: { $0.id == id && $0.claim == claim }) else { throw BabyCareError.wrongBinding }
+      let name = Self.uploadBodyName(claim)
+      try writeProtected(body, name)
+      return try directory().appendingPathComponent(name)
+    }
+  }
+
+  private func removeUploadBodies(keeping claims: [BabyCarePendingTap]) throws {
+    let names = Set(claims.compactMap(\.claim).map(Self.uploadBodyName))
+    let folder = try directory()
+    // Builds before this one wrote to the App Group root.
+    let folders = fixedDirectory == nil ? [folder, folder.deletingLastPathComponent()] : [folder]
+    var firstError: Error?
+    for folder in folders {
+      do {
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        for file in files where file.lastPathComponent.hasPrefix("care-feed-") &&
+          file.pathExtension == "json" && !names.contains(file.lastPathComponent) {
+          do { try FileManager.default.removeItem(at: file) } catch { if firstError == nil { firstError = error } }
+        }
+      } catch { if firstError == nil { firstError = error } }
+    }
+    if let firstError { throw firstError }
+  }
+
+  func sweepUploadBodies() throws {
+    try withFileLock { try removeUploadBodies(keeping: (try? readActiveUploads()) ?? []) }
   }
   /// The session, with the Keychain token only when it's the one the session was configured with.
   private func readSession() throws -> (BabyCareState, BabyCareSession, String)? {
@@ -773,6 +845,7 @@ final class BabyCareStore: @unchecked Sendable {
         evicted = true
         try writePending(mine)
       }
+      step { try removeUploadBodies(keeping: ((try? readActiveUploads()) ?? []).filter { $0.identity.owner == owner }) }
       return (evicted, token, failure)
     }
   }
@@ -815,13 +888,16 @@ final class BabyCareStore: @unchecked Sendable {
       let recentLogs = held == identity ? current.recentLogs?.filter { $0.identity == identity && $0.binding == snapshot.binding } : nil
       // And the feed taps the API took, so a renewal doesn't let the app's older rows undo them on the Lock Screen.
       let sentFeedTaps = held == identity ? current.sentFeedTaps?.filter { $0.identity == identity && $0.binding == snapshot.binding } : nil
+      let sameBinding = held == identity && current.session?.binding == snapshot.binding
       try write(BabyCareState(snapshot: snapshot, session: BabyCareSession(apiBaseUrl: apiBaseURL, binding: snapshot.binding, identity: identity,
                                                                             credential: credential, tokenVersion: BabyCareShared.version(of: token),
                                                                             showChildName: snapshot.showChildName),
                               recentLogs: recentLogs, sentFeedTaps: sentFeedTaps,
-                              localFeedIds: held == identity && current.session?.binding == snapshot.binding ? current.localFeedIds : nil,
-                              appFeeds: held == identity && current.session?.binding == snapshot.binding ? current.appFeeds : nil,
-                              unobserved: held == identity ? current.unobserved?.filter { $0.binding == snapshot.binding } : nil), BabyCareShared.stateFile)
+                              localFeedIds: sameBinding ? current.localFeedIds : nil,
+                              appFeeds: sameBinding ? current.appFeeds : nil,
+                              unobserved: held == identity ? current.unobserved?.filter { $0.binding == snapshot.binding } : nil,
+                              undoneFeedUploads: sameBinding ? current.undoneFeedUploads : nil,
+                              feedUndoRefusal: sameBinding ? current.feedUndoRefusal : nil), BabyCareShared.stateFile)
     }
   }
 
@@ -993,23 +1069,32 @@ final class BabyCareStore: @unchecked Sendable {
     }
   }
 
-  /// Undo of a feed Start, Switch or Stop from the widget or the Lock Screen (M4): taken out of the queue while it's
-  /// still held, so nothing ever reaches the API. Undoing a Start takes the Switch and Stop queued after it too. Nil when
-  /// it's gone, sent, being sent or past its hold: the API has it, and the fix is in the app, as for a finish there.
+  /// Take a feed Start, Switch or Stop out of the queue while its Undo is still safe. Undoing a Start also takes the
+  /// actions queued after it. A scheduled upload must still be inside the wall-clock hold used by URLSession.
   /// Returns what was taken out, the tap first.
-  func undoFeedTap(id: String, now: BabyCareInstant = .now(),
+  func undoFeedTap(id: String, now clock: @autoclosure () -> BabyCareInstant = .now(),
                    cancelUpload: (BabyCarePendingTap) -> Bool = { _ in false }) throws -> [BabyCarePendingTap]? {
     try withFileLock {
       var state = try readState()
       guard let session = state.session else { return nil }
-      let pending = try readPending()
-      guard let tap = pending.first(where: { $0.id == id && $0.identity == session.identity }), tap.feedTap != nil,
-        tap.heldForUndo(at: now) else { return nil }
+      let pending = try readPendingStrictly()
+      let now = clock()
+      func tooLate() throws -> [BabyCarePendingTap]? {
+        state.feedUndoRefusal = BabyCareFeedUndoRefusal(tapId: id, at: now.date)
+        try write(state, BabyCareShared.stateFile)
+        return nil
+      }
+      guard let tap = pending.first(where: { $0.id == id && $0.identity == session.identity && $0.binding == session.binding }),
+        tap.feedTap != nil, tap.heldForUndo(at: now) else { return try tooLate() }
       let record = tap.feedStart?.recordId
-      let taken = pending.filter { $0.id == id || (record != nil && $0.identity == tap.identity && $0.feedAction?.recordId == record) }
-      // Only the head can have a scheduled upload. Cancel it before removing the tap, while the hold still keeps it off the wire.
-      if taken.contains(where: { ($0.claim != nil && $0.backgroundScheduled != true) || $0.attempts > 0 }) { return nil }
-      if let scheduled = taken.first(where: { $0.backgroundScheduled == true }), !cancelUpload(scheduled) { return nil }
+      let taken = pending.filter { $0.id == id ||
+        (record != nil && $0.identity == tap.identity && $0.binding == tap.binding && $0.feedAction?.recordId == record) }
+      if taken.contains(where: { ($0.claim != nil && $0.backgroundScheduled != true) || $0.attempts > 0 }) { return try tooLate() }
+      let before = state
+      if let scheduled = taken.first(where: { $0.backgroundScheduled == true }) {
+        guard scheduled.heldForUndo(at: now.date), cancelUpload(scheduled) else { return try tooLate() }
+        state.undoneFeedUploads = (state.undoneFeedUploads ?? []) + [scheduled]
+      }
       var kept = pending.filter { candidate in !taken.contains { $0.id == candidate.id } }
       // The feed's next Switch or Stop now follows what came before this one: the side before it is this tap's (#954).
       if let action = tap.feedAction, let position = pending.firstIndex(where: { $0.id == id }),
@@ -1025,8 +1110,8 @@ final class BabyCareStore: @unchecked Sendable {
         feeds[index].latest = nil
         feeds[index].side = tap.sideBefore ?? (action.side == "left" ? "right" : "left")
         state.appFeeds = feeds
-        try write(state, BabyCareShared.stateFile)
       }
+      if state != before { try write(state, BabyCareShared.stateFile) }
       try writePending(kept)
       return taken
     }
@@ -1326,6 +1411,40 @@ final class BabyCareStore: @unchecked Sendable {
     }
   }
 
+  /// Consume the result of a canceled upload. A late success is a receipt, and must never requeue the undone tap.
+  func resolveUndoneUpload(_ id: String, claim: String, succeeded: Bool, now: Date = Date()) throws -> BabyCarePendingTap? {
+    try withFileLock {
+      var state = try readState()
+      guard let tap = state.undoneFeedUploads?.first(where: {
+        $0.id == id && $0.claim == claim && $0.identity == state.session?.identity && $0.binding == state.session?.binding
+      }) else { return nil }
+      state.undoneFeedUploads?.removeAll { $0.id == id && $0.claim == claim }
+      // A failed queue write during Undo leaves the tap in the ordinary completion path.
+      let pending = try readPendingStrictly()
+      let removed = !pending.contains { $0.id == id }
+      if removed, succeeded, let feed = tap.feedTap {
+        Self.acknowledgeFeed(tap, feed: feed, state: &state, now: now)
+        state.feedUndoRefusal = BabyCareFeedUndoRefusal(tapId: id, at: now)
+      }
+      try write(state, BabyCareShared.stateFile)
+      return removed ? tap : nil
+    }
+  }
+
+  private static func acknowledgeFeed(_ tap: BabyCarePendingTap, feed: BabyTimerTap, state: inout BabyCareState, now: Date) {
+    // Use the same precision as the snapshot's "as of", so a send and a snapshot within one second compare correctly.
+    let sent = BabyCareSentFeedTap(recordId: feed.recordId, actionId: feed.actionId, action: feed.action,
+                                   sentAt: BabyCareShared.preciseInstant(now), identity: tap.identity, binding: tap.binding,
+                                   actionAt: tap.feedAction?.at, side: tap.feedAction?.side)
+    // The five-minute duplicate guard can expire before the app reads a long pause.
+    if sent.actionAt != nil && ["switch", "pause", "resume"].contains(sent.action) {
+      state.unobserved = (state.unobserved ?? []).filter { $0.actionId != sent.actionId } + [sent]
+    }
+    state.sentFeedTaps = Array(((state.sentFeedTaps ?? []).filter { $0.actionId != feed.actionId } + [sent]).filter { kept in
+      kept.identity == tap.identity && BabyCareShared.instant(kept.sentAt).map { now.timeIntervalSince($0) < BabyCareShared.feedSentKept } == true
+    }.suffix(20))
+  }
+
   /// What a tap the API has changes on the widget, written before it leaves the queue. The caller holds the lock.
   private func acknowledge(_ tap: BabyCarePendingTap, now: Date) throws {
     // A feed tap is remembered for a while, so the Lock Screen doesn't go back to the app's older rows before its sync.
@@ -1333,17 +1452,7 @@ final class BabyCareStore: @unchecked Sendable {
     if let feed = tap.feedTap {
       var state = try readState()
       guard state.session?.identity == tap.identity else { return }
-      // To the millisecond, as the snapshot's "as of" is, so a send and a snapshot within the same second compare right.
-      let sent = BabyCareSentFeedTap(recordId: feed.recordId, actionId: feed.actionId, action: feed.action,
-                                     sentAt: BabyCareShared.preciseInstant(now), identity: tap.identity, binding: tap.binding,
-                                     actionAt: tap.feedAction?.at, side: tap.feedAction?.side)
-      // The five-minute duplicate guard can expire before the app reads a long pause.
-      if sent.actionAt != nil && ["switch", "pause", "resume"].contains(sent.action) {
-        state.unobserved = (state.unobserved ?? []).filter { $0.actionId != sent.actionId } + [sent]
-      }
-      state.sentFeedTaps = Array(((state.sentFeedTaps ?? []).filter { $0.actionId != feed.actionId } + [sent]).filter { kept in
-        kept.identity == tap.identity && BabyCareShared.instant(kept.sentAt).map { now.timeIntervalSince($0) < BabyCareShared.feedSentKept } == true
-      }.suffix(20))
+      Self.acknowledgeFeed(tap, feed: feed, state: &state, now: now)
       try write(state, BabyCareShared.stateFile)
       return
     }
@@ -1542,7 +1651,8 @@ final class BabyCareStore: @unchecked Sendable {
     try withFileLock {
       let token = tokens.read()
       var firstError: Error?
-      for step in [{ try self.tokens.delete() }, { try self.remove(BabyCareShared.stateFile) }, { try self.remove(BabyCareShared.pendingFile) }] {
+      for step in [{ try self.tokens.delete() }, { try self.remove(BabyCareShared.stateFile) },
+                   { try self.remove(BabyCareShared.pendingFile) }, { try self.removeUploadBodies(keeping: []) }] {
         do { try step() } catch { if firstError == nil { firstError = error } }
       }
       if let firstError { throw firstError }

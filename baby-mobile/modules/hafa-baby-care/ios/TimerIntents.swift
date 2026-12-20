@@ -175,7 +175,6 @@ public struct HafaBabyCareIntents: AppIntentsPackage {}
 @BabyTimerActor
 enum BabyTimerTaps {
   static let reconnect = BabyCareError.reconnectRequired.errorDescription
-  static let tooLate = "Too late to undo. Fix it in Håfa Baby."
   static let otherBaby = "Finish this feed in Håfa Baby."
   static let waiting = "Waiting to sync"
 
@@ -287,7 +286,7 @@ enum BabyTimerTaps {
     guard let taken = await BabyTimerBackgroundDelivery.shared.cancel(tapId), let tap = taken.first else {
       if let record = BabyTimerActivities.recordOffering(tapId), var current = BabyTimerActivities.state(for: record) {
         current.undo = nil
-        current.note = tooLate
+        current.note = BabyCareShared.feedUndoTooLate
         await BabyTimerActivities.update(record, current)
       }
       return reload()
@@ -299,6 +298,10 @@ enum BabyTimerTaps {
       // card for the next Undo to bring back (#954).
       let applied = queued.filter { $0.identity == tap.identity && $0.feedAction?.recordId == action.recordId }
       await BabyTimerActivities.update(action.recordId, current.undoing(tapId, applied: applied))
+      // A completion can land while ActivityKit is updating the restored card.
+      if action.action == "finish", (try? store.feedTaps().contains { $0.actionId == action.actionId && !$0.queued }) == true {
+        await settle(action.recordId, fetched: false)
+      }
     }
     reload()
     await BabyTimerBackgroundDelivery.shared.schedule()
@@ -342,6 +345,11 @@ enum BabyTimerTaps {
     if BabyTimerPlan.revoked(state) { return await BabyTimerActivities.endAll() }
     guard var current = BabyTimerActivities.state(for: recordId) else { return }
     let clock = BabyCareInstant.now(), now = clock.date
+    if let state, let session = state.session, BabyTimerActivities.binding(for: recordId) == session.binding,
+      let stop = BabyCareStore.sent(state, session, now: now).last(where: { $0.recordId == recordId && $0.action == "finish" }) {
+      // A successful Stop can arrive after Undo restored the running card.
+      return await BabyTimerActivities.end(recordId, at: stop.actionAt.flatMap(BabyCareShared.instant) ?? now)
+    }
     // A newer tap's Undo is still open: its own intent settles it. Asked of the queue on the phone's own clock (#954),
     // so a clock set back can't leave a sent Stop's card stuck on its Undo; the card's own time only if it can't be read.
     if current.undoHeld(in: try? store.pending(), at: clock) ?? current.undoOpen(at: now) { return }

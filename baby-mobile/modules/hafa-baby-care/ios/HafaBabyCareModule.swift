@@ -156,6 +156,7 @@ private enum LeaveBackgroundTask {
 
 public final class BabyTimerBackgroundSubscriber: ExpoAppDelegateSubscriber {
   @MainActor
+  @objc
   public func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                           completionHandler: @escaping () -> Void) {
     guard identifier == BabyTimerBackgroundDelivery.identifier else { return completionHandler() }

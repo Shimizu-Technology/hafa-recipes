@@ -16,6 +16,7 @@ const { APP_GROUP, BUNDLE_SUFFIX, CONFIG_FILES, EXTENSION_CONDITION, KEYCHAIN_GR
 const widgetRoot = fileURLToPath(new URL("../widget/ios/", import.meta.url));
 const moduleRoot = fileURLToPath(new URL("../modules/hafa-baby-care/", import.meta.url));
 const sourcePath = (file) => (SHARED_SOURCES.includes(file) || ["BabyTimerActivities.swift", "BabyTimerBackgroundDelivery.swift"].includes(file) ? join(moduleRoot, "ios", file) : join(widgetRoot, file));
+const section = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const shareGroup = "$(AppIdentifierPrefix)com.shimizutechnology.hafababy.share";
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 
@@ -248,7 +249,6 @@ describe("Håfa Baby care widget target", () => {
   });
   it("never puts Undo under the finger that just tapped, and lets VoiceOver read the running timer", () => {
     const activity = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8"), widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
-    const section = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
     // Lock Screen and Island: Undo goes on the half the tap wasn't on. A Switch (left half) puts it on the right, after
     // the words; a Stop (right half) or a Start puts it on the left, before them. The rule itself is in the Swift harness.
     const undoRow = section(activity, "if let undo = context.state.undo, undoOpen(context)", "} else if");
@@ -354,6 +354,33 @@ describe("Håfa Baby care widget target", () => {
     expect(delivery).toContain("store.complete(id)");
     expect(JSON.parse(readFileSync(join(moduleRoot, "expo-module.config.json"), "utf8")).apple.appDelegateSubscribers)
       .toContain("BabyTimerBackgroundSubscriber");
+  });
+  it("checks live task state and bytes before canceling a scheduled Undo", () => {
+    const delivery = readFileSync(sourcePath("BabyTimerBackgroundDelivery.swift"), "utf8");
+    const cancel = section(delivery, "func cancel(", "\n  }");
+    expect(cancel).toMatch(/canCancelUpload\(state: task\.state, bytesSent: task\.countOfBytesSent,\s*earliestBeginDate: task\.earliestBeginDate\)/);
+  });
+  it("passes a late success to the store even when the tap is no longer pending", () => {
+    const delivery = readFileSync(sourcePath("BabyTimerBackgroundDelivery.swift"), "utf8");
+    const completed = section(delivery, "private func completed(", "\n  }");
+    expect(completed).toMatch(/resolveUndoneUpload\(id, claim: claim, succeeded: accepted\)[\s\S]*guard let tap = pending\.first/);
+  });
+  it("uses the protected store for upload files and cancels tasks when state can't be read", () => {
+    const delivery = readFileSync(sourcePath("BabyTimerBackgroundDelivery.swift"), "utf8");
+    expect(section(delivery, "func schedule(", "\n  }")).toContain("store.writeUploadBody(body, tap: tap.id, claim: claim)");
+    const reconcile = section(delivery, "func reconcile(", "\n  }");
+    expect(reconcile).toContain("store.sweepUploadBodies()");
+    expect(reconcile).toContain("store.activeUploads()");
+    expect(reconcile).toContain("task.cancel()");
+  });
+  it("keeps each pending background-session completion handler", () => {
+    const delivery = readFileSync(sourcePath("BabyTimerBackgroundDelivery.swift"), "utf8");
+    expect(section(delivery, "func reconnect(", "\n  }")).toContain("completionHandlers.append(handler)");
+    expect(section(delivery, "func urlSessionDidFinishEvents(", "\n  }")).toMatch(/completionHandlers.removeAll\(\)[\s\S]*handlers.forEach/);
+  });
+  it("exports the background-session subscriber to Objective-C", () => {
+    const module = readFileSync(join(moduleRoot, "ios", "HafaBabyCareModule.swift"), "utf8");
+    expect(section(module, "public final class BabyTimerBackgroundSubscriber", "\n}")).toMatch(/@objc\s+(?:@MainActor\s+)?public func application/);
   });
   it("sets the extension-only condition on the widget target and copies every shared source", () => {
     expect(SHARED_SOURCES).toEqual(["BabyCareShared.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"]);
