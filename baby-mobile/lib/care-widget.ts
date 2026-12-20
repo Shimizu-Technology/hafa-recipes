@@ -75,7 +75,7 @@ interface Saved {
 }
 type CareNative = Pick<typeof Native, "nativeCareAvailable" | "careSessionState" | "configureCareSession" | "publishCareSnapshot"
   | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "dropCareSession" | "discardCareTaps" | "clearCareSession" | "evictForeignCare"
-  | "feedChanges" | "reconcileFeedActivities" | "feedStoppedOutsideApp">;
+  | "feedChanges" | "reconcileFeedActivities" | "registerFeedCards" | "feedStoppedOutsideApp">;
 
 const sameBinding = (a?: Partial<CareBinding> | null, b?: Partial<CareBinding> | null) =>
   !!a && !!b && a.space_id === b.space_id && a.child_id === b.child_id && a.generation === b.generation;
@@ -425,6 +425,10 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     // Unknown is never loss: with no confirmed spaces (#923's rule), nothing is purged, issued or published.
     if (!native.nativeCareAvailable || retired || !bootstrap || !owner || !accessConfirmed(bootstrap)) return;
     await purgeLost(bootstrap, owner, live);
+    if (!live()) return;
+    // The API answered: a feed card's push token it hasn't taken yet goes again (each card waits its own turn natively),
+    // whether or not the card has changed since the last list. After the purge, so a lost family's cards have ended first.
+    native.registerFeedCards();
     const binding = careBinding(state);
     if (!binding || !live()) return;
     let session = native.careSessionState();

@@ -21,7 +21,7 @@ struct BabyTimerActivity: Widget {
             .foregroundStyle(ink.accentText)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .accessibilityLabel(BabyTimerWords.spoken(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context), at: .now))
+            .accessibilityLabel(BabyTimerWords.spoken(shown(context), stale: stillFeeding(context), undoOpen: undoOpen(context), at: .now))
             // Clear of the Island's rounded corner (#954).
             .padding(.leading, 6)
             .padding(.top, 4)
@@ -68,7 +68,7 @@ struct BabyTimerActivity: Widget {
         TimerMark(state: context.state)
           .font(.headline)
           .foregroundStyle(ink.accentText)
-          .accessibilityLabel(BabyTimerWords.spoken(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context), at: .now))
+          .accessibilityLabel(BabyTimerWords.spoken(shown(context), stale: stillFeeding(context), undoOpen: undoOpen(context), at: .now))
       }
       .widgetURL(timerTodayURL)
     }
@@ -92,6 +92,11 @@ private struct TimerMark: View {
 
 /// Opens Today, where the running feed card is, including its "Still feeding?" fix.
 private let timerTodayURL = URL(string: "hafababy://")
+
+/// What the card says, with the baby's name put back after a push if this phone's setting shows it.
+private func shown(_ context: ActivityViewContext<BabyTimerAttributes>) -> BabyTimerAttributes.ContentState {
+  context.state.named(for: context.attributes, from: try? BabyCareStore.shared.state())
+}
 
 /// While a tap's Undo is open the system's stale date is its end, so stale with an Undo means it ran out; stale without
 /// one is the running or paused feed's refresh prompt.
@@ -130,7 +135,7 @@ private struct BabyTimerLockScreen: View {
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
-    let state = context.state, stale = stillFeeding(context), undo = undoOpen(context), ink = BabyCarePalette.ink(scheme)
+    let state = shown(context), stale = stillFeeding(context), undo = undoOpen(context), ink = BabyCarePalette.ink(scheme)
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .firstTextBaseline) {
         VStack(alignment: .leading, spacing: 2) {

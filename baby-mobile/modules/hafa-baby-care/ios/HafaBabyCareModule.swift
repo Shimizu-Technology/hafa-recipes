@@ -6,6 +6,8 @@ import WidgetKit
 public final class HafaBabyCareModule: Module {
   public func definition() -> ModuleDefinition {
     Name("HafaBabyCare")
+    // Cards already up when the app starts: their push tokens can change.
+    OnCreate { Task { await BabyTimerPushTokens.watch() } }
     Function("areActivitiesEnabled") { () -> Bool in ActivityAuthorizationInfo().areActivitiesEnabled }
     Function("reloadWidgets") { WidgetCenter.shared.reloadAllTimelines() }
     AsyncFunction("beginLeaveBackgroundTask") { () async -> String? in await LeaveBackgroundTask.begin() }
@@ -95,6 +97,8 @@ public final class HafaBabyCareModule: Module {
     AsyncFunction("reconcileFeedActivities") { (desired: String) async -> Bool in
       await BabyTimerActivities.reconcile(BabyTimerDesired.decode(Data(desired.utf8)))
     }
+    // After a sync the API answered: a card whose push token it hasn't taken yet is sent again, as often as its wait allows.
+    Function("registerFeedCards") { _ = Task { await BabyTimerPushTokens.watch() } }
     // The signed-in session's feed taps from the widget and Lock Screen: queued, or sent in the last few minutes. The
     // app's Done and Switch check them, so a feed stopped from the Lock Screen isn't finished twice.
     // A queue that can't be read throws, so the app never takes "couldn't check" for "no Stop".

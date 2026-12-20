@@ -335,6 +335,8 @@ struct BabyAppFeed: Codable, Hashable {
 struct BabyCareState: Codable, Hashable {
   var snapshot: BabyCareSnapshot?
   var session: BabyCareSession?
+  /// Feeds whose card here the API can end by push (BabyLiveActivityPush), until this phone ends it or the app stops listing it.
+  var pushedCards: Set<String>?
   var requiresReconnect = false
   var lastError: String?
   /// The account and installation whose taps are queued, kept when a lost space takes the session but taps for another
@@ -796,6 +798,16 @@ final class BabyCareStore: @unchecked Sendable {
 
   func state() throws -> BabyCareState { try withFileLock { try readState() } }
 
+  func updatePushedCards(_ change: (inout Set<String>) -> Void) throws {
+    try withFileLock {
+      var state = try readState(), cards = state.pushedCards ?? []
+      change(&cards)
+      guard cards != state.pushedCards ?? [] else { return }
+      state.pushedCards = cards.isEmpty ? nil : cards
+      try write(state, BabyCareShared.stateFile)
+    }
+  }
+
   /// The widget must draw a snapshot and its local actions from the same instant.
   func timelineInput() throws -> (state: BabyCareState, pending: [BabyCarePendingTap]) {
     try withFileLock { (try readState(), try readPending()) }
@@ -884,6 +896,8 @@ final class BabyCareStore: @unchecked Sendable {
         try remove(BabyCareShared.stateFile)
       }
       try tokens.write(token)
+      // A renewal for the same baby keeps which cards the API can end by push, so the app's old rows can't bring one back.
+      let pushedCards = held == identity && current.session?.binding == snapshot.binding ? current.pushedCards : nil
       // A renewal keeps the widget's recent diapers for this baby, so an Undo, or one already undone, survives it.
       let recentLogs = held == identity ? current.recentLogs?.filter { $0.identity == identity && $0.binding == snapshot.binding } : nil
       // And the feed taps the API took, so a renewal doesn't let the app's older rows undo them on the Lock Screen.
@@ -892,6 +906,7 @@ final class BabyCareStore: @unchecked Sendable {
       try write(BabyCareState(snapshot: snapshot, session: BabyCareSession(apiBaseUrl: apiBaseURL, binding: snapshot.binding, identity: identity,
                                                                             credential: credential, tokenVersion: BabyCareShared.version(of: token),
                                                                             showChildName: snapshot.showChildName),
+                              pushedCards: pushedCards,
                               recentLogs: recentLogs, sentFeedTaps: sentFeedTaps,
                               localFeedIds: sameBinding ? current.localFeedIds : nil,
                               appFeeds: sameBinding ? current.appFeeds : nil,
@@ -930,9 +945,10 @@ final class BabyCareStore: @unchecked Sendable {
 
   /// The extension's own fetch. Refused if the session or its token changed while the request was out. It can't turn
   /// the name on: an answer asked for with the name, landing after she turned it off, is written without it.
-  func publishFetched(_ data: Data, identity: BabyCareIdentity, tokenVersion: String) throws {
+  @discardableResult
+  func publishFetched(_ data: Data, identity: BabyCareIdentity, tokenVersion: String) throws -> BabyCareSnapshot {
     var snapshot = try decodeSnapshot(data)
-    try withFileLock {
+    return try withFileLock {
       guard let (loaded, session, _) = try readSession(), session.identity == identity, session.tokenVersion == tokenVersion,
         session.binding == snapshot.binding else { throw BabyCareError.wrongBinding }
       var state = loaded
@@ -956,6 +972,7 @@ final class BabyCareStore: @unchecked Sendable {
       // isn't sent again on every refresh.
       if !state.requiresReconnect { state.lastError = nil }
       try write(state, BabyCareShared.stateFile)
+      return snapshot
     }
   }
 
@@ -1695,6 +1712,9 @@ actor BabyCareSyncClient {
     self.afterClaim = afterClaim
     self.afterSend = afterSend
   }
+  // Runs once a fetched snapshot is written: a test publishes the app's older rows over it here.
+  var afterFetch: (@Sendable () -> Void)?
+  func setAfterFetch(_ hook: (@Sendable () -> Void)?) { afterFetch = hook }
   #endif
 
   init(store: BabyCareStore, transport: @escaping Transport, now: @escaping @Sendable () -> BabyCareInstant = { .now() }) {
@@ -1721,6 +1741,13 @@ actor BabyCareSyncClient {
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
     return request
+  }
+
+  /// One request that isn't a queued tap, about this phone's own card: its answer, or nil with none.
+  func send(_ method: String, _ path: String, body: Data? = nil, session: BabyCareSession, token: String) async -> HTTPURLResponse? {
+    guard let request = Self.request(session.apiBaseUrl, path, method: method, token: token, body: body),
+      let (_, response) = try? await transport(request) else { return nil }
+    return response as? HTTPURLResponse
   }
 
   /// The session's taps, oldest first, until one can't be sent. Each has one sender at a time, across the app and the
@@ -1778,9 +1805,12 @@ actor BabyCareSyncClient {
 
   /// The extension's own fetch, for its timeline. Taps go first, so the answer includes them. True if a snapshot was written.
   @discardableResult
-  func refreshSnapshot() async -> Bool {
+  func refreshSnapshot() async -> Bool { await refreshedSnapshot() != nil }
+
+  /// The same, with the snapshot it wrote: the API's answer, even if the app has published over it since.
+  func refreshedSnapshot() async -> BabyCareSnapshot? {
     _ = await flushPending()
-    return await fetchSnapshot()
+    return await fetchedSnapshot()
   }
 
   /// The timeline's refresh. True when the widget has something new to draw: a tap sent or dropped, the token refused or
@@ -1794,23 +1824,28 @@ actor BabyCareSyncClient {
     return written || flushed.sent > 0 || flushed.dropped > 0 || access() != before
   }
 
-  func fetchSnapshot() async -> Bool {
+  func fetchSnapshot() async -> Bool { await fetchedSnapshot() != nil }
+
+  private func fetchedSnapshot() async -> BabyCareSnapshot? {
     guard let (session, token) = try? store.currentSession(),
       let request = Self.request(session.apiBaseUrl, "api/v1/baby/care/snapshot", method: "GET", token: token,
                             query: [URLQueryItem(name: "show_child_name", value: session.showChildName ? "true" : "false")])
-    else { return false }
+    else { return nil }
     do {
       let (data, response) = try await transport(request)
       switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
       case 200..<300:
-        try store.publishFetched(data, identity: session.identity, tokenVersion: session.tokenVersion)
-        return true
+        let written = try store.publishFetched(data, identity: session.identity, tokenVersion: session.tokenVersion)
+        #if HAFA_BABY_CARE_TESTS
+        afterFetch?()
+        #endif
+        return written
       case 401: try? store.requireReconnect(revoked: true, token: token)
       case 403: try? store.requireReconnect(revoked: false, token: token)
       default: break
       }
     } catch {}
-    return false
+    return nil
   }
 }
 

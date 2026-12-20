@@ -40,6 +40,7 @@ const bridge = requireOptionalNativeModule<{
   pendingTaps(owner: string): PendingCareTap[];
   flushPending(owner: string): Promise<CareFlushResult>;
   reconcileFeedActivities(desired: string): Promise<boolean>;
+  registerFeedCards?(): void;
   feedChanges?(owner: string): FeedChange[];
   feedTaps(): { record_id: string; action: string; queued: boolean }[];
   evictForeign(owner: string): { evicted: boolean; token?: string; failed?: boolean };
@@ -117,6 +118,13 @@ export interface FeedActivities {
  */
 export async function reconcileFeedActivities(desired: FeedActivities): Promise<boolean> {
   return bridge ? bridge.reconcileFeedActivities(JSON.stringify(desired)) : true;
+}
+/**
+ * After a confirmed sync: any feed card whose push token the API hasn't taken is tried again natively, at most as often
+ * as that card's wait allows. A no-op without the module, or on a build from before it.
+ */
+export function registerFeedCards(): void {
+  try { bridge?.registerFeedCards?.(); } catch { /* Tried again at the next sync. */ }
 }
 /**
  * A Stop from the widget or Lock Screen for this feed that's queued here or the API took moments ago, which the app's
