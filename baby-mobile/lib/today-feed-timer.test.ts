@@ -588,6 +588,48 @@ describe("Today follows the trackers", () => {
   const tiles = () => find("Pressable", () => true).map((node) => node.props.accessibilityLabel);
   const baby = (details: object, birth_date = "2026-10-01") => { const account = setup(); Object.assign(account.state.bootstrap!.children[0], { birth_date, details }); return account; };
   const expecting = (details: object = {}) => { const account = setup(); Object.assign(account.state.bootstrap!.children[0], { due_date: "2026-12-10", details }); return account; };
+  it("switches between newborn care and an older sibling's visits, photos and growth", async () => {
+    const account = baby({});
+    const juniper = { id: "older", name: "Juniper", revision: 1, birth_date: "2019-10-01", details: { feeding: "bottle" as const } };
+    account.state.bootstrap!.children.push(juniper);
+    await render();
+    const newbornTiles = ["Breastfeed", "Bottle", "Diaper", "Sleep"];
+    expect(tiles()).toEqual(expect.arrayContaining(newbornTiles));
+    expect(find("CareGlance", () => true)).toHaveLength(1);
+
+    account.state = { ...account.state, selectedChild: juniper.id };
+    await render();
+    const rows = find("Row", () => true);
+    expect(rows.slice(0, 3).map(node => node.props.title)).toEqual(["Visits & results", "Photos & papers", "Measurements & growth"]);
+    expect(tiles().filter(label => newbornTiles.includes(String(label)))).toEqual([]);
+    expect(find("CareGlance", () => true)).toHaveLength(0);
+    expect(find("TrackerSuggestion", () => true)).toHaveLength(0);
+    await act(async () => rows[0].props.onPress());
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/well-visits", params: { child: juniper.id } });
+    await act(async () => rows.find(node => node.props.title === "Care logs")!.props.onPress());
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/care-logs", params: { filter: "care", child: juniper.id } });
+
+    Object.assign(juniper.details, { tracking: { bottle: true } });
+    await render();
+    expect(tiles().filter(label => newbornTiles.includes(String(label)))).toEqual(["Bottle"]);
+    expect(find("CareGlance", () => true)).toHaveLength(0);
+    account.state = { ...account.state, selectedChild: "baby" };
+    await render();
+    expect(tiles()).toEqual(expect.arrayContaining(newbornTiles));
+    expect(find("CareGlance", () => true)).toHaveLength(1);
+  });
+  it("keeps running feeds and sleeps finishable for an older child with both trackers off", async () => {
+    baby({ tracking: { breast: false, sleep: false } }, "2019-10-01");
+    const at = start.toISOString();
+    scope.care = [
+      optimisticRecord({ id: "sleep", kind: "sleep", child_id: "baby", title: "", body: "", occurred_at: at, data: {} }),
+      optimisticRecord({ id: "feed", kind: "feeding", child_id: "baby", title: "", body: "", occurred_at: at,
+        data: { method: "breast", actions: [{ id: "start", action: "start", side: "left", at }] } }),
+    ];
+    await render();
+    expect(tiles()).toEqual(expect.arrayContaining(["Done", "End"]));
+    expect(find("CareGlance", () => true)[0].props.running).toMatchObject({ record: { id: "feed" } });
+  });
   it("while expecting, leads with the week, then that stage's trackers as tiles, then the next event", async () => {
     expecting();
     await render();

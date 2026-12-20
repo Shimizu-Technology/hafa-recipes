@@ -128,6 +128,35 @@ describe("one baby at a time", () => {
     expect(mock.requests.every((request) => request.child === "sister")).toBe(true);
     expect(lastQuick().child.id).toBe("sister");
   });
+  it("shows older-child places, keeps old logs, and restores each sibling's quick actions", async () => {
+    mock.baby.state.bootstrap.children.push({ id: "older", name: "Juniper", revision: 1, birth_date: "2019-11-01", details: {} });
+    await mount();
+    const newbornTiles = ["breast", "bottle", "diaper", "sleep"];
+    expect(lastQuick().tiles.map((tracker: { id: string }) => tracker.id)).toEqual(newbornTiles);
+
+    const juniper = mock.baby.state.bootstrap.children[1];
+    mock.baby.state.selectedChild = juniper.id;
+    mock.care = [{ ...row("past", "diaper", "2026-11-03T02:30:00Z", { type: "wet" }), child_id: juniper.id }];
+    await act(async () => renderer!.update(<Tracker />));
+    const places = () => renderer!.root.findAll(node => String(node.type) === "Row").slice(0, 3);
+    expect(places().map(node => node.props.title)).toEqual(["Visits & results", "Photos & papers", "Measurements & growth"]);
+    expect(screen().props.footer).toBeUndefined();
+    expect(mock.quick.at(-1)).toMatchObject({ child: { id: juniper.id }, tiles: [], rows: mock.care });
+    await act(async () => places()[1].props.onPress());
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/photos", params: { child: juniper.id } });
+    await press("Day before");
+    const past = targets().find(node => node.props.accessibilityHint === "Opens this entry to change it");
+    expect(past?.props.accessibilityLabel).toContain("Diaper");
+    await act(async () => past!.props.onPress());
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/record/[id]", params: { id: "past" } });
+
+    juniper.details = { tracking: { sleep: true } };
+    await press("Day after");
+    expect(mock.quick.at(-1).tiles.map((tracker: { id: string }) => tracker.id)).toEqual(["sleep"]);
+    mock.baby.state.selectedChild = "baby";
+    await act(async () => renderer!.update(<Tracker />));
+    expect(lastQuick().tiles.map((tracker: { id: string }) => tracker.id)).toEqual(newbornTiles);
+  });
 });
 
 describe("one search (D6)", () => {

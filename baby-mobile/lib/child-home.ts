@@ -5,9 +5,18 @@ export const olderFrom = 24;
 
 /** Whole calendar months, as the age under their name counts them, so the second birthday itself is the day it changes. */
 export function olderChild(child: Pick<Child, "birth_date">, today: Date) {
+  return atLeastMonthsOld(child, today, olderFrom);
+}
+
+/** Keep the infant care defaults through the toddler years. Visits and growth switch separately at two. */
+export function olderCareChild(child: Pick<Child, "birth_date">, today: Date) {
+  return atLeastMonthsOld(child, today, 48);
+}
+
+function atLeastMonthsOld(child: Pick<Child, "birth_date">, today: Date, months: number) {
   const [year, month, date] = (child.birth_date ?? "").split("-").map(Number);
   if (!year || !month || !date) return false;
-  return (today.getFullYear() - year) * 12 + today.getMonth() + 1 - month - (today.getDate() < date ? 1 : 0) >= olderFrom;
+  return (today.getFullYear() - year) * 12 + today.getMonth() + 1 - month - (today.getDate() < date ? 1 : 0) >= months;
 }
 
 export type HomeLine = "visit" | "growth" | "stats" | "shots" | "firsts" | "birth" | "results" | "summary" | "care" | "journal" | "lists";

@@ -235,6 +235,15 @@ describe("the measurement at birth", () => {
 
 describe("birth point changes", () => {
   const birth = { id: "baby", birth_date: "2026-11-01", details: { weight_at_birth_g: 3345, length_at_birth_cm: 50.8 } };
+  it("adds the synthetic birth reading to WHO weight but never to CDC or BMI", () => {
+    const reading = row({ weight: 22, weight_unit: "kg", length: 120, length_unit: "cm" }, "2033-11-01T12:00:00Z");
+    expect(measuredOn([reading], birth, "girls", "weight", "UTC", undefined, undefined, undefined, "who")[0].atBirth).toBe(true);
+    for (const measure of ["weight", "length", "bmi"] as const) {
+      const points = measuredOn([reading], birth, "girls", measure, "UTC", undefined, undefined, undefined, "cdc");
+      expect(points.map(point => point.record)).toEqual([reading]);
+    }
+    expect(measuredOn([], birth, "girls", "bmi")).toEqual([]);
+  });
   it("reflects edited details, with no stale saved copy of the birth point", () => {
     expect(measuredOn([], birth, "girls", "weight")[0].metric).toBe(3.345);
     expect(measuredOn([], { ...birth, details: { ...birth.details, weight_at_birth_g: 3500 } }, "girls", "weight")[0].metric).toBe(3.5);

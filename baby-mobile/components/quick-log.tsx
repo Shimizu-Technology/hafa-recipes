@@ -952,6 +952,7 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked, ...props }: Q
   if (showing.join() !== arrivals.showing.join())
     setArrivals({ showing, count: arrivals.count + (statusArrived(arrivals.showing, showing) ? 1 : 0) });
   usePlaceBackOnLeaving(quick.flow.setSaved);
+  if (!renderDock && !tiles.length && !showing.length && !saved) return null;
   function tileGrid(items: readonly Tracker[], twoColumns = false) {
     if (!items.length) return null;
     return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

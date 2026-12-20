@@ -9,6 +9,7 @@ import { profileToday, timingChild, trackerStage } from "@/lib/timing";
 import { listedFor, listedWhileOn, trackerOn, trackersFor, trackingKey, type Tracker } from "../lib/trackers";
 import { babyLabel, canAddBaby, canChangeBaby, remindersOn } from "../lib/spaces";
 import { hiddenOnToday, withHidden } from "../lib/this-week";
+import { olderCareChild } from "../lib/child-home";
 
 function Line({ tracker, on, onChange }: { tracker: Pick<Tracker, "icon" | "label">; on: boolean; onChange: (on: boolean) => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
@@ -33,10 +34,12 @@ export default function WhatShows() {
     <Row title="Set up your baby" detail="Then choose what shows" icon="person-add-outline" onPress={() => router.push("/child")} />
   </Screen>;
   // Note is Add's now; it stays here only while it's on, so its tile can go. Custom stays.
-  const stage = trackerStage(child, today), listed = trackersFor(stage).filter((tracker) => listedWhileOn(tracker, trackerOn(tracker, stage, child.details))),
+  const stage = trackerStage(child, today), older = olderCareChild(child, today),
+    isOn = (tracker: Tracker) => trackerOn(tracker, stage, child.details, older),
+    listed = trackersFor(stage).filter((tracker) => listedWhileOn(tracker, isOn(tracker))),
     group = (title: string, rows: Tracker[]) => <View style={{ gap: 8 }}>
       <Copy kind="small" tone="muted">{title}</Copy>
-      <Grouped separatorInset={48}>{rows.map((tracker) => <Line key={tracker.id} tracker={tracker} on={trackerOn(tracker, stage, child.details)} onChange={(on) => void setTracking(b, child, { [trackingKey(tracker.id, stage)]: on })} />)}</Grouped>
+      <Grouped separatorInset={48}>{rows.map((tracker) => <Line key={tracker.id} tracker={tracker} on={isOn(tracker)} onChange={(on) => void setTracking(b, child, { [trackingKey(tracker.id, stage)]: on })} />)}</Grouped>
     </View>;
   return <Screen title="Buttons & cards" back>
     <Copy tone="muted">What’s on gets a button on Today and Tracker. Off only hides the button: everything logged stays in Tracker, Stats, the doctor summary and history, and Add always has it all.</Copy>
@@ -49,7 +52,7 @@ export default function WhatShows() {
     <View style={{ gap: 8 }}>
       <Copy kind="small" tone="muted">On Today</Copy>
       <Grouped separatorInset={48}>{[...(stage === "expecting" ? [["this_week", "This week: what to expect and get ready"]] as const
-        : [["day_of_life", "First two weeks: what most babies do"]] as const), [`photos:${child.id}`, "Photos & papers, until you choose some photos for Today"] as const].map(([card, label]) =>
+        : older ? [] : [["day_of_life", "First two weeks: what most babies do"]] as const), [`photos:${child.id}`, "Photos & papers, until you choose some photos for Today"] as const].map(([card, label]) =>
         <Line key={card} tracker={{ label, icon: "sunny-outline" }} on={!hiddenOnToday(b.state.hiddenToday, card)}
           onChange={(on) => void b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, card, !on) }))} />)}</Grouped>
     </View>
