@@ -1,5 +1,6 @@
 import { asCm, asGrams, cmPerInch, displayMeasure, gramsPerPound, type DisplayUnits } from "./units";
 import who from "../content/who_growth.json";
+import cdc from "../content/cdc_growth.json";
 import notes from "../content/growth_notes.json";
 import { weightText } from "./care-format";
 import type { BabyRecord, ChildDetails } from "./models";
@@ -7,8 +8,8 @@ import { keyDate, recordDay } from "./tracker";
 import { isGoingHome } from "./birth-sync";
 
 /**
- * WHO Child Growth Standards under 2 years, as CDC advises, from CDC's own files, bundled so they work with no signal
- * (`scripts/build-who-growth.mjs` builds the JSON, and sources are in SOURCES.md). Nothing here reads a measurement: a
+ * WHO Child Growth Standards and the 2000 CDC Growth Charts are bundled from CDC's own files so they work with no signal.
+ * The build scripts and the source metadata in each JSON document the files used. Nothing here interprets a measurement: a
  * percentile is the file's arithmetic, and what it means is for CDC's words and the baby's doctor.
  *
  * `growth_notes.json` holds agent-reviewed private-family wording (2026-11-07), not clinician approval. `approved` is the switch, and
@@ -20,29 +21,61 @@ export const visibleGrowthNotes = (batch: { approved: boolean; notes: string[] }
 
 export type ChartSex = "boys" | "girls";
 export type Measure = "weight" | "length" | "head";
-export type ChartUnit = "kg" | "lb" | "cm" | "in";
-export const measureWords: Record<Measure, string> = { weight: "Weight", length: "Length", head: "Head" };
+export type ChartMeasure = Measure | "bmi";
+export type ChartUnit = "kg" | "lb" | "cm" | "in" | "kg/m²";
+export type GrowthReference = "who" | "cdc";
+export const cdcGrowthSource = cdc.source;
+export const measureWords: Record<ChartMeasure, string> = { weight: "Weight", length: "Length", head: "Head", bmi: "BMI" };
+export const measureLabel = (measure: ChartMeasure, reference: GrowthReference) =>
+  measure === "head" ? "Head circumference" : measure === "length" && reference === "cdc" ? "Height" : measureWords[measure];
 /** The columns of CDC's files, in order. The outer two are labelled 2nd and 98th, and sit at exactly two standard deviations. */
 export const percentileLines = [2, 5, 10, 25, 50, 75, 90, 95, 98] as const;
+export const cdcPercentileLines = [3, 10, 25, 50, 75, 90, 97] as const;
 const lbInKg = gramsPerPound / 1000, daysInMonth = 30.4375;
 export const lastMonth = 24;
+export const lastCdcMonth = 240;
 
 const toMetric = (value: number, unit: ChartUnit) => (unit === "lb" ? asGrams(value, "lb") / 1000 : unit === "in" ? asCm(value, "in") : value);
 const fromMetric = (value: number, unit: ChartUnit) => (unit === "lb" ? value / lbInKg : unit === "in" ? value / cmPerInch : value);
 
-export const ageMonths = (birthDate: string, day: string) => Math.round((keyDate(day).getTime() - keyDate(birthDate).getTime()) / 86_400_000) / daysInMonth;
+const daysBetween = (from: Date, to: Date) => Math.round((to.getTime() - from.getTime()) / 86_400_000);
+export function ageMonths(birthDate: string, day: string) {
+  const birth = keyDate(birthDate), date = keyDate(day);
+  const birthday = (year: number) => new Date(year, birth.getMonth(), birth.getDate());
+  const thisBirthday = birthday(date.getFullYear());
+  const year = date.getFullYear() - Number(date < thisBirthday), years = year - birth.getFullYear();
+  if (years < 2) return daysBetween(birth, date) / daysInMonth;
+  // The references change on the second birthday and end on the twentieth.
+  const start = birthday(year);
+  return 12 * (years + daysBetween(start, date) / daysBetween(start, birthday(year + 1)));
+}
 
-/** L, M and S at this age, read straight between the two months around it. Nothing outside 0 to 24 months. */
-export function lmsAt(sex: ChartSex, measure: Measure, months: number) {
-  if (!(months >= 0 && months <= lastMonth)) return null;
-  const rows = whoGrowth.charts[sex][measure], below = rows[Math.floor(months)], above = rows[Math.ceil(months)], part = months - below[0],
-    between = (column: number) => (part ? below[column] + part * (above[column] - below[column]) : below[column]);
+const inReference = (reference: GrowthReference, measure: ChartMeasure, months: number) => reference === "who"
+  ? measure !== "bmi" && months >= 0 && months <= lastMonth
+  : measure !== "head" && months >= lastMonth && months <= lastCdcMonth;
+
+export function referenceFor(measure: ChartMeasure, months: number): GrowthReference | null {
+  if (inReference("cdc", measure, months)) return "cdc";
+  if (inReference("who", measure, months)) return "who";
+  return null;
+}
+
+/** Linearly interpolate LMS at the measurement's age, including CDC's half-month rows. */
+export function lmsAt(sex: ChartSex, measure: ChartMeasure, months: number, reference = referenceFor(measure, months)) {
+  const rows = reference === "who" && measure !== "bmi" ? whoGrowth.charts[sex][measure]
+    : reference === "cdc" && measure !== "head" ? cdc.charts[sex][measure] : null;
+  if (!rows || !(months >= rows[0][0] && months <= rows[rows.length - 1][0])) return null;
+  const index = rows.findIndex(row => row[0] >= months), above = rows[index];
+  const below = above[0] === months ? above : rows[index - 1];
+  const part = above[0] === below[0] ? 0 : (months - below[0]) / (above[0] - below[0]);
+  const between = (column: number) => below[column] + part * (above[column] - below[column]);
   return { L: between(1), M: between(2), S: between(3) };
 }
 
 /** CDC's formula for an exact z-score from L, M and S. */
 export function zScore(value: number, { L, M, S }: { L: number; M: number; S: number }) {
-  return L === 0 ? Math.log(value / M) / S : ((value / M) ** L - 1) / (L * S);
+  const logRatio = Math.log(value / M);
+  return Math.abs(L) < 1e-7 ? logRatio / S : Math.expm1(L * logRatio) / (L * S);
 }
 
 /** The share of a standard normal curve below z, to better than a hundredth of a percentile (Numerical Recipes' erfcc). */
@@ -52,8 +85,8 @@ export function normalCdf(z: number) {
   return z >= 0 ? 1 - tail / 2 : tail / 2;
 }
 
-export function percentile(sex: ChartSex, measure: Measure, months: number, metric: number) {
-  const lms = lmsAt(sex, measure, months);
+export function percentile(sex: ChartSex, measure: ChartMeasure, months: number, metric: number, reference = referenceFor(measure, months)) {
+  const lms = lmsAt(sex, measure, months, reference);
   return lms && metric > 0 ? normalCdf(zScore(metric, lms)) * 100 : null;
 }
 
@@ -62,17 +95,23 @@ const ordinal = (value: number) => {
   return `${value}${tens >= 11 && tens <= 13 ? "th" : ones === 1 ? "st" : ones === 2 ? "nd" : ones === 3 ? "rd" : "th"}`;
 };
 const lowLine = normalCdf(-2) * 100, highLine = normalCdf(2) * 100;
+const cdcLowLine = normalCdf(-1.881) * 100, cdcHighLine = normalCdf(1.881) * 100;
 /** Past the outermost lines CDC draws there's no meaningful number to give, so it says where it is against them. */
-export function percentileWords(value: number) {
-  if (value < lowLine) return "Below the 2nd percentile line";
-  if (value > highLine) return "Above the 98th percentile line";
+export function percentileWords(value: number, reference: GrowthReference | null = "who") {
+  // The CDC files use z = ±1.881 for their 3rd/97th lines.
+  const isCdc = reference === "cdc";
+  if (value < (isCdc ? cdcLowLine : lowLine)) return `Below the ${isCdc ? "3rd" : "2nd"} percentile line`;
+  if (value > (isCdc ? cdcHighLine : highLine)) return `Above the ${isCdc ? "97th" : "98th"} percentile line`;
   return `${ordinal(Math.round(value))} percentile`;
 }
 
 /** One of CDC's lines across the chart, in the unit being shown. */
-export function curve(sex: ChartSex, measure: Measure, line: (typeof percentileLines)[number], unit: ChartUnit) {
-  const column = 4 + percentileLines.indexOf(line);
-  return whoGrowth.charts[sex][measure].map((row) => ({ months: row[0], value: fromMetric(row[column], unit) }));
+export function curve(sex: ChartSex, measure: ChartMeasure, line: number, unit: ChartUnit, reference: GrowthReference = "who") {
+  const rows = reference === "who" && measure !== "bmi" ? whoGrowth.charts[sex][measure]
+    : reference === "cdc" && measure !== "head" ? cdc.charts[sex][measure] : [];
+  const lines: readonly number[] = reference === "who" ? percentileLines : cdcPercentileLines;
+  const index = lines.indexOf(line);
+  return index < 0 ? [] : rows.map((row) => ({ months: row[0], value: fromMetric(row[4 + index], unit) }));
 }
 
 /** Where a measurement sits on a chart reading in this unit, whatever unit it was saved in. */
@@ -146,22 +185,38 @@ export function leadingGrowth(rows: readonly BabyRecord[], now: Date, child: { b
     || measurementDay(row, recordDay(row.occurred_at, timeZone), timeZone, visitInfo) >= child.birth_date));
 }
 
-/** This baby's measurements of one kind, oldest first. The value stays in the unit she entered, and is compared in CDC's. */
-export function measuredOn(rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null; details?: AtBirth | null }, sex: ChartSex | null, measure: Measure, timeZone?: string | null, today?: string,
-  visitInfo?: VisitInfo, units?: DisplayUnits) {
+function reading(data: Readonly<Record<string, unknown>>, measure: ChartMeasure): { value: number; unit: ChartUnit } | null {
+  if (measure === "bmi") {
+    const weight = reading(data, "weight"), length = reading(data, "length");
+    if (!weight || !length) return null;
+    return { value: toMetric(weight.value, weight.unit) / (toMetric(length.value, length.unit) / 100) ** 2, unit: "kg/m²" };
+  }
+  const value = data[measure], unit = data[`${measure}_unit`] as ChartUnit;
+  return typeof value === "number" && value > 0 && Number.isFinite(value) && unitsFor[measure].includes(unit) ? { value, unit } : null;
+}
+
+/** The child's measurements of one kind, oldest first. BMI uses weight and height from the same entry. */
+export function measuredOn(rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null; details?: AtBirth | null }, sex: ChartSex | null, measure: ChartMeasure, timeZone?: string | null, today?: string,
+  visitInfo?: VisitInfo, units?: DisplayUnits, chart?: GrowthReference) {
   const points: GrowthPoint[] = [];
   for (const record of rows) {
-    const data = record.data as Record<string, unknown>, value = data[measure], unit = data[`${measure}_unit`] as ChartUnit | undefined;
-    if (record.kind !== "growth" || record.child_id !== child.id || typeof value !== "number" || !(value > 0) || !Number.isFinite(value) || !unit || !unitsFor[measure].includes(unit) || !child.birth_date) continue;
+    if (record.kind !== "growth" || record.child_id !== child.id || !child.birth_date) continue;
+    const saved = reading(record.data, measure);
+    if (!saved || !Number.isFinite(saved.value)) continue;
+    const { value, unit } = saved;
     const profileDay = recordDay(record.occurred_at, timeZone), day = measurementDay(record, profileDay, timeZone, visitInfo);
     // Age follows the clinic calendar. Compare the measurement and today in the same profile zone.
-    const months = ageMonths(child.birth_date, day), metric = toMetric(value, unit), onChart = (!today || profileDay <= today) && months >= 0 && months <= lastMonth;
+    const months = ageMonths(child.birth_date, day), metric = toMetric(value, unit), reference = chart ?? referenceFor(measure, months);
+    if (measure === "bmi" && months < lastMonth) continue;
+    const onChart = (!today || profileDay <= today) && reference !== null && inReference(reference, measure, months);
     const selected = units ? displayChartUnit(measure, units) : unit;
     points.push({ record, ...(isGoingHome(record) ? { goingHome: true } : {}), day, months, metric, shown: selected === unit ? value : fromMetric(metric, selected), unit: selected, onChart,
-      text: units ? displayMeasure(measure, value, unit, units, birthDay(child, day, record)) : measure === "weight" ? weightText(value, unit) : `${value} ${unit}`,
-      percentile: sex && onChart ? percentile(sex, measure, months, metric) : null });
+      text: measure === "bmi" ? `${(Math.round(value * 10) / 10).toFixed(1)} ${unit}`
+        : units ? displayMeasure(measure, value, unit, units, birthDay(child, day, record)) : measure === "weight" ? weightText(value, unit) : `${value} ${unit}`,
+      percentile: sex && onChart ? percentile(sex, measure, months, metric, reference) : null });
   }
   points.sort((a, b) => a.months - b.months || Date.parse(a.record!.occurred_at) - Date.parse(b.record!.occurred_at));
+  if (measure === "bmi") return points;
   const metric = birthMetric(child.details, measure);
   if (metric && child.birth_date && !points.some((point) => point.day === child.birth_date && !point.goingHome && !(point.record && isVisitMeasure(point.record)))) {
     const unit = units ? displayChartUnit(measure, units) : chartUnit(points, measure);
@@ -179,8 +234,8 @@ export function chartFromChild(child: { details?: { sex?: string | null } | null
   const sex = child.details?.sex?.trim().toLowerCase();
   return sex === "girl" || sex === "female" ? "girls" : sex === "boy" || sex === "male" ? "boys" : null;
 }
-export const displayChartUnit = (measure: Measure, units: DisplayUnits): ChartUnit =>
-  measure === "weight" ? units === "us" ? "lb" : "kg" : units === "us" ? "in" : "cm";
+export const displayChartUnit = (measure: ChartMeasure, units: DisplayUnits): ChartUnit =>
+  measure === "bmi" ? "kg/m²" : measure === "weight" ? units === "us" ? "lb" : "kg" : units === "us" ? "in" : "cm";
 
 /** The chart reads in the unit of her latest measurement, and pounds and inches until there is one. */
 export const chartUnit = (points: readonly GrowthPoint[], measure: Measure): ChartUnit => points[points.length - 1]?.unit ?? (measure === "weight" ? "lb" : "in");
@@ -211,11 +266,11 @@ const dayWords = (day: string) => keyDate(day).toLocaleDateString(undefined, { m
  * `entries` are the growth entries on hand, so a newer one of this baby's that left this measure out says so, rather
  * than reading as no change.
  */
-export function latestChange(points: readonly GrowthPoint[], measure: Measure, { child, entries, now, timeZone, visitInfo, source, dateWords = dayWords, units }: {
-  child: { id: string }; entries: readonly BabyRecord[]; now: Date; timeZone?: string | null; visitInfo?: VisitInfo; source: (point: GrowthPoint) => string; dateWords?: (day: string) => string; units?: DisplayUnits }) {
+export function latestChange(points: readonly GrowthPoint[], measure: Measure, { child, entries, now, timeZone, visitInfo, source, dateWords = dayWords, units, reference = "who" }: {
+  child: { id: string }; entries: readonly BabyRecord[]; now: Date; timeZone?: string | null; visitInfo?: VisitInfo; source: (point: GrowthPoint) => string; dateWords?: (day: string) => string; units?: DisplayUnits; reference?: GrowthReference }) {
   const happened = points.filter((point) => point.months >= 0 && (!point.record || Date.parse(point.record.occurred_at) <= now.getTime())), latest = happened[happened.length - 1];
   if (!latest) return null;
-  const previous = happened[happened.length - 2] ?? null, name = measure === "head" ? "head circumference" : measureWords[measure].toLowerCase(),
+  const previous = happened[happened.length - 2] ?? null, name = measureLabel(measure, reference).toLowerCase(),
     from = (point: GrowthPoint) => [dateWords(point.day), source(point)].filter(Boolean).join(", "),
     measured = new Set(points.map(point => point.record?.id)),
     // Use the chart's day order, breaking same-day ties by the actual instant.
