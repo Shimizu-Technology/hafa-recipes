@@ -461,7 +461,7 @@ it("opens comparisons and growth for the child on Stats even before totals arriv
   }
 });
 
-describe("Growth first in Stats", () => {
+describe("Growth in Stats, after the day's numbers", () => {
   const child = { id: "baby", name: "Juniper", birth_date: "2026-10-15", revision: 1 };
   const stats = answer([{ ...day(today), ...feeds(2) }]);
   function reading(id: string, date: string, data: BabyRecord["data"], child_id = child.id): BabyRecord {
@@ -597,7 +597,9 @@ describe("Growth first in Stats", () => {
     expect(rows().every(row => row.props.style({ pressed: true }).opacity === 0.6)).toBe(true);
     expect(panel().findAllByType("Copy" as never).every(node => node.props.lines === undefined)).toBe(true);
     await expectNothingAboveMoves(renderer!, feeding, () => renderer!.update(screen()), { fixed });
-    expect(flat().indexOf("View all Growth")).toBeLessThan(flat().indexOf("View all Feeding"));
+    // The day picker steers the numbers under it, so they come first; growth isn't by day.
+    expect(flat().indexOf("View all Feeding")).toBeLessThan(flat().indexOf("View all Growth"));
+    expect(flat().indexOf("View all Growth")).toBeLessThan(flat().indexOf("More reports"));
   });
 });
 

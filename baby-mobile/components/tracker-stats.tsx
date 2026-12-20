@@ -238,7 +238,6 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
     feedDetail = !!stats && (feedTiles.length > 0 || !single || stats.feeding.left + stats.feeding.right + stats.feeding.both > 0 || !!milk || !!bottles
       || stats.feeding.timed_breast_feeds > 0 || stats.feeding.unknown_end_feeds > 0);
   return <View style={{ gap: 16 }}>
-    {growthChild && growthCare && <GrowthStats child={growthChild} care={growthCare} today={today} now={now} open={openGrowth} />}
     <View ref={picker} collapsable={false}><StatsRangePicker today={today} /></View>
     {!!answer.error && !answer.stats && <Empty icon="cloud-offline-outline" title="No numbers to show yet" body={`${b.online === false || b.unreachable ? "" : `${answer.error} `}Stats come from Håfa, so they’ll show here once it can be reached.`}
       action={<Button secondary title="Try again" onPress={() => void answer.refresh()} />} />}
@@ -351,6 +350,8 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
       </StatSection>}
       {!!quiet && <Copy numeric kind="small" tone="muted">{quiet}</Copy>}
     </View>}
+    {/* The day's numbers lead, since the day picker steers them; growth isn't by day, so it follows them. */}
+    {growthChild && growthCare && <GrowthStats child={growthChild} care={growthCare} today={today} now={now} open={openGrowth} />}
     {/* After the numbers, which are what she opened Stats for. Here before they load, too. */}
     <View style={{ gap: 2 }}>
       <Copy kind="heading">More reports</Copy>
