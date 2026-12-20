@@ -214,7 +214,7 @@ export default function Edit() {
       {deleteEntry.sheet}
     </>;
   /** A journal entry opened and left as it was is no unfinished draft. Nor is Add → Visit's, whose name comes filled in. */
-  const keeps = (d: EditorDraft) => (keepDraft(d, changed.current || (diaperDetails && restored.current)) || (!!door.test && !d.existing && testWords(d))) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
+  const keeps = (d: EditorDraft) => (keepDraft(d, changed.current || ((diaperDetails || d.kind === "spit_up") && restored.current)) || (!!door.test && !d.existing && testWords(d))) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
     (!(slotRef.current === "new:visit" || slotRef.current.startsWith("new:visit:")) || changed.current || restored.current);
   /**
    * Keeps what she has on the page, or lets its slot go when there's nothing worth keeping. Letting go only ever takes this

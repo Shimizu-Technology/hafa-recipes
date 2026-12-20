@@ -2335,6 +2335,26 @@ it("records a backdated spit-up from the editor offline with the same-child feed
   expect(mock.back).toHaveBeenCalled();
 });
 
+it("keeps a reopened spit-up draft that holds only its choices, with no note or photo", async () => {
+  const b = setup([], false);
+  mock.baby.state.bootstrap.children[0] = { id: "baby", name: "Juniper", birth_date: "2026-10-05", revision: 1 };
+  const kept = () => Object.values(b.state.drafts).find((d: any) => d?.kind === "spit_up") as any;
+  mock.params = { kind: "spit_up", child: "baby" };
+  await mount(Edit);
+  await act(async () => found("Chips", props => props.label === "How much did it look like?").props.onChange("half"));
+  await act(async () => renderer!.unmount());
+  await act(async () => { await b.pendingWrites?.(); await new Promise(resolve => setTimeout(resolve, 500)); });
+  expect(kept()?.data).toMatchObject({ size: "half" });
+  for (let round = 0; round < 2; round++) {
+    mock.params = { kind: "spit_up", child: "baby" };
+    await mount(Edit);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 500)); });
+    await act(async () => renderer!.unmount());
+    await act(async () => { await b.pendingWrites?.(); await new Promise(resolve => setTimeout(resolve, 500)); });
+    expect(kept()?.data).toMatchObject({ size: "half" });
+  }
+});
+
 it("opens the recorded feed in the spit-up form, allows None, and shows AAP guidance for a flag", async () => {
   setup([optimisticRecord({ id: "feed", kind: "feeding", title: "Bottle", body: "", child_id: "baby",
     occurred_at: "2026-11-04T11:20:00Z", data: { method: "bottle", amount: 90, unit: "ml" } })], false);
