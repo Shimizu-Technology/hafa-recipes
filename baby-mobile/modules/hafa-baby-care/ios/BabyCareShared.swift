@@ -1569,7 +1569,7 @@ actor BabyCareSyncClient {
     self.now = now
   }
 
-  private func request(_ base: String, _ path: String, method: String, token: String, body: Data? = nil,
+  static func request(_ base: String, _ path: String, method: String, token: String, body: Data? = nil,
                        query: [URLQueryItem] = []) -> URLRequest? {
     guard var url = URL(string: base) else { return nil }
     for component in path.split(separator: "/") { url.appendPathComponent(String(component)) }
@@ -1591,7 +1591,7 @@ actor BabyCareSyncClient {
 
   /// One request that isn't a queued tap, about this phone's own card: its status, or nil with no answer.
   func send(_ method: String, _ path: String, body: Data? = nil, session: BabyCareSession, token: String) async -> Int? {
-    guard let request = request(session.apiBaseUrl, path, method: method, token: token, body: body),
+    guard let request = Self.request(session.apiBaseUrl, path, method: method, token: token, body: body),
       let (_, response) = try? await transport(request) else { return nil }
     return (response as? HTTPURLResponse)?.statusCode
   }
@@ -1611,7 +1611,7 @@ actor BabyCareSyncClient {
       #if HAFA_BABY_CARE_TESTS
       afterClaim?(tap)
       #endif
-      guard let request = request(session.apiBaseUrl, tap.path, method: "POST", token: token, body: try? encoder.encode(tap.body)) else {
+      guard let request = Self.request(session.apiBaseUrl, tap.path, method: "POST", token: token, body: try? encoder.encode(tap.body)) else {
         try? store.release(tap.id, claim: claim, error: "Open Håfa Baby to reconnect.", at: now().date)
         result.reconnect = true
         break
@@ -1668,7 +1668,7 @@ actor BabyCareSyncClient {
 
   private func fetchSnapshot() async -> Bool {
     guard let (session, token) = try? store.currentSession(),
-      let request = request(session.apiBaseUrl, "api/v1/baby/care/snapshot", method: "GET", token: token,
+      let request = Self.request(session.apiBaseUrl, "api/v1/baby/care/snapshot", method: "GET", token: token,
                             query: [URLQueryItem(name: "show_child_name", value: session.showChildName ? "true" : "false")])
     else { return false }
     do {
