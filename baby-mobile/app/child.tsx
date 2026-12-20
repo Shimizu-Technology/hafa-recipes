@@ -42,19 +42,19 @@ const Half = ({ children }: { children: React.ReactNode }) => <View style={{ fle
  * she has touched anything: a new page arriving where she asked, never the page moving under her. A field already in
  * view stays where it is.
  */
-function Landing({ on, done, scroller, ready = true, children }: { on: boolean; done: React.RefObject<boolean>; scroller: React.RefObject<ScrollView | null>; ready?: boolean; children: React.ReactNode }) {
+function Landing({ on, done, stopped, scroller, ready = true, children }: { on: boolean; done: React.RefObject<boolean>; stopped: React.RefObject<boolean>; scroller: React.RefObject<ScrollView | null>; ready?: boolean; children: React.ReactNode }) {
   const box = useRef<View>(null), { height } = useWindowDimensions();
   // Fields still to appear above (the birth boxes wait for Growth) would move it after it lands, so it waits for them.
   useEffect(() => { if (on && ready) arrive(); }, [on, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   function arrive() {
-    if (done.current || !ready) return;
+    if (done.current || stopped.current || !ready) return;
     // `getInnerViewRef` is ScrollView's own (its JS has it; its types don't yet): the content the field sits in.
     const target = box.current, page = scroller.current,
       content = (page as { getInnerViewRef?: () => HostInstance | null } | null)?.getInnerViewRef?.();
     if (!target || !page || !content) return;
     done.current = true;
     target.measureLayout(content, (_x, y, _width, tall) => {
-      if (box.current === target && scroller.current === page && y + tall > height - 200) {
+      if (!stopped.current && box.current === target && scroller.current === page && y + tall > height - 200) {
         page.scrollTo({ y: Math.max(0, y - 120), animated: false });
       }
     });
@@ -133,6 +133,8 @@ function ChildEditor() {
     scroller = useRef<ScrollView>(null),
     // The editor owns the request so it survives remounts within the form.
     landingDone = useRef(false),
+    // Once she starts typing, a landing still waiting (on the birth-day read) never moves the page under her.
+    landingStopped = useRef(false),
     expecting = form.stage === "expecting", here = form.stage === "here",
     startBottleOpen = landing === "bottle" && here && !!child && !landingDone.current,
     details = child?.details ?? {},
@@ -141,6 +143,7 @@ function ChildEditor() {
   /** Anything she does clears the last problem, which no longer applies. */
   const edit = (field: ChildField, change: (current: ChildForm) => ChildForm) => {
     setError("");
+    landingStopped.current = true;
     // She confirmed a different baby by its name and dates: changing those asks her to check the family again.
     if (["stage", "name", "birth", "due"].includes(field)) keepReview(undefined);
     setEdits((current) => touch(current, field, change));
@@ -201,15 +204,15 @@ function ChildEditor() {
   // Live profile summaries can appear, wrap or disappear during sync. Keep them below all inputs.
   const birthDetails = (taken: AtBirthTaken) => <>
     {measures(taken)}
-    <Landing on={landing === "weeks"} ready={taken.settled} done={landingDone} scroller={scroller}>
+    <Landing on={landing === "weeks"} ready={taken.settled} done={landingDone} stopped={landingStopped} scroller={scroller}>
       <Field label="Weeks pregnant at birth" numeric value={form.weeksAtBirth} maxLength={4} onChange={(weeksAtBirth) => edit("weeksAtBirth", (current) => ({ ...current, weeksAtBirth }))} />
     </Landing>
-    <Landing on={landing === "feeding"} ready={taken.settled} done={landingDone} scroller={scroller}><View style={{ gap: 8 }}>
+    <Landing on={landing === "feeding"} ready={taken.settled} done={landingDone} stopped={landingStopped} scroller={scroller}><View style={{ gap: 8 }}>
       <Copy kind="small">How are you feeding?</Copy>
       <Chips label="How are you feeding" value={form.feeding || "unsure"} onChange={(value) => edit("feeding", (current) => ({ ...current, feeding: value === "unsure" ? "" : value as ChildForm["feeding"] }))}
         options={[{ label: "Nursing", value: "nursing" }, { label: "Bottle", value: "bottle" }, { label: "Both", value: "both" }, { label: "Not sure", value: "unsure" }]} />
     </View></Landing>
-    {!!form.due && <Landing on={landing === "due"} ready={taken.settled} done={landingDone} scroller={scroller}>
+    {!!form.due && <Landing on={landing === "due"} ready={taken.settled} done={landingDone} stopped={landingStopped} scroller={scroller}>
       <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />
     </Landing>}
     {!taken.weight && !!details.weight_at_birth_g &&
@@ -416,7 +419,7 @@ function ChildEditor() {
   if (child ? !canChangeBaby(b.state.bootstrap, child) : !canAddBaby(b.state.bootstrap)) return (
     <Screen title="Baby profile" back><Notice>Only a parent can add a baby or change a profile. You can still log for them.</Notice>{photos}</Screen>
   );
-  const sex = <Landing on={landing === "sex"} done={landingDone} scroller={scroller}><View style={{ gap: 8 }}>
+  const sex = <Landing on={landing === "sex"} done={landingDone} stopped={landingStopped} scroller={scroller}><View style={{ gap: 8 }}>
     <Copy kind="small">Girl or boy?</Copy>
     {expecting ? <Chips label="Girl or boy" value={form.sex || "unsure"} onChange={(value) => edit("sex", (current) => ({ ...current, sex: value === "unsure" ? "" : value as ChildForm["sex"] }))}
       options={[{ label: "Girl", value: "girl" }, { label: "Boy", value: "boy" }, { label: "Not sure yet", value: "unsure" }]} />
@@ -441,7 +444,7 @@ function ChildEditor() {
       {(form.stage || child) && <>
         <Field label="Name or nickname" capitalize="words" value={form.name} onChange={(name) => edit("name", (current) => ({ ...current, name }))} placeholder="Their name or a nickname" maxLength={120} />
         {expecting && <>
-          <Landing on={landing === "due"} done={landingDone} scroller={scroller}>
+          <Landing on={landing === "due"} done={landingDone} stopped={landingStopped} scroller={scroller}>
             <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />
           </Landing>
           <View style={{ gap: 8 }}>

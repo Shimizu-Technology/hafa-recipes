@@ -250,6 +250,16 @@ describe("opened from a row on the baby's page", () => {
     await layout();
     expect(scrollTo).toHaveBeenCalledOnce();
   });
+  it("drops a landing still waiting on the birth-day read once she starts typing", async () => {
+    f.read = false;
+    const { scrollTo, measureLayout } = await land(born(), "weeks");
+    await type("Name or nickname", "Bean Rose");
+    f.read = true;
+    await act(async () => { view.update(<ChildEditor />); });
+    await layout();
+    expect(measureLayout).not.toHaveBeenCalled();
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
   it("opened as before, with no field, never moves the page", async () => {
     expect((await land(born({ feeding: "both" }))).scrollTo).not.toHaveBeenCalled();
   });
