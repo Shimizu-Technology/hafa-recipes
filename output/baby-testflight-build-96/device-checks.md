@@ -61,15 +61,11 @@ Use test entries and delete them when you're done, except in steps 111, 115 and 
 110. **Without a warning sign.** Open Add > Spit-up again and tap "When to call", then leave without saving.
      - Expected: the same guidance opens and closes.
 
-111. **Leon: log the real one.** Tap Add > Spit-up and choose Vomit. In "Date and time", set Dec 20 at about 9:30 pm.
-     - Size: "Most of the feed" if it was most of the feed.
-     - "After which feed?": the feed before it. The app picks the latest feed from the two hours before. If it shows None or the wrong one, tap the row and choose.
-     - Tap "Green or yellow" or "Blood" only if you saw it.
-     - Save, then open Stats and step back to Dec 20. Expected: a Spit-ups card with 1 vomit, and the same milk total as before. Keep this entry.
+111. **Your real entries.** Real spit-ups logged before this build reached the phone were added for you from the server, linked to the feed before each. Open Tracker and the day they happened. Expected: each shows as a spit-up or vomit row with its size and linked feed, on both phones. Open Stats on that day: a Spit-ups card with the right counts, and the same milk total as before (intake is never reduced). Don't edit or delete them.
 
 ## Doctor summary
 
-112. **The PDF fits the page.** Open Tracker > Stats > Week, then Doctor summary. Use dates that include Dec 20 and days with feeds, diapers and sleep. Tap Share PDF and look at the preview, then save the PDF to Files and open it.
+112. **The PDF fits the page.** Open Tracker > Stats > Week, then Doctor summary. Use dates that include a day with a spit-up and days with feeds, diapers and sleep. Tap Share PDF and look at the preview, then save the PDF to Files and open it.
      - Expected: the day table has a Spit-ups column beside the feeds, with Pee, Poo and Sleep after it. **Every column fits inside the right edge, and no heading or number is cut off.** Review flagged this table as possibly too wide, so please look closely.
      - If it's cut off, send us a screenshot and don't give that PDF to the doctor. Discard it when you're done.
 
