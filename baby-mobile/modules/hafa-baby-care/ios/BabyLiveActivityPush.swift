@@ -155,8 +155,12 @@ actor BabyLiveActivityRegistrar {
       if cards[recordId]?.over == true { return await forget(recordId) }
       // Another card, push token or care token while that was out (Undo of Done, say): this answer isn't the new one's,
       // which goes at once.
-      guard let current = cards[recordId], current.activity == card.activity, current.token == card.token,
-        (try? store.currentSession())?.0.tokenVersion == session.tokenVersion else { continue }
+      guard let current = cards[recordId], current.activity == card.activity, current.token == card.token else { continue }
+      guard (try? store.currentSession())?.0.tokenVersion == session.tokenVersion else {
+        // Another care token: with the early tries again.
+        cards[recordId]?.tries = 0
+        continue
+      }
       switch answer?.statusCode ?? 0 {
       case 200..<300:
         cards[recordId]?.settled = (card.token, session.tokenVersion)
@@ -304,6 +308,19 @@ actor BabyLiveActivityRegistrar {
     cards[recordId]?.retry = nil
     cards[recordId]?.waiting = nil
     await register(recordId)
+  }
+}
+
+/// Waits for `task` at most `seconds`; the task itself carries on. A Lock Screen tap's DELETE gets a moment to land, not the
+/// whole request timeout: the intent, the widget's reload and the next settlement wait on it.
+func waitBriefly(for task: Task<Void, Never>, seconds: TimeInterval) async {
+  _ = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+    let answer = FirstAnswer(continuation)
+    Task { await task.value; answer.give(true) }
+    Task {
+      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+      answer.give(false)
+    }
   }
 }
 

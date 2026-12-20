@@ -427,9 +427,9 @@ describe("Håfa Baby care widget target", () => {
     expect(section(activities, "static func reconcile(", "\n  }\n")).toMatch(/\n    return done$/);
     // Ending here stops following the cards' tokens, then goes through the registrar, before the cards end: a token or a
     // registration still out can't list them again. A purge or a removed baby does the same for each of its records.
-    expect(activities).toMatch(/static func end\([^\n]*\n(?:\s*\/\/[^\n]*\n)+\s*let ending = all\(for: recordId\), card = Self\.binding\(for: recordId\)\s*let taking = await BabyLiveActivityRegistrar\.shared\.endingHere\(recordId, activities: BabyTimerPushTokens\.stop\(ending\), binding: card\)\s*for activity in ending \{/);
+    expect(activities).toMatch(/static func end\([^\n]*\n(?:\s*\/\/[^\n]*\n)+\s*let ending = all\(for: recordId\)\s*let card = ending\.first\.map[^\n]*\n\s*let taking = await BabyLiveActivityRegistrar\.shared\.endingHere\(recordId, activities: BabyTimerPushTokens\.stop\(ending\), binding: card\)\s*for activity in ending \{/);
     // One an earlier launch registered is taken back before a Lock Screen tap's time ends.
-    expect(section(activities, "static func end(", "static func endAll(")).toMatch(/await activity\.end\([^\n]*\n\s*\}\n(?:\s*\/\/[^\n]*\n)+\s*await taking\?\.value\n\s*\}/);
+    expect(section(activities, "static func end(", "static func endAll(")).toMatch(/await activity\.end\([^\n]*\n\s*\}\n(?:\s*\/\/[^\n]*\n)+\s*if let taking \{ await waitBriefly\(for: taking, seconds: 3\) \}\n\s*\}/);
     expect(activities).toMatch(/static func endAll\(\) async \{\s*await BabyLiveActivityRegistrar\.shared\.endingAll\(BabyTimerPushTokens\.stop\(Activity<BabyTimerAttributes>\.activities\)\)\s*for activity/);
     expect(section(activities, "static func endWhere(", "static func reconcile(")).toMatch(/let ending = [^\n]*\n[\s\S]*endingHere\(recordId, activities: BabyTimerPushTokens\.stop\(ending\.filter[^\n]*\n\s*\}\s*for activity in ending \{ await activity\.end/);
     expect(activities).not.toContain("updatePushedCards { $0.remove");

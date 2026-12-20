@@ -632,6 +632,18 @@ struct BabyLiveActivityPushTests {
       await cards.took(first, recordId: "r1", binding: binding, activity: "a2")
       try check(api.take().isEmpty, "and a late token of the latest still sends nothing")
     }
+    do {
+      // A Lock Screen Stop's DELETE that hangs: the tap waits a moment, not the whole request timeout.
+      let hung = Task<Void, Never> { try? await Task.sleep(nanoseconds: 30_000_000_000) }
+      let began = Date()
+      await waitBriefly(for: hung, seconds: 0.2)
+      try check(Date().timeIntervalSince(began) < 2 && !hung.isCancelled, "a hung DELETE is waited on briefly, and left to finish")
+      hung.cancel()
+      let quick = Task<Void, Never> {}
+      let started = Date()
+      await waitBriefly(for: quick, seconds: 10)
+      try check(Date().timeIntervalSince(started) < 2, "one that lands is waited on no longer")
+    }
 
     print("live activity push cases passed: \(count)")
   }
