@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Modal, Platform, View, useColorScheme } from "react-native";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { clockIn, keyDate, recordDay, withDay } from "@/lib/tracker";
+import { pickerBounds } from "../lib/date-bounds";
 import { Button, Card, Copy, useColors } from "./ui";
 
 /** Small fixes for "that was a few minutes earlier", in minutes. Two taps cover 20 minutes. */
@@ -31,6 +32,7 @@ export function DateField({
   dateOnly = false,
   optional = false,
   timeZone,
+  minimumDate,
   maximumDate,
   trailing,
   nudges,
@@ -47,6 +49,8 @@ export function DateField({
   timeZone?: string | null;
   /** The latest date the picker allows. */
   maximumDate?: Date;
+  /** The earliest date the picker allows. */
+  minimumDate?: Date;
   /** Something that belongs on the same row, as All day does. */
   trailing?: React.ReactNode;
   /** Offer the minute fixes, kept inside these bounds, read when one is pressed (now moves on). A care time only. */
@@ -56,6 +60,7 @@ export function DateField({
   disabled?: boolean;
 }) {
   const [mode, setMode] = useState<"date" | "time" | null>(null);
+  const { lower, upper } = pickerBounds(!!dateOnly, minimumDate, maximumDate);
   const parsed = value ? new Date(dateOnly ? value + "T12:00:00" : value) : initialValue ? new Date(initialValue) : new Date(),
     valid = Number.isFinite(parsed.getTime()) ? parsed : new Date();
   function change(date: Date, picked: "date" | "time") {
@@ -106,20 +111,21 @@ export function DateField({
           </View>;
         })}
       </View>}
-      {mode && <DatePicker label={label} value={valid} mode={mode} maximumDate={maximumDate} timeZone={dateOnly ? null : timeZone}
+      {mode && <DatePicker label={label} value={valid} mode={mode} minimumDate={lower} maximumDate={upper} timeZone={dateOnly ? null : timeZone}
         onPick={(date) => change(date, mode)} onClose={() => setMode(null)} />}
     </View>
   );
 }
 
 /** The phone's own date or time picker, over the page. Mounted while open, for a field or for a date that opens it itself. */
-export function DatePicker({ label, value, mode = "date", maximumDate, timeZone, onPick, onClose }: {
-  label: string; value: Date; mode?: "date" | "time"; maximumDate?: Date; timeZone?: string | null; onPick: (date: Date) => void; onClose: () => void;
+export function DatePicker({ label, value, mode = "date", minimumDate, maximumDate, timeZone, onPick, onClose }: {
+  label: string; value: Date; mode?: "date" | "time"; minimumDate?: Date; maximumDate?: Date; timeZone?: string | null; onPick: (date: Date) => void; onClose: () => void;
 }) {
   const [draft, setDraft] = useState(value), c = useColors(), scheme = useColorScheme(), zone = timeZone ? { timeZoneName: timeZone } : {};
   if (Platform.OS === "android") return <DateTimePicker
     value={value}
     mode={mode}
+    minimumDate={minimumDate}
     maximumDate={maximumDate}
     {...zone}
     onChange={(event, date) => {
@@ -135,6 +141,7 @@ export function DatePicker({ label, value, mode = "date", maximumDate, timeZone,
           <DateTimePicker
             value={draft}
             mode={mode}
+            minimumDate={minimumDate}
             maximumDate={maximumDate}
             display="spinner"
             {...zone}
