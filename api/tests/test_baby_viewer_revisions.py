@@ -289,13 +289,13 @@ async def test_a_parent_removing_and_restoring_a_hidden_photo_is_no_change_for_a
     assert edited.status_code == 200, edited.text
 
 
-async def test_migration_077_needs_076_is_idempotent_and_reverts(baby_api):
+async def test_migration_077_needs_073_not_labor_storage_is_idempotent_and_reverts(baby_api):
     migration = importlib.import_module("migrations.077_add_baby_viewer_revisions")
     engine, settings = baby_api.sessions.kw["bind"], baby_api.settings
-    with pytest.raises(RuntimeError, match="Baby076 must precede Baby077"):
+    with pytest.raises(RuntimeError, match="Baby073 must precede Baby077"):
         await migration.run_migration(configured=settings, migration_engine=engine)
     async with baby_api.sessions() as db:
-        await db.execute(text("INSERT INTO schema_migrations VALUES (76, 'test predecessor')"))
+        await db.execute(text("INSERT INTO schema_migrations VALUES (73, 'test predecessor')"))
         await db.commit()
     for _ in range(2):
         await migration.run_migration(configured=settings, migration_engine=engine)
