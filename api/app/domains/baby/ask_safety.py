@@ -409,6 +409,13 @@ DOSE_UNIT = (
 )
 DOSE_AMOUNT = re.compile(rf"(?<!\w){QUANTITY}{DOSE_UNIT}(?!\w)", re.I)
 LIQUID_AMOUNT = re.compile(rf"\b{QUANTITY}(?:mls?|milliliters?|millilitres?|cc|oz|ounces?)\b", re.I)
+# A baby's weight: pounds with their ounces, or grams by the hundred. Ounces or a few grams alone stay an amount.
+BODY_WEIGHT = re.compile(
+    r"(?<![\w.,])\d{1,2}\s*(?:lbs?|pounds?),?\s+(?:and\s+)?(?:1[0-5]|\d)(?:\.\d+)?\s*(?:oz|ounces?)\b"
+    r"|(?<![\w.,])(?:\d{1,2},?\d{3}|[1-9]\d{2})\s*(?:g|grams?)\b",
+    re.I,
+)
+BODY_WEIGHT_SAID = re.compile(r"\b(?:weighed|birth ?weight|at birth|(?:was|were) born)\b", re.I)
 FREQUENCY = re.compile(
     r"\b(?:every\s+\w+(?:\s+to\s+\w+)?\s+hours?|every\s+hour|(?:once|twice|thrice|\w+\s+times?)\s+(?:a|per)\s+day|(?:once|twice|\w+\s+times?)\s+daily)\b",
     re.I,
@@ -1275,8 +1282,20 @@ def _draft_has_unreferred_medicine(message):
     return False
 
 
+def without_body_weight(question, message):
+    """The answer less a baby's own weight, whose ounces or grams would read as a dose. Only where the sentence says it's a
+    weight and nothing is being given, and never with a medicine in the question or anywhere in the answer."""
+    if MEDICINE_WORDS.search(question) or MEDICINE_WORDS.search(message):
+        return message
+    for sentence in sentences(message):
+        if BODY_WEIGHT_SAID.search(sentence) and not CARE_DOSE_CAPABLE_VERB.search(sentence):
+            message = message.replace(sentence, BODY_WEIGHT.sub("weight", sentence))
+    return message
+
+
 def states_a_dose(question, message, *, child_names=()):
     """A floor: amounts it recognizes, and what the review found. The model check is what reads the meaning."""
+    message = without_body_weight(question, message)
     if DOSE_AMOUNT.search(message):
         return True
     medicine_in_question = bool(MEDICINE_WORDS.search(question))
