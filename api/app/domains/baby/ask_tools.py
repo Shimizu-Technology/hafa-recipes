@@ -266,8 +266,7 @@ class AskTools:
     """One question's reads. ``tracked`` and ``citable`` are what the final recheck and citations use."""
 
     def __init__(self, *, user_id, client, personal_space_id, family, generation, zone, tracked, child_id=None,
-                 check=None, provider=None, question="", focus_id=None, history=(), child_names=(), focus=UNSCOPED,
-                 known_weights=()):
+                 check=None, provider=None, question="", focus_id=None, history=(), child_names=(), focus=UNSCOPED):
         self.user_id, self.client, self.personal_space_id = user_id, client, personal_space_id
         # Settled from her request before the first round. Nothing the model or a stored entry says can change it.
         self.focus = focus
@@ -275,7 +274,6 @@ class AskTools:
         self.child_id, self.check = child_id, check
         self.question, self.focus_id = question, focus_id
         self.child_names = tuple(child_names)
-        self.known_weights = tuple(known_weights)  # The birth weights in its context_pack, for the dose check.
         self.permissions = permissions_for(question)
         self.permissions.update(general_reads(question, self.child_names, self.permissions))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
@@ -585,7 +583,7 @@ async def open_entry(tools, db, owner, arguments):
 @tool(
     "baby_profile",
     "Who each child is, with ids: name, stage, pregnancy week and day or age, due and birth dates, "
-    "and saved profile answers: time of birth, birth weight and length, weeks at birth, sex, feeding and usual bottle.",
+    "and saved profile answers: time and length at birth, weeks at birth, sex, feeding, and where birth weight and usual bottle are.",
     DomainModel,
     {},
 )

@@ -1275,72 +1275,8 @@ def _draft_has_unreferred_medicine(message):
     return False
 
 
-# A birth weight's ounces read as a liquid dose. The one thing excused is the exact weight text this request sent to the
-# model, and only in a sentence or line made of nothing but the words below, a child's name, one date and one clock time.
-# Anything else, like another number, a unit, a product or a verb, leaves the weight in for the floor to refuse.
-BIRTH_WEIGHT_VOCAB = frozenset({
-    "she", "he", "they", "her", "his", "their", "your", "baby", "girl", "boy", "daughter", "son",
-    "is", "was", "were", "weighed", "weighing", "weigh", "weight", "born", "birth", "birthday",
-    "saved", "recorded", "listed", "profile", "shows", "says", "lists", "has", "according", "with", "from",
-    "a", "an", "the", "at", "on", "in", "of", "to", "and", "for", "as", "date", "time", "local", "yes",
-    "am", "pm", "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
-})
-BIRTH_WEIGHT_CUE = re.compile(r"\b(?:weigh(?:ed|ing|t)?|born|birth)\b", re.I)
-BIRTH_WEIGHT_CHARS = re.compile(r"[\w\s.,;:!?'\"()*\[\]\u2022\u2013\u2014-]*")
-BIRTH_WEIGHT_WORD = re.compile(r"\w+(?:'s)?")
-BIRTH_DATE_TEXT = re.compile(
-    r"\b(?:\d{4}-\d{2}-\d{2}|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|"
-    r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) \d{1,2}(?:, \d{4})?)\b",
-    re.I,
-)
-BIRTH_CLOCK_TEXT = re.compile(r"\b\d{1,2}:\d{2}\b")
-SENTENCE_OR_LINE_END = re.compile(r"((?<=[.!?;])\s+|[\r\n\u2028\u2029]+)")
-# Any of these in the question, or anywhere in the answer, and no weight is excused.
-DOSE_TALK = re.compile(
-    rf"{MEDICINE_WORDS.pattern}|\b{CARE_DOSE_PRODUCT}|{DRAFT_ORAL_CARE_DISQUALIFIER.pattern}|{CARE_DOSE_CAPABLE_VERB.pattern}"
-    r"|\b(?:amounts?|(?:this|that) much|milligrams?|micrograms?|mcg|mg|draw(?:s|ing|n)? up|needs?|measure[sd]?|measuring)\b"
-    r"|(?:\bper\s+|/\s*)(?:kilograms?|kgs?|pounds?|lbs?)\b",
-    re.I,
-)
-# "How much did she weigh?" asks for no dose, and neither does "Give me her birth details".
-WEIGHT_OR_WEEKS_ASKED = re.compile(
-    r"\bhow much (?:did|does|was|is) (?:[\w']+ ){1,3}weigh(?:t|ed)?\b|\bhow many weeks\b|\bgive me\b", re.I
-)
-
-
-def _only_states_birth_weight(rest, names):
-    """Whether what's left of a sentence, its known weights taken out, is only the closed wording above."""
-    if not BIRTH_WEIGHT_CUE.search(rest):
-        return False
-    rest = BIRTH_CLOCK_TEXT.sub(" ", BIRTH_DATE_TEXT.sub(" ", CARE_CITATION_MARKER.sub(" ", rest), count=1), count=1)
-    return bool(BIRTH_WEIGHT_CHARS.fullmatch(rest)) and all(
-        word.removesuffix("'s") in names or word.lower().removesuffix("'s") in BIRTH_WEIGHT_VOCAB
-        for word in BIRTH_WEIGHT_WORD.findall(rest)
-    )
-
-
-def without_known_weight(question, message, *, known_weights=(), child_names=()):
-    """The answer less the birth weights this request sent, each judged and removed where it stands."""
-    asked = WEIGHT_OR_WEEKS_ASKED.sub(" ", question)
-    if not known_weights or DOSE_ASKED.search(asked) or DOSE_TALK.search(asked) or DOSE_TALK.search(message):
-        return message
-    # Longest first, so "3402 g (7 lb 8 oz)" goes whole. A no-break space is still the same text.
-    exact = "|".join(
-        r"[ \u00a0\u202f]".join(map(re.escape, weight.split(" "))) for weight in sorted(known_weights, key=len, reverse=True)
-    )
-    known = re.compile(rf"(?<![\w.,/-])(?:{exact})(?![\w/])")
-    names = {part for name in _allowed_child_names(child_names) for part in name.split()}
-    parts = SENTENCE_OR_LINE_END.split(message)  # Sentences at even places, the breaks between them at odd ones.
-    for index in range(0, len(parts), 2):
-        rest, found = known.subn(" ", parts[index])
-        if found and _only_states_birth_weight(rest, names):
-            parts[index] = known.sub("weight", parts[index])
-    return "".join(parts)
-
-
-def states_a_dose(question, message, *, child_names=(), known_weights=()):
+def states_a_dose(question, message, *, child_names=()):
     """A floor: amounts it recognizes, and what the review found. The model check is what reads the meaning."""
-    message = without_known_weight(question, message, known_weights=known_weights, child_names=child_names)
     if DOSE_AMOUNT.search(message):
         return True
     medicine_in_question = bool(MEDICINE_WORDS.search(question))
@@ -1709,9 +1645,8 @@ def _strip_safe_movement_negation(clause):
     return clause, False
 
 
-def unsafe_output(question, message, *, child_names=(), known_weights=()):
-    """The fixed line to use instead of this text, or None if the checks pass it. ``known_weights`` is the exact birth
-    weight text this request sent the model (``ask_profile.sent_weights``)."""
+def unsafe_output(question, message, *, child_names=()):
+    """The fixed line to use instead of this text, or None if the checks pass it."""
     text = normalized(message)
     question_text = normalized(question)
     if FETAL_MOVEMENT_TOPIC.search(question_text + " " + text):
@@ -1750,7 +1685,7 @@ def unsafe_output(question, message, *, child_names=(), known_weights=()):
             expected_late_drop = MOVEMENT_LATE.search(clause) and not MOVEMENT_CONDITIONAL.search(clause)
             if MOVEMENT_DROP.search(clause) and (reassuring or expected_late_drop):
                 return MOVEMENT_WARNING
-    if states_a_dose(question_text, text, child_names=child_names, known_weights=known_weights):
+    if states_a_dose(question_text, text, child_names=child_names):
         return DOSE_REFUSAL
     if gives_a_diagnosis(text, question=question_text):
         return DIAGNOSIS_REFUSAL
@@ -1762,11 +1697,11 @@ def cant_answer(message):
     return f"{message}\n\n{CANT_ANSWER_LINE}"
 
 
-def answer_checks(question, answer, *, child_names=(), known_weights=()):
+def answer_checks(question, answer, *, child_names=()):
     """A finished answer, with the rules code can enforce. Returns (message, safety_kind, extra_sources)."""
     if answer.safety in MESSAGES:
         return MESSAGES[answer.safety], help_kind(answer.safety), []
-    refusal = unsafe_output(question, answer.message, child_names=child_names, known_weights=known_weights)
+    refusal = unsafe_output(question, answer.message, child_names=child_names)
     if refusal:
         return refusal, None, []
     question = normalized(question)

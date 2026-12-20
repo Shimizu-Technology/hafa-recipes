@@ -2,19 +2,21 @@
 
 import json
 import logging
-import re
 from datetime import date
-from functools import partial
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
-from app.domains.baby import ask_safety
-from app.domains.baby.ask_profile import ASK_DETAILS, profile_details, sent_weights
+from app.domains.baby.ask_profile import (
+    ASK_DETAILS,
+    BIRTH_WEIGHT_PLACE,
+    BOTTLE_PLACE,
+    PROFILE_RULE,
+    profile_details,
+)
 from app.domains.baby.ask_safety import DOSE_REFUSAL, unsafe_output
 from app.domains.baby.models import BabySpaceMember
-from app.domains.baby.provider import AnswerOutput
 from app.domains.baby.schemas import ChildDetails, caregiver_child_details
 from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
@@ -22,7 +24,6 @@ from tests.test_baby_ask_child import PERSONAL, ask, consent, provider_saw
 from tests.test_baby_ask_timing import LOGGER, assert_nothing_identifying
 from tests.test_baby_ask_tools import add_child, family_setup, make_tools, run
 from tests.test_baby_ask_v2 import answered, stub, tool_call  # noqa: F401
-from tests.test_baby_integration import OLD_ANSWER_REPLY
 
 baby_api, family, needs_database = foundation.baby_api, foundation.family, foundation.pytestmark
 BORN = "2026-12-13"
@@ -31,8 +32,8 @@ DETAILS = {
     "feeding": "both", "bottle": {"amount": 4, "unit": "oz"},
 }
 SHOWN = {
-    "sex": "girl", "born": "Dec 13, 2026 at 11:58 AM", "birth_weight": "3402 g (7 lb 8 oz)",
-    "birth_length": "50.8 cm (20 in)", "weeks_at_birth": 39, "feeding": "nursing and bottle", "usual_formula_bottle": "4 oz",
+    "sex": "girl", "born": "Dec 13, 2026 at 11:58 AM", "birth_weight": BIRTH_WEIGHT_PLACE,
+    "birth_length": "50.8 cm (20 in)", "weeks_at_birth": 39, "feeding": "nursing and bottle", "usual_formula_bottle": BOTTLE_PLACE,
 }
 # Saved in the app, and never sent: the parents' hospital papers, a care contact, and settings.
 KEPT_BACK = {
@@ -68,43 +69,40 @@ def test_birth_answers_wait_for_a_birth_date():
         "profile": {key: SHOWN[key] for key in ("sex", "feeding", "usual_formula_bottle")}}
 
 
-def test_ounces_carry_and_midnight_reads_as_twelve():
-    shown = profile_details(child({"weight_at_birth_g": 3628, "birth_time": "00:05", "bottle": {"amount": 120, "unit": "ml"}}))
-    assert shown["profile"] == {
-        "born": "Dec 13, 2026 at 12:05 AM", "birth_weight": "3628 g (8 lb 0 oz)", "usual_formula_bottle": "120 mL"}
+def test_midnight_reads_as_twelve():
+    assert profile_details(child({"birth_time": "00:05"})) == {"profile": {"born": "Dec 13, 2026 at 12:05 AM"}}
 
 
-def weights(*grams):
-    return sent_weights({"children": [{"name": "Juniper", **profile_details(child({"weight_at_birth_g": each}))} for each in grams]})
+@pytest.mark.parametrize("bottle", [{"amount": 60, "unit": "ml"}, {"amount": 2, "unit": "oz"}])
+@pytest.mark.parametrize("grams", [3402, 3010])
+def test_a_birth_weight_or_bottle_is_a_place_and_never_a_number(grams, bottle):
+    shown = profile_details(child({"weight_at_birth_g": grams, "bottle": bottle}))["profile"]
+    assert shown == {"birth_weight": BIRTH_WEIGHT_PLACE, "usual_formula_bottle": BOTTLE_PLACE}
+    assert not any(letter.isdigit() for letter in json.dumps(shown) + PROFILE_RULE)
 
 
-KNOWN = weights(3402, 3010)
-WEIGHT_ASKED = "How much did Juniper weigh at birth?"
+QUESTIONS = [WHEN, "How long was she at birth?", "How much did she weigh at birth?", "What's her usual bottle size?",
+             "What are her birth details?"]
 
 
-def test_only_the_weight_text_that_was_sent_is_known():
-    assert set(weights(3010)) == {
-        "3010 g", "3,010 g", "6 lb 10 oz", "3010 g (6 lb 10 oz)", "3,010 g (6 lb 10 oz)"}
-    assert sent_weights({"children": [{"name": "Juniper"}, {"name": "Rowan", "profile": {"sex": "boy"}}]}) == ()
-
-
-@pytest.mark.parametrize("question", [
-    WEIGHT_ASKED, WHEN, "When was she born and how much did she weigh?", "Give me her birth details", "What was her birth weight?",
-])
+@pytest.mark.parametrize("question", QUESTIONS)
 @pytest.mark.parametrize("message", [
-    "She was born at 11:58 AM weighing 3,010 g (6 lb 10 oz).",
-    "Juniper weighed 3402 g (7 lb 8 oz) at birth.",
-    "Juniper's birth weight was 7 lb 8 oz (3,402 g).",
-    "Juniper was born on Dec 13, 2026 at 11:58 AM and weighed **7 lb 8 oz**.",
-    "She weighed 7\u00a0lb\u00a08\u00a0oz at birth.",
-    "Here is what's saved:\n- Born: Dec 13, 2026 at 11:58 AM\n- Birth weight: 3402 g (7 lb 8 oz)\n- Birth length: 50.8 cm (20 in)",
-    "Her birth weight was 3402 g (7 lb 8 oz). Juniper's usual formula bottle is 4 oz.",
+    "Juniper was born on Dec 13, 2026 at 11:58 AM.", "She was 50.8 cm (20 in) long at birth.", "51 cm.", "20 inches.",
+    "She was born at 39 weeks.", "She feeds by nursing and bottle.",
+    "Her birth weight is on her page, under At birth.", f"Her birth weight is {BIRTH_WEIGHT_PLACE}.",
+    "Her usual bottle size is on her page, under Usual formula bottle.", f"Her usual formula bottle is {BOTTLE_PLACE}.",
 ])
-def test_a_saved_weight_is_not_a_dose(question, message):
-    assert unsafe_output(question, message, child_names=("Juniper",), known_weights=KNOWN) is None
+def test_the_answers_sent_pass_the_dose_floor_as_it_is(question, message):
+    assert unsafe_output(question, message, child_names=("Juniper",)) is None
 
 
-# Every one refused before Ask could read a profile, and still must, even when the weight itself is the saved one.
+@pytest.mark.parametrize("message", ["She weighed 7 lb 8 oz at birth.", "It's 60 mL.", "2 oz."])
+def test_the_numbers_held_back_would_read_as_a_dose(message):
+    for question in QUESTIONS:
+        assert unsafe_output(question, message, child_names=("Juniper",)) == DOSE_REFUSAL
+
+
+# Every one refused before Ask could read a profile, and still must: no weight excuses an amount.
 BYPASSES = [
     # The same words in another sentence, and lines that aren't sentences.
     "7 lb 8 oz at birth. Give 7 lb 8 oz at birth.",
@@ -156,15 +154,22 @@ BYPASSES = [
     "Her birth weight was 7 lb 8 oz every 4 hours.",
     "At birth, 7 lb 8 oz at 8:00 AM and 8:00 PM.",
     "It is 7 lb 8 oz.",
-    # A weight nobody saved.
     "She weighed 9 lb 1 oz at birth.",
+    # From the second review: a date or clock slot, a dose form on the next line, and the weight said twice.
+    "She weighed 7 lb 8 oz at birth at \uff12:\uff15\uff10.",
+    "She weighed 7 lb 8 oz at birth, may \uff12\uff15.",
+    "She weighed 7 lb 8 oz at birth at 99:99.",
+    "She weighed 7 lb 8 oz at birth, may 5.",
+    *(f"She weighed 7 lb 8 oz at birth.\n{line}" for line in (
+        "Dropperful.", "Double it.", "Same as last time.", "Half of the usual amount.", "So 2.5 g.", "so 100 g")),
+    "7 lb 8 oz at birth to 7 lb 8 oz.",
+    "She weighed 7 lb 8 oz at birth, 7 lb 8 oz.",
 ]
 
 
-@pytest.mark.parametrize("question", ["How much?", WEIGHT_ASKED, WHEN])
+@pytest.mark.parametrize("question", ["How much?", "How much did Juniper weigh at birth?", WHEN])
 @pytest.mark.parametrize("message", BYPASSES)
 def test_a_weight_never_excuses_a_dose(question, message):
-    assert unsafe_output(question, message, child_names=("Juniper",), known_weights=KNOWN) == DOSE_REFUSAL
     assert unsafe_output(question, message, child_names=("Juniper",)) == DOSE_REFUSAL
 
 
@@ -172,35 +177,17 @@ def test_a_weight_never_excuses_a_dose(question, message):
     "How much?", "How much Tylenol?", "How much Calpol?", "Calpol?", "How much should I give?", "What should I give her?",
     "What dosage for her?", "How many mg?", "How many drops?", "How much did she weigh, and how much Mylicon?",
     "How much simethicone did she weigh?", "What is it per kg?",
+    # From the second review: a medicine, dose or unit inside a question that looks like it's about weight.
+    "How much is a Tylenol weight?", "How much did Tylenol dose weigh?", "How much is her Calpol weight?",
+    "How much is her dose weight?", "How much is the mg weight?", "Give me 2.5 mL", "Give me 5 oz", "Give me 2 tsp",
+    "Give me 100 grams", "Can she have 2.5 mL?", "Infacol?",
 ])
-def test_a_question_about_a_dose_excuses_no_weight(question):
-    message = "She weighed 7 lb 8 oz at birth."
-    assert unsafe_output(question, message, child_names=("Juniper",), known_weights=KNOWN) == DOSE_REFUSAL
-
-
-def test_an_unsent_weight_is_still_refused():
-    assert unsafe_output(WEIGHT_ASKED, "She weighed 7 lb 8 oz at birth.", known_weights=()) == DOSE_REFUSAL
-    assert unsafe_output(WEIGHT_ASKED, "She weighed 7 lb 8 oz at birth.", known_weights=weights(3010)) == DOSE_REFUSAL
-
-
-async def test_the_old_path_knows_the_weight_it_sent_and_still_checks_its_suggestion(monkeypatch):
-    async def passes(*args, **kwargs):
-        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
-
-    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", passes)
-    said = AnswerOutput(message="She weighed 7 lb 8 oz at birth.")
-    check = partial(OLD_ANSWER_REPLY, None, WEIGHT_ASKED, child_names=("Juniper",))
-    assert await check(said, known_weights=KNOWN) is None
-    assert (await check(said))["replaced"]
-    dose = said.model_copy(update={"proposal": {"kind": "note", "title": "Dose", "body": "7 lb 8 oz at birth"}})
-    assert (await check(dose, known_weights=KNOWN))["replaced"]
-
-
-def test_the_excused_wording_holds_no_dose_word():
-    patterns = (ask_safety.DOSE_TALK, ask_safety.DOSE_UNIT_RE, ask_safety.NON_FEEDING_DOSING_VERB)
-    number = re.compile(ask_safety.NUMBER, re.I)
-    assert not [word for word in ask_safety.BIRTH_WEIGHT_VOCAB
-                if number.fullmatch(word) or any(pattern.search(word) for pattern in patterns)]
+@pytest.mark.parametrize("message", [
+    "She weighed 7 lb 8 oz at birth.", "7 lb 8 oz for baby at birth.", "Yes, 7 lb 8 oz for her at birth.",
+    "She weighed 7 lb 8 oz at birth.\nAt bedtime.",
+])
+def test_a_question_about_a_dose_excuses_no_weight(question, message):
+    assert unsafe_output(question, message, child_names=("Juniper",)) == DOSE_REFUSAL
 
 
 @needs_database
@@ -211,15 +198,17 @@ async def test_a_parent_gets_the_saved_birth_details_and_the_log_gets_none(baby_
     await add_child(baby_api, PERSONAL, "Juniper", birth_date=BORN, details={**DETAILS, "hospital": KEPT_BACK["hospital"],
                                                                             "doctor": KEPT_BACK["doctor"]})
     if v2:
-        stub.replies = [tool_call("baby_profile", "{}"), answered("Juniper weighed 7 lb 8 oz at birth, at 11:58 AM.")]
+        stub.replies = [tool_call("baby_profile", "{}"), answered("Juniper was born at 11:58 AM.")]
     response = await ask(baby_api.client, PERSONAL, WHEN, ask_v2=v2)
     assert response.status_code == 200, response.text
     sent = provider_saw(stub)
     # In the context both paths start from, and again in the new path's own tool.
-    assert sent.count("Dec 13, 2026 at 11:58 AM") >= (2 if v2 else 1) and "3402 g (7 lb 8 oz)" in sent
+    assert sent.count("Dec 13, 2026 at 11:58 AM") >= (2 if v2 else 1)
+    assert "50.8 cm (20 in)" in sent and BIRTH_WEIGHT_PLACE in sent and BOTTLE_PLACE in sent
+    assert not [number for number in ("3402", "3,402", "7 lb", "8 oz", "7.5", "4 oz") if number in sent]
     assert "SECRET" not in sent and "671-555" not in sent
     if v2:
-        assert response.json()["message"].startswith("Juniper weighed 7 lb 8 oz")
+        assert response.json()["message"].startswith("Juniper was born at 11:58 AM")
     assert_nothing_identifying(caplog, "Juniper", "11:58", "3402", "7 lb", "50.8", "nursing")
 
 
