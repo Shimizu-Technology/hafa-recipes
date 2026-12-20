@@ -8,14 +8,19 @@ import { statWindow, type StatKind } from "../lib/stat-details";
 import { bottleNote, bottleTotal, duration, shortHours, textureOptions, diaperColorSwatches } from "@/lib/care-format";
 import { secondsWords } from "@/lib/contractions";
 import { clockIn, keyDate } from "@/lib/tracker";
-import { Button, Card, Copy, Empty, Notice, QuietRow, fonts, useColors } from "./ui";
+import { Button, Card, Copy, Empty, Notice, QuietRow, fonts, typeScale, useColors } from "./ui";
 import { StatsRangePicker } from "./stats-range";
-import { trackers } from "../lib/trackers";
+import { trackerById, trackerRoute, trackers } from "../lib/trackers";
 import { Legend, SplitBar, StatBars, useSeriesColors, type Bar } from "./stat-bars";
 import { StatsGlance } from "./stats-glance";
 import { StatsBusiest } from "./stats-busiest";
 import { Disclosure } from "./disclosure";
-import type { BabyRecord } from "@/lib/models";
+import type { BabyRecord, Child } from "@/lib/models";
+import { displayMeasure } from "../lib/units";
+import { growthChange, measuredOn } from "../lib/growth-chart";
+import { useVisitInfo } from "../lib/visit-titles";
+import type { useGrowthCare } from "../lib/growth-care";
+import { useOpenOnce } from "./more-logs";
 
 const words = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const nothing = "–";
@@ -50,6 +55,56 @@ function StatSection({ title, open, children }: { title: string; open: () => voi
 }
 const Tiles = ({ children }: { children: React.ReactNode }) =>
   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>{children}</View>;
+
+const growthMeasures = { weight: "Weight", length: "Length", head: "Head circumference" } as const;
+const growthTracker = trackerById("growth")!;
+type GrowthCare = Pick<ReturnType<typeof useGrowthCare>, "all" | "answer" | "read" | "error" | "incomplete" | "stale">;
+
+function GrowthStats({ child, care, today, now, open }: { child: Child; care: GrowthCare; today: string; now: Date; open: () => void }) {
+  const b = useBaby(), { width, fontScale } = useWindowDimensions(), add = useOpenOnce(),
+    timeZone = b.state.bootstrap!.profile.timezone,
+    records = care.all.filter(row => row.child_id === child.id && Date.parse(row.occurred_at) <= now.getTime()),
+    visitInfo = useVisitInfo(b, records.map(row => row.data.event_id as string | undefined), care.answer?.seq),
+    stacked = Math.min(width, 720) < 350 * fontScale,
+    partial = care.incomplete || care.stale || !!care.error,
+    loading = !care.read && !partial,
+    dateLabel = (day: string) => keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(day.slice(0, 4) !== today.slice(0, 4) ? { year: "numeric" } : {}) }),
+    readings = (Object.keys(growthMeasures) as (keyof typeof growthMeasures)[]).map(measure => {
+      const points = measuredOn(records, child, null, measure, timeZone, today, visitInfo, b.units).filter(point => point.months >= 0),
+        latest = points.at(-1), previous = points.at(-2),
+        unit = measure === "weight" ? "kg" : "cm",
+        value = latest ? displayMeasure(measure, latest.metric, unit, b.units) : "Not recorded",
+        change = latest && previous ? growthChange(latest, previous, measure, b.units) : null,
+        delta = change && (change.sign === 0 ? "No change" : change.text.startsWith("less than")
+          ? `${change.sign > 0 ? "Up" : "Down"} ${change.text}` : `${change.sign > 0 ? "+" : "−"}${change.text}`),
+        note = latest ? [dateLabel(latest.day), delta && previous && `${delta} since ${dateLabel(previous.day)}`].filter(Boolean).join(" · ") : undefined;
+      return { label: growthMeasures[measure], latest, value, note };
+    }),
+    hasReadings = readings.some(({ latest }) => latest),
+    // Reserve the full set of rows even with a slow or empty read. Both the Add button and everything below stay put.
+    rowHeight = Math.max(44, Math.ceil(fontScale * (typeScale.headline.lineHeight * (stacked ? 3 : 1) + typeScale.footnote.lineHeight * (stacked ? 2 : 1))) + 8),
+    statusHeight = Math.ceil(typeScale.footnote.lineHeight * fontScale * (stacked ? 2 : 1)) + 4;
+  return <StatSection title="Growth" open={open}>
+    <Card>
+      <View testID="growth-readings" style={{ height: readings.length * rowHeight + statusHeight }}>
+        {loading || !hasReadings ? <Pressable accessibilityRole="button" accessibilityHint="Opens Growth" onPress={open} style={{ flex: 1, justifyContent: "center" }}>
+          <Copy kind="small" tone="muted" align="center">{loading ? "Loading measurements…" : partial ? "Measurements are unavailable right now." : "No measurements yet."}</Copy>
+        </Pressable> : <>
+          {readings.map(({ label, value, note }) => <Pressable key={label} accessibilityRole="button" accessibilityLabel={[label, value, note].filter(Boolean).join(", ")}
+            accessibilityHint="Opens Growth" onPress={open} style={{ height: rowHeight, justifyContent: "center" }}>
+            <View style={stacked ? undefined : { flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
+              <Copy kind="label" lines={stacked ? 2 : 1}>{label}</Copy>
+              <Copy kind="label" numeric lines={1}>{value}</Copy>
+            </View>
+            {!!note && <Copy kind="small" tone="muted" numeric lines={stacked ? 2 : 1}>{note}</Copy>}
+          </Pressable>)}
+          {partial && <Copy kind="small" tone="muted" lines={stacked ? 2 : 1}>Some measurements may be missing.</Copy>}
+        </>}
+      </View>
+      <Button secondary icon="add" title="Add measurement" onPress={() => add(trackerRoute(growthTracker, { child: child.id }))} />
+    </Card>
+  </StatSection>;
+}
 
 function PooDetails({ days, count, open }: { days: StatsDay[]; count: number; open: () => void }) {
   // Colors are summed under Diaper colors, below.
@@ -106,7 +161,7 @@ function DiaperColors({ days }: { days: StatsDay[] }) {
 }
 
 /** The Tracker's Stats: what was logged, by the API's numbers, and no opinion on any of them. */
-export function TrackerStats({ answer, choice, today, childId, on, now, growth, rows = [], busiestRefresh }: {
+export function TrackerStats({ answer, choice, today, childId, on, now, growth, growthCare, rows = [], busiestRefresh }: {
   answer: { stats?: CareStats; fetchedAt?: Date; error?: string; loading: boolean; refresh: () => void };
   /** What `StatsRangePicker` has chosen, which these numbers are for. */
   choice: StatsChoice;
@@ -117,12 +172,15 @@ export function TrackerStats({ answer, choice, today, childId, on, now, growth, 
   now: Date;
   /** Whether there's a baby to have measurements. */
   growth?: boolean;
+  growthCare?: GrowthCare;
   /** This baby's recent logs on the phone, for "last 2 h ago" over the last 24 hours. */
   rows?: readonly BabyRecord[];
   /** Filled in while Busiest times is on screen, so pull-to-refresh reads its logs again too. */
   busiestRefresh?: MutableRefObject<(() => Promise<void>) | null>;
 }) {
   const b = useBaby(), c = useColors(), colors = useSeriesColors(), timezone = b.state.bootstrap!.profile.timezone, single = [c.progressFill],
+    growthChild = growth && b.state.bootstrap!.children.find(child => child.id === childId),
+    openGrowth = () => { if (childId) router.push({ pathname: "/growth", params: { child: childId } }); },
     stats = answer.stats,
     waiting = stats ? waitingEntries(b.state, childId, stats, timezone) : 0,
     note = stats && answer.fetchedAt ? statsNote(answer.fetchedAt, !!answer.error, waiting, timezone, now) : null,
@@ -156,6 +214,7 @@ export function TrackerStats({ answer, choice, today, childId, on, now, growth, 
     feedDetail = !!stats && (feedTiles.length > 0 || !rolling || stats.feeding.left + stats.feeding.right + stats.feeding.both > 0 || !!milk || !!bottles
       || stats.feeding.timed_breast_feeds > 0 || stats.feeding.unknown_end_feeds > 0);
   return <View style={{ gap: 16 }}>
+    {growthChild && growthCare && <GrowthStats child={growthChild} care={growthCare} today={today} now={now} open={openGrowth} />}
     <StatsRangePicker today={today} />
     {!!answer.error && !stats && <Empty icon="cloud-offline-outline" title="No numbers to show yet" body={`${b.online === false || b.unreachable ? "" : `${answer.error} `}Stats come from Håfa, so they’ll show here once it can be reached.`}
       action={<Button secondary title="Try again" onPress={() => void answer.refresh()} />} />}
@@ -267,7 +326,7 @@ export function TrackerStats({ answer, choice, today, childId, on, now, growth, 
         <QuietRow title="Compare days" detail="Changes in feeds, bottle amounts, diapers and sleep"
           onPress={() => router.push({ pathname: "/care-trends", params: { child: childId } })} />
         <QuietRow title="Measurements & growth" detail="Latest readings and growth charts"
-          onPress={() => router.push({ pathname: "/growth", params: { child: childId } })} />
+          onPress={openGrowth} />
       </>}
     </View>
   </View>;

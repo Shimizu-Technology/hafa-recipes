@@ -245,9 +245,11 @@ describe("Stats", () => {
   it("is one tap from Day, and asks for nothing until it's open", async () => {
     await mount();
     expect(mock.statsAsks.at(-1)![0]).toBeNull();
+    expect(mock.requests.find(request => request.kinds?.includes("growth") && !request.occurred_from)).toMatchObject({ skip: true });
     await act(async () => views().props.onChange("stats"));
     expect(mock.statsAsks.at(-1)).toEqual([{ range: "7d" }, "baby"]);
     expect(stats().props.childId).toBe("baby");
+    expect(mock.requests.at(-1)).toEqual({ kinds: ["growth"], child: "baby", pages: 5, limit: 500, poll: false, skip: false });
   });
   it("opens on Stats from a link, from Today or a baby's page, and again from the next one (#11)", async () => {
     mock.params = { view: "stats", at: "1" };
@@ -272,6 +274,7 @@ describe("Stats", () => {
     await act(async () => { renderer = create(<Day />); });
     expect(views().props.value).toBe("stats");
     expect(stats().props.childId).toBe("sister");
+    expect(mock.requests.at(-1)).toMatchObject({ kinds: ["growth"], child: "sister", skip: false });
     // Over the baby's page, so Back returns there, and the selected baby stays who it was.
     expect(screen().props.back).toBe(true);
     expect(mock.baby.commit).not.toHaveBeenCalled();
@@ -294,6 +297,14 @@ describe("Stats", () => {
     await act(async () => views().props.onChange("stats"));
     await act(async () => { await screen().props.onRefresh(); });
     expect(mock.statsRefresh).toHaveBeenCalled();
+    expect(stats().props.growthCare.refresh).toHaveBeenCalled();
+  });
+  it("doesn't read growth for an expected baby", async () => {
+    mock.baby.state.bootstrap.children = [{ id: "baby", name: "Juniper", revision: 1, due_date: "2026-11-20" }];
+    mock.params = { view: "stats" };
+    await mount();
+    expect(mock.requests.at(-1)).toMatchObject({ kinds: ["growth"], child: "baby", skip: true });
+    expect(stats().props.growth).toBe(false);
   });
 });
 

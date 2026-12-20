@@ -7,7 +7,7 @@ import { dayKey, recordDay } from "../lib/tracker";
 import { chartFromChild, displayChartUnit, growthNotes, latestChange, measureWords, measuredOn, percentileWords, visibleGrowthNotes, type ChartSex, type GrowthPoint, type Measure } from "../lib/growth-chart";
 import { trackerById, trackerRoute } from "@/lib/trackers";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
-import { useTodayCare } from "@/lib/today-care";
+import { useGrowthCare } from "../lib/growth-care";
 import { keyDate } from "../lib/tracker";
 import { Button, Chips, Copy, Empty, PressTarget, useColors, Grouped, Notice, Row, Screen, Section } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
@@ -46,7 +46,7 @@ function AvailableGrowth() {
     // Opened from a baby's growth log or record, it's that baby's chart, whoever Today shows.
     params = useLocalSearchParams<{ child?: string }>(),
     child = b.state.bootstrap!.children.find((one) => one.id === params.child) ?? timingChild(b.state, today), childId = child?.id ?? null,
-    care = useTodayCare({ kinds: ["growth"], pages: 5, limit: 500, poll: false, child: childId }),
+    care = useGrowthCare(childId),
     [measure, setMeasure] = useState<Measure>("weight"),
     // The profile says, once it has an answer. Until then she picks one here, for this baby only, and nothing is stored about them.
     [picked, setPicked] = useState<{ childId: string | null; sex: ChartSex } | null>(null),
