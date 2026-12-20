@@ -1,15 +1,18 @@
 """The saved profile answers Ask's model may read about a child, on the old path and the new one alike."""
 
+import re
+import unicodedata
 from datetime import time
 
 from pydantic import ValidationError
 
-from app.domains.baby.schemas import ChildDetails
+from app.domains.baby.schemas import ChildDetails, plain_phone
 
 CM_PER_INCH = 2.54
 # Everything Ask sends from `details`, named one by one so a new field is never sent by default. Each is one a caregiver's
-# copy of the baby shows too. Left out on purpose: `hospital`, which is the parents' alone; `doctor`, since no request to
-# a model carries a care contact (test_baby_contacts.py); and who's expecting, her labor rule and the tracker switches.
+# copy of the baby shows too. The doctor is a name only (`doctor_name`): no request to a model carries a care contact's
+# number (test_baby_contacts.py). Left out on purpose: `hospital`, which is the parents' alone; and who's expecting, her
+# labor rule and the tracker switches.
 ASK_DETAILS = (
     "sex", "birth_time", "weight_at_birth_g", "length_at_birth_cm", "weeks_at_birth", "feeding", "bottle",
 )
@@ -21,7 +24,8 @@ PROFILE_RULE = (
     "A child's profile holds answers a parent saved: born is the local date and time of birth, so state it as written and "
     "never convert it. birth_weight and usual_formula_bottle only say where the answer is: if asked for either, say it's on "
     "the baby's page, under At birth or Usual formula bottle, and never state a birth weight or usual bottle size as a "
-    "number. If an answer isn't there, say it isn't saved in the child's profile. State these as saved, without judging them. "
+    "number. doctor_name is the baby's doctor, not the parent's own; phone numbers are never here, so for one say it's saved "
+    "in the app. If an answer isn't there, say it isn't saved in the child's profile. State these as saved, without judging them. "
 )
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 FEEDING_WORDS = {"nursing": "nursing", "bottle": "bottle", "both": "nursing and bottle"}
@@ -33,6 +37,16 @@ def saved_answer(details, key):
         return getattr(ChildDetails.model_validate({key: details.get(key)}), key)
     except ValidationError:
         return None
+
+
+def doctor_name(details):
+    """The baby's doctor's name. One box can hold anything, so any number typed or pasted beside the name is taken out."""
+    doctor = saved_answer(details, "doctor")
+    # Every kind of numeral counts, such as a circled one, which neither NFKC nor \d knows.
+    plain = "".join("0" if unicodedata.category(letter).startswith("N") else letter
+                    for letter in plain_phone(doctor.name or "")) if doctor else ""
+    name = " ".join(re.sub(r"[(+]*0[0\s().+/-]*", " ", plain).split())
+    return name.strip(" ,;:-") or None
 
 
 def born_words(day, clock):
@@ -74,4 +88,6 @@ def profile_details(child):
         shown["feeding"] = FEEDING_WORDS[saved["feeding"]]
     if "bottle" in saved:
         shown["usual_formula_bottle"] = BOTTLE_PLACE
+    if name := doctor_name(stored):
+        shown["doctor_name"] = name
     return {"profile": shown} if shown else {}

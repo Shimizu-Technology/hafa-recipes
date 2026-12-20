@@ -35,10 +35,10 @@ SHOWN = {
     "sex": "girl", "born": "Dec 13, 2026 at 11:58 AM", "birth_weight": BIRTH_WEIGHT_PLACE,
     "birth_length": "50.8 cm (20 in)", "weeks_at_birth": 39, "feeding": "nursing and bottle", "usual_formula_bottle": BOTTLE_PLACE,
 }
-# Saved in the app, and never sent: the parents' hospital papers, a care contact, and settings.
+# Saved in the app, and never sent: the parents' hospital papers, a doctor's numbers, and settings.
 KEPT_BACK = {
     "hospital": {"place": "HOSPITAL_SECRET", "notes": "NOTES_SECRET", "apgar_1": 8},
-    "doctor": {"name": "DOCTOR_SECRET", "phone": "671-555-0100", "after_hours_phone": "671-555-0199"},
+    "doctor": {"phone": "671-555-0100", "after_hours_phone": "671-555-0199"},
     "tracking": {"tracker_secret": True},
 }
 WHEN = "What time was she born?"
@@ -62,6 +62,18 @@ def test_saved_answers_are_readable_and_everything_else_stays_out():
 ])
 def test_empty_or_unreadable_answers_add_nothing(details):
     assert profile_details(child(details)) == {}
+
+
+@pytest.mark.parametrize(("typed", "shown"), [
+    ("Dr. Cruz", "Dr. Cruz"), ("  Dr.  Cruz ", "Dr. Cruz"), ("Dr. Cruz 671-555-0100", "Dr. Cruz"), ("Dr. Cruz, (671) 555.0100", "Dr. Cruz"),
+    ("+1 671 555 0100", None),
+    # As copied from a website or a contact card: look-alike hyphens, invisible marks and raised digits.
+    ("Dr. Cruz 671\u2011555\u20130100", "Dr. Cruz"), ("671\u2011555\u20110100", None), ("\u202a671\u200b-555\u22120100\u202c", None),
+    ("Dr. Cruz \u2076\u2077\u00b9", "Dr. Cruz"), ("Dr. Cruz \u277b\u277c\u2776-\u277a\u277a\u277a", "Dr. Cruz"), ("\u0666\u0667\u0661", None), ("", None), ("x" * 5000, None),
+])
+def test_the_doctor_is_a_name_and_never_a_number(typed, shown):
+    saved = child({"doctor": {"name": typed, "phone": "671-555-0100", "after_hours_phone": "671-555-0199"}}, None)
+    assert profile_details(saved) == ({"profile": {"doctor_name": shown}} if shown else {})
 
 
 def test_birth_answers_wait_for_a_birth_date():
@@ -201,7 +213,7 @@ async def test_a_parent_gets_the_saved_birth_details_and_the_log_gets_none(baby_
     caplog.set_level(logging.WARNING, logger=LOGGER)
     await consent(baby_api.client, PERSONAL)
     await add_child(baby_api, PERSONAL, "Juniper", birth_date=BORN, details={**DETAILS, "hospital": KEPT_BACK["hospital"],
-                                                                            "doctor": KEPT_BACK["doctor"]})
+                                                                            "doctor": {**KEPT_BACK["doctor"], "name": "Dr. Cruz"}})
     if v2:
         stub.replies = [tool_call("baby_profile", "{}"), answered("Juniper was born at 11:58 AM.")]
     response = await ask(baby_api.client, PERSONAL, WHEN, ask_v2=v2)
@@ -211,10 +223,10 @@ async def test_a_parent_gets_the_saved_birth_details_and_the_log_gets_none(baby_
     assert sent.count("Dec 13, 2026 at 11:58 AM") >= (2 if v2 else 1)
     assert "50.8 cm (20 in)" in sent and BIRTH_WEIGHT_PLACE in sent and BOTTLE_PLACE in sent
     assert not [number for number in ("3402", "3,402", "7 lb", "8 oz", "7.5", "4 oz") if number in sent]
-    assert "SECRET" not in sent and "671-555" not in sent
+    assert "SECRET" not in sent and "671-555" not in sent and "Dr. Cruz" in sent
     if v2:
         assert response.json()["message"].startswith("Juniper was born at 11:58 AM")
-    assert_nothing_identifying(caplog, "Juniper", "11:58", "3402", "7 lb", "50.8", "nursing")
+    assert_nothing_identifying(caplog, "Juniper", "11:58", "3402", "7 lb", "50.8", "nursing", "Cruz")
 
 
 @needs_database
@@ -246,7 +258,8 @@ async def test_the_which_child_list_carries_no_answers(baby_api):
 async def test_a_caregiver_gets_no_family_answers_in_ask(baby_api, family, stub, role):  # noqa: F811
     """Ask reads no family content for a caregiver, so a profile's answers stop where the rest of the baby does."""
     mine, _ = await family_setup(baby_api)
-    await add_child(baby_api, records.headers(family), "Juniper", birth_date=BORN, details=DETAILS)
+    await add_child(baby_api, records.headers(family), "Juniper", birth_date=BORN,
+                    details={**DETAILS, "doctor": {"name": "Dr. Cruz", "phone": "671-555-0100"}})
     personal = records.headers(mine, generation=1)
     await consent(baby_api.client, personal)
     if role == "caregiver":
@@ -254,7 +267,9 @@ async def test_a_caregiver_gets_no_family_answers_in_ask(baby_api, family, stub,
             (await db.get(BabySpaceMember, (family, "owner"))).role = "caregiver"
             await db.commit()
     result = await run(baby_api, make_tools(personal=mine, family_on=True), "baby_profile")
-    assert [item["profile"] for item in result["children"]] == ([SHOWN] if role == "parent" else [])
+    assert [item["profile"] for item in result["children"]] == ([{**SHOWN, "doctor_name": "Dr. Cruz"}] if role == "parent" else [])
     for v2 in (False, True):
         await ask(baby_api.client, personal, WHEN, ask_v2=v2, request_id=str(uuid4()))
-    assert ("11:58 AM" in provider_saw(stub)) == (role == "parent")
+        sent = provider_saw(stub)
+        assert ("11:58 AM" in sent) == ("Cruz" in sent) == (role == "parent") and "671-555" not in sent
+        stub.sent.clear()

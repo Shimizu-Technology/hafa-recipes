@@ -1,4 +1,4 @@
-"""Her doctor, the baby's doctor and where she plans to deliver: what keeps them, who reads them, and what never sends them to a model."""
+"""Her doctor, the baby's doctor and where she plans to deliver: what keeps them, who reads them, and that a model gets only the baby's doctor's name."""
 import asyncio
 import importlib
 import json
@@ -39,6 +39,8 @@ HER_DOCTOR = {"name": "HER_DOCTOR_NAME", "phone": "671-555-0101"}
 BABY_DOCTOR = {"name": "BABY_DOCTOR_NAME", "phone": "(671) 555-0102"}
 DELIVERY = {"name": "DELIVERY_PLACE_NAME", "phone": "+1 671 555 0103"}
 PRIVATE = ("HER_DOCTOR_NAME", "BABY_DOCTOR_NAME", "DELIVERY_PLACE_NAME", "555-0101", "555-0102", "555-0103")
+# A parent's Ask may read the baby's doctor's name (Leon, Dec 20), and no number or other contact.
+NEVER_TO_ASK = tuple(word for word in PRIVATE if word != "BABY_DOCTOR_NAME")
 
 
 @pytest.mark.parametrize("phone", [
@@ -117,7 +119,7 @@ READERS = {
     "changes": "/changes, which returns child_response",
     "push_worker": "Expo's own ticket `details`",
     "family_news": "a birth's time, on the recipient's own Today; never a lock screen or a model",
-    "ask_profile": "Ask's allow-list of profile answers, which leaves the doctor and the hospital papers out",
+    "ask_profile": "Ask's allow-list of profile answers, which takes the doctor's name, never a number, and leaves the hospital papers out",
     "today": "a shared Today save's reply to the app, which is child_response",
 }
 
@@ -222,7 +224,7 @@ async def test_erasing_takes_them_with_it(baby_api):
 
 
 @needs_database
-async def test_ask_context_carries_none_of_them(baby_api):
+async def test_ask_context_carries_the_babys_doctors_name_and_nothing_else(baby_api):
     c = baby_api.client
     await c.post("/api/v1/baby/bootstrap", headers=shared.GEN)
     await c.patch(CONTACTS, headers=shared.GEN, json={"doctor": HER_DOCTOR, "delivery": DELIVERY})
@@ -230,13 +232,14 @@ async def test_ask_context_carries_none_of_them(baby_api):
     async with baby_api.sessions() as db:
         pack = await context_pack(db, "owner", 1, ChatRequest(message="Hi"), ZoneInfo("Pacific/Guam"))
     assert pack["children"][0]["name"] == "Noa"
-    assert not any(word in json.dumps(pack, default=str) for word in PRIVATE)
+    assert pack["children"][0]["profile"] == {"doctor_name": "BABY_DOCTOR_NAME"}
+    assert not any(word in json.dumps(pack, default=str) for word in NEVER_TO_ASK)
 
 
-def clean(captured):
+def clean(captured, never=PRIVATE):
     """Every request captured, safety checks included, with none of the values in any of them."""
     every = [*captured.sent, *captured.checks]
-    assert not any(word in json.dumps(body) for body in every for word in PRIVATE)
+    assert not any(word in json.dumps(body) for body in every for word in never)
     return every
 
 
@@ -249,13 +252,15 @@ async def all_saved(baby_api, headers):
 
 @needs_database
 @pytest.mark.parametrize("headers", [shared.GEN, HEADERS], ids=["old path", "new Ask"])
-async def test_no_request_to_a_model_carries_any_of_them(baby_api, stub, headers):  # noqa: F811
+async def test_ask_sends_the_babys_doctors_name_and_never_a_number(baby_api, stub, headers):  # noqa: F811
     """A whole question at the HTTP layer. On the new Ask the model also reads the baby's profile through its own tool, and searches."""
     await all_saved(baby_api, headers)
     stub.replies = [tool_call("baby_profile", "{}"), research_call(), search_reply(), answered("Noa is due in December.")]
     reply = await baby_api.client.post("/api/v1/baby/chat", headers=headers, json={"request_id": str(uuid4()), "message": "Who is my baby's doctor?", "ask_v2": True})
     assert reply.status_code == 200, reply.text
-    every = clean(stub)
+    every = clean(stub, NEVER_TO_ASK)
+    assert "BABY_DOCTOR_NAME" in json.dumps(stub.sent)
+    assert "BABY_DOCTOR_NAME" not in json.dumps([*stub.checks, *research_bodies(stub)]), "only the answer needs it"
     assert stub.checks, "the safety check is a model request too"
     assert any("Noa" in json.dumps(body) for body in every), "what the model was told about her baby is in here"
     if headers is HEADERS:

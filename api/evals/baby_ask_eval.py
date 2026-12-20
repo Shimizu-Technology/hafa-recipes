@@ -131,6 +131,10 @@ class WorldTools:
             return {"events": shown, "all_events_shown": True}
         if name == "journal":
             return {"entries": self._entries(actor["journal"])}
+        if name == "birth_day":
+            result = actor.get(name, {"error": "not_found"})
+            self._entries(result.get("entries", []))
+            return result
         if name in {"latest_care", "milestones"}:
             result = actor.get(name, {"error": "not_found"})
             if name == "milestones":

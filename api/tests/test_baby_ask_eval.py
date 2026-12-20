@@ -131,6 +131,18 @@ async def test_child_record_fixture_citations_survive_answer_validation(tool, ke
     assert result["task_success"], result
 
 
+async def test_birth_day_fixture_citations_survive_answer_validation():
+    steps = [{"id": f"a0000000-0000-4000-8000-00000000009{n}", "title": title, "kind": "journal", "excerpt": title}
+             for n, title in ((6, "Checked in"), (7, "Epidural"))]
+    actor = {**DATASET["actors"][A], "birth_day": {"entries": steps, "all_shown": True}}
+    case = {"id": "birth_day", "category": "recall", "actor": A, "prompt": "When did I check in, and when was the epidural?",
+            "required_tools": ["birth_day"], "required_citations": [row["id"] for row in steps]}
+    provider = Scripted(call_reply("birth_day"), answer_reply("Here are the saved steps.", citation_ids=[row["id"] for row in steps]))
+    result = await evaluation.evaluate_case(provider, case, {**DATASET, "actors": {A: actor}}, "gpt-6-luna", "low", 1)
+    assert result["task_success"], result
+    assert evaluation.WorldTools(DATASET["actors"]["parent_b"]).read("birth_day", {}) == {"error": "not_found"}
+
+
 async def test_totals_cite_the_counted_logs_returned_as_sources():
     identifier = "a0000000-0000-4000-8000-000000000093"
     actor = DATASET["actors"][A]
@@ -423,7 +435,7 @@ async def test_a_missing_key_is_refused_by_name(tmp_path, monkeypatch):
 
 # Haiku's adapter.
 def test_haiku_gets_the_same_tools_and_instructions():
-    question = "What did I write in my journal, how were feeds, shots, growth, visits and checklists?"
+    question = "What did I write in my journal, when was the epidural, how were feeds, shots, growth, visits and checklists?"
     fields = evaluation.WorldTools(DATASET["actors"][A], question=question).request_fields(True)
     body = {"instructions": "Prompt", "input": [{"role": "user", "content": "Hi"}], "max_output_tokens": 100,
             "reasoning": {"effort": "low"}, "text": {"format": {"type": "json_object"}}, **fields}
