@@ -14,6 +14,7 @@ const scope = vi.hoisted(() => ({
   spitUpError: "",
   spitUpLoading: false,
   refreshed: [] as string[],
+  retryOptions: [] as unknown[],
   account: null as unknown,
   care: [] as unknown[],
   tint: "#59453B",
@@ -54,7 +55,7 @@ vi.mock("@/lib/today-care", () => ({
     const all = which === "medicine" ? scope.medicine : which === "spit_up" ? [] : scope.care;
     const error = which === "medicine" ? scope.medicineError : which === "spit_up" ? scope.spitUpError : scope.careError;
     return { rows: all.slice(0, 3), all, loading: which === "spit_up" && scope.spitUpLoading, error, answer: null,
-      refresh: vi.fn(async () => { scope.refreshed.push(which); }) };
+      refresh: vi.fn(async (options?: { keepError?: boolean }) => { scope.refreshed.push(which); scope.retryOptions.push(options); }) };
   },
 }));
 const ui = await vi.hoisted(async () => {
@@ -896,8 +897,11 @@ it("Try loading care again asks for the medicine too, and a medicine read that f
   scope.medicineError = "Could not connect.";
   await render();
   expect(find("Notice", () => true).map((n) => n.props.children).flat()).toContain("Could not connect.");
+  scope.retryOptions = [];
   await press("Try loading care again");
   expect(scope.refreshed.sort()).toEqual(["care", "medicine", "spit_up"]);
+  // The notice and its busy button stay while the retry runs; a read that works clears its own error.
+  expect(scope.retryOptions).toEqual([{ keepError: true }, { keepError: true }, { keepError: true }]);
 });
 
 it("shows and retries a spit-up read failure even when care and medicine load", async () => {

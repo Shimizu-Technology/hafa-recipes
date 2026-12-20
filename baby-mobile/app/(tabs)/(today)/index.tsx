@@ -281,7 +281,7 @@ export default function Today() {
       {!!child && !!careError && <View style={{ gap: 8 }}>
         <Notice error>{careError} Showing care already on this device.</Notice>
         <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading || (showCare && spitUpCare.loading)}
-          onPress={() => void Promise.all([latestCare.refresh(), medicineCare.refresh(), ...(showCare ? [spitUpCare.refresh()] : [])])} />
+          onPress={() => void Promise.all([latestCare.refresh({ keepError: true }), medicineCare.refresh({ keepError: true }), ...(showCare ? [spitUpCare.refresh({ keepError: true })] : [])])} />
       </View>}
     </Screen>
   );
