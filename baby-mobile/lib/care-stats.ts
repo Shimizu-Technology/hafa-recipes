@@ -191,9 +191,15 @@ export function statsNote(fetchedAt: Date, behind: boolean, waiting: number, tim
 }
 
 /** A sleep cut at this day's midnight, so its hours are shared with the day before or after. */
-export function splitAtMidnight(day: StatsDay, timeZone?: string | null) {
-  const { from, to } = dayRange(day.date, timeZone), start = time(from), end = time(to);
-  return (day.sleep.spans ?? []).some((span) => time(span.from) <= start || time(span.to) >= end);
+export function splitAtMidnight(day: StatsDay, timeZone?: string | null, records: readonly { id: string; occurred_at: string; data?: { end_at?: unknown } }[] = []) {
+  const { from, to } = dayRange(day.date, timeZone), start = time(from), end = time(to), byId = new Map(records.map((row) => [row.id, row]));
+  return (day.sleep.spans ?? []).some((span) => {
+    // The API clips each span to the day, so a sleep that only touches midnight looks the same as one across it:
+    // the record, when it's here, says which. Without it, a span at the edge still counts as crossing.
+    const row = byId.get(span.record_id), stop = typeof row?.data?.end_at === "string" ? time(row.data.end_at) : NaN;
+    if (row && Number.isFinite(stop)) return time(row.occurred_at) < start || stop > end;
+    return time(span.from) <= start || time(span.to) >= end;
+  });
 }
 
 /**

@@ -858,6 +858,19 @@ describe("one day at a time", () => {
     expect(renderer!.root.findAll((n) => String(n.type) === "Empty")[0].props.title).toBe("Nothing logged today yet");
     expect(flat()).toContain("275 mL in bottles");
   });
+  it("says when the last 24 hours are partial, or older than a refresh that failed", async () => {
+    const partial = last(); partial.complete = false;
+    await mount(fed(today, true), { view: todayView, lately: { stats: partial, loading: false } });
+    expect(flat()).toContain("275 mL in bottles");
+    expect(flat()).toContain("Not every log is counted here");
+    await act(async () => renderer!.unmount());
+    await mount(fed(today, true), { view: todayView, lately: { stats: last(), error: "You're offline.", loading: false } });
+    expect(flat()).toContain("275 mL in bottles");
+    expect(flat()).toContain("Couldn’t be refreshed just now, so these may be behind.");
+    await act(async () => renderer!.unmount());
+    await mount(fed(today, true), { view: todayView, lately: { stats: last(), loading: false } });
+    expect(flat()).not.toMatch(/Not every log is counted|may be behind/);
+  });
   it("shows today when the last 24 hours couldn't be read, and says so", async () => {
     await mount(fed(today, true), { view: todayView, lately: { loading: false } });
     expect(labels()).toContain("Feeds: 8");

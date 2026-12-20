@@ -248,7 +248,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
         : <Empty icon="stats-chart-outline" title={blank} body={single && !isToday ? "Anything you add to this day will show here." : blankStats(on)} />)}
       {/* A baby's care only: contractions, kicks and her own logs have their own sections below. */}
       {care && <StatsGlance stats={stats} averages={averages} rows={rows} {...(view.unit !== "custom" && single ? { title: `${viewTitle(view, today).title}${isToday ? " so far" : ""}` } : {})} single={single} isToday={isToday} childId={childId} now={now} open={(kind, filter) => open(kind, undefined, filter)} />}
-      {isToday && lately && <StatsLast24 stats={lately.stats} today={today} timeZone={timezone} />}
+      {isToday && lately && <StatsLast24 stats={lately.stats} stale={!!lately.error && !!lately.stats} today={today} timeZone={timezone} />}
       {/* Not when these numbers are already too many to add up: its logs would be more again. */}
       {care && stats.complete && !single && !!growth && !!childId && fullDays.length >= 2 && <StatsBusiest child={childId} days={fullDays.map((day) => day.date)} today={today} refresher={busiestRefresh} />}
       {logged && !single && days.some((day) => day.partial) && <Copy kind="small" tone="muted">The paler bar is today so far. It isn’t in the averages.</Copy>}
@@ -297,7 +297,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
               <Tile open={() => open("sleep")} label="Longest stretch" value={stats.sleep.longest_minutes ? duration(stats.sleep.longest_minutes) : nothing} />
             </Tiles>
             {!single && <StatBars colors={fill} onOpen={day => open("sleep", day)} bars={days.map((day) => bar(day, [day.sleep.total_minutes], shortHours(day.sleep.total_minutes), `${duration(day.sleep.total_minutes)} of sleep`))} />}
-            {single && !!days[0] && splitAtMidnight(days[0], timezone) && <Copy kind="small" tone="muted">A sleep past midnight counts toward both days, split at midnight.</Copy>}
+            {single && !!days[0] && splitAtMidnight(days[0], timezone, rows) && <Copy kind="small" tone="muted">A sleep past midnight counts toward both days, split at midnight.</Copy>}
             {stats.sleep.open.length > 0 && <Copy numeric kind="small" tone="muted">{`${words(stats.sleep.open.length, "sleep")} still going will count once ${stats.sleep.open.length === 1 ? "it ends" : "they end"}.`}</Copy>}
             {stats.sleep.unusable > 0 && <Copy numeric kind="small" tone="muted">{`${words(stats.sleep.unusable, "sleep")} with an end before ${stats.sleep.unusable === 1 ? "its" : "their"} start ${stats.sleep.unusable === 1 ? "isn’t" : "aren’t"} counted.`}</Copy>}
           </Card>
