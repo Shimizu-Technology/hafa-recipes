@@ -46,6 +46,7 @@ import { openEvent } from "@/components/event-row";
 import { EventFields } from "../components/event-fields";
 import Edit from "../app/edit";
 import { expectNothingAboveMoves } from "./expect-ui07";
+import { carePollMs } from "./today-care";
 
 const guam = "Pacific/Guam";
 let renderer: ReactTestRenderer | undefined;
@@ -2408,6 +2409,84 @@ it.each([false, true])("checks the eager remote window and the latest pending ro
   expect(readsBeforeChoosingVomit).toBe(1);
 });
 
+it.each(["blood", "repeated vomiting"])("does not repeat the pediatrician alert on a note edit for %s", async reason => {
+  const entry = spitEntry("edit", "2026-11-07T23:00Z");
+  if (reason === "blood") entry.data = { ...entry.data, type: "spit_up", blood: true };
+  openSpitUp([entry, spitEntry("a", "2026-11-07T21:00Z"), spitEntry("b", "2026-11-07T22:00Z")]);
+  mock.params = { kind: "spit_up", id: entry.id };
+  await mount(Edit);
+  await act(async () => found("Field", p => p.label === "Note (optional)").props.onChange("After burping"));
+  await press("Button", "Save changes");
+  expect(mock.alerts).toEqual([]);
+  expect(mock.dismissTo).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: entry.id } });
+});
+
+it.each(["new bile flag", "new vomiting cluster"])("alerts on edit for a %s", async reason => {
+  const entry = spitEntry("edit", "2026-11-07T23:00Z");
+  entry.data = { ...entry.data, type: "spit_up", ...(reason === "new bile flag" && { blood: true }) };
+  openSpitUp([entry, spitEntry("a", "2026-11-07T21:00Z"), spitEntry("b", "2026-11-07T22:00Z")]);
+  mock.params = { kind: "spit_up", id: entry.id };
+  await mount(Edit);
+  await act(async () => {
+    if (reason === "new bile flag") found("Choice", p => p.label === "Green or yellow").props.onPress();
+    else spitType().props.onChange("vomit");
+  });
+  await press("Button", "Save changes");
+  expect(mock.dismissTo).not.toHaveBeenCalled();
+  await acknowledgeSpitUpCall();
+  expect(mock.dismissTo).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: entry.id } });
+});
+
+it.each(["timeout", "unreachable", "offline"])("finishes a vomit save from local rows with a pending read (%s)", async connection => {
+  vi.useRealTimers();
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-08T00:00:00Z"));
+  mock.focus = true;
+  const rows = [spitEntry("a", "2026-11-07T23:00Z"), spitEntry("b", "2026-11-07T22:00Z")];
+  const b = openSpitUp(rows, true);
+  b.api.records = ({ kinds }: { kinds: string[] }) => kinds.includes("spit_up") ? new Promise<RecordPage>(() => {}) : Promise.resolve({ items: [], has_more: false });
+  await mount(Edit);
+  await act(async () => { spitType().props.onChange("vomit"); spitSize().props.onChange("half"); });
+  if (connection === "unreachable") b.unreachable = true;
+  if (connection === "offline") b.online = false;
+  await press("Button", "Save spit-up");
+  if (connection === "timeout") {
+    expect(mock.alerts).toEqual([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  }
+  await acknowledgeSpitUpCall();
+  expect(mock.replace).toHaveBeenCalledOnce();
+});
+
+it("does not alert or navigate after leaving the editor during the vomiting read", async () => {
+  mock.focus = true;
+  const b = openSpitUp([], true);
+  let answer!: (page: RecordPage) => void;
+  const response = new Promise<RecordPage>(resolve => { answer = resolve; });
+  b.api.records = ({ kinds }: { kinds: string[] }) => kinds.includes("spit_up") ? response : Promise.resolve({ items: [], has_more: false });
+  await mount(Edit);
+  await act(async () => { spitType().props.onChange("vomit"); spitSize().props.onChange("half"); });
+  await press("Button", "Save spit-up");
+  expect(b.state.outbox).toHaveLength(1);
+  await act(async () => { renderer!.unmount(); renderer = undefined; });
+  await act(async () => answer({ items: [], total: 0, has_more: false }));
+  expect(mock.alerts).toEqual([]);
+  expect(mock.back).not.toHaveBeenCalled();
+  expect(mock.replace).not.toHaveBeenCalled();
+  expect(mock.dismissTo).not.toHaveBeenCalled();
+});
+
+it("reads feed and spit-up history on open without starting polling intervals", async () => {
+  mock.focus = true;
+  const b = openSpitUp([], true);
+  b.api.records = vi.fn().mockResolvedValue({ items: [], has_more: false });
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  await mount(Edit);
+  expect(b.api.records).toHaveBeenCalledWith(expect.objectContaining({ kinds: ["feeding"] }));
+  expect(b.api.records).toHaveBeenCalledWith(expect.objectContaining({ kinds: ["spit_up"] }));
+  expect(intervals.mock.calls.filter(([, delay]) => delay === carePollMs)).toHaveLength(0);
+});
+
 it("resumes a different day's spit-up draft with its original time clearly named", async () => {
   const b = openSpitUp();
   const kept = { ...spitEntry("kept", "2026-11-05T01:00:00Z"), files: [], body: "After burping" };
@@ -2419,15 +2498,17 @@ it("resumes a different day's spit-up draft with its original time clearly named
   expect(found("Field", p => p.label === "Note (optional)").props.value).toBe("After burping");
 });
 
-it("lets a parent correct the first selected child while assigning a spit-up", async () => {
+it.each(["Assign", "Edit"])("keeps the spit-up child picker visible after the first selection from %s", async route => {
   const unassigned = { ...spitEntry("unassigned", "2026-11-05T01:00:00Z", null), revision: 1 };
   const b = openSpitUp([unassigned]);
-  b.state.bootstrap.children.push({ id: "second", name: "Aster", birth_date: "2026-10-05", revision: 1 });
-  mock.params = { kind: "spit_up", assign: "1", id: unassigned.id };
+  b.state.bootstrap.children.push({ id: "second", name: "Juniper", birth_date: "2026-10-06", revision: 1 });
+  mock.params = { kind: "spit_up", id: unassigned.id, ...(route === "Assign" && { assign: "1" }) };
   const who = () => found("Chips", p => p.label === "Who is this for?");
   await mount(Edit);
-  await act(async () => who().props.onChange("baby"));
-  expect(who()).toBeDefined();
+  const options = who().props.options;
+  await expectNothingAboveMoves(renderer!, () => found("DateField", p => p.label === "Date and time"), () => who().props.onChange("baby"));
+  expect(who()?.props.value).toBe("baby");
+  expect(who().props.options).toEqual(options);
   await act(async () => who().props.onChange("second"));
   await press("Button", "Save changes");
   const confirm = mock.alerts.at(-1)?.[2]?.at(-1);

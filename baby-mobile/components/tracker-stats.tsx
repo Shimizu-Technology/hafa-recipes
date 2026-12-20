@@ -289,9 +289,10 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
       {!!stats.spit_ups?.count && <StatSection title="Spit-ups" open={() => open("spit_up")}>
         <Card>
           <Copy numeric>{spitUpCountsLine(stats.spit_ups)}</Copy>
+          {!single && <ByDay what="Spit-ups" />}
           {!single && <StatBars colors={fill} onOpen={openDay} hint={barHint} bars={days.map(day => {
             const count = day.spit_ups?.count ?? 0;
-            return bar(day, [count], String(count), spitUpCountsLine(day.spit_ups));
+            return bar(day, [count], String(count), spitUpCountsLine(day.spit_ups).replaceAll(" · ", ", "));
           })} />}
         </Card>
       </StatSection>}

@@ -4,7 +4,7 @@ import { mutationRecordId, pendingRecords } from "./outbox";
 import { clockIn, dayRange, keyDate, recordDay, type CareDay } from "./tracker";
 import { trackerFor } from "./trackers";
 
-import type { SpitUpCounts } from "./spit-up";
+import { spitUpCountsLine, type SpitUpCounts } from "./spit-up";
 
 /** One range as the API works it out. Every number here comes from `GET /care/stats`. */
 
@@ -212,13 +212,15 @@ export function splitAtMidnight(day: StatsDay, timeZone?: string | null, records
  * hardly begun. A night's sleep is whole here. Only what was logged, and nothing when nothing was.
  */
 export function last24(stats: CareStats) {
-  const { feeding, diapers, sleep, contractions, kicks } = stats, n = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`,
+  const { feeding, diapers, sleep, contractions, kicks, spit_ups } = stats, n = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`,
     milk = bottleTotal({ ml: feeding.bottle_ml, oz: feeding.bottle_oz }),
+    spitUps = spitUpCountsLine(spit_ups),
     longest = sleep.sleeps > 1 ? `, longest ${duration(sleep.longest_minutes)}` : "",
     parts = ([
       milk && [`${milk.text} in bottles`, `${milk.spoken} in bottles`],
       feeding.count > 0 && n(feeding.count, "feed"),
       feeding.breast_minutes > 0 && `${duration(feeding.breast_minutes)} nursing`,
+      spitUps && [spitUps, spitUps.replaceAll(" · ", ", ")],
       diapers.count > 0 && `${diapers.pee} pee`,
       diapers.count > 0 && `${diapers.poo} poo`,
       diapers.dry > 0 && `${diapers.dry} dry`,

@@ -1194,12 +1194,31 @@ export default function Edit() {
       latest.current = null;
       let callForSpitUp = false;
       if (mutation.type === "save" && mutation.record.kind === "spit_up") {
-        const entry = mutation.record;
-        // Either flag is enough by itself. For a forceful vomit, give the eager read time to finish even after a quick Save.
-        const window = entry.data.type === "vomit" && !spitUpFlags(entry.data) && b.online !== false ? await spitUpRead.current?.() ?? [] : [];
+        const entry = mutation.record, read = spitUpRead.current;
+        let window: BabyRecord[] = [];
+        // Either flag is enough by itself. Give an in-flight read a short chance to complete before falling back to the phone's rows.
+        if (read && entry.data.type === "vomit" && !spitUpFlags(entry.data) && b.online !== false && !b.unreachable) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            window = await Promise.race([
+              read().catch(() => []),
+              new Promise<BabyRecord[]>(resolve => { timer = setTimeout(() => resolve([]), 3000); }),
+            ]);
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+        if (!b.current()) return;
+        if (gone.current) {
+          void b.sync();
+          return;
+        }
         const state = b.latest?.() ?? b.state, local = pendingRecords(state),
-          known = new Set([...local.map(row => row.id), ...state.outbox.map(mutationRecordId)]);
-        callForSpitUp = b.current() && spitUpCall(entry, [...local, ...window.filter(row => !known.has(row.id))]);
+          known = new Set([...local.map(row => row.id), ...state.outbox.map(mutationRecordId)]),
+          rows = [...local, ...window.filter(row => !known.has(row.id))],
+          previous = d.existing ? saved : undefined;
+        callForSpitUp = spitUpCall(entry, rows) && (!previous || !spitUpCall(previous, rows) ||
+          (!!entry.data.bile && !previous.data.bile) || (!!entry.data.blood && !previous.data.blood));
       }
       const showSpitUpCall = (openEntry: () => void) =>
         Alert.alert(spitUpCallTitle, spitUpCallLine, [{ text: "OK", onPress: openEntry }], { cancelable: false });
@@ -1501,12 +1520,13 @@ export default function Edit() {
       {deleteButton}
     </Screen>
   );
+  const assigningSpitUp = spitUp && draft.existing && !openedEntry.current?.child_id;
   const whoFor = <Chips
     value={fittingChild(b.state.bootstrap!, draft, b.records.find((row) => row.id === draft.id)) ?? ""}
     label="Who is this for?"
     options={[
       // Care always belongs to a baby; older general care entries can still be reassigned.
-      ...((isCare(draft.kind) || staysWithBaby(draft) || log?.about === "baby") && b.state.bootstrap!.children.some((c) => c.id === draft.child_id)
+      ...(!assigningSpitUp && (isCare(draft.kind) || staysWithBaby(draft) || log?.about === "baby") && b.state.bootstrap!.children.some((c) => c.id === draft.child_id)
         ? []
         : [{ label: "For me / general", value: "" }]),
       ...choicesFor(b.state.bootstrap!, draft).map((c) => ({ label: assignmentLabel(c, b.state.bootstrap!), value: c.id })),
@@ -1515,7 +1535,7 @@ export default function Edit() {
   />;
   // A doctor question with several babies says whose it is before Save, not under a toggle (#1206).
   const detailsOnly = ["collection", "source"].includes(draft.kind) || (draft.kind === "question" && b.state.bootstrap!.children.length < 2),
-    detailsBaby = diaperDetails || milestoneForm || (spitUp && !params.assign) ? b.state.bootstrap!.children.find((one) => one.id === draft.child_id) : undefined,
+    detailsBaby = diaperDetails || milestoneForm || (spitUp && !assigningSpitUp) ? b.state.bootstrap!.children.find((one) => one.id === draft.child_id) : undefined,
     whoShown = <>
       {/* A milestone or quick diaper from a child's page stays with that child. */}
       {detailsBaby ? <Copy kind="small">{`For ${assignmentLabel(detailsBaby, b.state.bootstrap!)}`}</Copy>

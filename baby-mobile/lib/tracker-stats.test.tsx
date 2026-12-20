@@ -848,6 +848,11 @@ it("shows separate spit-up stats and day bars when the API supplies them", async
   await mount({ ...stats, spit_ups, days: stats.days.map(d => d.date === today ? { ...d, spit_ups } : d) });
   expect(flat()).toContain("3 spit-ups · 1 vomit · 1 most of a feed");
   const bar = bars().find(node => node.props.accessibilityLabel.includes("3 spit-ups"))!;
+  const chart = flat();
+  const caption = chart.indexOf("Spit-ups by day · tap a day for its totals");
+  expect.soft(caption).toBeGreaterThan(-1);
+  expect.soft(caption).toBeLessThan(chart.indexOf(bar.props.accessibilityLabel));
+  expect.soft(bar.props.accessibilityLabel).toContain("3 spit-ups, 1 vomit, 1 most of a feed");
   await act(async () => bar.props.onPress());
   expect(onDay).toHaveBeenCalledWith(today, null);
   const open = renderer!.root.find((node) => String(node.type) === "Pressable" && node.props.accessibilityLabel === "View all Spit-ups");
@@ -889,6 +894,15 @@ describe("one day at a time", () => {
     await mount(answer([day(today, true)], "custom"), { view: todayView, lately: { stats: last(), loading: false } });
     expect(renderer!.root.findAll((n) => String(n.type) === "Empty")[0].props.title).toBe("Nothing logged today yet");
     expect(flat()).toContain("275 mL in bottles");
+  });
+  it.each([false, true])("shows spit-ups in Last 24 hours (with intake: %s)", async withIntake => {
+    const rolling = withIntake ? last() : answer([day("2026-11-03", true), day(today, true)], "24h");
+    rolling.spit_ups = { count: 2, vomits: 1, most: 1, flagged: 0 };
+    await mount(answer([day(today, true)], "custom"), { view: todayView, lately: { stats: rolling, loading: false } });
+    const card = renderer!.root.findAll(n => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("Last 24 hours."))[0];
+    const counts = "1 spit-up · 1 vomit · 1 most of a feed";
+    expect(card?.props.accessibilityLabel ?? "").toContain("1 spit-up, 1 vomit, 1 most of a feed");
+    expect(copies().some(text => text.includes(counts) && (!withIntake || text.includes("275 mL in bottles")))).toBe(true);
   });
   it("says when the last 24 hours are partial, or older than a refresh that failed", async () => {
     const partial = last(); partial.complete = false;

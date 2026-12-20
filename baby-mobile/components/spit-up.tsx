@@ -19,7 +19,7 @@ export function SpitUpFields({ entry, existing, autoFeed, change }: {
   const [choosing, choose] = useState(false);
   const b = useBaby(), zone = b.state.bootstrap?.profile.timezone;
   const window = spitUpWindow(entry.occurred_at, 7 * 24);
-  const care = useTodayCare({ kinds: ["feeding"], child: entry.child_id, skip: !entry.child_id || !window, ...window, pages: 3, limit: 300 });
+  const care = useTodayCare({ kinds: ["feeding"], child: entry.child_id, skip: !entry.child_id || !window, ...window, pages: 3, limit: 300, poll: false });
   const direct = b.records.find(row => row.id === entry.data.feed_id);
   const options = feedsBeforeSpitUp(direct && !care.all.some(row => row.id === direct.id) ? [...care.all, direct] : care.all, entry);
   const id = spitUpFeedId(entry, options, existing);
@@ -54,7 +54,7 @@ export function SpitUpGuidance({ entry, read }: {
 }) {
   // Backdated events can complete a 24-hour cluster with entries before or after the time being logged.
   const window = spitUpWindow(entry.occurred_at, 24, 24);
-  const care = useTodayCare({ kinds: ["spit_up"], child: entry.child_id, skip: !entry.child_id || !window || (!read && entry.data.type !== "vomit"), ...window, pages: 2, limit: 200 });
+  const care = useTodayCare({ kinds: ["spit_up"], child: entry.child_id, skip: !entry.child_id || !window || (!read && entry.data.type !== "vomit"), ...window, pages: 2, limit: 200, poll: false });
   useLayoutEffect(() => {
     if (!read) return;
     read.current = care.finishRead;
