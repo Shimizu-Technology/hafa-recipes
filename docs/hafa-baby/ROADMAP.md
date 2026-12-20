@@ -1089,10 +1089,10 @@ one that nothing uses for a week may be cleared.
 
 ### Allowance and cost
 
-`BABY_VIDEO_ALLOWANCE_GB`, 100 by default: about 27 hours at 1080p. It's per family, with a separate one for each personal
+`BABY_VIDEO_ALLOWANCE_GB`, 100 by default: about 28 hours at 1080p. It's per family, with a separate one for each personal
 space, and photos and papers keep their own 250 MB. At S3's $0.023 per GB a month, a full family costs about $2.30 a month
-and a typical 10 GB about $0.23. Sending costs almost nothing (an hour-long clip is about 230 requests, a tenth of a cent).
-Watching is the cost to keep an eye on from slice (c): $0.09 per GB after AWS's free 100 GB a month, or about $0.33 to
+and a typical 10 GB about $0.23. Sending costs almost nothing (an hour-long clip is about 220 requests, a tenth of a cent).
+Watching is the cost to keep an eye on from slice (c): $0.09 per GB after AWS's free 100 GB a month, or about $0.32 to
 watch that hour once.
 
 ### Turning it on
