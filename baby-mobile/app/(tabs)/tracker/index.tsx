@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { ScrollView, View, useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBaby } from "@/lib/context";
 import { askV2Active } from "@/lib/ask-sources";
 import { careLogs } from "../../../lib/use-open-journal";
@@ -33,12 +34,14 @@ import { TrackerMonth } from "@/components/tracker-month";
 import { CalendarDay } from "@/components/calendar-day";
 import { TrackerStats } from "@/components/tracker-stats";
 import { useCareStats } from "@/lib/use-care-stats";
-import { singleDay, useStatsChoice, viewChoice } from "../../../lib/stats-choice";
+import { setStatsChoice, singleDay, useStatsChoice, viewAround, viewChoice } from "../../../lib/stats-choice";
 import { olderCareChild, olderChild } from "../../../lib/child-home";
 import { OlderChildPlaces } from "../../../components/older-child-places";
 
 /** The docked log covers too much of the screen at the largest text sizes, so it scrolls with the page there. */
 const dockBelow = 1.5;
+/** The small title bar, and the gap under it. */
+const barHeight = 44 + 12;
 
 const dayLink = (day?: string) => (day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null);
 /** A link can open a view by name, `view=stats` from Today or a baby's page. A day in the link wins: it opens on Day. */
@@ -65,7 +68,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     [picked, setPicked] = useState<string | null>(dayLink(params.day) === today ? null : dayLink(params.day)),
     [newest, setNewest] = useState(true),
     [chosenView, setView] = useState<string | null>(dayLink(params.day) ? "day" : viewLink(params.view)),
-    scroller = useRef<ScrollView>(null),
+    scroller = useRef<ScrollView>(null), scrolled = useRef(0), insets = useSafeAreaInsets(),
+    startAt = (y: number) => scroller.current?.scrollTo({ y, animated: false }),
     // Busiest times on Stats reads its own logs. While it shows, pulling to refresh reads them again too.
     busiestRefresh = useRef<(() => Promise<void>) | null>(null),
     // Shared with the logs a stat opens, so a day chosen there is the one here on coming back.
@@ -124,6 +128,13 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
   }, [params.day, params.view, params.at]);
   // Search opens its places on the baby this Tracker shows, which can be another than Today's (#1206).
   const searchButton = <HeaderIconButton icon="search" label="Search everything" onPress={() => router.push(scope ? { pathname: "/search", params: { child: scope } } : "/search")} />;
+  /** A day tapped on a Stats chart opens as that day, from its name down, as a day opened from Calendar does. With its name
+   *  already in view the page stays put: under a large title that hasn't moved, `scrolled` doesn't know where it rests. */
+  const statsDay = (key: string, picker: View | null) => {
+    const top = insets.top + barHeight;
+    picker?.measureInWindow((_x, y) => { if (y < top) startAt(Math.max(0, scrolled.current + y - top)); });
+    setStatsChoice({ view: viewAround("day", key, today) });
+  };
   const addEvent = (key: string) => router.push({ pathname: "/edit", params: { kind: "event", day: key, ...(pushed && scope ? { child: scope } : {}) } }),
     pick = (key: string) => setPicked(key === today ? null : key),
     logRow = (entry: (typeof rows)[number]) => <TimelineRow key={entry.id} record={entry} units={b.units} rows={care.all} day={day} timeZone={timezone} now={now} logged={familyLine(entry, care.all, b.state.bootstrap, b.owner)} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === entry.id)} waiting={waitingFiles(b.state, entry)} />,
@@ -144,7 +155,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     </>,
     quickLog = logging && !future ? <QuickLog key={`${scope}:${day}`} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={dockQuickLog} /> : null;
   return (
-    <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh(), lately.refresh(), growthCare.refresh(), busiestRefresh.current?.()])} footer={dockQuickLog && view === "day" ? quickLog : undefined}>
+    <Screen title="Tracker" back={pushed} scrollRef={scroller} onScrollY={(y) => { scrolled.current = y; }} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh(), lately.refresh(), growthCare.refresh(), busiestRefresh.current?.()])} footer={dockQuickLog && view === "day" ? quickLog : undefined}>
       {/* One search across notes, questions, visits and logs (D6). Saved keeps its own. */}
       <Stack.Screen options={{ title: "Tracker", ...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />) }} />
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? (child) => router.setParams({ child }) : undefined} />}
@@ -157,11 +168,11 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       </View>
       {view === "month" ? <>
         <TrackerMonth today={today} day={day} childId={scope} birthDate={child?.birth_date} onPick={pick} onOpen={(key) => { pick(key); setView("day"); }}>
-          <CalendarDay key={day} day={day} today={today} items={dayEvents} known={!events.failed && events.complete} logged={future ? undefined : dayWords} logs={rows.map(logRow)} onAdd={() => addEvent(day)} onOpen={future ? undefined : () => { setView("day"); scroller.current?.scrollTo({ y: 0, animated: false }); }} />
+          <CalendarDay key={day} day={day} today={today} items={dayEvents} known={!events.failed && events.complete} logged={future ? undefined : dayWords} logs={rows.map(logRow)} onAdd={() => addEvent(day)} onOpen={future ? undefined : () => { setView("day"); startAt(0); }} />
         </TrackerMonth>
         <ComingUp childId={scope} today={today} except={dayEvents} />
         <View>{reports}</View>
-      </> : view === "stats" ? <TrackerStats answer={stats} lately={lately} view={statsView} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} growthCare={growthCare} rows={recent.all} busiestRefresh={busiestRefresh} /> : <>
+      </> : view === "stats" ? <TrackerStats answer={stats} lately={lately} view={statsView} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} growthCare={growthCare} rows={recent.all} busiestRefresh={busiestRefresh} onDay={statsDay} /> : <>
       <WeekStrip day={day} today={today} marked={marked} onPick={pick} />
       <View style={{ gap: 4 }}>
         {/* At the largest text its controls go under the day, rather than breaking the day mid-word beside them. */}

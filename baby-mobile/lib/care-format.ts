@@ -18,6 +18,11 @@ function amount(value: number, unit: BottleUnit, exact: boolean) {
     shown = grouped(value > 0 ? Math.max(step, near) : near), one = shown === "1";
   return { text: `${shown} ${unit}`, spoken: `${shown} ${unit === "mL" ? (one ? "milliliter" : "milliliters") : (one ? "ounce" : "ounces")}` };
 }
+/** A total as one number in `unit`, anything in the other unit converted, for a bar and its cap. A converted one rounds as `bottleTotal` does. */
+export function bottleIn(total: BottleAmount, unit: BottleUnit) {
+  const value = unit === "mL" ? total.ml + total.oz * ozToMl : total.oz + total.ml / ozToMl, converted = unit === "mL" ? total.oz > 0 : total.ml > 0;
+  return { value, text: amount(value, unit, !converted && (unit === "oz" || value < 10)).text.replace(` ${unit}`, "") };
+}
 /**
  * One bottle total in one unit: "450 mL" as logged, or "about 3,180 mL (106 oz)" when some were in the other unit.
  * `unit` lets two totals side by side share one. Nothing when no amount was logged.

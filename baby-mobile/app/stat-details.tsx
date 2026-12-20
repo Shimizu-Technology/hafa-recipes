@@ -6,7 +6,7 @@ import { useTodayCare } from "@/lib/today-care";
 import { assignmentLabel } from "../lib/spaces";
 import { recordDay, keyDate, clockIn } from "../lib/tracker";
 import { choiceWindow } from "../lib/stats-choice";
-import { feedExtras, filterLabel, matchesStat, sleepStart, type StatRange, statCount, statDays, statFilters, statRows, statTitles, statWindow, type StatKind } from "../lib/stat-details";
+import { feedExtras, filterLabel, matchesStat, sleepStart, type StatRange, statDays, statFilters, statRows, statTitles, statTotals, statWindow, type StatKind } from "../lib/stat-details";
 import { Button, Copy, FilterChips, Grouped, Loading, Notice, Screen } from "@/components/ui";
 import { trackers } from "../lib/trackers";
 import { RecordRow } from "@/components/record-row";
@@ -39,13 +39,15 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
     : kind === "feeding" ? [...statFilters.feeding, ...(initial && feedExtras.includes(initial) ? [initial] : [])]
     : kind === "custom" ? ["All", ...trackers.flatMap(t => t.about === "her" && t.dataLabel ? [t.dataLabel] : [])] : [];
   const [filter, choose] = useState(initial && choices.includes(initial) ? initial : "All");
+  // Her own trackers go by the name on their button, not the one their logs are saved under.
+  const named = (value: string) => kind === "custom" ? trackers.find(t => t.dataLabel === value)?.label ?? value : filterLabel(value);
   const [limit, show] = useState(40);
   const care = useTodayCare({ kinds: [kind], child: kind === "custom" ? null : child, poll: false, pages: 50, limit: 5000,
     accepts: row => matchesStat(row, kind, child, b.owner, range, "All"),
     occurred_from: new Date(kind === "sleep" ? sleepStart(range) : range.from).toISOString(), occurred_to: new Date(range.to).toISOString() });
   // A background sync can supersede the initial request before a first page arrives.
   const offline = !care.read && (care.error || (care.stale && !care.loading));
-  const rows = statRows(care.all, kind, child, b.owner, range, filter);
+  const rows = statRows(care.all, kind, child, b.owner, range, filter), totals = statTotals(rows, kind, range);
   const today = recordDay(new Date().toISOString(), zone);
   const date = (at: number) => keyDate(recordDay(new Date(at).toISOString(), zone)).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   return <Screen title={statTitles[kind]} back onRefresh={care.refresh}>
@@ -55,19 +57,23 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
       // The chips light up only with a window the list now shows.
       if (next) { leave(false); setRange(next); show(40); }
     }} />
-    <Copy kind="small" tone="muted">{date(range.from)} {clockIn(new Date(range.from), zone)} – {date(range.to)} {clockIn(new Date(range.to), zone)}</Copy>
-    {!!choices.length && <FilterChips label="Show" value={filter} options={choices.map(value => ({ label: kind === "custom" ? trackers.find(t => t.dataLabel === value)?.label ?? value : filterLabel(value), value }))}
+    {/* The picker says which days. A window of its own, opened from another report, says so itself. */}
+    {own && <Copy kind="small" tone="muted">{date(range.from)} {clockIn(new Date(range.from), zone)} – {date(range.to)} {clockIn(new Date(range.to), zone)}</Copy>}
+    {!!choices.length && <FilterChips label="Show" value={filter} options={choices.map(value => ({ label: named(value), value }))}
       onChange={value => { choose(value); show(40); }} />}
     {!!offline && <Notice error>{care.error || "Couldn’t refresh logs."} Only logs on this phone are shown.</Notice>}
     {care.incomplete ? <Notice>Some entries may be missing. Refresh or choose a shorter range.</Notice>
       : care.multiPage && <Notice>This list may miss logs changed while loading. Pull down to refresh.</Notice>}
     {!care.read && !offline ? <Loading label="Loading logs…" /> : rows.length ? <>
-      <Copy kind="small">{statCount(rows.length, kind)} · Newest first</Copy>
-      {/* Each day under its own header with its count, so the rows need only their time (#6). */}
+      <View accessible accessibilityLabel={`${filter === "All" ? "Total" : named(filter)}: ${totals.spoken}`} style={{ gap: 2 }}>
+        <Copy numeric kind="heading">{totals.text}</Copy>
+        <Copy kind="small" tone="muted">Newest first</Copy>
+      </View>
+      {/* Each day under its own header with its totals, so the rows need only their time (#6). */}
       {statDays(rows, kind, today, zone, limit).map(day => <View key={day.key} style={{ gap: 8 }}>
         {/* A header VoiceOver can jump between, read without the middle dot. */}
-        <View accessible accessibilityRole="header" accessibilityLabel={`${day.title}, ${day.count}`}>
-          <Copy numeric kind="label">{`${day.title} · ${day.count}`}</Copy>
+        <View accessible accessibilityRole="header" accessibilityLabel={`${day.title}, ${day.total.spoken}`}>
+          <Copy numeric kind="label">{`${day.title} · ${day.total.text}`}</Copy>
         </View>
         <Grouped>{day.rows.map(record => <RecordRow key={record.id} record={record} wrap underDay
           pending={b.state.outbox.some(m => m.type === "save" && m.record.id === record.id)} />)}</Grouped>
