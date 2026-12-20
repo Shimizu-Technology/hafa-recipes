@@ -313,7 +313,7 @@ describe("Håfa Baby care widget target", () => {
     // settle decides a stopped card with afterStop; the expanded Island shows where to finish an overdue feed.
     expect(readFileSync(sourcePath("TimerIntents.swift"), "utf8")).toContain("switch BabyTimerPlan.afterStop(read, recordId: recordId, fetched: fetched, snapshot: state?.snapshot)");
     const island = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8");
-    expect(island.slice(island.indexOf("DynamicIslandExpandedRegion(.bottom)"), island.indexOf("compactLeading"))).toMatch(/if stillFeeding\(context\) \{\s*Text\(BabyTimerWords\.staleHint\)/);
+    expect(island.slice(island.indexOf("DynamicIslandExpandedRegion(.bottom)"), island.indexOf("compactLeading"))).toMatch(/if stillFeeding\(context\) \{\s*Text\(BabyTimerWords\.staleHint\(context\.state\)\)/);
     // Every end shows the final card without a stale note or Undo.
     const end = activities.slice(activities.indexOf("static func end("), activities.indexOf("static func endAll("));
     expect(end).toMatch(/\)\.finished\(\)/);
@@ -322,6 +322,9 @@ describe("Håfa Baby care widget target", () => {
     const intents = readFileSync(sourcePath("TimerIntents.swift"), "utf8");
     expect(intents).toMatch(/case \.end\?: return await BabyTimerActivities\.end\(recordId, final: current\)/);
     expect(intents).toContain("await BabyTimerTaps.start(expected: binding, side: side)");
+    expect(intents).toContain("await BabyTimerTaps.setPaused(recordId, pause: pause,");
+    expect(intents).toContain("await deliver(recordId, held: false)");
+    expect(intents).toContain("let fetched = await BabyTimerIntentDelivery.send(held: held)");
     expect(readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8")).toContain("StartFeedIntent(binding: glance.binding, side: side)");
     // The medium widget's Switch and Stop name its baby; the Lock Screen's (and older archived taps) don't, and decode nil.
     const widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
@@ -355,9 +358,10 @@ describe("Håfa Baby care widget target", () => {
       const directory = mkdtempSync(join(tmpdir(), "Håfa timer ")), executable = join(directory, "timer-tests");
       try {
         execFileSync("xcrun", ["swiftc", "-D", "HAFA_BABY_CARE_TESTS", "-parse-as-library", "-module-cache-path", directory,
-          sourcePath("BabyCareShared.swift"), sourcePath("BabyTimerAttributes.swift"), sourcePath("BabyTimerWords.swift"), sourcePath("BabyCareGlance.swift"),
+          sourcePath("BabyCareShared.swift"), sourcePath("BabyTimerAttributes.swift"), sourcePath("TimerIntents.swift"), sourcePath("BabyTimerWords.swift"), sourcePath("BabyCareGlance.swift"),
           fileURLToPath(new URL("./__tests__/BabyTimerTests.swift", import.meta.url)), "-o", executable],
         { timeout: 110_000, stdio: "pipe" });
+        expect(execFileSync(executable, ["--juniper-intent"], { encoding: "utf8", timeout: 60_000 })).toContain("Juniper intent cases passed");
         expect(execFileSync(executable, { encoding: "utf8", timeout: 60_000 })).toContain("feed timer cases passed");
       } finally {
         rmSync(directory, { recursive: true, force: true });

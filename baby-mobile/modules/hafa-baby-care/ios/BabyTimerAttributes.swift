@@ -39,6 +39,11 @@ struct BabyTimerAttributes: Codable, Hashable {
     // Nil on older cards. While paused both totals are closed and sideStartedAt is the pause instant.
     var paused: Bool? = nil
     var isPaused: Bool { paused == true && endedAt == nil }
+    var activityStaleDate: Date? {
+      if let undo { return undo.until }
+      guard endedAt == nil else { return nil }
+      return isPaused ? sideStartedAt.addingTimeInterval(30 * 60) : staleAt
+    }
     var activeStart: Date { sideStartedAt.addingTimeInterval(-leftSeconds - rightSeconds) }
     var activeSeconds: Double { leftSeconds + rightSeconds }
 

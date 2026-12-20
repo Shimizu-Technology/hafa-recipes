@@ -32,6 +32,7 @@ final class FakeAPI: @unchecked Sendable {
       return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
   }
+  func recorded() -> [String] { lock.withLock { log } }
   private func answer(_ request: URLRequest) -> Int {
     lock.withLock {
       let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
@@ -85,14 +86,42 @@ struct BabyTimerTests {
     func isUUID(_ text: String) -> Bool { uuid.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }
     let utc = TimeZone(identifier: "UTC")!, english = Locale(identifier: "en_US_POSIX")
 
+    if CommandLine.arguments.contains("--juniper-intent") {
+      let start = at("2026-12-06T03:00:00Z"), api = FakeAPI()
+      let care = try store("juniper-intent", snapshot(showName: true, label: "Juniper"))
+      let record = try care.enqueueFeedStart(now: start)!.recordId
+      let clock = TestClock(start.addingTimeInterval(60))
+      let client = BabyCareSyncClient(store: care, transport: api.transport, now: { BabyCareInstant.wall(clock.date) })
+      _ = await client.flushPending()
+      let binding = try care.state().session!.binding
+      for action in ["pause", "resume"] {
+        _ = try care.enqueueFeedAction(recordId: record, action: action, expected: binding, now: clock.date)!
+        _ = await BabyTimerIntentDelivery.send(held: false, client: client, wait: { _ in throw CancellationError() })
+        try check(api.recorded().last == "\(action) \(record) -" && care.pending().isEmpty, "Juniper's \(action) reaches API before return")
+      }
+      let stop = try care.enqueueFeedAction(recordId: record, action: "finish", expected: binding, now: clock.date)!
+      // The existing Stop hold still allows Undo and still keeps the POST off the wire.
+      _ = await BabyTimerIntentDelivery.send(held: true, client: client, wait: { delay in
+        precondition(delay == .seconds(10.5))
+        precondition(api.recorded().last == "resume \(record) -")
+        precondition((try? care.pending().first?.id) == stop.id)
+        clock.date = clock.date.addingTimeInterval(10.5)
+      })
+      try check(api.recorded().last == "finish \(record) -" && care.pending().isEmpty, "Juniper's Stop sends as soon as its hold ends")
+      print("Juniper intent cases passed")
+      return
+    }
+
     do {
       let start = at("2026-12-06T03:00:00Z")
       func minute(_ n: Double) -> Date { start.addingTimeInterval(n * 60) }
-      let initial = BabyTimerRequests.startContent(side: "left", at: start)
+      let initial = BabyTimerRequests.startContent(side: "left", at: start, childLabel: "Juniper")
       let paused = initial.settingPaused(true, at: minute(3))
       try check(paused.seconds(at: minute(10)) == (180, 0) && paused.isPaused, "frozen while paused")
       try check(paused.switched(at: minute(5)) == paused && paused.settingPaused(true, at: minute(6)) == paused, "ignore stale switch and repeat pause")
-      try check(BabyTimerWords.frozen(paused.activeSeconds) == "3:00" && BabyTimerWords.headline(paused, stale: true) == "Paused · Left side", "paused heading and clock")
+      try check(paused.activityStaleDate == minute(33) && initial.activityStaleDate == minute(60), "Juniper's paused card goes stale 30 minutes after pause")
+      try check(BabyTimerWords.frozen(paused.activeSeconds) == "3:00" && BabyTimerWords.headline(paused, stale: false) == "Juniper · Paused · Left side", "paused heading and clock")
+      try check(BabyTimerWords.spoken(paused, stale: true, at: minute(33)).contains("Open Håfa Baby to refresh"), "Juniper's stale pause asks to refresh")
       let stopped = paused.ended(at: minute(10)).undoable("end", action: "finish", until: minute(11), before: paused)
       try check(stopped.endedAt == minute(10) && stopped.activeSeconds == 180 && stopped.restored() == paused, "stop and undo while paused")
       let resumed = paused.settingPaused(false, at: minute(10))

@@ -31,6 +31,8 @@ export interface CareFlushResult { sent: number; dropped: number; reconnect: boo
 // iOS only. Android, web and builds made before the widget target get nothing, and every call is a safe no-op.
 const bridge = requireOptionalNativeModule<{
   areActivitiesEnabled(): boolean;
+  beginLeaveBackgroundTask?(): Promise<string | null>;
+  endLeaveBackgroundTask?(id: string): Promise<void>;
   reloadWidgets(): void;
   configureSession(token: string, apiBaseURL: string, snapshot: string, owner: string, installation: string): void;
   publishSnapshot(snapshot: string, owner: string, installation: string): boolean;
@@ -47,6 +49,12 @@ const bridge = requireOptionalNativeModule<{
   clearSession(): string | null;
 }>("HafaBabyCare");
 export const nativeCareAvailable = !!bridge;
+export async function beginLeaveBackgroundTask(): Promise<string | null> {
+  try { return await bridge?.beginLeaveBackgroundTask?.() ?? null; } catch { return null; }
+}
+export async function endLeaveBackgroundTask(id: string | null): Promise<void> {
+  try { if (id) await bridge?.endLeaveBackgroundTask?.(id); } catch { /* iOS expires the assertion too. */ }
+}
 /** Whether this phone lets the app show Live Activities. False wherever the module is missing. */
 export function liveActivitiesEnabled(): boolean {
   try { return bridge?.areActivitiesEnabled() ?? false; } catch { return false; }

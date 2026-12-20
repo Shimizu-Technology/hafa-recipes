@@ -1,5 +1,6 @@
 import ActivityKit
 import ExpoModulesCore
+import UIKit
 import WidgetKit
 
 public final class HafaBabyCareModule: Module {
@@ -7,6 +8,8 @@ public final class HafaBabyCareModule: Module {
     Name("HafaBabyCare")
     Function("areActivitiesEnabled") { () -> Bool in ActivityAuthorizationInfo().areActivitiesEnabled }
     Function("reloadWidgets") { WidgetCenter.shared.reloadAllTimelines() }
+    AsyncFunction("beginLeaveBackgroundTask") { () async -> String? in await LeaveBackgroundTask.begin() }
+    AsyncFunction("endLeaveBackgroundTask") { (id: String) async in await LeaveBackgroundTask.end(id) }
 
     Function("configureSession") { (token: String, apiBaseURL: String, snapshot: String, owner: String, installation: String) in
       try BabyCareStore.shared.configure(token: token, apiBaseURL: apiBaseURL, snapshot: Data(snapshot.utf8), owner: owner, installation: installation)
@@ -116,5 +119,24 @@ public final class HafaBabyCareModule: Module {
       WidgetCenter.shared.reloadAllTimelines()
       return token
     }
+  }
+}
+
+@MainActor
+private enum LeaveBackgroundTask {
+  private static var active: [String: UIBackgroundTaskIdentifier] = [:]
+
+  static func begin() -> String? {
+    let id = UUID().uuidString
+    let task = UIApplication.shared.beginBackgroundTask(withName: "Håfa Baby leave sync") {
+      MainActor.assumeIsolated { end(id) }
+    }
+    guard task != .invalid else { return nil }
+    active[id] = task
+    return id
+  }
+
+  static func end(_ id: String) {
+    if let task = active.removeValue(forKey: id) { UIApplication.shared.endBackgroundTask(task) }
   }
 }

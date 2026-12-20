@@ -1051,9 +1051,10 @@ export function withoutQueued(state: DeviceState, ids: readonly string[]): Devic
  * She left the app: what waits only for an Undo she can no longer see goes now, so a phone locked inside the window
  * doesn't keep the other phone waiting. A retry's wait, and anything already on its way, stay as they are.
  */
-export function withHeldReleased(state: DeviceState, now = Date.now()): DeviceState {
+export function withHeldReleased(state: DeviceState, now = Date.now(), feedsOnly = false): DeviceState {
   let released = false;
   const outbox = state.outbox.map((m) => {
+    if (feedsOnly && m.type !== "feed_action") return m;
     // One that can't go anyway (refused, waiting on a choice, or for a family she left) keeps its hold, and its Undo.
     if (m.type === "import" || !heldUntil(m, now) || ("attempts" in m && m.attempts) || ("sent" in m && m.sent) || m.error || m.conflict || m.left_space || m.localOnly) return m;
     const reservation = photoWindows.get(m.id);

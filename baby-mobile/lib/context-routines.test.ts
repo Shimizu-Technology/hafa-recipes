@@ -90,6 +90,8 @@ vi.mock("./device-vault", () => ({
 }));
 vi.mock("../modules/hafa-baby-share/src", () => ({ clearPendingShares: (...args: unknown[]) => mock.clearShares(...args) }));
 const care = vi.hoisted(() => ({ order: [] as string[], publish: vi.fn<(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null) => Promise<void>>(async () => {}),
+  beginLeaveBackgroundTask: vi.fn(async () => "background-task"),
+  endLeaveBackgroundTask: vi.fn(async (_id: string | null) => {}),
   flush: vi.fn(async (_online?: boolean, _owner?: string) => null), clear: vi.fn(async () => {}), erase: vi.fn(async () => {}),
   adopt: vi.fn(async (_owner: string) => {}), activities: vi.fn(async (_state: DeviceState, _rows: BabyRecord[], _owner: string) => {}),
   visibleFeeds: (_state: unknown, rows: unknown) => rows, stopped: vi.fn((_recordId: string) => false) }));
@@ -2450,6 +2452,68 @@ describe("feed actions in the sync loop", () => {
   });
   const queued = () => baby.state.outbox.map((m) => m.id);
   const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); });
+
+  it("sends Juniper's held Stop on inactive before flushing care or bootstrapping", async () => {
+    const stop = action("juniper-stop", "2026-11-04T12:10:08.500Z");
+    mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })], outbox: [stop] };
+    await mount(); await flush();
+    care.flush.mockClear();
+    care.beginLeaveBackgroundTask.mockClear();
+    care.endLeaveBackgroundTask.mockClear();
+    mock.api.bootstrap.mockClear();
+    await act(async () => { mock.foreground!("inactive"); await settle(); });
+    await flush();
+    expect(mock.api.feedAction).toHaveBeenCalledWith("feed", stop.action, 1);
+    expect(mock.api.feedAction.mock.invocationCallOrder[0]).toBeLessThan(care.flush.mock.invocationCallOrder[0]!);
+    expect(mock.api.feedAction.mock.invocationCallOrder[0]).toBeLessThan(mock.api.bootstrap.mock.invocationCallOrder[0]!);
+    expect(care.beginLeaveBackgroundTask.mock.invocationCallOrder[0]).toBeLessThan(mock.api.feedAction.mock.invocationCallOrder[0]!);
+    expect(care.endLeaveBackgroundTask).toHaveBeenCalledWith("background-task");
+  });
+
+  it("posts Juniper's Stop while the vault is locked, then persists it after unlocking", async () => {
+    const stop = action("juniper-stop", "2026-11-04T12:10:08.500Z");
+    mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })], outbox: [stop] };
+    await mount(); await flush();
+    mock.lockedVault = Error("KeyChainException: User interaction is not allowed.");
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(mock.api.feedAction).toHaveBeenCalledOnce();
+    expect(queued()).toEqual([stop.id]);
+    mock.lockedVault = null;
+    await act(async () => { mock.foreground!("active"); await settle(); });
+    await flush();
+    expect(queued()).toEqual([]);
+    expect(mock.state?.records.find(row => row.id === "feed")?.data.actions).toContainEqual(stop.action);
+  });
+
+  it("sends Juniper's Stop before the busy pass's bootstrap returns", async () => {
+    const stop = action("juniper-stop", "2026-11-04T12:10:08.500Z");
+    mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })], outbox: [stop] };
+    await mount(); await flush();
+    let releaseBootstrap!: (value: typeof bootstrap) => void;
+    mock.api.bootstrap.mockImplementationOnce(() => new Promise(resolve => { releaseBootstrap = resolve; }));
+    await act(async () => { void baby.sync(); await settle(); });
+    expect(releaseBootstrap).toBeTypeOf("function");
+    try {
+      await act(async () => { mock.foreground!("background"); await settle(); });
+      await flush();
+      expect(mock.api.feedAction).toHaveBeenCalledWith("feed", stop.action, 1);
+    } finally {
+      await act(async () => { releaseBootstrap(bootstrap); await settle(); });
+    }
+  });
+
+  it("posts Juniper's queued Pause and Stop in order even when neither can be saved back to the locked vault", async () => {
+    const stop = action("juniper-stop", "2026-11-04T12:10:08.500Z");
+    const pause = { ...stop, id: "juniper-pause",
+      action: { id: "juniper-pause", action: "pause" as const, at: "2026-11-04T12:08:00.000Z" } };
+    mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })], outbox: [pause, stop] };
+    await mount(); await flush();
+    mock.lockedVault = Error("KeyChainException: User interaction is not allowed.");
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(mock.api.feedAction.mock.calls.map(([, tap]: [string, { id: string }]) => tap.id)).toEqual([pause.id, stop.id]);
+  });
 
   it("sends the record's create first, then its action, and the action only after its create landed", async () => {
     mock.saved = { ...mock.saved!, outbox: [create, action("end")] };
