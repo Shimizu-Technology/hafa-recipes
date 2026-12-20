@@ -5,7 +5,7 @@ from datetime import time
 
 from pydantic import ValidationError
 
-from app.domains.baby.schemas import ChildDetails
+from app.domains.baby.schemas import ChildDetails, plain_phone
 
 CM_PER_INCH = 2.54
 # Everything Ask sends from `details`, named one by one so a new field is never sent by default. Each is one a caregiver's
@@ -39,9 +39,9 @@ def saved_answer(details, key):
 
 
 def doctor_name(details):
-    """The baby's doctor's name. One box can hold anything, so any number typed beside the name is taken out."""
+    """The baby's doctor's name. One box can hold anything, so any number typed or pasted beside the name is taken out."""
     doctor = saved_answer(details, "doctor")
-    name = " ".join(re.sub(r"[(+]*\d[\d\s().+/-]*", " ", doctor.name or "").split()) if doctor else ""
+    name = " ".join(re.sub(r"[(+]*\d[\d\s().+/-]*", " ", plain_phone(doctor.name or "")).split()) if doctor else ""
     return name.strip(" ,;:-") or None
 
 

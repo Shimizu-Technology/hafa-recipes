@@ -35,6 +35,7 @@ from app.domains.baby.ask_labor import (
     ask_readable,
     asks_about_birth_day,
     labor_details,
+    read_stamp,
     saved_time,
     timeline,
 )
@@ -573,7 +574,7 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
             complete = complete and position >= in_range
             break
         if tracked is not None:
-            tracked["records"].setdefault(row.id, (row.space_id, row.generation, row.revision))
+            tracked["records"].setdefault(row.id, read_stamp(row, times))
         context.append(
             {
                 "id": str(row.id),
@@ -770,10 +771,11 @@ async def verify_context(db, access, tracked, *, generation=None, child_id=None)
         rows = list(await db.scalars(select(model).where(
             *filters
         ).order_by(model.id).with_for_update().execution_options(populate_existing=True)))
+        times = {}
         if model is BabyRecord:
-            rows, _ = await ask_readable(db, readable, rows, child_id)
+            rows, times = await ask_readable(db, readable, rows, child_id)
         if len(rows) != len(snapshots) or any(
-            (row.space_id, row.generation, row.revision) != snapshots[row.id] for row in rows
+            read_stamp(row, times) != snapshots[row.id] for row in rows
         ):
             raise ContextChanged()
 

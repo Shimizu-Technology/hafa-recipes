@@ -34,9 +34,9 @@ UNITS = {
 }
 
 
-def observe(tools, row):
+def observe(tools, row, stamp=None):
     """The first revision read stands. A later read at a newer one must not hide that this answer used the older."""
-    tools.tracked["records"].setdefault(row.id, (row.space_id, row.generation, row.revision))
+    tools.tracked["records"].setdefault(row.id, stamp or (row.space_id, row.generation, row.revision))
 
 
 def zone_name(zone):

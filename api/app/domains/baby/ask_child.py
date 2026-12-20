@@ -15,7 +15,7 @@ from app.domains.baby.access import (
     labor_record_condition,
     medical_visit,
 )
-from app.domains.baby.ask_labor import labor_times
+from app.domains.baby.ask_labor import labor_times, read_stamp
 from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.queries import not_labor_condition, records_query, row_scope
 from app.domains.baby.stats import CARE_KINDS, HER_LOG_LABELS
@@ -214,7 +214,7 @@ async def history_versions(db, owner, generation, ids, child_id=None):
         # A Birth day entry counts only while this reader could still read it about this child.
         rows = list(await db.scalars(records_query(owner, generation, record_ids=ids).where(labor_record_condition())))
         times = await labor_times(db, owner, rows, child_id)
-        versions.update({row.id: (row.space_id, row.generation, row.revision) for row in rows if row.id in times})
+        versions.update({row.id: read_stamp(row, times) for row in rows if row.id in times})
     return versions
 
 

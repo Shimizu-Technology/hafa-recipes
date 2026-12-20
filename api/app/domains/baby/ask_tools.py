@@ -26,6 +26,7 @@ from app.domains.baby.ask_labor import (
     BIRTH_DAY_RULE,
     ask_readable,
     asks_about_birth_day,
+    read_stamp,
     saved_time,
     timeline,
 )
@@ -424,7 +425,8 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
     """Rows as the model reads them, each becoming citable and rechecked before the answer is saved."""
     from app.domains.baby.chat import display_excerpt, excerpt_for, record_text
 
-    rows, times = await ask_readable(db, owner, rows, tools.focus.child_id)
+    # A caller with no settled child gets no Birth day entry.
+    rows, times = await ask_readable(db, owner, rows, getattr(getattr(tools, "focus", None), "child_id", None))
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
     found = []
@@ -449,7 +451,7 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
             "source_url": row.data.get("url"),
             "evidence_type": "source_claim" if row.kind == "source" else row.data.get("provenance", "caregiver_observation"),
         }
-        observe(tools, row)
+        observe(tools, row, read_stamp(row, times))
         tools.citable[item["id"]] = item
         line = logged_line(row, tools)
         if line:

@@ -7,20 +7,28 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, update
+from sqlalchemy import delete, func, select, update
 
+from app.domains.baby import ask_labor, chat
 from app.domains.baby.access import access_for
 from app.domains.baby.ask_child import Focus
 from app.domains.baby.ask_labor import asks_about_birth_day, labor_details
 from app.domains.baby.ask_safety import DOSE_REFUSAL, unsafe_output
-from app.domains.baby.ask_tools import permissions_for
+from app.domains.baby.ask_tools import AskTools, permissions_for
 from app.domains.baby.chat import ContextChanged, verify_context
 from app.domains.baby.labor_storage import (
     LABOR_TABLES,
     BabyLaborAssociation,
     upsert_labor_association,
 )
-from app.domains.baby.models import BabyMembership, BabyRecord, BabySpace, BabySpaceMember
+from app.domains.baby.models import (
+    BabyChild,
+    BabyMembership,
+    BabyMessage,
+    BabyRecord,
+    BabySpace,
+    BabySpaceMember,
+)
 from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
 from tests.test_baby_ask_child import (
@@ -49,13 +57,14 @@ def at(hours):
 @pytest.mark.parametrize("question", [
     WHEN, "How long was I in labor?", "What time did my water break?", "How dilated was I at the last check?",
     "When did they start Pitocin?", "What were my recovery notes?", "When was she delivered?", "When did we get to the hospital?",
+    "When did we get  to the\nhospital?",
 ])
 def test_birth_questions_may_read_the_timeline(question):
     assert asks_about_birth_day(question) and "birth_day" in permissions_for(question)
 
 
 @pytest.mark.parametrize("question", [
-    "How many poos this week?", "When's her birthday?", "What was her birth weight?", "Which video talks about the hospital bag?",
+    "How many poos this week?", "When's her birthday?", "What was her birth weight?", "What was her birth-weight?", "What's her birth  date?", "birth\u2011certificate", "Which video talks about the hospital bag?",
     "What should I pack for the hospital?",
     "What did I write in my journal?", "",
 ])
@@ -221,32 +230,161 @@ async def test_the_timeline_needs_a_birth_question_and_the_journal_still_leaves_
     assert journal["entries"] == []
 
 
+async def verify(baby_api, home, tools, child=None, owner="owner"):
+    """The last check before an answer is saved."""
+    async with baby_api.sessions() as db:
+        access = await access_for(db, owner, client="3", space_id=home.spaces[owner], generation=1, write=True)
+        await verify_context(db, access, tools.tracked, generation=1, child_id=UUID(child or home.juniper))
+
+
 @needs_database
-async def test_an_answer_is_dropped_once_a_private_check_is_no_longer_about_this_child(baby_api, home, stub, tools_for):  # noqa: F811
+@pytest.mark.parametrize("change", ["child", "precision"])
+async def test_an_answer_is_dropped_once_a_private_checks_link_changes(baby_api, home, stub, tools_for, change):  # noqa: F811
+    """It's about another child now, or its time turned out not to be known. Neither touches the entry's own revision."""
     tools = tools_for()
     await run(baby_api, tools, "birth_day")
     first = await question(baby_api, stub, home, v2=True)
     chat = {"v2": True, "conversation_id": first.json()["conversation_id"]}
 
-    async def verify(child):
-        async with baby_api.sessions() as db:
-            access = await access_for(db, "owner", client="3", space_id=home.spaces["owner"], generation=1, write=True)
-            await verify_context(db, access, tools.tracked, generation=1, child_id=UUID(child))
-
-    await verify(home.juniper)
+    await verify(baby_api, home, tools)
     with pytest.raises(ContextChanged):
-        await verify(home.rowan)
+        await verify(baby_api, home, tools, home.rowan)
     # A follow-up may quote the earlier answer while every entry behind it still holds.
     assert (await question(baby_api, stub, home, **chat)).status_code == 200
     assert "You checked in at 1:58 AM" in json.dumps(stub.sent[0])
     async with baby_api.sessions() as db:
         await db.execute(update(BabyLaborAssociation).where(BabyLaborAssociation.record_id == UUID(home.private))
-                         .values(child_id=UUID(home.rowan)))
+                         .values(**({"child_id": UUID(home.rowan)} if change == "child" else {"time_precision": "unknown"})))
         await db.commit()
     with pytest.raises(ContextChanged):
-        await verify(home.juniper)
+        await verify(baby_api, home, tools)
     assert (await question(baby_api, stub, home, **chat)).status_code == 200
     assert "You checked in at 1:58 AM" not in json.dumps(stub.sent[0])
+
+
+@needs_database
+@pytest.mark.parametrize("which", ["shared", "private"])
+async def test_a_deleted_entry_is_gone_from_every_ask_read(baby_api, home, stub, tools_for, which):  # noqa: F811
+    gone, title = (home.steps[1], "EPIDURAL_STEP") if which == "shared" else (home.private, "OWNER_PRIVATE_CHECK")
+    tools = tools_for()
+    assert gone in [item["id"] for item in (await run(baby_api, tools, "birth_day"))["entries"]]
+    first = await question(baby_api, stub, home, v2=True)
+    await verify(baby_api, home, tools)
+    async with baby_api.sessions() as db:  # As Recently Deleted holds it. The revision stays, so only the deletion counts.
+        await db.execute(update(BabyRecord).where(BabyRecord.id == UUID(gone)).values(deleted_at=datetime.now(UTC)))
+        await db.commit()
+    with pytest.raises(ContextChanged):
+        await verify(baby_api, home, tools)
+    fresh = tools_for()
+    result = await run(baby_api, fresh, "birth_day")
+    assert gone not in [item["id"] for item in result["entries"]] and result["all_shown"]
+    assert await run(baby_api, fresh, "open_entry", record_id=gone) == {"error": "not_found"}
+    for v2 in (False, True):
+        assert (await question(baby_api, stub, home, v2=v2)).status_code == 200
+        assert "Checked in" in provider_saw(stub) and title not in provider_saw(stub)
+    again = await question(baby_api, stub, home, v2=True, conversation_id=first.json()["conversation_id"])
+    assert again.status_code == 200 and "You checked in at 1:58 AM" not in json.dumps(stub.sent[0])
+
+
+async def lose_access(baby_api, family, change):
+    async with baby_api.sessions() as db:
+        link = await db.get(BabySpaceMember, (family, "other"))
+        if change == "demoted":
+            link.role = "caregiver"
+        else:
+            link.status = "removed"
+        link.access_version += 1
+        await db.commit()
+
+
+@needs_database
+@BOTH_PATHS
+@pytest.mark.parametrize("change", ["demoted", "removed"])
+async def test_losing_the_parent_role_mid_chat_discards_the_answer_and_closes_the_chat(
+        baby_api, family, home, stub, monkeypatch, v2, change):  # noqa: F811
+    first = await question(baby_api, stub, home, "other", v2=v2)
+    assert first.status_code == 200 and "EPIDURAL_STEP" in provider_saw(stub)
+    conversation = first.json()["conversation_id"]
+    path = f"/api/v1/baby/conversations/{conversation}"
+    assert (await baby_api.client.get(path, headers=home.mine["other"])).status_code == 200
+    holder, name = (AskTools, "run") if v2 else (chat.BabyProvider, "answer")
+    real, reads = getattr(holder, name), []
+
+    async def then_lose_access(self, *args, **kwargs):
+        result = await real(self, *args, **kwargs)
+        reads.append(name)
+        await lose_access(baby_api, family, change)
+        return result
+
+    async def answers():
+        async with baby_api.sessions() as db:
+            return await db.scalar(select(func.count()).select_from(BabyMessage).where(BabyMessage.role == "assistant"))
+
+    before = await answers()
+    with monkeypatch.context() as patch:
+        patch.setattr(holder, name, then_lose_access)
+        response = await question(baby_api, stub, home, "other", v2=v2, conversation_id=conversation)
+    # It was read, then thrown away: one call went out before the change, and none after it.
+    assert reads == [name] and len(stub.sent) == 1
+    assert response.status_code == 404 and "1:58" not in response.text
+    assert await answers() == before
+    assert (await question(baby_api, stub, home, "other", v2=v2, conversation_id=conversation)).status_code == 404
+    # A caregiver can still see the child, so naming nobody is refused as a changed context instead.
+    unnamed = await question(baby_api, stub, home, "other", v2=v2, conversation_id=conversation, child_id=None)
+    assert unnamed.status_code == (409 if change == "demoted" else 404)
+    assert stub.sent == []
+    assert (await baby_api.client.get(path, headers=home.mine["other"])).status_code == 404
+
+
+@needs_database
+async def test_the_other_parent_cannot_open_a_just_me_step_whatever_they_ask(baby_api, home, tools_for):
+    for asked in (WHEN, "What did I write in my journal?"):  # The same answer either way, so it never says the entry exists.
+        for identifier in (home.kept, home.private):
+            assert await run(baby_api, tools_for("other", question=asked), "open_entry", record_id=identifier) == {"error": "not_found"}
+    assert (await run(baby_api, tools_for(), "open_entry", record_id=home.kept))["id"] == home.kept
+
+
+@needs_database
+@BOTH_PATHS
+async def test_a_chat_cannot_be_opened_on_a_birth_day_entry(baby_api, home, stub, v2):  # noqa: F811
+    for owner in ("owner", "other"):
+        for identifier in (home.steps[0], home.private, home.kept):
+            assert (await question(baby_api, stub, home, owner, v2=v2, record_id=identifier)).status_code == 404
+            assert stub.sent == []
+
+
+@needs_database
+async def test_hidden_entries_take_no_place_in_the_timeline(baby_api, home, tools_for, monkeypatch):
+    """Both hidden steps are newer than two the other parent may read."""
+    monkeypatch.setattr(ask_labor, "TIMELINE_LIMIT", 3)
+    theirs = await run(baby_api, tools_for("other"), "birth_day")
+    assert [item["id"] for item in theirs["entries"]] == home.steps and theirs["all_shown"]
+    ours = await run(baby_api, tools_for(), "birth_day")
+    assert len(ours["entries"]) == 3 and not ours["all_shown"]
+
+
+@needs_database
+@pytest.mark.parametrize("change", ["child_deleted", "demoted"])
+async def test_a_step_moved_to_her_own_space_still_needs_the_child(baby_api, family, home, tools_for, change):
+    """A move keeps the family child on the entry, with no association to check."""
+    moved = home.steps[1]
+    async with baby_api.sessions() as db:
+        row = await db.get(BabyRecord, UUID(moved))
+        row.space_id, row.generation, row.data = home.spaces["owner"], 1, {**row.data, "just_me": True}
+        await db.commit()
+    tools = tools_for()
+    assert moved in [item["id"] for item in (await run(baby_api, tools, "birth_day"))["entries"]]
+    assert moved not in [item["id"] for item in (await run(baby_api, tools_for("other"), "birth_day"))["entries"]]
+    async with baby_api.sessions() as db:
+        if change == "child_deleted":
+            await db.execute(update(BabyChild).where(BabyChild.id == UUID(home.juniper)).values(deleted_at=datetime.now(UTC)))
+        else:
+            (await db.get(BabySpaceMember, (family, "owner"))).role = "caregiver"
+        await db.commit()
+    assert (await run(baby_api, tools_for(), "birth_day"))["entries"] == []
+    assert await run(baby_api, tools_for(), "open_entry", record_id=moved) == {"error": "not_found"}
+    with pytest.raises(ContextChanged):
+        await verify(baby_api, home, SimpleNamespace(tracked={"records": {UUID(moved): tools.tracked["records"][UUID(moved)]}, "children": {}}))
 
 
 @needs_database

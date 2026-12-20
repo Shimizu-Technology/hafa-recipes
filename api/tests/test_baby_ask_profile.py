@@ -66,7 +66,10 @@ def test_empty_or_unreadable_answers_add_nothing(details):
 
 @pytest.mark.parametrize(("typed", "shown"), [
     ("Dr. Cruz", "Dr. Cruz"), ("  Dr.  Cruz ", "Dr. Cruz"), ("Dr. Cruz 671-555-0100", "Dr. Cruz"), ("Dr. Cruz, (671) 555.0100", "Dr. Cruz"),
-    ("+1 671 555 0100", None), ("\u0666\u0667\u0661", None), ("", None), ("x" * 5000, None),
+    ("+1 671 555 0100", None),
+    # As copied from a website or a contact card: look-alike hyphens, invisible marks and raised digits.
+    ("Dr. Cruz 671\u2011555\u20130100", "Dr. Cruz"), ("671\u2011555\u20110100", None), ("\u202a671\u200b-555\u22120100\u202c", None),
+    ("Dr. Cruz \u2076\u2077\u00b9", "Dr. Cruz"), ("\u0666\u0667\u0661", None), ("", None), ("x" * 5000, None),
 ])
 def test_the_doctor_is_a_name_and_never_a_number(typed, shown):
     saved = child({"doctor": {"name": typed, "phone": "671-555-0100", "after_hours_phone": "671-555-0199"}}, None)
@@ -255,7 +258,8 @@ async def test_the_which_child_list_carries_no_answers(baby_api):
 async def test_a_caregiver_gets_no_family_answers_in_ask(baby_api, family, stub, role):  # noqa: F811
     """Ask reads no family content for a caregiver, so a profile's answers stop where the rest of the baby does."""
     mine, _ = await family_setup(baby_api)
-    await add_child(baby_api, records.headers(family), "Juniper", birth_date=BORN, details=DETAILS)
+    await add_child(baby_api, records.headers(family), "Juniper", birth_date=BORN,
+                    details={**DETAILS, "doctor": {"name": "Dr. Cruz", "phone": "671-555-0100"}})
     personal = records.headers(mine, generation=1)
     await consent(baby_api.client, personal)
     if role == "caregiver":
@@ -263,7 +267,9 @@ async def test_a_caregiver_gets_no_family_answers_in_ask(baby_api, family, stub,
             (await db.get(BabySpaceMember, (family, "owner"))).role = "caregiver"
             await db.commit()
     result = await run(baby_api, make_tools(personal=mine, family_on=True), "baby_profile")
-    assert [item["profile"] for item in result["children"]] == ([SHOWN] if role == "parent" else [])
+    assert [item["profile"] for item in result["children"]] == ([{**SHOWN, "doctor_name": "Dr. Cruz"}] if role == "parent" else [])
     for v2 in (False, True):
         await ask(baby_api.client, personal, WHEN, ask_v2=v2, request_id=str(uuid4()))
-    assert ("11:58 AM" in provider_saw(stub)) == (role == "parent")
+        sent = provider_saw(stub)
+        assert ("11:58 AM" in sent) == ("Cruz" in sent) == (role == "parent") and "671-555" not in sent
+        stub.sent.clear()
