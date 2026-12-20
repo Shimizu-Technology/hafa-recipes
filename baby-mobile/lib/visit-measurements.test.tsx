@@ -50,8 +50,10 @@ beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.useFakeTi
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("saves what was measured, with a note about it, as a Growth entry linked to the visit and dated at it", async () => {
-  const b = setup([isla]);
-  await mount({ id: "visit", child_id: "isla", space_id: "fam" });
+  const juniper: Child = { id: "juniper", name: "Juniper", birth_date: "2026-10-10", space_id: "fam", revision: 1 };
+  const visit = { id: "visit", child_id: juniper.id, space_id: "fam" }, b = setup([juniper]);
+  b.units = "us";
+  await mount(visit);
   await act(async () => { field("Pounds").props.onChange("11"); });
   await act(async () => { field("Ounces").props.onChange("8"); });
   await act(async () => { field("Length (in)").props.onChange("23"); });
@@ -61,13 +63,17 @@ it("saves what was measured, with a note about it, as a Growth entry linked to t
   await act(async () => { field("Note (optional)").props.onChange("Right on track"); });
   await act(async () => { await button("Save measurements")!.props.onPress(); });
   expect(b.state.outbox).toHaveLength(1);
-  expect(b.state.outbox[0]).toMatchObject({ type: "save", record: { kind: "growth", child_id: "isla", occurred_at: visitAt, body: "Right on track",
-    data: { weight: 11.5, weight_unit: "lb", length: 23, length_unit: "in", head: 15.5, head_unit: "in", event_id: "visit" } } });
+  expect(b.state.outbox[0]).toMatchObject({ type: "save", record: { kind: "growth", child_id: juniper.id, occurred_at: visitAt, body: "Right on track",
+    data: { weight: 5.216, weight_unit: "kg", length: 58.4, length_unit: "cm", head: 39.4, head_unit: "cm", event_id: "visit" } } });
   expect(m.toast.mock.calls[0][0]).toBe("Measurements saved, and on the Growth chart.");
   // The sheet closes, and the visit lists what was measured.
   expect(m.saved).toHaveBeenCalledTimes(1);
-  await act(async () => { renderer!.update(<VisitMeasurements visit={{ id: "visit", child_id: "isla", space_id: "fam" }} at={visitAt} />); });
+  await act(async () => { renderer!.update(<VisitMeasurements visit={visit} at={visitAt} />); });
   expect(all("Row").map((row) => [row.props.title, row.props.detail])).toEqual([["Weight 11 lb 8 oz · Length 23 in · Head circumference 15.5 in", "Right on track"]]);
+  b.units = "metric";
+  await act(async () => { renderer!.update(<VisitMeasurements visit={visit} at={visitAt} />); });
+  expect(all("Row")[0].props.title).toBe("Weight 5,216 g · Length 58.4 cm · Head circumference 39.4 cm");
+  expect(b.state.outbox).toHaveLength(1);
   await act(async () => { all("Row")[0].props.onPress(); });
   expect(m.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: b.state.outbox[0].record.id, fromVisit: "visit", visitAt } });
   // Undo removes it like any entry.
@@ -91,6 +97,7 @@ it("says what's wrong and saves nothing when there's no measurement", async () =
 
 it("keeps what she typed when the sheet closes without saving, and starts clean once it's saved", async () => {
   const b = setup([isla]);
+  b.units = "us";
   await mount({ id: "visit", child_id: "isla" });
   await act(async () => { field("Pounds").props.onChange("11"); });
   await act(async () => { field("Note (optional)").props.onChange("Half typed"); });
@@ -203,7 +210,7 @@ it("keeps numbers typed while the last Save was on its way, for next time", asyn
   await act(async () => { saving = button("Save measurements")!.props.onPress(); });
   await act(async () => { field("Pounds").props.onChange("12"); });
   await act(async () => { release(); await saving; });
-  expect(b.state.outbox[0].record.data.weight).toBe(11);
+  expect(b.state.outbox[0].record.data.weight).toBe(4.99);
   await act(async () => renderer!.unmount());
   await mount({ id: "visit", child_id: "isla" });
   expect(field("Pounds").props.value).toBe("12");
@@ -259,7 +266,7 @@ it("checks who the visit is for as it saves: moved to another baby or gone since
   // Still hers and still for Isla, it saves.
   b.state = { ...b.state, records: [event("isla")] };
   await act(async () => { await button("Save measurements")!.props.onPress(); });
-  expect(b.state.outbox[0]).toMatchObject({ record: { child_id: "isla", data: { weight: 11, event_id: "visit" } } });
+  expect(b.state.outbox[0]).toMatchObject({ record: { child_id: isla.id, data: { weight: 4.99, event_id: "visit" } } });
 });
 
 it("sends nothing once the account or the baby's access has changed, and never shows one session's numbers in another", async () => {
@@ -289,7 +296,7 @@ it("gives length and head circumference a unit each, converting what's typed", a
   expect(field("Head circumference (cm)").props.value).toBe("34.29");
   expect(field("Length (in)").props.value).toBe("20");
   await act(async () => { await button("Save measurements")!.props.onPress(); });
-  expect(b.state.outbox[0].record.data).toMatchObject({ length: 20, length_unit: "in", head: 34.29, head_unit: "cm" });
+  expect(b.state.outbox[0].record.data).toMatchObject({ length: 50.8, length_unit: "cm", head: 34.3, head_unit: "cm" });
 });
 
 it("does not carry a measurement into a new sign-in for the same account", async () => {
@@ -381,7 +388,7 @@ it("keeps the numbers and note after an unrelated access update but refuses the 
   await mount(visit);
   expect(field("Note (optional)").props.value).toBe("With clothes");
   await act(async () => button("Save measurements")!.props.onPress());
-  expect(b.state.outbox[0].record.data.weight).toBe(11);
+  expect(b.state.outbox[0].record.data.weight).toBe(4.99);
 });
 
 it("offers each unit before its field so a clinic reading can be entered directly in cm", async () => {

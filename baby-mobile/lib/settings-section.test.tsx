@@ -13,7 +13,7 @@ vi.mock("@/lib/files", () => ({ exportFile: f.exportFile }));
 vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "NEW ASK WORDS", ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: true, needsSignIn: f.needsSignIn, signInUnreachable: f.signInUnreachable, signInAgain: f.signInAgain, signOut: f.signOut, sync: f.sync, owner: "me", latest: f.latest, api: { profile: f.save, export: f.exported }, commit: async () => undefined, state: { outbox: f.outbox, heldDrafts: f.held, bootstrap: { generation: 1, ask_consent_version: f.ask, profile: { display_name: f.name, timezone: "Pacific/Guam", ai_consent: f.consent, auto_process_shares: f.auto }, children: [], reminders: f.reminders, ...f.bootstrap } } }) }));
 vi.mock("@/components/ui", () => ({
-  Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", sectionHeadingLimit: 2.2, useColors: () => ({}), useToast: () => () => {},
+  Button: "Button", Card: "Card", Choice: "Choice", Chips: "Chips", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", sectionHeadingLimit: 2.2, useColors: () => ({}), useToast: () => () => {},
 }));
 vi.mock("@/components/settings-group", () => ({ SettingsGroup: "SettingsGroup" }));
 vi.mock("@/components/notifications-row", () => ({ NotificationsRow: () => React.createElement("Row", { title: "Notifications", onPress() {} }) }));

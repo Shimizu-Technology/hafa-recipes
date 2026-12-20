@@ -68,7 +68,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     // Read from what's held on each render, so a change of baby, date or access shows that one's and never carries this one over.
     // Units come from readings already taken since birth, as on the growth sheet: never a future or pre-birth one.
     form = held?.form ?? (child ? startForm("growth", leadingGrowth(b.records, new Date(), child, timeZone,
-      (eventId) => b.records.find((row) => row.id === eventId && row.kind === "event")), child.id) : null), note = held?.note ?? "",
+      (eventId) => b.records.find((row) => row.id === eventId && row.kind === "event")), child.id, b.units) : null), note = held?.note ?? "",
     [, redraw] = useReducer((n: number) => n + 1, 0),
     setForm = (next: LogForm) => { heldForms.set(key, { form: next, note: heldForms.get(key)?.note ?? note }); redraw(); },
     setNote = (next: string) => { if (form) heldForms.set(key, { form: heldForms.get(key)?.form ?? form, note: next }); redraw(); },
@@ -130,7 +130,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
   </View>;
   return <View style={{ gap: 10 }}>
     <Copy kind="heading">Measurements</Copy>
-    <Grouped>{rows.map((row) => <Row key={row.id} wrap numericTitle title={measurementLabels(row.data as Record<string, unknown>)} detail={row.body.trim().split("\n")[0] || undefined} icon="trending-up-outline"
+    <Grouped>{rows.map((row) => <Row key={row.id} wrap numericTitle title={measurementLabels(row.data, b.units)} detail={row.body.trim().split("\n")[0] || undefined} icon="trending-up-outline"
       onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />)}</Grouped>
   </View>;
 }

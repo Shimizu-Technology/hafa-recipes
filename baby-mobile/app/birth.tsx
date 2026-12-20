@@ -1,3 +1,4 @@
+import type { LengthUnit } from "../lib/units";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, View, useWindowDimensions } from "react-native";
 import * as Crypto from "expo-crypto";
@@ -6,7 +7,7 @@ import { useBaby } from "@/lib/context";
 import { addMutation, withoutBirth } from "../lib/outbox";
 import { messageFor } from "../lib/models";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
-import { birthInstant, birthMeasured, birthParts, birthWrite, hospitalEdit, hospitalForm, hospitalIn, hospitalRead, hospitalReverse, measuresIn, noMeasures, typedMeasure, welcome, type BirthMeasures, type HospitalForm } from "../lib/birth";
+import { birthLengthUnit, birthWeightOptions, lengthOptions, birthInstant, birthMeasured, birthParts, birthWrite, hospitalEdit, hospitalForm, hospitalIn, hospitalRead, hospitalReverse, measuresIn, noMeasures, typedMeasure, welcome, type BirthMeasures, type HospitalForm } from "../lib/birth";
 import { careWrite, undoSaved } from "../lib/quick-care";
 import { lengthField, startingUnit, weightFields } from "../lib/child-setup";
 import { defaultRecipients, memberName, newsAvailable, queueNews, recipientWords, tellable, withoutNews } from "../lib/family-news";
@@ -35,12 +36,12 @@ export default function Birth() {
     [time, setTime] = useState<string | null>(null),
     // What Settings already holds starts here, so it's never typed twice.
     [measures, setMeasures] = useState<BirthMeasures>(() => {
-      const unit = startingUnit(b.records ?? []);
+      const unit = startingUnit(b.records ?? [], b.units);
       return { ...noMeasures(unit), ...weightFields(child?.details?.weight_at_birth_g, unit), length: lengthField(child?.details?.length_at_birth_cm, unit),
         grams: child?.details?.weight_at_birth_g ?? null, cm: child?.details?.length_at_birth_cm ?? null };
     }),
     // From the hospital papers, all optional and folded away, so the short path stays short.
-    [hospital, setHospital] = useState<HospitalForm>(() => hospitalForm(child?.details?.hospital, startingUnit(b.records ?? []))),
+    [hospital, setHospital] = useState<HospitalForm>(() => hospitalForm(child?.details?.hospital, startingUnit(b.records ?? [], b.units))),
     // What the section held when the screen opened: only what she changes from it is sent (`hospitalEdit`).
     [opened] = useState(() => child?.details?.hospital ?? null),
     [members, setMembers] = useState<FamilyMember[] | null>(null), [read, setRead] = useState<FamilyMember[] | null>(null), [to, setTo] = useState<string[]>([]),
@@ -80,13 +81,14 @@ export default function Birth() {
   // Side by side until the text is large, then one under the other, as in Settings.
   const pair = { flexDirection: fontScale >= 1.3 ? "column" as const : "row" as const, gap: 12 }, half = { flex: 1, flexBasis: "auto" as const },
     measure = (change: Parameters<typeof typedMeasure>[1]) => setMeasures((current) => typedMeasure(current, change));
+  const lengthUnit = measures.lengthUnit ?? birthLengthUnit(measures.unit), headUnit = measures.headUnit ?? birthLengthUnit(measures.unit);
   // A measurement she has to fix, or a save that failed, is said in a toast, so nothing on the screen moves under her thumb for it.
-  function switchUnit(unit: BirthMeasures["unit"]) {
+  function switchUnit(unit: BirthMeasures["unit"], length: LengthUnit, head: LengthUnit) {
     const read = birthMeasured(measures);
     if ("error" in read) return toast(read.error);
     const papers = hospitalRead(hospital, measures.unit);
     if ("error" in papers) return toast(papers.error);
-    setMeasures(measuresIn(measures, unit));
+    setMeasures(measuresIn(measures, unit, length, head));
     setHospital(hospitalIn(hospital, measures.unit, unit));
   }
   async function save() {
@@ -155,16 +157,19 @@ export default function Birth() {
     </Section>
     <Section title="Measurements (optional)">
       <Copy kind="small" tone="muted">From the hospital. They start your baby’s Growth chart.</Copy>
-      <Chips label="Units" value={measures.unit} onChange={(unit) => switchUnit(unit as BirthMeasures["unit"])}
-        options={[{ label: "lb and in", value: "imperial" }, { label: "kg and cm", value: "metric" }]} />
+      <Chips label="Birth weight unit" value={measures.unit} options={birthWeightOptions}
+        onChange={(unit) => switchUnit(unit as BirthMeasures["unit"], lengthUnit, headUnit)} />
       {measures.unit === "imperial" ? <View style={pair}>
         <View style={half}><Field label="lb" value={measures.lb} onChange={(lb) => measure({ lb })} numeric maxLength={2} /></View>
-        <View style={half}><Field label="oz" value={measures.oz} onChange={(oz) => measure({ oz })} numeric maxLength={4} /></View>
-      </View> : <Field label="kg" value={measures.kg} onChange={(kg) => measure({ kg })} numeric maxLength={5} />}
-      <View style={pair}>
-        <View style={half}><Field label={`Length, ${measures.unit === "imperial" ? "in" : "cm"}`} value={measures.length} onChange={(length) => measure({ length })} numeric maxLength={5} /></View>
-        <View style={half}><Field label={`Head, ${measures.unit === "imperial" ? "in" : "cm"}`} value={measures.head} onChange={(head) => measure({ head })} numeric maxLength={5} /></View>
-      </View>
+        <View style={half}><Field label="oz" value={measures.oz} onChange={(oz) => measure({ oz })} numeric maxLength={5} /></View>
+      </View> : <Field label={measures.unit === "grams" ? "g" : "kg"} value={(measures.unit === "grams" ? measures.g : measures.kg) ?? ""}
+        onChange={(value) => measure(measures.unit === "grams" ? { g: value } : { kg: value })} numeric maxLength={6} />}
+      <Chips label="Birth length unit" value={lengthUnit} options={lengthOptions}
+        onChange={(unit) => switchUnit(measures.unit, unit as LengthUnit, headUnit)} />
+      <Field label={`Length, ${lengthUnit}`} value={measures.length} onChange={(length) => measure({ length })} numeric maxLength={6} />
+      <Chips label="Head circumference unit" value={headUnit} options={lengthOptions}
+        onChange={(unit) => switchUnit(measures.unit, lengthUnit, unit as LengthUnit)} />
+      <Field label={`Head circumference, ${headUnit}`} value={measures.head} onChange={(head) => measure({ head })} numeric maxLength={6} />
     </Section>
     {canTell && <Section title="Tell your family">
       {who.ask && !!read && <ExpectingAsk child={child} members={read} />}

@@ -1,3 +1,4 @@
+import { defaultDisplayUnits } from "./units";
 import React from "react";
 import { randomUUID } from "node:crypto";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
@@ -90,7 +91,7 @@ vi.mock("@/lib/app-update", () => ({ runningUpdateLabel: () => "Built-in" }));
 vi.mock("expo-router", () => ({ router: { push: mobile.push }, useLocalSearchParams: () => ({}) }));
 vi.mock("@/components/ui", () => import("../components/ui"));
 vi.mock("../components/ui", () => ({
-  Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Empty: "Empty", Grouped: "Grouped", Loading: "Loading",
+  Button: "Button", Card: "Card", Choice: "Choice", Chips: "Chips", Copy: "Copy", Empty: "Empty", Grouped: "Grouped", Loading: "Loading",
   Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section", sectionHeadingLimit: 2.2,
   useColors: () => ({}), useToast: () => vi.fn(),
 }));
@@ -513,4 +514,23 @@ it("retries opening the vault on reconnect after identity continued returning 40
   expect(account.state.outbox).toEqual([]);
   expect(writes.mock.calls).toEqual([["first", "cold-retry-log"]]);
   expect(mobile.clerkSignOut).not.toHaveBeenCalled();
+});
+
+it("restores each account’s display units before its Settings screen opens", async () => {
+  screen = "settings";
+  const defaultUnits = defaultDisplayUnits(), chosen = defaultUnits === "us" ? "metric" : "us";
+  const unitsControl = () => view!.root.find((node) => String(node.type) === "Chips" && node.props.label === "Display units");
+  await render();
+  expect(unitsControl().props.value).toBe(defaultUnits);
+  await act(async () => unitsControl().props.onChange(chosen));
+  expect(unitsControl().props.value).toBe(chosen);
+
+  await act(async () => account.signOut());
+  mobile.user = "second";
+  await render();
+  expect(unitsControl().props.value).toBe(defaultUnits);
+  await act(async () => account.signOut());
+  mobile.user = "first";
+  await render();
+  expect(unitsControl().props.value).toBe(chosen);
 });

@@ -1,3 +1,5 @@
+import { birthLengthUnit, weightBoxes } from "./birth";
+import { gramsFromPounds, inches, storedCm, storedGrams, type DisplayUnits, type LengthUnit } from "./units";
 import { ApiError, rosterRefusal } from "./api";
 import { friendlyDate } from "./care-format";
 import { newestFirst } from "./feed-reducer";
@@ -9,7 +11,6 @@ export type { ChildEdits, ChildField, ChildForm };
 export type SetupStage = NonNullable<ChildForm["stage"]>;
 export type MeasureUnit = ChildForm["unit"];
 
-const gramsPerOunce = 28.349523125, cmPerInch = 2.54;
 /** The API's 44 weeks 6 days, past which a due date is stale rather than late pregnancy. */
 const latestDays = 44 * 7 + 6;
 const measure = { minGrams: 100, maxGrams: 10000, minCm: 15, maxCm: 80 };
@@ -22,36 +23,26 @@ function amount(text: string) {
 }
 const plain = (value: number) => String(Math.round(value * 1000) / 1000);
 
-export function weightFields(grams: number | null | undefined, unit: MeasureUnit) {
-  if (grams == null) return { lb: "", oz: "", kg: "" };
-  if (unit === "metric") return { lb: "", oz: "", kg: plain(grams / 1000) };
-  // Round the whole count first, so 15.96 oz carries to the next pound rather than showing 16.
-  const ounces = Math.round((grams / gramsPerOunce) * 10) / 10, pounds = Math.floor(ounces / 16);
-  return { lb: String(pounds), oz: plain(ounces - pounds * 16), kg: "" };
-}
-export function lengthField(cm: number | null | undefined, unit: MeasureUnit) {
+export const weightFields = weightBoxes;
+export function lengthField(cm: number | null | undefined, unit: MeasureUnit, lengthUnit = birthLengthUnit(unit)) {
   if (cm == null) return "";
-  return unit === "metric" ? plain(cm) : plain(Math.round((cm / cmPerInch) * 10) / 10);
+  return lengthUnit === "cm" ? plain(cm) : String(inches(cm));
 }
-function typedGrams(form: Pick<ChildForm, "unit" | "lb" | "oz" | "kg">) {
-  if (form.unit === "metric") {
-    const kg = amount(form.kg);
-    return kg === null ? null : Math.round(kg * 1000);
+function typedGrams(form: Pick<ChildForm, "unit" | "lb" | "oz" | "kg" | "g">) {
+  if (form.unit !== "imperial") {
+    const unit = form.unit === "grams" ? "g" : "kg", value = amount(form[unit] ?? "");
+    return value === null ? null : storedGrams(value, unit);
   }
   const lb = amount(form.lb), oz = amount(form.oz);
   if (lb === null && oz === null) return null;
   if ((oz ?? 0) >= 16) return NaN;
-  return Math.round(((lb ?? 0) * 16 + (oz ?? 0)) * gramsPerOunce);
+  return gramsFromPounds(lb ?? 0, oz ?? 0);
 }
-function typedCm(form: Pick<ChildForm, "unit" | "length">) {
-  const value = amount(form.length);
-  if (value === null) return null;
-  return Math.round((form.unit === "metric" ? value : value * cmPerInch) * 10) / 10;
-}
-
-/** The exact value if there is one, otherwise whatever's typed. */
 const gramsOf = (form: ChildForm) => form.grams ?? typedGrams(form);
-const cmOf = (form: ChildForm) => form.cm ?? typedCm(form);
+function cmOf(form: ChildForm) {
+  const value = amount(form.length);
+  return form.cm ?? (value === null ? null : storedCm(value, form.lengthUnit ?? birthLengthUnit(form.unit)));
+}
 
 function progressFields(due: string, today: Date) {
   const progress = due ? pregnancyProgress(due, today) : null;
@@ -109,20 +100,25 @@ export function dueSaid(due: string) {
   return `Due ${new Date(year, month - 1, day).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}`;
 }
 /** Only after `measureProblem` says it can be converted: text that isn't a number has nothing to convert to. */
-export function changeUnit(form: ChildForm, unit: MeasureUnit): ChildForm {
-  if (unit === form.unit) return form;
+export function changeUnit(form: ChildForm, unit: MeasureUnit, lengthUnit?: LengthUnit): ChildForm {
+  if (unit === form.unit && lengthUnit === form.lengthUnit) return form;
   const grams = gramsOf(form), cm = cmOf(form);
-  return { ...form, unit, grams, cm, ...weightFields(grams, unit), length: lengthField(cm, unit) };
+  const newLength = lengthUnit ?? birthLengthUnit(unit);
+  return { ...form, unit, lengthUnit,
+    ...(unit === form.unit ? {} : { grams, ...weightFields(grams, unit) }),
+    ...(newLength === (form.lengthUnit ?? birthLengthUnit(form.unit)) ? {} : { cm, length: lengthField(cm, unit, newLength) }),
+  };
 }
 /** Follows the bottle: ounces until she uses something else. */
-export function startingUnit(rows: BabyRecord[]): MeasureUnit {
+export function startingUnit(rows: BabyRecord[], units?: DisplayUnits): MeasureUnit {
+  if (units) return units === "us" ? "imperial" : "grams";
   const last = rows.filter((row) => row.kind === "feeding" && row.data.method === "bottle" && row.data.unit).sort(newestFirst)[0];
   return last?.data.unit === "ml" ? "metric" : "imperial";
 }
 
 const fieldKeys: Record<ChildField, readonly (keyof ChildForm)[]> = {
   stage: ["stage"], name: ["name"], birth: ["birth"], due: ["due", "weeks", "days"], sex: ["sex"],
-  weight: ["grams", "lb", "oz", "kg"], length: ["cm", "length"], weeksAtBirth: ["weeksAtBirth"], feeding: ["feeding"],
+  weight: ["grams", "lb", "oz", "kg", "g"], length: ["cm", "length"], weeksAtBirth: ["weeksAtBirth"], feeding: ["feeding"],
   doctorName: ["doctorName"], doctorPhone: ["doctorPhone"],
 };
 export const noEdits = (form: ChildForm, touched: ChildField[] = []): ChildEdits => ({ form, touched, attempted: false, since: [] });
@@ -142,6 +138,8 @@ export function touch(edits: ChildEdits, field: ChildField, change: (form: Child
 /** The latest profile, with what she touched on top. Nothing else is kept, so an untouched field can't show anything older. */
 export function shownForm(child: Child | undefined, edits: ChildEdits, today: Date): ChildForm {
   const form = formFor(child, null, today, edits.form.unit);
+  form.lengthUnit = edits.form.lengthUnit;
+  form.length = lengthField(form.cm, form.unit, form.lengthUnit);
   for (const field of edits.touched) for (const key of fieldKeys[field]) Object.assign(form, { [key]: edits.form[key] });
   return form.stage === "here" && !edits.touched.includes("birth") ? chooseStage(form, "here", today) : form;
 }
@@ -150,9 +148,9 @@ export function shownForm(child: Child | undefined, edits: ChildEdits, today: Da
 export function measureProblem(form: ChildForm, touched: readonly ChildField[]) {
   const grams = gramsOf(form), cm = cmOf(form);
   if (touched.includes("weight") && grams !== null && !(grams >= measure.minGrams && grams <= measure.maxGrams))
-    return form.unit === "metric" ? "Check the birth weight. Use 0.1 to 10 kg." : "Check the birth weight. Use up to 22 lb, with ounces under 16.";
+    return `Check the birth weight. Use ${form.unit === "imperial" ? "up to 22 lb, with ounces under 16" : form.unit === "grams" ? "100 to 10,000 g" : "0.1 to 10 kg"}.`;
   if (touched.includes("length") && cm !== null && !(cm >= measure.minCm && cm <= measure.maxCm))
-    return form.unit === "metric" ? "Check the birth length. Use 15 to 80 cm." : "Check the birth length. Use 6 to 31 in.";
+    return (form.lengthUnit ?? birthLengthUnit(form.unit)) === "in" ? "Check the birth length. Use 6 to 31 in." : "Check the birth length. Use 15 to 80 cm.";
   return "";
 }
 /** Birth-only answers wait while she's expecting. `tracking` is never this screen's to send. */

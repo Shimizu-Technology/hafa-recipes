@@ -7,7 +7,7 @@ import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord, type CareContact, type DeviceState } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
-import { concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryReadConflict, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
+import { ownReading, concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryReadConflict, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
 import { madeBy, visitMember } from "../lib/visits";
 import { accessFence } from "@/lib/family-access";
 import { fitOnePagePdf, shareOnePagePdf } from "@/lib/files";
@@ -234,7 +234,7 @@ function SummaryReport() {
     doctorOnPage = !!pageDoctor && doctorFor === doctorKey,
     rowsFp = useMemo(() => rowsFingerprint(rows, !!held?.server), [rows, held?.server]),
     statsFp = useMemo(() => statsFingerprint(stats), [stats]),
-    baseSelectionsFp = useMemo(() => JSON.stringify({ picks: stablePicks(picks), mineOnPage, doctorOnPage, pageDoctor, otherQuestions }), [picks, mineOnPage, doctorOnPage, pageDoctor, otherQuestions]),
+    baseSelectionsFp = useMemo(() => JSON.stringify({ picks: stablePicks(picks), mineOnPage, doctorOnPage, pageDoctor, otherQuestions, units: b.units }), [picks, mineOnPage, doctorOnPage, pageDoctor, otherQuestions, b.units]),
     selectionsFp = useMemo(() => JSON.stringify({ base: baseSelectionsFp, hospitalPicks: stablePicks(hospitalPicks) }), [baseSelectionsFp, hospitalPicks]),
     // What the screen is on now, for async reads/fitting/confirm that resolve after state moved on.
     current = useRef({ key, queue: queueFp, rows: rowsFp, selections: selectionsFp, baseSelections: baseSelectionsFp, heldServer: !!held?.server, stats: statsFp, state: b.state, refresh: answer.refresh });
@@ -391,11 +391,12 @@ function SummaryReport() {
       return photoWords(clean.row, clean.waiting);
     },
     when = (row: BabyRecord) => friendlyTime(row.occurred_at, nowDate, timezone),
-    herList = (items: BabyRecord[]) => list(items, (row) => `${when(row)}. ${[typeof row.data.value === "number" ? `${row.data.value} ${row.data.unit ?? ""}`.trim() : row.title, row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind));
+    herList = (items: BabyRecord[]) => list(items, (row) => `${when(row)}. ${[ownReading(row, b.units), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind));
 
   function buildPage(numbers: CareStats | null, prepared: Date, hospitalLines: readonly HospitalSummaryLine[]): SummaryPage {
     return {
       stats: numbers,
+      units: b.units,
       children,
       visitTitle: params.visit && !rows?.visitGone ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Repeating visit" : ""}` : undefined,
       child,

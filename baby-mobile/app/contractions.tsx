@@ -138,8 +138,8 @@ export default function Contractions() {
     born = child ? bornAt(child, timeZone) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second; the records through the state
     callSheetModel = useMemo(
-      () => buildCallSheetModel(b.records, child, b.state.bootstrap, b.owner, minute, timeZone, born, laborScreenDisplay(b.state, b.records, b.owner, child, "call_sheet", born)),
-      [child?.id, child?.birth_date, child?.space_id, b.state.bootstrap, b.owner, minuteKey, timeZone, born?.getTime(), b.state.records, b.state.outbox, b.state.changes, b.state.laborGrantFloor],
+      () => buildCallSheetModel(b.records, child, b.state.bootstrap, b.owner, minute, timeZone, born, laborScreenDisplay(b.state, b.records, b.owner, child, "call_sheet", born), b.units),
+      [child?.id, child?.birth_date, child?.space_id, b.state.bootstrap, b.owner, b.units, minuteKey, timeZone, born?.getTime(), b.state.records, b.state.outbox, b.state.changes, b.state.laborGrantFloor],
     );
   // Reset during render, not after it, so the older days' read never runs once for the new baby with the old cursor.
   if (pagedFor !== childId) {
@@ -668,7 +668,7 @@ function CallSheetCard({
     const latestRecords = latestState === b.state ? b.records : pendingRecords(latestState);
     const latestBorn = latestChild ? bornAt(latestChild, latestTimeZone) : null;
     const latestModel = buildCallSheetModel(latestRecords, latestChild, latestState.bootstrap, b.owner, at, latestTimeZone, latestBorn,
-      laborScreenDisplay(latestState, latestRecords, b.owner, latestChild, "call_sheet", latestBorn));
+      laborScreenDisplay(latestState, latestRecords, b.owner, latestChild, "call_sheet", latestBorn), b.units);
     const latestSymptoms = latestState.callSheetSymptoms !== b.state.callSheetSymptoms
       ? readCallSheetSymptoms(latestState, b.owner, latestChild)
       : symptoms;

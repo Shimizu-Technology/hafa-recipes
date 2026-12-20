@@ -109,7 +109,9 @@ export interface ChildForm {
   weeks: string;
   days: string;
   sex: "" | "girl" | "boy";
-  unit: "imperial" | "metric";
+  unit: "imperial" | "metric" | "grams";
+  g?: string;
+  lengthUnit?: "cm" | "in";
   grams: number | null;
   lb: string;
   oz: string;

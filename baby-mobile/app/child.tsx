@@ -1,3 +1,5 @@
+import { birthLengthUnit, birthWeightOptions, lengthOptions } from "../lib/birth";
+import type { LengthUnit } from "../lib/units";
 import { useEffect, useRef, useState } from "react";
 import { useSaveBeforeReload } from "../lib/offline-account";
 import { Alert, View, useWindowDimensions, type ScrollView } from "react-native";
@@ -35,7 +37,7 @@ function Pair({ children }: { children: React.ReactNode }) {
   return <View style={{ flexDirection: fontScale >= 1.3 ? "column" : "row", gap: 12 }}>{children}</View>;
 }
 /** Typing one box of a weight starts from what the others show. */
-const typedWeight = (form: ChildForm) => ({ lb: form.lb, oz: form.oz, kg: form.kg });
+const typedWeight = (form: ChildForm) => ({ lb: form.lb, oz: form.oz, kg: form.kg, g: form.g });
 const Half = ({ children }: { children: React.ReactNode }) => <View style={{ flex: 1, flexBasis: "auto" }}>{children}</View>;
 type AtBirthTaken = { weight: boolean; length: boolean };
 /**
@@ -51,7 +53,7 @@ function AtBirth({ child, children }: { child: Child; children: (taken: AtBirthT
     has = (measure: "weight" | "length") => !settled || entries.some((entry) => typeof entry.data[measure] === "number");
   return <>
     {/* One line a measure in both systems, every line shown, so none is cut at large text. */}
-    {entries.map((entry) => <Row key={entry.id} numericTitle wrap title={birthMeasureLines(entry.data).join("\n")} detail="At birth, in Growth" icon="trending-up-outline"
+    {entries.map((entry) => <Row key={entry.id} numericTitle wrap title={birthMeasureLines(entry.data, b.units).join("\n")} detail="At birth, in Growth" icon="trending-up-outline"
       onPress={() => router.push({ pathname: "/record/[id]", params: { id: entry.id } })} />)}
     {children({ weight: has("weight"), length: has("length") })}
   </>;
@@ -87,7 +89,7 @@ function ChildEditor() {
     }),
     [edits, setEdits] = useState<ChildEdits>(() => {
       // Today's choice is hers: she tapped it there.
-      const start = restored ?? noEdits(formFor(child, null, today, startingUnit(b.records)));
+      const start = restored ?? noEdits(formFor(child, null, today, startingUnit(b.records, b.units)));
       return asked && !(start.touched.includes("stage") && start.form.stage === asked) ? touch(start, "stage", (form) => ({ ...form, stage: asked })) : start;
     }),
     form = shownForm(child, edits, today),
@@ -145,27 +147,30 @@ function ChildEditor() {
     const timer = setTimeout(() => scroller.current?.scrollToEnd(), 50);
     return () => clearTimeout(timer);
   }, [error, roster, conflict, b.state.bootstrap?.children.length]);
-  function switchUnit(unit: ChildForm["unit"]) {
+  function switchUnit(unit: ChildForm["unit"], lengthUnit: LengthUnit) {
     const problem = measureProblem(form, edits.touched);
     if (problem) {
       setError(problem);
       return;
     }
     setError("");
-    setEdits((current) => ({ ...current, form: changeUnit(current.form, unit) }));
+    setEdits((current) => ({ ...current, form: changeUnit(current.form, unit, lengthUnit) }));
   }
   /** Weight and length at birth, less what a Growth entry from the birth day already holds. */
   const measures = (taken: AtBirthTaken) => taken.weight && taken.length ? null : <>
-    <View style={{ gap: 8 }}>
-      <Copy kind="small">Units</Copy>
-      <Chips label="Units" value={form.unit} onChange={(unit) => switchUnit(unit as ChildForm["unit"])}
-        options={[{ label: "lb and in", value: "imperial" }, { label: "kg and cm", value: "metric" }]} />
-    </View>
+    {!taken.weight && <Chips label="Birth weight unit" value={form.unit}
+      onChange={(unit) => switchUnit(unit as ChildForm["unit"], form.lengthUnit ?? birthLengthUnit(form.unit))} options={birthWeightOptions} />}
     {!taken.weight && (form.unit === "imperial" ? <Pair>
       <Half><Field label="Weight, lb" numeric value={form.lb} maxLength={6} onChange={(lb) => edit("weight", (current) => ({ ...current, ...typedWeight(form), lb, grams: null }))} /></Half>
       <Half><Field label="and oz" numeric value={form.oz} maxLength={6} onChange={(oz) => edit("weight", (current) => ({ ...current, ...typedWeight(form), oz, grams: null }))} /></Half>
-    </Pair> : <Field label="Weight, kg" numeric value={form.kg} maxLength={6} onChange={(kg) => edit("weight", (current) => ({ ...current, ...typedWeight(form), kg, grams: null }))} />)}
-    {!taken.length && <Field label={form.unit === "imperial" ? "Length, in" : "Length, cm"} numeric value={form.length} maxLength={6} onChange={(length) => edit("length", (current) => ({ ...current, length, cm: null }))} />}
+    </Pair> : <Field label={form.unit === "grams" ? "Weight, g" : "Weight, kg"} numeric value={(form.unit === "grams" ? form.g : form.kg) ?? ""} maxLength={6}
+      onChange={(value) => edit("weight", (current) => ({ ...current, ...typedWeight(form), [form.unit === "grams" ? "g" : "kg"]: value, grams: null }))} />)}
+    {!taken.length && <>
+      <Chips label="Birth length unit" value={form.lengthUnit ?? birthLengthUnit(form.unit)}
+        onChange={(unit) => switchUnit(form.unit, unit as LengthUnit)} options={lengthOptions} />
+      <Field label={`Length, ${form.lengthUnit ?? birthLengthUnit(form.unit)}`} numeric value={form.length} maxLength={6}
+        onChange={(length) => edit("length", (current) => ({ ...current, length, cm: null }))} />
+    </>}
   </>;
 
   // Live profile summaries can appear, wrap or disappear during sync. Keep them below all inputs.
@@ -179,9 +184,9 @@ function ChildEditor() {
     </View>
     {!!form.due && <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />}
     {!taken.weight && !!details.weight_at_birth_g &&
-      <Copy kind="small" numeric>Saved · {bothUnits("weight", details.weight_at_birth_g / 1000, "kg")}</Copy>}
+      <Copy kind="small" numeric>Saved · {bothUnits("weight", details.weight_at_birth_g / 1000, "kg", b.units)}</Copy>}
     {!taken.length && !!details.length_at_birth_cm &&
-      <Copy kind="small" numeric>Saved · {bothUnits("length", details.length_at_birth_cm, "cm")}</Copy>}
+      <Copy kind="small" numeric>Saved · {bothUnits("length", details.length_at_birth_cm, "cm", b.units)}</Copy>}
   </>;
 
   // The roster can be newer than the profile cache. Refresh the authorized

@@ -1,3 +1,4 @@
+import { displayMeasure, type DisplayUnits } from "./units";
 import { birthEntries, birthWords } from "./growth-chart";
 import { contactWords } from "./contacts";
 import type { CareContact } from "./models";
@@ -353,6 +354,7 @@ export interface SummaryPreview {
 export interface SummaryPage {
   /** No totals for questions and notes or a clinic day ahead of the profile. */
   stats: CareStats | null;
+  units?: DisplayUnits;
   visitTitle?: string;
   children?: Pick<Child, "id" | "name">[];
   child: Pick<Child, "name" | "birth_date" | "due_date" | "details"> & { id?: string } | null;
@@ -477,7 +479,7 @@ function pumpingDays(rows: BabyRecord[], timezone: string) {
   }
   return [...days].map(([key, day]) => ({ key, ...day }));
 }
-function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: number; letters: number }, birth: string[] = []): BuiltSection[] {
+function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: number; letters: number }, birth: string[] = [], units?: DisplayUnits): BuiltSection[] {
   const of = (kind: BabyRecord["kind"]) => logs.filter((row) => row.kind === kind),
     custom = of("custom"), recorded = custom.filter((row) => trackerFor(row)?.id === "shot"), others = custom.filter((row) => !recorded.includes(row)),
     // The Birth record's Hep B and one typed on another phone are one shot.
@@ -488,7 +490,7 @@ function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: n
     listSectionData("Temperature", of("temperature"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [`${d.value} °${d.unit === "c" ? "C" : "F"}`, d.method].filter(Boolean).join(", ")); }),
     // First, and past the limit: it's the one a doctor has nowhere else, and only ever one line.
     listSectionData("Growth", [...(birth.length ? [birth] : []), ...of("growth")], limit.notes + (birth.length ? 1 : 0), (row) => "kind" in row
-      ? logLine(row, zoneFor(row), limit.letters, measurementLabels(row.data as LogData), timezone) : `<li><b>At birth.</b> ${escape(row.join(", "))}</li>`),
+      ? logLine(row, zoneFor(row), limit.letters, measurementLabels(row.data as LogData, units), timezone) : `<li><b>At birth.</b> ${escape(row.join(", "))}</li>`),
     listSectionData("Pumping", pumpingDays(of("pumping"), timezone), limit.notes, (day) => `<li><b>${escape(shortDay(day.key))}.</b> ${escape([plural(day.sessions, "session"), day.oz && `${Math.round(day.oz * 10) / 10} oz`, day.ml && `${Math.round(day.ml)} mL`].filter(Boolean).join(", "))}</li>`),
     // A name and a date: its noon is only how the date is stored.
     listSectionData("Shots", shots, limit.notes, (row) => `<li><b>${escape(row.title)}</b> ${escape(longDay(recordDay(row.occurred_at, zoneFor(row))))}</li>`),
@@ -496,9 +498,9 @@ function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: n
   ].filter((sec): sec is BuiltSection => !!sec);
 }
 /** What she copied from the hospital papers, as text: the papers themselves never go on the page. */
-function birthSectionData(hospital: HospitalDetails | null | undefined, logs: BabyRecord[], letters: number): BuiltSection | null {
+function birthSectionData(hospital: HospitalDetails | null | undefined, logs: BabyRecord[], letters: number, units?: DisplayUnits): BuiltSection | null {
   const unit = logs.some((row) => row.kind === "growth" && (row.data as LogData).weight_unit === "kg") ? "kg" : "lb";
-  return listSectionData("Birth", hospitalLines(hospital, unit), 12, (line) => `<li>${escape(clipped(line, letters))}</li>`);
+  return listSectionData("Birth", hospitalLines(hospital, unit, units), 12, (line) => `<li>${escape(clipped(line, letters))}</li>`);
 }
 /** Legacy shared hospital lines eligible for opt-in on a child summary (dilation and outcomes only; no private entries or maternal weight). */
 export function selectableHospitalLines(
@@ -551,9 +553,10 @@ export function logCounts(logs: BabyRecord[]) {
     many(logs.filter(shot), "shot"), many(logs.filter((row) => row.kind === "custom" && !shot(row)), "other log")].filter(Boolean).join(" · ");
 }
 /** Hers, exactly as she typed them. Nothing here says whether a number is high or low. */
-const herLine = (row: BabyRecord, timezone: string, letters: number) => {
+export const ownReading = (row: BabyRecord, units?: DisplayUnits) => {
   const d = row.data as LogData;
-  return logLine(row, timezone, letters, `${d.label}: ${typeof d.value === "number" ? `${d.value}${d.unit ? ` ${d.unit}` : ""}` : row.title}`);
+  if (typeof d.value !== "number") return row.title;
+  return units && d.label === "My weight" ? displayMeasure("weight", d.value, d.unit, units) : `${d.value}${d.unit ? ` ${d.unit}` : ""}`;
 };
 
 /** CDC's figures are for newborns, so the line is only on a page that ends before the baby is 4 weeks old. */
@@ -587,7 +590,7 @@ const stripHtml = (fragment: string) =>
 
 /** Single source of truth for both HTML and plain-text preview at every truncation level (#1112). */
 function buildSummaryDocument(page: SummaryPage, level = 0) {
-  const { stats, child, timezone, prepared, visitTitle, children, atBirth, birth = [], waiting = {}, partial = false } = page,
+  const { stats, child, timezone, prepared, visitTitle, children, atBirth, units, birth = [], waiting = {}, partial = false } = page,
     // A born child's page is theirs alone (#1208), whatever a screen passes: no sibling's or unassigned rows, nothing of hers.
     childPage = !!child?.id && (!!child.birth_date || !child.due_date), own = (row: BabyRecord) => !childPage || row.child_id === child!.id,
     questions = page.questions.filter(own), notes = page.notes.filter(own), concerns = (page.concerns ?? []).filter(own),
@@ -637,10 +640,10 @@ function buildSummaryDocument(page: SummaryPage, level = 0) {
   }
 
   const optionalSections: (BuiltSection | null)[] = [
-    atBirth && child?.birth_date ? birthSectionData(child.details?.hospital, logs, limit.letters) : null,
+    atBirth && child?.birth_date ? birthSectionData(child.details?.hospital, logs, limit.letters, units) : null,
     hospitalSectionData(selectedHospitalLines, limit.letters),
-    ...logSectionsData(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone, birth) : []),
-    listSectionData(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => herLine(row, timezone, limit.letters)),
+    ...logSectionsData(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone, birth, units) : [], units),
+    listSectionData(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => logLine(row, timezone, limit.letters, `${row.data.label}: ${ownReading(row, units)}`)),
     listSectionData("Questions for the doctor", questions, limit.questions, (row) => `<li>${escape(questionLine(row, limit.letters, labelChildren))}</li>`),
     listSectionData("Health concerns", safeConcerns, limit.notes, (row) => concernLine(row, timezone, limit.letters, waiting[row.id])),
     listSectionData("Notes", safeNotes, limit.notes, (row) => noteLine(row, timezone, limit.letters, prepared, waiting[row.id])),

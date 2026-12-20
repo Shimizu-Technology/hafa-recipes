@@ -840,8 +840,8 @@ describe("what she touched stays hers until a save succeeds", () => {
   it("switching units with an impossible weight refuses, keeps the text, and says why", async () => {
     f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3400 } })]; f.params = { edit: "1", id: "kid" };
     await open(); await type("and oz", "16");
-    await act(async () => chips("Units").props.onChange("metric"));
-    expect(chips("Units").props.value).toBe("imperial");
+    await act(async () => chips("Birth weight unit").props.onChange("metric"));
+    expect(chips("Birth weight unit").props.value).toBe("imperial");
     expect(field("and oz").props.value).toBe("16");
     expect(shown("Notice").flat()).toEqual(["Check the birth weight. Use up to 22 lb, with ounces under 16."]);
     await save();
@@ -850,10 +850,11 @@ describe("what she touched stays hers until a save succeeds", () => {
   it("edited and cleared measures survive switches, and an untouched one still can't be resent", async () => {
     f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3400, length_at_birth_cm: 50.4 } })]; f.params = { edit: "1", id: "kid" };
     await open(); await type("and oz", "8"); await type("Length, in", "");
-    await act(async () => chips("Units").props.onChange("metric"));
-    await act(async () => chips("Units").props.onChange("imperial"));
-    await act(async () => chips("Units").props.onChange("metric"));
+    await act(async () => chips("Birth weight unit").props.onChange("metric"));
+    await act(async () => chips("Birth weight unit").props.onChange("imperial"));
+    await act(async () => chips("Birth weight unit").props.onChange("metric"));
     expect(field("Weight, kg").props.value).toBe("3.402");
+    await act(async () => chips("Birth length unit").props.onChange("cm"));
     expect(field("Length, cm").props.value).toBe("");
     await save();
     expect(f.child.mock.lastCall![0].details).toEqual({ weight_at_birth_g: 3402, length_at_birth_cm: null });

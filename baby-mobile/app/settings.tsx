@@ -5,7 +5,7 @@ import { Redirect, router, useLocalSearchParams } from "expo-router";
 import Constants from "expo-constants";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
-import { Button, Choice, Copy, Grouped, Row, Screen, sectionHeadingLimit, useColors, useToast } from "@/components/ui";
+import { Button, Chips, Choice, Copy, Grouped, Row, Screen, sectionHeadingLimit, useColors, useToast } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings-group";
 import { NotificationsRow } from "@/components/notifications-row";
 import { initials } from "@/components/tab-stack";
@@ -80,6 +80,12 @@ export default function Settings() {
         {addable && babies.length > 0 && <Row title="No child assigned" numericDetail detail={unassignedLine(unassignedCount(unassignedEntries(b.state.bootstrap, b.records)))}
           icon="help-circle-outline" onPress={() => router.push("/unassigned")} />}
       </SettingsGroup>}
+      <View style={{ gap: 8 }}>
+        <Copy kind="heading" limit={sectionHeadingLimit}>Units</Copy>
+        <Chips label="Display units" value={b.units} onChange={(choice) => {
+          if ((choice === "metric" || choice === "us") && choice !== b.units) void run(() => b.setUnits(choice));
+        }} options={[{ value: "metric", label: "Metric (g/kg, cm)" }, { value: "us", label: "US (lb oz, in)" }]} />
+      </View>
       {/* Hers alone: the other parent sets their own (#989). Only where the write screen starts, so nothing saved moves. */}
       {familySpaces(b.state.bootstrap)[0]?.role === "parent" && <View accessibilityRole="radiogroup" style={{ gap: 10 }}>
         <Copy kind="heading" limit={sectionHeadingLimit}>Sharing</Copy>

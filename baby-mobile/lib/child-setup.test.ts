@@ -214,10 +214,10 @@ describe("units", () => {
     expect(startingUnit([bottle("a", "ml", "2026-11-03T00:00:00Z"), bottle("b", "oz", "2026-11-02T00:00:00Z")])).toBe("metric");
   });
   it("show a saved weight in pounds and ounces, carrying a rounded-up 16", () => {
-    expect(weightFields(3402, "imperial")).toEqual({ lb: "7", oz: "8", kg: "" });
-    expect(weightFields(3400, "metric")).toEqual({ lb: "", oz: "", kg: "3.4" });
-    expect(weightFields(3175, "imperial")).toEqual({ lb: "7", oz: "0", kg: "" });
-    expect(weightFields(3628, "imperial")).toEqual({ lb: "8", oz: "0", kg: "" });
+    expect(weightFields(3402, "imperial")).toMatchObject({ lb: "7", oz: "8", kg: "" });
+    expect(weightFields(3400, "metric")).toMatchObject({ lb: "", oz: "", kg: "3.4" });
+    expect(weightFields(3175, "imperial")).toMatchObject({ lb: "7", oz: "0", kg: "" });
+    expect(weightFields(3628, "imperial")).toMatchObject({ lb: "8", oz: "0", kg: "" });
   });
   it("convert what's typed when she switches", () => {
     const form = changeUnit(named("here", { lb: "7", oz: "8", length: "20" }), "metric");

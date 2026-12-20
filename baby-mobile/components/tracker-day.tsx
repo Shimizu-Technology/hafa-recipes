@@ -1,3 +1,4 @@
+import type { DisplayUnits } from "../lib/units";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
@@ -67,11 +68,11 @@ export function timelineDetail(record: BabyRecord, { rows = [record], day, timeZ
 }
 
 /** One thing that happened: when, what, and a way in to change it. */
-export function TimelineRow({ record, rows, day, timeZone, pending, now, logged, waiting }: { record: BabyRecord; rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; pending?: boolean; now: Date; logged?: string;
+export function TimelineRow({ record, rows, day, timeZone, pending, now, logged, waiting, units }: { record: BabyRecord; rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; pending?: boolean; now: Date; units?: DisplayUnits; logged?: string;
   /** Photos queued for this entry and not on it yet, so one still uploading counts. */
   waiting?: readonly Pick<LocalFile, "mime_type">[] }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), when = datedOnly(record) ? "" : timeOf(record.occurred_at, timeZone), stacked = fontScale >= 1.5,
-    summary = careSummary(record.kind, record.data, record.occurred_at, now, timeZone),
+    summary = careSummary(record.kind, record.data, record.occurred_at, now, timeZone, units),
     named = entryLabel(record),
     title = summary || (record.data.label ?? (named || kindName[record.kind])),
     // What she typed and any note on it, both, so a note never hides a reading.

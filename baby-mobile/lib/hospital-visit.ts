@@ -1,3 +1,4 @@
+import { displayMeasure, gramsPerPound, type DisplayUnits } from "./units";
 import type { BabyRecord, CheckDetails, SentHomeDetails, SentHomeReason } from "./models";
 import { friendlyTime } from "./care-format";
 import { clockIn, keyDate, recordDay } from "./tracker";
@@ -12,7 +13,7 @@ export const goingHomeTitle = "Going home";
 const isWaterTitle = (title: string) => title.trim().toLowerCase() === waterTitle.toLowerCase();
 const isGoingHomeTitle = (title: string) => title.trim().toLowerCase() === goingHomeTitle.toLowerCase();
 const sentHomeJoinWindowMs = 10 * 60_000;
-const KG_PER_LB = 0.45359237;
+const KG_PER_LB = gramsPerPound / 1000;
 
 /** Dilation in cm: 0–10 in half-cm steps, plus one-tap ranges like 2–3. */
 export const dilationValues = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10] as const;
@@ -128,27 +129,27 @@ export function stationWords(station?: number) {
   return `${station > 0 ? `+${station}` : station} station`;
 }
 /** "189 lb" or "85.7 kg", or empty. */
-export function maternalWeightWords(weight?: number, unit?: "lb" | "kg") {
+export function maternalWeightWords(weight?: number, unit?: "lb" | "kg", units?: DisplayUnits) {
   if (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0 || !unit) return "";
-  return `${plainNum(weight)} ${unit}`;
+  return units ? displayMeasure("weight", weight, unit, units) : `${plainNum(weight)} ${unit}`;
 }
 /** "2–3 cm · 60% effaced · -1 station · 189 lb", omitting anything left out. */
-export function checkWords(check?: CheckDetails) {
+export function checkWords(check?: CheckDetails, units?: DisplayUnits) {
   if (!check) return "";
   return [
     dilationWords(check),
     typeof check.effacement_pct === "number" && `${check.effacement_pct}% effaced`,
     stationWords(check.station),
-    maternalWeightWords(check.weight, check.weight_unit),
+    maternalWeightWords(check.weight, check.weight_unit, units),
   ].filter(Boolean).join(" · ");
 }
 /** Everything on a check except dilation, for a secondary line under "Last check: 2–3 cm at 11:00 PM". */
-export function checkExtrasWords(check?: CheckDetails) {
+export function checkExtrasWords(check?: CheckDetails, units?: DisplayUnits) {
   if (!check) return "";
   return [
     typeof check.effacement_pct === "number" && `${check.effacement_pct}% effaced`,
     stationWords(check.station),
-    maternalWeightWords(check.weight, check.weight_unit),
+    maternalWeightWords(check.weight, check.weight_unit, units),
   ].filter(Boolean).join(" · ");
 }
 /** "Not dilated enough, contractions slowed" (or lowercase for inline summaries). */
@@ -157,7 +158,7 @@ export function sentHomeReasonWords(reasons?: readonly SentHomeReason[], capital
   const words = sentHomeReasons.filter((one) => reasons.includes(one.value)).map((one) => one.words).join(", ");
   return capitalized && words ? words.charAt(0).toUpperCase() + words.slice(1) : words;
 }
-export const checkSummary = (row: Pick<BabyRecord, "kind" | "data">) => (isCheckStep(row) ? checkWords(row.data.check) : "");
+export const checkSummary = (row: Pick<BabyRecord, "kind" | "data">, units?: DisplayUnits) => (isCheckStep(row) ? checkWords(row.data.check, units) : "");
 export const sentHomeSummary = (row: Pick<BabyRecord, "kind" | "title" | "data"> & { occurred_at?: string }, born?: Date | null) =>
   isSentHomeStep(row, born) ? sentHomeReasonWords(row.data.sent_home?.reasons) : "";
 
@@ -304,13 +305,13 @@ function formatAt(iso: string, timeZone: string | null | undefined, now?: Date, 
 }
 
 /** "Last check: 2–3 cm at 11:00 PM", or empty when no check has been logged. Neutral wording only. */
-export function latestCheckLine(steps: readonly BabyRecord[], timeZone: string | null | undefined, now?: Date, baseDay?: string) {
+export function latestCheckLine(steps: readonly BabyRecord[], timeZone: string | null | undefined, now?: Date, baseDay?: string, units?: DisplayUnits) {
   const row = latestCheck(steps);
   if (!row) return "";
   const at = formatAt(row.occurred_at, timeZone, now, baseDay);
   const dilation = dilationWords(row.data.check);
   if (dilation) return `Last check: ${dilation} at ${at}`;
-  const details = checkWords(row.data.check);
+  const details = checkWords(row.data.check, units);
   return details ? `Last check: ${details} at ${at}` : `Last check: ${at}`;
 }
 
@@ -318,6 +319,7 @@ export type HospitalSummaryMode = "call_sheet" | "doctor_summary";
 export interface HospitalSummaryOptions {
   /** "doctor_summary" shows dilation and outcomes only (omits her weight); "call_sheet" keeps full check details. */
   mode?: HospitalSummaryMode;
+  units?: DisplayUnits;
   born?: Date | null;
   baseDay?: string;
 }
@@ -333,7 +335,7 @@ export function hospitalVisitSummary(
   now?: Date,
   options: HospitalSummaryOptions = {},
 ) {
-  const { mode = "call_sheet", born, baseDay } = options;
+  const { mode = "call_sheet", born, baseDay, units } = options;
   const at = (row: BabyRecord) => formatAt(row.occurred_at, timeZone, now, baseDay);
   const parts: string[] = [];
   const checkedIn = visit.steps.find((row) => row.data.birth_step === "checked_in");
@@ -347,7 +349,7 @@ export function hospitalVisitSummary(
       row,
       details: mode === "doctor_summary"
         ? dilationWords(row.data.check)
-        : checkWords(row.data.check).replace(/ · /g, ", "),
+        : checkWords(row.data.check, units).replace(/ · /g, ", "),
     }))
     .filter(({ details }) => !!details);
 
@@ -381,7 +383,7 @@ export function hospitalSummaryLines(
   now?: Date,
   options: HospitalSummaryOptions = {},
 ) {
-  const { mode = "call_sheet", born } = options;
+  const { mode = "call_sheet", born, units } = options;
   const baseDay = options.baseDay ?? (!now && steps.length ? recordDay(steps[0].occurred_at, timeZone) : undefined);
 
   let latestLine = "";
@@ -392,14 +394,14 @@ export function hospitalSummaryLines(
     }
   } else {
     const latest = latestCheck(steps);
-    const extras = latest ? checkExtrasWords(latest.data.check) : "";
-    const baseCheck = latestCheckLine(steps, timeZone, now, baseDay);
+    const extras = latest ? checkExtrasWords(latest.data.check, units) : "";
+    const baseCheck = latestCheckLine(steps, timeZone, now, baseDay, units);
     latestLine = baseCheck && dilationWords(latest?.data.check) && extras ? `${baseCheck} (${extras.replace(/ · /g, ", ")})` : baseCheck;
   }
 
   const visits = groupBirthTimeline(steps, born)
     .filter((item): item is VisitGroup => item.kind === "visit")
-    .map((visit) => hospitalVisitSummary(visit, timeZone, now, { mode, born, baseDay }))
+    .map((visit) => hospitalVisitSummary(visit, timeZone, now, { mode, born, baseDay, units }))
     .filter(Boolean);
   return { latestCheck: latestLine, visits };
 }
@@ -419,14 +421,14 @@ export function hospitalCallSheetLines(
 }
 
 /** Structured details for any birth-day step: water, check, or sent-home reasons. */
-export const stepDetailWords = (row: Pick<BabyRecord, "kind" | "title" | "data"> & { occurred_at?: string }, born?: Date | null) =>
-  waterSummary(row) || checkSummary(row) || sentHomeSummary(row, born);
+export const stepDetailWords = (row: Pick<BabyRecord, "kind" | "title" | "data"> & { occurred_at?: string }, born?: Date | null, units?: DisplayUnits) =>
+  waterSummary(row) || checkSummary(row, units) || sentHomeSummary(row, born);
 
 /** Today's one line for the birth day: the latest step she logged, or what it's for. */
-export function birthDayDetail(steps: readonly BabyRecord[], now: Date, timeZone: string | null | undefined, born?: Date | null) {
+export function birthDayDetail(steps: readonly BabyRecord[], now: Date, timeZone: string | null | undefined, born?: Date | null, units?: DisplayUnits) {
   const last = steps[steps.length - 1];
-  return last ? [last.title, friendlyTime(last.occurred_at, now, timeZone), stepDetailWords(last, born)].filter(Boolean).join(" · ") : "Log when you leave, check in and more";
+  return last ? [last.title, friendlyTime(last.occurred_at, now, timeZone), stepDetailWords(last, born, units)].filter(Boolean).join(" · ") : "Log when you leave, check in and more";
 }
 /** A step as the timeline says it: its title, with check, sent-home or water details when recorded. */
-export const stepTitle = (row: Pick<BabyRecord, "kind" | "title" | "data"> & { occurred_at?: string }, born?: Date | null) =>
-  [row.title, stepDetailWords(row, born)].filter(Boolean).join(" · ");
+export const stepTitle = (row: Pick<BabyRecord, "kind" | "title" | "data"> & { occurred_at?: string }, born?: Date | null, units?: DisplayUnits) =>
+  [row.title, stepDetailWords(row, born, units)].filter(Boolean).join(" · ");

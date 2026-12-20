@@ -22,6 +22,7 @@ import { undoableDelete } from "./quick-care";
 import { createVault, inVault, openDeviceVault, storageKey } from "./vault";
 import { createDeviceVault } from "./device-vault";
 import { secret } from "./device-secret";
+import { defaultDisplayUnits, type DisplayUnits } from "./units";
 import {
   emptyState,
   messageFor,
@@ -147,6 +148,8 @@ interface BabyContext {
   state: DeviceState;
   records: BabyRecord[];
   ready: boolean;
+  units: DisplayUnits;
+  setUnits: (units: DisplayUnits) => Promise<void>;
   error: string;
   needsSignIn: boolean;
   syncing: boolean;
@@ -202,6 +205,9 @@ export function useBabyIfSignedIn() {
 }
 /** The cleanup mark for a sign-out before this phone knew whose data it was: still a mark, matching no account's files. */
 export const unknownOwner = "(owner unknown)";
+const unitsKey = (id: string) => storageKey("display-units:" + configuration.apiBase + ":" + id);
+const displayChoice = (saved: string | null) => saved === "us" || saved === "metric" ? saved : defaultDisplayUnits();
+
 export function BabyProvider({ children }: PropsWithChildren) {
   const { getToken, userId, sessionId, offline } = useAccount(),
     offlineAccount = useOfflineAccount(),
@@ -214,6 +220,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   offlineRef.current = offline;
   // Keep the existing Baby storage namespace (hb.* in this app's sandbox)
   // so updates reopen the same vault for this Clerk instance and user.
+  const [units, setDisplayUnits] = useState(defaultDisplayUnits);
   const binding = `${configuration.clerkEnvironment}:${configuration.clerkKey}:${userId}`,
     alive = useRef(true),
     liveBinding = useRef(binding),
@@ -464,7 +471,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       if (!storageReady.current) {
         if (!vault.current) throw Error("Connect once to restore your private account before retrying.");
-        const saved = await openDeviceVault<DeviceState>(vault.current);
+        const [saved, choice] = await Promise.all([
+          openDeviceVault<DeviceState>(vault.current),
+          inVault(() => secret.getItemAsync(unitsKey(ownerRef.current!))),
+        ]);
         if (!current() || closing.current || deleting.current) return;
         if (saved) {
           const upgraded = sanitizeFamilyAccess(upgradedState(saved), { currentUserId: ownerRef.current });
@@ -472,6 +482,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           setState(upgraded);
         }
         storageReady.current = true;
+        setDisplayUnits(displayChoice(choice));
         setReady(true);
         if (ref.current.pendingFileDeletes?.length) void commit((s) => s).catch(() => undefined);
       }
@@ -1431,7 +1442,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
         // Another account's widget state, left by a sign-in as someone else, goes now, offline or not.
         void care.current.adopt(identity.id);
         vault.current = createDeviceVault(secret, "data:" + identity.id + ":" + binding, Crypto.randomUUID);
-        const saved = await openDeviceVault<DeviceState>(vault.current);
+        const [saved, choice] = await Promise.all([
+          openDeviceVault<DeviceState>(vault.current),
+          inVault(() => secret.getItemAsync(unitsKey(identity.id))),
+        ]);
         if (cancelled || !current()) return;
         storageReady.current = true;
         closing.current = false;
@@ -1441,6 +1455,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
           setState(upgraded);
           if (upgraded.pendingFileDeletes?.length) void commit((s) => s).catch(() => undefined);
         }
+        // Read alongside the vault, before AccountGate mounts any measurement screens.
+        setDisplayUnits(displayChoice(choice));
         setReady(true);
         // Offline there's no token to ask with: what's saved is all there is until sign-in is back.
         if (offlineRef.current) return;
@@ -1644,6 +1660,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
         state,
         records: visible,
         ready,
+        units,
+        setUnits: async (choice) => {
+          if (!keeps() || !ownerRef.current) throw Error("Your account changed.");
+          await inVault(() => secret.setItemAsync(unitsKey(ownerRef.current!), choice));
+          if (keeps()) setDisplayUnits(choice);
+        },
         error,
         needsSignIn,
         syncing,

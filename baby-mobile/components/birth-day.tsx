@@ -614,10 +614,10 @@ const whenWords = (iso: string, timeZone: string) => `${dayWords(recordDay(iso, 
 /** The birth day in order, for the birth record: each step, the birth with what the hospital measured, and how long it all took. */
 export function BirthTimeline({ child }: { child: Child }) {
   const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, steps = birthSteps(b.records, child.id), born = bornAt(child, timeZone),
-    measures = bornMeasures(b.records, child, timeZone), name = child.name.trim() || "Your baby",
+    measures = bornMeasures(b.records, child, timeZone, b.units), name = child.name.trim() || "Your baby",
     birth = child.birth_date ? [{ id: "born", at: born?.toISOString() ?? null, title: `${name} was born` }] : [],
     // A birth with no time known goes last: everything else that day was before it.
-    entries = [...steps.map((row) => ({ id: row.id, at: row.occurred_at as string | null, title: [stepTitle(row, born), row.data.sent_home?.instructions?.trim() && `What they said to do: ${row.data.sent_home.instructions.trim()}`, row.body.trim()].filter(Boolean).join(" · ") })), ...birth]
+    entries = [...steps.map((row) => ({ id: row.id, at: row.occurred_at as string | null, title: [stepTitle(row, born, b.units), row.data.sent_home?.instructions?.trim() && `What they said to do: ${row.data.sent_home.instructions.trim()}`, row.body.trim()].filter(Boolean).join(" · ") })), ...birth]
       .sort((one, two) => (one.at && two.at ? byInstant(one.at, two.at) : Number(!one.at) - Number(!two.at)));
   if (!entries.length) return <Copy kind="small" tone="muted">When you left, checked in and labor started, as you log them.</Copy>;
   return <View style={{ gap: 6 }}>

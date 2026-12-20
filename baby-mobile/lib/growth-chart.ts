@@ -1,3 +1,4 @@
+import { asCm, asGrams, cmPerInch, displayMeasure, gramsPerPound, type DisplayUnits } from "./units";
 import who from "../content/who_growth.json";
 import notes from "../content/growth_notes.json";
 import { weightText } from "./care-format";
@@ -23,11 +24,11 @@ export type ChartUnit = "kg" | "lb" | "cm" | "in";
 export const measureWords: Record<Measure, string> = { weight: "Weight", length: "Length", head: "Head" };
 /** The columns of CDC's files, in order. The outer two are labelled 2nd and 98th, and sit at exactly two standard deviations. */
 export const percentileLines = [2, 5, 10, 25, 50, 75, 90, 95, 98] as const;
-const lbInKg = 0.45359237, cmInInch = 2.54, daysInMonth = 30.4375;
+const lbInKg = gramsPerPound / 1000, daysInMonth = 30.4375;
 export const lastMonth = 24;
 
-const toMetric = (value: number, unit: ChartUnit) => (unit === "lb" ? value * lbInKg : unit === "in" ? value * cmInInch : value);
-const fromMetric = (value: number, unit: ChartUnit) => (unit === "lb" ? value / lbInKg : unit === "in" ? value / cmInInch : value);
+const toMetric = (value: number, unit: ChartUnit) => (unit === "lb" ? asGrams(value, "lb") / 1000 : unit === "in" ? asCm(value, "in") : value);
+const fromMetric = (value: number, unit: ChartUnit) => (unit === "lb" ? value / lbInKg : unit === "in" ? value / cmPerInch : value);
 
 export const ageMonths = (birthDate: string, day: string) => Math.round((keyDate(day).getTime() - keyDate(birthDate).getTime()) / 86_400_000) / daysInMonth;
 
@@ -105,7 +106,7 @@ export const birthEntries = (rows: readonly BabyRecord[], child: { id: string; b
  * (`entries`, read for the birth day whatever the dates) is what she last said, so it comes first, in the units she gave;
  * the details are only for a measure it doesn't have. Pounds and inches for those, unless she logs in another.
  */
-export function birthWords(child: { birth_date?: string | null; details?: AtBirth | null }, logs: readonly BabyRecord[], timeZone?: string | null, entries: readonly BabyRecord[] = []) {
+export function birthWords(child: { birth_date?: string | null; details?: AtBirth | null }, logs: readonly BabyRecord[], timeZone?: string | null, entries: readonly BabyRecord[] = [], units?: DisplayUnits, dual = false) {
   const newest = (key: "weight_unit" | "length_unit") => logs.map((row) => (row.data as Record<string, unknown>)[key]).find(Boolean) as ChartUnit | undefined,
     measured = (rows: readonly BabyRecord[], measure: Measure) => rows.find((row) => {
       const data = row.data as Record<string, unknown>, value = data[measure];
@@ -116,9 +117,11 @@ export function birthWords(child: { birth_date?: string | null; details?: AtBirt
     const entry = measured(entries, measure), data = entry?.data as Record<string, unknown> | undefined;
     if (data) {
       const value = data[measure] as number, unit = data[`${measure}_unit`] as ChartUnit;
+      if (units) return [(measure === "head" ? "head " : "") + displayMeasure(measure, value, unit, units, dual)];
       return [measure === "weight" ? weightText(value, unit) : `${measure === "head" ? "head " : ""}${value} ${unit}`];
     }
     const metric = birthMetric(child.details, measure);
+    if (units && metric) return [displayMeasure(measure, metric, measure === "weight" ? "kg" : "cm", units, dual)];
     return metric && measure !== "head" ? [birthText(metric, measure, newest(`${measure}_unit`) ?? (measure === "weight" ? "lb" : "in"))] : [];
   });
 }
@@ -145,7 +148,7 @@ export function leadingGrowth(rows: readonly BabyRecord[], now: Date, child: { b
 
 /** This baby's measurements of one kind, oldest first. The value stays in the unit she entered, and is compared in CDC's. */
 export function measuredOn(rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null; details?: AtBirth | null }, sex: ChartSex | null, measure: Measure, timeZone?: string | null, today?: string,
-  visitInfo?: VisitInfo) {
+  visitInfo?: VisitInfo, units?: DisplayUnits) {
   const points: GrowthPoint[] = [];
   for (const record of rows) {
     const data = record.data as Record<string, unknown>, value = data[measure], unit = data[`${measure}_unit`] as ChartUnit | undefined;
@@ -153,15 +156,17 @@ export function measuredOn(rows: readonly BabyRecord[], child: { id: string; bir
     const profileDay = recordDay(record.occurred_at, timeZone), day = measurementDay(record, profileDay, timeZone, visitInfo);
     // Age follows the clinic calendar. Compare the measurement and today in the same profile zone.
     const months = ageMonths(child.birth_date, day), metric = toMetric(value, unit), onChart = (!today || profileDay <= today) && months >= 0 && months <= lastMonth;
-    points.push({ record, ...(isGoingHome(record) ? { goingHome: true } : {}), day, months, metric, shown: value, unit, onChart, text: measure === "weight" ? weightText(value, unit) : `${value} ${unit}`,
+    const selected = units ? displayChartUnit(measure, units) : unit;
+    points.push({ record, ...(isGoingHome(record) ? { goingHome: true } : {}), day, months, metric, shown: selected === unit ? value : fromMetric(metric, selected), unit: selected, onChart,
+      text: units ? displayMeasure(measure, value, unit, units) : measure === "weight" ? weightText(value, unit) : `${value} ${unit}`,
       percentile: sex && onChart ? percentile(sex, measure, months, metric) : null });
   }
   points.sort((a, b) => a.months - b.months || Date.parse(a.record!.occurred_at) - Date.parse(b.record!.occurred_at));
   const metric = birthMetric(child.details, measure);
   if (metric && child.birth_date && !points.some((point) => point.day === child.birth_date && !point.goingHome && !(point.record && isVisitMeasure(point.record)))) {
-    const unit = points[points.length - 1]?.unit ?? (measure === "weight" ? "lb" : "in");
+    const unit = units ? displayChartUnit(measure, units) : chartUnit(points, measure);
     points.unshift({ record: null, atBirth: true, day: child.birth_date, months: 0, metric, shown: fromMetric(metric, unit), unit, onChart: true,
-      text: birthText(metric, measure, unit), percentile: sex ? percentile(sex, measure, 0, metric) : null });
+      text: units ? displayMeasure(measure, metric, measure === "weight" ? "kg" : "cm", units, true) : birthText(metric, measure, unit), percentile: sex ? percentile(sex, measure, 0, metric) : null });
   }
   return points;
 }
@@ -174,15 +179,26 @@ export function chartFromChild(child: { details?: { sex?: string | null } | null
   const sex = child.details?.sex?.trim().toLowerCase();
   return sex === "girl" || sex === "female" ? "girls" : sex === "boy" || sex === "male" ? "boys" : null;
 }
+export const displayChartUnit = (measure: Measure, units: DisplayUnits): ChartUnit =>
+  measure === "weight" ? units === "us" ? "lb" : "kg" : units === "us" ? "in" : "cm";
+
 /** The chart reads in the unit of her latest measurement, and pounds and inches until there is one. */
 export const chartUnit = (points: readonly GrowthPoint[], measure: Measure): ChartUnit => points[points.length - 1]?.unit ?? (measure === "weight" ? "lb" : "in");
 
 /** A difference in the latest one's unit, from the numbers as typed when both are in it, so nothing is rounded twice. */
-function changeText(latest: GrowthPoint, previous: GrowthPoint, measure: Measure) {
+function changeText(latest: GrowthPoint, previous: GrowthPoint, measure: Measure, units?: DisplayUnits) {
   const raw = previous.unit === latest.unit ? latest.shown - previous.shown : fromMetric(latest.metric - previous.metric, latest.unit);
   if (measure === "weight" && latest.unit === "lb") {
     const ounces = Math.round(Math.abs(raw) * 160) / 10;
     return { sign: Math.sign(raw), text: !ounces ? "less than 0.1 oz" : ounces >= 16 ? weightText(ounces / 16, "lb") : `${ounces} oz` };
+  }
+  if (units && latest.unit === "kg") {
+    const grams = Math.round(Math.abs(raw) * 1000);
+    return { sign: Math.sign(raw), text: grams ? displayMeasure("weight", grams, "g", units) : "less than 1 g" };
+  }
+  if (units) {
+    const step = Math.round(Math.abs(raw) * 10) / 10;
+    return { sign: Math.sign(raw), text: `${step || "less than 0.1"} ${latest.unit}` };
   }
   const step = Math.round(Math.abs(raw) * 100) / 100;
   return { sign: Math.sign(raw), text: `${step || "less than 0.01"} ${latest.unit}` };
@@ -195,8 +211,8 @@ const dayWords = (day: string) => keyDate(day).toLocaleDateString(undefined, { m
  * `entries` are the growth entries on hand, so a newer one of this baby's that left this measure out says so, rather
  * than reading as no change.
  */
-export function latestChange(points: readonly GrowthPoint[], measure: Measure, { child, entries, now, timeZone, visitInfo, source, dateWords = dayWords }: {
-  child: { id: string }; entries: readonly BabyRecord[]; now: Date; timeZone?: string | null; visitInfo?: VisitInfo; source: (point: GrowthPoint) => string; dateWords?: (day: string) => string }) {
+export function latestChange(points: readonly GrowthPoint[], measure: Measure, { child, entries, now, timeZone, visitInfo, source, dateWords = dayWords, units }: {
+  child: { id: string }; entries: readonly BabyRecord[]; now: Date; timeZone?: string | null; visitInfo?: VisitInfo; source: (point: GrowthPoint) => string; dateWords?: (day: string) => string; units?: DisplayUnits }) {
   const happened = points.filter((point) => point.months >= 0 && (!point.record || Date.parse(point.record.occurred_at) <= now.getTime())), latest = happened[happened.length - 1];
   if (!latest) return null;
   const previous = happened[happened.length - 2] ?? null, name = measure === "head" ? "head circumference" : measureWords[measure].toLowerCase(),
@@ -212,7 +228,7 @@ export function latestChange(points: readonly GrowthPoint[], measure: Measure, {
     const converted = plottedIn(previous, latest.unit),
       before = previous.unit === latest.unit ? previous.text
         : `${measure === "weight" ? weightText(latest.unit === "kg" ? Math.round(converted * 100) / 100 : converted, latest.unit) : `${Math.round(converted * 100) / 100} ${latest.unit}`}, saved as ${previous.text}`,
-      { sign, text } = changeText(latest, previous, measure),
+      { sign, text } = changeText(latest, previous, measure, units),
       days = Math.round((keyDate(latest.day).getTime() - keyDate(previous.day).getTime()) / 86_400_000),
       over = days === 0 ? "on the same day" : `over ${days} day${days === 1 ? "" : "s"}`;
     lines.push(`Before: ${before} (${from(previous)})`, sign ? `${sign > 0 ? "Up" : "Down"} ${text} ${over}` : `No change ${over}`);

@@ -1,3 +1,5 @@
+import { maternalWeightWords } from "../lib/hospital-visit";
+import type { DisplayUnits } from "../lib/units";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
@@ -18,9 +20,9 @@ type Which = (typeof kinds)[number]["value"];
 export const onlyYou = "Only you can see this.";
 
 /** What she measured: a weight's title is only its label, so its value says it. */
-function reading(row: BabyRecord) {
+function reading(row: BabyRecord, units?: DisplayUnits) {
   const { value, unit } = row.data as { value?: unknown; unit?: unknown };
-  return row.data.label === "My weight" && value != null ? `${value} ${unit === "kg" ? "kg" : "lb"}` : row.title;
+  return row.data.label === "My weight" && typeof value === "number" ? maternalWeightWords(value, unit === "kg" ? "kg" : "lb", units) : row.title;
 }
 
 /**
@@ -58,7 +60,7 @@ export function VisitNumbers({ visit, at, adding = false, arrived = true, onSave
   }, [when, visit.data?.all_day, visit.data?.timezone]);
   if (!adding) return !mine || !rows.length ? null : <View style={{ gap: 10 }}>
     <Copy kind="heading">Your numbers</Copy>
-    <Grouped>{rows.map((row) => <Row key={row.id} numericTitle title={reading(row)} detail={`${row.data.label} · ${onlyYou}`} icon={row.data.label === "My weight" ? "scale-outline" : "heart-outline"}
+    <Grouped>{rows.map((row) => <Row key={row.id} numericTitle title={reading(row, b.units)} detail={`${row.data.label} · ${onlyYou}`} icon={row.data.label === "My weight" ? "scale-outline" : "heart-outline"}
       onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />)}</Grouped>
   </View>;
   if (!mine) return <Notice>Numbers here are for the person this visit is for, on their own phone. Nothing has changed.</Notice>;

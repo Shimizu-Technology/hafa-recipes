@@ -1,3 +1,4 @@
+import { asCm, asGrams, displayMeasure, gramsPerPound, inches, poundsText, splitPounds, type DisplayUnits } from "./units";
 import { kindName, type Child, type Kind, type RecordData } from "./models";
 import { addDays, clockIn, keyDate, recordDay } from "./tracker";
 
@@ -126,27 +127,26 @@ export const methodWords = { armpit: "Armpit", rectal: "Rectal", oral: "Oral", e
 /** "7 lb 8 oz", as a doctor says it, or "3.4 kg". */
 export function weightText(value: number, unit: unknown) {
   if (unit !== "lb") return `${value} kg`;
-  const ounces = Math.round(value * 160) / 10, pounds = Math.floor(ounces / 16);
-  return `${pounds} lb ${Math.round((ounces - pounds * 16) * 10) / 10} oz`;
+  return poundsText(splitPounds(value));
 }
 
 function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-/** One readable line for a care entry, e.g. "Breastfeeding · Left side · 15 min". */
-/** A growth entry's numbers, in the units she gave them: "7 lb 8 oz · 20 in · Head 13.5 in". */
-export function growthWords(data: Record<string, any>) {
-  return [finite(data.weight) && weightText(data.weight, data.weight_unit), finite(data.length) && `${data.length} ${data.length_unit}`, finite(data.head) && `Head ${data.head} ${data.head_unit}`].filter(Boolean).join(" · ");
+const readMeasure = (data: Record<string, any>, measure: "weight" | "length" | "head", units?: DisplayUnits) => {
+  const value = data[measure], unit = data[`${measure}_unit`];
+  if (!finite(value)) return "";
+  return units ? displayMeasure(measure, value, unit, units) : measure === "weight" ? weightText(value, unit) : `${value} ${unit}`;
+};
+export function growthWords(data: Record<string, any>, units?: DisplayUnits) {
+  const head = readMeasure(data, "head", units);
+  return [readMeasure(data, "weight", units), readMeasure(data, "length", units), head && `Head ${head}`].filter(Boolean).join(" · ");
 }
+export const measurementLabels = (data: Record<string, unknown>, units?: DisplayUnits) =>
+  ([["weight", "Weight"], ["length", "Length"], ["head", "Head circumference"]] as const)
+    .map(([measure, label]) => { const value = readMeasure(data, measure, units); return value && `${label} ${value}`; }).filter(Boolean).join(" · ");
 
-export const measurementLabels = (d: Record<string, unknown>) => [
-  typeof d.weight === "number" && `Weight ${weightText(d.weight, d.weight_unit)}`,
-  typeof d.length === "number" && `Length ${d.length} ${d.length_unit}`,
-  typeof d.head === "number" && `Head circumference ${d.head} ${d.head_unit}`,
-].filter(Boolean).join(" · ");
-
-const gramsPerPound = 453.59237, cmPerInch = 2.54;
 const tenth = (value: number) => Math.round(value * 10) / 10;
 const gramsText = (grams: number) => `${grams.toLocaleString("en-US")} g`;
 // Shift the decimal point in the stored value without introducing floating-point tails.
@@ -171,23 +171,24 @@ function imperialWeightText(lb: number) {
  * shown as stored; the other is worked out from it, so it says "about" and keeps to what the first can tell (whole
  * ounces, the nearest 10 g). A unit the app doesn't know is shown as given, with nothing worked out.
  */
-export function bothUnits(measure: "weight" | "length" | "head", value: number, unit: unknown) {
+export function bothUnits(measure: "weight" | "length" | "head", value: number, unit: unknown, units?: DisplayUnits) {
   const head = measure === "head" ? "Head " : "";
-  if (measure === "weight" && unit === "lb") return `${imperialWeightText(value)} · about ${gramsText(Math.round((value * gramsPerPound) / 10) * 10)}`;
+  if (units) return head + displayMeasure(measure, value, unit, units, true);
+  if (measure === "weight" && unit === "lb") return `${imperialWeightText(value)} · about ${gramsText(Math.round((asGrams(value, "lb")) / 10) * 10)}`;
   if (measure === "weight" && unit === "kg") {
     // Whole ounces carried into pounds, so 127.6 oz is 8 lb 0 oz, never 7 lb 16 oz.
-    const ounces = Math.round(((value * 1000) / gramsPerPound) * 16);
+    const ounces = Math.round(value * 1000 / gramsPerPound * 16);
     return `About ${Math.floor(ounces / 16)} lb ${ounces % 16} oz · ${metricWeightText(value)}`;
   }
-  if (measure !== "weight" && unit === "in") return `${head}${value} in · about ${tenth(value * cmPerInch)} cm`;
-  if (measure !== "weight" && unit === "cm") return `${head}${head ? "about" : "About"} ${tenth(value / cmPerInch)} in · ${value} cm`;
+  if (measure !== "weight" && unit === "in") return `${head}${value} in · about ${tenth(asCm(value, "in"))} cm`;
+  if (measure !== "weight" && unit === "cm") return `${head}${head ? "about" : "About"} ${inches(value)} in · ${value} cm`;
   return `${head}${value}${typeof unit === "string" ? ` ${unit}` : ""}`;
 }
 /** A birth growth entry's measurements, one line each in both systems. */
-export const birthMeasureLines = (data: Record<string, any>) =>
-  (["weight", "length", "head"] as const).filter((measure) => finite(data[measure])).map((measure) => bothUnits(measure, data[measure], data[`${measure}_unit`]));
+export const birthMeasureLines = (data: Record<string, any>, units?: DisplayUnits) =>
+  (["weight", "length", "head"] as const).filter((measure) => finite(data[measure])).map((measure) => bothUnits(measure, data[measure], data[`${measure}_unit`], units));
 
-export function careSummary(kind: Kind, data: RecordData, occurredAt: string, now = new Date(), timeZone?: string | null) {
+export function careSummary(kind: Kind, data: RecordData, occurredAt: string, now = new Date(), timeZone?: string | null, units?: DisplayUnits) {
   if (kind === "feeding") {
     const parts = [data.method === "breast" ? "Breastfeeding" : data.method === "bottle" ? "Bottle" : "Feeding"];
     if (data.method === "breast" && data.side && sides[data.side]) parts.push(sides[data.side]);
@@ -223,8 +224,8 @@ export function careSummary(kind: Kind, data: RecordData, occurredAt: string, no
   if (kind === "pumping") return [kindName.pumping, sides[d.side as "left"], finite(d.amount) && `${d.amount} ${d.unit === "oz" ? "oz" : "mL"}`, finite(d.duration_minutes) && duration(d.duration_minutes)].filter(Boolean).join(" · ");
   if (kind === "medicine") return [kindName.medicine, d.name, d.dose].filter(Boolean).join(" · ");
   if (kind === "temperature") return [kindName.temperature, finite(d.value) && `${d.value} °${d.unit === "c" ? "C" : "F"}`, methodWords[d.method as "armpit"]].filter(Boolean).join(" · ");
-  if (kind === "growth") return [kindName.growth, growthWords(d)].filter(Boolean).join(" · ");
-  if (kind === "custom" && finite(d.value)) return [d.label ?? kindName.custom, `${d.value}${d.unit ? ` ${d.unit}` : ""}`].join(" · ");
+  if (kind === "growth") return [kindName.growth, growthWords(d, units)].filter(Boolean).join(" · ");
+  if (kind === "custom" && finite(d.value)) return [d.label ?? kindName.custom, units && d.label === "My weight" ? displayMeasure("weight", d.value, d.unit, units) : `${d.value}${d.unit ? ` ${d.unit}` : ""}`].join(" · ");
   return "";
 }
 

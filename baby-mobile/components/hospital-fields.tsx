@@ -46,7 +46,7 @@ export function HospitalFields({ form, unit, onChange, hepBRow, weightNote }: { 
     {unit === "imperial" ? <View style={pair}>
       <View style={half}><Field label="Going-home weight, lb" value={form.lb} onChange={(lb) => onChange({ lb, grams: null })} numeric maxLength={2} /></View>
       <View style={half}><Field label="and oz" value={form.oz} onChange={(oz) => onChange({ oz, grams: null })} numeric maxLength={4} /></View>
-    </View> : <Field label="Going-home weight, kg" value={form.kg} onChange={(kg) => onChange({ kg, grams: null })} numeric maxLength={5} />}
+    </View> : <Field label={unit === "grams" ? "Going-home weight, g" : "Going-home weight, kg"} value={(unit === "grams" ? form.g : form.kg) ?? ""} onChange={(value) => onChange({ [unit === "grams" ? "g" : "kg"]: value, grams: null })} numeric maxLength={5} />}
     {weightNote}
     <DateField label="Day you went home" value={form.home} dateOnly optional maximumDate={new Date()} onChange={(home) => onChange({ home })} />
     {!!form.home && <Button variant="ghost" title="Remove the day" onPress={() => onChange({ home: null })} />}

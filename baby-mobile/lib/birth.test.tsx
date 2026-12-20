@@ -53,7 +53,7 @@ describe("the birth's own answers", () => {
   it("read the hospital's measurements once, for her baby's details and the first Growth entry", () => {
     expect(birthMeasured(noMeasures("imperial"))).toEqual({ grams: null, cm: null, growth: null });
     expect(birthMeasured({ ...noMeasures("imperial"), lb: "7", oz: "8", length: "20", head: "13.5" })).toEqual({ grams: 3402, cm: 50.8,
-      growth: { weight: 7.5, weight_unit: "lb", length: 20, length_unit: "in", head: 13.5, head_unit: "in" } });
+      growth: { weight: 3.402, weight_unit: "kg", length: 50.8, length_unit: "cm", head: 34.3, head_unit: "cm" } });
     // Head size has no place in the details, so it's only on the entry.
     expect(birthMeasured({ ...noMeasures("metric"), head: "34,5" })).toEqual({ grams: null, cm: null, growth: { head: 34.5, head_unit: "cm" } });
     expect(birthMeasured({ ...noMeasures("metric"), kg: "3.4", length: "50.5" })).toEqual({ grams: 3400, cm: 50.5, growth: { weight: 3.4, weight_unit: "kg", length: 50.5, length_unit: "cm" } });
@@ -423,14 +423,14 @@ describe("the screen", () => {
     await mount();
     const field = (label: string) => all("Field").find((one) => one.props.label === label)!;
     await act(async () => { field("lb").props.onChange("7"); field("oz").props.onChange("8"); });
-    await act(async () => { field("Length, in").props.onChange("20"); field("Head, in").props.onChange("13.5"); });
+    await act(async () => { field("Length, in").props.onChange("20"); field("Head circumference, in").props.onChange("13.5"); });
     await act(async () => { all("DateField")[0].props.onChange("2026-12-08"); all("TimeField")[0].props.onChange("23:40"); });
     await save();
     const [birth, growth] = m.baby.state.outbox;
     // Settings keeps weight and length as it always has, from the same numbers.
     expect(birth).toMatchObject({ type: "child_birth", details: { birth_time: "23:40", weight_at_birth_g: 3402, length_at_birth_cm: 50.8 } });
     expect(growth).toMatchObject({ type: "save", held_create: true, record: { kind: "growth", child_id: "c", occurred_at: "2026-12-08T13:40:00.000Z",
-      data: { weight: 7.5, weight_unit: "lb", length: 20, length_unit: "in", head: 13.5, head_unit: "in" } } });
+      data: { weight: 3.402, weight_unit: "kg", length: 50.8, length_unit: "cm", head: 34.3, head_unit: "cm" } } });
     // In the baby's family space, like any other entry of theirs.
     expect(growth.space_id).toBe("fam");
     expect(growth.hold_until).toBeTruthy();
@@ -439,7 +439,7 @@ describe("the screen", () => {
   });
   it("once the measurements have gone, Undo removes the entry like any other", async () => {
     await mount();
-    await act(async () => { all("Field").find((one) => one.props.label === "Head, in")!.props.onChange("13.5"); });
+    await act(async () => { all("Field").find((one) => one.props.label === "Head circumference, in")!.props.onChange("13.5"); });
     await save();
     m.baby.state.outbox[0].sent = true;
     m.baby.state.outbox[1].sent = true;
@@ -452,6 +452,7 @@ describe("the screen", () => {
     await act(async () => { all("Field").find((one) => one.props.label === "lb")!.props.onChange("7"); });
     await act(async () => { all("Chips")[0].props.onChange("metric"); });
     expect(all("Field").find((one) => one.props.label === "kg")!.props.value).toBe("3.175");
+    await act(async () => { all("Chips").find((one) => one.props.label === "Birth length unit")!.props.onChange("cm"); });
     await act(async () => { all("Field").find((one) => one.props.label === "Length, cm")!.props.onChange("50"); });
     await save();
     expect(m.baby.state.outbox[0].details).toMatchObject({ weight_at_birth_g: 3175, length_at_birth_cm: 50 });
@@ -459,7 +460,7 @@ describe("the screen", () => {
   });
   it("says when a measurement can't be read, and saves nothing", async () => {
     await mount();
-    await act(async () => { all("Field").find((one) => one.props.label === "Head, in")!.props.onChange("34"); });
+    await act(async () => { all("Field").find((one) => one.props.label === "Head circumference, in")!.props.onChange("34"); });
     await save();
     expect(m.toast.mock.calls[0][0]).toBe("Check the head size: 8 to 23 in. Or leave it blank.");
     expect(m.baby.state.outbox).toHaveLength(0);
@@ -467,7 +468,7 @@ describe("the screen", () => {
     await act(async () => { all("Chips")[0].props.onChange("metric"); });
     expect(m.toast.mock.calls[1][0]).toBe("Check the head size: 8 to 23 in. Or leave it blank.");
     expect(all("Chips")[0].props.value).toBe("imperial");
-    expect(all("Field").find((one) => one.props.label === "Head, in")!.props.value).toBe("34");
+    expect(all("Field").find((one) => one.props.label === "Head circumference, in")!.props.value).toBe("34");
   });
   it("saves what Settings already had exactly as it was, when she doesn't change it", async () => {
     m.baby.state.bootstrap.children = [{ ...baby, details: { ...baby.details, weight_at_birth_g: 3500, length_at_birth_cm: 52 } }];
