@@ -120,6 +120,15 @@ it("opens Well visits and Milestones for another baby by name, leaving the baby 
 describe("the cover photo", () => {
   const item = (id: string, source: string, day: number, data: RecordData = {}, kind: BabyRecord["kind"] = "journal") =>
     ({ id, source, record: record(id, kind, `2026-12-0${day}T02:00:00Z`, data) });
+  const bottle = record("bottle", "feeding", "2026-12-07T02:00:00Z", {
+    method: "bottle", amount: 90, unit: "ml", attachment_ids: ["shared.jpg", "feed-only.jpg"],
+  });
+  const sharedMoment = record("shared-moment", "journal", "2026-12-08T02:00:00Z", {
+    moment: true, caregivers: true, attachment_ids: ["shared.jpg"],
+  });
+  const olderMoment = record("older-moment", "journal", "2026-12-06T02:00:00Z", {
+    moment: true, caregivers: true, attachment_ids: ["older.jpg"],
+  });
   it("is the newest moment or first, never a newer diaper, health, journal, visit or birth record photo", async () => {
     setup(mia());
     m.gallery = [item("stool.jpg", "diaper", 8, {}, "diaper"), item("rash.jpg", "concern", 7, { concern: true }), item("note.jpg", "journal", 6),
@@ -137,6 +146,37 @@ describe("the cover photo", () => {
     expect(frame.props.accessibilityLabel).toBe("No photos yet");
     expect([frame.props.style].flat()[0].height).toBe(photoHeight);
     expect(renderer!.root.findAll((n) => String(n.type) === "SavedThumb")).toHaveLength(0);
+  });
+  it("keeps the empty cover when all the photos are on a bottle feed", async () => {
+    const child = mia();
+    setup(child);
+    m.gallery = galleryItems([bottle], m.baby.state.bootstrap, child.id, new Set());
+    expect(m.gallery).toHaveLength(2);
+    await mount(child);
+    expect(renderer!.root.findByProps({ accessibilityHint: "Opens Photos & papers" }).props.accessibilityLabel).toBe("No photos yet");
+    expect(renderer!.root.findAll((n) => String(n.type) === "SavedThumb")).toHaveLength(0);
+  });
+  it("uses the next memory when the newest moment's photo is also on an older bottle feed", async () => {
+    const child = mia();
+    setup(child);
+    m.gallery = galleryItems([sharedMoment, bottle, olderMoment], m.baby.state.bootstrap, child.id, new Set());
+    await mount(child);
+    expect(renderer!.root.findByType("SavedThumb" as never).props.id).toBe("older.jpg");
+  });
+  it.each([
+    { hasKnownBottleLink: true, expectedCover: "older.jpg" },
+    { hasKnownBottleLink: false, expectedCover: "shared.jpg" },
+  ])("respects the caregiver's gallery (known bottle link: $hasKnownBottleLink)", async ({ hasKnownBottleLink, expectedCover }) => {
+    const child = mia({ space_id: "f" });
+    setup(child, caregiverSpaces);
+    // The API strips the album for caregivers, but still allows the photo through the explicitly shared moment.
+    const feed: BabyRecord = hasKnownBottleLink ? bottle : { ...bottle, data: { method: "bottle", amount: 90, unit: "ml" } };
+    const familyRecords = [sharedMoment, feed, olderMoment].map((row) => ({ ...row, space_id: "f" }));
+    const items = galleryItems(familyRecords, m.baby.state.bootstrap, child.id, new Set());
+    expect(items.map((item) => item.id)).toEqual(["shared.jpg", "older.jpg"]);
+    m.gallery = items;
+    await mount(child);
+    expect(renderer!.root.findByType("SavedThumb" as never).props.id).toBe(expectedCover);
   });
 });
 

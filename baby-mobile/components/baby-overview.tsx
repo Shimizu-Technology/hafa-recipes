@@ -70,11 +70,9 @@ export const nextVisit = (items: readonly EventOccurrence[], child: Pick<Child, 
 
 /** The photos that may be a baby's cover: their memories, a good moment or a first. */
 const coverSources: ReadonlySet<GallerySource> = new Set(["moment", "milestone"]);
-/**
- * The cover: the newest memory she may see. Never a diaper's, a health concern's, a journal note's, a visit's or the
- * birth record's, which are kept for reference, so a stool photo can't become the baby's picture. Papers have their own page.
- */
-export const latestPhoto = (items: readonly GalleryItem[]) => items.find((item) => coverSources.has(item.source) && !isPaper(item));
+/** The newest visible memory photo, skipping photos the gallery marks as held by a bottle feed. */
+export const latestPhoto = (items: readonly GalleryItem[]) =>
+  items.find((item) => coverSources.has(item.source) && !item.onFeed && !isPaper(item));
 
 /** A field of Edit details a row on the baby's page opens it at. */
 export type DetailField = "bottle" | "feeding" | "weeks" | "due" | "sex";
