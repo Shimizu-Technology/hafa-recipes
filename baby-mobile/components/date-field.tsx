@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Modal, Platform, View, useColorScheme } from "react-native";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { clockIn, keyDate, recordDay, withDay } from "@/lib/tracker";
+import { pickerBounds } from "../lib/date-bounds";
 import { Button, Card, Copy, useColors } from "./ui";
 
 /** Small fixes for "that was a few minutes earlier", in minutes. Two taps cover 20 minutes. */
@@ -63,6 +64,7 @@ export function DateField({
     c = useColors(),
     scheme = useColorScheme(),
     zone = !dateOnly && timeZone ? { timeZoneName: timeZone } : {};
+  const { lower, upper } = pickerBounds(!!dateOnly, minimumDate, maximumDate);
   const parsed = value ? new Date(dateOnly ? value + "T12:00:00" : value) : initialValue ? new Date(initialValue) : new Date(),
     valid = Number.isFinite(parsed.getTime()) ? parsed : new Date();
   function change(date: Date, picked: "date" | "time") {
@@ -121,8 +123,8 @@ export function DateField({
         <DateTimePicker
           value={valid}
           mode={mode}
-          minimumDate={minimumDate}
-          maximumDate={maximumDate}
+          minimumDate={lower}
+          maximumDate={upper}
           {...zone}
           onChange={(event, date) => {
             setMode(null);
@@ -140,8 +142,8 @@ export function DateField({
               <DateTimePicker
                 value={draft}
                 mode={mode}
-                minimumDate={minimumDate}
-                maximumDate={maximumDate}
+                minimumDate={lower}
+                maximumDate={upper}
                 display="spinner"
                 {...zone}
                 themeVariant={scheme === "dark" ? "dark" : "light"}

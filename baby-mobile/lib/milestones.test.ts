@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptableDay, checkedMilestones, keepsakes, milestoneInstant, milestones, openingAge, pastCdcLists } from "./milestones";
+import { acceptableDay, ageAtMilestone, checkedMilestones, keepsakes, milestoneInstant, milestones, openingAge, pastCdcLists } from "./milestones";
 import type { BabyRecord } from "./models";
 import { recordDay } from "./tracker";
 
@@ -69,5 +69,19 @@ describe("what she has checked", () => {
     expect(acceptableDay("2027-01-01", "2027-01-01", "2027-02-01")).toBe(true);
     expect(acceptableDay("2026-12-31", "2027-01-01", "2027-02-01")).toBe(false);
     expect(acceptableDay("2027-02-02", "2027-01-01", "2027-02-01")).toBe(false);
+  });
+});
+
+describe("age at a milestone", () => {
+  it("reads before birth, at birth, days, weeks, months and years without a '1 months'", () => {
+    expect(ageAtMilestone("2020-03-10", "2020-03-09")).toBe("");
+    expect(ageAtMilestone("2020-03-10", "2020-03-10")).toBe("at birth");
+    expect(ageAtMilestone("2020-03-10", "2020-03-11")).toBe("at 1 day");
+    expect(ageAtMilestone("2020-03-10", "2020-05-08")).toBe("at 8 weeks");
+    expect(ageAtMilestone("2020-03-10", "2020-05-09")).toBe("at 8 weeks");
+    expect(ageAtMilestone("2020-07-31", "2020-09-30")).toBe("at 8 weeks");
+    expect(ageAtMilestone("2020-03-10", "2020-05-10")).toBe("at 2 months");
+    expect(ageAtMilestone("2020-02-29", "2027-03-01")).toBe("at 7 years");
+    expect(ageAtMilestone(null, "2020-05-10")).toBe("");
   });
 });

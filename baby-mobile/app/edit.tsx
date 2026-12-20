@@ -1691,8 +1691,8 @@ export default function Edit() {
       )}
       {/* A milestone is kept by its day, at noon on the family's clock, as a checked CDC line is. */}
       {draft.kind === "milestone" && <DateField dateOnly label="Date" value={recordDay(draft.occurred_at, b.state.bootstrap!.profile.timezone)}
-        maximumDate={milestoneForm ? profileToday(new Date(), b.state.bootstrap!.profile.timezone) : undefined}
-        minimumDate={milestoneForm && detailsBaby?.birth_date ? keyDate(detailsBaby.birth_date) : undefined}
+        maximumDate={profileToday(new Date(), b.state.bootstrap!.profile.timezone)}
+        minimumDate={detailsBaby?.birth_date ? keyDate(detailsBaby.birth_date) : undefined}
         onChange={(day) => change({ occurred_at: milestoneInstant(day, b.state.bootstrap!.profile.timezone).toISOString() })} />}
       {draft.kind !== "collection" && draft.kind !== "milestone" && (!writing || showDetails) && !timesLocked && !finishedBreast && <DateField
         label={draft.kind === "feeding" && draft.data.method === "breast" ? "Started" : draft.kind === "sleep" ? "Sleep started" : draft.kind === "contraction" ? "Started" : "Date and time"}

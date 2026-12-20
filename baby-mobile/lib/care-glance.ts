@@ -20,12 +20,13 @@ export function babyAge(child: Pick<Child, "birth_date" | "due_date">, now = new
     if (days < 0) return "";
     if (days === 0) return "Born today";
     if (days < 14) return `${days} day${days === 1 ? "" : "s"} old`;
-    if (days < 60) return `${Math.floor(days / 7)} weeks old`;
     const months =
       (today.getFullYear() - birth.getFullYear()) * 12 +
       today.getMonth() -
       birth.getMonth() -
       (today.getDate() < birth.getDate() ? 1 : 0);
+    // Weeks until two whole calendar months, so a 61-day-old in a long pair of months isn't "1 months old".
+    if (days < 60 || months < 2) return `${Math.floor(days / 7)} weeks old`;
     if (months < 24) return `${months} months old`;
     return `${Math.floor(months / 12)} years old`;
   }
