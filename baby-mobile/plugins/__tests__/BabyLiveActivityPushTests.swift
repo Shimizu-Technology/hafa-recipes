@@ -23,11 +23,13 @@ func snapshot(child: String = "child-a", running: Bool = false, showName: Bool =
   """.utf8)
 }
 
-/// Answers what the test says to, and keeps what was asked.
+/// Answers what the test says to, and keeps what was asked. Like URLSession, a cancelled task's request never leaves the
+/// phone, and one cancelled while it's out fails.
 final class FakeAPI: @unchecked Sendable {
   private let lock = NSLock()
   private var log: [String] = [], statuses: [Int] = []
   var snapshotBody = snapshot()
+  var snapshotDelay: UInt64 = 0
   /// Runs while a request is out.
   var during: (@Sendable (String) async -> Void)?
   func answer(_ next: [Int]) { lock.withLock { statuses = next } }
@@ -35,7 +37,11 @@ final class FakeAPI: @unchecked Sendable {
   var transport: BabyCareSyncClient.Transport {
     { [self] request in
       let method = request.httpMethod ?? "?", path = request.url!.path
-      if path.hasSuffix("/snapshot") { return (snapshotBody, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!) }
+      guard !Task.isCancelled else { throw URLError(.cancelled) }
+      if path.hasSuffix("/snapshot") {
+        if snapshotDelay > 0 { try await Task.sleep(nanoseconds: snapshotDelay) }
+        return (snapshotBody, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+      }
       let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
       let bearer = request.value(forHTTPHeaderField: "Authorization")!.split(separator: ".").last!
       let line = [method, path, body["push_token"], body["apns_environment"], String(bearer)].compactMap { $0 }.joined(separator: " ")
@@ -44,8 +50,26 @@ final class FakeAPI: @unchecked Sendable {
         return statuses.isEmpty ? 204 : statuses.removeFirst()
       }
       await during?(method)
+      guard !Task.isCancelled else { throw URLError(.cancelled) }
       guard status > 0 else { throw URLError(.notConnectedToInternet) }
       return (Data(), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+  }
+}
+
+/// A task's handle, for a request to cancel the task that sent it.
+final class Sender: @unchecked Sendable {
+  private let lock = NSLock()
+  private var task: Task<Void, Never>?
+  func start(_ work: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+    let started = Task { await work() }
+    lock.withLock { task = started }
+    return started
+  }
+  func cancel() async {
+    while true {
+      if let task = lock.withLock({ task }) { return task.cancel() }
+      await Task.yield()
     }
   }
 }
@@ -141,9 +165,10 @@ struct BabyLiveActivityPushTests {
     try check(BabyPushEnvironment.from(profile: nil) == .production && BabyPushEnvironment.from(profile: Data("?".utf8)) == .production, "no profile is production")
 
     let first = Data([0x0A, 0xFF]), second = Data([0x0B, 0x01])
-    func registrar(_ store: BabyCareStore, _ api: FakeAPI, delays: [TimeInterval] = [], waits: Waits = Waits()) -> BabyLiveActivityRegistrar {
+    func registrar(_ store: BabyCareStore, _ api: FakeAPI, delays: [TimeInterval] = [], waits: Waits = Waits(), answerWithin: TimeInterval = 4,
+                   sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil) -> BabyLiveActivityRegistrar {
       BabyLiveActivityRegistrar(store: store, client: BabyCareSyncClient(store: store, transport: api.transport), environment: .production,
-                                delays: delays, sleep: { waits.add($0) })
+                                delays: delays, sleep: sleep ?? { waits.add($0) }, answerWithin: answerWithin)
     }
     do {
       let care = try store("register"), api = FakeAPI(), cards = registrar(care, api)
@@ -200,11 +225,63 @@ struct BabyLiveActivityPushTests {
       try check(api.take().count == 1, "until the next reconcile or tap")
     }
     do {
+      // A care token the API refuses won't do for this card: only a new one asks again.
+      let care = try store("refused"), api = FakeAPI(), cards = registrar(care, api)
+      api.answer([401])
+      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.registerAll()
+      try check(api.take().count == 1, "a 401 isn't sent again with the same care token")
+      try configure(care, secret: "two")
+      api.answer([403])
+      await cards.registerAll()
+      try check(api.take() == ["PUT \(path) 0aff production two"], "a new care token asks again")
+      await cards.registerAll()
+      try check(api.take().isEmpty, "and a 403 waits for the next one too")
+    }
+    do {
+      // Waiting to try again when ActivityKit hands over a token.
+      let care = try store("retry-token"), api = FakeAPI(), called = Waits()
+      let cards = registrar(care, api, delays: [5], sleep: { seconds in
+        do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { called.add(seconds); throw error }
+      })
+      api.answer([503])
+      await cards.took(first, recordId: "r1", binding: binding)
+      try check(api.take().count == 1, "tried once, and waiting")
+      await cards.took(first, recordId: "r1", binding: binding)
+      try check(api.take().isEmpty, "the same token again is left to that try")
+      await cards.took(second, recordId: "r1", binding: binding)
+      try check(api.take() == ["PUT \(path) 0b01 production one"], "a new one goes at once")
+      for _ in 0..<200 where called.all.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+      try check(called.all == [5], "and the old token's try is called off")
+    }
+    do {
+      // iOS woke the app for a Lock Screen tap: the card's watcher hasn't taken its token yet, and the tap's background
+      // time ends when the tap's work does.
+      let care = try store("tap-wake"), api = FakeAPI(), cards = registrar(care, api)
+      await cards.tapSent("r1", token: first, binding: binding)
+      try check(api.take() == ["PUT \(path) 0aff production one"], "the tap sends the card's token itself")
+      await cards.tapSent("r1", token: first, binding: binding)
+      await cards.took(first, recordId: "r1", binding: binding)
+      try check(api.take().isEmpty, "once, when the watcher catches up too")
+      await cards.tapSent("r2", token: nil, binding: nil)
+      try check(api.take().isEmpty, "a card with no token yet waits for it")
+    }
+    do {
       // The card ends while its registration is out: it mustn't stay on the API's list.
       let care = try store("end-race"), api = FakeAPI(), cards = registrar(care, api)
       api.during = { method in if method == "PUT" { await cards.ended("r1") } }
       await cards.took(first, recordId: "r1", binding: binding)
       try check(api.take() == ["PUT \(path) 0aff production one", "DELETE \(path) one"], "taken back after it lands")
+      // As on the phone: the card's end cancels the task that follows its token, while that task's request is out.
+      let sender = Sender()
+      api.during = { method in
+        guard method == "PUT" else { return }
+        await sender.cancel()
+        await cards.ended("r1")
+      }
+      await sender.start { await cards.took(second, recordId: "r1", binding: binding) }.value
+      try check(api.take() == ["PUT \(path) 0b01 production one", "DELETE \(path) one"], "taken back even when the task that sent it was cancelled")
+      try check(try care.state().pushedCards == nil, "and never listed as ending by push")
       api.during = nil
       // Sign-out and erase clear the session first, then end the cards.
       await cards.took(first, recordId: "r1", binding: binding)
@@ -231,6 +308,37 @@ struct BabyLiveActivityPushTests {
       api.snapshotBody = snapshot(running: true)
       let reopened = await cards.mayStart("r1")
       try check(reopened, "but does when the API says the feed is running")
+      // A renewal of the same session keeps the list; another baby's session starts without it.
+      api.snapshotBody = snapshot()
+      try configure(care, secret: "two")
+      try check(try care.state().pushedCards == ["r1"], "a renewal keeps which cards a push can end")
+      let renewed = await cards.mayStart("r1")
+      try check(!renewed, "so old rows still can't bring one back after it")
+      try configure(care, snapshot(child: "child-b"), secret: "three")
+      try check(try care.state().pushedCards == nil, "another baby's session starts with none")
+    }
+    do {
+      // The API is slow to answer: the cards after this one wait a few seconds at most.
+      let care = try store("slow-api"), api = FakeAPI(), cards = registrar(care, api, answerWithin: 0.2)
+      await cards.took(first, recordId: "r1", binding: binding)
+      api.snapshotBody = snapshot(running: true)
+      api.snapshotDelay = 10_000_000_000
+      let began = Date()
+      let slow = await cards.mayStart("r1")
+      try check(!slow && Date().timeIntervalSince(began) < 3, "no answer in time holds the card back, briefly")
+    }
+    do {
+      // She swiped a running card away, maybe with no signal: it isn't one a push ended.
+      let care = try store("swiped"), api = FakeAPI(), cards = registrar(care, api)
+      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.ended("r1", running: true)
+      try check(api.take() == ["PUT \(path) 0aff production one", "DELETE \(path) one"], "taken back")
+      try check(try care.state().pushedCards == nil, "and no longer listed as ending by push")
+      let back = await cards.mayStart("r1")
+      try check(back, "so the app can put it back from its rows without asking")
+      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.ended("r1")
+      try check(try care.state().pushedCards == ["r1"], "while one a push ended stays listed")
     }
 
     print("live activity push cases passed: \(count)")

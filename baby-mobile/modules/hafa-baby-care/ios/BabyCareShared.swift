@@ -334,6 +334,8 @@ struct BabyAppFeed: Codable, Hashable {
 struct BabyCareState: Codable, Hashable {
   var snapshot: BabyCareSnapshot?
   var session: BabyCareSession?
+  /// Feeds whose card here the API can end by push (BabyLiveActivityPush), until this phone ends it or the app stops listing it.
+  var pushedCards: Set<String>?
   var requiresReconnect = false
   var lastError: String?
   /// The account and installation whose taps are queued, kept when a lost space takes the session but taps for another
@@ -351,8 +353,6 @@ struct BabyCareState: Codable, Hashable {
   var localFeedIds: Set<String>?
   var appFeeds: [BabyAppFeed]?
   var unobserved: [BabyCareSentFeedTap]?
-  /// Feeds whose card here the API can end by push (BabyLiveActivityPush), until this phone ends it or the app stops listing it.
-  var pushedCards: Set<String>?
 
   // A later action in the app replaces Switch Undo, just as a later Lock Screen tap does.
   // The switch itself stays queued and still counts towards the time on each side.
@@ -813,6 +813,8 @@ final class BabyCareStore: @unchecked Sendable {
         try remove(BabyCareShared.stateFile)
       }
       try tokens.write(token)
+      // A renewal for the same baby keeps which cards the API can end by push, so the app's old rows can't bring one back.
+      let pushedCards = held == identity && current.session?.binding == snapshot.binding ? current.pushedCards : nil
       // A renewal keeps the widget's recent diapers for this baby, so an Undo, or one already undone, survives it.
       let recentLogs = held == identity ? current.recentLogs?.filter { $0.identity == identity && $0.binding == snapshot.binding } : nil
       // And the feed taps the API took, so a renewal doesn't let the app's older rows undo them on the Lock Screen.
@@ -820,6 +822,7 @@ final class BabyCareStore: @unchecked Sendable {
       try write(BabyCareState(snapshot: snapshot, session: BabyCareSession(apiBaseUrl: apiBaseURL, binding: snapshot.binding, identity: identity,
                                                                             credential: credential, tokenVersion: BabyCareShared.version(of: token),
                                                                             showChildName: snapshot.showChildName),
+                              pushedCards: pushedCards,
                               recentLogs: recentLogs, sentFeedTaps: sentFeedTaps,
                               localFeedIds: held == identity && current.session?.binding == snapshot.binding ? current.localFeedIds : nil,
                               appFeeds: held == identity && current.session?.binding == snapshot.binding ? current.appFeeds : nil,

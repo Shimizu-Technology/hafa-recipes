@@ -15,10 +15,11 @@ const { APP_GROUP, BUNDLE_SUFFIX, CONFIG_FILES, EXTENSION_CONDITION, KEYCHAIN_GR
   plugin._testing;
 const widgetRoot = fileURLToPath(new URL("../widget/ios/", import.meta.url));
 const moduleRoot = fileURLToPath(new URL("../modules/hafa-baby-care/", import.meta.url));
-const APP_ONLY_SOURCES = ["BabyTimerActivities.swift", "BabyLiveActivityPush.swift"];
-const sourcePath = (file) => (SHARED_SOURCES.includes(file) || APP_ONLY_SOURCES.includes(file) ? join(moduleRoot, "ios", file) : join(widgetRoot, file));
+const sourcePath = (file) => (SHARED_SOURCES.includes(file) || file === "BabyTimerActivities.swift" ? join(moduleRoot, "ios", file) : join(widgetRoot, file));
 const shareGroup = "$(AppIdentifierPrefix)com.shimizutechnology.hafababy.share";
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
+// App only, like BabyTimerActivities.swift: the extension never builds it.
+const pushSource = join(moduleRoot, "ios", "BabyLiveActivityPush.swift");
 
 // The smallest project node-xcode can add an extension to: the app target, its project and the empty sections it writes into.
 const sections = ["PBXBuildFile", "PBXCopyFilesBuildPhase", "PBXFileReference", "PBXFrameworksBuildPhase", "PBXResourcesBuildPhase", "PBXSourcesBuildPhase"];
@@ -203,8 +204,9 @@ describe("Håfa Baby care widget target", () => {
         const ios = ["-typecheck", "-parse-as-library", "-swift-version", "5", "-sdk", sdk, "-target", "arm64-apple-ios17.0-simulator", "-module-cache-path", directory];
         // As the extension target builds them, with its compilation condition.
         execFileSync("xcrun", ["swiftc", ...ios, "-D", EXTENSION_CONDITION, ...SOURCE_FILES.map(sourcePath)], { timeout: 110_000, stdio: "pipe" });
+        ios.push(pushSource); // The app build below has the module's push code too.
         // As the module builds them in the app (ExpoModulesCore aside): the intents' perform() and ActivityKit's app-only calls.
-        execFileSync("xcrun", ["swiftc", ...ios, ...[...SHARED_SOURCES, ...APP_ONLY_SOURCES].map(sourcePath)], { timeout: 110_000, stdio: "pipe" });
+        execFileSync("xcrun", ["swiftc", ...ios, ...[...SHARED_SOURCES, "BabyTimerActivities.swift"].map(sourcePath)], { timeout: 110_000, stdio: "pipe" });
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
@@ -375,7 +377,15 @@ describe("Håfa Baby care widget target", () => {
     expect(reconcile.indexOf("mayStart(attributes.recordId)")).toBeGreaterThan(-1);
     expect(reconcile.indexOf("mayStart(attributes.recordId)")).toBeLessThan(reconcile.indexOf("BabyTimerPlan.startable(attributes"));
     expect(readFileSync(join(moduleRoot, "ios", "HafaBabyCareModule.swift"), "utf8")).toContain("OnCreate { Task { await BabyTimerPushTokens.watch() } }");
-    expect(intents.slice(intents.indexOf("private static func settle("))).toContain("await BabyTimerPushTokens.tapSent(recordId)");
+    const settle = intents.slice(intents.indexOf("static func settle("));
+    expect(settle).toContain("await BabyTimerPushTokens.tapSent(recordId)");
+    // A card that ended there isn't registered again: its watcher takes the registration back.
+    expect(settle).toMatch(/return await BabyTimerActivities\.end\(recordId, at: BabyTimerRequests\.endedAt/);
+    // A tap that woke the app sends the card's token itself; the watcher the tap started may not have yet.
+    const push = readFileSync(pushSource, "utf8"), tapSent = push.slice(push.indexOf("static func tapSent(_ recordId: String) async"));
+    expect(tapSent).toMatch(/let activity = BabyTimerActivities\.activity\(for: recordId\)\s*await BabyLiveActivityRegistrar\.shared\.tapSent\(recordId, token: activity\?\.pushToken/);
+    // Swiping a card away mid-feed lets the app put it back without asking the API.
+    expect(push).toMatch(/let running = dismissed && activity\.content\.state\.endedAt == nil[\s\S]*ended\(recordId, running: running\)/);
     const card = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8");
     expect(card).toContain("let state = shown(context), stale");
     expect(card).not.toContain("spoken(context.state");
@@ -387,7 +397,7 @@ describe("Håfa Baby care widget target", () => {
       const directory = mkdtempSync(join(tmpdir(), "Håfa push ")), executable = join(directory, "push-tests");
       try {
         execFileSync("xcrun", ["swiftc", "-D", "HAFA_BABY_CARE_TESTS", "-parse-as-library", "-module-cache-path", directory,
-          sourcePath("BabyCareShared.swift"), sourcePath("BabyTimerAttributes.swift"), sourcePath("BabyLiveActivityPush.swift"), sourcePath("BabyTimerWords.swift"),
+          sourcePath("BabyCareShared.swift"), sourcePath("BabyTimerAttributes.swift"), pushSource, sourcePath("BabyTimerWords.swift"),
           fileURLToPath(new URL("./__tests__/BabyLiveActivityPushTests.swift", import.meta.url)), "-o", executable],
         { timeout: 110_000, stdio: "pipe" });
         expect(execFileSync(executable, [fileURLToPath(new URL("./__tests__/fixtures/live_activity", import.meta.url))], { encoding: "utf8", timeout: 60_000 })).toContain("live activity push cases passed");

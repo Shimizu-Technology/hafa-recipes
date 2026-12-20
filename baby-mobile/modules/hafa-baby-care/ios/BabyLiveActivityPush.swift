@@ -57,27 +57,45 @@ actor BabyLiveActivityRegistrar {
   private let environment: BabyPushEnvironment
   private let delays: [TimeInterval]
   private let sleep: @Sendable (TimeInterval) async throws -> Void
+  private let answerWithin: TimeInterval
 
-  /// After `delays`, only the next reconcile, tap or launch tries again.
+  /// After `delays`, only the next reconcile, tap or launch tries again. `answerWithin` caps how long a card waits on the API
+  /// in `mayStart`, so the cards after it aren't held up.
   init(store: BabyCareStore, client: BabyCareSyncClient, environment: BabyPushEnvironment, delays: [TimeInterval] = [5, 20, 60, 180],
-       sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
+       sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+       answerWithin: TimeInterval = 4) {
     self.store = store
     self.client = client
     self.environment = environment
     self.delays = delays
     self.sleep = sleep
+    self.answerWithin = answerWithin
   }
 
   private static func path(_ recordId: String) -> String { "api/v1/baby/care/live-activities/\(recordId)" }
 
   /// A card's first token, or the one ActivityKit changed it to.
   func took(_ token: Data, recordId: String, binding: BabyCareBinding) async {
+    let hex = token.map { String(format: "%02x", $0) }.joined()
     var card = cards[recordId] ?? Card(binding: binding, token: "")
+    // The same token again, already waiting to be tried again: that try sends it.
+    if card.token == hex, card.binding == binding, !card.over, card.retry != nil { return }
+    if card.token != hex {
+      card.retry?.cancel()
+      card.retry = nil
+    }
     card.binding = binding
-    card.token = token.map { String(format: "%02x", $0) }.joined()
+    card.token = hex
     card.over = false
     card.tries = 0
     cards[recordId] = card
+    await register(recordId)
+  }
+
+  /// A Lock Screen tap has gone. A card this launch hasn't followed yet (iOS woke the app for the tap) is taken with the
+  /// token it already has, rather than left until its watcher gets to it.
+  func tapSent(_ recordId: String, token: Data?, binding: BabyCareBinding?) async {
+    if cards[recordId] == nil, let token, let binding { return await took(token, recordId: recordId, binding: binding) }
     await register(recordId)
   }
 
@@ -94,7 +112,7 @@ actor BabyLiveActivityRegistrar {
       cards[recordId]?.sending = true
       cards[recordId]?.sender = (session, token)
       let body = try? JSONEncoder().encode(["push_token": card.token, "apns_environment": environment.rawValue])
-      let status = await client.send("PUT", Self.path(recordId), body: body, session: session, token: token) ?? 0
+      let status = await send("PUT", recordId, body: body, session: session, token: token) ?? 0
       cards[recordId]?.sending = false
       if cards[recordId]?.over == true { return await forget(recordId) }
       switch status {
@@ -102,7 +120,8 @@ actor BabyLiveActivityRegistrar {
         cards[recordId]?.settled = (card.token, session.tokenVersion)
         cards[recordId]?.tries = 0
         try? store.updatePushedCards { $0.insert(recordId) }
-      case 400, 422: cards[recordId]?.settled = (card.token, session.tokenVersion) // Never right for this token.
+      // Never right for this token, or not with this care token: a new care token asks again.
+      case 400, 401, 403, 422: cards[recordId]?.settled = (card.token, session.tokenVersion)
       default: return retryLater(recordId)
       }
       // Round again: the token may have changed while that was out.
@@ -110,8 +129,11 @@ actor BabyLiveActivityRegistrar {
   }
 
   /// The card left this phone: ended, swiped away, signed out, or its family gone. One try: a token APNs no longer knows
-  /// is dropped by the API on its next push, and revoking the care token drops them all.
-  func ended(_ recordId: String) async {
+  /// is dropped by the API on its next push, and revoking the care token drops them all. `running`: she swiped it away
+  /// mid-feed, so no push ended it, and the app may put it back from its rows without asking the API (which may be out
+  /// of reach).
+  func ended(_ recordId: String, running: Bool = false) async {
+    if running { try? store.updatePushedCards { $0.remove(recordId) } }
     guard let card = cards[recordId] else { return }
     cards[recordId]?.over = true
     card.retry?.cancel()
@@ -123,14 +145,33 @@ actor BabyLiveActivityRegistrar {
     // A renewal replaced the care token it was registered with.
     let current = (try? store.currentSession()).flatMap { $0.0.binding == card.binding ? $0 : nil }
     let (session, token) = current ?? (sender.session, sender.token)
-    _ = await client.send("DELETE", Self.path(recordId), session: session, token: token)
+    _ = await send("DELETE", recordId, session: session, token: token)
+  }
+
+  /// Out of the caller's task: the card ending cancels the task that follows its token, often while that task's request
+  /// is out, and URLSession drops a cancelled task's requests. Each request still finishes, and the hold its caller took
+  /// lasts until it has.
+  private func send(_ method: String, _ recordId: String, body: Data? = nil, session: BabyCareSession, token: String) async -> Int? {
+    let client = client, path = Self.path(recordId)
+    return await Task { await client.send(method, path, body: body, session: session, token: token) }.value
   }
 
   /// Whether a card the app asks for may start. One the API could end by push, and that's gone now, may have ended while
-  /// the app was closed, and the app's saved rows still say it's running until its first sync: the API is asked first.
+  /// the app was closed, and the app's saved rows still say it's running until its first sync: the API is asked first,
+  /// for at most `answerWithin`.
   func mayStart(_ recordId: String) async -> Bool {
     guard (try? store.state())?.pushedCards?.contains(recordId) == true else { return true }
-    guard await client.refreshSnapshot(), let snapshot = (try? store.state())?.snapshot else { return false }
+    let client = client, answerWithin = answerWithin
+    // Not cancelled when time's up: it may be sending her taps, and its snapshot is still wanted.
+    let fetched = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+      let answer = FirstAnswer(continuation)
+      Task { answer.give(await client.refreshSnapshot()) }
+      Task {
+        try? await Task.sleep(nanoseconds: UInt64(answerWithin * 1_000_000_000))
+        answer.give(false)
+      }
+    }
+    guard fetched, let snapshot = (try? store.state())?.snapshot else { return false }
     return snapshot.running.contains { $0.recordId == recordId }
   }
 
@@ -144,7 +185,8 @@ actor BabyLiveActivityRegistrar {
     let delay = delays[card.tries], sleep = sleep
     cards[recordId]?.tries += 1
     cards[recordId]?.retry = Task { [weak self] in
-      guard (try? await sleep(delay)) != nil else { return }
+      // Cancelled by a new token, which goes at once.
+      guard (try? await sleep(delay)) != nil, !Task.isCancelled else { return }
       await self?.retry(recordId)
     }
   }
@@ -152,6 +194,22 @@ actor BabyLiveActivityRegistrar {
   private func retry(_ recordId: String) async {
     cards[recordId]?.retry = nil
     await register(recordId)
+  }
+}
+
+/// Resumes once, with whichever answer comes first.
+private final class FirstAnswer: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<Bool, Never>?
+
+  init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+
+  func give(_ value: Bool) {
+    lock.lock()
+    let waiting = continuation
+    continuation = nil
+    lock.unlock()
+    waiting?.resume(returning: value)
   }
 }
 
@@ -168,26 +226,37 @@ enum BabyTimerPushTokens {
     Task { await holdingTime { await BabyLiveActivityRegistrar.shared.registerAll() } }
   }
 
-  /// After a Lock Screen tap has gone, while iOS still lets the app run: the feed's Start is on the API by now.
+  /// After a Lock Screen tap has gone, while iOS still lets the app run: the feed's Start is on the API by now. The
+  /// caller's background time ends when this returns, so the card's token goes now, not when its new watcher gets to it.
   static func tapSent(_ recordId: String) async {
     watch()
-    await BabyLiveActivityRegistrar.shared.register(recordId)
+    let activity = BabyTimerActivities.activity(for: recordId)
+    await BabyLiveActivityRegistrar.shared.tapSent(recordId, token: activity?.pushToken, binding: activity.map(binding))
+  }
+
+  private static func binding(_ activity: Activity<BabyTimerAttributes>) -> BabyCareBinding {
+    BabyCareBinding(spaceId: activity.attributes.spaceId, childId: activity.attributes.childId, generation: activity.attributes.generation)
   }
 
   private static func follow(_ activity: Activity<BabyTimerAttributes>) {
-    let card = activity.attributes, recordId = card.recordId
-    let binding = BabyCareBinding(spaceId: card.spaceId, childId: card.childId, generation: card.generation)
+    let recordId = activity.attributes.recordId, binding = binding(activity)
     let tokens = Task {
       // A card from before this launch may not announce the token it already has.
       if let token = activity.pushToken { await take(token, recordId, binding) }
       for await token in activity.pushTokenUpdates { await take(token, recordId, binding) }
     }
     Task {
-      for await state in activity.activityStateUpdates where state == .ended || state == .dismissed { break }
+      var dismissed = false
+      for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
+        dismissed = state == .dismissed
+        break
+      }
+      // A push or this phone ending it leaves an end time; swiping it away mid-feed doesn't.
+      let running = dismissed && activity.content.state.endedAt == nil
       tokens.cancel()
       watched.remove(activity.id)
       guard BabyTimerActivities.activity(for: recordId) == nil else { return }
-      await holdingTime { await BabyLiveActivityRegistrar.shared.ended(recordId) }
+      await holdingTime { await BabyLiveActivityRegistrar.shared.ended(recordId, running: running) }
     }
   }
 
