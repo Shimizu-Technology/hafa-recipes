@@ -376,6 +376,13 @@ describe("Håfa Baby care widget target", () => {
     expect(reconcile).toContain("defer { BabyTimerPushTokens.watch() }");
     expect(reconcile.indexOf("mayStart(attributes.recordId)")).toBeGreaterThan(-1);
     expect(reconcile.indexOf("mayStart(attributes.recordId)")).toBeLessThan(reconcile.indexOf("BabyTimerPlan.startable(attributes"));
+    // A tap that landed while mayStart waited holds the card; a card whose token isn't with the API keeps the reconcile unfinished.
+    expect(reconcile).toMatch(/mayStart\(attributes\.recordId\),[^\n]*\n[^\n]*\n\s*let latest = try\? store\.feedTaps\(\),\s*!BabyTimerPlan\.held\(taps: latest,[^\n]*\.contains\(attributes\.recordId\),\s*BabyTimerPlan\.startable/);
+    expect(reconcile).toMatch(/let registering = await BabyLiveActivityRegistrar\.shared\.pending\(\)\s*return done && !registering/);
+    // Ending here goes through the registrar, before the cards end, so a registration still out can't list them again.
+    expect(activities).toMatch(/static func end\([^\n]*\n[^\n]*\n\s*await BabyLiveActivityRegistrar\.shared\.endingHere\(recordId\)\s*for activity in all/);
+    expect(activities).toMatch(/static func endAll\(\) async \{\s*await BabyLiveActivityRegistrar\.shared\.endingAll\(\)\s*for activity/);
+    expect(activities).not.toContain("updatePushedCards { $0.remove");
     expect(readFileSync(join(moduleRoot, "ios", "HafaBabyCareModule.swift"), "utf8")).toContain("OnCreate { Task { await BabyTimerPushTokens.watch() } }");
     const settle = intents.slice(intents.indexOf("static func settle("));
     expect(settle).toContain("await BabyTimerPushTokens.tapSent(recordId)");

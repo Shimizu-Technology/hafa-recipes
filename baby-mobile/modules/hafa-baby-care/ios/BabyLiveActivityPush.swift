@@ -42,6 +42,8 @@ actor BabyLiveActivityRegistrar {
     /// The push token the API last answered for, and the care token it was sent with: another baby's care token drops this
     /// phone's registrations, so a new one sends them again.
     var settled: (push: String, care: String)?
+    /// The API has it, but the note that a push may end it didn't save: the next call writes it again.
+    var unmarked = false
     /// Kept to take the registration back after sign-out has cleared the session. In memory only.
     var sender: (session: BabyCareSession, token: String)?
     var sending = false
@@ -108,7 +110,10 @@ actor BabyLiveActivityRegistrar {
   func register(_ recordId: String) async {
     while let card = cards[recordId], !card.sending, !card.over {
       guard let (session, token) = try? store.currentSession(), session.binding == card.binding, startSent(recordId) else { return }
-      if let settled = card.settled, settled == (card.token, session.tokenVersion) { return }
+      if let settled = card.settled, settled == (card.token, session.tokenVersion) {
+        if card.unmarked, (try? store.updatePushedCards { $0.insert(recordId) }) != nil { cards[recordId]?.unmarked = false }
+        return
+      }
       cards[recordId]?.sending = true
       cards[recordId]?.sender = (session, token)
       let body = try? JSONEncoder().encode(["push_token": card.token, "apns_environment": environment.rawValue])
@@ -119,12 +124,23 @@ actor BabyLiveActivityRegistrar {
       case 200..<300:
         cards[recordId]?.settled = (card.token, session.tokenVersion)
         cards[recordId]?.tries = 0
-        try? store.updatePushedCards { $0.insert(recordId) }
+        cards[recordId]?.unmarked = (try? store.updatePushedCards { $0.insert(recordId) }) == nil
       // Never right for this token, or not with this care token: a new care token asks again.
       case 400, 401, 403, 422: cards[recordId]?.settled = (card.token, session.tokenVersion)
       default: return retryLater(recordId)
       }
       // Round again: the token may have changed while that was out.
+    }
+  }
+
+  /// Whether a card here still waits to reach the API (or its note to save). The app's reconcile isn't done until it has,
+  /// so the next sync calls it again even with nothing new to draw, and that sends it again.
+  func pending() -> Bool {
+    guard let (session, _) = try? store.currentSession() else { return false }
+    return cards.values.contains { card in
+      guard !card.over, card.binding == session.binding else { return false }
+      guard let settled = card.settled, settled == (card.token, session.tokenVersion) else { return true }
+      return card.unmarked
     }
   }
 
@@ -138,6 +154,20 @@ actor BabyLiveActivityRegistrar {
     cards[recordId]?.over = true
     card.retry?.cancel()
     if !card.sending { await forget(recordId) }
+  }
+
+  /// This phone is ending the card, so the app may start it again (an Undo of Done) without asking the API. Done here,
+  /// before it goes: a registration still out would list it again. Its watcher takes the registration back.
+  func endingHere(_ recordId: String) {
+    try? store.updatePushedCards { $0.remove(recordId) }
+    cards[recordId]?.over = true
+    cards[recordId]?.retry?.cancel()
+  }
+
+  /// Sign-out, an erase or a revoked token: every card goes at once.
+  func endingAll() {
+    try? store.updatePushedCards { $0.removeAll() }
+    for recordId in cards.keys { endingHere(recordId) }
   }
 
   private func forget(_ recordId: String) async {
@@ -162,17 +192,16 @@ actor BabyLiveActivityRegistrar {
   func mayStart(_ recordId: String) async -> Bool {
     guard (try? store.state())?.pushedCards?.contains(recordId) == true else { return true }
     let client = client, answerWithin = answerWithin
-    // Not cancelled when time's up: it may be sending her taps, and its snapshot is still wanted.
-    let fetched = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+    // Not cancelled when time's up: it may be sending her taps, and its snapshot is still wanted. Decided from the API's
+    // own answer: the app may publish its older rows over it before this reads the store.
+    return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
       let answer = FirstAnswer(continuation)
-      Task { answer.give(await client.refreshSnapshot()) }
+      Task { answer.give(await client.refreshedSnapshot()?.running.contains { $0.recordId == recordId } == true) }
       Task {
         try? await Task.sleep(nanoseconds: UInt64(answerWithin * 1_000_000_000))
         answer.give(false)
       }
     }
-    guard fetched, let snapshot = (try? store.state())?.snapshot else { return false }
-    return snapshot.running.contains { $0.recordId == recordId }
   }
 
   private func startSent(_ recordId: String) -> Bool {

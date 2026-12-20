@@ -80,7 +80,7 @@ enum BabyTimerActivities {
   /// Start, a purge, sign-out, or a baby no longer born ends at once.
   static func end(_ recordId: String, final: BabyTimerAttributes.ContentState? = nil, at date: Date = Date(), immediately: Bool = false) async {
     // Ended here, so the app may start it again (an Undo of Done) without asking the API.
-    try? BabyCareStore.shared.updatePushedCards { $0.remove(recordId) }
+    await BabyLiveActivityRegistrar.shared.endingHere(recordId)
     for activity in all(for: recordId) {
       let last = (final ?? (activity.content.state.endedAt == nil ? activity.content.state.ended(at: date) : activity.content.state)).finished()
       let policy: ActivityUIDismissalPolicy = immediately ? .immediate : .after((last.endedAt ?? date).addingTimeInterval(BabyTimerRequests.endedShown))
@@ -90,7 +90,7 @@ enum BabyTimerActivities {
 
   /// Sign-out, an erase, another account on this phone, or a token the API revoked: every activity goes at once.
   static func endAll() async {
-    try? BabyCareStore.shared.updatePushedCards { $0.removeAll() }
+    await BabyLiveActivityRegistrar.shared.endingAll()
     for activity in Activity<BabyTimerAttributes>.activities { await activity.end(nil, dismissalPolicy: .immediate) }
   }
 
@@ -106,7 +106,8 @@ enum BabyTimerActivities {
   /// activities: read before it, an intent landing in between would have its Undo card overwritten or its new card ended.
   /// A queue that can't be read changes nothing (it isn't an empty one). A revoked token ends every card. Each start
   /// checks the session again, since the actor lets a sign-out run while this one waits. False when the work isn't all
-  /// done (a start refused or skipped, or a waiting tap held a change back), so the app sends the list again.
+  /// done (a start refused or skipped, a waiting tap held a change back, or a card's token not yet with the API), so the
+  /// app sends the list again.
   @discardableResult
   static func reconcile(_ desired: BabyTimerDesired, store: BabyCareStore = .shared) async -> Bool {
     defer { BabyTimerPushTokens.watch() }
@@ -124,13 +125,17 @@ enum BabyTimerActivities {
       return desired.feeds.isEmpty
     }
     let current = Dictionary(live().map { ($0.attributes.recordId, $0.content.state) }, uniquingKeysWith: { first, _ in first })
-    let keep = BabyTimerPlan.held(taps: taps, feeds: desired.feeds, known: desired.known, included: Set(desired.projections.flatMap(\.included)))
+    let included = Set(desired.projections.flatMap(\.included))
+    let keep = BabyTimerPlan.held(taps: taps, feeds: desired.feeds, known: desired.known, included: included)
     try? store.updatePushedCards { $0.formIntersection(Set(current.keys).union(desired.feeds.keys)) }
     var done = !BabyTimerPlan.blocked(current: current, feeds: desired.feeds, keep: keep)
     for step in BabyTimerPlan.plan(current: current, feeds: desired.feeds, keep: keep) {
       switch step {
       case .start(let attributes, let state):
         guard await BabyLiveActivityRegistrar.shared.mayStart(attributes.recordId),
+          // A Lock Screen tap may have landed while that waited (a Stop, say): the card stays as the tap left it.
+          let latest = try? store.feedTaps(),
+          !BabyTimerPlan.held(taps: latest, feeds: desired.feeds, known: desired.known, included: included).contains(attributes.recordId),
           BabyTimerPlan.startable(attributes, state: try? store.state()), await start(attributes, state) else {
           done = false
           continue
@@ -139,6 +144,7 @@ enum BabyTimerActivities {
       case .end(let record): await end(record)
       }
     }
-    return done
+    let registering = await BabyLiveActivityRegistrar.shared.pending()
+    return done && !registering
   }
 }
