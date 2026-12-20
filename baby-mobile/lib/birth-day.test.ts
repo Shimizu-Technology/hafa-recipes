@@ -154,8 +154,8 @@ describe("hospital checks, outcomes and multi-visit grouping (Leon & Kami, Dec 1
     check = chooseEffacement(check, 60);
     check = chooseStation(check, -1);
     check = { ...check, weight: 189, weight_unit: "lb" };
-    expect(checkWords(check)).toBe("2–3 cm · 60% effaced · -1 station · 189 lb");
-    expect(savedDetails({ birth_step: "check", check })).toEqual(["Birth step: check", "Check: 2–3 cm · 60% effaced · -1 station · 189 lb"]);
+    expect(checkWords(check)).toBe("2–3 cm · 60% effaced · -1 station · 189.0 lb");
+    expect(savedDetails({ birth_step: "check", check })).toEqual(["Birth step: check", "Check: 2–3 cm · 60% effaced · -1 station · 189.0 lb"]);
 
     // Switching to a half-cm single value clears the upper range bound; tapping again clears it.
     const half = chooseDilation(check, 3.5);
@@ -290,7 +290,7 @@ describe("hospital checks, outcomes and multi-visit grouping (Leon & Kami, Dec 1
     expect(latestCheck(steps)?.id).toBe("chk1");
     expect(latestCheckLine(steps, tz)).toBe("Last check: 2–3 cm at 8:15 PM");
     const summary = hospitalSummaryLines(steps, tz);
-    expect(summary.visits).toEqual(["Hospital visit 1: checked in 8:00 PM, 2–3 cm, 189 lb"]);
+    expect(summary.visits).toEqual(["Hospital visit 1: checked in 8:00 PM, 2–3 cm, 189.0 lb"]);
     expect(summary.visits[0]).not.toContain("check 9:00 PM");
 
     // Falls back to the empty check only when no check has details, and omits empty visit lines.
@@ -342,7 +342,7 @@ describe("hospital checks, outcomes and multi-visit grouping (Leon & Kami, Dec 1
     const chk1 = fixture.find((one) => one.id === "chk1")!;
     const home1 = fixture.find((one) => one.id === "home1")!;
     expect(latestCheckLine(fixture.slice(0, 3), tz, at11pm)).toBe("Last check: 2–3 cm at 11:01 PM");
-    expect(stepTitle(chk1)).toBe("Check · 2–3 cm · 189 lb");
+    expect(stepTitle(chk1)).toBe("Check · 2–3 cm · 189.0 lb");
     expect(stepTitle(home1)).toBe("Sent home · Not dilated enough");
 
     // Doctor summary shows dilation and outcomes only (no her weight), with weekday when day differs from first step.
@@ -375,17 +375,17 @@ describe("hospital checks, outcomes and multi-visit grouping (Leon & Kami, Dec 1
     expect(html).toContain("<h2>Hospital visits &amp; checks</h2>");
     expect(html).toContain("Last check: 2–3 cm at 11:01 PM");
     expect(html).toContain("Hospital visit 1: checked in 11:00 PM, 2–3 cm, sent home Sun 12:15 AM (not dilated enough). What they said to do: Come back when 5-1-1 or water breaks");
-    expect(html).not.toContain("189 lb");
+    expect(html).not.toContain("189.0 lb");
     expect(html).not.toMatch(/early labor|active labor|normal|abnormal|concerning|good progress|slow progress/i);
 
     // Call sheet keeps her weight alongside dilation + visit history.
     const callLines = hospitalCallSheetLines(fixture, "c", new Date("2026-12-12T14:30:00Z"), tz);
-    expect(callLines[0]).toBe("Last check: 2–3 cm at Yesterday 11:01 PM (189 lb)");
-    expect(callLines[1]).toContain("189 lb");
+    expect(callLines[0]).toBe("Last check: 2–3 cm at Yesterday 11:01 PM (189.0 lb)");
+    expect(callLines[1]).toContain("189.0 lb");
     const blankSheet = callSheet([], { week: 40, day: 2 }, new Date("2026-12-12T14:30:00Z"), tz);
     const text = callSheetText(blankSheet, "", undefined, callLines);
     expect(text).toContain("Pregnancy: 40 weeks 2 days");
-    expect(text).toContain("Last check: 2–3 cm at Yesterday 11:01 PM (189 lb)");
+    expect(text).toContain("Last check: 2–3 cm at Yesterday 11:01 PM (189.0 lb)");
     expect(text).toContain("Hospital visit 1:");
   });
 

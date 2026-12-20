@@ -60,6 +60,20 @@ const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === t
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.toast.mockImplementation(() => mock.dismiss); mock.ids = 0; mock.params = { id: "remade" }; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it.each([false, true])("edits a metric growth record in US units with a length change of %s", async (changeLength) => {
+  const data = { weight: 3.01, weight_unit: "kg", length: 51, length_unit: "cm", head: 34.3, head_unit: "cm" } as const;
+  const growth = { ...remade, id: "growth", title: "Growth", data };
+  const b = setup([growth]);
+  b.units = "us";
+  mock.params = { id: "growth" };
+  await act(async () => { renderer = create(React.createElement(Edit)); });
+  const fields = all("LogFields")[0].props;
+  expect(fields.start).toMatchObject({ weightUnit: "lb", lb: "6", oz: "10.2", lengthUnit: "in", length: "20.08", headUnit: "in" });
+  if (changeLength) await act(async () => { fields.onChange({ ...fields.start, length: "21" }); });
+  await act(async () => { await all("Button").find((n) => n.props.title === "Save changes")!.props.onPress(); });
+  expect(b.records.find((row: BabyRecord) => row.id === growth.id)?.data).toEqual(changeLength ? { ...data, length: 53.3 } : data);
+});
+
 it("editing a going-home weight made again keeps it the going-home weight, so At birth stays the birth's (D4 review round 2)", async () => {
   const b = setup([remade]);
   await act(async () => { renderer = create(React.createElement(Edit)); });

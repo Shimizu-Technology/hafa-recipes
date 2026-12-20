@@ -2941,11 +2941,11 @@ describe("hospital call sheet preview (#1113)", () => {
     // On screen: authorized check, visit, discharge, and own private water; never partner private
     const screenText = words();
     expect(screenText).toContain("Water broke: 11:00 AM, gush, clear or pale");
-    expect(screenText).toContain("Last check: 2–3 cm at 9:00 AM (60% effaced, -1 station, 185 lb)");
+    expect(screenText).toContain("Last check: 2–3 cm at 9:00 AM (60% effaced, -1 station, 185.0 lb)");
     expect(screenText).toContain("Hospital visit 1:");
     expect(screenText).not.toContain("green");
     expect(screenText).not.toContain("8 cm");
-    expect(screenText).not.toContain("210 lb");
+    expect(screenText).not.toContain("210.0 lb");
 
     // Opening Copy preview starts every detail unchecked and never copies until explicitly confirmed
     await expectNothingAboveMoves(renderer!, () => button("Copy")[0], async () => { button("Copy")[0].props.onPress(); });
@@ -2963,7 +2963,7 @@ describe("hospital call sheet preview (#1113)", () => {
     const defaultPreview = String(previewBox().props.accessibilityLabel).replace(/^Outgoing text preview\. /, "");
     expect(defaultPreview).not.toContain("Water broke");
     expect(defaultPreview).not.toContain("Last check");
-    expect(defaultPreview).not.toContain("185 lb");
+    expect(defaultPreview).not.toContain("185.0 lb");
     expect(defaultPreview).not.toContain("Hospital visit 1");
     expect(defaultPreview).not.toContain("Return when 5 min apart");
 
@@ -2973,7 +2973,7 @@ describe("hospital call sheet preview (#1113)", () => {
     const selectedPreview = String(previewBox().props.accessibilityLabel).replace(/^Outgoing text preview\. /, "");
     expect(selectedPreview).toContain("Water broke: 11:00 AM, gush, clear or pale");
     expect(selectedPreview).toContain("Check: 2–3 cm at 9:00 AM (60% effaced, -1 station)");
-    expect(selectedPreview).not.toContain("185 lb");
+    expect(selectedPreview).not.toContain("185.0 lb");
 
     await act(async () => { await button("Copy text")[0].props.onPress(); });
     expect(scope.copy.mock.lastCall![0]).toBe(selectedPreview);
@@ -3291,7 +3291,7 @@ describe("her private checks on the call sheet (#1114)", () => {
     ] };
     await mount();
     expect(words()).toContain("Last check: 2 cm");
-    expect(words()).not.toMatch(/Last check: 10:00 AM|190 lb/);
+    expect(words()).not.toMatch(/Last check: 10:00 AM|190\.0 lb/);
   });
 
   it("keeps a newer visible shared weight ahead of older private dilation", async () => {
@@ -3302,7 +3302,7 @@ describe("her private checks on the call sheet (#1114)", () => {
     ] };
     await mount();
     expect(words()).not.toContain("Last check: 7 cm");
-    expect(words()).toMatch(/Last check: [^\n]*175 lb/);
+    expect(words()).toMatch(/Last check: [^\n]*175\.0 lb/);
     expect(words()).toContain("7 cm at 9:00 AM · Only you");
   });
 
@@ -3329,14 +3329,14 @@ describe("her private checks on the call sheet (#1114)", () => {
     ] };
     await mount();
     expect(words()).toContain("Last check: 7 cm at 10:00 AM · Only you");
-    expect(words()).not.toMatch(/Last check: 2 cm|190 lb/);
+    expect(words()).not.toMatch(/Last check: 2 cm|190\.0 lb/);
     await openCopyPreview();
     const earlier = previewChoices().find(c => c.props.label === "Check");
     expect(earlier).toBeDefined();
     await act(async () => earlier!.props.onPress());
     await act(async () => { await button("Copy text")[0].props.onPress(); });
     expect(scope.copy.mock.lastCall![0]).toContain("Check: 2 cm");
-    expect(scope.copy.mock.lastCall![0]).not.toMatch(/Last check|7 cm|190 lb|Only you/);
+    expect(scope.copy.mock.lastCall![0]).not.toMatch(/Last check|7 cm|190\.0 lb|Only you/);
   });
 
   it("shows hers on screen under its visit, never the other parent's, and leaves both out of Copy and Share", async () => {
@@ -3351,14 +3351,14 @@ describe("her private checks on the call sheet (#1114)", () => {
     expect(screen).toContain("Check (visit 1): 7 cm at 10:00 AM · Only you");
     expect(screen).toContain("Check: 7 cm at 11:00 AM · Only you");
     expect(screen).toContain("Hospital visit 1: checked in 9:00 AM");
-    expect(screen).not.toMatch(/9 cm|190 lb/);
+    expect(screen).not.toMatch(/9 cm|190\.0 lb/);
 
     await openCopyPreview();
     expect(previewChoices().map((c) => c.props.label)).toEqual(["Hospital visit 1"]);
     for (const choice of previewChoices()) await act(async () => choice.props.onPress());
     await act(async () => { await button("Copy text")[0].props.onPress(); });
     expect(scope.copy.mock.lastCall![0]).toContain("Hospital visit 1: checked in 9:00 AM");
-    expect(scope.copy.mock.lastCall![0]).not.toMatch(/7 cm|9 cm|190 lb|Only you/);
+    expect(scope.copy.mock.lastCall![0]).not.toMatch(/7 cm|9 cm|190\.0 lb|Only you/);
   });
 
   it("says when hers are hidden for a sync, and shows nothing private to a caregiver", async () => {

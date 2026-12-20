@@ -1,4 +1,4 @@
-import { displayMeasure, type DisplayUnits } from "./units";
+import { displayAdultWeight, type DisplayUnits } from "./units";
 import { birthEntries, birthWords } from "./growth-chart";
 import { contactWords } from "./contacts";
 import type { CareContact } from "./models";
@@ -556,7 +556,7 @@ export function logCounts(logs: BabyRecord[]) {
 export const ownReading = (row: BabyRecord, units?: DisplayUnits) => {
   const d = row.data as LogData;
   if (typeof d.value !== "number") return row.title;
-  return units && d.label === "My weight" ? displayMeasure("weight", d.value, d.unit, units) : `${d.value}${d.unit ? ` ${d.unit}` : ""}`;
+  return d.label === "My weight" ? displayAdultWeight(d.value, d.unit, units) : `${d.value}${d.unit ? ` ${d.unit}` : ""}`;
 };
 
 /** CDC's figures are for newborns, so the line is only on a page that ends before the baby is 4 weeks old. */

@@ -55,6 +55,20 @@ describe("the birth record (#986)", () => {
     expect(m.toast).toHaveBeenCalledWith("Birth record saved.");
     expect(m.back).toHaveBeenCalled();
   });
+  it("keeps a 3010 g going-home weight intact when opened in US units or when switching units", async () => {
+    setup("parent", { ...born, details: { ...born.details, hospital: { discharge_weight_g: 3010 } } });
+    m.baby.units = "us";
+    await mount();
+    const fields = () => all("HospitalFields")[0].props;
+    expect(fields()).toMatchObject({ unit: "imperial", form: { lb: "6", oz: "10.2" } });
+    await act(async () => { fields().onWeightUnitChange("grams"); });
+    expect(fields()).toMatchObject({ unit: "grams", form: { g: "3010" } });
+    await act(async () => { fields().onWeightUnitChange("imperial"); });
+    await act(async () => { fields().onChange({ notes: "Packed the papers." }); });
+    await save();
+    expect(m.baby.state.outbox[0].details.hospital).toEqual({ notes: "Packed the papers." });
+    expect(withPendingBirths(m.baby.state).bootstrap!.children[0].details?.hospital?.discharge_weight_g).toBe(3010);
+  });
   it("shows the papers first, on the birth record once there is one, or on a new one with the same id each time", async () => {
     await mount();
     const first = all("VisitPapers")[0].props;

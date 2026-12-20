@@ -158,7 +158,7 @@ export function measuredOn(rows: readonly BabyRecord[], child: { id: string; bir
     const months = ageMonths(child.birth_date, day), metric = toMetric(value, unit), onChart = (!today || profileDay <= today) && months >= 0 && months <= lastMonth;
     const selected = units ? displayChartUnit(measure, units) : unit;
     points.push({ record, ...(isGoingHome(record) ? { goingHome: true } : {}), day, months, metric, shown: selected === unit ? value : fromMetric(metric, selected), unit: selected, onChart,
-      text: units ? displayMeasure(measure, value, unit, units) : measure === "weight" ? weightText(value, unit) : `${value} ${unit}`,
+      text: units ? displayMeasure(measure, value, unit, units, birthDay(child, day, record)) : measure === "weight" ? weightText(value, unit) : `${value} ${unit}`,
       percentile: sex && onChart ? percentile(sex, measure, months, metric) : null });
   }
   points.sort((a, b) => a.months - b.months || Date.parse(a.record!.occurred_at) - Date.parse(b.record!.occurred_at));

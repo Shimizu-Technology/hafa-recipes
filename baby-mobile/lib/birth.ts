@@ -1,4 +1,4 @@
-import { displayMeasure, gramsFromPounds, inches, poundsFromGrams, storedCm, storedGrams, type DisplayUnits, type LengthUnit } from "./units";
+import { displayMeasure, gramsFromPounds, inches, metricWeightInputHint, metricWeightNumber, poundsFromGrams, storedCm, storedGrams, type DisplayUnits, type LengthUnit } from "./units";
 import type { BabyRecord, BirthDetails, Child, EditorDraft, HospitalDelta, HospitalDetails, RecordData } from "./models";
 import { isCustomFirst, isMoment } from "./moments";
 import { recordDay, zonedInstant } from "./tracker";
@@ -19,7 +19,7 @@ export function birthParts(iso: string, timeZone: string | null | undefined, tim
 export function gramsFrom(lb: string, oz: string): number | null | "invalid" {
   const pounds = lb.trim(), ounces = oz.trim().replace(",", ".");
   if (!pounds && !ounces) return null;
-  if ((pounds && !/^\d{1,2}$/.test(pounds)) || (ounces && !/^\d{1,2}(\.\d{1,2})?$/.test(ounces))) return "invalid";
+  if ((pounds && !/^\d{1,2}$/.test(pounds)) || (ounces && !/^(\d{1,2}(\.\d{1,2})?|\.\d{1,2})$/.test(ounces))) return "invalid";
   if (Number(ounces || 0) >= 16) return "invalid";
   const grams = gramsFromPounds(Number(pounds || 0), Number(ounces || 0));
   return grams >= 100 && grams <= 10000 ? grams : "invalid";
@@ -44,15 +44,22 @@ function decimal(text: string) {
   return /^(\d+\.?\d*|\.\d+)$/.test(value) ? Number(value) : NaN;
 }
 
-export const birthWeightOptions = [
+export const birthWeightOptions: { label: string; value: BirthMeasures["unit"] }[] = [
   { label: "g", value: "grams" }, { label: "kg", value: "metric" }, { label: "lb & oz", value: "imperial" },
 ];
 export const lengthOptions = [{ label: "cm", value: "cm" }, { label: "in", value: "in" }];
 export const birthLengthUnit = (unit: BirthMeasures["unit"]): LengthUnit => unit === "imperial" ? "in" : "cm";
 
 function metricGrams(form: { kg: string; g?: string }, unit: BirthMeasures["unit"]) {
-  const inGrams = unit === "grams", value = decimal(inGrams ? form.g ?? "" : form.kg);
-  return value === null ? null : storedGrams(value, inGrams ? "g" : "kg");
+  const inputUnit = unit === "grams" ? "g" : "kg", value = metricWeightNumber(form[inputUnit] ?? "", inputUnit);
+  return value === null ? null : storedGrams(value, inputUnit);
+}
+
+function birthWeightError(form: { kg: string; g?: string }, unit: BirthMeasures["unit"], grams: number | "invalid", label: string) {
+  if (unit === "imperial") return `Check the ${label}: pounds, and ounces under 16. Or leave it blank.`;
+  const inputUnit = unit === "grams" ? "g" : "kg";
+  if (Number.isNaN(grams) && form[inputUnit]?.includes(",")) return `Check the ${label}. ${metricWeightInputHint(inputUnit)}`;
+  return `Check the ${label}: ${unit === "grams" ? "100 to 10,000 g" : "0.1 to 10 kg"}. Or leave it blank.`;
 }
 
 /** The profile keeps grams and centimetres. Growth takes the same values in kg and cm. */
@@ -60,8 +67,7 @@ export function birthMeasured(form: BirthMeasures): { grams: number | null; cm: 
   const typed = form.unit === "imperial" ? gramsFrom(form.lb, form.oz) : metricGrams(form, form.unit),
     grams = form.grams ?? typed, growth: Record<string, unknown> = {};
   if (grams !== null && !(typeof grams === "number" && grams >= 100 && grams <= 10000))
-    return { error: form.unit === "imperial" ? "Check the weight: pounds, and ounces under 16. Or leave it blank."
-      : `Check the weight: ${form.unit === "grams" ? "100 to 10,000 g" : "0.1 to 10 kg"}. Or leave it blank.` };
+    return { error: birthWeightError(form, form.unit, grams, "weight") };
   if (grams !== null) Object.assign(growth, { weight: grams / 1000, weight_unit: "kg" });
   const lengthUnit = form.lengthUnit ?? birthLengthUnit(form.unit), headUnit = form.headUnit ?? birthLengthUnit(form.unit),
     length = decimal(form.length), head = decimal(form.head),
@@ -155,8 +161,7 @@ export function hospitalRead(form: HospitalForm, unit: BirthMeasures["unit"]): {
   if (grams === null) {
     const typed = unit === "imperial" ? gramsFrom(form.lb, form.oz) : metricGrams(form, unit);
     if (typed !== null && !(typeof typed === "number" && typed >= 100 && typed <= 10000))
-      return { error: unit === "imperial" ? "Check the going-home weight: pounds, and ounces under 16. Or leave it blank."
-        : `Check the going-home weight: ${unit === "grams" ? "100 to 10,000 g" : "0.1 to 10 kg"}. Or leave it blank.` };
+      return { error: birthWeightError(form, unit, typed, "going-home weight") };
     grams = typed;
   }
   if (grams !== null) h.discharge_weight_g = grams;

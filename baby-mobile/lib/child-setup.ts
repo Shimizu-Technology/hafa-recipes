@@ -1,5 +1,5 @@
 import { birthLengthUnit, weightBoxes } from "./birth";
-import { gramsFromPounds, inches, storedCm, storedGrams, type DisplayUnits, type LengthUnit } from "./units";
+import { gramsFromPounds, inches, metricWeightInputHint, metricWeightNumber, storedCm, storedGrams, type DisplayUnits, type LengthUnit } from "./units";
 import { ApiError, rosterRefusal } from "./api";
 import { friendlyDate } from "./care-format";
 import { newestFirst } from "./feed-reducer";
@@ -30,7 +30,7 @@ export function lengthField(cm: number | null | undefined, unit: MeasureUnit, le
 }
 function typedGrams(form: Pick<ChildForm, "unit" | "lb" | "oz" | "kg" | "g">) {
   if (form.unit !== "imperial") {
-    const unit = form.unit === "grams" ? "g" : "kg", value = amount(form[unit] ?? "");
+    const unit = form.unit === "grams" ? "g" : "kg", value = metricWeightNumber(form[unit] ?? "", unit);
     return value === null ? null : storedGrams(value, unit);
   }
   const lb = amount(form.lb), oz = amount(form.oz);
@@ -147,8 +147,12 @@ export function shownForm(child: Child | undefined, edits: ChildEdits, today: Da
 /** A measure she touched that can't be saved. One she didn't isn't hers to fix just for opening the screen. */
 export function measureProblem(form: ChildForm, touched: readonly ChildField[]) {
   const grams = gramsOf(form), cm = cmOf(form);
-  if (touched.includes("weight") && grams !== null && !(grams >= measure.minGrams && grams <= measure.maxGrams))
+  if (touched.includes("weight") && grams !== null && !(grams >= measure.minGrams && grams <= measure.maxGrams)) {
+    const unit = form.unit === "grams" ? "g" : "kg";
+    if (form.unit !== "imperial" && Number.isNaN(grams) && form[unit]?.includes(","))
+      return `Check the birth weight. ${metricWeightInputHint(unit)}`;
     return `Check the birth weight. Use ${form.unit === "imperial" ? "up to 22 lb, with ounces under 16" : form.unit === "grams" ? "100 to 10,000 g" : "0.1 to 10 kg"}.`;
+  }
   if (touched.includes("length") && cm !== null && !(cm >= measure.minCm && cm <= measure.maxCm))
     return (form.lengthUnit ?? birthLengthUnit(form.unit)) === "in" ? "Check the birth length. Use 6 to 31 in." : "Check the birth length. Use 15 to 80 cm.";
   return "";

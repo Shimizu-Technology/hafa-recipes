@@ -1500,7 +1500,7 @@ export default function Edit() {
       {draft.kind === "question" && !draft.existing && <QuestionVisit draft={draft} change={change} child={params.child ?? (startsForAll ? undefined : params.startFor)} restored={restored.current || startsForAll} />}
       {writing && <Button variant="ghost" title={showDetails ? "Hide optional details" : "Add photo, title or details"} onPress={() => setShowDetails(!showDetails)} />}
       {detailsOnly && showDetails && whoShown}
-      {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title)} onChange={(form) => logForm(form, draft.data)} />}
+      {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title, b.units)} onChange={(form) => logForm(form, draft.data)} />}
       {!isLog && draft.kind !== "contraction" && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (
         <Field
           label={["feeding", "sleep", "diaper"].includes(draft.kind) ? "Label (optional)" : writing ? "Title (optional)" : draft.kind === "milestone" ? "What was it?" : "Title"}

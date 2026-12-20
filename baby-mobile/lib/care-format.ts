@@ -1,4 +1,4 @@
-import { asCm, asGrams, displayMeasure, gramsPerPound, inches, poundsText, splitPounds, type DisplayUnits } from "./units";
+import { asCm, asGrams, displayAdultWeight, displayMeasure, gramsPerPound, inches, poundsText, splitPounds, type DisplayUnits } from "./units";
 import { kindName, type Child, type Kind, type RecordData } from "./models";
 import { addDays, clockIn, keyDate, recordDay } from "./tracker";
 
@@ -225,7 +225,7 @@ export function careSummary(kind: Kind, data: RecordData, occurredAt: string, no
   if (kind === "medicine") return [kindName.medicine, d.name, d.dose].filter(Boolean).join(" · ");
   if (kind === "temperature") return [kindName.temperature, finite(d.value) && `${d.value} °${d.unit === "c" ? "C" : "F"}`, methodWords[d.method as "armpit"]].filter(Boolean).join(" · ");
   if (kind === "growth") return [kindName.growth, growthWords(d, units)].filter(Boolean).join(" · ");
-  if (kind === "custom" && finite(d.value)) return [d.label ?? kindName.custom, units && d.label === "My weight" ? displayMeasure("weight", d.value, d.unit, units) : `${d.value}${d.unit ? ` ${d.unit}` : ""}`].join(" · ");
+  if (kind === "custom" && finite(d.value)) return [d.label ?? kindName.custom, d.label === "My weight" ? displayAdultWeight(d.value, d.unit, units) : `${d.value}${d.unit ? ` ${d.unit}` : ""}`].join(" · ");
   return "";
 }
 

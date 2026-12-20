@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { View, useWindowDimensions } from "react-native";
-import type { BirthMeasures, HospitalForm } from "../lib/birth";
+import { birthWeightOptions, type BirthMeasures, type HospitalForm } from "../lib/birth";
 import { DateField } from "./date-field";
 import { Button, Chips, Choice, Copy, Field } from "./ui";
 
@@ -11,8 +11,8 @@ const bloodTypes = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
  * answer again clears it. The going-home weight is in the screen's units. The Birth record passes `hepBRow` in place of
  * the Hep B tick and `weightNote` under the weight; the birth screen passes neither, so it draws as it always has.
  */
-export function HospitalFields({ form, unit, onChange, hepBRow, weightNote }: { form: HospitalForm; unit: BirthMeasures["unit"]; onChange: (change: Partial<HospitalForm>) => void;
-  hepBRow?: ReactNode; weightNote?: ReactNode }) {
+export function HospitalFields({ form, unit, onChange, onWeightUnitChange, hepBRow, weightNote }: { form: HospitalForm; unit: BirthMeasures["unit"]; onChange: (change: Partial<HospitalForm>) => void;
+  onWeightUnitChange?: (unit: BirthMeasures["unit"]) => void; hepBRow?: ReactNode; weightNote?: ReactNode }) {
   const { fontScale } = useWindowDimensions(),
     pair = { flexDirection: fontScale >= 1.3 ? "column" as const : "row" as const, gap: 12 }, half = { flex: 1, flexBasis: "auto" as const },
     toggle = <K extends "delivery" | "blood" | "hearing">(key: K, value: string) => onChange({ [key]: form[key] === value ? "" : value } as Partial<HospitalForm>);
@@ -43,10 +43,17 @@ export function HospitalFields({ form, unit, onChange, hepBRow, weightNote }: { 
       <Chips label="Hearing test" value={form.hearing ?? ""} onChange={(value) => toggle("hearing", value)}
         options={[{ label: "Passed", value: "passed" }, { label: "Needs a recheck", value: "recheck" }]} />
     </View>
-    {unit === "imperial" ? <View style={pair}>
-      <View style={half}><Field label="Going-home weight, lb" value={form.lb} onChange={(lb) => onChange({ lb, grams: null })} numeric maxLength={2} /></View>
-      <View style={half}><Field label="and oz" value={form.oz} onChange={(oz) => onChange({ oz, grams: null })} numeric maxLength={4} /></View>
-    </View> : <Field label={unit === "grams" ? "Going-home weight, g" : "Going-home weight, kg"} value={(unit === "grams" ? form.g : form.kg) ?? ""} onChange={(value) => onChange({ [unit === "grams" ? "g" : "kg"]: value, grams: null })} numeric maxLength={5} />}
+    <View style={{ gap: 8 }}>
+      {onWeightUnitChange && <>
+        <Copy kind="small">Going-home weight unit</Copy>
+        <Chips label="Going-home weight unit" value={unit} options={birthWeightOptions}
+          onChange={(value) => onWeightUnitChange(value as BirthMeasures["unit"])} />
+      </>}
+      {unit === "imperial" ? <View style={pair}>
+        <View style={half}><Field label="Going-home weight, lb" value={form.lb} onChange={(lb) => onChange({ lb, grams: null })} numeric maxLength={2} /></View>
+        <View style={half}><Field label="and oz" value={form.oz} onChange={(oz) => onChange({ oz, grams: null })} numeric maxLength={5} /></View>
+      </View> : <Field label={unit === "grams" ? "Going-home weight, g" : "Going-home weight, kg"} value={(unit === "grams" ? form.g : form.kg) ?? ""} onChange={(value) => onChange({ [unit === "grams" ? "g" : "kg"]: value, grams: null })} numeric maxLength={6} />}
+    </View>
     {weightNote}
     <DateField label="Day you went home" value={form.home} dateOnly optional maximumDate={new Date()} onChange={(home) => onChange({ home })} />
     {!!form.home && <Button variant="ghost" title="Remove the day" onPress={() => onChange({ home: null })} />}

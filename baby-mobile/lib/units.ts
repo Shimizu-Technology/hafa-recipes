@@ -2,19 +2,50 @@ export type DisplayUnits = "metric" | "us";
 export type WeightUnit = "g" | "kg" | "lb";
 export type LengthUnit = "cm" | "in";
 
+const usRegions = new Set(["US", "GU", "PR", "VI", "AS", "MP", "UM"]);
+
 export function defaultDisplayUnits(locale = Intl.NumberFormat().resolvedOptions().locale): DisplayUnits {
-  return /^(?:[a-z]{2,3})(?:-[a-z]{4})?-US(?:-|$)/i.test(locale) ? "us" : "metric";
+  const tag = locale.trim().replaceAll("_", "-");
+  const region = /^(?:[a-z]{2,3})(?:-[a-z]{4})?-([a-z]{2})(?:-|$)/i.exec(tag)?.[1]?.toUpperCase() ?? tag;
+  return usRegions.has(region) ? "us" : "metric";
 }
 
 export const gramsPerPound = 453.59237;
 export const cmPerInch = 2.54;
 export const roundTo = (value: number, places: number) => Number(value.toFixed(places));
 export const asGrams = (value: number, unit: WeightUnit) => value * (unit === "lb" ? gramsPerPound : unit === "kg" ? 1000 : 1);
+export const adultWeightUnit = (units: DisplayUnits) => units === "us" ? "lb" : "kg";
+export function displayAdultWeight(value: number, unit: unknown, units?: DisplayUnits) {
+  if (unit !== "kg" && unit !== "lb") return typeof unit === "string" && unit ? `${value} ${unit}` : String(value);
+  const target = units ? adultWeightUnit(units) : unit;
+  const amount = target === unit ? value : asGrams(value, unit) / (target === "lb" ? gramsPerPound : 1000);
+  return `${amount.toFixed(1)} ${target}`;
+}
 export const asCm = (value: number, unit: LengthUnit) => unit === "in" ? value * cmPerInch : value;
 export const storedGrams = (value: number, unit: WeightUnit) => Math.round(asGrams(value, unit));
 export const storedCm = (value: number, unit: LengthUnit) => Math.round(asCm(value, unit) * 10) / 10;
 export const inches = (cm: number, step: 0.1 | 0.25 = 0.1) =>
   step === 0.25 ? Math.round(cm / cmPerInch * 4) / 4 : Math.round(cm / cmPerInch * 10) / 10;
+
+/** A comma before three digits can be a decimal or a grouping separator. Use the device locale to tell. */
+export function metricWeightNumber(text: string, unit: "g" | "kg", locale?: string) {
+  const input = text.trim();
+  if (!input) return null;
+  if (/^\d+,\d{3}$/.test(input)) {
+    const format = Intl.NumberFormat(locale);
+    if (unit === "g") {
+      const groupsWithComma = format.formatToParts(10000).some((part) => part.type === "group" && part.value === ",");
+      return groupsWithComma && /^\d{1,3},\d{3}$/.test(input) ? Number(input.replace(",", "")) : NaN;
+    }
+    if (!format.formatToParts(1.1).some((part) => part.type === "decimal" && part.value === ",")) return NaN;
+  }
+  const decimal = input.replace(",", ".");
+  return /^(\d+\.?\d*|\.\d+)$/.test(decimal) ? Number(decimal) : NaN;
+}
+
+export const metricWeightInputHint = (unit: "g" | "kg") => unit === "g"
+  ? "Enter grams without a thousands separator."
+  : "Try a decimal point, as in 3.402 kg.";
 
 export function splitPounds(pounds: number) {
   // Round total tenths of an ounce before splitting, so 15.95 oz carries into pounds.

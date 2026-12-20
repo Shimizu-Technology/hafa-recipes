@@ -82,7 +82,7 @@ export default function Settings() {
       </SettingsGroup>}
       <View style={{ gap: 8 }}>
         <Copy kind="heading" limit={sectionHeadingLimit}>Units</Copy>
-        <Chips label="Display units" value={b.units} onChange={(choice) => {
+        <Chips label="Display units" value={b.units} disabled={busy} onChange={(choice) => {
           if ((choice === "metric" || choice === "us") && choice !== b.units) void run(() => b.setUnits(choice));
         }} options={[{ value: "metric", label: "Metric (g/kg, cm)" }, { value: "us", label: "US (lb oz, in)" }]} />
       </View>

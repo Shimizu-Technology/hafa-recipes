@@ -1,4 +1,4 @@
-import { displayMeasure, gramsPerPound, type DisplayUnits } from "./units";
+import { displayAdultWeight, gramsPerPound, type DisplayUnits } from "./units";
 import type { BabyRecord, CheckDetails, SentHomeDetails, SentHomeReason } from "./models";
 import { friendlyTime } from "./care-format";
 import { clockIn, keyDate, recordDay } from "./tracker";
@@ -128,12 +128,12 @@ export function stationWords(station?: number) {
   if (typeof station !== "number") return "";
   return `${station > 0 ? `+${station}` : station} station`;
 }
-/** "189 lb" or "85.7 kg", or empty. */
+/** "189.0 lb" or "85.7 kg", or empty. */
 export function maternalWeightWords(weight?: number, unit?: "lb" | "kg", units?: DisplayUnits) {
   if (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0 || !unit) return "";
-  return units ? displayMeasure("weight", weight, unit, units) : `${plainNum(weight)} ${unit}`;
+  return displayAdultWeight(weight, unit, units);
 }
-/** "2–3 cm · 60% effaced · -1 station · 189 lb", omitting anything left out. */
+/** "2–3 cm · 60% effaced · -1 station · 189.0 lb", omitting anything left out. */
 export function checkWords(check?: CheckDetails, units?: DisplayUnits) {
   if (!check) return "";
   return [

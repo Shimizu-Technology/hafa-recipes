@@ -1,7 +1,7 @@
 import type { BabyRecord, Kind, RecordData } from "./models";
 import { kindName } from "./models";
 import { methodWords } from "./care-format";
-import { asCm, asGrams, cmPerInch, poundsFromGrams, splitPounds, storedCm, type DisplayUnits, type WeightUnit } from "./units";
+import { adultWeightUnit, asCm, asGrams, cmPerInch, metricWeightInputHint, metricWeightNumber, poundsFromGrams, splitPounds, storedCm, type DisplayUnits, type WeightUnit } from "./units";
 import { newestFirst } from "./feed-reducer";
 import { trackerById, trackerFor, trackers } from "./trackers";
 
@@ -38,6 +38,7 @@ export function startForm(id: string, rows: readonly BabyRecord[], childId: stri
     const lengthUnit = units === "us" ? "in" : "cm";
     return { ...blank, weightUnit: units === "us" ? "lb" : "g", lengthUnit, headUnit: lengthUnit };
   }
+  if (id === "my_weight" && units) return { ...blank, myWeightUnit: adultWeightUnit(units) };
   const data = (lastLog(rows, id, childId)?.data ?? {}) as Record<string, unknown>,
     // Each from the newest entry that has it, so a head-only entry doesn't reset the others.
     lastUnit = (field: string) => newestOf(rows, id, childId).map((row) => (row.data as Record<string, unknown>)[field]).find(Boolean);
@@ -50,7 +51,7 @@ export function startForm(id: string, rows: readonly BabyRecord[], childId: stri
 
 const text = (value: unknown) => (typeof value === "number" ? String(value) : "");
 /** What a saved entry holds, for its editor. */
-export function formFrom(id: string, data: RecordData, title = ""): LogForm {
+export function formFrom(id: string, data: RecordData, title = "", units?: DisplayUnits): LogForm {
   const d = data as Record<string, any>;
   if (id === "pumping") return { ...blank, side: d.side ?? "both", amount: text(d.amount), amountUnit: d.unit === "ml" ? "ml" : "oz", minutes: text(d.duration_minutes) };
   if (id === "medicine") return { ...blank, name: d.name ?? "", dose: d.dose ?? "" };
@@ -61,9 +62,13 @@ export function formFrom(id: string, data: RecordData, title = ""): LogForm {
   if (id === "blood_pressure") { const [top = "", bottom = ""] = title.split("/"); return { ...blank, top, bottom }; }
   const ounces = typeof d.weight === "number" && d.weight_unit === "lb" ? splitPounds(d.weight) : null;
   const lb = ounces ? String(ounces.lb) : "", oz = ounces ? String(ounces.oz) : "";
-  return { ...blank, weightUnit: d.weight_unit === "kg" ? "kg" : "lb", kg: d.weight_unit === "kg" ? text(d.weight) : "", lb, oz,
+  const stored: LogForm = { ...blank, weightUnit: d.weight_unit === "kg" ? "kg" : "lb", kg: d.weight_unit === "kg" ? text(d.weight) : "", lb, oz,
     ...(ounces === null ? {} : { savedWeight: { value: d.weight, lb, oz } }),
     length: text(d.length), lengthUnit: d.length_unit === "cm" ? "cm" : "in", head: text(d.head), headUnit: d.head_unit === "cm" ? "cm" : "in" };
+  if (id !== "growth" || !units) return stored;
+  const preferred = startForm(id, [], null, units);
+  return changeLengthUnit(changeLengthUnit(changeWeightUnit(stored, preferred.weightUnit),
+    "length", preferred.lengthUnit), "head", preferred.headUnit);
 }
 
 /** "37,5" reads as 37.5, as a phone in another language types it. Empty or not a number is NaN, as is "1,000", which could be either. */
@@ -75,15 +80,22 @@ const same = (a: Pick<LogForm, "lb" | "oz" | "kg" | "g">, b: Pick<LogForm, "lb" 
 
 type WeightFields = Pick<LogForm, "lb" | "oz" | "kg" | "g">;
 function weightInGrams(unit: WeightUnit, fields: WeightFields) {
+  let grams: number;
   if (unit !== "lb") {
-    const input = (fields[unit] ?? "").trim();
-    return input ? asGrams(measured(input, unit === "g" ? 500_000 : 500), unit) : null;
+    const input = fields[unit] ?? "", value = metricWeightNumber(input, unit);
+    if (value === null) return null;
+    if (Number.isNaN(value) && input.includes(",")) throw Error(metricWeightInputHint(unit));
+    if (!(value > 0 && value <= (unit === "g" ? 500_000 : 500))) throw Error("Check that number.");
+    grams = asGrams(value, unit);
+  } else {
+    if (!fields.lb.trim() && !fields.oz.trim()) return null;
+    const lb = fields.lb.trim() ? decimal(fields.lb) : 0, oz = fields.oz.trim() ? decimal(fields.oz) : 0;
+    if (!(lb >= 0)) throw Error("Check the pounds.");
+    if (!(oz >= 0 && oz < 16)) throw Error("Keep the ounces under 16.");
+    grams = asGrams(measured(String(lb + oz / 16), 500), "lb");
   }
-  if (!fields.lb.trim() && !fields.oz.trim()) return null;
-  const lb = fields.lb.trim() ? decimal(fields.lb) : 0, oz = fields.oz.trim() ? decimal(fields.oz) : 0;
-  if (!(lb >= 0)) throw Error("Check the pounds.");
-  if (!(oz >= 0 && oz < 16)) throw Error("Keep the ounces under 16.");
-  return asGrams(measured(String(lb + oz / 16), 500), "lb");
+  if (Math.round(grams) < 1) throw Error("Enter a weight that rounds to at least 1 g.");
+  return grams;
 }
 
 /** Convert from the original typed value while the converted fields are untouched. */
@@ -98,7 +110,9 @@ export function changeWeightUnit(form: LogForm, weightUnit: WeightUnit): LogForm
   const saved = form.savedWeight;
   if (origin.unit === "lb" && saved && saved.lb === origin.text.lb && saved.oz === origin.text.oz)
     grams = asGrams(saved.value, "lb");
-  const { lb, oz } = poundsFromGrams(grams), next = {
+  const { lb, oz } = poundsFromGrams(grams);
+  if (weightUnit === "lb" && lb === 0 && oz === 0) return form;
+  const next = {
     lb: weightUnit === "lb" ? String(lb) : "",
     oz: weightUnit === "lb" ? String(oz) : "",
     kg: weightUnit === "kg" ? String(Math.round(grams) / 1000) : "",
@@ -178,16 +192,17 @@ export function dataFrom(id: string, form: LogForm, base: Record<string, unknown
   }
   const weight = form.typed?.weight, exactWeight = weight && same(weight.shown, weightShown(form)),
     weightUnit = exactWeight ? weight.unit as WeightUnit : form.weightUnit,
-    fields = exactWeight ? weight.text : form, grams = weightInGrams(weightUnit, fields), saved = form.savedWeight;
-  if (grams !== null) {
-    // Older records can be edited without rewriting an unchanged reading.
-    if (weightUnit === "lb" && saved && saved.lb === fields.lb && saved.oz === fields.oz) {
-      made.weight = saved.value;
-      made.weight_unit = "lb";
-    } else if (weightUnit === "kg" && base.weight_unit === "kg" && base.weight === Number(fields.kg.trim().replace(",", "."))) {
-      made.weight = base.weight;
-      made.weight_unit = "kg";
-    } else {
+    fields = exactWeight ? weight.text : form, saved = form.savedWeight;
+  // Keep the original reading even if the input boxes had to round it.
+  if (weightUnit === "lb" && saved && saved.lb === fields.lb && saved.oz === fields.oz) {
+    made.weight = saved.value;
+    made.weight_unit = "lb";
+  } else if (weightUnit === "kg" && base.weight_unit === "kg" && typeof base.weight === "number" && fields.kg === String(base.weight)) {
+    made.weight = base.weight;
+    made.weight_unit = "kg";
+  } else {
+    const grams = weightInGrams(weightUnit, fields);
+    if (grams !== null) {
       made.weight = measured(String(Math.round(grams) / 1000), 500);
       made.weight_unit = "kg";
     }

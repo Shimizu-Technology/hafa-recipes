@@ -47,7 +47,7 @@ export function LogFields({ id, start, autoFocus, focusRef, onChange }: { id: st
   if (id === "feeling") return <Field label="How you’re feeling" value={form.name} maxLength={240} autoFocus={autoFocus} inputRef={focusRef} onChange={(name) => set({ name })} />;
   if (id === "vitamins") return <Field label="What you took" value={form.name} maxLength={240} autoFocus={autoFocus} inputRef={focusRef} onChange={(name) => set({ name })} />;
   if (id === "my_weight") return <>
-    <Field numeric label="Weight" value={form.myWeight} autoFocus={autoFocus} inputRef={focusRef} onChange={(myWeight) => set({ myWeight })} />
+    <Field numeric label={`Weight (${form.myWeightUnit})`} value={form.myWeight} autoFocus={autoFocus} inputRef={focusRef} onChange={(myWeight) => set({ myWeight })} />
     {unit(form.myWeightUnit, [["lb", "lb"], ["kg", "kg"]], (next) => set({ myWeightUnit: next as LogForm["myWeightUnit"] }), "Weight unit")}
     {feedback("weight")}
   </>;

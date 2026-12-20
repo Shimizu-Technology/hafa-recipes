@@ -98,11 +98,11 @@ describe("call-sheet authorization and on-screen display", () => {
       isPrivate: true,
       line: "Water broke: 12:00 PM, gush, clear or pale, mild or no smell",
     });
-    expect(model.hospitalLines.join("\n")).toContain("Last check: 2–3 cm at 10:00 AM (60% effaced, -1 station, 185 lb)");
+    expect(model.hospitalLines.join("\n")).toContain("Last check: 2–3 cm at 10:00 AM (60% effaced, -1 station, 185.0 lb)");
     expect(model.hospitalLines.join("\n")).toContain("Hospital visit 1: checked in 9:00 AM");
     expect(model.hospitalLines.join("\n")).toContain("What they said to do: Return when 5 min apart");
     expect(model.hospitalLines.join("\n")).not.toContain("7 cm");
-    expect(model.hospitalLines.join("\n")).not.toContain("199 lb");
+    expect(model.hospitalLines.join("\n")).not.toContain("199.0 lb");
     expect(model.hospitalLines.join("\n")).not.toContain("Partner private discharge note");
     expect(model.water?.line).not.toContain("green");
   });
@@ -242,7 +242,7 @@ describe("call-sheet opt-in export text", () => {
     expect(base).toContain("Other symptoms: Mild cramping");
     expect(base).not.toContain("Water broke");
     expect(base).not.toContain("Check:");
-    expect(base).not.toContain("185 lb");
+    expect(base).not.toContain("185.0 lb");
     expect(base).not.toContain("Hospital visit");
     expect(base).not.toContain("Walk and rest");
   });
@@ -260,22 +260,22 @@ describe("call-sheet opt-in export text", () => {
     // Check only: excludes maternal weight
     const checkOnly = callSheetExportText(blankSheet(), "", model, new Set([byKind("check")]));
     expect(checkOnly).toContain("Check: 2–3 cm at 10:00 AM (60% effaced, -1 station)");
-    expect(checkOnly).not.toContain("185 lb");
+    expect(checkOnly).not.toContain("185.0 lb");
 
     // Check + weight: check line omits weight; weight exports as standalone chosen line
     const checkAndWeight = callSheetExportText(blankSheet(), "", model, new Set([byKind("check"), byKind("weight")]));
     expect(checkAndWeight).toContain("Check: 2–3 cm at 10:00 AM (60% effaced, -1 station)");
-    expect(checkAndWeight).not.toContain("2–3 cm at 10:00 AM (60% effaced, -1 station, 185 lb)");
-    expect(checkAndWeight).toContain("Maternal weight: 185 lb (10:00 AM)");
+    expect(checkAndWeight).not.toContain("2–3 cm at 10:00 AM (60% effaced, -1 station, 185.0 lb)");
+    expect(checkAndWeight).toContain("Maternal weight: 185.0 lb (10:00 AM)");
 
     // Weight alone: renders standalone line so checking weight visibly changes preview
     const weightOnly = callSheetExportText(blankSheet(), "", model, new Set([byKind("weight")]));
-    expect(weightOnly).toContain("Maternal weight: 185 lb (10:00 AM)");
+    expect(weightOnly).toContain("Maternal weight: 185.0 lb (10:00 AM)");
 
     // Visit only: excludes weight and discharge instructions
     const visitOnly = callSheetExportText(blankSheet(), "", model, new Set([byKind("visit")]));
     expect(visitOnly).toContain("Hospital visit 1: checked in 9:00 AM, 2–3 cm, 60% effaced, -1 station, sent home 11:00 AM (not dilated enough)");
-    expect(visitOnly).not.toContain("185 lb");
+    expect(visitOnly).not.toContain("185.0 lb");
     expect(visitOnly).not.toContain("Walk and rest");
 
     // Visit + discharge: appends discharge instructions
@@ -298,14 +298,14 @@ describe("call-sheet opt-in export text", () => {
     ];
     const multiModel = buildCallSheetModel(multiVisit, child, parentBootstrap(), "parent-a", NOW, TZ);
     // On-screen display still shows authorized content including weights
-    expect(multiModel.hospitalLines.join("\n")).toContain("180 lb");
-    expect(multiModel.hospitalLines.join("\n")).toContain("185 lb");
+    expect(multiModel.hospitalLines.join("\n")).toContain("180.0 lb");
+    expect(multiModel.hospitalLines.join("\n")).toContain("185.0 lb");
 
     // Selecting Visit 1 + Maternal weight exports Visit 1 without 180 lb and exports standalone 185 lb
     const exportedMulti = callSheetExportText(blankSheet(), "", multiModel, new Set(["visit:v1-in", "weight:v2-chk"]));
     expect(exportedMulti).toContain("Hospital visit 1:");
-    expect(exportedMulti).not.toContain("180 lb");
-    expect(exportedMulti).toContain("Maternal weight: 185 lb");
+    expect(exportedMulti).not.toContain("180.0 lb");
+    expect(exportedMulti).toContain("Maternal weight: 185.0 lb");
 
     // Same visit with two checks of differing weights: 178 lb earlier, 184 lb later
     const sameVisit: BabyRecord[] = [
@@ -316,8 +316,8 @@ describe("call-sheet opt-in export text", () => {
     const sameModel = buildCallSheetModel(sameVisit, child, parentBootstrap(), "parent-a", NOW, TZ);
     const exportedSame = callSheetExportText(blankSheet(), "", sameModel, new Set(["visit:sv-in", "weight:sv-chk2"]));
     expect(exportedSame).toContain("Hospital visit 1:");
-    expect(exportedSame).not.toContain("178 lb");
-    expect(exportedSame).toContain("Maternal weight: 184 lb");
+    expect(exportedSame).not.toContain("178.0 lb");
+    expect(exportedSame).toContain("Maternal weight: 184.0 lb");
   });
 });
 

@@ -7,7 +7,7 @@ import { addMutation } from "../lib/outbox";
 import { messageFor } from "../lib/models";
 import { canChangeBaby, familySpaces, startsShared } from "../lib/spaces";
 import { startingUnit } from "../lib/child-setup";
-import { birthMoments, birthRecords, birthWeightOptions, hospitalEdit, hospitalForm, hospitalIn, hospitalRead, hospitalReverse, newBirthRecord, type BirthMeasures, type HospitalForm } from "../lib/birth";
+import { birthMoments, birthRecords, hospitalEdit, hospitalForm, hospitalIn, hospitalRead, hospitalReverse, newBirthRecord, type HospitalForm } from "../lib/birth";
 import { HospitalFields } from "@/components/hospital-fields";
 import { VisitPapers } from "@/components/visit-papers";
 import { keepEvents } from "@/lib/use-events";
@@ -18,7 +18,7 @@ import { RecordRow } from "@/components/record-row";
 import { BirthTimeline } from "@/components/birth-day";
 import { goingHomeRow, hepBShot, ownHepB, reconcileBirth } from "../lib/birth-sync";
 import { deleteWithUndo } from "../components/record-menu";
-import { Button, Chips, Choice, Copy, Grouped, Loading, Notice, Screen, tap, useToast } from "@/components/ui";
+import { Button, Choice, Copy, Grouped, Loading, Notice, Screen, tap, useToast } from "@/components/ui";
 
 /**
  * The birth record, from the baby's profile: what's on the hospital papers, to add or change after the birth screen.
@@ -134,13 +134,13 @@ export default function BirthRecord() {
       <Button secondary size="lg" icon="time-outline" title="Add or change the birth day" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />
     </View>
     <Copy kind="heading">What the papers say</Copy>
-    <Chips label="Going-home weight unit" value={unit} options={birthWeightOptions} onChange={(value) => {
-      const read = hospitalRead(form, unit), next = value as BirthMeasures["unit"];
-      if ("error" in read) return toast(read.error);
-      setForm(hospitalIn(form, unit, next));
-      setUnit(next);
-    }} />
-    <HospitalFields form={form} unit={unit} onChange={(change) => setForm((current) => ({ ...current, ...change }))} hepBRow={hepBRow} weightNote={weightNote} />
+    <HospitalFields form={form} unit={unit} onChange={(change) => setForm((current) => ({ ...current, ...change }))}
+      onWeightUnitChange={(next) => {
+        const read = hospitalRead(form, unit);
+        if ("error" in read) return toast(read.error);
+        setForm(hospitalIn(form, unit, next));
+        setUnit(next);
+      }} hepBRow={hepBRow} weightNote={weightNote} />
     {/* Last, since they can arrive after the page opens: nothing she can see moves when they do (UI-07). */}
     <BirthDayMoments child={child} />
   </Screen>;
