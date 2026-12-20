@@ -58,7 +58,7 @@ async def save_token(db, credential, record, push_token, environment):
                     record_id=record.id, created_at=moment, sent_revision=1 if untouched else 0)
         db.add(row)
     if row.push_token != push_token:
-        row.push_token, row.attempts, row.retry_at = push_token, 0, moment
+        row.push_token, row.attempts, row.retry_at, row.lease_token = push_token, 0, moment, None
     row.space_id, row.child_id, row.generation = credential.space_id, credential.child_id, credential.generation
     row.apns_environment, row.updated_at, row.expires_at = environment, moment, moment + TOKEN_TTL
     if row.sent_revision != record.revision:

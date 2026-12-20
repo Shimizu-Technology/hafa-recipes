@@ -85,8 +85,8 @@ class ApnsSender:
             key = settings.apns_private_key.get_secret_value().strip()
             if "BEGIN" not in key:
                 key = base64.b64decode(key).decode()
-            self.signed = jwt.encode({"iss": settings.apns_team_id, "iat": int(moment.timestamp())},
-                                     key.replace("\\n", "\n"), algorithm="ES256", headers={"kid": settings.apns_key_id})
+            self.signed = jwt.encode({"iss": settings.apns_team_id.strip(), "iat": int(moment.timestamp())},
+                                     key.replace("\\n", "\n"), algorithm="ES256", headers={"kid": settings.apns_key_id.strip()})
             self.signed_at = moment
         return self.signed
 
@@ -97,7 +97,7 @@ class ApnsSender:
             headers={
                 "authorization": f"bearer {self.provider_token()}", "apns-push-type": "liveactivity",
                 "content-type": "application/json",
-                "apns-topic": security.get_settings().apns_topic, "apns-priority": "10",
+                "apns-topic": security.get_settings().apns_topic.strip(), "apns-priority": "10",
                 "apns-expiration": str(int((now() + EXPIRATION).timestamp())),
             },
             extensions={"timeout": dict.fromkeys(("connect", "read", "write", "pool"), REQUEST_SECONDS)},
