@@ -75,6 +75,7 @@ BABY_MIGRATIONS = (
     "migrations.076_minimize_baby_labor_build85_markers",
     "migrations.077_add_baby_viewer_revisions",
     "migrations.078_add_baby_video_uploads",
+    "migrations.079_add_baby_spit_up_kind",
 )
 
 

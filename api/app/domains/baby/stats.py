@@ -17,7 +17,8 @@ from app.domains.baby.queries import row_scope
 from app.domains.baby.schemas import DiaperColor, DiaperTexture
 from app.domains.baby.sessions import SESSION_KINDS
 
-CARE_KINDS = ("feeding", "sleep", "diaper")
+CARE_KINDS = ("feeding", "sleep", "diaper", "spit_up")
+SPIT_UP_KEYS = ("count", "vomits", "most", "flagged")
 POO_DETAILS = (
     ("color", "color_counts", frozenset(get_args(DiaperColor))),
     ("texture", "texture_counts", frozenset(get_args(DiaperTexture))),
@@ -378,6 +379,7 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
     if checkup:
         for day in days.values():
             day["diapers"].update(color_counts={}, texture_counts={})
+            day["spit_ups"] = dict.fromkeys(SPIT_UP_KEYS, 0)
     feed_times, timed, unusable, open_sleeps, slept_spans = [], 0, 0, [], []
     # What was in the bottle, when the log says. Older bottles never did, and count in neither.
     milk = {contents: {"count": 0, "ml": 0, "oz": 0} for contents in ("formula", "breast_milk")}
@@ -388,6 +390,15 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
         data = row.data if isinstance(row.data, dict) else {}
         at = row.occurred_at.astimezone(UTC)
         if at >= end:
+            continue
+        if row.kind == "spit_up":
+            # Its own counts, beside everything else: it changes no amount, total or average of a feed, diaper or sleep.
+            if checkup and at >= start:
+                spit_ups = days[at.astimezone(zone).date()]["spit_ups"]
+                spit_ups["count"] += 1
+                spit_ups["vomits"] += text_in(data, "type") == "vomit"
+                spit_ups["most"] += text_in(data, "size") == "most"
+                spit_ups["flagged"] += data.get("bile") is True or data.get("blood") is True
             continue
         if start <= at:
             logged_days.add(at.astimezone(zone).date())
@@ -526,6 +537,7 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
         },
     }
     if checkup:
+        result["spit_ups"] = {key: total("spit_ups", key) for key in SPIT_UP_KEYS}
         result["feeding"] |= mix
         result["feeding"]["longest_gap_minutes"] = rounded(max(gaps)) if gaps else None
         for _, key, _ in POO_DETAILS:
