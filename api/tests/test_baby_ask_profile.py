@@ -69,7 +69,7 @@ def test_empty_or_unreadable_answers_add_nothing(details):
     ("+1 671 555 0100", None),
     # As copied from a website or a contact card: look-alike hyphens, invisible marks and raised digits.
     ("Dr. Cruz 671\u2011555\u20130100", "Dr. Cruz"), ("671\u2011555\u20110100", None), ("\u202a671\u200b-555\u22120100\u202c", None),
-    ("Dr. Cruz \u2076\u2077\u00b9", "Dr. Cruz"), ("\u0666\u0667\u0661", None), ("", None), ("x" * 5000, None),
+    ("Dr. Cruz \u2076\u2077\u00b9", "Dr. Cruz"), ("Dr. Cruz \u277b\u277c\u2776-\u277a\u277a\u277a", "Dr. Cruz"), ("\u0666\u0667\u0661", None), ("", None), ("x" * 5000, None),
 ])
 def test_the_doctor_is_a_name_and_never_a_number(typed, shown):
     saved = child({"doctor": {"name": typed, "phone": "671-555-0100", "after_hours_phone": "671-555-0199"}}, None)

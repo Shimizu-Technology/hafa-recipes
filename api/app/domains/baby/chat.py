@@ -1394,7 +1394,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
             raise HTTPException(
                 403, "AI processing permission changed; this response was discarded"
             )
-        if access.enabled or use_v2:
+        if tracked is not None:
             await verify_context(db, access, tracked, generation=generation, child_id=child_focus.child_id)
         # Legacy completion retains its existing citation revision check.
         for citation in citations if not access.enabled else []:

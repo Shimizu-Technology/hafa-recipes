@@ -14,7 +14,12 @@ from app.domains.baby.access import access_for
 from app.domains.baby.ask_child import Focus
 from app.domains.baby.ask_labor import asks_about_birth_day, labor_details
 from app.domains.baby.ask_safety import DOSE_REFUSAL, unsafe_output
-from app.domains.baby.ask_tools import AskTools, permissions_for
+from app.domains.baby.ask_tools import (
+    RESULT_CHARS,
+    AskTools,
+    output_chars,
+    permissions_for,
+)
 from app.domains.baby.chat import ContextChanged, verify_context
 from app.domains.baby.labor_storage import (
     LABOR_TABLES,
@@ -361,6 +366,52 @@ async def test_hidden_entries_take_no_place_in_the_timeline(baby_api, home, tool
     assert [item["id"] for item in theirs["entries"]] == home.steps and theirs["all_shown"]
     ours = await run(baby_api, tools_for(), "birth_day")
     assert len(ours["entries"]) == 3 and not ours["all_shown"]
+
+
+@needs_database
+async def test_a_long_timeline_is_cut_to_fit_and_says_so(baby_api, family, home, tools_for):
+    async with baby_api.sessions() as db:
+        db.add_all(BabyRecord(
+            id=uuid4(), app_user_id="owner", space_id=family, generation=7, kind="journal", title="Recovery note", body="x" * 380,
+            child_id=UUID(home.juniper), occurred_at=BORN + timedelta(minutes=n), revision=1, creation_hash="x" * 64,
+            data={"birth_step": "other"}) for n in range(54))
+        await db.commit()
+    tools = tools_for()
+    result = await run(baby_api, tools, "birth_day")
+    assert len(result["entries"]) > 20 and not result["all_shown"]
+    assert set(tools.citable) == {item["id"] for item in result["entries"]}
+    assert output_chars(result) <= RESULT_CHARS
+
+
+@needs_database
+async def test_an_entry_removed_between_two_checks_reads_as_not_found(baby_api, home, tools_for, monkeypatch):
+    async def nothing(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr("app.domains.baby.ask_tools.entries", nothing)
+    assert await run(baby_api, tools_for(), "open_entry", record_id=home.steps[0]) == {"error": "not_found"}
+
+
+@needs_database
+async def test_a_step_deleted_during_an_old_path_answer_discards_it_with_no_family(baby_api, stub, monkeypatch):  # noqa: F811
+    """The answer cites nothing, so only the full recheck can notice."""
+    c = baby_api.client
+    await consent(c, PERSONAL)
+    child = await add_child(c, PERSONAL, "Juniper")
+    step = await add(c, PERSONAL, kind="journal", title="GONE_STEP", child_id=child, data={"birth_step": "checked_in"})
+    real = chat.BabyProvider.answer
+
+    async def then_delete(self, **kwargs):
+        result = await real(self, **kwargs)
+        async with baby_api.sessions() as db:
+            await db.execute(update(BabyRecord).where(BabyRecord.id == UUID(step)).values(deleted_at=datetime.now(UTC)))
+            await db.commit()
+        return result
+
+    monkeypatch.setattr(chat.BabyProvider, "answer", then_delete)
+    assert (await ask(c, PERSONAL, WHEN, ask_v2=False)).status_code == 200
+    # Asked again without it, rather than saving the answer that read it.
+    assert "GONE_STEP" in json.dumps(stub.sent[0]) and len(stub.sent) == 2 and "GONE_STEP" not in json.dumps(stub.sent[1])
 
 
 @needs_database

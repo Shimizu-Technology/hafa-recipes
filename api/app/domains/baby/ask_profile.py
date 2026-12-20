@@ -1,6 +1,7 @@
 """The saved profile answers Ask's model may read about a child, on the old path and the new one alike."""
 
 import re
+import unicodedata
 from datetime import time
 
 from pydantic import ValidationError
@@ -41,7 +42,10 @@ def saved_answer(details, key):
 def doctor_name(details):
     """The baby's doctor's name. One box can hold anything, so any number typed or pasted beside the name is taken out."""
     doctor = saved_answer(details, "doctor")
-    name = " ".join(re.sub(r"[(+]*\d[\d\s().+/-]*", " ", plain_phone(doctor.name or "")).split()) if doctor else ""
+    # Every kind of numeral counts, such as a circled one, which neither NFKC nor \d knows.
+    plain = "".join("0" if unicodedata.category(letter).startswith("N") else letter
+                    for letter in plain_phone(doctor.name or "")) if doctor else ""
+    name = " ".join(re.sub(r"[(+]*0[0\s().+/-]*", " ", plain).split())
     return name.strip(" ,;:-") or None
 
 

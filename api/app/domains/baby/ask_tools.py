@@ -26,6 +26,7 @@ from app.domains.baby.ask_labor import (
     BIRTH_DAY_RULE,
     ask_readable,
     asks_about_birth_day,
+    labor_details,
     read_stamp,
     saved_time,
     timeline,
@@ -447,7 +448,7 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
             "revision": row.revision,
             "child_id": str(row.child_id) if row.child_id and (row.kind != "journal" or row.child_id in readable) else None,
             "excerpt": excerpt,
-            "partial": len(excerpt) < len(record_text(row)),
+            "partial": len(excerpt) < len(record_text(row)) + len(labor_details(row) if is_labor_record(row) else ""),
             "source_url": row.data.get("url"),
             "evidence_type": "source_claim" if row.kind == "source" else row.data.get("provenance", "caregiver_observation"),
         }
@@ -581,7 +582,10 @@ async def open_entry(tools, db, owner, arguments):
         return unavailable(NOT_AVAILABLE)
     if tools.family and unassigned_log(row):
         return unavailable("not_found")
-    item = (await entries(tools, db, owner, [row], limit=FULL_EXCERPT))[0]
+    found = await entries(tools, db, owner, [row], limit=FULL_EXCERPT)
+    if not found:  # It was removed, or stopped being theirs, since the read above.
+        return unavailable("not_found")
+    item = found[0]
     if row.kind == "collection":
         # A category is its posts: what "Ask about this category" is asking about, and nothing more.
         members = list(await db.scalars(
@@ -975,7 +979,12 @@ async def birth_day_tool(tools, db, owner, arguments):
         return unavailable(NOT_THIS_CHILD)
     rows, complete = await timeline(db, owner, tools.generation, child)
     found = await entries(tools, db, owner, rows)
-    return {"child_id": str(child), "entries": found, "all_shown": complete and len(found) == len(rows)}
+    result = {"child_id": str(child), "entries": found, "all_shown": complete and len(found) == len(rows)}
+    while found and output_chars(result) > RESULT_CHARS:
+        # An oversized result would reach the model as nothing at all.
+        tools.citable.pop(found.pop()["id"])
+        result["all_shown"] = False
+    return result
 
 
 async def people_names(tools, db, owner):
