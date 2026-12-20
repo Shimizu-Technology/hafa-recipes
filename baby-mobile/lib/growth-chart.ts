@@ -216,7 +216,7 @@ export function measuredOn(rows: readonly BabyRecord[], child: { id: string; bir
       percentile: sex && onChart ? percentile(sex, measure, months, metric, reference) : null });
   }
   points.sort((a, b) => a.months - b.months || Date.parse(a.record!.occurred_at) - Date.parse(b.record!.occurred_at));
-  if (measure === "bmi") return points;
+  if (chart === "cdc" || measure === "bmi") return points;
   const metric = birthMetric(child.details, measure);
   if (metric && child.birth_date && !points.some((point) => point.day === child.birth_date && !point.goingHome && !(point.record && isVisitMeasure(point.record)))) {
     const unit = units ? displayChartUnit(measure, units) : chartUnit(points, measure);

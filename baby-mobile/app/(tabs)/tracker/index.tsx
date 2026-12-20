@@ -23,7 +23,7 @@ import { DeleteQuestions } from "../../../components/record-menu";
 import { useMinuteClock } from "@/components/care-glance";
 import { QuickLog } from "@/components/quick-log";
 import { MoreLogs } from "@/components/more-logs";
-import { listedWhileOn, loggableWords, trackerOn, trackingKey } from "../../../lib/trackers";
+import { listedWhileOn, loggableWords, trackerOn, trackingKey, type Tracker as CareTracker } from "../../../lib/trackers";
 import { LegacyTimer } from "@/components/feed-timer";
 import { OrderToggle, TimelineRow, WeekStrip, dayTitle } from "@/components/tracker-day";
 import { waitingFiles } from "../../../lib/concerns";
@@ -34,6 +34,8 @@ import { CalendarDay } from "@/components/calendar-day";
 import { TrackerStats } from "@/components/tracker-stats";
 import { useCareStats } from "@/lib/use-care-stats";
 import { useStatsChoice } from "../../../lib/stats-choice";
+import { olderCareChild, olderChild } from "../../../lib/child-home";
+import { OlderChildPlaces } from "../../../components/older-child-places";
 
 /** The docked log covers too much of the screen at the largest text sizes, so it scrolls with the page there. */
 const dockBelow = 1.5;
@@ -82,11 +84,14 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     logging = careLogsStarted(children, keyDate(today)) && !!child && todayStage(child, keyDate(today)) === "baby",
     expecting = !!child && !logging && todayStage(child, keyDate(today)) !== "none",
     stage = child ? trackerStage(child, keyDate(today)) : "born",
-    onNow = child ? offeredTrackers(b.state.bootstrap, child, stage).filter((tracker) => trackerOn(tracker, stage, child.details)) : [],
+    older = !!child && olderCareChild(child, keyDate(today)),
+    isOn = (tracker: CareTracker) => trackerOn(tracker, stage, child?.details, older),
+    offered = offeredTrackers(b.state.bootstrap, child, stage),
+    onNow = child ? offered.filter(isOn) : [],
     // A link can show a baby other than the selected one. A screen a tile opens goes by the selected one, so those wait until she switches.
     elsewhere = pushed && !!scope && scope !== timingChild(b.state, keyDate(today))?.id,
     // Add logs today, so another day keeps a way to log the rest, short of what she's turned off.
-    moreShown = (day !== today ? offeredTrackers(b.state.bootstrap, child, stage).filter((tracker) => tracker.opens === "panel").filter((tracker) => child?.details?.tracking?.[trackingKey(tracker.id, stage)] !== false && listedWhileOn(tracker, trackerOn(tracker, stage, child?.details)))
+    moreShown = (day !== today ? offered.filter((tracker) => tracker.opens === "panel" && child?.details?.tracking?.[trackingKey(tracker.id, stage)] !== false && listedWhileOn(tracker, isOn(tracker)))
       : onNow.filter((tracker) => tracker.opens !== "quick-log" || !logging)).filter((tracker) => !elsewhere || tracker.opens === "panel"),
     // Before the birth she lands on the calendar. Day has what she can log, Today and Add have it too.
     view = chosenView ?? (expecting ? "month" : "day"),
@@ -107,7 +112,9 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     dayEvents = events.byDay.get(day) ?? [],
     // Event dots come from `useEvents`, which knows what's queued. The summary's own only knows what's saved.
     marked = new Set(strip.filter((key) => other(key) || events.byDay.has(key) || overlay(summary?.[key], key).dots.some((dot) => dot !== "event"))),
-    timeline = dayTimeline(rows, dayEvents, newest);
+    timeline = dayTimeline(rows, dayEvents, newest),
+    leadWithPlaces = older && view === "day",
+    dockQuickLog = !older && fontScale < dockBelow;
   useEffect(() => {
     // A link to one day, from Today or the calendar.
     const linked = dayLink(params.day);
@@ -129,14 +136,14 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     })(),
     // Below the day's logs and the calendar, so neither pushes what she came for down (#11). Stats has both too.
     reports = <>
-      {logging && child && <QuietRow title="Measurements & growth" detail="Latest weight, length and head circumference"
+      {logging && child && !leadWithPlaces && <QuietRow title="Measurements & growth" detail={olderChild(child, keyDate(today)) ? "Height, weight and BMI" : "Latest weight, length and head circumference"}
         onPress={() => router.push({ pathname: "/growth", params: { child: child.id } })} />}
       <QuietRow title="Doctor summary" detail="One page to bring to an appointment"
         onPress={() => router.push({ pathname: "/doctor-summary", params: { child: scope ?? undefined } })} />
     </>,
-    quickLog = logging && !future ? <QuickLog key={day} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={fontScale < dockBelow} /> : null;
+    quickLog = logging && !future ? <QuickLog key={`${scope}:${day}`} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={dockQuickLog} /> : null;
   return (
-    <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh(), growthCare.refresh(), busiestRefresh.current?.()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
+    <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh(), growthCare.refresh(), busiestRefresh.current?.()])} footer={dockQuickLog && view === "day" ? quickLog : undefined}>
       {/* One search across notes, questions, visits and logs (D6). Saved keeps its own. */}
       <Stack.Screen options={{ title: "Tracker", ...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />) }} />
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? (child) => router.setParams({ child }) : undefined} />}
@@ -171,9 +178,10 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         </View>
         {((!future && !!dayWords) || dayEvents.length > 0) && <Copy numeric kind="small" tone="muted">{[!future && dayWords, dayEvents.length > 0 && eventCount(dayEvents.length)].filter(Boolean).join(" · ")}</Copy>}
       </View>
+      {leadWithPlaces && child && <OlderChildPlaces child={child.id} />}
       {day === today && <LegacyTimer />}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
-      {fontScale >= dockBelow && quickLog}
+      {!dockQuickLog && quickLog}
       {/* Above the day's list, so what she logs joins the list under the tiles rather than pushing them down (UI-07). */}
       {(logging || expecting) && !future && <MoreLogs key={`more:${day}`} child={child!} shown={moreShown} title={logging ? undefined : day === today ? "Log now" : "Add to this day"} pastDay={day === today ? undefined : { key: day, timezone }} />}
       {timeline.length ? <View style={{ gap: 4 }}>
@@ -196,7 +204,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         {elsewhere && <QuietRow title={`Switch to ${child!.name} for timers and more`} onPress={() => void b.commit((s) => ({ ...s, selectedChild: scope }))} />}
         {/* The baby's name opens their overview (D7). */}
         {!!child && <QuietRow title={child.name.trim() || "Baby"} detail="Photos, visits, growth, shots and firsts" onPress={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
-        <QuietRow title="Care logs" onPress={() => router.push(careLogs)} />
+        <QuietRow title="Care logs" onPress={() => router.push(older && scope ? { ...careLogs, params: { ...careLogs.params, child: scope } } : careLogs)} />
         {!!child && canChangeBaby(b.state.bootstrap, child) && <QuietRow title="Buttons & cards" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
       </View>
       </>}

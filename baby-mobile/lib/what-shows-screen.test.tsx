@@ -49,6 +49,18 @@ beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.useFakeTi
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("Buttons & cards", () => {
+  it("shows the older child's defaults and saves an override only for that child", async () => {
+    setup([newborn, { id: "older", name: "Juniper", revision: 1, birth_date: "2019-11-01", details: { feeding: "bottle" } }]);
+    scope.params = { child: "older" };
+    await mount();
+    for (const label of ["Breastfeed", "Bottle", "Diaper", "Sleep"]) expect(named(label).props.value).toBe(false);
+    expect(named("Growth").props.value).toBe(true);
+    await flip("Bottle", true);
+    expect(named("Bottle").props.value).toBe(true);
+    expect(queued()).toEqual([expect.objectContaining({ child_id: "older", tracking: { bottle: true } })]);
+    await act(async () => renderer!.root.findByProps({ label: "Baby" }).props.onChange("baby"));
+    expect(named("Diaper").props.value).toBe(true);
+  });
   it("lists every tracker for this stage as a plain switch, set from the defaults", async () => {
     setup([newborn]);
     await mount();

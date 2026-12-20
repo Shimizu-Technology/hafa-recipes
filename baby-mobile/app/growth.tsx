@@ -162,7 +162,7 @@ function AvailableGrowth() {
     {!!other.length && <Section title="Other saved measurements">
       <Grouped>
         {other.map(({ row, day, at }) => <Row key={row.id} numericTitle numericDetail
-          title={measurementLabels(row.data, b.units) || row.title}
+          title={measurementLabels(row.data, b.units, !!child && olderChild(child, keyDate(day))) || row.title}
           detail={[dateLabel(day), visitTitle(row.data.event_id), birthDate && day < birthDate && "Before birth", at > now.getTime() && "Future measurement"].filter(Boolean).join(" · ")}
           icon="trending-up-outline" onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />)}
       </Grouped>

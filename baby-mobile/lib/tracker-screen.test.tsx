@@ -128,6 +128,35 @@ describe("one baby at a time", () => {
     expect(mock.requests.every((request) => request.child === "sister")).toBe(true);
     expect(lastQuick().child.id).toBe("sister");
   });
+  it("shows older-child places, keeps old logs, and restores each sibling's quick actions", async () => {
+    mock.baby.state.bootstrap.children.push({ id: "older", name: "Juniper", revision: 1, birth_date: "2019-11-01", details: {} });
+    await mount();
+    const newbornTiles = ["breast", "bottle", "diaper", "sleep"];
+    expect(lastQuick().tiles.map((tracker: { id: string }) => tracker.id)).toEqual(newbornTiles);
+
+    const juniper = mock.baby.state.bootstrap.children[1];
+    mock.baby.state.selectedChild = juniper.id;
+    mock.care = [{ ...row("past", "diaper", "2026-11-03T02:30:00Z", { type: "wet" }), child_id: juniper.id }];
+    await act(async () => renderer!.update(<Tracker />));
+    const places = () => renderer!.root.findAll(node => String(node.type) === "Row").slice(0, 3);
+    expect(places().map(node => node.props.title)).toEqual(["Visits & results", "Photos & papers", "Measurements & growth"]);
+    expect(screen().props.footer).toBeUndefined();
+    expect(mock.quick.at(-1)).toMatchObject({ child: { id: juniper.id }, tiles: [], rows: mock.care });
+    await act(async () => places()[1].props.onPress());
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/photos", params: { child: juniper.id } });
+    await press("Day before");
+    const past = targets().find(node => node.props.accessibilityHint === "Opens this entry to change it");
+    expect(past?.props.accessibilityLabel).toContain("Diaper");
+    await act(async () => past!.props.onPress());
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/record/[id]", params: { id: "past" } });
+
+    juniper.details = { tracking: { sleep: true } };
+    await press("Day after");
+    expect(mock.quick.at(-1).tiles.map((tracker: { id: string }) => tracker.id)).toEqual(["sleep"]);
+    mock.baby.state.selectedChild = "baby";
+    await act(async () => renderer!.update(<Tracker />));
+    expect(lastQuick().tiles.map((tracker: { id: string }) => tracker.id)).toEqual(newbornTiles);
+  });
 });
 
 describe("one search (D6)", () => {
@@ -510,6 +539,17 @@ describe("each view has its own things, once", () => {
     expect(plus().props.label).toContain("December 24");
     await act(async () => plus().props.onPress());
     expect(mock.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "event", day: "2026-12-24" } });
+  });
+  it("uses standing-height language in Calendar from Juniper’s second birthday", async () => {
+    const juniper = { id: "older", name: "Juniper", revision: 1, birth_date: "2024-11-05" };
+    mock.baby.state.bootstrap.children = [juniper];
+    await mount();
+    await show("month");
+    const detail = () => renderer!.root.findAll((n) => String(n.type) === "QuietRow" && n.props.title === "Measurements & growth")[0].props.detail;
+    expect(detail()).toBe("Latest weight, length and head circumference");
+    juniper.birth_date = "2024-11-04";
+    await act(async () => renderer!.update(<Tracker />));
+    expect(detail()).toBe("Height, weight and BMI");
   });
   it("tapping a date stays on Calendar and shows that day's events", async () => {
     const item = { event_id: "e", original_start: "2026-11-20T00:00:00Z", occurrence_start: "2026-11-20T00:00:00Z", title: "Baptism" };

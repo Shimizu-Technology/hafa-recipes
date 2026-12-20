@@ -143,8 +143,8 @@ export function growthWords(data: Record<string, any>, units?: DisplayUnits) {
   const head = readMeasure(data, "head", units);
   return [readMeasure(data, "weight", units), readMeasure(data, "length", units), head && `Head ${head}`].filter(Boolean).join(" · ");
 }
-export const measurementLabels = (data: Record<string, unknown>, units?: DisplayUnits) =>
-  ([["weight", "Weight"], ["length", "Length"], ["head", "Head circumference"]] as const)
+export const measurementLabels = (data: Record<string, unknown>, units?: DisplayUnits, height = false) =>
+  ([["weight", "Weight"], ["length", height ? "Height" : "Length"], ["head", "Head circumference"]] as const)
     .map(([measure, label]) => { const value = readMeasure(data, measure, units); return value && `${label} ${value}`; }).filter(Boolean).join(" · ");
 
 const tenth = (value: number) => Math.round(value * 10) / 10;

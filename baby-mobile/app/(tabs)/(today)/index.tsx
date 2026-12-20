@@ -43,9 +43,12 @@ import { useTimingTips } from "@/lib/use-timing-tips";
 import { careLogs, journalHome } from "../../../lib/use-open-journal";
 import { useTodayPhotoStrip } from "../../../components/today-photos";
 import { birthDayDetail, birthDayDue, birthSteps } from "../../../lib/birth-day";
+import { olderCareChild } from "../../../lib/child-home";
+import { OlderChildPlaces } from "../../../components/older-child-places";
 
 /** Medicine has its own read, so a few days of feeds and diapers can't push the last dose of Vitamin D out of the care page. */
 const medicineKind = ["medicine" as const];
+const recentFeedMs = 24 * 60 * 60_000;
 
 export default function Today() {
   const b = useBaby(), c = useColors(),
@@ -56,6 +59,7 @@ export default function Today() {
     // The profile's calendar day, as the API counts pregnancy weeks and baby age.
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
     child = timingChild(b.state, today),
+    older = !!child && olderCareChild(child, today),
     records = b.records.filter((r) => !r.child_id || r.child_id === child?.id),
     // Both reads are for the baby Today shows, even with none picked and two babies, so one look always gets both answers.
     latestCare = useTodayCare({ child: child?.id ?? null }),
@@ -85,10 +89,11 @@ export default function Today() {
     routine = routines[0],
     trackerAge = child ? trackerStage(child, today) : "born",
     // A sleep already running keeps its button until it's ended, switched off or not.
-    tiles = child ? offeredTrackers(b.state.bootstrap, child, trackerAge).filter((tracker) => trackerOn(tracker, trackerAge, child.details) || (tracker.id === "sleep" && !!glance.openSleep)) : [],
+    tiles = child ? offeredTrackers(b.state.bootstrap, child, trackerAge).filter((tracker) => trackerOn(tracker, trackerAge, child.details, older) || (tracker.id === "sleep" && !!glance.openSleep)) : [],
     showing = (...ids: string[]) => tiles.some((tracker) => ids.includes(tracker.id)),
     parentHere = child ? canChangeBaby(b.state.bootstrap, child) : canAddBaby(b.state.bootstrap),
-    whatShows = child && parentHere && <Row title="Buttons & cards" detail="Everything’s off. Choose what gets a button." icon="options-outline" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />,
+    whatShows = child && parentHere && <Row title="Buttons & cards" detail={tiles.length ? "Choose which trackers show here" : "Everything’s off. Choose what gets a button."}
+      icon="options-outline" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />,
     // The same quiet two rows before and after the birth, so her writing never moves.
     keptRows = [
       <Row key="routines" numericDetail title={routine?.title || "Lists & routines"}
@@ -108,6 +113,8 @@ export default function Today() {
     // album's "Photos & papers" row, and then the places below leave out their own, so one screen never shows the name twice.
     // Both are decided in the same draw, from what this phone holds, so they only ever swap together (#909).
     photos = useTodayPhotoStrip(child?.id, expecting), photoStrip = photos.strip,
+    photosHidden = !!child && hiddenOnToday(b.state.hiddenToday, `photos:${child.id}`),
+    leadWithAlbum = older && !photoStrip && !photosHidden,
     albumPlace = !!child && !photos.albumRow && <Row title="Photos & papers" detail="Every photo and paper, in one place" icon="images-outline" onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })} />;
   // One birth path: the same short screen as "Baby's here?".
   const addBirth = () => child && router.push({ pathname: "/birth", params: { id: child.id } });
@@ -193,6 +200,11 @@ export default function Today() {
     </Screen>
   );
   const feedsShow = showing("breast", "bottle"),
+    recentFeeds = older ? latestCare.all.filter((row) => row.kind === "feeding" && row.child_id === child?.id
+      && Date.parse(row.occurred_at) >= now.getTime() - recentFeedMs) : [],
+    feedGlance = child && showCare && (running || (feedsShow && (!older || recentFeeds.length > 0)))
+      && <CareGlance child={child} rows={older ? recentFeeds : latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}
+        whoLogged={(row) => loggedWord(row, b.state.bootstrap, b.owner)} />,
     todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now)(summary?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
     todayLine = `Today: ${todayWords}`;
   // In large text the dock fills the bottom half of a small phone, so a running sleep or what just saved leads the page.
@@ -206,13 +218,11 @@ export default function Today() {
       </View>
       {/* The baby switch goes above the photos, so switching babies never moves it. */}
       {children.length > 1 && <ChildFilter scroll />}
-      {photoStrip}
+      {older && child ? <OlderChildPlaces child={child.id} photos={photoStrip || (leadWithAlbum && albumPlace)} /> : photoStrip}
       <DeleteQuestions />
       <DueReminders />
       {stage === "none" && (parentHere ? <BabySetupCard child={child} /> : <Notice>A parent adds the baby’s details, and Today fills in.</Notice>)}
-      {timer ? <LegacyTimer />
-        : child && showCare ? (!feedsShow && !running ? null : <CareGlance child={child} rows={latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}
-          whoLogged={(row) => loggedWord(row, b.state.bootstrap, b.owner)} />) : null}
+      {timer ? <LegacyTimer /> : !older && feedGlance}
       {showCare && !!todayWords && <PressTarget accessibilityRole="button" accessibilityLabel={todayLine} accessibilityHint="Opens Stats in Tracker"
         // To the numbers behind the line. Today's own logs are the Tracker tab's first view, one tap away already (#11).
         onPress={() => router.navigate({ pathname: "/tracker", params: { view: "stats", at: String(Date.now()) } })}
@@ -222,7 +232,7 @@ export default function Today() {
       </PressTarget>}
       {quickContent}
       {/* Drawn with the page, under the tiles, so the cards that arrive later go below it. Hiding it only takes it away. */}
-      {!!child && parentHere && stage === "baby" && <BirthWelcome child={child} today={today} family={familySpaces(b.state.bootstrap).some((space) => space.id === child.space_id)} />}
+      {!older && !!child && parentHere && stage === "baby" && <BirthWelcome child={child} today={today} family={familySpaces(b.state.bootstrap).some((space) => space.id === child.space_id)} />}
       {/* Cards that arrive after the page has drawn go under the glance and the tiles, so one showing up never moves them. */}
       {child && showCare && <WhileYouSlept childId={child.id} rows={[...latestCare.all, ...medicineCare.all]} answers={[latestCare.answer, medicineCare.answer]} now={now}
         refresh={() => Promise.all([latestCare.refresh({ quiet: true }), medicineCare.refresh({ quiet: true })])} />}
@@ -230,8 +240,8 @@ export default function Today() {
       <WaitingShares />
       {child && showCare && <MedicineToday child={child} rows={medicineCare.all} now={now} />}
       {stage === "none" && !showCare && <Copy kind="small" tone="muted">In the meantime</Copy>}
-      {showCare && !tiles.length && whatShows}
-      {!!child && parentHere && stage === "baby" && <TrackerSuggestion child={child} today={today} now={now} />}
+      {showCare && (older || !tiles.length) && whatShows}
+      {!older && !!child && parentHere && stage === "baby" && <TrackerSuggestion child={child} today={today} now={now} />}
       <NextEvent childId={child?.id ?? null} today={todayKey} now={now} drafts={visitDrafts} quiet={showCare} />
       {!!child && !!(latestCare.error || medicineCare.error) && <View style={{ gap: 8 }}>
         <Notice error>{latestCare.error || medicineCare.error} Care already on this device is shown below.</Notice>
@@ -246,15 +256,18 @@ export default function Today() {
           onPress={() => router.push(careLogs)} />}
         {/* The photo strip's tile is Today's one door to a Photo, so there's no Keep a moment row here. */}
         {showCare && !showing("milestone") && <Row title="Milestones" detail="CDC’s list, and your keepsakes" icon={kindIcon.milestone} onPress={() => router.push("/milestones")} />}
-        {showCare && !showing("shot") && <Row title="Well visits & shots" detail="Suggested visits, and the shots you record" icon={kindIcon.custom} onPress={() => router.push("/well-visits")} />}
+        {showCare && !older && !showing("shot") && <Row title="Well visits & shots" detail="Suggested visits, and the shots you record" icon={kindIcon.custom} onPress={() => router.push("/well-visits")} />}
         {keptRows}
-        <Row title="Care logs" numericDetail detail={showCare && feedsShow ? `${glance.feeds} feed${glance.feeds === 1 ? "" : "s"} today · All care logs` : showCare ? "All care logs" : "Feeding, sleep and diaper logs"} icon="time-outline" onPress={() => router.push(careLogs)} />
-        {albumPlace}
+        <Row title="Care logs" numericDetail detail={showCare && feedsShow ? `${glance.feeds} feed${glance.feeds === 1 ? "" : "s"} today · All care logs` : showCare ? "All care logs" : "Feeding, sleep and diaper logs"}
+          icon="time-outline" onPress={() => router.push(older && child ? { ...careLogs, params: { ...careLogs.params, child: child.id } } : careLogs)} />
+        {!leadWithAlbum && albumPlace}
       </Grouped>
-      {stage === "baby" && child && <DayOfLife child={child} today={today} />}
-      {stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
+      {!older && stage === "baby" && child && <DayOfLife child={child} today={today} />}
+      {!older && stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
+      {/* The older child's glance has its place at the end from the first draw, so a late read can't move a control. */}
+      {older && !timer && feedGlance}
     </Screen>
   );
-  return child && showCare ? <QuickLog child={child} rows={latestCare.all} absentFeeds={latestCare.absentFeeds} now={now} tiles={tiles}
-    who={children.length > 1 ? child.name : undefined} renderDock={screen} /> : screen();
+  return child && showCare ? <QuickLog key={child.id} child={child} rows={latestCare.all} absentFeeds={latestCare.absentFeeds} now={now} tiles={tiles}
+    who={children.length > 1 ? child.name : undefined} renderDock={screen} docked={!older} /> : screen();
 }

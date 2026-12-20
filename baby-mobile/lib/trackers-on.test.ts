@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { todayStage, trackerStage } from "./timing";
+import { olderCareChild } from "./child-home";
 import { otherStage, trackerById, trackerForKey, trackerOn, trackers, trackersFor, trackingKey } from "./trackers";
 
 const on = (id: string, stage: "expecting" | "born", details?: Parameters<typeof trackerOn>[2]) => trackerOn(trackerById(id)!, stage, details);
 
 describe("which trackers are on", () => {
+  it("keeps toddler defaults until the fourth birthday", () => {
+    const child = { birth_date: "2022-11-05" }, diaper = trackerById("diaper")!;
+    expect(trackerOn(diaper, "born", null, olderCareChild(child, new Date(2026, 10, 4)))).toBe(true);
+    expect(trackerOn(diaper, "born", null, olderCareChild(child, new Date(2026, 10, 5)))).toBe(false);
+  });
   it("starts from the stage, as section 16 says", () => {
     expect(trackersFor("born").filter((tracker) => on(tracker.id, "born")).map((tracker) => tracker.id)).toEqual(["breast", "bottle", "diaper", "sleep", "growth", "milestone"]);
     expect(trackersFor("expecting").filter((tracker) => on(tracker.id, "expecting")).map((tracker) => tracker.id)).toEqual(["kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"]);

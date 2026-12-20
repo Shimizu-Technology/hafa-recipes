@@ -184,6 +184,19 @@ it("shows an older child's CDC weight, height and BMI while keeping infant histo
   expect(words()).toContain("Age in months");
 });
 
+it("labels other saved readings Height or Length by age on the measurement date", async () => {
+  setup("girl");
+  m.account.state.bootstrap.children[0].birth_date = "2019-12-10";
+  m.rows = [
+    row({ length: 122, length_unit: "cm" }, "2026-12-10T02:00:00Z"),
+    row({ length: 52, length_unit: "cm" }, "2019-12-11T02:00:00Z"),
+  ];
+  await mount();
+  expect(otherRows().map(row => row.title)).toEqual(["Height 122 cm", "Length 52 cm"]);
+  await act(async () => ageRange().props.onChange("who"));
+  expect(otherRows().map(row => row.title)).toEqual(["Height 122 cm", "Length 52 cm"]);
+});
+
 it("plots head circumference on the second birthday and keeps later head readings editable from either age range", async () => {
   setup("girl");
   m.account.state.bootstrap.children[0].birth_date = "2024-12-10";

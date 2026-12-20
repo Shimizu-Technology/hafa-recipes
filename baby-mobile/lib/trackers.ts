@@ -90,10 +90,11 @@ export const otherStage = (tracker: Tracker, stage: Stage) => tracker.about === 
 export const trackingKey = (id: string, stage: Stage) => (stage === "expecting" ? `expecting_${id}` : id);
 /** The tracker a key is about. Other keys in there remember something else, as a suggestion's do. */
 export const trackerForKey = (key: string) => trackerById(key.replace(/^expecting_/, ""));
-/** Whether a tracker is on: what she chose at this stage, or else how she's feeding, or else the stage's default. */
-export function trackerOn(tracker: Tracker, stage: Stage, details?: ChildDetails | null) {
+/** A switch wins over age, feeding type, and the stage's defaults. */
+export function trackerOn(tracker: Tracker, stage: Stage, details?: ChildDetails | null, older = false) {
   const chosen = details?.tracking?.[trackingKey(tracker.id, stage)];
   if (typeof chosen === "boolean") return chosen;
+  if (stage === "born" && older && tracker.opens === "quick-log") return false;
   if (stage === "born" && details?.feeding && tracker.id === "breast") return details.feeding !== "bottle";
   if (stage === "born" && details?.feeding && tracker.id === "bottle") return details.feeding !== "nursing";
   return tracker.defaultOn.includes(stage);

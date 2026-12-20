@@ -931,10 +931,10 @@ const tilesInline = 1.5;
 export function statusArrived(before: readonly string[], after: readonly string[]) {
   return after.some((id) => !before.includes(id));
 }
-export function QuickLog({ tiles = quickTiles, renderDock, docked, ...props }: QuickProps & {
+export function QuickLog({ tiles = quickTiles, renderDock, docked = !!renderDock, ...props }: QuickProps & {
   /** What this baby has on. A tile with no quick panel goes where it goes. */
   tiles?: readonly Tracker[];
-  /** The page docks it at the bottom (Tracker's footer), so its panels grow upward. */
+  /** With renderDock, false keeps all tiles inline. Without it, true means the caller has put the log in its footer. */
   docked?: boolean;
   /**
    * Today can place the quick actions in its footer and the status and other tiles in its scroll content. `arrivals`
@@ -952,6 +952,7 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked, ...props }: Q
   if (showing.join() !== arrivals.showing.join())
     setArrivals({ showing, count: arrivals.count + (statusArrived(arrivals.showing, showing) ? 1 : 0) });
   usePlaceBackOnLeaving(quick.flow.setSaved);
+  if (!renderDock && !tiles.length && !showing.length && !saved) return null;
   function tileGrid(items: readonly Tracker[], twoColumns = false) {
     if (!items.length) return null;
     return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -962,7 +963,8 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked, ...props }: Q
   }
   const largeText = fontScale >= tilesInline;
   const coreTiles = tiles.filter((tracker) => tracker.opens === "quick-log");
-  if (renderDock && largeText && coreTiles.length) {
+  const isDocked = docked && (!renderDock || coreTiles.length > 0);
+  if (renderDock && isDocked && largeText) {
     const footer = quick.flow.panel ? <View onTouchStart={quick.flow.track} style={{ gap: 4 }}>
       <ScrollView style={{ flexGrow: 0, maxHeight: height * 0.52 }} keyboardShouldPersistTaps="handled">
         <GrowsUp.Provider value><QuickPanels quick={quick} section="panel" twoColumns /></GrowsUp.Provider>
@@ -975,11 +977,11 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked, ...props }: Q
     return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")), arrivals.count);
   }
   const log = (shown: readonly Tracker[]) => <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
-    <QuickPanels quick={quick} keepsPlace={largeText} />
+    <QuickPanels quick={quick} keepsPlace={!isDocked} />
     {tileGrid(shown)}
   </View>;
-  if (!renderDock) return docked ? <GrowsUp.Provider value>{log(tiles)}</GrowsUp.Provider> : log(tiles);
-  if (largeText || !coreTiles.length) return renderDock(undefined, undefined, log(tiles));
+  if (!renderDock) return isDocked ? <GrowsUp.Provider value>{log(tiles)}</GrowsUp.Provider> : log(tiles);
+  if (!isDocked) return renderDock(undefined, undefined, log(tiles));
   // The dock holds the four she taps most and nothing else, so a tracker switched on (Growth, from the birth) can't add
   // a row under them and lift them up the screen. The others scroll with the page, as they do in large text.
   return renderDock(<GrowsUp.Provider value>{log(coreTiles)}</GrowsUp.Provider>, undefined, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")));
