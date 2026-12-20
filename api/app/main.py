@@ -13,6 +13,7 @@ from app.database_invariants import verify_database_invariants
 from app.deletion_cleanup import deletion_cleanup_worker
 from app.domains.baby.care_credentials import router as baby_care_router
 from app.domains.baby.care_widget import router as baby_care_widget_router
+from app.domains.baby.live_activity_push import baby_live_activity_worker
 from app.domains.baby.push_worker import baby_push_worker
 from app.domains.baby.router import router as baby_router
 from app.domains.baby.runtime import start_baby_worker, stop_baby_worker, verify_baby_schema
@@ -217,11 +218,13 @@ async def startup():
     await deletion_cleanup_worker.start()
     await start_baby_worker()
     await baby_push_worker.start()
+    await baby_live_activity_worker.start()
 
 
 @app.on_event("shutdown")
 async def shutdown():
     """Run on application shutdown."""
+    await baby_live_activity_worker.stop()
     await baby_push_worker.stop()
     await stop_baby_worker()
     await workout_import_worker.stop()

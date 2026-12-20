@@ -76,6 +76,7 @@ BABY_MIGRATIONS = (
     "migrations.077_add_baby_viewer_revisions",
     "migrations.078_add_baby_video_uploads",
     "migrations.079_add_baby_spit_up_kind",
+    "migrations.080_add_baby_live_activity_tokens",
 )
 
 

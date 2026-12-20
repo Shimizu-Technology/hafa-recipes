@@ -312,6 +312,13 @@ class Settings(BaseSettings):
     # Push registration, settings and delivery. Off means no routes, no worker and no new queries.
     baby_push_enabled: bool = False
     expo_access_token: SecretStr | None = None
+    # Sends feed changes to other phones' Live Activities (APNs). Set after migration 080, with the key below.
+    baby_live_activity_push_enabled: bool = False
+    apns_key_id: str = ""
+    apns_team_id: str = ""
+    # The .p8 file's text, or that text in base64.
+    apns_private_key: SecretStr | None = None
+    apns_topic: str = "com.shimizutechnology.hafababy.push-type.liveactivity"
     # Labor & delivery private writes (#1114). Stays off by default until storage,
     # HMAC key, and rollout checks are verified.
     # Set across all instances before rollout. Keep on even when pausing writes.

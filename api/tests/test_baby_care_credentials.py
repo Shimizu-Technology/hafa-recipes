@@ -279,6 +279,8 @@ CARE_TOKEN_ROUTES = {
     ("POST", CARE + "/records/{identifier}/feed-action"),
     ("POST", CARE + "/records/{identifier}/session-action"),
     ("POST", CARE + "/records/{identifier}/undo"),
+    ("PUT", CARE + "/live-activities/{record_id}"),
+    ("DELETE", CARE + "/live-activities/{record_id}"),
 }
 
 
@@ -365,7 +367,7 @@ async def test_the_production_app_refuses_a_care_token_on_every_route(widget, mo
     # And each care-token route reads the token: the live one gets past it, a forged one is refused there. The revoke
     # goes last, since it ends the live one.
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=production), base_url="http://test") as client:
-        for method, template in sorted(CARE_TOKEN_ROUTES, key=lambda route: (route[0] == "DELETE", route)):
+        for method, template in sorted(CARE_TOKEN_ROUTES, key=lambda route: (route[1].endswith("/self"), route)):
             path = re.sub(r"\{[^}]+\}", str(uuid4()), template)
             live, invalid = [await client.request(method, path, headers={"Authorization": "Bearer " + bearer})
                              for bearer in (token, forged)]
