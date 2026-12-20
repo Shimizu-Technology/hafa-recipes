@@ -55,7 +55,9 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
 }
 
 function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: string }) {
-  const b = useBaby(), c = useColors(), now = useMinuteClock(), params = useLocalSearchParams<{ day?: string; at?: string; child?: string; view?: string }>(),
+  // Keep elapsed times ticking while idle, but include saves made since the last tick on every render.
+  useMinuteClock();
+  const b = useBaby(), c = useColors(), now = new Date(), params = useLocalSearchParams<{ day?: string; at?: string; child?: string; view?: string }>(),
     timezone = b.state.bootstrap!.profile.timezone,
     today = dayKey(profileToday(now, timezone)),
     [picked, setPicked] = useState<string | null>(dayLink(params.day) === today ? null : dayLink(params.day)),

@@ -8,7 +8,7 @@ import { statWindow, type StatKind } from "../lib/stat-details";
 import { bottleNote, bottleTotal, duration, shortHours, textureOptions, diaperColorSwatches } from "@/lib/care-format";
 import { secondsWords } from "@/lib/contractions";
 import { clockIn, keyDate } from "@/lib/tracker";
-import { Button, Card, Copy, Empty, Notice, QuietRow, fonts, typeScale, useColors } from "./ui";
+import { Button, Card, Copy, Empty, Notice, QuietRow, fonts, space, typeScale, useColors } from "./ui";
 import { StatsRangePicker } from "./stats-range";
 import { trackerById, trackerRoute, trackers } from "../lib/trackers";
 import { Legend, SplitBar, StatBars, useSeriesColors, type Bar } from "./stat-bars";
@@ -65,7 +65,8 @@ function GrowthStats({ child, care, today, now, open }: { child: Child; care: Gr
     timeZone = b.state.bootstrap!.profile.timezone,
     records = care.all.filter(row => row.child_id === child.id && Date.parse(row.occurred_at) <= now.getTime()),
     visitInfo = useVisitInfo(b, records.map(row => row.data.event_id as string | undefined), care.answer?.seq),
-    stacked = Math.min(width, 720) < 350 * fontScale,
+    textWidth = (Math.min(width, 720) - 2 * (space.gutter + space.card)) / fontScale,
+    stacked = textWidth < 280,
     partial = care.incomplete || care.stale || !!care.error,
     loading = !care.read && !partial,
     dateLabel = (day: string) => keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(day.slice(0, 4) !== today.slice(0, 4) ? { year: "numeric" } : {}) }),
@@ -75,30 +76,37 @@ function GrowthStats({ child, care, today, now, open }: { child: Child; care: Gr
         unit = measure === "weight" ? "kg" : "cm",
         value = latest ? displayMeasure(measure, latest.metric, unit, b.units) : "Not recorded",
         change = latest && previous ? growthChange(latest, previous, measure, b.units) : null,
-        delta = change && (change.sign === 0 ? "No change" : change.text.startsWith("less than")
+        sameDay = !!previous && latest?.day === previous.day,
+        delta = change && (change.sign === 0 ? "No change" : sameDay || change.text.startsWith("less than")
           ? `${change.sign > 0 ? "Up" : "Down"} ${change.text}` : `${change.sign > 0 ? "+" : "−"}${change.text}`),
-        note = latest ? [dateLabel(latest.day), delta && previous && `${delta} since ${dateLabel(previous.day)}`].filter(Boolean).join(" · ") : undefined;
+        comparison = delta && previous && `${delta} ${sameDay ? "on the same day" : `since ${dateLabel(previous.day)}`}`,
+        note = latest ? [dateLabel(latest.day), comparison].filter(Boolean).join(" · ") : undefined;
       return { label: growthMeasures[measure], latest, value, note };
     }),
     hasReadings = readings.some(({ latest }) => latest),
-    // Reserve the full set of rows even with a slow or empty read. Both the Add button and everything below stay put.
-    rowHeight = Math.max(44, Math.ceil(fontScale * (typeScale.headline.lineHeight * (stacked ? 3 : 1) + typeScale.footnote.lineHeight * (stacked ? 2 : 1))) + 8),
-    statusHeight = Math.ceil(typeScale.footnote.lineHeight * fontScale * (stacked ? 2 : 1)) + 4;
+    // Reserve room for wrapped labels, values, and cross-year comparisons even during loading (UI-07).
+    labelLines = !stacked ? 1 : textWidth >= 175 ? 2 : textWidth >= 110 ? 3 : 5,
+    noteLines = textWidth >= 220 ? 2 : textWidth >= 155 ? 3 : textWidth >= 110 ? 4 : 6,
+    rowHeight = Math.max(44, Math.ceil(fontScale * (typeScale.headline.lineHeight * labelLines + typeScale.footnote.lineHeight * noteLines)) + 8),
+    statusLines = textWidth >= 250 ? 1 : textWidth >= 145 ? 2 : textWidth >= 100 ? 3 : 4,
+    statusHeight = Math.ceil(typeScale.footnote.lineHeight * fontScale * statusLines) + 4;
   return <StatSection title="Growth" open={open}>
     <Card>
       <View testID="growth-readings" style={{ height: readings.length * rowHeight + statusHeight }}>
-        {loading || !hasReadings ? <Pressable accessibilityRole="button" accessibilityHint="Opens Growth" onPress={open} style={{ flex: 1, justifyContent: "center" }}>
+        {loading || !hasReadings ? <Pressable accessibilityRole="button" accessibilityHint="Opens Growth" onPress={open}
+          style={({ pressed }) => ({ flex: 1, justifyContent: "center", opacity: pressed ? 0.6 : 1 })}>
           <Copy kind="small" tone="muted" align="center">{loading ? "Loading measurements…" : partial ? "Measurements are unavailable right now." : "No measurements yet."}</Copy>
         </Pressable> : <>
           {readings.map(({ label, value, note }) => <Pressable key={label} accessibilityRole="button" accessibilityLabel={[label, value, note].filter(Boolean).join(", ")}
-            accessibilityHint="Opens Growth" onPress={open} style={{ height: rowHeight, justifyContent: "center" }}>
-            <View style={stacked ? undefined : { flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-              <Copy kind="label" lines={stacked ? 2 : 1}>{label}</Copy>
-              <Copy kind="label" numeric lines={1}>{value}</Copy>
+            accessibilityHint="Opens Growth" onPress={open}
+            style={({ pressed }) => ({ height: rowHeight, justifyContent: "center", opacity: pressed ? 0.6 : 1 })}>
+            <View style={stacked ? undefined : { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", columnGap: 8 }}>
+              <Copy kind="label">{label}</Copy>
+              <Copy kind="label" numeric>{value}</Copy>
             </View>
-            {!!note && <Copy kind="small" tone="muted" numeric lines={stacked ? 2 : 1}>{note}</Copy>}
+            {!!note && <Copy kind="small" tone="muted" numeric>{note}</Copy>}
           </Pressable>)}
-          {partial && <Copy kind="small" tone="muted" lines={stacked ? 2 : 1}>Some measurements may be missing.</Copy>}
+          {partial && <Copy kind="small" tone="muted">Some measurements may be missing.</Copy>}
         </>}
       </View>
       <Button secondary icon="add" title="Add measurement" onPress={() => add(trackerRoute(growthTracker, { child: child.id }))} />
