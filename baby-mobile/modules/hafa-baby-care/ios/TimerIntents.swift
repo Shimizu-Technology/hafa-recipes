@@ -388,6 +388,7 @@ enum BabyTimerTaps {
     if fetched, let snapshot = state?.snapshot, !queued, !snapshot.running.contains(where: { $0.recordId == recordId }) {
       await BabyTimerActivities.end(recordId, at: BabyTimerRequests.endedAt(of: recordId, in: snapshot) ?? now, immediately: !snapshot.isBorn)
     }
+    await BabyTimerPushTokens.tapSent(recordId)
   }
 }
 

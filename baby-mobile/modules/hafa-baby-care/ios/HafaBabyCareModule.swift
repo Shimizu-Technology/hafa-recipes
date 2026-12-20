@@ -5,6 +5,8 @@ import WidgetKit
 public final class HafaBabyCareModule: Module {
   public func definition() -> ModuleDefinition {
     Name("HafaBabyCare")
+    // Cards already up when the app starts: their push tokens can change.
+    OnCreate { Task { await BabyTimerPushTokens.watch() } }
     Function("areActivitiesEnabled") { () -> Bool in ActivityAuthorizationInfo().areActivitiesEnabled }
     Function("reloadWidgets") { WidgetCenter.shared.reloadAllTimelines() }
 

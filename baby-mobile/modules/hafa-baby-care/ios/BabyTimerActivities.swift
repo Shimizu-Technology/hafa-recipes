@@ -53,11 +53,19 @@ enum BabyTimerActivities {
     }
     guard enabled else { return false }
     do {
-      _ = try Activity.request(attributes: attributes, content: content(state), pushType: nil)
+      try request(attributes, state)
+      BabyTimerPushTokens.watch()
       return true
     } catch {
       return false
     }
+  }
+
+  /// With a push token, so the API can update the card while the phone is locked. The card matters more than its pushes:
+  /// if the system won't give it a token, it starts without one, as before.
+  private static func request(_ attributes: BabyTimerAttributes, _ state: BabyTimerAttributes.ContentState) throws {
+    do { _ = try Activity.request(attributes: attributes, content: content(state), pushType: .token) }
+    catch { _ = try Activity.request(attributes: attributes, content: content(state), pushType: nil) }
   }
 
   static func update(_ recordId: String, _ state: BabyTimerAttributes.ContentState) async {
@@ -71,6 +79,8 @@ enum BabyTimerActivities {
   /// `endedShown`. `endedAt` is when the feed ended, if known (on the other phone, say); otherwise `date`. An Undo of a
   /// Start, a purge, sign-out, or a baby no longer born ends at once.
   static func end(_ recordId: String, final: BabyTimerAttributes.ContentState? = nil, at date: Date = Date(), immediately: Bool = false) async {
+    // Ended here, so the app may start it again (an Undo of Done) without asking the API.
+    try? BabyCareStore.shared.updatePushedCards { $0.remove(recordId) }
     for activity in all(for: recordId) {
       let last = (final ?? (activity.content.state.endedAt == nil ? activity.content.state.ended(at: date) : activity.content.state)).finished()
       let policy: ActivityUIDismissalPolicy = immediately ? .immediate : .after((last.endedAt ?? date).addingTimeInterval(BabyTimerRequests.endedShown))
@@ -80,6 +90,7 @@ enum BabyTimerActivities {
 
   /// Sign-out, an erase, another account on this phone, or a token the API revoked: every activity goes at once.
   static func endAll() async {
+    try? BabyCareStore.shared.updatePushedCards { $0.removeAll() }
     for activity in Activity<BabyTimerAttributes>.activities { await activity.end(nil, dismissalPolicy: .immediate) }
   }
 
@@ -98,6 +109,7 @@ enum BabyTimerActivities {
   /// done (a start refused or skipped, or a waiting tap held a change back), so the app sends the list again.
   @discardableResult
   static func reconcile(_ desired: BabyTimerDesired, store: BabyCareStore = .shared) async -> Bool {
+    defer { BabyTimerPushTokens.watch() }
     if let owner = desired.owner {
       do {
         if try store.localStarts(desired.local, owner: owner, projections: desired.projections, observed: desired.observed) {
@@ -113,11 +125,13 @@ enum BabyTimerActivities {
     }
     let current = Dictionary(live().map { ($0.attributes.recordId, $0.content.state) }, uniquingKeysWith: { first, _ in first })
     let keep = BabyTimerPlan.held(taps: taps, feeds: desired.feeds, known: desired.known, included: Set(desired.projections.flatMap(\.included)))
+    try? store.updatePushedCards { $0.formIntersection(Set(current.keys).union(desired.feeds.keys)) }
     var done = !BabyTimerPlan.blocked(current: current, feeds: desired.feeds, keep: keep)
     for step in BabyTimerPlan.plan(current: current, feeds: desired.feeds, keep: keep) {
       switch step {
       case .start(let attributes, let state):
-        guard BabyTimerPlan.startable(attributes, state: try? store.state()), await start(attributes, state) else {
+        guard await BabyLiveActivityRegistrar.shared.mayStart(attributes.recordId),
+          BabyTimerPlan.startable(attributes, state: try? store.state()), await start(attributes, state) else {
           done = false
           continue
         }

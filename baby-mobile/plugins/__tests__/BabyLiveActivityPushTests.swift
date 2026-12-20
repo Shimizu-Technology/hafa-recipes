@@ -1,0 +1,238 @@
+import Foundation
+
+// Compiled with modules/hafa-baby-care/ios/BabyCareShared.swift, BabyTimerAttributes.swift and BabyLiveActivityPush.swift,
+// and widget/ios/BabyTimerWords.swift (with-baby-care-widget.test.mjs): what a push from the API does to the card, and when
+// this phone's push token is registered and taken back. The first argument is the folder of payloads the API's tests check.
+
+final class Tokens: BabyCareTokenStore {
+  var token: String?
+  func read() -> String? { token }
+  func write(_ token: String) throws { self.token = token }
+  func delete() throws { token = nil }
+}
+
+func at(_ text: String) -> Date { BabyCareShared.instant(text)! }
+
+func snapshot(child: String = "child-a", running: Bool = false, showName: Bool = false) -> Data {
+  let feed = #"{"record_id":"r1","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":true}"#
+  return Data("""
+  {"as_of":"2026-12-06T03:12:00Z","access_confirmed_at":"2026-12-06T03:12:00Z","signed_in":true,"space_id":"space-a",
+   "child_id":"\(child)","generation":1,"time_zone":"Pacific/Guam","today_start":"2026-12-05T14:00:00Z","next_midnight":"2026-12-06T14:00:00Z",
+   "last_feed":null,"next_side":"left","today":{"feeds":0,"total":0,"wet":0,"dirty":0,"diapers":[]},
+   "running":[\(running ? feed : "")],"show_child_name":\(showName),"child_label":"\(showName ? "Juniper" : "")","stage":"born"}
+  """.utf8)
+}
+
+/// Answers what the test says to, and keeps what was asked.
+final class FakeAPI: @unchecked Sendable {
+  private let lock = NSLock()
+  private var log: [String] = [], statuses: [Int] = []
+  var snapshotBody = snapshot()
+  /// Runs while a request is out.
+  var during: (@Sendable (String) async -> Void)?
+  func answer(_ next: [Int]) { lock.withLock { statuses = next } }
+  func take() -> [String] { lock.withLock { defer { log = [] }; return log } }
+  var transport: BabyCareSyncClient.Transport {
+    { [self] request in
+      let method = request.httpMethod ?? "?", path = request.url!.path
+      if path.hasSuffix("/snapshot") { return (snapshotBody, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!) }
+      let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
+      let bearer = request.value(forHTTPHeaderField: "Authorization")!.split(separator: ".").last!
+      let line = [method, path, body["push_token"], body["apns_environment"], String(bearer)].compactMap { $0 }.joined(separator: " ")
+      let status = lock.withLock { () -> Int in
+        if path.contains("live-activities") { log.append(line) }
+        return statuses.isEmpty ? 204 : statuses.removeFirst()
+      }
+      await during?(method)
+      guard status > 0 else { throw URLError(.notConnectedToInternet) }
+      return (Data(), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+  }
+}
+
+final class Waits: @unchecked Sendable {
+  private let lock = NSLock()
+  private var asked: [TimeInterval] = []
+  func add(_ seconds: TimeInterval) { lock.withLock { asked.append(seconds) } }
+  var all: [TimeInterval] { lock.withLock { asked } }
+}
+
+@main
+struct BabyLiveActivityPushTests {
+  static func main() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Håfa push " + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var count = 0
+    func check(_ condition: @autoclosure () throws -> Bool, _ label: String) throws {
+      guard try condition() else { print("FAILED: " + label); throw NSError(domain: label, code: count) }
+      count += 1
+    }
+    func configure(_ store: BabyCareStore, _ data: Data = snapshot(), secret: String = "one") throws {
+      try store.configure(token: "hfbc_v1.id.\(secret)", apiBaseURL: "https://api.example.test", snapshot: data, owner: "leon", installation: "install-1")
+    }
+    func store(_ name: String, _ data: Data = snapshot()) throws -> BabyCareStore {
+      let root = folder.appendingPathComponent(name)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      let store = BabyCareStore(directory: root, tokens: Tokens())
+      try configure(store, data)
+      return store
+    }
+    let card = BabyTimerAttributes(recordId: "r1", kind: "feeding", spaceId: "space-a", childId: "child-a", generation: 1)
+    let binding = BabyCareBinding(spaceId: "space-a", childId: "child-a", generation: 1)
+    let path = "/api/v1/baby/care/live-activities/r1"
+    typealias Content = BabyTimerAttributes.ContentState
+
+    // The API's own payloads, read as ActivityKit reads them: a plain JSONDecoder, whose dates are seconds since 2001.
+    struct Push: Decodable {
+      struct Aps: Decodable {
+        var event: String, state: Content, staleDate: Double?
+        enum CodingKeys: String, CodingKey { case event, state = "content-state", staleDate = "stale-date" }
+      }
+      var aps: Aps
+    }
+    func push(_ name: String) throws -> Push.Aps {
+      let url = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(name + ".json")
+      return try JSONDecoder().decode(Push.self, from: Data(contentsOf: url)).aps
+    }
+    let start = Date(timeIntervalSinceReferenceDate: 819_514_800)
+    func minute(_ n: Double) -> Date { start.addingTimeInterval(n * 60) }
+    do {
+      let running = try push("running"), switched = try push("switched"), paused = try push("paused"), ended = try push("ended")
+      try check([running, switched, paused].allSatisfy { $0.event == "update" } && ended.event == "end", "events")
+      let fresh = BabyTimerRequests.startContent(side: "left", at: start)
+      func asPushed(_ content: Content) -> Content { var next = content; next.labelled = nil; return next }
+      // Each is the card this phone draws itself for the same taps, so a push and the app never disagree.
+      try check(running.state == asPushed(fresh), "running is a fresh start")
+      try check(switched.state == asPushed(fresh.switched(at: minute(5))), "switched at 5 minutes")
+      try check(paused.state == asPushed(fresh.switched(at: minute(5)).settingPaused(true, at: minute(8))), "paused at 8 minutes")
+      try check(paused.state.isPaused && paused.state.seconds(at: minute(30)) == (300, 180), "a paused card's time stands still")
+      try check(running.state.seconds(at: minute(4)) == (240, 0) && switched.state.seconds(at: minute(9)) == (300, 240), "running totals")
+      try check(ended.state.endedAt == minute(12) && ended.state.seconds(at: minute(60)) == (300, 300), "ended, and no longer counting")
+      try check(BabyTimerWords.headline(ended.state, stale: false) == "Feed ended" && BabyTimerWords.sides(ended.state, at: minute(12)) == "Left 5m · Right 5m", "ended words")
+      try check(running.staleDate == running.state.staleAt.timeIntervalSince1970 && paused.staleDate == nil, "asks Still feeding? at the same time")
+      try check([running, switched, paused, ended].allSatisfy { $0.state.undo == nil && $0.state.note == nil && $0.state.childLabel.isEmpty }, "no Undo, note or name")
+
+      // The name comes back from this phone, only while her setting is on, and only for the card's own baby.
+      let on = try store("name-on", snapshot(showName: true)).state(), off = try store("name-off").state()
+      try check(BabyTimerWords.headline(paused.state.named(for: card, from: on), stale: false) == "Juniper · Paused · Right side", "the name after a push")
+      try check(BabyTimerWords.spoken(ended.state.named(for: card, from: on), stale: false, at: minute(12)).hasPrefix("Juniper, Feed ended"), "and spoken")
+      try check(paused.state.named(for: card, from: off).childLabel.isEmpty && paused.state.named(for: card, from: nil).childLabel.isEmpty, "no name with the setting off or signed out")
+      var twin = card
+      twin.childId = "child-b"
+      try check(paused.state.named(for: twin, from: on).childLabel.isEmpty, "never on another baby's card")
+      // Turned off a moment ago: the content this phone wrote wins over a snapshot not yet published without the name.
+      try check(fresh.named(for: card, from: on).childLabel.isEmpty, "turning the name off takes it off at once")
+      // A tap on a pushed card keeps the name; a card a tap holds still takes the app's word on the setting.
+      try check(paused.state.settingPaused(false, at: minute(9)).named(for: card, from: on).childLabel == "Juniper", "kept after Resume")
+      let wanted = ["r1": BabyTimerWanted(attributes: card, state: fresh, actionIds: [])]
+      guard case .update(_, let held)? = BabyTimerPlan.plan(current: ["r1": paused.state], feeds: wanted, keep: ["r1"]).first else { return try check(false, "a held pushed card is redrawn") }
+      try check(held.named(for: card, from: on).childLabel.isEmpty && held.isPaused && held.side == "right", "only its name changes")
+      let listed = BabyTimerDesired.decode(Data(#"{"feeds":[{"record_id":"r1","space_id":"space-a","child_id":"child-a","generation":1,"side":"left","started_at":"2026-12-06T03:00:00Z","side_started_at":"2026-12-06T03:00:00Z","left_seconds":0,"right_seconds":0,"stale_at":"2026-12-06T04:00:00Z","child_label":""}]}"#.utf8))
+      try check(listed.feeds["r1"]?.state.named(for: card, from: on).childLabel == "", "the app's own list says the name is off")
+    }
+
+    // Which APNs: the signing profile says; TestFlight and the App Store have none.
+    func profile(_ environment: String?) -> Data {
+      let entitlement = environment.map { "<key>aps-environment</key><string>\($0)</string>" } ?? ""
+      return Data([0x30, 0x82, 0xFF]) + Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>Entitlements</key><dict>\(entitlement)</dict></dict></plist>".utf8) + Data([0xFE, 0x00])
+    }
+    try check(BabyPushEnvironment.from(profile: profile("development")) == .sandbox, "a development profile is sandbox")
+    try check(BabyPushEnvironment.from(profile: profile("production")) == .production, "an ad hoc profile is production")
+    try check(BabyPushEnvironment.from(profile: nil) == .production && BabyPushEnvironment.from(profile: Data("?".utf8)) == .production, "no profile is production")
+
+    let first = Data([0x0A, 0xFF]), second = Data([0x0B, 0x01])
+    func registrar(_ store: BabyCareStore, _ api: FakeAPI, delays: [TimeInterval] = [], waits: Waits = Waits()) -> BabyLiveActivityRegistrar {
+      BabyLiveActivityRegistrar(store: store, client: BabyCareSyncClient(store: store, transport: api.transport), environment: .production,
+                                delays: delays, sleep: { waits.add($0) })
+    }
+    do {
+      let care = try store("register"), api = FakeAPI(), cards = registrar(care, api)
+      await cards.took(first, recordId: "r1", binding: binding)
+      try check(api.take() == ["PUT \(path) 0aff production one"], "the token goes as hex, with the care token and the APNs it came from")
+      try check(try care.state().pushedCards == ["r1"], "and the card is known to end by push")
+      await cards.took(first, recordId: "r1", binding: binding)
+      await cards.registerAll()
+      try check(api.take().isEmpty, "once")
+      await cards.took(second, recordId: "r1", binding: binding)
+      try check(api.take() == ["PUT \(path) 0b01 production one"], "again when ActivityKit changes it")
+      try configure(care, secret: "two")
+      await cards.registerAll()
+      try check(api.take() == ["PUT \(path) 0b01 production two"], "and with a new care token")
+      await cards.ended("r1")
+      await cards.ended("r1")
+      try check(api.take() == ["DELETE \(path) two"], "taken back once when the card goes")
+    }
+    do {
+      // Started from the widget: held for Undo, so the API has no such feed yet.
+      let care = try store("start-held"), api = FakeAPI(), cards = registrar(care, api)
+      let started = try care.enqueueFeedStart(side: "left")!
+      await cards.took(first, recordId: started.recordId, binding: binding)
+      try check(api.take().isEmpty, "nothing while its Start is held here")
+      try care.complete(started.tap.id)
+      await cards.register(started.recordId)
+      try check(api.take().count == 1, "goes once the Start has")
+      // Started in the app: its Start is in the app's own queue.
+      try care.localStarts(["r1"], owner: "leon")
+      await cards.took(first, recordId: "r1", binding: binding)
+      try check(api.take().isEmpty, "nothing while its Start is in the app's queue")
+      try care.localStarts([], owner: "leon")
+      await cards.registerAll()
+      try check(api.take() == ["PUT \(path) 0aff production one"], "goes after the app's sync")
+    }
+    do {
+      // Not saved yet, not ready, refused, offline: tried again later, quietly, and not for ever.
+      let care = try store("retry"), api = FakeAPI(), waits = Waits(), cards = registrar(care, api, delays: [5, 20, 60], waits: waits)
+      api.answer([404, 503, 0, 204])
+      await cards.took(first, recordId: "r1", binding: binding)
+      for _ in 0..<200 where try care.state().pushedCards == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+      try check(api.take().count == 4 && waits.all == [5, 20, 60], "a 404, a 503 and no signal are each tried again")
+      try check(try care.state().requiresReconnect == false, "and never ask her to reconnect")
+      let bad = registrar(care, api, delays: [5])
+      api.answer([422])
+      await bad.took(second, recordId: "r1", binding: binding)
+      await bad.registerAll()
+      try check(api.take().count == 1, "a token the API won't take isn't sent again")
+      let stuck = registrar(care, api, delays: [])
+      api.answer([500, 204])
+      await stuck.took(second, recordId: "r1", binding: binding)
+      try check(api.take().count == 1, "out of tries")
+      await stuck.registerAll()
+      try check(api.take().count == 1, "until the next reconcile or tap")
+    }
+    do {
+      // The card ends while its registration is out: it mustn't stay on the API's list.
+      let care = try store("end-race"), api = FakeAPI(), cards = registrar(care, api)
+      api.during = { method in if method == "PUT" { await cards.ended("r1") } }
+      await cards.took(first, recordId: "r1", binding: binding)
+      try check(api.take() == ["PUT \(path) 0aff production one", "DELETE \(path) one"], "taken back after it lands")
+      api.during = nil
+      // Sign-out and erase clear the session first, then end the cards.
+      await cards.took(first, recordId: "r1", binding: binding)
+      _ = api.take()
+      try care.clearSession()
+      await cards.ended("r1")
+      try check(api.take() == ["DELETE \(path) one"], "taken back after sign-out too")
+      // The widget moved to another baby: this card's baby isn't the session's.
+      try configure(care, snapshot(child: "child-b"), secret: "three")
+      await cards.took(first, recordId: "r1", binding: binding)
+      try check(api.take().isEmpty, "never registered with another baby's token")
+      await cards.ended("r1")
+      try check(api.take().isEmpty, "and nothing to take back")
+    }
+    do {
+      // The other parent stopped the feed while this phone was locked and the push ended its card. The app opens on its
+      // saved rows, which still say it's running.
+      let care = try store("no-comeback"), api = FakeAPI(), cards = registrar(care, api)
+      let fresh = await cards.mayStart("r1")
+      try check(fresh, "a feed with no card yet starts one, with no request")
+      await cards.took(first, recordId: "r1", binding: binding)
+      let gone = await cards.mayStart("r1")
+      try check(!gone, "a card that ended by push doesn't come back from old rows")
+      api.snapshotBody = snapshot(running: true)
+      let reopened = await cards.mayStart("r1")
+      try check(reopened, "but does when the API says the feed is running")
+    }
+
+    print("live activity push cases passed: \(count)")
+  }
+}

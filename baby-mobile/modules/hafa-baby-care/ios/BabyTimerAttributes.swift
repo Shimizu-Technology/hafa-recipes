@@ -38,9 +38,22 @@ struct BabyTimerAttributes: Codable, Hashable {
     var undo: Undo? = nil
     // Nil on older cards. While paused both totals are closed and sideStartedAt is the pause instant.
     var paused: Bool? = nil
+    /// True on content this phone wrote, whose empty `childLabel` means her setting is off. A push never carries a name or
+    /// this, so its card takes the name from this phone instead (`named`).
+    var labelled: Bool? = nil
     var isPaused: Bool { paused == true && endedAt == nil }
     var activeStart: Date { sideStartedAt.addingTimeInterval(-leftSeconds - rightSeconds) }
     var activeSeconds: Double { leftSeconds + rightSeconds }
+
+    /// This content as the card shows it. A push replaces the whole content and has no name, so one it wrote shows the name
+    /// in this phone's own snapshot: there only while her setting is on, and only for that snapshot's baby.
+    func named(for card: BabyTimerAttributes, from state: @autoclosure () -> BabyCareState?) -> ContentState {
+      guard labelled != true, childLabel.isEmpty, let snapshot = state()?.snapshot, snapshot.showChildName,
+        snapshot.binding == BabyCareBinding(spaceId: card.spaceId, childId: card.childId, generation: card.generation) else { return self }
+      var next = self
+      next.childLabel = snapshot.childLabel
+      return next
+    }
 
     /// What a held tap changed, so Undo puts it back exactly: the tap, and the moving fields from before it.
     struct Undo: Codable, Hashable {
@@ -243,7 +256,7 @@ enum BabyTimerRequests {
   /// The content a new activity starts with.
   static func startContent(side: String, at: Date, childLabel: String = "") -> BabyTimerAttributes.ContentState {
     .init(side: side, startedAt: at, sideStartedAt: at, leftSeconds: 0, rightSeconds: 0,
-          staleAt: at.addingTimeInterval(stillFeedingAfter), childLabel: childLabel, endedAt: nil, note: nil)
+          staleAt: at.addingTimeInterval(stillFeedingAfter), childLabel: childLabel, endedAt: nil, note: nil, labelled: true)
   }
 }
 
@@ -281,7 +294,7 @@ struct BabyTimerDesired {
       feeds[record] = BabyTimerWanted(
         attributes: BabyTimerAttributes(recordId: record, kind: "feeding", spaceId: space, childId: child, generation: generation),
         state: .init(side: side, startedAt: started, sideStartedAt: sideStarted, leftSeconds: left, rightSeconds: right,
-                     staleAt: stale, childLabel: row["child_label"] as? String ?? "", endedAt: nil, note: nil, paused: row["paused"] as? Bool == true ? true : nil),
+                     staleAt: stale, childLabel: row["child_label"] as? String ?? "", endedAt: nil, note: nil, paused: row["paused"] as? Bool == true ? true : nil, labelled: true),
         actionIds: Set(row["action_ids"] as? [String] ?? []))
     }
     let known = Set((root["known"] as? [String] ?? []) + feeds.keys)
@@ -381,8 +394,10 @@ enum BabyTimerPlan: Equatable {
                    keep: Set<String>) -> [BabyTimerPlan] {
     var steps: [BabyTimerPlan] = []
     for record in current.keys.sorted() where keep.contains(record) {
-      guard var shown = current[record], let label = feeds[record]?.state.childLabel, shown.childLabel != label else { continue }
+      guard var shown = current[record], let label = feeds[record]?.state.childLabel,
+        shown.childLabel != label || shown.labelled != true else { continue }
       shown.childLabel = label
+      shown.labelled = true
       steps.append(.update(record, shown))
     }
     for record in current.keys.sorted() where !keep.contains(record) {

@@ -351,6 +351,8 @@ struct BabyCareState: Codable, Hashable {
   var localFeedIds: Set<String>?
   var appFeeds: [BabyAppFeed]?
   var unobserved: [BabyCareSentFeedTap]?
+  /// Feeds whose card here the API can end by push (BabyLiveActivityPush), until this phone ends it or the app stops listing it.
+  var pushedCards: Set<String>?
 
   // A later action in the app replaces Switch Undo, just as a later Lock Screen tap does.
   // The switch itself stays queued and still counts towards the time on each side.
@@ -715,6 +717,16 @@ final class BabyCareStore: @unchecked Sendable {
   }
 
   func state() throws -> BabyCareState { try withFileLock { try readState() } }
+
+  func updatePushedCards(_ change: (inout Set<String>) -> Void) throws {
+    try withFileLock {
+      var state = try readState(), cards = state.pushedCards ?? []
+      change(&cards)
+      guard cards != state.pushedCards ?? [] else { return }
+      state.pushedCards = cards.isEmpty ? nil : cards
+      try write(state, BabyCareShared.stateFile)
+    }
+  }
 
   /// The widget must draw a snapshot and its local actions from the same instant.
   func timelineInput() throws -> (state: BabyCareState, pending: [BabyCarePendingTap]) {
@@ -1572,6 +1584,13 @@ actor BabyCareSyncClient {
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
     return request
+  }
+
+  /// One request that isn't a queued tap, about this phone's own card: its status, or nil with no answer.
+  func send(_ method: String, _ path: String, body: Data? = nil, session: BabyCareSession, token: String) async -> Int? {
+    guard let request = request(session.apiBaseUrl, path, method: method, token: token, body: body),
+      let (_, response) = try? await transport(request) else { return nil }
+    return (response as? HTTPURLResponse)?.statusCode
   }
 
   /// The session's taps, oldest first, until one can't be sent. Each has one sender at a time, across the app and the
