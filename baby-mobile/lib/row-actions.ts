@@ -74,18 +74,21 @@ export function rowActions(record: BabyRecord, { bootstrap, owner, rows, held, n
     whole = held && !record.cache_partial,
     canDelete = whole && deletable(bootstrap, record, owner);
   if (record.kind === "sleep" && !record.data.end_at) return [...(canEdit && whole ? ["finish_sleep" as const] : []), ...(canEdit ? ["edit" as const] : [])];
-  const spitUp = record.kind === "feeding" ? spitUpAfter(record, bootstrap, now) : [];
+  // A new spit-up linked to a feed this phone holds whole: the editor checks the link against the phone's own copy.
+  const spitUp = record.kind === "feeding" && whole && canEdit ? spitUpAfter(record, bootstrap, now) : [];
   return [...(canEdit ? ["edit" as const] : []), ...spitUp, ...(canDelete ? ["delete" as const] : [])];
 }
 
 /**
- * "Spit up after this", as the feed's page offers it: a baby who's been born, and a feed that isn't ahead of now. The
- * one-tap small spit-up only where it would land in the feed's own space, since the API refuses a link across spaces.
+ * "Spit up after this", as the feed's page offers it: a baby who's been born, and a feed that isn't ahead of now. Only
+ * where a new spit-up would land in the feed's own space, since the editor and the API refuse a link across spaces.
  */
 function spitUpAfter(feed: BabyRecord, bootstrap: Bootstrap | null | undefined, now: Date): RowActionId[] {
   const child: Child | undefined = bootstrap?.children.find((one) => one.id === feed.child_id);
-  if (!child?.birth_date || !validSpitUpTime(feed.occurred_at, now.getTime())) return [];
+  // At or before now, as the editor's link needs: a spit-up starts at now.
+  if (!child?.birth_date || !validSpitUpTime(feed.occurred_at, now.getTime()) || Date.parse(feed.occurred_at) > now.getTime()) return [];
   const personal = bootstrap?.personal_space_id,
     sameSpace = !spacesLive(bootstrap) || spaceForNew({ bootstrap: bootstrap ?? undefined }, { kind: "spit_up", child_id: child.id, data: {} }) === (feed.space_id ?? personal);
-  return [...(sameSpace ? ["spit_up_small" as const] : []), "spit_up_details"];
+  // Another space: a new spit-up lands where it can't link to this feed, so neither is offered.
+  return sameSpace ? ["spit_up_small", "spit_up_details"] : [];
 }

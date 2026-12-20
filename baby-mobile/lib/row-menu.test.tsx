@@ -138,6 +138,15 @@ describe("the iOS menu on a Tracker row", () => {
     await choose(root, "More details…");
     expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "spit_up", child: "juniper", day: undefined, feed: "feed" } });
   });
+  it("drops a choice still waiting for the menu to go when the row goes first", async () => {
+    setup([row("diaper")]);
+    const root = await show(scope.account.records[0]);
+    await act(async () => { pick(menuTree(root), "Delete diaper")!.onPress!(); });
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+    await act(async () => { await vi.advanceTimersByTimeAsync(menuDismissMs); });
+    expect(scope.alert).not.toHaveBeenCalled();
+  });
   it("asks before deleting, after the menu has gone, then deletes with Undo", async () => {
     setup([row("diaper")]);
     const root = await show(scope.account.records[0]);

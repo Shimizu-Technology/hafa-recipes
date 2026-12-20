@@ -35,7 +35,7 @@ describe("a Tracker row's long-press actions", () => {
   });
   it("keeps the one-tap spit-up to the feed's own space, which is where a new one lands", () => {
     // A Just me feed: a new spit-up would go to the family, and the API refuses a link across spaces.
-    expect(ids(row("feeding", { method: "bottle", just_me: true }, { space_id: "me" }))).toEqual(["edit", "spit_up_details", "delete"]);
+    expect(ids(row("feeding", { method: "bottle", just_me: true }, { space_id: "me" }))).toEqual(["edit", "delete"]);
   });
   it("gives a diaper and a spit-up Edit then Delete, and other finished care the same", () => {
     for (const kind of ["diaper", "spit_up", "pumping", "medicine", "temperature"] as const) expect(ids(row(kind))).toEqual(["edit", "delete"]);
@@ -55,6 +55,9 @@ describe("a Tracker row's long-press actions", () => {
     expect(ids(row("sleep", {}, { cache_partial: true }))).toEqual(["edit"]);
     expect(ids(row("diaper"), { held: false })).toEqual(["edit"]);
     expect(ids(row("sleep"), { held: false })).toEqual(["edit"]);
+    // Nor a spit-up linked to it: the editor checks the link against the phone's own whole copy.
+    expect(ids(row("feeding", { method: "bottle" }, { cache_partial: true }))).toEqual(["edit"]);
+    expect(ids(row("feeding", { method: "bottle" }), { held: false })).toEqual(["edit"]);
   });
   it("has no menu on events, notes, recovered photos, a contraction being timed or a kick count still counting", () => {
     expect(ids(row("event"))).toEqual([]);

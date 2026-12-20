@@ -1,4 +1,4 @@
-import { cloneElement, useState, type ReactElement } from "react";
+import { cloneElement, useEffect, useRef, useState, type ReactElement } from "react";
 import { Platform, type AccessibilityActionEvent, type PressableProps } from "react-native";
 import { Link, router, type Href } from "expo-router";
 import { requireOptionalNativeModule } from "expo";
@@ -41,14 +41,9 @@ export function nativeMenu() {
   return !!requireOptionalNativeModule("ExpoRouterNativeLinkPreview");
 }
 
-function later(action: ItemAction) {
-  if (action.now) return action.onPress();
-  setTimeout(action.onPress, menuDismissMs);
-}
-
-function nativeItem(action: ItemAction) {
+function nativeItem(action: ItemAction, later: (action: ItemAction) => void): ReactElement {
   return action.actions?.length
-    ? <Link.Menu key={action.id} title={action.label} icon={action.systemImage}>{action.actions.map(nativeItem)}</Link.Menu>
+    ? <Link.Menu key={action.id} title={action.label} icon={action.systemImage}>{action.actions.map((one) => nativeItem(one, later))}</Link.Menu>
     : <Link.MenuAction key={action.id} icon={action.systemImage} destructive={action.destructive} onPress={() => later(action)}>{action.label}</Link.MenuAction>;
 }
 
@@ -60,6 +55,16 @@ function nativeItem(action: ItemAction) {
  */
 export function ItemContextMenu({ href, title, actions, children }: { href: Href; title?: string; actions: readonly ItemAction[]; children: ReactElement<PressableProps> }) {
   const [open, setOpen] = useState(false), [used, setUsed] = useState(false), choices = flatActions(actions);
+  // A choice waits for the menu to go. One still waiting when the row goes (another day, another tab) is dropped, not
+  // shown over whatever is there now; a second choice replaces the first.
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (pending.current) clearTimeout(pending.current); }, []);
+  const later = (action: ItemAction) => {
+    if (pending.current) clearTimeout(pending.current);
+    pending.current = null;
+    if (action.now) return action.onPress();
+    pending.current = setTimeout(() => { pending.current = null; action.onPress(); }, menuDismissMs);
+  };
   if (!actions.length) return cloneElement(children, { onPress: () => router.push(href) });
   if (nativeMenu()) {
     const plain = actions.filter((one) => !one.destructive), risky = actions.filter((one) => one.destructive);
@@ -67,10 +72,10 @@ export function ItemContextMenu({ href, title, actions, children }: { href: Href
     // them twice. Not yet checked on a device: confirm with VoiceOver on iOS 18 and 26 before relying on it.
     // The row keeps "button" (a Link's slot would make it a "link"), and a tap still pushes, once, through the Link.
     return <Link href={href} push asChild>
-      <Link.Trigger>{cloneElement(children, { role: "button" })}</Link.Trigger>
+      <Link.Trigger>{cloneElement(children, { role: "button", onPress: undefined })}</Link.Trigger>
       <Link.Menu>
-        {plain.map(nativeItem)}
-        {risky.length > 0 && <Link.Menu inline>{risky.map(nativeItem)}</Link.Menu>}
+        {plain.map((one) => nativeItem(one, later))}
+        {risky.length > 0 && <Link.Menu inline>{risky.map((one) => nativeItem(one, later))}</Link.Menu>}
       </Link.Menu>
     </Link>;
   }
