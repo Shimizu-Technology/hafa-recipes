@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import Text, Uuid, any_, cast, or_, select, text, update
+from sqlalchemy import Text, Uuid, and_, any_, cast, or_, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -47,6 +47,7 @@ from app.domains.baby.models import (
 )
 from app.domains.baby.share_models import BabyShareCapture, BabyShareCredential
 from app.domains.baby.stats import HER_LOG_LABELS
+from app.domains.baby.videos import has_room
 
 
 def her_log(row):
@@ -274,6 +275,8 @@ async def clean_links(db, access, row, source, batch_ids):
         if data.get("from_bottle") == str(row.id):
             # A leftover feed keeps what she drank; only its link to a bottle now in another space goes.
             data.pop("from_bottle")
+        if data.get("feed_id") == str(row.id):
+            data.pop("feed_id")
         if data != related.data:
             related.data, related.revision, related.updated_at = data, related.revision + 1, now()
             await touch(related, source)
@@ -361,6 +364,11 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
         BabyAttachment.space_id == source.id, BabyAttachment.generation == source.generation)))
     if len(assets) + len(attachment_ids & file_map.keys()) != len(attachment_ids) or any(asset.state != "ready" for asset in assets):
         raise HTTPException(409, "An attached file is unavailable")
+    # Under both spaces' locks, as a new upload's check is, so neither can fill the room the other just counted.
+    if not await has_room(db, and_(BabyAttachment.space_id == destination.id,
+                                   BabyAttachment.generation == destination.generation),
+                          destination.id, destination.generation, assets):
+        raise HTTPException(429, {"code": "baby_video_storage_full"})
     jobs = list(await db.scalars(select(BabyImport).where(BabyImport.record_id == row.id,
                                                           BabyImport.space_id == source.id)))
     moving_jobs = []
@@ -384,7 +392,7 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
                 BabyRecord.space_id == destination.id, BabyRecord.deleted_at.is_(None)))) | set(batch_ids)
             data[key] = [value for value in data[key] if UUID(value) in readable]
     for key, identifier in (("event_id", data.get("event_id")), ("from_visit", data.get("from_visit")),
-                            ("from_bottle", data.get("from_bottle")),
+                            ("from_bottle", data.get("from_bottle")), ("feed_id", data.get("feed_id")),
                             ("suggested_category", (data.get("suggested_category") or {}).get("collection_id"))):
         if identifier and UUID(identifier) not in batch_ids:
             related = await db.get(BabyRecord, UUID(identifier))

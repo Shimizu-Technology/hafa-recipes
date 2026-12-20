@@ -19,6 +19,7 @@ import { bottlePhotos, holdsPhotos, inAppWords, isConcern, knownVideo, photoCoun
 import { isMoment } from "./moments";
 import { birthSteps, dilationWords, groupBirthTimeline, hospitalSummaryLines, hospitalVisitSummary, isBirthStep, isCheckStep, type VisitGroup } from "./hospital-visit";
 import { familySpaces, isCaregiver, spaceOf, spacesLive } from "./spaces";
+import { olderChild } from "./child-home";
 
 /** A page holds a month of daily rows and still has room for the rest. */
 export const summaryMaxDays = 31;
@@ -489,7 +490,7 @@ function pumpingDays(rows: BabyRecord[], timezone: string) {
   }
   return [...days].map(([key, day]) => ({ key, ...day }));
 }
-function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: number; letters: number }, birth: string[] = [], units?: DisplayUnits): BuiltSection[] {
+function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: number; letters: number }, child: SummaryPage["child"], birth: string[], units?: DisplayUnits): BuiltSection[] {
   const of = (kind: BabyRecord["kind"]) => logs.filter((row) => row.kind === kind),
     custom = of("custom"), recorded = custom.filter((row) => trackerFor(row)?.id === "shot"), others = custom.filter((row) => !recorded.includes(row)),
     // The Birth record's Hep B and one typed on another phone are one shot.
@@ -499,8 +500,11 @@ function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: n
     listSectionData("Medicine", of("medicine"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [d.name, d.dose].filter(Boolean).join(", ")); }),
     listSectionData("Temperature", of("temperature"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [`${d.value} °${d.unit === "c" ? "C" : "F"}`, d.method].filter(Boolean).join(", ")); }),
     // First, and past the limit: it's the one a doctor has nowhere else, and only ever one line.
-    listSectionData("Growth", [...(birth.length ? [birth] : []), ...of("growth")], limit.notes + (birth.length ? 1 : 0), (row) => "kind" in row
-      ? logLine(row, zoneFor(row), limit.letters, measurementLabels(row.data as LogData, units), timezone) : `<li><b>At birth.</b> ${escape(row.join(", "))}</li>`),
+    listSectionData("Growth", [...(birth.length ? [birth] : []), ...of("growth")], limit.notes + (birth.length ? 1 : 0), (row) => {
+      if (!("kind" in row)) return `<li><b>At birth.</b> ${escape(row.join(", "))}</li>`;
+      const zone = zoneFor(row), standing = !!child && olderChild(child, keyDate(recordDay(row.occurred_at, zone)));
+      return logLine(row, zone, limit.letters, measurementLabels(row.data as LogData, units, standing), timezone);
+    }),
     listSectionData("Pumping", pumpingDays(of("pumping"), timezone), limit.notes, (day) => `<li><b>${escape(shortDay(day.key))}.</b> ${escape([plural(day.sessions, "session"), day.oz && `${Math.round(day.oz * 10) / 10} oz`, day.ml && `${Math.round(day.ml)} mL`].filter(Boolean).join(", "))}</li>`),
     // A name and a date: its noon is only how the date is stored.
     listSectionData("Shots", shots, limit.notes, (row) => `<li><b>${escape(row.title)}</b> ${escape(longDay(recordDay(row.occurred_at, zoneFor(row))))}</li>`),
@@ -653,7 +657,7 @@ function buildSummaryDocument(page: SummaryPage, level = 0) {
   const optionalSections: (BuiltSection | null)[] = [
     atBirth && child?.birth_date ? birthSectionData(child.details?.hospital, logs, limit.letters, units) : null,
     hospitalSectionData(selectedHospitalLines, limit.letters),
-    ...logSectionsData(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone, birth, units) : [], units),
+    ...logSectionsData(logs, timezone, limit, child, atBirth && child ? birthWords(child, logs, timezone, birth, units) : [], units),
     listSectionData(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => logLine(row, timezone, limit.letters, `${row.data.label}: ${ownReading(row, units)}`)),
     listSectionData("Questions for the doctor", questions, limit.questions, (row) => `<li>${escape(questionLine(row, limit.letters, labelChildren))}</li>`),
     listSectionData("Health concerns", safeConcerns, limit.notes, (row) => concernLine(row, timezone, limit.letters, waiting[row.id])),

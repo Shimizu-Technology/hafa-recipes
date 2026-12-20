@@ -16,7 +16,7 @@ import { newestFirst } from "@/lib/feed-reducer";
 import { useEvents } from "@/lib/use-events";
 import { dayTimeline, eventCount } from "@/lib/events";
 import { Button, Copy, Empty, Grouped, Icon, Notice, PressTarget, QuietRow, Screen, Segmented, sectionHeadingLimit, useColors } from "@/components/ui";
-import { ComingUp, EventRow } from "@/components/event-row";
+import { ComingUp, EventRow, UpcomingChildVisit } from "@/components/event-row";
 import { CareActions, HeaderIconButton, HeaderPill, TabActions, headerActions } from "@/components/tab-stack";
 import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
@@ -67,6 +67,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     today = dayKey(profileToday(now, timezone)),
     [picked, setPicked] = useState<string | null>(dayLink(params.day) === today ? null : dayLink(params.day)),
     [newest, setNewest] = useState(true),
+    [calendarRefresh, setCalendarRefresh] = useState(0),
     [chosenView, setView] = useState<string | null>(dayLink(params.day) ? "day" : viewLink(params.view)),
     scroller = useRef<ScrollView>(null), scrolled = useRef(0), insets = useSafeAreaInsets(),
     startAt = (y: number) => scroller.current?.scrollTo({ y, animated: false }),
@@ -155,7 +156,10 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
     </>,
     quickLog = logging && !future ? <QuickLog key={`${scope}:${day}`} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={dockQuickLog} /> : null;
   return (
-    <Screen title="Tracker" back={pushed} scrollRef={scroller} onScrollY={(y) => { scrolled.current = y; }} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh(), lately.refresh(), growthCare.refresh(), busiestRefresh.current?.()])} footer={dockQuickLog && view === "day" ? quickLog : undefined}>
+    <Screen title="Tracker" back={pushed} scrollRef={scroller} onScrollY={(y) => { scrolled.current = y; }} onRefresh={() => {
+      if (leadWithPlaces) setCalendarRefresh((key) => key + 1);
+      return Promise.all([care.refresh(), recent.refresh(), stats.refresh(), lately.refresh(), growthCare.refresh(), busiestRefresh.current?.()]);
+    }} footer={dockQuickLog && view === "day" ? quickLog : undefined}>
       {/* One search across notes, questions, visits and logs (D6). Saved keeps its own. */}
       <Stack.Screen options={{ title: "Tracker", ...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />) }} />
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? (child) => router.setParams({ child }) : undefined} />}
@@ -219,6 +223,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         <QuietRow title="Care logs" onPress={() => router.push(older && scope ? { ...careLogs, params: { ...careLogs.params, child: scope } } : careLogs)} />
         {!!child && canChangeBaby(b.state.bootstrap, child) && <QuietRow title="Buttons & cards" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
       </View>
+      {/* A visit can wrap at large text sizes when the calendar loads. Keep it below the day's controls. */}
+      {leadWithPlaces && child && <UpcomingChildVisit child={child} today={today} now={now} refreshKey={calendarRefresh} />}
       </>}
     </Screen>
   );

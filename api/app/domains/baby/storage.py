@@ -1,10 +1,13 @@
 """Private asset bytes: existing S3 in production, explicit local QA directory."""
 
+import asyncio
 import os
 import re
 import shutil
 from pathlib import Path
 from uuid import uuid4
+
+from botocore.exceptions import ClientError
 
 from app.config import get_settings
 from app.services.storage import StorageCleanupError, storage_service
@@ -86,17 +89,115 @@ def read(key, size, *, service=None):
         stream.close()
 
 
+class PartsMissing(Exception):
+    """Parts that never arrived, or arrived at the wrong size. Sending one again replaces it."""
+
+    def __init__(self, numbers):
+        super().__init__(f"{len(numbers)} parts missing")
+        self.numbers = numbers
+
+
+def _gone(error, *codes):
+    return error.response.get("Error", {}).get("Code") in codes
+
+
+def begin_multipart(key, mime):
+    if (path := local_path(key)) is not None:
+        (path.parent / "parts").mkdir(parents=True, exist_ok=True)
+        return "local"
+    return storage_service.client.create_multipart_upload(
+        Bucket=storage_service.bucket_name, Key=key, ContentType=mime,
+        ServerSideEncryption="AES256", CacheControl="private, no-store")["UploadId"]
+
+
+def part_url(key, upload_id, number, size, seconds):
+    """The length is signed too, so S3 refuses a PUT of any other size."""
+    return storage_service.presign_client.generate_presigned_url("upload_part", ExpiresIn=seconds, Params={
+        "Bucket": storage_service.bucket_name, "Key": key, "UploadId": upload_id, "PartNumber": number, "ContentLength": size})
+
+
+def put_local_part(key, number, payload):
+    put(key.rsplit("/", 1)[0] + f"/parts/{number}", payload, None)
+
+
+def list_parts(key, upload_id):
+    """{number: (size, etag)}, or None when there's no open upload: it was joined, or dropped."""
+    if (path := local_path(key)) is not None:
+        parts = path.parent / "parts"
+        return {int(item.name): (item.stat().st_size, "") for item in parts.iterdir() if item.name.isdigit()} if parts.is_dir() else None
+    try:
+        return {part["PartNumber"]: (part["Size"], part["ETag"])
+                for page in storage_service.client.get_paginator("list_parts").paginate(
+                    Bucket=storage_service.bucket_name, Key=key, UploadId=upload_id)
+                for part in page.get("Parts", [])}
+    except ClientError as error:
+        if _gone(error, "NoSuchUpload"):
+            return None
+        raise
+
+
+def finish_multipart(key, upload_id, sizes):
+    """Join the parts and return the object's real size and first bytes, or (None, b"") if there's no object.
+
+    Asked again after a lost answer, the upload is already gone and the joined object is simply read back.
+    """
+    parts = list_parts(key, upload_id)
+    if parts is not None:
+        if missing := [number for number, size in enumerate(sizes, 1) if parts.get(number, (None,))[0] != size]:
+            raise PartsMissing(missing)
+        if (path := local_path(key)) is not None:
+            whole = path.parent / ".joined"
+            with whole.open("wb") as target:
+                for number in range(1, len(sizes) + 1):
+                    with (path.parent / "parts" / str(number)).open("rb") as part:
+                        shutil.copyfileobj(part, target)
+            os.replace(whole, path)
+            shutil.rmtree(path.parent / "parts")
+        else:
+            storage_service.client.complete_multipart_upload(
+                Bucket=storage_service.bucket_name, Key=key, UploadId=upload_id, MultipartUpload={
+                    "Parts": [{"PartNumber": number, "ETag": parts[number][1]} for number in range(1, len(sizes) + 1)]})
+    return joined(key)
+
+
+def joined(key):
+    """A joined object's real size and first bytes, or (None, b"") if there isn't one."""
+    if (path := local_path(key)) is not None:
+        return (path.stat().st_size, read(key, 63)) if path.is_file() else (None, b"")
+    try:
+        found = storage_service.client.get_object(Bucket=storage_service.bucket_name, Key=key, Range="bytes=0-63")
+    except ClientError as error:
+        if _gone(error, "NoSuchKey"):
+            return None, b""
+        raise
+    with found["Body"] as body:
+        return int(found["ContentRange"].rsplit("/", 1)[1]), body.read()
+
+
+def abort_multiparts(prefix):
+    """Parts of an unjoined upload aren't objects, so deleting the prefix alone would leave them stored and billed."""
+    client, bucket = storage_service.client, storage_service.bucket_name
+    for page in client.get_paginator("list_multipart_uploads").paginate(Bucket=bucket, Prefix=prefix):
+        for upload in page.get("Uploads", []):
+            try:
+                client.abort_multipart_upload(Bucket=bucket, Key=upload["Key"], UploadId=upload["UploadId"])
+            except ClientError as error:
+                if not _gone(error, "NoSuchUpload"):
+                    raise
+
+
 async def delete_private_prefix(prefix):
     """Called by shared durable cleanup worker under the exact asset media lock."""
     if not PREFIX.fullmatch(prefix):
         raise ValueError("Invalid Baby cleanup prefix")
     path = local_path(prefix)
     if path is not None:
-        import asyncio
-
         if path.exists():
             await asyncio.to_thread(shutil.rmtree, path)
         return
     if not storage_service.is_enabled:
         raise StorageCleanupError("Private object storage is not configured")
+    # Only with videos on: until then the API's key may not have the multipart permissions, and every cleanup would fail.
+    if getattr(get_settings(), "baby_video_uploads_enabled", False):
+        await asyncio.to_thread(abort_multiparts, prefix)
     await storage_service.delete_prefix(prefix)

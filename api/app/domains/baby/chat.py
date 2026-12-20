@@ -77,7 +77,7 @@ router = APIRouter(tags=["baby"], route_class=BabyRoute)
 SCOPE_KINDS = {
     "library": ("source", "collection"),
     "journal": ("journal", "question"),
-    "care": ("feeding", "sleep", "diaper", "routine", "medicine", "pumping", "temperature", "growth", "contraction", "kick_session", "custom"),
+    "care": ("feeding", "sleep", "diaper", "routine", "medicine", "pumping", "temperature", "growth", "contraction", "kick_session", "custom", "spit_up"),
 }
 STOPWORDS = frozenset(
     "a an and are as at be been by can could did do does for from had has have how i in is it me my of on or our should that the their them there these they this to us was we were what when where which who why will with would you your about please saved find show tell "
@@ -91,6 +91,7 @@ CARE_WORDS = {
     "diaper": "diaper diapers poo poos poop poops pooped pee pees peed wet dirty".split(),
     # A dose's title is the drug's name, so "medicine" can't find it by its text either.
     "medicine": "medicine medicines meds medication medications".split(),
+    "spit_up": "spit spits spat spitting spit-up spit-ups spitup vomit vomits vomited vomiting puke pukes puked puking threw throwing".split(),
 }
 # Logs she keeps about herself have no baby on them. These labels match baby-mobile/lib/trackers.ts.
 HER_LOG_LABELS = ("How I'm feeling", "My weight", "Blood pressure", "Vitamins and medicine")
@@ -255,7 +256,7 @@ def local_data(data, zone):
     # which bottle a leftover came from, would read as what she drank: `amount` is that. A file's id is no words, and on a
     # bottle feed or a diaper it names the parents' photos (#1242), which Ask never carries.
     shifted = {key: value for key, value in data.items()
-               if key not in ("session_actions", "end_set", "made", "from_bottle", "attachment_ids")}
+               if key not in ("session_actions", "end_set", "made", "from_bottle", "feed_id", "attachment_ids")}
     if zone is None:
         return shifted
     for key in ("end_at", "reminder_at"):
@@ -359,6 +360,13 @@ def care_summary(record):
         return {"wet": "Wet", "dirty": "Dirty", "both": "Wet and dirty", "dry": "Dry"}.get(
             data.get("type"), "Diaper change"
         )
+    if record.kind == "spit_up":
+        return " · ".join(filter(None, [
+            "Vomit" if data.get("type") == "vomit" else "Spit-up",
+            {"small": "A little", "half": "About half the feed", "most": "Most of the feed"}.get(data.get("size")),
+            "Green or yellow (bile)" if data.get("bile") is True else None,
+            "Blood" if data.get("blood") is True else None,
+        ]))
     if record.kind == "routine":
         items = [item for item in data.get("items") or [] if isinstance(item, dict)]
         labels = [str(item["label"]) for item in items if item.get("label")]

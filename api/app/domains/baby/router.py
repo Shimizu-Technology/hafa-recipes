@@ -85,8 +85,10 @@ from app.domains.baby.labor_storage import (
 )
 from app.domains.baby.lifecycle import (
     check_from_bottle,
+    check_spit_up,
     digest,
     erase_product_data,
+    kind_storable,
     lock_owner,
     membership_for,
     now,
@@ -195,6 +197,9 @@ from app.domains.baby.trash import (
 )
 from app.domains.baby.trash import available as trash_available
 from app.domains.baby.trash import router as trash_router
+from app.domains.baby.videos import fill_sizes
+from app.domains.baby.videos import local_router as videos_local_router
+from app.domains.baby.videos import router as videos_router
 from app.domains.baby.viewer_revisions import before as before_change
 from app.domains.baby.viewer_revisions import check as check_revision
 from app.domains.baby.viewer_revisions import hidden_removal_viewers, record_change, translated
@@ -429,6 +434,7 @@ PATCH_ADDITIONS = {
     "growth": ("event_id",),
     "custom": ("event_id", "own_event_id"),
     "milestone": ("caregivers",),
+    "spit_up": ("attachment_ids",),
 }
 
 
@@ -534,6 +540,9 @@ def no_event_link_from_legacy(client, data):
         raise HTTPException(422, "Update Håfa Baby to save this")
 
 
+NOT_YET = "This can't be saved yet; it will try again"
+
+
 def can_create(kind, client):
     if kind not in NEW_KINDS:
         return
@@ -541,7 +550,7 @@ def can_create(kind, client):
         raise HTTPException(422, "Update Håfa Baby to save this")
     if not new_kinds_enabled():
         # Retryable, so a client that shipped first keeps its entry queued.
-        raise HTTPException(503, "This can't be saved yet; it will try again")
+        raise HTTPException(503, NOT_YET)
 
 
 def user_timing(relevance):
@@ -1753,13 +1762,16 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     widget, which keeps its diaper's mark; any other save drops one.
     """
     can_create(body.kind, client)
+    if not await kind_storable(db, body.kind):
+        raise HTTPException(503, NOT_YET)
     no_event_link_from_legacy(client, body.data)
     pause_needs_reader(body.kind, body.data.get("actions"))
     if access.enabled and access.target.role == "caregiver" and body.kind not in CAREGIVER_KINDS:
         raise HTTPException(403, "This role cannot save this kind of item")
     caregiving = access.enabled and access.target.role == "caregiver"
     if caregiving and body.kind in HIDDEN_PHOTO_KINDS - {"milestone"} and body.data.get("attachment_ids"):
-        raise HTTPException(403, {"diaper": "Only a parent can add photos to a diaper", "feeding": "Only a parent can add photos to a feed"}
+        raise HTTPException(403, {"diaper": "Only a parent can add photos to a diaper", "feeding": "Only a parent can add photos to a feed",
+                                  "spit_up": "Only a parent can add photos to a spit-up"}
                             .get(body.kind, "Only a parent can add papers to a visit"))
     if caregiving and body.kind == "milestone" and any(
             str(value) not in access.own_assets for value in body.data.get("attachment_ids") or []):
@@ -1816,6 +1828,7 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     child_id = await personal_child_link(db, access, body.child_id, body.kind, body.data.get("attachment_ids", []))
     await validate_relations(db, access, generation, child_id, body.data, record_id=body.id, kind=body.kind)
     await check_from_bottle(db, access, generation, child_id, body.data, record_id=body.id)
+    await check_spit_up(db, access, generation, body.kind, child_id, body.data)
     await check_for_member(db, access, body.data)
     body.data = await no_log_on_parents_visit(db, access, body.data)
     body.data = await own_visit(db, access, body.data, kind=body.kind)
@@ -1877,7 +1890,7 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
     # An older log may have been assigned offline before the sender lost
     # parent access. Check the current grant under the write lock.
     if (access.enabled and row.child_id is None and body.child_id is not None
-            and row.kind in {"feeding", "sleep", "diaper", "pumping", "medicine", "temperature", "growth", "milestone", "custom", "journal"}
+            and row.kind in {"feeding", "sleep", "diaper", "pumping", "medicine", "temperature", "growth", "milestone", "custom", "spit_up", "journal"}
             and access.grant(row).role != "parent"):
         raise HTTPException(403, "Only a parent can assign an older entry to a child")
     no_event_link_from_legacy(client, body.data)
@@ -2036,6 +2049,10 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         # Another baby's bottle isn't this one's leftover: the feed keeps what she drank and lets go of the link.
         valid.data.pop("from_bottle")
     await check_from_bottle(db, access, generation, valid.child_id, valid.data, record_id=row.id, stored=stored_bottle)
+    stored_feed = row.data.get("feed_id")
+    if valid.child_id != row.child_id and stored_feed and str(valid.data.get("feed_id")) == str(stored_feed):
+        valid.data.pop("feed_id")  # Nor did a spit-up given to another baby follow this one's feed.
+    await check_spit_up(db, access, generation, row.kind, valid.child_id, valid.data, row=row)
     if row.kind == "event":
         await check_for_member(db, access, valid.data, row.data.get("for_member"))
     if row.kind == "event":
@@ -2084,9 +2101,9 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         await let_go_of_visit(db, access, row, generation,
                               BabyRecord.child_id.is_not(None), BabyRecord.child_id != row.child_id)
     if row.kind == "feeding" and row.child_id != previous_child:
-        # Nor is the moved bottle the leftover of anything the other baby drank.
+        # Nor is the moved bottle the leftover of anything the other baby drank, or the feed they spat up.
         await let_go_of_visit(db, access, row, generation, BabyRecord.child_id.is_distinct_from(row.child_id),
-                              keys=("from_bottle",))
+                              keys=("from_bottle", "feed_id"))
     if was_bottle and not formula_bottle(row.data):
         # Changed into breast milk, nursing or a leftover itself: no longer anyone's bottle, so its leftovers let go.
         await let_go_of_visit(db, access, row, generation, keys=("from_bottle",))
@@ -2430,7 +2447,7 @@ async def export(user: User, db: Database, client: Client = None):
         "children": await child_responses(db, access, children, today),
         # Everything she saved, pauses included, whichever build asks.
         "records": [record_response(row, access, readable, links, hidden, full=True) for row in records],
-        "attachments": [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"],
+        "attachments": await fill_sizes(db, [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"]),
         "conversations": [conversation_response(row) for row in await rows(BabyConversation)],
         "messages": [message_response(row, legacy=legacy_client(client)) for row in await rows(BabyMessage)],
     }
@@ -2522,6 +2539,8 @@ router.include_router(family_router)
 router.include_router(labor_router)
 router.include_router(attachments_router)
 router.include_router(upload_router)
+router.include_router(videos_router)
+router.include_router(videos_local_router)
 router.include_router(chat_router)
 router.include_router(imports_router)
 router.include_router(suggestions_router)

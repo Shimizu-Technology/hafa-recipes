@@ -1223,6 +1223,7 @@ export function Row({
   wrap = false,
   wrapDetail = false,
   detailLines,
+  reservedDetailLines,
 }: {
   title: string;
   detail?: string;
@@ -1232,6 +1233,8 @@ export function Row({
   wrapDetail?: boolean;
   /** At most this many lines at every size, for a detail that always has them, so a tap never changes the row's height (UI-07). */
   detailLines?: number;
+  /** Reserve this many detail lines before async text arrives, at the current text size (UI-07). */
+  reservedDetailLines?: number;
   icon?: IconName;
   /** Replaces the icon tile, for example a journal entry's date block. */
   leading?: React.ReactNode;
@@ -1261,6 +1264,10 @@ export function Row({
       </View>;
   const box = { minHeight: 68, backgroundColor: c.surface, paddingVertical: 14, paddingHorizontal: 16, borderRadius: radii.grouped,
     flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 12 } as const;
+  // A fixed-line detail gives each of its lines one line of its own, so a long first line can't push the next out of view.
+  const detailText = detail && (detailLines && detail.includes("\n") ? detail.split("\n").slice(0, detailLines).map((line, i) => (
+    <Copy key={i} numeric={numericDetail} kind="small" tone="muted" lines={1}>{line}</Copy>
+  )) : <Copy numeric={numericDetail} kind="small" tone="muted" lines={detailLines ?? reservedDetailLines ?? (fontScale >= 1.3 || wrapDetail ? undefined : 2)}>{detail}</Copy>);
   const content = <>
       {/* A blush tile around the glyph, the same family as the monogram tiles on saved posts. */}
       {leading ? <View style={{ marginTop: iconTop }}>{leading}</View>
@@ -1273,14 +1280,12 @@ export function Row({
       <View style={{ ...(stacked ? { flexBasis: "100%" } : { flex: 1 }), minWidth: 0, gap: 2, paddingTop: firstLineTop }}>
         {/* A long word has nowhere to wrap at the very largest sizes, so that title stops just short of clipping. */}
         <Copy numeric={numericTitle} kind="label" limit={stacked && title.split(/\s+/).some((word) => word.length >= 10) ? 2.6 : 0} lines={fontScale >= 1.3 || wrap ? undefined : 2}>{title}</Copy>
-        {/* A fixed-line detail gives each of its lines one line of its own, so a long first line can't push the next out of view. */}
-        {detail && detailLines && detail.includes("\n") ? detail.split("\n").slice(0, detailLines).map((line, i) => (
-          <Copy key={i} numeric={numericDetail} kind="small" tone="muted" lines={1}>{line}</Copy>
-        )) : detail && (
-          <Copy numeric={numericDetail} kind="small" tone="muted" lines={detailLines ?? (fontScale >= 1.3 || wrapDetail ? undefined : 2)}>
-            {detail}
-          </Copy>
-        )}
+        {reservedDetailLines ? <View>
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}>
+            <Copy kind="small">{Array(reservedDetailLines).fill("\u00a0").join("\n")}</Copy>
+          </View>
+          <View style={{ position: "absolute", top: 0, right: 0, left: 0 }}>{detailText}</View>
+        </View> : detailText}
       </View>
       {!stacked && accessory}
   </>;

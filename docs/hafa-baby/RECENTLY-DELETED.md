@@ -17,7 +17,7 @@ the worker erased the files within seconds, and S3 versioning is off.
   the family's parents see. Before this, the API skipped those photos: they stayed `ready` with nothing pointing at them,
   still counted against the allowance and showed in export, and the uploader's next upload reclaimed and erased them
   once they were more than seven days old.
-- **Deleted at once, photos kept apart (#1241):** care logs (feeds, sleep, diapers, contractions, kicks, pumping,
+- **Deleted at once, photos kept apart (#1241):** care logs (feeds, sleep, diapers, spit-ups, contractions, kicks, pumping,
   medicine, temperature, growth, custom), events and visits, saved posts, lists and routines still go for good, since
   restoring them has side effects that a photo doesn't: running feeds, visit links let go on delete, a series and its
   reminders, imports and categories. Each photo saved only on this entry gets a 30-day `file` item marked `deleted_entry`
@@ -31,7 +31,7 @@ the worker erased the files within seconds, and S3 versioning is off.
   `entry.deleted` and never says who deleted it. It comes back only as a separate private entry (`restricted`), never
   as the log or visit. Papers (non-image files) still go at once, as before. When Recently Deleted isn't available
   (spaces off or 072 missing), deleting one of these with photos is refused with `409 recovery_unavailable` and nothing
-  changes; a family caregiver gets that refusal for every diaper, bottle feed (#1242) or event that can hide photos, with
+  changes; a family caregiver gets that refusal for every diaper, spit-up, bottle feed (#1242) or event that can hide photos, with
   or without them. A nursing feed never holds photos, so a caregiver still deletes one.
   Parent-only actions still return 403. Logs that cannot hide photos can still be deleted.
 - **A caregiver's bottle feed (#1242):** a caregiver deletes every bottle alike, pictured or not, whether shared holds
@@ -197,7 +197,8 @@ since lost.
 - Everything is checked before anything is saved: a refusal never leaves half a restore behind.
 - **Storage:** what's in Recently Deleted doesn't count toward the 250 MB file allowance (it's already `deleted`). A
   restore that would take the space past the allowance answers 429 `no_room`, and the app says to delete something
-  first.
+  first. Videos sent in parts are the exception: they have their own, much larger allowance, and one kept here counts
+  toward it until it's erased (ROADMAP, "Video clips").
 
 ### Answers
 
@@ -211,7 +212,7 @@ since lost.
 | 409 | `stays_on_entry` | a birth-day photo asked to come back apart | "This photo can only go back on its own entry." |
 | 403 | `needs_parent` | a caregiver's photo whose milestone has another baby or audience | "Its entry changed. A parent needs to restore this photo." |
 | 410 | `erased` | past its cleanup's start: the job is claimed, has been tried, or is due; or nothing is left to restore | "This was already erased." Removes the tile |
-| 429 | `no_room` | the restore would pass the 250 MB allowance | "Not enough room to restore this. Delete something first." |
+| 429 | `no_room` | the restore would pass the 250 MB allowance, or the video allowance was lowered | "Not enough room to restore this. Delete something first." |
 | 403 | `not_yours` | a caregiver's Delete now on an item holding someone else's file | "Only a parent can erase this." |
 
 ## Delete now and the purge

@@ -266,6 +266,16 @@ describe("the extra logs on the page", () => {
     expect(lines[0]).not.toMatch(/Weight|Head circumference/);
     expect(summaryHtml(partial)).toContain("Length 52 cm");
   });
+  it("switches from Length to Height on Juniper's second birthday in preview and print", () => {
+    const length = row("length", "growth", "2026-11-03T13:59:00Z", "", { data: { length: 84, length_unit: "cm" } });
+    const height = row("height", "growth", "2026-11-03T14:00:00Z", "", { data: { length: 85, length_unit: "cm" } });
+    const summary = page({ child: { name: "Juniper", birth_date: "2024-11-04" }, logs: [height, length] });
+    const lines = summaryPreview(summary).sections.find(section => section.title === "Growth")!.lines;
+    expect(lines[0]).toContain("Height 85 cm");
+    expect(lines[1]).toContain("Length 84 cm");
+    expect(summaryHtml(summary)).toContain("Height 85 cm");
+    expect(summaryHtml(summary)).toContain("Length 84 cm");
+  });
   it("adds up pumping by day, keeping oz and mL apart", () => {
     const html = summaryHtml(page({ logs: found().logs }));
     expect(html).toContain("<h2>Pumping</h2>");

@@ -39,6 +39,7 @@ SAMPLES = {
     "growth": {"weight": 3.4, "weight_unit": "kg", "length": 50, "length_unit": "cm"},
     "milestone": {"milestone_id": "cdc-2m-smiles"},
     "custom": {"label": "Tummy time", "value": 5, "unit": "min"},
+    "spit_up": {"type": "vomit", "size": "half", "bile": True},
 }
 
 
@@ -157,7 +158,7 @@ def test_build_32_bodies_validate_to_their_original_hash(item):
 
 
 async def allow_new_kinds(baby_api):
-    # Migration 055's constraint, whether or not this checkout's chain has it yet.
+    # Migrations 055's and 079's constraint, whether or not this checkout's chain has it yet.
     async with baby_api.engine.begin() as db:
         await db.execute(text("ALTER TABLE baby_records DROP CONSTRAINT IF EXISTS ck_baby_record_kind"))
         await db.execute(text(f"""ALTER TABLE baby_records ADD CONSTRAINT ck_baby_record_kind
@@ -188,9 +189,11 @@ async def test_new_kinds_wait_for_the_setting_and_a_current_client(baby_api):
 async def test_build_32_never_sees_new_kinds(baby_api):
     c = baby_api.client
     await allow_new_kinds(baby_api)
+    born = await c.post(f"{API}/children", headers=V2, json={"name": "Juniper", "birth_date": "2026-10-11"})
     ids = {}
     for kind in NEW_KINDS:
-        body = shared.payload(kind, title="findme", data=SAMPLES[kind])
+        # Only a spit-up needs its baby.
+        body = shared.payload(kind, title="findme", data=SAMPLES[kind], child_id=born.json()["id"] if kind == "spit_up" else None)
         response = await c.post(f"{API}/records", headers=V2, json=body)
         assert response.status_code == 200, kind
         ids[kind] = body["id"]

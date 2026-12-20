@@ -76,6 +76,7 @@ NOT_IN_DAY_LOG = ("source", "collection", "journal")
 LOG_QUESTION = re.compile(
     r"\b(feed\w*|fed|ate|eat\w*|nurs\w*|breast\w*|bottle\w*|formula|pump\w*|sleep\w*|slept|nap\w*|woke|awake|diaper\w*|"
     r"poo\w*|pee\w*|wet|dirty|stool\w*|texture\w*|contraction\w*|kick\w*|medicine\w*|meds?|medication\w*|prescri\w*|antibiotic\w*|dose\w*|dosage|gave|given|"
+    r"spit\w*|spat|vomit\w*|puk(?:e\w*|ing)|thr(?:ows?|ew|owing|own) up|"
     r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|vitamin\w*|prenatal\w*|supplement\w*|blood pressure|bp|temperature|growth|weight|"
     r"stats?|totals?|calendar|appointment\w*|visit\w*|event\w*|schedule\w*|birthday\w*|baptism|due|doctor)\b",
     re.I,
@@ -137,7 +138,8 @@ TOOL_GUIDE = (
     "Never count entries yourself. Any total comes from care_stats or day_log's totals, which the app computes and "
     "the Stats screen also shows. For 'this week' or 'the past week' use range 7d, which is what Stats calls a week, "
     "and say which dates it covers. Report totals as what was logged. Today so far is partial. "
-    "For the newest feed, diaper or sleep use latest_care; for milestones and firsts use milestones. Give the date, the "
+    "Spit-ups and vomits are counted apart in spit_ups and never taken off what was fed. "
+    "For the newest feed, diaper, sleep or spit-up use latest_care; for milestones and firsts use milestones. Give the date, the "
     "local time in the time_zone the result names and each amount in the unit it was logged in; never add mL and oz "
     "together. If all_shown is false or status is incomplete, say coverage is partial and never infer absence. "
     "A status of none_logged means nothing was logged, never zero and never that it didn't happen; "
@@ -624,6 +626,7 @@ def day_totals(stats):
             for key in ("count", "pee", "poo", "dry", "color_counts", "texture_counts")
         },
         "sleep": {key: stats["sleep"][key] for key in ("total_minutes", "longest_minutes", "sleeps")},
+        "spit_ups": stats["spit_ups"],
         "complete": stats["complete"],
     }
 
@@ -697,7 +700,8 @@ def stats_range_for(arguments, zone, at):
 
 @tool(
     "care_stats",
-    "Feeding, diaper and sleep totals for a range, the same numbers as the Stats screen. "
+    "Feeding, diaper, sleep and spit-up totals for a range, the same numbers as the Stats screen. In spit_ups, vomits, "
+    "most (most of the feed) and flagged (bile or blood) are each part of count. "
     "24h is rolling from now; 7d and 30d are that many finished days plus today; custom needs from_date and to_date.",
     StatsArguments,
     {
@@ -724,7 +728,8 @@ def fitted(result):
     if output_chars(full) <= RESULT_CHARS:
         return full
     compact = [{"date": day["date"], "partial": day["partial"], "feeds": day["feeding"]["count"],
-                "diapers": day["diapers"]["count"], "sleep_minutes": day["sleep"]["total_minutes"]}
+                "diapers": day["diapers"]["count"], "sleep_minutes": day["sleep"]["total_minutes"],
+                "spit_ups": day["spit_ups"]["count"]}
                for day in result["days"]]
     shorter = {**result, "days": compact, "daily_detail": "compact"}
     if output_chars(shorter) <= RESULT_CHARS:
@@ -751,7 +756,7 @@ async def cited(tools, db, owner, rows):
 
 @tool(
     "latest_care",
-    "The newest feed, diaper and sleep logged for one child, each with its record id, local time, how long ago, "
+    "The newest feed, diaper, sleep and spit-up or vomit logged for one child, each with its record id, local time, how long ago, "
     "amount or duration and unit as logged, and whether it is still in progress.",
     ChildArguments,
     {"child_id": CHILD_PROPERTY},

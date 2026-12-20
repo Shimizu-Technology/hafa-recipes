@@ -101,7 +101,7 @@ class BabyRecord(Base):
         CheckConstraint(
             "kind IN ('source','journal','feeding','sleep','diaper','routine','question','collection',"
             "'event','contraction','kick_session','pumping','medicine','temperature',"
-            "'growth','milestone','custom')",
+            "'growth','milestone','custom','spit_up')",
             name="ck_baby_record_kind",
         ),
         Index("ix_baby_records_owner", "app_user_id", "generation", "occurred_at"),

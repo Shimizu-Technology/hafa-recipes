@@ -168,7 +168,7 @@ export function birthWords(child: { birth_date?: string | null; details?: AtBirt
 type VisitInfo = (id: string) => { child_id: BabyRecord["child_id"]; occurred_at: string; data: Pick<BabyRecord["data"], "completed_test" | "timezone"> } | undefined;
 
 // A measurement follows the clinic calendar until its date is edited.
-export function measurementDay(record: BabyRecord, profileDay: string, timeZone?: string | null, visitInfo?: VisitInfo) {
+export function measurementDay(record: Pick<BabyRecord, "data" | "child_id" | "occurred_at">, profileDay: string, timeZone?: string | null, visitInfo?: VisitInfo) {
   const data = record.data, visit = typeof data.event_id === "string" ? visitInfo?.(data.event_id) : undefined;
   if (data.visit_time_edited || !visit?.data.completed_test || visit.child_id !== record.child_id) return profileDay;
   const zone = visit.data.timezone ?? timeZone, day = recordDay(record.occurred_at, zone);

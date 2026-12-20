@@ -2,8 +2,9 @@ import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { comingUpEvents, eventClock, eventKindName, eventWhen, nextEvent } from "@/lib/events";
-import type { EventCategory, EventOccurrence } from "@/lib/models";
+import type { Child, EventCategory, EventOccurrence } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
+import { canChangeBaby } from "../lib/spaces";
 import { NextVisitQuestions, type useVisitDrafts } from "./visit-sections";
 import { Copy, Grouped, Icon, PressTarget, Row, fonts, typeScale, useColors, type IconName } from "./ui";
 
@@ -39,6 +40,26 @@ const EventListRow = ({ item, today, timeZone }: { item: EventOccurrence; today:
   <Row numericDetail title={item.title} detail={[eventWhen(item, today, timeZone), item.location].filter(Boolean).join(" · ")} leading={<CategoryTile category={item.category} size={44} />}
     hint="Opens this event" onPress={() => openEvent(item)} />;
 
+const childVisit = (items: readonly EventOccurrence[], child: Child, now: Date, timeZone?: string | null) =>
+  nextEvent(items.filter(item => item.category === "appointment" && item.child_id === child.id), now, timeZone);
+
+function ChildVisitRow({ child, visit, today, failed }: { child: Child; visit?: EventOccurrence; today: string; failed: boolean }) {
+  const { state: { bootstrap } } = useBaby(), { fontScale } = useWindowDimensions();
+  const unavailable = failed && !visit, canBook = !unavailable && canChangeBaby(bootstrap, child);
+  const onPress = visit ? () => openEvent(visit) : canBook
+    ? () => router.push({ pathname: "/edit", params: { kind: "event", category: "appointment", startFor: child.id } }) : undefined;
+  const detail = visit ? `${visit.title}\n${eventWhen(visit, today, bootstrap?.profile.timezone)}`
+    : unavailable ? "Couldn't check visits just now. Pull down to try again." : canBook ? "No visit booked\nBook a visit" : "No visit booked";
+  return <Row title="Next visit" icon="medkit-outline" numericDetail detailLines={fontScale >= 1.3 || unavailable ? undefined : 2}
+    reservedDetailLines={Math.ceil(fontScale) + 2} detail={detail} onPress={onPress}
+    trailing={onPress ? undefined : <View style={{ width: 17, height: 17 }} />} />;
+}
+
+export function UpcomingChildVisit({ child, today, now, refreshKey }: { child: Child; today: string; now: Date; refreshKey?: number }) {
+  const timeZone = useBaby().state.bootstrap?.profile.timezone, { items, failed } = useUpcomingEvents(child.id, today, refreshKey);
+  return <ChildVisitRow child={child} today={today} visit={childVisit(items, child, now, timeZone)} failed={failed} />;
+}
+
 /** Next on the calendar, under the month. */
 export function ComingUp({ childId, today, except = [] }: { childId: string | null; today: string;
   /** What's already on the page, so it isn't listed twice. */
@@ -51,17 +72,25 @@ export function ComingUp({ childId, today, except = [] }: { childId: string | nu
   </View> : null;
 }
 /** The next thing on the calendar, or the way to add one. It's on Today before and after the birth. */
-export function NextEvent({ childId, today, now, drafts, quiet }: { childId: string | null; today: string; now: Date; drafts: ReturnType<typeof useVisitDrafts>;
+export function NextEvent({ childId, today, now, drafts, quiet, visitChild, refreshKey }: { childId: string | null; today: string; now: Date; drafts: ReturnType<typeof useVisitDrafts>;
+  visitChild?: Child;
+  refreshKey?: number;
   /** With nothing coming up, say nothing: Add has the calendar. */
   quiet?: boolean }) {
-  const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(childId, today), next = nextEvent(items, now, timeZone);
+  const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, { items, failed } = useUpcomingEvents(childId, today, refreshKey), next = nextEvent(items, now, timeZone);
   const appointment = next?.category === "appointment";
-  if (!next && quiet) return null;
-  if (!next) return <Row title="Add to the calendar" detail="A visit, a birthday, anything with a date" icon="calendar-outline"
-    onPress={() => router.push({ pathname: "/edit", params: { kind: "event", day: today } })} />;
+  const visit = visitChild && childVisit(items, visitChild, now, timeZone);
+  if (!next && !visitChild) {
+    if (quiet) return null;
+    return <Row title="Add to the calendar" detail="A visit, a birthday, anything with a date" icon="calendar-outline"
+      onPress={() => router.push({ pathname: "/edit", params: { kind: "event", day: today } })} />;
+  }
   return <View style={{ gap: 8 }}>
-    <Copy kind="label" tone="muted">Next up</Copy>
-    <EventListRow item={next} today={today} timeZone={timeZone} />
+    {visitChild && <ChildVisitRow child={visitChild} visit={visit} today={today} failed={failed} />}
+    {next && next !== visit && <>
+      <Copy kind="label" tone="muted">Next up</Copy>
+      <EventListRow item={next} today={today} timeZone={timeZone} />
+    </>}
     <NextVisitQuestions items={items} separate={!appointment} drafts={drafts} />
   </View>;
 }

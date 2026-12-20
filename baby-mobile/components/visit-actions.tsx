@@ -22,8 +22,9 @@ export const openVisitSheet = (part: Exclude<VisitPart, "paper">, visit: Visit, 
   router.push({ pathname: "/visit/[part]", params: { part, id: visit.id, ...(at ? { at } : {}) } });
 
 /** One line over the grid saying what it's for now. Always there, so the day coming changes its words and moves nothing. */
-const stageLine = (stage: VisitStage, ahead: boolean, parts: readonly VisitPart[]) =>
-  ahead ? "Weight, length, head circumference and shots open on the visit day."
+const stageLine = (stage: VisitStage, ahead: boolean, measurementsWait: boolean, parts: readonly VisitPart[]) =>
+  measurementsWait ? ahead ? "Weight, length, head circumference and shots open on the visit day." : "Measurements open on the visit day. You can log shots now."
+    : ahead ? "Measurements are open. Shots follow your profile’s time zone."
     : stage === "after" ? "Add anything you missed. You can also review or edit saved details."
       : parts.includes("shots") ? "At the visit, save weight, length, head circumference and shots as they happen."
         : parts.includes("numbers") ? "Save your measurements, what they said or a photo of a paper."
@@ -39,15 +40,16 @@ const stageLine = (stage: VisitStage, ahead: boolean, parts: readonly VisitPart[
  */
 export function VisitActions({ visit, event, at }: { visit: Visit; event: BabyRecord; at?: string }) {
   const b = useBaby(), { width, fontScale } = useWindowDimensions(), [sheet, setSheet] = useState(false), papers = useVisitPapers(event),
-    timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
+    timeZone = b.state.bootstrap?.profile.timezone ?? "", now = new Date(), today = dayKey(profileToday(now, checkupZone(visit.data, timeZone))),
     when = visit.occurred_at ?? at, day = when ? visitDayOf(when, visit.data, timeZone) : today, stage = visitStage(day, today),
     { ahead, parts } = visitParts(b.state.bootstrap?.children ?? [], visit, day, today, b.owner),
+    measurementsWait = !!visit.child_id && day > visitDayOf(now.toISOString(), visit.data, timeZone),
     // Allow for gutters and gap (42), then padding, icon and gap (68 per button).
     // Measurements needs about 130 points at the default text size.
     stacked = fontScale >= 1.5 || width < 42 + 2 * (68 + 130 * fontScale);
   if (papers.caregiver) return null;
   // Turned off until the visit day, still in sight: a checkup's numbers and shots come from the checkup.
-  const waits = (part: VisitPart) => ahead && (part === "numbers" || part === "shots");
+  const waits = (part: VisitPart) => part === "shots" ? ahead : part === "numbers" && measurementsWait;
   const row = (pair: VisitPart[]) => <View style={{ flexDirection: stacked ? "column" : "row", gap: 10 }}>
     {pair.map((part) => <View key={part} style={stacked ? undefined : { flex: 1 }}>
       <Button secondary size="lg" icon={buttons[part].icon} title={buttons[part].title} busy={part === "paper" && papers.busy} disabled={waits(part)}
@@ -56,7 +58,7 @@ export function VisitActions({ visit, event, at }: { visit: Visit; event: BabyRe
     </View>)}
   </View>;
   return <View style={{ gap: 10 }}>
-    <Copy kind="small" tone="muted" limit={2}>{stageLine(stage, ahead, parts)}</Copy>
+    <Copy kind="small" tone="muted" limit={2}>{stageLine(stage, ahead, measurementsWait, parts)}</Copy>
     {[parts.slice(0, 2), parts.slice(2)].filter((pair) => pair.length).map((pair) => <View key={pair.join()}>{row(pair)}</View>)}
     {/* Under the grid, so no button moves when it shows or goes. */}
     {!!papers.error && <Notice error>{papers.error}</Notice>}

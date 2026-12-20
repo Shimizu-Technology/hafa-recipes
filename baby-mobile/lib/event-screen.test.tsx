@@ -1836,6 +1836,23 @@ describe("Me visits (D3b)", () => {
     await act(async () => renderer!.unmount());
     expect(b.state.drafts["new:visit"]).toMatchObject({ title: "OB checkup", data: { category: "appointment" } });
   });
+  it("books for Juniper in her own calendar without opening a newborn sibling's unfinished visit", async () => {
+    const b = setup([]);
+    family(b);
+    b.state.bootstrap.profile.new_entries_shared = false;
+    b.state.bootstrap.children.push({ id: "juniper", name: "Juniper", space_id: "fam", generation: 1, revision: 1, birth_date: "2019-10-01" });
+    const newbornDraft = { id: "newborn-draft", kind: "event", title: "Newborn checkup", body: "", child_id: "baby",
+      space_id: "fam", generation: 1, shared: true, occurred_at: "2026-11-09T00:00:00Z", files: [],
+      data: { category: "appointment", timezone: guam } };
+    b.state.drafts["new:visit"] = newbornDraft;
+    mock.params = { kind: "event", category: "appointment", startFor: "juniper" };
+    await mount(Edit);
+    expect(forWho().props.value).toBe("juniper");
+    expect(found("Field", (p) => p.label === "Name").props.value).toBe("Doctor’s appointment");
+    await press("Button", "Save event");
+    expect(b.state.outbox[0]).toMatchObject({ space_id: "fam", record: { child_id: "juniper", data: { category: "appointment" } } });
+    expect(b.state.drafts["new:visit"]).toEqual(newbornDraft);
+  });
   it("lets go of the visit a new question was put on when its person changes after, either way (D3b review)", async () => {
     const rows = [{ ...visit({ for_member: "o" }), id: "kv", space_id: "fam", generation: 1 }, { ...visit(), id: "nv", child_id: "baby", space_id: "fam", generation: 1 }];
     for (const [picked, person, kept] of [["kv", "baby", null], ["nv", null, null], ["kv", null, "kv"]] as const) {

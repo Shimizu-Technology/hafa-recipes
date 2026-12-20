@@ -163,10 +163,10 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
  * Occurrences on these calendar days, inclusive, by day. `GET /events` answers, since `/care/summary` has no future days,
  * and it's read on focus and whenever a queued change leaves. Queued changes show straight away.
  */
-export function useEvents(childId: string | null, first: string, last: string) {
+export function useEvents(childId: string | null, first: string, last: string, refreshKey = 0) {
   const b = useBaby(), timezone = b.state.bootstrap?.profile.timezone, key = JSON.stringify([b.owner, b.state.bootstrap?.generation, childId, first, last]),
     waiting = b.state.outbox.length, tick = b.changeTick ?? 0, [answer, setAnswer] = useState<{ key: string; items: EventOccurrence[]; complete: boolean } | null>(null),
-    [failed, setFailed] = useState(false), asked = useRef(0), shown = useRef(0), local = useRef(new Set<string>()), gone = useDeleted(), latest = useRef(b);
+    [failedKey, setFailedKey] = useState<string>(), asked = useRef(0), shown = useRef(0), local = useRef(new Set<string>()), gone = useDeleted(), latest = useRef(b);
   latest.current = b;
   for (const change of b.state.outbox) if ((change.type === "save" && change.record.kind === "event") || change.type === "event_split") mutationRecordIds(change).forEach((id) => local.current.add(id));
   useFocusEffect(useCallback(() => {
@@ -175,19 +175,19 @@ export function useEvents(childId: string | null, first: string, last: string) {
     void account.api.events(first, last, childId).then((result) => {
       if (!active || ticket < shown.current) return;
       shown.current = ticket;
-      setFailed(false);
+      setFailedKey(undefined);
       setAnswer({ key, items: result.items, complete: result.complete });
-    }).catch(() => { if (active) setFailed(true); });
+    }).catch(() => { if (active) setFailedKey(key); });
     if (Date.now() - (lastKept.get(account.api) ?? 0) > keptFor) {
       lastKept.set(account.api, Date.now());
       void keepEvents(account).catch(() => lastKept.delete(account.api));
     }
     return () => { active = false; };
-  }, [key, waiting, tick]));
+  }, [key, waiting, tick, refreshKey]));
   const remote = answer?.key === key ? answer.items : undefined, { records, outbox } = b.state,
     items = useMemo(() => visibleEvents(b.state, remote, local.current, gone, childId, first, last, timezone), [records, outbox, b.state.removed, remote, childId, first, last, timezone]),
     byDay = useMemo(() => eventsByDay(items, first, last, timezone), [items, first, last, timezone]);
-  return { items, byDay, failed, complete: answer?.key === key ? answer.complete : true };
+  return { items, byDay, failed: failedKey === key, complete: answer?.key === key ? answer.complete : true };
 }
 /** Enough ahead that a baptism months away still counts as next, inside the 400 days the API takes at once. */
-export const useUpcomingEvents = (childId: string | null, today: string) => useEvents(childId, today, addDays(today, 399));
+export const useUpcomingEvents = (childId: string | null, today: string, refreshKey?: number) => useEvents(childId, today, addDays(today, 399), refreshKey);

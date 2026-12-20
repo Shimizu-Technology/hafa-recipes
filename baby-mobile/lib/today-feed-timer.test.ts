@@ -601,6 +601,7 @@ describe("Today follows the trackers", () => {
     await render();
     const rows = find("Row", () => true);
     expect(rows.slice(0, 3).map(node => node.props.title)).toEqual(["Visits & results", "Photos & papers", "Measurements & growth"]);
+    expect(find("NextEvent", () => true)[0].props.visitChild.id).toBe(juniper.id);
     expect(tiles().filter(label => newbornTiles.includes(String(label)))).toEqual([]);
     expect(find("CareGlance", () => true)).toHaveLength(0);
     expect(find("TrackerSuggestion", () => true)).toHaveLength(0);
