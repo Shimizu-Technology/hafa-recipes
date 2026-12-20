@@ -460,11 +460,13 @@ async def erase_product_data(db, member, generation, *, erased=False):
     if member.status != "active" or member.generation != generation:
         raise HTTPException(409, "Baby data changed; refresh before deleting")
     from app.domains.baby.care_credentials import revoke_care_credentials
-    from app.domains.baby.share_models import BabyCareCredential
+    from app.domains.baby.live_activities import drop_tokens
+    from app.domains.baby.share_models import BabyCareCredential, BabyLiveActivityToken
 
     # Every widget token, in every space, ends with the erasure: an older client's erase keeps the family, so a phone
     # offline now would otherwise find its family, child and generation all matching again after re-enrollment.
     await revoke_care_credentials(db, BabyCareCredential.app_user_id == member.app_user_id)
+    await drop_tokens(db, BabyLiveActivityToken.app_user_id == member.app_user_id)
     if not erased:
         await erase_account_data(db, member.app_user_id)
     member.status = "deleted"
@@ -615,11 +617,18 @@ async def erase_space(db, space, grants):
 async def end_family_membership(db, actor, grant, grants, *, removed=False, allow_last=False):
     from app.domains.baby.access import touch
     from app.domains.baby.care_credentials import revoke_care_credentials
+    from app.domains.baby.live_activities import drop_tokens
     from app.domains.baby.models import BabySpaceInvite, BabySpaceMember
-    from app.domains.baby.share_models import BabyCareCredential, BabyShareCredential
+    from app.domains.baby.share_models import (
+        BabyCareCredential,
+        BabyLiveActivityToken,
+        BabyShareCredential,
+    )
 
-    # A widget's care token ends with the membership on every path, even when the space itself goes.
+    # A widget's care token ends with the membership on every path, even when the space itself goes, and so do that
+    # person's Live Activity tokens there, whatever became of the care tokens they were registered with.
     await revoke_care_credentials(db, BabyCareCredential.app_user_id == actor, BabyCareCredential.space_id == grant.id)
+    await drop_tokens(db, BabyLiveActivityToken.app_user_id == actor, BabyLiveActivityToken.space_id == grant.id)
     link = await db.get(BabySpaceMember, (grant.id, actor), populate_existing=True)
     if link is None:
         return []

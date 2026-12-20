@@ -20,6 +20,7 @@ from app.domains.baby.share_models import BabyLiveActivityToken
 TOKEN_TTL = timedelta(hours=12)  # iOS ends an activity after 8 hours and takes it off the Lock Screen by 12.
 STILL_FEEDING_AFTER = timedelta(hours=1)  # BabyTimerRequests.stillFeedingAfter
 ENDED_SHOWN_SECONDS = 120
+OWED = "baby_live_activity_owed"  # In a session's info: this commit leaves a phone owed a push.
 # Swift's default JSONDecoder, which ActivityKit always uses, reads a Date as seconds since this.
 SWIFT_EPOCH = datetime(2001, 1, 1, tzinfo=UTC)
 
@@ -43,22 +44,26 @@ async def drop_installations(db, installations):
 
 
 async def save_token(db, credential, record, push_token, environment):
-    """Add this phone's token for the feed, or replace one ActivityKit rotated. The caller holds the space's lock."""
+    """Add this phone's token for the feed, or replace one ActivityKit rotated. The caller holds the space's lock and
+    has checked the table is there. Only this phone's own expired rows are cleared here; the sender sweeps the rest."""
     table, moment = BabyLiveActivityToken, now()
-    await drop_tokens(db, table.expires_at <= moment)
-    row = await db.scalar(select(table).where(
-        table.installation_hash == credential.installation_hash, table.record_id == record.id).with_for_update())
+    mine = (table.app_user_id == credential.app_user_id, table.installation_hash == credential.installation_hash)
+    await db.execute(delete(table).where(*mine, table.expires_at <= moment).execution_options(synchronize_session=False))
+    row = await db.scalar(select(table).where(*mine, table.record_id == record.id).with_for_update()
+                          .execution_options(populate_existing=True))
     if row is None:
         # The card was drawn from the feed as it started, so anything since is owed to it.
         untouched = record.revision == 1 and record.data.get("state") == "running"
-        row = table(id=uuid4(), installation_hash=credential.installation_hash, record_id=record.id, created_at=moment,
-                    sent_revision=1 if untouched else 0)
+        row = table(id=uuid4(), app_user_id=credential.app_user_id, installation_hash=credential.installation_hash,
+                    record_id=record.id, created_at=moment, sent_revision=1 if untouched else 0)
         db.add(row)
     if row.push_token != push_token:
         row.push_token, row.attempts, row.retry_at = push_token, 0, moment
-    row.app_user_id, row.space_id, row.child_id, row.generation = (
-        credential.app_user_id, credential.space_id, credential.child_id, credential.generation)
+    row.space_id, row.child_id, row.generation = credential.space_id, credential.child_id, credential.generation
     row.apns_environment, row.updated_at, row.expires_at = environment, moment, moment + TOKEN_TTL
+    if row.sent_revision != record.revision:
+        # Only then is there anything to send, so only then does the commit wake the sender.
+        db.info[OWED] = True
 
 
 def swift_date(value):

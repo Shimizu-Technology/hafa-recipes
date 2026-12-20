@@ -203,6 +203,7 @@ async def test_a_co_parents_taps_update_and_end_the_other_phones_card(live):
     assert str(request.url) == f"https://api.sandbox.push.apple.com/3/device/{TOKEN}"
     assert {name: request.headers[name] for name in ("apns-push-type", "apns-topic", "apns-priority")} == {
         "apns-push-type": "liveactivity", "apns-topic": TOPIC, "apns-priority": "10"}
+    assert request.headers["content-type"] == "application/json"
     assert 0 < int(request.headers["apns-expiration"]) - now().timestamp() <= 900
     signed = request.headers["authorization"].removeprefix("bearer ")
     assert jwt.get_unverified_header(signed) == {"alg": "ES256", "kid": "KEY1234567", "typ": "JWT"}
@@ -321,8 +322,8 @@ async def test_a_busy_apns_is_retried_with_the_feed_as_it_is_by_then_and_only_so
 async def test_it_gives_up_after_a_bounded_number_of_tries_and_a_refused_payload_is_not_retried(live):
     await live.put(live.record["id"])
     await tapped(live, "pause", 3)
-    live.apns.answers = [httpx.Response(503) for _ in range(20)]
-    for _ in range(10):
+    live.apns.answers = [httpx.Response(503) for _ in range(40)]
+    for _ in range(live_activity_push.MAX_ATTEMPTS + 4):
         await live.due()
         await live.worker.tick()
     assert len(live.apns.requests) == live_activity_push.MAX_ATTEMPTS
@@ -499,3 +500,235 @@ async def test_migration_080_needs_079_and_a_restore_point_reruns_and_reverts(ba
         await db.commit()
     with pytest.raises(RuntimeError, match="Baby079 must precede Baby080"):
         await migration.run_migration(configured=production, migration_engine=baby_api.engine)
+
+
+LAPSED = "issued_at = now() - interval '31 days', last_used_at = NULL, expires_at = now() - interval '1 second'"
+
+
+async def sql(live, statement, **values):
+    async with live.api.sessions() as db:
+        await db.execute(text(statement), values)
+        await db.commit()
+
+
+@needs_database
+@migrated
+async def test_a_member_removed_after_their_other_phone_renewed_gets_nothing_more(live):
+    """The phone whose card it is lets its care token lapse; their other phone renews, which clears the lapsed one;
+    then they're removed from the family, and the owner's next tap must not reach them."""
+    assert (await live.put(live.record["id"])).status_code == 204
+    await sql(live, f"UPDATE baby_care_credentials SET {LAPSED} WHERE id = :id",
+              id=UUID(live.credential["credential_id"]))
+    assert (await live.issue(owner="other")).status_code == 201
+    assert await live.stored() == [], "The lapsed card went with its care token"
+    removed = await live.api.client.delete(f"{API}/family/{live.family}/members/other",
+                                           headers=records.headers(live.family))
+    assert removed.status_code in {200, 204}, removed.text
+    await tapped(live, "pause", 3)
+    assert not await live.worker.tick()
+    assert live.apns.requests == [] and await live.stored() == []
+
+
+@needs_database
+@migrated
+@pytest.mark.parametrize("lapse", ["removed", "left", "expired", "revoked", "other_child", "other_generation", "gone"])
+async def test_the_sender_itself_sends_only_to_an_active_member_with_a_matching_live_care_token(live, lapse):
+    """Whatever path forgot to drop the token, the claim checks the membership and the care token as it sends."""
+    assert (await live.put(live.record["id"])).status_code == 204
+    member = "UPDATE baby_space_members SET status = :status WHERE space_id = :space AND app_user_id = 'other'"
+    credential = "UPDATE baby_care_credentials SET {} WHERE id = :id"
+    ids = {"id": UUID(live.credential["credential_id"])}
+    if lapse in {"removed", "left"}:
+        await sql(live, member, status=lapse, space=live.family)
+    elif lapse == "expired":
+        await sql(live, credential.format(LAPSED), **ids)
+    elif lapse == "revoked":
+        await sql(live, credential.format("revoked_at = now()"), **ids)
+    elif lapse == "other_child":
+        sibling = (await live.api.client.post(API + "/children", headers=records.headers(live.family),
+                                              json={"name": "Two"})).json()
+        await sql(live, credential.format("child_id = :child"), child=UUID(sibling["id"]), **ids)
+    elif lapse == "other_generation":
+        await sql(live, credential.format("generation = generation + 1"), **ids)
+    else:
+        await sql(live, "DELETE FROM baby_care_credentials WHERE id = :id", **ids)
+    await tapped(live, "pause", 3)
+    assert not await live.worker.tick()
+    assert live.apns.requests == [] and await live.stored() == []
+
+
+@needs_database
+@migrated
+async def test_a_worker_that_stalls_past_its_lease_cannot_settle_over_the_next_claim(live):
+    await live.put(live.record["id"])
+    await tapped(live, "pause", 3)
+    replica = LiveActivityWorker(live.api.sessions, transport=httpx.MockTransport(live.apns.handle))
+    stalled = asyncio.Event()
+
+    async def meanwhile():
+        # The first send hangs past its lease; another replica claims the token and sends the newer feed.
+        live.apns.before = None
+        await tapped(live, "resume", 5)
+        await live.due()
+        assert await replica.tick()
+        [token] = await live.stored()
+        assert token.sent_revision == live_revision[0] + 1
+        # Claimed again, and still in flight there: the stalled one must not touch that lease either.
+        await tapped(live, "switch", 8, side="right")
+        await live.due()
+        live.apns.before = hang
+        replica_task.append(asyncio.create_task(replica.tick()))
+        await stalled.wait()
+
+    async def hang():
+        live.apns.before = None
+        stalled.set()
+        await release.wait()
+
+    live_revision, replica_task, release = [], [], asyncio.Event()
+    async with live.api.sessions() as db:
+        live_revision.append((await db.get(BabyRecord, UUID(live.record["id"]))).revision)
+    live.apns.before = meanwhile
+    assert await live.worker.tick()
+    [token] = await live.stored()
+    async with live.api.sessions() as db:
+        current = (await db.get(BabyRecord, UUID(live.record["id"]))).revision
+    assert token.sent_revision == live_revision[0] + 1 < current, "Never back to the first claim's revision"
+    assert token.retry_at > now() + timedelta(seconds=20), "The replica's lease stands"
+    release.set()
+    assert await replica_task[0]
+    [token] = await live.stored()
+    assert token.sent_revision == current and token.lease_token is None
+    await live.due()
+    assert not await live.worker.tick()
+    assert [aps["content-state"].get("paused", False) for aps in live.apns.sent] == [True, False, False]
+
+
+@needs_database
+@migrated
+async def test_tries_count_per_change_and_a_final_end_keeps_trying(live):
+    await live.put(live.record["id"])
+    await tapped(live, "pause", 3)
+    live.apns.answers = [httpx.Response(503) for _ in range(40)]
+    for _ in range(live_activity_push.MAX_ATTEMPTS - 1):
+        await live.due()
+        assert await live.worker.tick()
+    # A new change starts its own count, rather than being given up on after one try.
+    await tapped(live, "resume", 5)
+    for _ in range(2):
+        await live.due()
+        assert await live.worker.tick()
+    [token] = await live.stored()
+    assert token.attempts == 2 and token.sent_revision < token.attempt_revision
+    # Its waits grow to the cap.
+    assert [live_activity_push.backoff_seconds(n) for n in range(1, 9)] == [10, 20, 40, 80, 160, 300, 300, 300]
+    # An end is tried well past that, since nothing else takes the card down.
+    await tapped(live, "finish", 6)
+    for _ in range(live_activity_push.MAX_ATTEMPTS + 3):
+        await live.due()
+        assert await live.worker.tick()
+    [token] = await live.stored()
+    assert token.attempts == live_activity_push.MAX_ATTEMPTS + 3 and token.sent_revision < token.attempt_revision
+    live.apns.answers = []
+    await live.due()
+    assert await live.worker.tick()
+    assert live.apns.sent[-1]["event"] == "end" and await live.stored() == []
+
+
+@needs_database
+@migrated
+async def test_two_people_on_one_phone_each_keep_their_own_card(live):
+    installation = uuid4()
+    theirs = (await live.issue(owner="other", installation=installation)).json()
+    mine = (await live.issue(owner="owner", installation=installation)).json()
+    assert (await live.put(live.record["id"], TOKEN, bearer=theirs)).status_code == 204
+    assert (await live.put(live.record["id"], ROTATED, bearer=mine)).status_code == 204
+    assert {(row.app_user_id, row.push_token) for row in await live.stored()} == {("other", TOKEN), ("owner", ROTATED)}
+    assert (await live.forget(live.record["id"], bearer=mine)).status_code == 204
+    assert [(row.app_user_id, row.push_token) for row in await live.stored()] == [("other", TOKEN)]
+
+
+@needs_database
+@migrated
+async def test_registering_clears_only_this_phones_expired_tokens(live):
+    other_phone = (await live.issue(owner="owner")).json()
+    second_feed = (await live.log(widgets.feed("right", minutes_ago=5))).json()
+    assert (await live.put(live.record["id"], bearer=other_phone)).status_code == 204
+    assert (await live.put(second_feed["id"])).status_code == 204
+    await sql(live, "UPDATE baby_live_activity_tokens SET expires_at = now() - interval '1 second'")
+    assert (await live.put(live.record["id"], ROTATED)).status_code == 204
+    assert sorted((row.app_user_id, str(row.record_id)) for row in await live.stored()) == sorted(
+        [("owner", live.record["id"]), ("other", live.record["id"])])
+
+
+@needs_database
+@migrated
+async def test_only_a_change_owed_to_a_phone_wakes_the_sender(live):
+    live.worker.watch()
+    assert (await live.put(live.record["id"])).status_code == 204
+    assert not live.worker.event.is_set(), "The card already shows the feed as it started"
+    await tapped(live, "pause", 3)
+    assert live.worker.event.is_set()
+    live.worker.event.clear()
+    assert (await live.put(live.record["id"], ROTATED)).status_code == 204
+    assert live.worker.event.is_set(), "A token rotated while behind is owed the pause"
+    live.worker.event.clear()
+    assert await live.worker.tick() and not await live.worker.tick()
+    assert not live.worker.event.is_set(), "Its own lease and settle writes"
+    assert (await live.put(live.record["id"], TOKEN)).status_code == 204
+    assert not live.worker.event.is_set()
+    live.worker.unwatch()
+
+
+@pytest.mark.parametrize("missing", ["apns_key_id", "apns_team_id", "apns_topic"])
+async def test_an_empty_apns_identifier_keeps_the_sender_off(monkeypatch, caplog, missing):
+    key = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    values = {"apns_key_id": "K", "apns_team_id": "T", "apns_topic": TOPIC, missing: " "}
+    settings = SimpleNamespace(baby_api_enabled=True, baby_live_activity_push_enabled=True,
+                               apns_private_key=SecretStr(key), **values)
+    monkeypatch.setattr(live_activity_push.security, "get_settings", lambda: settings)
+    worker = LiveActivityWorker(None, transport=httpx.MockTransport(lambda request: httpx.Response(200)))
+    await worker.start()
+    assert worker.task is None and "settings missing" in caplog.text
+
+
+class Closing(httpx.AsyncBaseTransport):
+    """Answers with a body that fails halfway, and records what it closed."""
+
+    def __init__(self):
+        self.closed, self.responses = False, []
+
+    async def handle_async_request(self, request):
+        stream = Broken()
+        self.responses.append(stream)
+        return httpx.Response(500, stream=stream)
+
+    async def aclose(self):
+        self.closed = True
+
+
+class Broken(httpx.AsyncByteStream):
+    closed = False
+
+    async def __aiter__(self):
+        raise httpx.ReadError("cut off")
+        yield b""
+
+    async def aclose(self):
+        self.closed = True
+
+
+async def test_a_response_is_closed_even_when_reading_it_fails_and_stop_closes_the_transport(monkeypatch):
+    key = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    settings = SimpleNamespace(baby_api_enabled=True, baby_live_activity_push_enabled=False, apns_key_id="K",
+                               apns_team_id="T", apns_topic=TOPIC, apns_private_key=SecretStr(key))
+    monkeypatch.setattr(live_activity_push.security, "get_settings", lambda: settings)
+    transport = Closing()
+    worker = LiveActivityWorker(None, transport=transport)
+    push = live_activity_push.Push(uuid4(), TOKEN, "sandbox", 2, 1, {"aps": {}}, False, uuid4())
+    assert (await worker.apns.send(push))[0] == "retry"
+    assert transport.responses[0].closed
+    await worker.stop()
+    assert transport.closed

@@ -77,6 +77,10 @@ class BabyLiveActivityToken(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     sent_revision = Column(Integer, nullable=False)
-    attempts = Column(Integer, nullable=False, default=0)
+    attempts = Column(Integer, nullable=False, default=0)  # Tries at attempt_revision.
+    attempt_revision = Column(Integer, nullable=False, default=0)
     retry_at = Column(DateTime(timezone=True), nullable=False)
-    __table_args__ = (UniqueConstraint("installation_hash", "record_id", name="uq_baby_live_activity_token"),)
+    lease_token = Column(UUID(as_uuid=True))  # The claim that may settle it, so a late one can't.
+    __table_args__ = (
+        UniqueConstraint("app_user_id", "installation_hash", "record_id", name="uq_baby_live_activity_token"),
+    )

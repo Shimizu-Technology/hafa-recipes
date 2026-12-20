@@ -39,8 +39,10 @@ DDL = (
         expires_at TIMESTAMPTZ NOT NULL,
         sent_revision INTEGER NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 0,
+        attempt_revision INTEGER NOT NULL DEFAULT 0,
         retry_at TIMESTAMPTZ NOT NULL,
-        CONSTRAINT uq_baby_live_activity_token UNIQUE (installation_hash, record_id),
+        lease_token UUID,
+        CONSTRAINT uq_baby_live_activity_token UNIQUE (app_user_id, installation_hash, record_id),
         CONSTRAINT ck_baby_live_activity_environment CHECK (apns_environment IN ('production','sandbox')))""",
     f"CREATE INDEX IF NOT EXISTS ix_baby_live_activity_tokens_record ON {TABLE}(record_id)",
 )
@@ -48,7 +50,8 @@ COLUMNS = {TABLE: {
     "id": "uuid", "app_user_id": "varchar", "installation_hash": "varchar", "space_id": "uuid", "child_id": "uuid",
     "generation": "int4", "record_id": "uuid", "push_token": "varchar", "apns_environment": "varchar",
     "created_at": "timestamptz", "updated_at": "timestamptz", "expires_at": "timestamptz",
-    "sent_revision": "int4", "attempts": "int4", "retry_at": "timestamptz"}}
+    "sent_revision": "int4", "attempts": "int4", "attempt_revision": "int4", "retry_at": "timestamptz",
+    "lease_token": "uuid"}}
 CONSTRAINTS = {TABLE: (f"{TABLE}_pkey", "uq_baby_live_activity_token", "ck_baby_live_activity_environment")}
 INDEXES = ("ix_baby_live_activity_tokens_record",)
 
