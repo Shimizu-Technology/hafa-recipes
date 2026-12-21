@@ -652,9 +652,14 @@ async def search_logs(tools, db, owner, arguments):
     rows = await matching(or_(*matches), LIST_LIMIT + 1)
     shown = {row.id: (row, hits) for row, hits in rows[:LIST_LIMIT]}
     # "When did she start Brandmil?": each word's own first mention, however many logs another word matched earlier.
-    for match in matches:
-        for row, hits in await matching(match, 1):
-            shown.setdefault(row.id, (row, hits))
+    # Only needed when more matched than fit, and only for a word none of the shown logs matched: a word that did
+    # match one already has its first (or latest) log shown, since both lists share one order.
+    if len(rows) > LIST_LIMIT:
+        for index, match in enumerate(matches):
+            if not any(hits[index] for _, hits in shown.values()):
+                for row, hits in await matching(match, 1):
+                    shown.setdefault(row.id, (row, hits))
+    cited_before = set(tools.citable)
     kept = sorted((pair for pair in shown.values() if readable_log(tools, pair[0])),
                   key=lambda pair: pair[0].occurred_at, reverse=not oldest)
     found = await entries(tools, db, owner, [row for row, _ in kept], terms=terms, limit=LOG_EXCERPT, total=LOG_TEXT_BUDGET)
@@ -665,7 +670,9 @@ async def search_logs(tools, db, owner, arguments):
               "all_shown": len(rows) <= LIST_LIMIT and len(found) == len(kept) == len(shown)}
     while found and output_chars(result) > RESULT_CHARS:
         # An oversized result would reach the model as nothing at all.
-        tools.citable.pop(found.pop()["id"])
+        dropped = found.pop()["id"]
+        if dropped not in cited_before:  # Another tool already gave it; the model may still cite it from there.
+            tools.citable.pop(dropped, None)
         result["all_shown"] = False
     return result
 
