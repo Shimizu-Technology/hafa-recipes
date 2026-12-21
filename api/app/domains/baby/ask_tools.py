@@ -11,7 +11,7 @@ from pydantic import Field
 from sqlalchemy import func, or_, select
 
 from app.domains.baby import ask_records, ask_timing
-from app.domains.baby.ask_care import latest_care, milestones, observe, range_totals
+from app.domains.baby.ask_care import feed_details, latest_care, milestones, observe, range_totals
 from app.domains.baby.ask_child import (
     CATEGORY_LIMIT,
     UNSCOPED,
@@ -325,6 +325,7 @@ class AskTools:
         self.permissions = permissions_for(question)
         self.permissions.update(general_reads(question, self.child_names, self.permissions))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
+        self.feeding_details = {}
         self.read_chars = 0
         self.provider = provider
         self.read_texts, self.names = [], set()
@@ -492,6 +493,8 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
         }
         observe(tools, row, read_stamp(row, times))
         tools.citable[item["id"]] = item
+        if row.kind == "feeding":
+            tools.feeding_details[item["id"]] = {**feed_details(row.data), "note": row.body or ""}
         line = logged_line(row, tools)
         if line:
             tools.logged[item["id"]] = line

@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import String, and_, case, cast, delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from app.ai_governance import ai_request_context
 from app.domains.baby import ask_timing
@@ -937,13 +938,15 @@ async def readable_or_none(db, model, scope, generation, identifier):
         return None
 
 
-async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=False):
+async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=False, prior=...):
     access.check_generation(generation)
     readable, private = chat_scopes(access) if access.enabled else (user.id, user.id)
     if access.enabled and access.target.id != access.personal_space_id:
         raise ValueError("Ask conversations belong in the personal space")
     answer_id = uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{body.request_id}")
-    prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
+    # A boundary caller already checked the request. An explicit None means it can try the insert.
+    if prior is ...:
+        prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
     conversation = None
     if prior:
         if prior.app_user_id != user.id or prior.generation != generation:
@@ -996,12 +999,14 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
     return conversation.id
 
 
-async def fixed_reply(body, user, db, generation, access, message, help_kind, *, roster=False):
+async def fixed_reply(body, user, db, generation, access, message, help_kind, *, roster=False, prior=..., retry_conflict=False):
     """Say it first. Keeping it in the chat comes second: a reason it can't be saved doesn't stop the reply."""
     reply = {"message": message, "citations": [], "proposal": None, "sources": [], "help": help_kind}
     try:
-        conversation_id = await save_fixed_reply(body, user, db, generation, access, reply, roster=roster)
-    except Exception:
+        conversation_id = await save_fixed_reply(body, user, db, generation, access, reply, roster=roster, prior=prior)
+    except Exception as exc:
+        if retry_conflict and isinstance(exc, IntegrityError):
+            raise
         await db.rollback()
         conversation_id = None
     return {"conversation_id": conversation_id, **reply}
@@ -1021,23 +1026,76 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
         return await fixed_reply(body, user, db, generation, access, urgent.message, urgent.kind)
     from app.domains.baby.ask_gate import health_release_allowed
 
-    access.check_generation(generation)
-    member = access.member
-    readable, private = chat_scopes(access) if access.enabled else (user.id, user.id)
-    if access.enabled and access.target.id != access.personal_space_id:
-        raise HTTPException(422, "Ask conversations belong in your personal Baby space")
-    if not health_release_allowed(user.id):
-        from app.domains.baby.ask_safety import CHECK_FAILED
-        ask_timing.refused("unavailable")
-        return {"conversation_id": None, "message": cant_answer(CHECK_FAILED), "citations": [],
-                "proposal": None, "sources": [], "help": CANT_ANSWER}
-    # Old conversations scoped to one area keep the search they began with.
-    use_v2 = body.ask_v2 and body.scope == "all" and not legacy_client(client) and ask_v2_allowed(member.profile, user.id)
-    ask_timing.set_path("v2" if use_v2 else "v1")
+    original_body = body
+    fingerprint = question_identity(body)
+    answer_id = uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{body.request_id}")
+    local_limit = None
+    for attempt in range(2):
+        access.check_generation(generation)
+        member = access.member
+        readable, private = chat_scopes(access) if access.enabled else (user.id, user.id)
+        if access.enabled and access.target.id != access.personal_space_id:
+            raise HTTPException(422, "Ask conversations belong in your personal Baby space")
+        if not health_release_allowed(user.id):
+            from app.domains.baby.ask_safety import CHECK_FAILED
+            ask_timing.refused("unavailable")
+            return {"conversation_id": None, "message": cant_answer(CHECK_FAILED), "citations": [],
+                    "proposal": None, "sources": [], "help": CANT_ANSWER}
+        # Old conversations scoped to one area keep the search they began with.
+        use_v2 = body.ask_v2 and body.scope == "all" and not legacy_client(client) and ask_v2_allowed(member.profile, user.id)
+        ask_timing.set_path("v2" if use_v2 else "v1")
+        prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
+        if prior:
+            if access.enabled and (
+                prior.space_id != access.personal_space_id or
+                not set(prior.context_space_ids or []).issubset({str(g.id) for g in readable.spaces})
+            ):
+                raise HTTPException(404, "Conversation context is no longer available")
+            if (
+                prior.app_user_id != user.id
+                or prior.generation != generation
+                or prior.content.get("hash") != fingerprint
+            ):
+                raise HTTPException(409, "This question identity was used with different content")
+            answer = await db.get(BabyMessage, answer_id)
+            if answer:
+                if access.enabled and not set(answer.context_space_ids or []).issubset({str(g.id) for g in readable.spaces}):
+                    raise HTTPException(404, "Conversation context is no longer available")
+                ask_timing.replayed()
+                return {
+                    "conversation_id": answer.conversation_id, **public_answer_content(answer.content),
+                    "citations": citations_for(
+                        answer.content.get("citations", []), legacy=legacy_client(client)
+                    ),
+                    "message": clean_assistant_message(answer.content.get("message", "")),
+                }
+            lease = prior.content.get("lease_until")
+            if lease and lease > now().isoformat():
+                raise HTTPException(
+                    409, "This answer is still processing; reopen the conversation shortly"
+                )
+        if local_limit is None and use_v2:
+            local_limit = boundary(body.message)
+        if local_limit is None:
+            break
+        if not use_v2:
+            raise HTTPException(403, "AI processing permission changed")
+        if prior:
+            conversation = await owned(db, BabyConversation, private, generation, prior.conversation_id)
+            if access.enabled and not set(conversation.context_space_ids or []).issubset({str(g.id) for g in readable.spaces}):
+                raise HTTPException(404, "Conversation context is no longer available")
+        destination = access.personal_space_id if access.enabled else None
+        try:
+            ask_timing.refused("boundary")
+            return await fixed_reply(
+                body, user, db, generation, access, cant_answer(local_limit), CANT_ANSWER,
+                prior=prior, retry_conflict=attempt == 0,
+            )
+        except IntegrityError:
+            # The winning request must be checked under a new write transaction.
+            await db.rollback()
+            access = await access_for(db, user.id, client=client, space_id=destination, generation=generation, write=True)
     tracked = {"records": {}, "children": {}} if access.enabled or use_v2 else None
-    if use_v2 and (limit := boundary(body.message)):
-        ask_timing.refused("boundary")
-        return await fixed_reply(body, user, db, generation, access, cant_answer(limit), CANT_ANSWER)
     if not member.profile.get("ai_consent"):
         raise HTTPException(403, "Enable AI processing in settings before asking a question")
     provider = BabyProvider()
@@ -1045,41 +1103,9 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
         raise HTTPException(
             503, "AI is temporarily unavailable; your library and journal remain available"
         )
-    original_body = body
-    fingerprint = question_identity(body)
-    answer_id = uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{body.request_id}")
     # Which child, settled here: before history, records or the question reach a model.
     child_focus = await settle(db, readable, generation, await asked_child(db, body, private, generation, access))
-    prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
     if prior:
-        if access.enabled and (
-            prior.space_id != access.personal_space_id or
-            not set(prior.context_space_ids or []).issubset({str(g.id) for g in readable.spaces})
-        ):
-            raise HTTPException(404, "Conversation context is no longer available")
-        if (
-            prior.app_user_id != user.id
-            or prior.generation != generation
-            or prior.content.get("hash") != fingerprint
-        ):
-            raise HTTPException(409, "This question identity was used with different content")
-        answer = await db.get(BabyMessage, answer_id)
-        if answer:
-            if access.enabled and not set(answer.context_space_ids or []).issubset({str(g.id) for g in readable.spaces}):
-                raise HTTPException(404, "Conversation context is no longer available")
-            ask_timing.replayed()
-            return {
-                "conversation_id": answer.conversation_id, **public_answer_content(answer.content),
-                "citations": citations_for(
-                    answer.content.get("citations", []), legacy=legacy_client(client)
-                ),
-                "message": clean_assistant_message(answer.content.get("message", "")),
-            }
-        lease = prior.content.get("lease_until")
-        if lease and lease > now().isoformat():
-            raise HTTPException(
-                409, "This answer is still processing; reopen the conversation shortly"
-            )
         if prior.content.get("attempts", 0) >= 3:
             raise HTTPException(429, "This question reached its retry limit; please ask again")
         conversation = await owned(db, BabyConversation, private, generation, prior.conversation_id)

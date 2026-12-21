@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from datetime import datetime
 
 from app.config import get_settings
 from app.domains.baby import ask_timing
@@ -133,6 +134,7 @@ def published_answer(question, result, tools, *, child_names=None):
         MESSAGES,
         PRODUCT_QUESTION,
         TRUSTED_SITES_ONLY,
+        FeedingEvidence,
         answer_checks,
         unsafe_output,
     )
@@ -153,13 +155,32 @@ def published_answer(question, result, tools, *, child_names=None):
     records = [settled_links(line, ()) for line in records]
     citations = list(dict.fromkeys([*result.citation_ids, *quoted]))
     names = tuple(getattr(tools, "child_names", ())) if child_names is None else tuple(child_names)
-    refusal = unsafe_output(question, message, child_names=names)
+    feeding_evidence = []
+    focus = getattr(getattr(tools, "focus", None), "child_id", None)
+    for identifier in result.citation_ids:
+        item = tools.citable[identifier]
+        if item.get("kind") != "feeding" or not focus or item.get("child_id") != str(focus):
+            continue
+        feed = getattr(tools, "feeding_details", {}).get(identifier, {})
+        timestamp = item.get("occurred_at")
+        at = datetime.fromisoformat(timestamp) if timestamp and "time_precision" not in item else None
+        clock = f"{at.hour % 12 or 12}:{at.minute:02d}{'pm' if at.hour >= 12 else 'am'}" if at else None
+        feeding_evidence.append(FeedingEvidence(
+            text=" ".join((item.get("title") or "", feed.get("note", item.get("excerpt")) or "")),
+            child=names[0] if len(names) == 1 else None,
+            amount=feed.get("amount"),
+            unit=feed.get("unit"),
+            clock=clock,
+        ))
+    refusal = unsafe_output(question, message, child_names=names, feeding_evidence=feeding_evidence)
     # Beside a medicine log it cites, any amount in its own words is that dose, whatever the question said.
     if not refusal and any(identifier in tools.logged for identifier in citations) and LIQUID_AMOUNT.search(message):
         refusal = DOSE_REFUSAL
     if refusal:
         return replaced_answer(refusal, records, citations)
-    message, help_kind, extra = answer_checks(question, result.model_copy(update={"message": message}), child_names=names)
+    message, help_kind, extra = answer_checks(
+        question, result.model_copy(update={"message": message}), child_names=names, feeding_evidence=feeding_evidence,
+    )
     if tools.research_failed and not sources:
         message = f"{message}\n\n{UNAVAILABLE_NOTICE}"
     if PRODUCT_QUESTION.search(question) and not citations:
