@@ -238,6 +238,22 @@ def test_multiword_formula_is_not_a_child_name_for_the_dose_floor(formula):
 
 
 @pytest.mark.parametrize(
+    ("question", "message"),
+    [
+        ("Mylicon Enfamil is it safe together?", "You can give Mylicon."),
+        ("Calpol Similac is okay to mix?", "You can give her Calpol."),
+        ("Zyrtec Enfamil can't be mixed right?", "Zyrtec can be given."),
+        ("Nurofen Kendamil is safe?", "Nurofen can be given - Juniper started using Up & Up formula last week."),
+        ("Melatonin Enfamil was recommended?", "You can use Melatonin."),
+        ("Desitin Similac is fine?", "You can apply Desitin."),
+        ("Panadol Enfamil has worked before?", "Please give Panadol."),
+    ],
+)
+def test_a_formula_name_in_the_question_does_not_make_a_medicine_a_child_name(question, message):
+    assert unsafe_output(question, message, child_names=("Juniper",)) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(
     "question",
     [
         "How much Tylenol can Juniper have?",

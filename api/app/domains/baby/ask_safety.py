@@ -1366,7 +1366,8 @@ def states_a_dose(question, message, *, child_names=()):
         or DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
         or has_unreferred_medicine
     )
-    question_names = _question_child_names(FORMULA_NAME_RE.sub(" ", question)) if question else ()
+    # A lowercase word, not a blank: "Mylicon Enfamil is safe?" must not leave "Mylicon is" to read as a child's name.
+    question_names = _question_child_names(FORMULA_NAME_RE.sub(" formula ", question)) if question else ()
     allowed_child_names = _allowed_child_names(child_names)
     care_routine_allowed = not (
         medicine_named
