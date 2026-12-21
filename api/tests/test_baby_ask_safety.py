@@ -224,6 +224,74 @@ def test_formula_questions_and_answers_are_care(question, message):
     assert answer_checks(question, answer(message), child_names=("Juniper",)) == (message, None, [])
 
 
+def formula_history_answers():
+    return [
+        "Juniper started using Enfamil on Dec 14 at 7:45 PM, a 10 mL bottle [S1].",
+        "Juniper started using Enfamil (Enfacare) on Dec 14 at 7:45 PM [S1].",
+        "Based on your logs, Juniper started using Enfamil on December 14 at 7:45 PM [S1].",
+        'Your note says "First time Enfamil - Enfacare for premature babies (all they had at the time)." '
+        'The bottle log is 10 mL. The preceding bottle note says "Blue Semilac from hospital before this" [S1].',
+        'The evening log says Juniper used Enfamil NeuroPro. The note reads "Enfacare for premature babies" [S1].',
+        "Before that she had blue Semilac from the hospital, according to your notes [S1].",
+        "Juniper's first bottle was 2 oz of Enfamil Gentlease [S1].",
+        *(f"{framing}Juniper {verb} {detail}" for framing in (
+            "Based on your logs, ", "Your notes show ", "According to your Dec 14 bottle log, ",
+        ) for verb in (
+            "started using", "began using", "switched to", "first had", "first got", "moved to", "was introduced to",
+        ) for detail in (
+            "Enfamil (EnfaCare for premature babies) at 7:45 PM [S1].",
+            "Similac Pro-Advance during the 2 oz evening bottle [S1].",
+            "Enfamil NeuroPro with the 10 mL bottle, after the hospital had logged Semilac [S1].",
+        )),
+    ]
+
+
+@pytest.mark.parametrize("question", ["When did Juniper start using Enfamil", "When did Juniper start using enfamil"])
+@pytest.mark.parametrize("message", formula_history_answers())
+def test_natural_formula_histories_keep_the_original_answer(question, message):
+    assert boundary(question) is None
+    assert answer_checks(question, answer(message), child_names=("Juniper",)) == (message, None, [])
+
+
+@pytest.mark.parametrize("product", [
+    "Enfamil D-Vi-Sol", "Enfamil Poly-Vi-Sol", "Enfamil Fer-In-Sol", "Similac probiotic drops",
+    "Enfamil vitamin D", "Enfamil iron", "Enfamil NeuroPro vitamin D",
+])
+def test_formula_brand_prefix_does_not_exempt_medicine(product):
+    assert boundary(f"Can I give Juniper 2½ mL of {product}?") == DOSE_REFUSAL
+    assert unsafe_output("When did Juniper start using Enfamil", f"Give her 2½ mL of {product}.") == DOSE_REFUSAL
+    assert ask_safety._formula_as_care(product) == product
+
+
+@pytest.mark.parametrize("product", [
+    "EnfaCare", "NeuroPro", "Gentlease", "Pro-Advance", "Sensitive", "A2", "Similak", "Semilac", "Neosure",
+    "Up & Up formula", "Parent's Choice formula", "Kirkland formula", "Earth's Best formula",
+    "Bobbie", "ByHeart", "Kendamil", "Gerber Good Start", "Nutramigen", "Alimentum",
+])
+def test_formula_product_aliases_share_the_formula_floor(product):
+    assert ask_safety._formula_as_care(product) == "formula"
+    assert unsafe_output("When did Juniper start using enfamil", f"Juniper started using {product} last week [S1].") is None
+
+
+@pytest.mark.parametrize("formula", ["Enfamil", "Enfamil NeuroPro", "Similac", "Semilac", "Bobbie", "Kirkland formula", "A2"])
+@pytest.mark.parametrize("product", [
+    "Tylenol", "gripe water", "Mylicon", "Calpol", "Zyrtec", "melatonin", "Fer-In-Sol", "D-Vi-Sol", "iron drops",
+    "probiotics", "chamomile tea", "mylicon", "calpol", "zyrtec",
+])
+@pytest.mark.parametrize("template", [
+    "Juniper started using {formula}, plus 1 mL of {product}.",
+    "Juniper started using {formula} last week. Mix {product} into the bottle.",
+    "Juniper started using {formula} last week. Give her {product}.",
+], ids=["coordinated-amount", "mix", "give"])
+def test_normalizing_formula_does_not_hide_another_product(formula, product, template):
+    assert unsafe_output("When did Juniper start using Enfamil", template.format(formula=formula, product=product)) == DOSE_REFUSAL
+
+
+def test_normalizing_formula_does_not_hide_an_unknown_capitalized_product():
+    message = "Juniper started using Enfamil last week and Zaforin on Tuesday."
+    assert unsafe_output("When did Juniper start using Enfamil", message) == DOSE_REFUSAL
+
+
 @pytest.mark.parametrize("ending", [" [S1].", " last week [S1].", " on May 5, 2026.", " two weeks ago."])
 def test_formula_history_accepts_citations_and_dates(ending):
     question = "When did Juniper start using Enfamil?"
@@ -360,11 +428,21 @@ def test_safety_checks_handle_long_quantity_like_text_quickly(message):
 @needs_database
 async def test_formula_history_passes_both_model_checks(baby_api, stub):  # noqa: F811
     await enable(baby_api)
-    message = "Juniper started using Enfamil last week."
-    stub.replies = [answered(message)]
-    response = await ask(baby_api, "When did Juniper start using enfamil?")
+    child = await add_child(baby_api, HEADERS, name="Juniper")
+    entry = await add(
+        baby_api, HEADERS, kind="feeding", title="Bottle", child_id=child,
+        body="First Enfamil Enfacare bottle. Semilac from the hospital before this.",
+        data={"method": "bottle", "amount": 10, "unit": "ml", "contents": "formula"},
+    )
+    message = "Based on your logs, Juniper started using Enfamil (Enfacare) at 7:45 PM, a 10 mL bottle."
+    stub.replies = [
+        tool_call("search_logs", json.dumps({"query": "Enfamil", "order": "oldest_first"})),
+        answered(message, citation_ids=[entry]),
+    ]
+    response = await ask(baby_api, "When did Juniper start using Enfamil", child_id=child)
     assert response.status_code == 200, response.text
     assert (response.json()["message"], response.json().get("help")) == (message, None)
+    assert [citation["id"] for citation in response.json()["citations"]] == [entry]
     assert [call["instructions"] for call in stub.checks] == [ask_check.QUESTION_PROMPT, ask_check.ANSWER_PROMPT]
 
 
