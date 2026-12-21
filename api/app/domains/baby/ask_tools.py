@@ -18,6 +18,7 @@ from app.domains.baby.ask_child import (
     allows,
     category_posts,
     general_event,
+    is_general,
     record_condition,
     scoped_records,
     unassigned_log,
@@ -84,9 +85,13 @@ LOG_QUESTION = re.compile(
     r"poo\w*|pee\w*|wet|dirty|stool\w*|texture\w*|contraction\w*|kick\w*|medicine\w*|meds?|medication\w*|prescri\w*|antibiotic\w*|dose\w*|dosage|gave|given|"
     r"spit\w*|spat|vomit\w*|puk(?:e\w*|ing)|thr(?:ows?|ew|owing|own) up|"
     r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|vitamin\w*|prenatal\w*|supplement\w*|blood pressure|bp|temperature|growth|weight|"
-    r"stats?|totals?|calendar|appointment\w*|visit\w*|event\w*|schedule\w*|birthday\w*|baptism|due|doctor|notes?|noted)\b",
+    r"stats?|totals?|calendar|appointment\w*|visit\w*|event\w*|schedule\w*|birthday\w*|baptism|due|doctor)\b",
     re.I,
 )
+# A note can be on any log, so asking about notes may search logs' words: search_logs alone, with no care context and
+# no child-level reads. A question naming a saved post or the journal is about that, not about logs.
+NOTES_QUESTION = re.compile(r"\b(notes?|noted|note down|written down|wrote down)\b", re.I)
+NOT_LOG_NOTES = re.compile(r"\b(posts?|videos?|articles?|links?|categor\w+|journal\w*|diary|diaries)\b", re.I)
 # Words about when or how much, which say what to read only beside something to read about.
 GENERAL_QUESTION = re.compile(
     r"\b(log|logs|logged|count|how many|how much|how often|last time|when did|today|tonight|yesterday|morning|afternoon|"
@@ -147,8 +152,10 @@ TOOL_GUIDE = (
     "Spit-ups and vomits are counted apart in spit_ups and never taken off what was fed. "
     "Care logs keep their own notes: for anything written on a log, such as a formula or brand, a medicine, how a "
     "feed or diaper went or a custom log's name, use search_logs, which reads every log's notes this parent may see. "
-    "To say when something started or first happened, search_logs with oldest_first and give the earliest entry's "
-    "local date and time as the earliest logged. "
+    "To say when something started or first happened, use search_logs with oldest_first. Its entries come in date "
+    "order, each with the words it matched, and always include the earliest mention of each word: give the local "
+    "date and time of the earliest entry that matches what she asked about, as the earliest logged. A status of "
+    "no_search_words means try longer or other words. "
     "For the newest feed, diaper, sleep or spit-up use latest_care; for milestones and firsts use milestones. Give the date, the "
     "local time in the time_zone the result names and each amount in the unit it was logged in; never add mL and oz "
     "together. If all_shown is false or status is incomplete, say coverage is partial and never infer absence. "
@@ -222,11 +229,13 @@ def permissions_for(question):
         explicit_log = any(word.lower() not in {"growth", "weight", "appointment", "appointments", "visit", "visits",
                                                 "doctor", "given", "gave", "due", "schedule"}
                            for word in LOG_QUESTION.findall(text))
+    logs = bool(personal or explicit_log or (GENERAL_QUESTION.search(text) and not milestone and not topics))
     return {
         "saved",
         *(("milestones",) if milestone else ()),
         *topics,
-        *(("logs",) if personal or explicit_log or (GENERAL_QUESTION.search(text) and not milestone and not topics) else ()),
+        *(("logs",) if logs else ()),
+        *(("log_notes",) if not logs and NOTES_QUESTION.search(text) and not NOT_LOG_NOTES.search(text) else ()),
         *(("journal",) if JOURNAL_QUESTION.search(text) else ()),
         *(("birth_day",) if asks_about_birth_day(text) else ()),
     }
@@ -253,6 +262,8 @@ def offered(name, permissions):
     """A care question can also reach milestones; a milestone question reaches only those."""
     if (name == "events" and "calendar" in permissions) or (name == "day_log" and "parent_weight" in permissions):
         return True
+    if name == "search_logs" and "log_notes" in permissions:
+        return True
     permission = TOOL_PERMISSIONS.get(name, "saved")
     return permission in permissions or (permission == "milestones" and "logs" in permissions)
 
@@ -261,6 +272,11 @@ def permission_for_kind(kind):
     if kind == "journal":
         return "journal"
     return "saved" if kind in SAVED_KINDS else "logs"
+
+
+def may_read_kind(tools, kind):
+    """A question about notes reads care logs only by their words, through search_logs and what it found."""
+    return permission_for_kind(kind) in tools.permissions or (kind in LOG_KINDS and "log_notes" in tools.permissions)
 
 
 def tool_fields(may_use_tools, forced, permissions):
@@ -578,38 +594,80 @@ class LogSearchArguments(SearchArguments):
     order: Literal["oldest_first", "newest_first"]
 
 
+LOG_EXCERPT, LOG_TEXT_BUDGET = 700, 16_000
+NO_SEARCH_WORDS = "no_search_words"
+
+
+def log_terms(text):
+    """Words to search logs by. A letter and a digit (A2, D3) count too: a formula or a vitamin can go by one."""
+    short = [word.lower() for word in re.findall(r"\b(?:[a-z]\d|\d[a-z])\b", text, re.I)]
+    return list(dict.fromkeys([*search_terms(text), *short]))[:10]
+
+
 def log_text():
     return func.concat_ws(" ", BabyRecord.title, BabyRecord.body,
                           *(BabyRecord.data[key].astext for key in LOG_TEXT_FIELDS))
 
 
+def general_log(tools, row):
+    """In a family question about no child, a log nobody was given is read only if it's general, as day_log reads."""
+    return row.child_id is not None or tools.focus.scoped or is_general(tools.focus, row)
+
+
+def readable_log(tools, row):
+    """The query's rules again, row by row: open_entry's, and day_log's for a log nobody was given in a family."""
+    return (allows(tools.focus, row) and may_read_kind(tools, row.kind)
+            and not (tools.family and (unassigned_log(row) or not general_log(tools, row))))
+
+
 @tool(
     "search_logs",
-    "Search care logs by what was written on them: each log's notes, a medicine's name and dose, a custom log's name, "
-    "and words such as formula, bottle, breast, wet, dirty or vomit. Covers feeds, bottles, pumping, diapers, sleep, "
-    "spit-ups, medicine, temperature, growth, contractions, kicks and custom logs. Logs matching the most words come "
-    "first, then by date: oldest_first to find when something started or first happened, newest_first for the latest. "
-    "Each has its record id, kind, local time and the text around the match.",
+    "Search care logs by what was written on them: each log's notes, a medicine's name, a custom log's name, and words "
+    "such as formula, bottle, breast, wet, dirty or vomit. Covers feeds, bottles, pumping, diapers, sleep, spit-ups, "
+    "medicine, temperature, growth, contractions, kicks and custom logs. Entries come in date order, oldest_first to "
+    "find when something started or first happened, newest_first for the latest, and always include the first (or "
+    "latest) log matching each word. Each has its record id, kind, local time, the words it matched and the text "
+    "around them.",
     LogSearchArguments,
     {"query": {"type": "string"}, "order": {"type": "string", "enum": ["oldest_first", "newest_first"]}},
     permission="logs",
 )
 async def search_logs(tools, db, owner, arguments):
-    from app.domains.baby.chat import ranked, term_matches
+    from app.domains.baby.chat import term_matches
 
-    terms = search_terms(arguments.query)
+    terms = log_terms(arguments.query)
     if not terms:
-        return {"matched_words": False, "entries": [], "all_matches_shown": True}
+        return {"status": NO_SEARCH_WORDS, "order": arguments.order, "entries": [], "all_shown": False}
     matches = term_matches(terms, log_text())
-    query = in_focus(tools, records_query(owner, tools.generation).where(BabyRecord.kind.in_(LOG_KINDS), or_(*matches)))
-    when = BabyRecord.occurred_at.asc() if arguments.order == "oldest_first" else BabyRecord.occurred_at.desc()
-    rows = list(await db.scalars(query.order_by(ranked(matches).desc(), when, BabyRecord.id).limit(LIST_LIMIT + 1)))
-    # The same rules as open_entry, on top of the query's: the child in focus, and no log nobody was given in a family.
-    kept = [row for row in rows[:LIST_LIMIT] if allows(tools.focus, row) and not (tools.family and unassigned_log(row))
-            and permission_for_kind(row.kind) in tools.permissions]
-    found = await entries(tools, db, owner, kept, terms=terms)
-    return {"matched_words": bool(found), "order": arguments.order, "entries": found,
-            "all_matches_shown": len(rows) <= LIST_LIMIT and len(found) == len(rows)}
+    base = in_focus(tools, records_query(owner, tools.generation).where(BabyRecord.kind.in_(LOG_KINDS)))
+    if tools.family and not tools.focus.scoped:
+        base = base.where(or_(BabyRecord.child_id.is_not(None), record_condition(tools.focus)))
+    oldest = arguments.order == "oldest_first"
+    when = (BabyRecord.occurred_at.asc() if oldest else BabyRecord.occurred_at.desc(), BabyRecord.id)
+
+    async def matching(condition, limit):
+        found = await db.execute(base.add_columns(*matches).where(condition).order_by(*when).limit(limit))
+        return [(row, hits) for row, *hits in found]
+
+    rows = await matching(or_(*matches), LIST_LIMIT + 1)
+    shown = {row.id: (row, hits) for row, hits in rows[:LIST_LIMIT]}
+    # "When did she start Brandmil?": each word's own first mention, however many logs another word matched earlier.
+    for match in matches:
+        for row, hits in await matching(match, 1):
+            shown.setdefault(row.id, (row, hits))
+    kept = sorted((pair for pair in shown.values() if readable_log(tools, pair[0])),
+                  key=lambda pair: pair[0].occurred_at, reverse=not oldest)
+    found = await entries(tools, db, owner, [row for row, _ in kept], terms=terms, limit=LOG_EXCERPT, total=LOG_TEXT_BUDGET)
+    words = {str(row.id): [term for term, hit in zip(terms, hits, strict=True) if hit] for row, hits in kept}
+    for item in found:
+        item["matched_words"] = words[item["id"]]
+    result = {"status": "matched" if found else "none_matched", "order": arguments.order, "entries": found,
+              "all_shown": len(rows) <= LIST_LIMIT and len(found) == len(kept) == len(shown)}
+    while found and output_chars(result) > RESULT_CHARS:
+        # An oversized result would reach the model as nothing at all.
+        tools.citable.pop(found.pop()["id"])
+        result["all_shown"] = False
+    return result
 
 
 class EntryArguments(DomainModel):
@@ -629,7 +687,7 @@ async def open_entry(tools, db, owner, arguments):
     labor = is_labor_record(row)  # Settled above, since a private check holds no child for `allows` to read.
     if not labor and not allows(tools.focus, row):
         return unavailable("not_found")
-    if row.id != tools.focus_id and ("birth_day" if labor else permission_for_kind(row.kind)) not in tools.permissions:
+    if row.id != tools.focus_id and not ("birth_day" in tools.permissions if labor else may_read_kind(tools, row.kind)):
         return unavailable(NOT_AVAILABLE)
     if tools.family and unassigned_log(row):
         return unavailable("not_found")

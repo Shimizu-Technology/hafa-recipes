@@ -110,13 +110,15 @@ class WorldTools:
                 {**row, "excerpt": bounded(row["excerpt"], words, BRIEF_EXCERPT), "partial": len(row["excerpt"]) > BRIEF_EXCERPT} for row in rows
             ]}
         if name == "search_logs":
-            # As in production: logs by the words on them, most words matched first, then by the order asked for.
+            # As in production: logs by the words on them, in date order, with the words each matched.
             words = [word for word in re.findall(r"\w{3,}", arguments.get("query", "").lower())]
-            hits = [(sum(word in (row["title"] + row["excerpt"]).lower() for word in words), row) for row in actor.get("logs", [])]
-            hits.sort(key=lambda hit: hit[1]["occurred_at"], reverse=arguments.get("order") == "newest_first")
-            hits.sort(key=lambda hit: -hit[0])
-            found = self._entries([row for count, row in hits if count][:12])
-            return {"matched_words": bool(found), "order": arguments.get("order"), "entries": found, "all_matches_shown": True}
+            hits = [({**row, "matched_words": [word for word in words if word in (row["title"] + row["excerpt"]).lower()]})
+                    for row in actor.get("logs", [])]
+            hits = sorted((row for row in hits if row["matched_words"]), key=lambda row: row["occurred_at"],
+                          reverse=arguments.get("order") == "newest_first")
+            found = self._entries(hits[:12])
+            return {"status": "matched" if found else "none_matched", "order": arguments.get("order"), "entries": found,
+                    "all_shown": len(hits) <= 12}
         if name == "open_entry":
             rows = actor["saved"] + actor["journal"] + actor.get("logs", [])
             row = next((item for item in rows if item["id"] == arguments.get("record_id")), None)

@@ -421,7 +421,7 @@ def term_matches(terms, haystack=None):
     if haystack is None:
         haystack = BabyRecord.title + " " + BabyRecord.body + " " + cast(BabyRecord.data, String)
     return [
-        haystack.ilike("%" + term.replace("%", "\\%").replace("_", "\\_") + "%", escape="\\")
+        haystack.ilike("%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%", escape="\\")
         for term in terms
     ]
 
