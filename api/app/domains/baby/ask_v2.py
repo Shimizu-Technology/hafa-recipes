@@ -166,7 +166,7 @@ def published_answer(question, result, tools, *, child_names=None):
         at = datetime.fromisoformat(timestamp) if timestamp and "time_precision" not in item else None
         clock = f"{at.hour % 12 or 12}:{at.minute:02d}{'pm' if at.hour >= 12 else 'am'}" if at else None
         feeding_evidence.append(FeedingEvidence(
-            text=" ".join((item.get("title", ""), item.get("excerpt", ""))),
+            text=" ".join((item.get("title") or "", feed.get("note", item.get("excerpt")) or "")),
             child=names[0] if len(names) == 1 and focus and item.get("child_id") == str(focus) else None,
             amount=feed.get("amount"),
             unit=feed.get("unit"),

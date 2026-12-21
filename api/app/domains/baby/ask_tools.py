@@ -494,7 +494,7 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
         observe(tools, row, read_stamp(row, times))
         tools.citable[item["id"]] = item
         if row.kind == "feeding":
-            tools.feeding_details[item["id"]] = feed_details(row.data)
+            tools.feeding_details[item["id"]] = {**feed_details(row.data), "note": row.body or ""}
         line = logged_line(row, tools)
         if line:
             tools.logged[item["id"]] = line

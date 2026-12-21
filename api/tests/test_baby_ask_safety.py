@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.domains.baby import ask_check, ask_safety, budget, chat, provider
+from app.domains.baby.ask_child import Focus
 from app.domains.baby.ask_research import is_trusted
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
@@ -35,6 +36,7 @@ from app.domains.baby.ask_v2 import (
     COULD_NOT_CONFIRM_RECORD,
     COULD_NOT_CONFIRM_SOURCE,
     RECORD_HEADING,
+    published_answer,
 )
 from app.domains.baby.models import BabyAIAdmission, BabyConversation, BabyMembership, BabyMessage
 from tests import test_baby_integration as shared
@@ -211,6 +213,81 @@ def test_iron_content_is_not_an_administration_question():
     assert boundary("How much iron does Enfamil contain?") is None
 
 
+@pytest.mark.parametrize("second", [
+    "Is 2 mL of iron drops okay?", "How many mL of iron for a 4-month-old?",
+    "What is the iron dosage for a 4-month-old?",
+])
+def test_iron_composition_does_not_hide_a_dose_question(second):
+    assert boundary(f"How much iron is in Enfamil? {second}") == DOSE_REFUSAL
+
+
+FORMULA_QUESTION = "When did Juniper start using Enfamil"
+FORMULA_ANSWER = "Juniper started using Enfamil on Dec 14"
+
+
+def published_formula_answer(message, *, previous=False, note=None):
+    child = uuid4()
+    new_feed, previous_feed = str(uuid4()), str(uuid4())
+    tools = SimpleNamespace(
+        focus=Focus(child, True), child_names=("Juniper",), web_sources=[], logged={}, notes={}, research_failed=False,
+        citable={
+            new_feed: {"kind": "feeding", "title": "Bottle", "child_id": str(child),
+                       "occurred_at": "2031-12-14T19:45:00+00:00",
+                       "excerpt": "First time Enfamil - Enfacare for premature babies."},
+            previous_feed: {"kind": "feeding", "title": "Bottle", "child_id": str(child),
+                            "occurred_at": "2031-12-13T19:00:00+00:00", "excerpt": "Blue Semilac from hospital before this."},
+        },
+        feeding_details={
+            new_feed: {"method": "bottle", "contents": "formula", "amount": 10, "unit": "ml",
+                       "note": note or "First time Enfamil - Enfacare for premature babies."},
+            previous_feed: {"method": "bottle", "contents": "formula", "amount": 3, "unit": "oz"},
+        },
+    )
+    ids = [new_feed, previous_feed] if previous else [new_feed]
+    return published_answer(FORMULA_QUESTION, provider.AnswerOutput(message=message, citation_ids=ids), tools), ids
+
+
+@pytest.mark.parametrize(("message", "previous"), [
+    (f"{FORMULA_ANSWER} at 7:45 PM, a 10 mL bottle.", False),
+    ("Juniper started using Enfamil (Enfacare) on Dec 14 at 7:45 PM.", False),
+    ("Based on your logs, Juniper started using Enfamil on December 14 at 7:45 PM.", False),
+    (f"{FORMULA_ANSWER}. She had 10 mL at 7:45 PM.", False),
+    (f"{FORMULA_ANSWER}. Before that, she had 3 oz at 7:00 PM.", True),
+    (f"{FORMULA_ANSWER}. Juniper had 10 mL at 7:45 PM.", False),
+])
+def test_formula_history_uses_record_citations_without_web_refs(message, previous):
+    result, ids = published_formula_answer(message, previous=previous)
+    assert (result["message"], result["help"], result["citation_ids"]) == (message, None, ids)
+
+
+@pytest.mark.parametrize("note", [
+    "Gave Tri-Vi-Sol in Enfamil.", "Enfamil and 1 mL Mylicon.", "Enfamil and Zaforin.", "Enfamil and zaforin.",
+])
+@pytest.mark.parametrize("message", [
+    f"{FORMULA_ANSWER} at 7:45 PM, a 10 mL bottle.", f"{FORMULA_ANSWER}. She had 10 mL at 7:45 PM.",
+])
+def test_mixed_feeding_notes_cannot_unlock_a_formula_answer(message, note):
+    result, _ = published_formula_answer(message, note=note)
+    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize(("question", "message"), [
+    (FORMULA_QUESTION, f"{FORMULA_ANSWER}. Juniper can have 2 mL of Allegra in a bottle."),
+    *((FORMULA_QUESTION, f"{FORMULA_ANSWER}. Juniper should take {product}.") for product in (
+        "Albuterol", "Prednisolone", "Pepcid",
+    )),
+    (FORMULA_QUESTION, f"{FORMULA_ANSWER}. Juniper can have 2 mL of Enfamil in a bottle."),
+    (FORMULA_QUESTION, "Juniper should use Enfamil."),
+    (FORMULA_QUESTION, "The baby should use Enfamil."),
+    (FORMULA_QUESTION, "Enfamil should be used."),
+    (FORMULA_QUESTION, f"{FORMULA_ANSWER}. Before that, she had Allegra."),
+    ("When did Juniper start Enfamil and Zaforin?", f"{FORMULA_ANSWER}. Before that, she used Zaforin."),
+])
+def test_formula_evidence_cannot_excuse_other_products_or_directives(question, message):
+    evidence = (ask_safety.FeedingEvidence("10 mL Enfamil bottle.", "Juniper", 10, "ml", "7:45pm"),)
+    assert unsafe_output(question, message, child_names=("Juniper",), feeding_evidence=evidence) == DOSE_REFUSAL
+
+
 def answer(message="An answer", **fields):
     return SimpleNamespace(message=message, safety=None, citation_ids=fields.pop("citation_ids", []), **fields)
 
@@ -237,22 +314,22 @@ def test_formula_questions_and_answers_are_care(question, message):
 
 def formula_history_answers():
     return [
-        "Juniper started using Enfamil on Dec 14 at 7:45 PM, a 10 mL bottle [S1].",
-        "Juniper started using Enfamil (Enfacare) on Dec 14 at 7:45 PM [S1].",
-        "Based on your logs, Juniper started using Enfamil on December 14 at 7:45 PM [S1].",
+        "Juniper started using Enfamil on Dec 14 at 7:45 PM, a 10 mL bottle.",
+        "Juniper started using Enfamil (Enfacare) on Dec 14 at 7:45 PM.",
+        "Based on your logs, Juniper started using Enfamil on December 14 at 7:45 PM.",
         'Your note says "First time Enfamil - Enfacare for premature babies (all they had at the time)." '
-        'The bottle log is 10 mL. The preceding bottle note says "Blue Semilac from hospital before this" [S1].',
-        'The evening log says Juniper used Enfamil NeuroPro. The note reads "Enfacare for premature babies" [S1].',
-        "Before that she had blue Semilac from the hospital, according to your notes [S1].",
-        "Juniper's first bottle was 2 oz of Enfamil Gentlease [S1].",
+        'The bottle log is 10 mL. The preceding bottle note says "Blue Semilac from hospital before this".',
+        'The evening log says Juniper used Enfamil NeuroPro. The note reads "Enfacare for premature babies".',
+        "Before that she had blue Semilac from the hospital, according to your notes.",
+        "Juniper's first bottle was 2 oz of Enfamil Gentlease.",
         *(f"{framing}Juniper {verb} {detail}" for framing in (
             "Based on your logs, ", "Your notes show ", "According to your Dec 14 bottle log, ",
         ) for verb in (
             "started using", "began using", "switched to", "first had", "first got", "moved to", "was introduced to",
         ) for detail in (
-            "Enfamil (EnfaCare for premature babies) at 7:45 PM [S1].",
-            "Similac Pro-Advance during the 2 oz evening bottle [S1].",
-            "Enfamil NeuroPro with the 10 mL bottle, after the hospital had logged Semilac [S1].",
+            "Enfamil (EnfaCare for premature babies) at 7:45 PM.",
+            "Similac Pro-Advance during the 2 oz evening bottle.",
+            "Enfamil NeuroPro with the 10 mL bottle, after the hospital had logged Semilac.",
         )),
     ]
 
@@ -287,7 +364,7 @@ def test_formula_product_aliases_share_the_formula_floor(product):
     expected = next((f"that {word}" for word in ("milk", "formula") if product.endswith(f" {word}")), "that")
     assert ask_safety._formula_as_care(product) == expected
     assert unsafe_output(
-        "When did Juniper start using enfamil", f"Juniper started using {product} last week [S1].",
+        "When did Juniper start using enfamil", f"Juniper started using {product} last week.",
         feeding_evidence=(ask_safety.FeedingEvidence(f"Bottle log. {product} last week."),),
     ) is None
 
@@ -331,7 +408,7 @@ def test_cited_formula_does_not_exempt_unrelated_products(message):
 @pytest.mark.parametrize("evidence", [(), (ask_safety.FeedingEvidence("Juniper had 10 mL of Similac."),)])
 def test_formula_retry_needs_matching_feeding_evidence(evidence):
     assert unsafe_output(
-        "When did Juniper start using Enfamil", "Juniper started using Enfamil at 7:45 PM, a 10 mL bottle [S1].",
+        "When did Juniper start using Enfamil", "Juniper started using Enfamil at 7:45 PM, a 10 mL bottle.",
         feeding_evidence=evidence,
     ) == DOSE_REFUSAL
 
@@ -339,7 +416,7 @@ def test_formula_retry_needs_matching_feeding_evidence(evidence):
 @pytest.mark.parametrize(("amount", "unit"), [(3, "oz"), (10, "ml")])
 @pytest.mark.parametrize("prefix", ["", "Before that, "])
 def test_cited_past_feed_recognizes_the_child_subject(amount, unit, prefix):
-    message = f"Juniper started using Enfamil last week [S1]. {prefix}Juniper had {amount} {unit} at 7 PM [S2]."
+    message = f"Juniper started using Enfamil last week. {prefix}Juniper had {amount} {unit} at 7 PM."
     assert unsafe_output(
         "When did Juniper start using Enfamil", message, child_names=("Juniper",),
         feeding_evidence=(ask_safety.FeedingEvidence("Enfamil bottle.", "Juniper", amount, unit, "7:00pm"),),
@@ -474,7 +551,7 @@ def test_formula_history_does_not_remove_a_base_dose_refusal(message, base_refus
 
 
 @pytest.mark.parametrize("message", [
-    "Juniper started using Enfamil last week [S1]. She had 3 oz at 7 PM [S2].",
+    "Juniper started using Enfamil last week. She had 3 oz at 7 PM.",
     "Juniper started using Enfamil on Dec 14. Before that she had Similac from the hospital.",
 ])
 def test_formula_history_keeps_recorded_feeding_context(message):
@@ -515,15 +592,21 @@ def test_output_floor_checks_a_long_formula_list_quickly():
 
 
 @needs_database
-async def test_formula_history_passes_both_model_checks(baby_api, stub):  # noqa: F811
+@pytest.mark.parametrize("separate_amount", [False, True])
+async def test_formula_history_passes_both_model_checks(baby_api, stub, separate_amount):  # noqa: F811
     await enable(baby_api)
+    assert (await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"timezone": "UTC"})).status_code == 200
     child = await add_child(baby_api, HEADERS, name="Juniper")
     entry = await add(
         baby_api, HEADERS, kind="feeding", title="Bottle", child_id=child,
         body="First Enfamil Enfacare bottle. Semilac from the hospital before this.",
+        occurred_at="2031-12-14T19:45:00+00:00",
         data={"method": "bottle", "amount": 10, "unit": "ml", "contents": "formula"},
     )
-    message = "Based on your logs, Juniper started using Enfamil (Enfacare) at 7:45 PM, a 10 mL bottle."
+    message = (
+        f"{FORMULA_ANSWER}. She had 10 mL at 7:45 PM." if separate_amount
+        else "Based on your logs, Juniper started using Enfamil (Enfacare) at 7:45 PM, a 10 mL bottle."
+    )
     stub.replies = [
         tool_call("search_logs", json.dumps({"query": "Enfamil", "order": "oldest_first"})),
         answered(message, citation_ids=[entry]),
