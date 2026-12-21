@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import String, and_, case, cast, delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from app.ai_governance import ai_request_context
 from app.domains.baby import ask_timing
@@ -937,7 +938,7 @@ async def readable_or_none(db, model, scope, generation, identifier):
         return None
 
 
-async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=False):
+async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=False, only_new=False):
     access.check_generation(generation)
     readable, private = chat_scopes(access) if access.enabled else (user.id, user.id)
     if access.enabled and access.target.id != access.personal_space_id:
@@ -946,6 +947,8 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
     prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
     conversation = None
     if prior:
+        if only_new:
+            return None
         if prior.app_user_id != user.id or prior.generation != generation:
             raise ValueError("This question identity belongs to something else")
         if await db.get(BabyMessage, answer_id):
@@ -996,11 +999,19 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
     return conversation.id
 
 
-async def fixed_reply(body, user, db, generation, access, message, help_kind, *, roster=False):
+async def fixed_reply(body, user, db, generation, access, message, help_kind, *, roster=False, only_new=False):
     """Say it first. Keeping it in the chat comes second: a reason it can't be saved doesn't stop the reply."""
     reply = {"message": message, "citations": [], "proposal": None, "sources": [], "help": help_kind}
     try:
-        conversation_id = await save_fixed_reply(body, user, db, generation, access, reply, roster=roster)
+        conversation_id = await save_fixed_reply(body, user, db, generation, access, reply, roster=roster, only_new=only_new)
+        if only_new and conversation_id is None:
+            return None
+    except IntegrityError:
+        await db.rollback()
+        # A normal answer may have acquired this request ID while the boundary tried to save.
+        if only_new and await db.get(BabyMessage, body.request_id):
+            return None
+        conversation_id = None
     except Exception:
         await db.rollback()
         conversation_id = None
@@ -1036,8 +1047,10 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
     ask_timing.set_path("v2" if use_v2 else "v1")
     tracked = {"records": {}, "children": {}} if access.enabled or use_v2 else None
     if use_v2 and (limit := boundary(body.message)):
-        ask_timing.refused("boundary")
-        return await fixed_reply(body, user, db, generation, access, cant_answer(limit), CANT_ANSWER)
+        refusal = await fixed_reply(body, user, db, generation, access, cant_answer(limit), CANT_ANSWER, only_new=True)
+        if refusal is not None:
+            ask_timing.refused("boundary")
+            return refusal
     if not member.profile.get("ai_consent"):
         raise HTTPException(403, "Enable AI processing in settings before asking a question")
     provider = BabyProvider()

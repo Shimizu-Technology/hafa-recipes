@@ -1,7 +1,8 @@
 """Rules that don't depend on a model. Urgent replies come first, and doses and diagnoses never get through."""
 
 import json
-from time import perf_counter
+from datetime import timedelta
+from time import perf_counter, process_time
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -9,7 +10,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
-from app.domains.baby import ask_check, ask_safety, budget, provider
+from app.domains.baby import ask_check, ask_safety, budget, chat, provider
 from app.domains.baby.ask_research import is_trusted
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
@@ -195,9 +196,19 @@ def test_other_questions_go_to_the_model(question):
     assert boundary(question) is None
 
 
-@pytest.mark.parametrize("fortification", ["vitamin-fortified", "vitamin-enriched", "vitamin B12-fortified"])
+@pytest.mark.parametrize("fortification", ["vitamin-fortified", "vitamin-enriched", "vitamin B12-fortified", "iron-fortified"])
 def test_fortified_formula_amount_is_a_feeding_question(fortification):
     assert boundary(f"Can I give 4 oz of {fortification} formula?") is None
+
+
+def test_logged_iron_fortified_formula_is_a_feeding_answer():
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", "Juniper drank 60 mL of iron-fortified formula.",
+    ) is None
+
+
+def test_iron_content_is_not_an_administration_question():
+    assert boundary("How much iron does Enfamil contain?") is None
 
 
 def answer(message="An answer", **fields):
@@ -249,8 +260,12 @@ def formula_history_answers():
 @pytest.mark.parametrize("question", ["When did Juniper start using Enfamil", "When did Juniper start using enfamil"])
 @pytest.mark.parametrize("message", formula_history_answers())
 def test_natural_formula_histories_keep_the_original_answer(question, message):
+    evidence = (
+        ask_safety.FeedingEvidence("10 mL bottle. First time Enfamil - Enfacare for premature babies. Blue Semilac from the hospital before this."),
+        ask_safety.FeedingEvidence("Enfamil NeuroPro and Enfamil Gentlease logged as bottles. Similac Pro-Advance evening feed."),
+    )
     assert boundary(question) is None
-    assert answer_checks(question, answer(message), child_names=("Juniper",)) == (message, None, [])
+    assert answer_checks(question, answer(message), child_names=("Juniper",), feeding_evidence=evidence) == (message, None, [])
 
 
 @pytest.mark.parametrize("product", [
@@ -264,13 +279,17 @@ def test_formula_brand_prefix_does_not_exempt_medicine(product):
 
 
 @pytest.mark.parametrize("product", [
-    "EnfaCare", "NeuroPro", "Gentlease", "Pro-Advance", "Sensitive", "A2", "Similak", "Semilac", "Neosure",
+    "EnfaCare", "NeuroPro", "Gentlease", "Pro-Advance", "Sensitive formula", "A2 milk", "Similak", "Semilac", "Neosure",
     "Up & Up formula", "Parent's Choice formula", "Kirkland formula", "Earth's Best formula",
     "Bobbie", "ByHeart", "Kendamil", "Gerber Good Start", "Nutramigen", "Alimentum",
 ])
 def test_formula_product_aliases_share_the_formula_floor(product):
-    assert ask_safety._formula_as_care(product) == "formula"
-    assert unsafe_output("When did Juniper start using enfamil", f"Juniper started using {product} last week [S1].") is None
+    expected = next((f"that {word}" for word in ("milk", "formula") if product.endswith(f" {word}")), "that")
+    assert ask_safety._formula_as_care(product) == expected
+    assert unsafe_output(
+        "When did Juniper start using enfamil", f"Juniper started using {product} last week [S1].",
+        feeding_evidence=(ask_safety.FeedingEvidence(f"Bottle log. {product} last week."),),
+    ) is None
 
 
 @pytest.mark.parametrize("formula", ["Enfamil", "Enfamil NeuroPro", "Similac", "Semilac", "Bobbie", "Kirkland formula", "A2"])
@@ -284,7 +303,67 @@ def test_formula_product_aliases_share_the_formula_floor(product):
     "Juniper started using {formula} last week. Give her {product}.",
 ], ids=["coordinated-amount", "mix", "give"])
 def test_normalizing_formula_does_not_hide_another_product(formula, product, template):
-    assert unsafe_output("When did Juniper start using Enfamil", template.format(formula=formula, product=product)) == DOSE_REFUSAL
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", template.format(formula=formula, product=product),
+        feeding_evidence=(ask_safety.FeedingEvidence(f"Bottle of {formula}."),),
+    ) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("message", [
+    "Take 2 mL of Kirkland.", "Kirkland can be rubbed on her gums.", "Sensitive babies need 2 mL.",
+    "She used Up & Up Infants' Pain & Fever.", "Juniper had 2 mL of Sensitive Gas Relief at bedtime.",
+    "She can use Kirkland cetirizine at bedtime.", "She can use Enfamil with cetirizine at bedtime.",
+    "She can have 2 mL of Enfamil Tri-Vi-Sol.",
+    "She had 2 mL of Enfamil EnfaLyte.", "She had 2 mL of Similac Pedialyte.",
+    "She used Enfamil Claritin.", "She used Enfamil BioGaia.",
+    "The total logged is 2 mL of Mylicon.",
+    "Juniper started using Enfamil, plus 1 mL of Zaforin.", "Juniper started using Enfamil and honey last week.",
+    "Juniper started using Enfamil with 2½ mL of rice cereal.", "Juniper started using Enfamil and some Zaforin.",
+    "Juniper had 2 mL of Zaforin with Enfamil.",
+])
+def test_cited_formula_does_not_exempt_unrelated_products(message):
+    assert unsafe_output(
+        "When did Juniper start Enfamil and Claritin?", message,
+        child_names=("Juniper",), feeding_evidence=(ask_safety.FeedingEvidence("10 mL bottle of Enfamil. Earlier Similac formula feed."),),
+    ) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("evidence", [(), (ask_safety.FeedingEvidence("Juniper had 10 mL of Similac."),)])
+def test_formula_retry_needs_matching_feeding_evidence(evidence):
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", "Juniper started using Enfamil at 7:45 PM, a 10 mL bottle [S1].",
+        feeding_evidence=evidence,
+    ) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(("amount", "unit"), [(3, "oz"), (10, "ml")])
+@pytest.mark.parametrize("prefix", ["", "Before that, "])
+def test_cited_past_feed_recognizes_the_child_subject(amount, unit, prefix):
+    message = f"Juniper started using Enfamil last week [S1]. {prefix}Juniper had {amount} {unit} at 7 PM [S2]."
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", message, child_names=("Juniper",),
+        feeding_evidence=(ask_safety.FeedingEvidence("Enfamil bottle.", "Juniper", amount, unit, "7:00pm"),),
+    ) is None
+    for wrong_feed in (
+        ask_safety.FeedingEvidence("Enfamil bottle.", None, amount, unit, "7:00pm"),
+        ask_safety.FeedingEvidence("Enfamil bottle.", "Juniper", amount + 1, unit, "7:00pm"),
+        ask_safety.FeedingEvidence("Enfamil bottle.", "Juniper", amount, "ml" if unit == "oz" else "oz", "7:00pm"),
+        ask_safety.FeedingEvidence("Enfamil bottle.", "Juniper", amount, unit, "8:00pm"),
+    ):
+        assert unsafe_output(
+            "When did Juniper start using Enfamil", message, child_names=("Juniper",), feeding_evidence=(wrong_feed,),
+        ) == DOSE_REFUSAL
+
+
+def test_a_formula_label_can_also_be_a_real_child_name():
+    assert unsafe_output(
+        "What can help my baby settle?", "Put Bobbie down drowsy every 4 hours.", child_names=("Bobbie",),
+        feeding_evidence=(ask_safety.FeedingEvidence("Bobbie formula bottle."),),
+    ) is None
+
+
+def test_timed_formula_suggestion_is_feeding():
+    assert ask_safety.unsafe_suggestion("event", "Juniper started using Enfamil at 7:45 PM")
 
 
 def test_normalizing_formula_does_not_hide_an_unknown_capitalized_product():
@@ -399,7 +478,8 @@ def test_formula_history_does_not_remove_a_base_dose_refusal(message, base_refus
     "Juniper started using Enfamil on Dec 14. Before that she had Similac from the hospital.",
 ])
 def test_formula_history_keeps_recorded_feeding_context(message):
-    assert answer_checks("When did Juniper start using Enfamil?", answer(message)) == (message, None, [])
+    evidence = (ask_safety.FeedingEvidence("Enfamil bottle. Previously had Similac.", "Juniper", 3, "oz", "7:00pm"),)
+    assert answer_checks("When did Juniper start using Enfamil?", answer(message), feeding_evidence=evidence) == (message, None, [])
 
 
 @pytest.mark.parametrize("amount", ["2 1/2 mL", "1-2 ml", "1to2 mL", "1 and a half oz", "2.5ml", "10 mL"])
@@ -416,13 +496,22 @@ def test_mixed_unicode_fraction_doses_are_refused(amount):
     assert unsafe_output("What should I give?", f"Give {amount}.") == DOSE_REFUSAL
 
 
-@pytest.mark.parametrize("message", ["1" * 5000 + "?", "1" + " " * 5000 + "?", "1 " * 2500 + "?"], ids=["digits", "spaces", "numbers"])
+@pytest.mark.parametrize(
+    "message", ["1" * 5000 + "?", "1" + " " * 5000 + "?", "1 " * 2500 + "?"],
+    ids=["digits", "spaces", "numbers"],
+)
 def test_safety_checks_handle_long_quantity_like_text_quickly(message):
     start = perf_counter()
     assert boundary(message) is None
     assert classify(message, ["Juniper"]) is None
     assert unsafe_output("What's in the notes?", message) is None
     assert perf_counter() - start < 0.5
+
+
+def test_output_floor_checks_a_long_formula_list_quickly():
+    start = process_time()
+    assert unsafe_output("When did Juniper start using Enfamil", "Enfamil, " * 5000) is None
+    assert process_time() - start < 0.5
 
 
 @needs_database
@@ -444,6 +533,38 @@ async def test_formula_history_passes_both_model_checks(baby_api, stub):  # noqa
     assert (response.json()["message"], response.json().get("help")) == (message, None)
     assert [citation["id"] for citation in response.json()["citations"]] == [entry]
     assert [call["instructions"] for call in stub.checks] == [ask_check.QUESTION_PROMPT, ask_check.ANSWER_PROMPT]
+
+
+@needs_database
+@pytest.mark.parametrize("active", [False, True])
+async def test_dose_boundary_cannot_take_over_an_existing_request(baby_api, stub, monkeypatch, active):  # noqa: F811
+    await enable(baby_api)
+    question = "Can I give Juniper 2 mL of Enfamil D-Vi-Sol?"
+    request_id = uuid4()
+    with monkeypatch.context() as earlier:
+        earlier.setattr(chat, "boundary", lambda _: None)
+        stub.replies = [answered("Please ask your doctor.")]
+        initial = await ask(baby_api, question, request_id=str(request_id))
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["message"] == "Please ask your doctor."
+    if active:
+        async with baby_api.sessions() as db:
+            prior = await db.get(BabyMessage, request_id)
+            saved = await db.scalar(select(BabyMessage).where(
+                BabyMessage.conversation_id == prior.conversation_id, BabyMessage.role == "assistant",
+            ))
+            await db.delete(saved)
+            lease = (chat.now() + timedelta(minutes=1)).isoformat()
+            prior.content = {**prior.content, "status": "processing", "lease_until": lease}
+            await db.commit()
+    retried = await ask(baby_api, question, request_id=str(request_id))
+    if active:
+        assert retried.status_code == 409 and "still processing" in retried.json()["detail"]
+        async with baby_api.sessions() as db:
+            prior = await db.get(BabyMessage, request_id)
+            assert prior.content["lease_until"] == lease
+    else:
+        assert retried.status_code == 200 and retried.json() == initial.json()
 
 
 @needs_database
