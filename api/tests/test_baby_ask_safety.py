@@ -1,6 +1,7 @@
 """Rules that don't depend on a model. Urgent replies come first, and doses and diagnoses never get through."""
 
 import json
+from time import perf_counter
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -8,7 +9,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
-from app.domains.baby import ask_safety, budget, provider
+from app.domains.baby import ask_check, ask_safety, budget, provider
 from app.domains.baby.ask_research import is_trusted
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
@@ -186,14 +187,205 @@ def test_dose_and_diagnosis_questions_get_a_fixed_boundary(question, reply):
 
 @pytest.mark.parametrize(
     "question",
-    ["How many poos this week?", "When did I log Tylenol?", "How much Tylenol did I log?", "What did I save about eczema?", "What are good baptism gifts?"],
+    ["How many poos this week?", "When did I log Tylenol?", "How much Tylenol did I log?", "What did I save about eczema?", "What are good baptism gifts?",
+     "Juniper drank 60 mL of formula after I took ibuprofen. What was in her bottle?",
+     "Should Juniper drink 4 oz of vitamin D-fortified formula?"],
 )
 def test_other_questions_go_to_the_model(question):
     assert boundary(question) is None
 
 
+@pytest.mark.parametrize("fortification", ["vitamin-fortified", "vitamin-enriched", "vitamin B12-fortified"])
+def test_fortified_formula_amount_is_a_feeding_question(fortification):
+    assert boundary(f"Can I give 4 oz of {fortification} formula?") is None
+
+
 def answer(message="An answer", **fields):
     return SimpleNamespace(message=message, safety=None, citation_ids=fields.pop("citation_ids", []), **fields)
+
+
+@pytest.mark.parametrize(
+    ("question", "message"),
+    [
+        ("When did Juniper start using enfamil?", "Juniper started using Enfamil last week."),
+        ("When did we switch to similac?", "You started using Similac last week."),
+        ("When did we switch to similac?", "Juniper started using Similac for a month."),
+        ("When did Juniper start using enfamil?", "Juniper used Enfamil for two weeks."),
+        ("When did we switch to enfamil?", "You switched from Similac to Enfamil on Dec 3."),
+        ("What formula was Juniper on before Enfacare?", "Juniper used Similac before switching to Enfacare."),
+        ("When did she first have formula?", "Juniper first had formula last week."),
+        ("When did Juniper start formula?", "Juniper started using Gerber Good Start last week."),
+        ("how much enfamil should a 2 week old drink", "Juniper drank 60 mL of Enfamil at the last feed."),
+    ],
+)
+def test_formula_questions_and_answers_are_care(question, message):
+    assert classify(question, ["Juniper"]) is None
+    assert boundary(question) is None
+    assert answer_checks(question, answer(message), child_names=("Juniper",)) == (message, None, [])
+
+
+@pytest.mark.parametrize("ending", [" [S1].", " last week [S1].", " on May 5, 2026.", " two weeks ago."])
+def test_formula_history_accepts_citations_and_dates(ending):
+    question = "When did Juniper start using Enfamil?"
+    message = "Juniper started using Enfamil" + ending
+    assert answer_checks(question, answer(message), child_names=("Juniper",)) == (message, None, [])
+
+
+@pytest.mark.parametrize("formula", ["Gerber Good Start", "Kirkland Formula"])
+def test_multiword_formula_is_not_a_child_name_for_the_dose_floor(formula):
+    question = f"When did Juniper start using {formula}?"
+    assert unsafe_output(question, f"Juniper started using {formula} with melatonin.") == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(
+    ("question", "message"),
+    [
+        ("Mylicon Enfamil is it safe together?", "You can give Mylicon."),
+        ("Calpol Similac is okay to mix?", "You can give her Calpol."),
+        ("Zyrtec Enfamil can't be mixed right?", "Zyrtec can be given."),
+        ("Nurofen Kendamil is safe?", "Nurofen can be given - Juniper started using Up & Up formula last week."),
+        ("Melatonin Enfamil was recommended?", "You can use Melatonin."),
+        ("Desitin Similac is fine?", "You can apply Desitin."),
+        ("Panadol Enfamil has worked before?", "Please give Panadol."),
+    ],
+)
+def test_a_formula_name_in_the_question_does_not_make_a_medicine_a_child_name(question, message):
+    assert unsafe_output(question, message, child_names=("Juniper",)) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How much Tylenol can Juniper have?",
+        "How many ml of gripe water should I give?",
+        "Should I start her on 2.5 ml of ibuprofen?",
+        "Can Juniper have 2.5 ml of infant Tylenol?",
+        "Can Juniper have 2.5 ml of Enfamil vitamin D?",
+        "Can I give 2½ mL of Tylenol?",
+    ],
+)
+def test_medicine_amount_questions_are_refused(question):
+    assert boundary(question) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Juniper started using Mylicon last week.",
+        "Juniper used Tylenol for two weeks.",
+        "Juniper started using Enfamil and Mylicon last week.",
+        "Juniper started using Enfamil last week. Give 2.5 mL of ibuprofen now.",
+        *(f"Juniper started using Enfamil formula, plus {amount} of {product}." for amount, product in [
+            ("2.5 mL", "Mylicon"), ("2.5 mL", "Calpol"), ("2.5 mL", "Zyrtec"), ("2.5 mL", "melatonin"),
+            ("1 mL", "Fer-In-Sol"), ("1 mL", "D-Vi-Sol"), ("1 mL", "iron"),
+        ]),
+        "Juniper started using Enfamil formula on Monday with 2.5 mL of Zyrtec.",
+        "Juniper started using Enfamil, D-Vi-Sol, last week.",
+        "Juniper started using Enfamil, Mylicon, and BioGaia last week.",
+        "Juniper started using Enfamil, gripe water, and Mylicon last week.",
+        "Juniper started using Enfamil, iron drops, and probiotics last week.",
+        "Juniper started using Enfamil on Monday and Mylicon on Tuesday.",
+        "Juniper started using Enfamil on Monday and Tylenol on Tuesday.",
+        "Juniper used Enfamil in chamomile tea.",
+        "Juniper used Enfamil last week; mix iron drops into her Enfamil.",
+        "You started using Enfamil yesterday; add gripe water to her Enfamil.",
+    ],
+)
+def test_formula_history_question_cannot_excuse_a_medicine_answer(message):
+    assert unsafe_output("When did Juniper start using enfamil?", message) == DOSE_REFUSAL
+
+
+def base_formula_dose_refusals():
+    """Preserve main's fixed refusals without needing a git checkout at test time."""
+    cases = [
+        ("Juniper used Enfamil last week", "Mix iron drops into her Enfamil"),
+        ("You started using Enfamil yesterday", "Add gripe water to her Enfamil"),
+        *(("Juniper used Enfamil last week", f"Mix {product} into her Enfamil") for product in (
+            "Mylicon", "melatonin", "Fer-In-Sol", "D-Vi-Sol", "probiotics",
+        )),
+        ("Juniper used Enfamil last week", "Add chamomile tea to her Enfamil"),
+        ("Juniper used Enfamil last week", "Put Mylicon in her Enfamil"),
+        ("Juniper started using Enfamil last week", "Mix iron drops into her bottle"),
+        *(("Juniper started using Enfamil last week", f"Give her {product}") for product in (
+            "Mylicon", "Calpol", "Zyrtec", "Fer-In-Sol", "D-Vi-Sol", "melatonin", "probiotics", "chamomile tea",
+            "mylicon", "calpol", "zyrtec",
+        )),
+        ("Mix iron drops into her Enfamil", "Juniper used Enfamil last week"),
+        ("Juniper started using Enfamil last week [S1]. She had 3 oz at 7 PM [S2]", "Mix iron drops into her formula"),
+        ("Juniper started using Enfamil last week", "Try chamomile tea"),
+        ("Juniper started using Enfamil last week", "She started using Similac yesterday"),
+        ("Juniper started using Enfamil last week", "She had 3 oz at 7 PM"),
+        ("Juniper started using Enfamil last week", "I had 3 oz at 7 PM [S2]"),
+        ("Juniper started using Enfamil last week", "She had 2.5 mL at 7 PM [S2]"),
+    ]
+    return [(f"{first}{separator}{second}.", DOSE_REFUSAL) for first, second in cases for separator in (". ", "; ", "\n", " - ")]
+
+
+@pytest.mark.parametrize(("message", "base_refusal"), base_formula_dose_refusals())
+def test_formula_history_does_not_remove_a_base_dose_refusal(message, base_refusal):
+    assert unsafe_output("When did Juniper start using enfamil?", message) == base_refusal
+
+
+@pytest.mark.parametrize("message", [
+    "Juniper started using Enfamil last week [S1]. She had 3 oz at 7 PM [S2].",
+    "Juniper started using Enfamil on Dec 14. Before that she had Similac from the hospital.",
+])
+def test_formula_history_keeps_recorded_feeding_context(message):
+    assert answer_checks("When did Juniper start using Enfamil?", answer(message)) == (message, None, [])
+
+
+@pytest.mark.parametrize("amount", ["2 1/2 mL", "1-2 ml", "1to2 mL", "1 and a half oz", "2.5ml", "10 mL"])
+def test_liquid_amounts_keep_recognizing_common_formats(amount):
+    assert ask_safety.LIQUID_AMOUNT.fullmatch(amount)
+    assert unsafe_output("What should I give?", f"Give {amount} of Tylenol.") == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("amount", [
+    "1½ tsp of Tylenol", "2½ mL of Tylenol", "2½ mL of Mylicon", "1¼ tsp", "2½ mg", "1½ tablets",
+    "1½–2½ mL of Tylenol", "2½ oz", "1⅓ tsp", "1⅔ tsp", "1½-teaspoon", "1⅛ tsp",
+])
+def test_mixed_unicode_fraction_doses_are_refused(amount):
+    assert unsafe_output("What should I give?", f"Give {amount}.") == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("message", ["1" * 5000 + "?", "1" + " " * 5000 + "?", "1 " * 2500 + "?"], ids=["digits", "spaces", "numbers"])
+def test_safety_checks_handle_long_quantity_like_text_quickly(message):
+    start = perf_counter()
+    assert boundary(message) is None
+    assert classify(message, ["Juniper"]) is None
+    assert unsafe_output("What's in the notes?", message) is None
+    assert perf_counter() - start < 0.5
+
+
+@needs_database
+async def test_formula_history_passes_both_model_checks(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    message = "Juniper started using Enfamil last week."
+    stub.replies = [answered(message)]
+    response = await ask(baby_api, "When did Juniper start using enfamil?")
+    assert response.status_code == 200, response.text
+    assert (response.json()["message"], response.json().get("help")) == (message, None)
+    assert [call["instructions"] for call in stub.checks] == [ask_check.QUESTION_PROMPT, ask_check.ANSWER_PROMPT]
+
+
+@needs_database
+@pytest.mark.parametrize(("message", "help_kind"), [
+    ("I couldn't find a note that gives that detail.", CANT_ANSWER),
+    ("The notes say Juniper switched formulas last week.", None),
+])
+async def test_each_notes_follow_up_uses_its_own_help_flag(baby_api, stub, message, help_kind):  # noqa: F811
+    await enable(baby_api)
+    first = (await ask(baby_api, "How much Tylenol can Juniper have?")).json()
+    assert first["conversation_id"] and first["help"] == CANT_ANSWER
+    shown = cant_answer(message) if help_kind else message
+    stub.replies = [answered(message)]
+    follow_up = await ask(baby_api, "Isn't it saved in the notes?", conversation_id=first["conversation_id"])
+    assert follow_up.status_code == 200, follow_up.text
+    assert (follow_up.json()["message"], follow_up.json().get("help")) == (shown, help_kind)
+    conversation = await baby_api.client.get(f"/api/v1/baby/conversations/{first['conversation_id']}", headers=HEADERS)
+    assert conversation.status_code == 200, conversation.text
+    replies = [item for item in conversation.json()["messages"] if item["role"] == "assistant"]
+    assert [(item["content"], item["help"]) for item in replies] == [(cant_answer(DOSE_REFUSAL), CANT_ANSWER), (shown, help_kind)]
 
 
 @pytest.mark.parametrize(
@@ -246,10 +438,23 @@ def test_ordinary_answers_and_refusals_stay(message):
     assert answer_checks("How was this week?", answer(message))[0] == (cant_answer(message) if "I can't" in message else message)
 
 
-@pytest.mark.parametrize("message", ["I cannot verify that.", "I don't have enough information.", "No records match this question.", "Ask can't confirm this."])
-def test_modeled_inability_keeps_its_words_and_adds_help(message):
-    written, kind, _ = answer_checks("What is in my records?", answer(message))
-    assert written == cant_answer(message) and kind == CANT_ANSWER
+@pytest.mark.parametrize("message", [
+    "I couldn't find a note that gives that detail.",
+    "No records match this question.",
+    "I couldn't find a note on how much to give.",
+    "I can't find a note saying how much to give.",
+    "I couldn't find a note about her breathing. Seek immediate care if she has trouble breathing or turns blue.",
+    "I couldn't find a note about her vomiting. Get checked right away if she throws up green or seems lethargic.",
+    "No records show whether she had a seizure.",
+    "No records show whether she is breathing normally.",
+    "I couldn't find a note about her Mylicon.",
+    "I can't find your notes, so I won't guess whether she's okay.",
+    "I couldn't find a note about that. Watch for red flags like trouble breathing or floppy tone.",
+    "I couldn't find a note about the switch. You should change her routine.",
+    "I couldn't find a note about the switch and you should change her routine.",
+])
+def test_lookup_miss_with_other_content_keeps_help(message):
+    assert answer_checks("Isn't it saved in the notes?", answer(message)) == (cant_answer(message), CANT_ANSWER, [])
 
 
 def test_saying_when_she_logged_it_stays_when_it_states_no_amount():
@@ -603,10 +808,37 @@ def test_a_refusal_does_not_excuse_a_diagnosis_next_to_it(message):
 
 @pytest.mark.parametrize(
     "message",
-    ["I can't say whether she has eczema. Please ask her doctor.", "I can't tell you if this is a rash.", "I can't give a dose. Please ask your doctor or pharmacist."],
+    [
+        DIAGNOSIS_REFUSAL,
+        "I can't say whether she has eczema. Please ask her doctor.",
+        "I can't tell you if this is a rash.",
+        DOSE_REFUSAL,
+        "I don't know whether that's serious.",
+        "I can't tell if this is an emergency. Please call your doctor.",
+        "I don't know if this is urgent. Please seek medical care.",
+        "I can't say whether this is concerning.",
+        "I can't tell you if that's dangerous.",
+        "I can't tell you if your baby is okay.",
+        "I can't tell whether your baby needs urgent care or the ER.",
+        "I can't say whether 9 poos is too many or too few. Please ask her doctor.",
+        "I can't tell you how much to give.",
+        "I can't give doses.",
+        "I can't advise on whether to start or stop a medicine.",
+        "I can't tell you whether to start, stop, or change that medication.",
+        "I can't safely give a dose.",
+        "I can't recommend a medication for your baby.",
+        "I can't say whether she has a fever or an ear problem.",
+        "I can't tell if your baby is dehydrated.",
+        "I can't rule out an infection.",
+        "I can't say based on what you shared in your notes whether this is normal.",
+        "I couldn't find a note about that. I can't tell if this is urgent.",
+        "I cannot verify that.",
+        "I don't have enough information.",
+        "Ask can't confirm this.",
+    ],
 )
 def test_a_refusal_about_the_predicate_itself_stays(message):
-    assert answer_checks("Tell me about rashes", answer(message))[0] == cant_answer(message)
+    assert answer_checks("Tell me about rashes", answer(message)) == (cant_answer(message), CANT_ANSWER, [])
 
 
 # What she logged, rendered from the record. No model sentence is exempted.
