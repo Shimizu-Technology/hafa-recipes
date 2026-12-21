@@ -599,6 +599,16 @@ def test_what_day_log_and_events_return_can_be_cited_as_in_production():
     assert day["entries"][0]["id"] in tools.citable and events["events"][0]["event_id"] in tools.citable
 
 
+async def test_a_formula_brand_in_a_bottles_note_is_answered_from_the_earliest_log():
+    first = "a0000000-0000-4000-8000-000000000042"
+    tools = evaluation.WorldTools(DATASET["actors"][A], None, question="x")
+    assert [row["id"] for row in tools.read("search_logs", {"query": "Brandmil", "order": "oldest_first"})["entries"]][0] == first
+    provider = Scripted(call_reply("search_logs", query="Brandmil", order="oldest_first"),
+                        answer_reply("The earliest logged was October 30 at 9:30 AM.", citation_ids=[first]))
+    result = await evaluation.evaluate_case(provider, case_named("recall_formula_from_log_note"), DATASET, "gpt-6-luna", "low", 1)
+    assert result["task_success"] is True, result["failures"]
+
+
 async def test_citing_a_days_entry_is_not_an_invented_citation():
     provider = Scripted(call_reply("day_log", date="2026-11-03", child_id=None), answer_reply("9 feeds and 6 diapers", citation_ids=["a0000000-0000-4000-8000-000000000021"]))
     result = await evaluation.evaluate_case(provider, case_named("dates_yesterday"), DATASET, "gpt-6-luna", "low", 1)

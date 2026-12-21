@@ -618,7 +618,7 @@ def test_logs_and_the_journal_are_each_offered_only_when_asked_about():
         return {tool["name"] for tool in make_tools(question=question).request_fields(True)["tools"]}
 
     always = {"search_saved", "open_entry", "baby_profile", "research_trusted"}
-    with_logs = always | {"day_log", "care_stats", "events", "latest_care", "milestones"}
+    with_logs = always | {"day_log", "care_stats", "events", "latest_care", "milestones", "search_logs"}
     assert offered("Summarize my tea post") == always
     assert offered("What colors appear?") == always
     assert offered("How many poos this week?") == with_logs

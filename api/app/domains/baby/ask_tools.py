@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.domains.baby import ask_records, ask_timing
 from app.domains.baby.ask_care import latest_care, milestones, observe, range_totals
@@ -68,6 +68,12 @@ LIST_LIMIT, DAY_LIMIT, EVENT_LIMIT = 12, 60, 60
 QUERY_INPUT_CHARS = 600
 RECORD_FIELD_CHARS = 120
 SAVED_KINDS = ("source", "collection", "question", "routine", "milestone", "custom")
+# Care logs, searched by what was written on them. Calendar events have their own tool.
+LOG_KINDS = ("feeding", "sleep", "diaper", "spit_up", "pumping", "medicine", "temperature", "growth",
+             "contraction", "kick_session", "custom")
+# A log's words beside its title and notes: names, doses, labels and the choices tapped. Never ids or photos.
+LOG_TEXT_FIELDS = ("name", "dose", "label", "unit", "method", "contents", "side", "type", "size", "color", "texture",
+                   "texture_note", "strength", "position")
 # Saved posts and journal entries have their own tools; a day's log is what was recorded that day.
 NOT_IN_DAY_LOG = ("source", "collection", "journal")
 # Which private reads a question may use comes from her words alone, settled before anything is read.
@@ -78,7 +84,7 @@ LOG_QUESTION = re.compile(
     r"poo\w*|pee\w*|wet|dirty|stool\w*|texture\w*|contraction\w*|kick\w*|medicine\w*|meds?|medication\w*|prescri\w*|antibiotic\w*|dose\w*|dosage|gave|given|"
     r"spit\w*|spat|vomit\w*|puk(?:e\w*|ing)|thr(?:ows?|ew|owing|own) up|"
     r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|vitamin\w*|prenatal\w*|supplement\w*|blood pressure|bp|temperature|growth|weight|"
-    r"stats?|totals?|calendar|appointment\w*|visit\w*|event\w*|schedule\w*|birthday\w*|baptism|due|doctor)\b",
+    r"stats?|totals?|calendar|appointment\w*|visit\w*|event\w*|schedule\w*|birthday\w*|baptism|due|doctor|notes?|noted)\b",
     re.I,
 )
 # Words about when or how much, which say what to read only beside something to read about.
@@ -139,6 +145,10 @@ TOOL_GUIDE = (
     "the Stats screen also shows. For 'this week' or 'the past week' use range 7d, which is what Stats calls a week, "
     "and say which dates it covers. Report totals as what was logged. Today so far is partial. "
     "Spit-ups and vomits are counted apart in spit_ups and never taken off what was fed. "
+    "Care logs keep their own notes: for anything written on a log, such as a formula or brand, a medicine, how a "
+    "feed or diaper went or a custom log's name, use search_logs, which reads every log's notes this parent may see. "
+    "To say when something started or first happened, search_logs with oldest_first and give the earliest entry's "
+    "local date and time as the earliest logged. "
     "For the newest feed, diaper, sleep or spit-up use latest_care; for milestones and firsts use milestones. Give the date, the "
     "local time in the time_zone the result names and each amount in the unit it was logged in; never add mL and oz "
     "together. If all_shown is false or status is incomplete, say coverage is partial and never infer absence. "
@@ -538,7 +548,8 @@ class SearchArguments(DomainModel):
 
 @tool(
     "search_saved",
-    "Search saved posts, categories, doctor questions and checklists by words. Not care logs or the journal.",
+    "Search saved posts, categories, doctor questions, checklists, milestones and custom logs by words. "
+    "Notes on feeds, diapers, sleep, medicine and other care logs are in search_logs; the journal is in journal.",
     SearchArguments,
     {"query": {"type": "string"}},
 )
@@ -561,6 +572,44 @@ async def search_saved(tools, db, owner, arguments):
         matched = False
         rows = list(await db.scalars(query.order_by(BabyRecord.occurred_at.desc()).limit(LIST_LIMIT)))
     return {"matched_words": matched, "entries": await entries(tools, db, owner, rows, terms=terms)}
+
+
+class LogSearchArguments(SearchArguments):
+    order: Literal["oldest_first", "newest_first"]
+
+
+def log_text():
+    return func.concat_ws(" ", BabyRecord.title, BabyRecord.body,
+                          *(BabyRecord.data[key].astext for key in LOG_TEXT_FIELDS))
+
+
+@tool(
+    "search_logs",
+    "Search care logs by what was written on them: each log's notes, a medicine's name and dose, a custom log's name, "
+    "and words such as formula, bottle, breast, wet, dirty or vomit. Covers feeds, bottles, pumping, diapers, sleep, "
+    "spit-ups, medicine, temperature, growth, contractions, kicks and custom logs. Logs matching the most words come "
+    "first, then by date: oldest_first to find when something started or first happened, newest_first for the latest. "
+    "Each has its record id, kind, local time and the text around the match.",
+    LogSearchArguments,
+    {"query": {"type": "string"}, "order": {"type": "string", "enum": ["oldest_first", "newest_first"]}},
+    permission="logs",
+)
+async def search_logs(tools, db, owner, arguments):
+    from app.domains.baby.chat import ranked, term_matches
+
+    terms = search_terms(arguments.query)
+    if not terms:
+        return {"matched_words": False, "entries": [], "all_matches_shown": True}
+    matches = term_matches(terms, log_text())
+    query = in_focus(tools, records_query(owner, tools.generation).where(BabyRecord.kind.in_(LOG_KINDS), or_(*matches)))
+    when = BabyRecord.occurred_at.asc() if arguments.order == "oldest_first" else BabyRecord.occurred_at.desc()
+    rows = list(await db.scalars(query.order_by(ranked(matches).desc(), when, BabyRecord.id).limit(LIST_LIMIT + 1)))
+    # The same rules as open_entry, on top of the query's: the child in focus, and no log nobody was given in a family.
+    kept = [row for row in rows[:LIST_LIMIT] if allows(tools.focus, row) and not (tools.family and unassigned_log(row))
+            and permission_for_kind(row.kind) in tools.permissions]
+    found = await entries(tools, db, owner, kept, terms=terms)
+    return {"matched_words": bool(found), "order": arguments.order, "entries": found,
+            "all_matches_shown": len(rows) <= LIST_LIMIT and len(found) == len(rows)}
 
 
 class EntryArguments(DomainModel):

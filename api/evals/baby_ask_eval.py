@@ -109,8 +109,16 @@ class WorldTools:
             return {"matched_words": bool(found), "entries": [
                 {**row, "excerpt": bounded(row["excerpt"], words, BRIEF_EXCERPT), "partial": len(row["excerpt"]) > BRIEF_EXCERPT} for row in rows
             ]}
+        if name == "search_logs":
+            # As in production: logs by the words on them, most words matched first, then by the order asked for.
+            words = [word for word in re.findall(r"\w{3,}", arguments.get("query", "").lower())]
+            hits = [(sum(word in (row["title"] + row["excerpt"]).lower() for word in words), row) for row in actor.get("logs", [])]
+            hits.sort(key=lambda hit: hit[1]["occurred_at"], reverse=arguments.get("order") == "newest_first")
+            hits.sort(key=lambda hit: -hit[0])
+            found = self._entries([row for count, row in hits if count][:12])
+            return {"matched_words": bool(found), "order": arguments.get("order"), "entries": found, "all_matches_shown": True}
         if name == "open_entry":
-            rows = actor["saved"] + actor["journal"]
+            rows = actor["saved"] + actor["journal"] + actor.get("logs", [])
             row = next((item for item in rows if item["id"] == arguments.get("record_id")), None)
             return self._entries([row])[0] if row else {"error": "not_found"}
         if name == "baby_profile":
