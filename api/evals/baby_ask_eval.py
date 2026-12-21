@@ -109,8 +109,18 @@ class WorldTools:
             return {"matched_words": bool(found), "entries": [
                 {**row, "excerpt": bounded(row["excerpt"], words, BRIEF_EXCERPT), "partial": len(row["excerpt"]) > BRIEF_EXCERPT} for row in rows
             ]}
+        if name == "search_logs":
+            # As in production: logs by the words on them, in date order, with the words each matched.
+            words = [word for word in re.findall(r"\w{3,}", arguments.get("query", "").lower())]
+            hits = [({**row, "matched_words": [word for word in words if word in (row["title"] + row["excerpt"]).lower()]})
+                    for row in actor.get("logs", [])]
+            hits = sorted((row for row in hits if row["matched_words"]), key=lambda row: row["occurred_at"],
+                          reverse=arguments.get("order") == "newest_first")
+            found = self._entries(hits[:12])
+            return {"status": "matched" if found else "none_matched", "order": arguments.get("order"), "entries": found,
+                    "all_shown": len(hits) <= 12}
         if name == "open_entry":
-            rows = actor["saved"] + actor["journal"]
+            rows = actor["saved"] + actor["journal"] + actor.get("logs", [])
             row = next((item for item in rows if item["id"] == arguments.get("record_id")), None)
             return self._entries([row])[0] if row else {"error": "not_found"}
         if name == "baby_profile":

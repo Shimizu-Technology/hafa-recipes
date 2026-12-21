@@ -618,7 +618,7 @@ def test_logs_and_the_journal_are_each_offered_only_when_asked_about():
         return {tool["name"] for tool in make_tools(question=question).request_fields(True)["tools"]}
 
     always = {"search_saved", "open_entry", "baby_profile", "research_trusted"}
-    with_logs = always | {"day_log", "care_stats", "events", "latest_care", "milestones"}
+    with_logs = always | {"day_log", "care_stats", "events", "latest_care", "milestones", "search_logs"}
     assert offered("Summarize my tea post") == always
     assert offered("What colors appear?") == always
     assert offered("How many poos this week?") == with_logs
@@ -664,6 +664,10 @@ async def test_every_tool_reads_only_what_each_role_may_see(baby_api, family, ro
     at = datetime.now(GUAM) - timedelta(hours=1)
     when = {"occurred_at": at.isoformat()}
     await add(baby_api, shared_headers, kind="diaper", title="Diaper", child_id=child, data={"type": "dirty"}, **when)
+    await add(baby_api, shared_headers, kind="feeding", title="Bottle", body="FAMILY_LOG_NOTE_WORD", child_id=child,
+              data={"method": "bottle", "amount": 2, "unit": "oz"}, **when)
+    await add(baby_api, personal_headers, kind="custom", title="My weight", body="OWNER_PRIVATE_LOG_WORD",
+              data={"label": "My weight", "value": 60, "unit": "kg"}, **when)
     post = await add(baby_api, shared_headers, kind="source", title="FAMILY_POST_WORD", data={"source_text": "FAMILY_CONTENT"}, **when)
     await add(baby_api, shared_headers, kind="journal", title="Shared", body="SHARED_JOURNAL_WORD", **when)
     private = await add(baby_api, personal_headers, kind="journal", title="Private", body="OWNER_PRIVATE_WORD", **when)
@@ -690,6 +694,8 @@ async def test_every_tool_reads_only_what_each_role_may_see(baby_api, family, ro
         # No child readable: logs nobody was given are not an answer either, so nothing is counted or shown.
         assert day["totals"] is None and stats == latest == {"error": "only_the_chosen_child"}
     assert ("FAMILY_EVENT_WORD" in json.dumps(await run(baby_api, tools, "events", from_date=today, to_date=today, child_id=None))) == readable
+    logs = json.dumps(await run(baby_api, tools, "search_logs", query="WORD", order="oldest_first"))
+    assert ("FAMILY_LOG_NOTE_WORD" in logs) == readable and ("OWNER_PRIVATE_LOG_WORD" in logs) == (actor == "owner")
     journal = json.dumps(await run(baby_api, tools, "journal", query=None, from_date=None, to_date=None))
     assert ("SHARED_JOURNAL_WORD" in journal) == readable and ("OWNER_PRIVATE_WORD" in journal) == (actor == "owner")
     assert ("FAMILY_CONTENT" in json.dumps(await run(baby_api, tools, "open_entry", record_id=post))) == readable

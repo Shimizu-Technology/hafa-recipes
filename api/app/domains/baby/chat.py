@@ -417,10 +417,11 @@ def asks_about_her(message, child_names=()):
     return bool(words & FIRST_PERSON and words & HER_WORDS) and not words & (ABOUT_THE_BABY | named)
 
 
-def term_matches(terms):
-    haystack = BabyRecord.title + " " + BabyRecord.body + " " + cast(BabyRecord.data, String)
+def term_matches(terms, haystack=None):
+    if haystack is None:
+        haystack = BabyRecord.title + " " + BabyRecord.body + " " + cast(BabyRecord.data, String)
     return [
-        haystack.ilike("%" + term.replace("%", "\\%").replace("_", "\\_") + "%", escape="\\")
+        haystack.ilike("%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%", escape="\\")
         for term in terms
     ]
 
