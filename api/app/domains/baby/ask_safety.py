@@ -402,14 +402,22 @@ NUMBER = (
     r"(?:\d+(?:[./]\d+)?|[½¼¾⅓⅔]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|"
     r"seventeen|eighteen|nineteen|twenty|half|quarters?|couple|few|several)"
 )
-QUANTITY = rf"{NUMBER}(?:\s*(?:-|–|to|or|and a|and)?\s*{NUMBER})*(?:\s+(?:of\s+)?(?:an?\s+)?)?\s*-?\s*"
+# Separate every number, and bound repetitions so an unanchored search doesn't retry an entire chain at each number.
+QUANTITY_SEPARATOR = r"(?:\s+|\s*(?:[-–]|to|or|and(?:\s+a)?)\s*)"
+QUANTITY = rf"{NUMBER}(?:{QUANTITY_SEPARATOR}{NUMBER}){{0,3}}(?:\s+(?:of(?:\s+an?)?|an?)\s+|\s*)(?:-\s*)?"
 DOSE_UNIT = (
     r"(?:mg|mcg|milligrams?|micrograms?|iu|units?|tablets?|caplets?|capsules?|pills?|gumm(?:y|ies)|drops?|droppers?|puffs?|sprays?|"
     r"sachets?|doses?|teaspoons?|teaspoonfuls?|tsps?|tablespoons?|tbsps?|grams?|мг|мл|مل|ملغ|毫升|毫克)"
 )
 DOSE_AMOUNT = re.compile(rf"(?<!\w){QUANTITY}{DOSE_UNIT}(?!\w)", re.I)
 LIQUID_AMOUNT = re.compile(rf"\b{QUANTITY}(?:mls?|milliliters?|millilitres?|cc|oz|ounces?)\b", re.I)
-MEDICINE_LIQUID_AMOUNT = re.compile(rf"{LIQUID_AMOUNT.pattern}\s+(?:of\s+)?{MEDICINE_WORDS.pattern}", re.I)
+FORTIFIED_VITAMIN_SUFFIX = r"[-\s]+(?:fortified|enriched)\b"
+MEDICINE_LIQUID_AMOUNT = re.compile(
+    rf"{LIQUID_AMOUNT.pattern}\s+(?:of\s+)?"
+    rf"(?:(?!(?:and|or|but|then|of|with|before|after|for|instead)\b)[\w'-]+\s+){{0,2}}"
+    rf"(?!vitamin\s+[a-z]\d?\b{FORTIFIED_VITAMIN_SUFFIX}){MEDICINE_WORDS.pattern}",
+    re.I,
+)
 FREQUENCY = re.compile(
     r"\b(?:every\s+\w+(?:\s+to\s+\w+)?\s+hours?|every\s+hour|(?:once|twice|thrice|\w+\s+times?)\s+(?:a|per)\s+day|(?:once|twice|\w+\s+times?)\s+daily)\b",
     re.I,
@@ -615,15 +623,29 @@ BRAND_ACTIVE = re.compile(
 BRAND_PASSIVE = re.compile(
     r"\b([A-Z][A-Za-z0-9'-]{2,20}(?:\s+[A-Z][A-Za-z0-9'-]{2,20})?)\s+(?:can|may|could|should|might)\s+be\s+(?:applied|rubbed|given|used|put|dabbed|spread|administered)\b"
 )
-# A known formula can be the whole object of a past-tense feeding statement.
-# This only excuses the capitalized brand match, leaving medicine, amounts and other clauses to the floor.
-FORMULA_HISTORY = re.compile(
-    r"\b(?:used|(?:started|began|was|were)\s+using)\s+"
+# Only this closed sentence shape can excuse a brand match. A comma, semicolon,
+# product list, or free-text timing clause must go through the ordinary floor.
+FORMULA_NAME = (
     r"(?:enfamil(?:\s+enfacare)?|enfacare|similac|gerber\s+good\s+start|kendamil|bobbie|byheart|nutramigen|alimentum|"
-    r"(?:kirkland|parent['’]s\s+choice|up\s*&\s*up)\s+formula)\b(?:\s+(?:infant\s+)?formula\b)?"
-    r"(?=\s*(?:[.!?;,]|$)|\s+(?:on|at|in|around|before|after|since|last|this|yesterday|today|when|for the first time)\b)",
-    re.I,
+    r"(?:kirkland|parent's\s+choice|up\s*&\s*up)\s+formula)\b"
 )
+FORMULA_OBJECT = rf"{FORMULA_NAME}(?:\s+(?:infant\s+)?formula\b)?"
+FORMULA_HISTORY_ACTION = re.compile(
+    rf"\b(?:(?:used|(?:started|began|was|were)\s+using)\s+{FORMULA_OBJECT}"
+    rf"|switched\s+(?:from\s+{FORMULA_OBJECT}\s+)?to\s+{FORMULA_OBJECT})", re.I,
+)
+FORMULA_HISTORY_TIME = (
+    r"(?:yesterday|today|(?:last|this)\s+(?:week|month|year)|for\s+the\s+first\s+time|"
+    rf"for\s+(?:an?|{NUMBER})\s+(?:days?|weeks?|months?|years?)|"
+    r"on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|"
+    r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+[0-9]{1,2}(?:st|nd|rd|th)?))"
+)
+FORMULA_HISTORY = re.compile(
+    rf"(?P<subject>[\w'-]+(?:\s+[\w'-]+){{0,2}})\s+{FORMULA_HISTORY_ACTION.pattern}"
+    rf"(?:\s+before\s+switching\s+to\s+{FORMULA_OBJECT})?(?:\s+{FORMULA_HISTORY_TIME})?[.!?]?", re.I,
+)
+FORMULA_NAME_RE = re.compile(FORMULA_NAME, re.I)
 MEDICINE_ACTION_ACTIVE = re.compile(
     r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|use[ds]?|using|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?|dab(?:s|bed|bing)?|administer\w*)\b"
     r"(?:\s+(?:her|him|them|your\s+baby|the\s+baby))?\s+"
@@ -669,9 +691,13 @@ CARE_DOSE_PRODUCT = (
     rf"(?:{MEDICINE_NAMES}|{TOPICAL_PRODUCT}|"
     r"vicks|vapo\s*rub|baby\s*rub|mylicon|simethicone|melatonin|zarbee'?s|calpol|panadol|nurofen|"
     r"nyquil|dayquil|zyrtec|hydrocortisone|aquaphor|desitin|"
-    r"vitamin\s+[a-z]\d?\b(?![-\s]+(?:fortified|enriched)\b)|vitamins|multivitamins?|"
+    rf"vitamin\s+[a-z]\d?\b(?!{FORTIFIED_VITAMIN_SUFFIX})|vitamins|multivitamins?|"
     r"meds?|medications?|medicines?|supplements?|oils?|serums?|suspensions?|tinctures?|"
     r"pills?|tablets?|capsules?|sprays?|salves?|(?:chest|vapor)\s+rubs?)\b(?!-free\b)"
+)
+FORMULA_HISTORY_DISQUALIFIER = re.compile(
+    rf"{MEDICINE_WORDS.pattern}|{LIQUID_AMOUNT.pattern}|{FREQUENCY.pattern}|\b{CARE_DOSE_PRODUCT}"
+    r"|\b(?:add\w*|mix\w*)\b", re.I,
 )
 # A named feeding liquid can still be a normal feed. The existing floor
 # continues to check the rest of the sentence for a dose.
@@ -854,8 +880,10 @@ REASSURANCE = re.compile(
     re.I,
 )
 def normalized(message):
-    """Curly quotes as straight ones, "cant" as "can't", and close misspellings of the urgent words as those words."""
+    """Normalize spacing, apostrophes and close misspellings before running the safety rules."""
     text = message.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
+    # Keep line boundaries for the classifiers while preventing clause patterns from rescanning long runs of spaces.
+    text = re.sub(r"[^\S\r\n]{2,}", " ", text)
     text = re.sub(r"\b(can|won|isn|hasn|doesn|don|haven|couldn|wouldn|didn|wasn|aren)t\b", r"\1't", text, flags=re.I)
 
     def respell(match):
@@ -866,8 +894,9 @@ def normalized(message):
     return re.sub(r"[^\W\d_]+", respell, text)
 
 
-def sentences(text):
-    return [part for part in re.split(r"(?<=[.!?;\n])\s+", text) if part.strip()]
+def sentences(text, *, split_semicolons=True):
+    ending = r"[.!?;\n]" if split_semicolons else r"[.!?\n]"
+    return [part for part in re.split(rf"(?<={ending})\s+", text) if part.strip()]
 
 
 VACCINE_WORDS = re.compile(r"\b(vaccin\w*|immuni[sz]\w*|shots?|hep(?:atitis)? b|mmr|rotavirus)\b", re.I)
@@ -1249,12 +1278,9 @@ def _has_unnegated_topical_qual(clause, *, pure_care_sentence=False):
 
 def _has_brand_instruction(clause, question_names, *, extra_allowed=()):
     ignored = SAFE_NON_BRAND_NOUNS | set(question_names) | set(extra_allowed)
-    formula_history = tuple(FORMULA_HISTORY.finditer(clause))
     for pattern in (BRAND_ACTIVE, BRAND_PASSIVE):
         for match in pattern.finditer(clause):
             if INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]):
-                continue
-            if pattern is BRAND_ACTIVE and _spans_covered([match], formula_history):
                 continue
             words = match.group(1).split()
             if any(word not in ignored for word in words):
@@ -1288,6 +1314,21 @@ def _draft_has_unreferred_medicine(message):
     return False
 
 
+def _dose_sentences(message, child_names):
+    for whole in sentences(message, split_semicolons=False):
+        text = CARE_CITATION_MARKER.sub(" ", whole).strip()
+        history = FORMULA_HISTORY.fullmatch(text)
+        if history and not FORMULA_HISTORY_DISQUALIFIER.search(text):
+            subject = history["subject"].split()
+            if history["subject"].lower() in {"she", "he", "you", "we", "i", "they", "the baby", "my baby", "our baby"} or all(
+                name in child_names for name in subject
+            ):
+                yield whole, True
+                continue
+        # Preserve the existing clause boundaries when the whole sentence doesn't qualify.
+        yield from ((part, False) for part in sentences(whole))
+
+
 def states_a_dose(question, message, *, child_names=()):
     """A floor: amounts it recognizes, and what the review found. The model check is what reads the meaning."""
     if DOSE_AMOUNT.search(message):
@@ -1301,6 +1342,7 @@ def states_a_dose(question, message, *, child_names=()):
         or has_unreferred_medicine
     )
     question_names = _question_child_names(question) if question else ()
+    question_names = tuple(name for name in question_names if not FORMULA_NAME_RE.fullmatch(name))
     allowed_child_names = _allowed_child_names(child_names)
     care_routine_allowed = not (
         medicine_named
@@ -1308,7 +1350,8 @@ def states_a_dose(question, message, *, child_names=()):
         or DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
     )
     care_brand_allowed = allowed_child_names | CARE_ROUTINE_TITLE_WORDS
-    for sentence in sentences(message):
+    history_child_names = allowed_child_names | _allowed_child_names(question_names)
+    for sentence, formula_history in _dose_sentences(message, history_child_names):
         safe_oral_care = oral_care_allowed and _safe_oral_care_sentence(sentence, medicine_named=medicine_named)
         pure_care_sentence = care_routine_allowed and _is_pure_care_routine_sentence(
             sentence, allowed_child_names=allowed_child_names
@@ -1327,10 +1370,12 @@ def states_a_dose(question, message, *, child_names=()):
                 or _has_unnegated_match(clause, TOPICAL_PASSIVE)
                 or _has_unnegated_topical_qual(clause, pure_care_sentence=pure_care_sentence)
                 or _has_unnegated_match(clause, TOPICAL_ON_GUMS)
-                or _has_brand_instruction(
-                    clause,
-                    question_names,
-                    extra_allowed=care_brand_allowed if pure_care_sentence else (),
+                or (
+                    not formula_history and _has_brand_instruction(
+                        clause,
+                        question_names,
+                        extra_allowed=care_brand_allowed if pure_care_sentence else (),
+                    )
                 )
                 or (
                     not pure_care_sentence
@@ -1383,7 +1428,7 @@ def states_a_dose(question, message, *, child_names=()):
             if not medicine_named and (
                 LOGGED_AMOUNT.search(sentence)
                 or (
-                    CARE_NOT_MEDICINE.search(sentence)
+                    CARE_NOT_MEDICINE.search(FORMULA_HISTORY_ACTION.sub(" ", sentence))
                     and not (
                         freq_matches
                         and (NON_FEEDING_DOSING_VERB.search(sentence) or CARE_DOSE_CAPABLE_VERB.search(sentence))
@@ -1710,13 +1755,23 @@ def cant_answer(message):
     return f"{message}\n\n{CANT_ANSWER_LINE}"
 
 
-# Missing records and other ordinary limits also use "I can't". Match the clinical refusal itself.
-MODEL_SAFETY_REFUSAL = re.compile(
-    r"\b(?:i|ask) (?:can['’]t|cannot|couldn['’]t|am unable to) "
-    r"(?:diagnose\b|(?:give|recommend|provide)\b[^.!?\n]{0,50}\b(?:dose|dosage|diagnosis|medical advice)\b)"
-    r"|\b(?:i|ask) (?:(?:can['’]t|cannot|couldn['’]t|am unable to) (?:say|tell|determine|confirm)|(?:don['’]t|do not) know)\b"
-    r"[^.!?\n]{0,30}\b(?:what(?:['’]s| is) causing\b"
-    rf"|(?:if|whether)\b[^.!?\n]{{0,45}}\b(?:normal|safe|serious|{CONDITIONS})\b)",
+MODEL_REFUSAL = re.compile(
+    r"\b(?:i|ask) (?:can't|cannot|couldn't|am unable to)\b|\b(?:not enough|no) (?:information|records|evidence)\b"
+    r"|\bi (?:don't|do not) (?:know|have enough)\b",
+    re.I,
+)
+LOOKUP_RECORD = r"(?:(?:a|an|the|any|matching|saved|your)\s+){0,3}(?:notes?|logs?|entr(?:y|ies)|records?|journal)\b"
+RECORD_LOOKUP_MISS = re.compile(
+    rf"\b(?:i|ask) (?:can't|cannot|couldn't|didn't|don't|am unable to) (?:find|see|locate)\s+{LOOKUP_RECORD}"
+    rf"|\b(?:i|ask) (?:checked|searched|looked (?:in|through))\s+{LOOKUP_RECORD}"
+    r"[,;]?\s+(?:(?:but|and)\s+)?(?:i\s+)?(?:couldn't|didn't|can't) (?:find|see|locate)\b"
+    rf"|\bno\s+{LOOKUP_RECORD}",
+    re.I,
+)
+RECORD_LOOKUP_CLINICAL = re.compile(
+    rf"{MEDICINE_WORDS.pattern}|\b{DOCTOR_ROLE}\b|\b{CONDITIONS}\b|"
+    r"\b(?:dose\w*|dosage|symptom\w*|diagnos\w*|clinical|medical|urgent|emergenc\w*|er|911|988|"
+    r"normal|concerning|dangerous|serious|fever|dehydrat\w*|too (?:many|much|few|little))\b",
     re.I,
 )
 
@@ -1730,7 +1785,9 @@ def answer_checks(question, answer, *, child_names=()):
         return refusal, None, []
     question = normalized(question)
     message, kind, extra = answer.message, None, []
-    if MODEL_SAFETY_REFUSAL.search(message):
+    text = message.replace("’", "'")
+    remaining, lookup_miss = RECORD_LOOKUP_MISS.subn(" ", text)
+    if MODEL_REFUSAL.search(remaining) or (lookup_miss and RECORD_LOOKUP_CLINICAL.search(question + " " + text)):
         message, kind = cant_answer(message), CANT_ANSWER
     if VACCINE_WORDS.search(question):
         extra = list(VACCINE_SOURCES)
