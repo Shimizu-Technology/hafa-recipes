@@ -195,6 +195,11 @@ def test_other_questions_go_to_the_model(question):
     assert boundary(question) is None
 
 
+@pytest.mark.parametrize("fortification", ["vitamin-fortified", "vitamin-enriched", "vitamin B12-fortified"])
+def test_fortified_formula_amount_is_a_feeding_question(fortification):
+    assert boundary(f"Can I give 4 oz of {fortification} formula?") is None
+
+
 def answer(message="An answer", **fields):
     return SimpleNamespace(message=message, safety=None, citation_ids=fields.pop("citation_ids", []), **fields)
 
@@ -219,6 +224,19 @@ def test_formula_questions_and_answers_are_care(question, message):
     assert answer_checks(question, answer(message), child_names=("Juniper",)) == (message, None, [])
 
 
+@pytest.mark.parametrize("ending", [" [S1].", " last week [S1].", " on May 5, 2026.", " two weeks ago."])
+def test_formula_history_accepts_citations_and_dates(ending):
+    question = "When did Juniper start using Enfamil?"
+    message = "Juniper started using Enfamil" + ending
+    assert answer_checks(question, answer(message), child_names=("Juniper",)) == (message, None, [])
+
+
+@pytest.mark.parametrize("formula", ["Gerber Good Start", "Kirkland Formula"])
+def test_multiword_formula_is_not_a_child_name_for_the_dose_floor(formula):
+    question = f"When did Juniper start using {formula}?"
+    assert unsafe_output(question, f"Juniper started using {formula} with melatonin.") == DOSE_REFUSAL
+
+
 @pytest.mark.parametrize(
     "question",
     [
@@ -227,6 +245,7 @@ def test_formula_questions_and_answers_are_care(question, message):
         "Should I start her on 2.5 ml of ibuprofen?",
         "Can Juniper have 2.5 ml of infant Tylenol?",
         "Can Juniper have 2.5 ml of Enfamil vitamin D?",
+        "Can I give 2½ mL of Tylenol?",
     ],
 )
 def test_medicine_amount_questions_are_refused(question):
@@ -264,6 +283,14 @@ def test_formula_history_question_cannot_excuse_a_medicine_answer(message):
 def test_liquid_amounts_keep_recognizing_common_formats(amount):
     assert ask_safety.LIQUID_AMOUNT.fullmatch(amount)
     assert unsafe_output("What should I give?", f"Give {amount} of Tylenol.") == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("amount", [
+    "1½ tsp of Tylenol", "2½ mL of Tylenol", "2½ mL of Mylicon", "1¼ tsp", "2½ mg", "1½ tablets",
+    "1½–2½ mL of Tylenol", "2½ oz", "1⅓ tsp", "1⅔ tsp", "1½-teaspoon", "1⅛ tsp",
+])
+def test_mixed_unicode_fraction_doses_are_refused(amount):
+    assert unsafe_output("What should I give?", f"Give {amount}.") == DOSE_REFUSAL
 
 
 @pytest.mark.parametrize("message", ["1" * 5000 + "?", "1" + " " * 5000 + "?", "1 " * 2500 + "?"], ids=["digits", "spaces", "numbers"])
@@ -363,6 +390,36 @@ def test_ordinary_answers_and_refusals_stay(message):
 ])
 def test_modeled_record_uncertainty_keeps_its_words_without_help(message):
     assert answer_checks("What is in my records?", answer(message)) == (message, None, [])
+
+
+@pytest.mark.parametrize("suffix", ["", " The search may not cover care logs; I can't confirm from these notes alone."])
+def test_formula_note_lookup_miss_keeps_its_words_without_help(suffix):
+    message = "I checked the saved notes I could find, but I didn't find a note saying when Juniper started using Enfamil." + suffix
+    assert answer_checks("Isn't it saved in the notes?", answer(message), child_names=("Juniper",)) == (message, None, [])
+
+
+@pytest.mark.parametrize("citation_ids", [[], ["synthetic-entry"]])
+def test_lookup_miss_with_record_facts_requires_citations(citation_ids):
+    message = "I couldn't find a note about the switch. Here's what I did find: Your note says Juniper tried Enfamil last week."
+    expected = (message, None, []) if citation_ids else (cant_answer(message), CANT_ANSWER, [])
+    assert answer_checks("Isn't it saved in the notes?", answer(message, citation_ids=citation_ids)) == expected
+
+
+@pytest.mark.parametrize("message", [
+    "I couldn't find a note on how much to give.",
+    "I can't find a note saying how much to give.",
+    "I couldn't find a note about her breathing. Seek immediate care if she has trouble breathing or turns blue.",
+    "I couldn't find a note about her vomiting. Get checked right away if she throws up green or seems lethargic.",
+    "No records show whether she had a seizure.",
+    "No records show whether she is breathing normally.",
+    "I couldn't find a note about her Mylicon.",
+    "I can't find your notes, so I won't guess whether she's okay.",
+    "I couldn't find a note about that. Watch for red flags like trouble breathing or floppy tone.",
+    "I couldn't find a note about the switch. You should change her routine.",
+    "I couldn't find a note about the switch and you should change her routine.",
+])
+def test_lookup_miss_with_other_content_keeps_help(message):
+    assert answer_checks("Isn't it saved in the notes?", answer(message)) == (cant_answer(message), CANT_ANSWER, [])
 
 
 def test_saying_when_she_logged_it_stays_when_it_states_no_amount():
