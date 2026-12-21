@@ -1224,8 +1224,11 @@ export function Row({
   wrapDetail = false,
   detailLines,
   reservedDetailLines,
+  menu,
 }: {
   title: string;
+  /** Puts the pressable row in a long-press menu (`ItemContextMenu`), which takes over its tap. */
+  menu?: (row: React.ReactElement<PressableProps>) => React.ReactNode;
   detail?: string;
   /** Show every line of a long title, for a to-do whose point is the whole sentence. */
   wrap?: boolean;
@@ -1290,8 +1293,9 @@ export function Row({
       {!stacked && accessory}
   </>;
   const label = [title, detail].filter(Boolean).join(". ");
-  const main = onPress
-    ? <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={box}>{content}</PressTarget>
+  const pressable = onPress && <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={box}>{content}</PressTarget>;
+  const main = pressable
+    ? menu ? menu(pressable) : pressable
     : <View accessible accessibilityRole="text" accessibilityLabel={label} style={box}>{content}</View>;
   // Sibling controls keep tapping and VoiceOver activation separate from row navigation.
   return thumb ? <View>{main}<View style={{ position: "absolute", right: 16, top: 14, marginTop: iconTop }}>{thumb}</View></View> : main;

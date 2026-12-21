@@ -42,8 +42,16 @@ vi.mock("../components/ui", () => ui);
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
 vi.mock("@/components/tab-stack", () => ({ headerActions: () => ({}), CareActions: () => null, HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton" }));
 vi.mock("../components/detail-chrome", () => ({ MenuButton: "MenuButton", ActionSheet: "ActionSheet" }));
-vi.mock("../components/record-row", () => ({ recordIcon: () => "ellipse-outline" }));
-import { TrackerLogRow } from "../components/row-menu";
+/** A list's row as RecordRow draws it: one pressable that opens the entry, put in `menu` when it's given. */
+vi.mock("../components/record-row", async () => {
+  const { createElement } = await import("react");
+  return { recordIcon: () => "ellipse-outline", RecordRow: ({ record, menu, onPress }: { record: BabyRecord; menu?: (row: React.ReactElement, href: unknown, title: string) => React.ReactNode; onPress?: () => void }) => {
+    const href = { pathname: "/record/[id]", params: { id: record.id } }, row = createElement("PressTarget", { accessibilityRole: "button", onPress: onPress ?? (() => scope.push(href)) });
+    return menu && !onPress ? menu(row, href, record.kind) : row;
+  } };
+});
+import { RecordMenuRow, TrackerLogRow } from "../components/row-menu";
+import { notDeleted } from "../components/delete-entry";
 import { menuDismissMs } from "../components/item-context-menu";
 
 const now = new Date("2026-12-21T20:00:00.000Z"), at = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60_000).toISOString();
@@ -99,13 +107,17 @@ describe("the iOS menu on a Tracker row", () => {
   it("builds a saved feed's menu: Edit, the spit-up submenu, and Delete in its own section last", async () => {
     setup([row("feeding", { method: "bottle", amount: 4, unit: "oz" }, "feed")]);
     const tree = menuTree(await show(scope.account.records[0]));
-    expect(names(tree)).toEqual(["Edit", { "Spit up after this": ["Small spit-up", "More details…"] }, { inline: ["Delete feed"] }]);
-    expect(tree.map((one) => one.icon)).toEqual(["pencil", "drop", undefined]);
-    expect(tree[2]).toMatchObject({ inline: true, actions: [{ label: "Delete feed", icon: "trash", destructive: true }] });
+    expect(names(tree)).toEqual(["Edit", { "Spit up after this": ["Small spit-up", "More details…"] }, "Add a photo", { inline: ["Delete feed"] }]);
+    expect(tree.map((one) => one.icon)).toEqual(["pencil", "drop", "camera", undefined]);
+    expect(tree[3]).toMatchObject({ inline: true, actions: [{ label: "Delete feed", icon: "trash", destructive: true }] });
   });
-  it("gives a diaper Edit then Delete, and an open sleep Finish sleep now then Edit", async () => {
+  it("gives a diaper Edit, Add a photo then Delete, and an open sleep Finish sleep now then Edit", async () => {
     setup([row("diaper", { type: "wet" })]);
-    expect(names(menuTree(await show(scope.account.records[0])))).toEqual(["Edit", { inline: ["Delete diaper"] }]);
+    expect(names(menuTree(await show(scope.account.records[0])))).toEqual(["Edit", "Add a photo", { inline: ["Delete diaper"] }]);
+    await act(async () => renderer!.unmount());
+    // One with photos already says it can take them off too.
+    setup([row("spit_up", { type: "spit_up", attachment_ids: ["juniper-photo"] })]);
+    expect(names(menuTree(await show(scope.account.records[0])))).toEqual(["Edit", "Add or remove photos", { inline: ["Delete spit-up"] }]);
     await act(async () => renderer!.unmount());
     setup([row("sleep")]);
     expect(names(menuTree(await show(scope.account.records[0])))).toEqual(["Finish sleep now", "Edit"]);
@@ -137,6 +149,14 @@ describe("the iOS menu on a Tracker row", () => {
     expect(scope.push).toHaveBeenCalledExactlyOnceWith({ pathname: "/edit", params: { id: "feed", kind: "feeding" } });
     await choose(root, "More details…");
     expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "spit_up", child: "juniper", day: undefined, feed: "feed" } });
+  });
+  it("opens the editor with the photo picker on Add a photo, once the menu has gone", async () => {
+    setup([row("feeding", { method: "bottle" }, "feed")]);
+    const root = await show(scope.account.records[0]);
+    await act(async () => { pick(menuTree(root), "Add a photo")!.onPress!(); });
+    expect(scope.push).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(menuDismissMs); });
+    expect(scope.push).toHaveBeenCalledExactlyOnceWith({ pathname: "/edit", params: { id: "feed", kind: "feeding", photo: "1" } });
   });
   it("drops a choice still waiting for the menu to go when the row goes first", async () => {
     setup([row("diaper")]);
@@ -196,13 +216,13 @@ describe("the long press on Android and the web", () => {
     const root = await show(scope.account.records[0]), target = () => root.findByType("PressTarget" as React.ElementType);
     expect(root.findAll((node) => (node.type as unknown) === "LinkMenu")).toHaveLength(0);
     expect(target().props.accessibilityActions).toEqual([{ name: "edit", label: "Edit" }, { name: "spit_up_small", label: "Spit up after this: Small spit-up" },
-      { name: "spit_up_details", label: "Spit up after this: More details…" }, { name: "delete", label: "Delete feed" }]);
+      { name: "spit_up_details", label: "Spit up after this: More details…" }, { name: "add_photo", label: "Add a photo" }, { name: "delete", label: "Delete feed" }]);
     await act(async () => { target().props.onLongPress(); });
     expect(scope.tap).toHaveBeenCalledWith("hold");
     const sheet = root.findByType("ActionSheet" as React.ElementType).props;
     expect(sheet.visible).toBe(true);
     expect(sheet.actions.map((one: { title: string; detail?: string; destructive?: boolean }) => [one.title, one.detail, !!one.destructive])).toEqual([
-      ["Edit", undefined, false], ["Small spit-up", "Spit up after this", false], ["More details…", "Spit up after this", false], ["Delete feed", undefined, true]]);
+      ["Edit", undefined, false], ["Small spit-up", "Spit up after this", false], ["More details…", "Spit up after this", false], ["Add a photo", undefined, false], ["Delete feed", undefined, true]]);
     // The same actions behind both: VoiceOver's Delete asks, as the sheet's does.
     await act(async () => { target().props.onAccessibilityAction({ nativeEvent: { actionName: "delete" } }); });
     expect(scope.alert).toHaveBeenCalledWith("Delete this entry?", "You can undo this right after.", expect.any(Array));
@@ -214,6 +234,53 @@ describe("the long press on Android and the web", () => {
     setup([row("diaper")]);
     const root = await show(scope.account.records[0]);
     expect(root.findAll((node) => (node.type as unknown) === "LinkMenu")).toHaveLength(0);
-    expect(root.findByType("PressTarget" as React.ElementType).props.accessibilityActions).toEqual([{ name: "edit", label: "Edit" }, { name: "delete", label: "Delete diaper" }]);
+    expect(root.findByType("PressTarget" as React.ElementType).props.accessibilityActions).toEqual([{ name: "edit", label: "Edit" }, { name: "add_photo", label: "Add a photo" }, { name: "delete", label: "Delete diaper" }]);
+  });
+});
+
+describe("a list's log row: Care logs, Stats' details and Search", () => {
+  async function list(record: BabyRecord) {
+    await act(async () => { renderer = create(<RecordMenuRow record={record} now={now} />); });
+    return renderer!.root;
+  }
+  const family = () => ({ ...scope.account.state.bootstrap, personal_space_id: "me",
+    spaces: [{ id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }] });
+  it("gives a care log the same menu, and opens it once on a plain tap, as before", async () => {
+    setup([row("diaper", { type: "wet" })]);
+    const root = await list(scope.account.records[0]);
+    expect(names(menuTree(root))).toEqual(["Edit", "Add a photo", { inline: ["Delete diaper"] }]);
+    await act(async () => { root.findByType("PressTarget" as React.ElementType).props.onPress({}); });
+    expect(scope.link).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "diaper" } }, { push: true });
+    expect(scope.push).not.toHaveBeenCalled();
+  });
+  it("draws a note with no menu, tapping as it did", async () => {
+    setup([row("journal")]);
+    const root = await list(scope.account.records[0]);
+    expect(root.findAll((node) => (node.type as unknown) === "LinkMenu")).toHaveLength(0);
+    await act(async () => { root.findByType("PressTarget" as React.ElementType).props.onPress(); });
+    expect(scope.push).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "journal" } });
+  });
+  it("gives a search result this phone doesn't hold Edit and Add a photo, but no Delete", async () => {
+    const b = setup([]), found = { ...row("diaper", { type: "wet" }, "juniper-found"), space_id: "fam", generation: 1 };
+    b.state = { ...b.state, bootstrap: family() } as DeviceState;
+    const root = await list(found);
+    expect(names(menuTree(root))).toEqual(["Edit", "Add a photo"]);
+  });
+  it("gives a feed timer only Search read, still running, no menu, as on Tracker", async () => {
+    setup([]);
+    const running = { ...row("feeding", { method: "breast", actions: [{ id: "s", action: "start", at: at(10), side: "left" }] }, "juniper-running"), occurred_at: at(10) };
+    const root = await list(running);
+    expect(root.findAll((node) => (node.type as unknown) === "LinkMenu")).toHaveLength(0);
+  });
+  it("says so when a log goes before her Delete does, rather than closing as if it went", async () => {
+    const b = setup([row("diaper", { type: "wet" }, "juniper-diaper")]);
+    const root = await list(b.records[0]);
+    await choose(root, "Delete diaper");
+    // The other phone deleted it while she was asked.
+    b.state = { ...b.state, records: [] };
+    const button = scope.alert.mock.calls[0][2].find((one: { text: string }) => one.text === "Delete entry");
+    await act(async () => { await button.onPress(); });
+    expect(b.state.outbox).toEqual([]);
+    expect(scope.toast).toHaveBeenCalledExactlyOnceWith(notDeleted);
   });
 });

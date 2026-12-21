@@ -18,7 +18,8 @@ vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => m.gone }));
 vi.mock("../lib/changes", () => ({ readAccessKey: () => "" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Empty: "Empty", Grouped: "Grouped", Loading: "Loading", Row: "Row", Screen: "Screen" }));
 vi.mock("@/components/header-search", () => ({ HeaderSearch: "HeaderSearch" }));
-vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
+vi.mock("../components/row-menu", () => ({ RecordMenuRow: "RecordMenuRow" }));
+vi.mock("../components/record-menu", () => ({ DeleteQuestions: "DeleteQuestions" }));
 vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));
 vi.mock("@/components/tracker-day", () => ({ dayTitle: (day: string) => day }));
 import Search from "../app/search";
@@ -29,7 +30,7 @@ const page = (items: BabyRecord[], has_more = false): RecordPage => ({ items, to
 
 let renderer: ReactTestRenderer | undefined;
 const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
-const shown = () => all("RecordRow").map((n) => n.props.record.id);
+const shown = () => all("RecordMenuRow").map((n) => n.props.record.id);
 // The first Copy holds the status line's room, hidden; the one over it says what's true now.
 const line = () => all("Copy")[1].props.children;
 const rerender = async () => { await act(async () => renderer!.update(<Search />)); };
@@ -52,6 +53,14 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("Search everything (D6)", () => {
+  it("lists a log read from the API as a long-press row, and asks a co-parent's Still delete? here", async () => {
+    m.baby.api.search = vi.fn(async () => page([row("juniper-diaper", "diaper", "Diaper", { type: "wet" })]));
+    await act(async () => { renderer = create(<Search />); });
+    expect(all("DeleteQuestions")).toHaveLength(1);
+    await type("diaper");
+    expect(all("RecordMenuRow").map((n) => n.props.record.id)).toEqual(["juniper-diaper"]);
+  });
+
   it("opens with the field focused, on its empty state", async () => {
     await act(async () => { renderer = create(<Search />); });
     expect(all("HeaderSearch")[0].props).toMatchObject({ autoFocus: true, placeholder: "Search everything" });
@@ -73,7 +82,7 @@ describe("Search everything (D6)", () => {
     expect(filters.kinds).not.toContain("source");
     // Online, the phone's settled copy isn't listed by itself: the API's rows are the answer.
     expect(shown()).toEqual(["w", "visit"]);
-    expect(all("RecordRow").map((n) => n.props.pending)).toEqual([true, false]);
+    expect(all("RecordMenuRow").map((n) => n.props.pending)).toEqual([true, false]);
     expect(line()).toBe("Notes, questions, visits, logs, firsts and shots.");
     // A word that names no place in the app, so the empty state is the answer.
     await type("swaddle");

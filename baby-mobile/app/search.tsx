@@ -12,7 +12,8 @@ import { dayKey, keyDate } from "../lib/tracker";
 import { profileToday, timingChild } from "../lib/timing";
 import { Button, Copy, Empty, Grouped, Loading, Row, Screen } from "@/components/ui";
 import { HeaderSearch } from "@/components/header-search";
-import { RecordRow } from "@/components/record-row";
+import { RecordMenuRow } from "../components/row-menu";
+import { DeleteQuestions } from "../components/record-menu";
 import { CareActions, headerActions } from "@/components/tab-stack";
 import { dayTitle } from "@/components/tracker-day";
 
@@ -112,6 +113,8 @@ export default function Search() {
     <Screen title="Search" back>
       <Stack.Screen options={headerActions(<CareActions />)} />
       <HeaderSearch value={q} onChange={setQ} placeholder="Search everything" autoFocus />
+      {/* A log deleted from its long press that the other phone changed first asks here. */}
+      <DeleteQuestions />
       {/* As tall as its longest words at any text size, so going offline swaps them and moves nothing below. */}
       <View>
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}>
@@ -133,7 +136,7 @@ export default function Search() {
           <View key={day} style={{ gap: 8 }}>
             <Copy kind="small" tone="muted">{label(day)}</Copy>
             <Grouped separatorInset={72}>
-              {dayRows.map((row) => <RecordRow key={row.id} record={row} pending={pending.has(row.id)} />)}
+              {dayRows.map((row) => <RecordMenuRow key={row.id} record={row} pending={pending.has(row.id)} />)}
             </Grouped>
           </View>
         ))

@@ -3,7 +3,8 @@ import { feedProgress } from "./feed-reducer";
 import { isContractionTiming } from "./contractions";
 import { sessionLimit } from "./kicks";
 import { validSpitUpTime } from "./spit-up";
-import { caregiverCanWrite, familySpaces, spaceForNew, spacesLive } from "./spaces";
+import { addsDiaperPhotos, caregiverCanWrite, familySpaces, spaceForNew, spacesLive } from "./spaces";
+import { bottlePhotos } from "./concerns";
 import { undoableDelete } from "./quick-care";
 import { parentsVisit } from "./visits";
 
@@ -40,14 +41,14 @@ export function deletable(bootstrap: Pick<Bootstrap, "spaces"> | null | undefine
 }
 
 /** What a Tracker row's long press can offer. `spit_up_*` sit together in the "Spit up after this" submenu. */
-export type RowActionId = "finish_sleep" | "edit" | "spit_up_small" | "spit_up_details" | "delete";
+export type RowActionId = "finish_sleep" | "edit" | "spit_up_small" | "spit_up_details" | "add_photo" | "delete";
 
 export interface RowActionContext {
   bootstrap: Bootstrap | null | undefined;
   owner: string;
   /** The rows around it, so a feed knows whether it's the one running. */
   rows: readonly BabyRecord[];
-  /** Whether `b.records` holds it, which Delete reads it from (`useDeleteEntry`, `removeCares`). */
+  /** Whether `b.records` holds it, which Delete, Finish sleep and a spit-up after it read (`useDeleteEntry`, `removeCares`). */
   held: boolean;
   now?: Date;
 }
@@ -63,20 +64,24 @@ function inProgress(record: BabyRecord, rows: readonly BabyRecord[], now: Date) 
 /**
  * The long-press actions a Tracker Day row gets, in order. Each is offered only where the entry's own page, its editor
  * and the API would take it, by the same gates: Edit as the page's Edit (`recordMenuKeys`), Delete as the editor's
- * (`deletable`), a spit-up after a feed as the feed page's (`FeedSpitUps`). Nothing for an event, a note or question, a
- * recovered private photo, or anything still being timed. A copy this phone holds only in part (`cache_partial`) gets
- * nothing that writes or counts from the row itself (Finish sleep, Delete): its editor reads it whole first.
+ * (`deletable`), a spit-up after a feed as the feed page's (`FeedSpitUps`), Add a photo as the page's button (a diaper,
+ * spit-up or bottle, the parents' own). Nothing for an event, a note or question, a recovered private photo, or anything
+ * still being timed. A copy this phone holds only in part (`cache_partial`) gets nothing that writes or counts from the
+ * row itself (Finish sleep, Add photo, Delete): its editor reads it whole first. One this phone doesn't hold (a search
+ * result) gets no Finish sleep, spit-up after it or Delete either: those read the phone's own copy.
  */
 export function rowActions(record: BabyRecord, { bootstrap, owner, rows, held, now = new Date() }: RowActionContext): RowActionId[] {
   if (!undoableDelete(record) || record.data.private_recovery || inProgress(record, rows, now)) return [];
   const caregiver = familySpaces(bootstrap).some((space) => space.id === record.space_id && space.role === "caregiver"),
     canEdit = recordMenuKeys(record, caregiver && !caregiverCanWrite(record.kind)).includes("edit"),
     whole = held && !record.cache_partial,
-    canDelete = whole && deletable(bootstrap, record, owner);
+    canDelete = whole && deletable(bootstrap, record, owner),
+    photo = canEdit && !record.cache_partial && (record.kind === "diaper" || record.kind === "spit_up" || bottlePhotos(record))
+      && addsDiaperPhotos(bootstrap, record.space_id);
   if (record.kind === "sleep" && !record.data.end_at) return [...(canEdit && whole ? ["finish_sleep" as const] : []), ...(canEdit ? ["edit" as const] : [])];
   // A new spit-up linked to a feed this phone holds whole: the editor checks the link against the phone's own copy.
   const spitUp = record.kind === "feeding" && whole && canEdit ? spitUpAfter(record, bootstrap, now) : [];
-  return [...(canEdit ? ["edit" as const] : []), ...spitUp, ...(canDelete ? ["delete" as const] : [])];
+  return [...(canEdit ? ["edit" as const] : []), ...spitUp, ...(photo ? ["add_photo" as const] : []), ...(canDelete ? ["delete" as const] : [])];
 }
 
 /**

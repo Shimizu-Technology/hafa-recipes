@@ -14,7 +14,8 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("react-native", () => ({ AccessibilityInfo: { announceForAccessibility: vi.fn() }, Platform: { OS: "ios" }, View: "View" }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField", DatePicker: "DatePicker" }));
-vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
+vi.mock("../components/row-menu", () => ({ RecordMenuRow: "RecordMenuRow" }));
+vi.mock("../components/record-menu", () => ({ DeleteQuestions: "DeleteQuestions" }));
 import StatDetails from "../app/stat-details";
 import { StatsRangePicker } from "../components/stats-range";
 import { clearStatsChoice, setStatsChoice } from "./stats-choice";
@@ -35,7 +36,7 @@ it("shows only the selected baby's poo, then all their diapers without reading a
   const poo = { ...row, id: "poo", data: { type: "both", color: "yellow", texture: "soft" } };
   mock.care.mockReturnValue({ read: true, all: [poo, row, { ...poo, id: "other", child_id: "b" }] });
   await act(async () => { screen = create(<StatDetails />); });
-  const records = () => screen.root.findAll(n => String(n.type) === "RecordRow").map(n => n.props.record);
+  const records = () => screen.root.findAll(n => String(n.type) === "RecordMenuRow").map(n => n.props.record);
   expect(records()).toEqual([poo]);
   await act(async () => chips("Show").props.onChange("All"));
   expect(records()).toEqual([poo, row]);
@@ -66,7 +67,7 @@ it("shows cached entries and a warning after the background request superseding 
   await act(async () => { screen = create(<StatDetails />); });
   expect(JSON.stringify(screen.toJSON())).toContain("Only logs on this phone");
   expect(screen.root.findAll(n => String(n.type) === "Loading")).toHaveLength(0);
-  expect(screen.root.find(n => String(n.type) === "RecordRow").props.record.id).toBe("cached");
+  expect(screen.root.find(n => String(n.type) === "RecordMenuRow").props.record.id).toBe("cached");
 });
 
 it("looks back from the original Stats start for sleep overlapping a later day", async () => {
@@ -80,7 +81,7 @@ it("looks back from the original Stats start for sleep overlapping a later day",
   expect(request.occurred_from).toBe("2026-09-29T00:00:00.000Z");
   expect(request.accepts(sleep)).toBe(true);
   expect(request.accepts({ ...sleep, data: { end_at: mock.params.start } })).toBe(false);
-  expect(screen.root.find(n => String(n.type) === "RecordRow").props.record.id).toBe("long");
+  expect(screen.root.find(n => String(n.type) === "RecordMenuRow").props.record.id).toBe("long");
 });
 
 describe("changing the range on the logs page", () => {
@@ -196,7 +197,7 @@ describe("the list (#6)", () => {
   const rows = [feed("today", "2026-12-10T01:00:00Z", { method: "breast" }), feed("formula", "2026-12-09T13:00:00Z", { method: "bottle", contents: "formula" }),
     feed("milk", "2026-12-09T12:00:00Z", { method: "bottle", contents: "breast_milk" })];
   const copies = () => screen.root.findAll(n => String(n.type) === "Copy").map(n => [n.props.children].flat().join(""));
-  const listed = () => screen.root.findAll(n => String(n.type) === "RecordRow").map(n => [n.props.record.id, n.props.underDay]);
+  const listed = () => screen.root.findAll(n => String(n.type) === "RecordMenuRow").map(n => [n.props.record.id, n.props.underDay]);
 
   it("puts each day's feeds under its own header with its count, and drops the always-on note", async () => {
     mock.params = { kind: "feeding", child: "a", start: "2026-12-02T14:00:00Z", end: "2026-12-10T02:00:00Z" };
@@ -229,4 +230,15 @@ describe("the list (#6)", () => {
     expect(chips("Show").props.options.map((o: { label: string }) => o.label)).toEqual(["All", "Nursing", "Breast milk", "Formula", "All bottles"]);
     expect(listed().map(([id]) => id)).toEqual(["formula", "milk"]);
   });
+});
+
+it("gives each log its long-press row, read against the phone's own logs, and asks a co-parent's Still delete? here", async () => {
+  const poo = { id: "juniper-poo", kind: "diaper", child_id: "a", occurred_at: mock.params.start, data: { type: "both" } };
+  mock.care.mockReturnValue({ read: true, all: [poo] });
+  await act(async () => { screen = create(<StatDetails />); });
+  expect(screen.root.findAll(n => String(n.type) === "DeleteQuestions")).toHaveLength(1);
+  const props = screen.root.find(n => String(n.type) === "RecordMenuRow").props;
+  expect(props).toMatchObject({ record: poo, underDay: true });
+  // Not the filtered list: a newer feed than the window shows still says a timer was left going.
+  expect("rows" in props).toBe(false);
 });

@@ -9,7 +9,8 @@ import { choiceWindow } from "../lib/stats-choice";
 import { feedExtras, filterLabel, matchesStat, sleepStart, type StatRange, statDays, statFilters, statRows, statTitles, statTotals, statWindow, type StatKind } from "../lib/stat-details";
 import { Button, Copy, FilterChips, Grouped, Loading, Notice, Screen } from "@/components/ui";
 import { trackers } from "../lib/trackers";
-import { RecordRow } from "@/components/record-row";
+import { RecordMenuRow } from "../components/row-menu";
+import { DeleteQuestions } from "../components/record-menu";
 import { StatsRangePicker } from "../components/stats-range";
 
 export default function StatDetails() {
@@ -52,6 +53,8 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
   const date = (at: number) => keyDate(recordDay(new Date(at).toISOString(), zone)).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   return <Screen title={statTitles[kind]} back onRefresh={care.refresh}>
     {kind !== "custom" && <Copy kind="label">{name}</Copy>}
+    {/* A log deleted from its long press that the other phone changed first asks here. */}
+    <DeleteQuestions />
     <StatsRangePicker label="Date range" selected={!own} today={today} onChoose={view => {
       const next = choiceWindow(view, new Date(), zone);
       // The chips light up only with a window the list now shows.
@@ -75,7 +78,7 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
         <View accessible accessibilityRole="header" accessibilityLabel={`${day.title}, ${day.total.spoken}`}>
           <Copy numeric kind="label">{`${day.title} · ${day.total.text}`}</Copy>
         </View>
-        <Grouped>{day.rows.map(record => <RecordRow key={record.id} record={record} wrap underDay
+        <Grouped>{day.rows.map(record => <RecordMenuRow key={record.id} record={record} wrap underDay
           pending={b.state.outbox.some(m => m.type === "save" && m.record.id === record.id)} />)}</Grouped>
       </View>)}
       {rows.length > limit && <Button secondary title="Show older entries" onPress={() => show(limit + 40)} />}

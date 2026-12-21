@@ -86,6 +86,9 @@ export function deleteDetail(row: BabyRecord, bootstrap: Pick<Bootstrap, "recent
   return undoableDelete(row) ? "You can undo this right after." : "This removes the saved entry from your Baby history. This action cannot be undone after syncing.";
 }
 
+/** A long-pressed log that couldn't be deleted: it went, or her place in the family changed, since she tapped. */
+export const notDeleted = "That entry couldn’t be deleted. It, or your access to it, changed since you tapped Delete.";
+
 /**
  * How many screens to go back once it's deleted: the editor, and the entry's own page too when that's under it, since
  * what it showed is gone. A date taken off a repeating event goes the same way.
@@ -98,14 +101,15 @@ export function screensToLeave(state: { index: number; routes: { name: string; p
 /**
  * Delete, at the bottom of an entry's editor, as on iPhone (#1054). It always asks first. A log then goes at once with
  * Undo (`deleteWithUndo`); anything else goes as it did from the old menu. A repeating event asks which dates go.
- * `leave` runs once it's gone. Null for an entry she can't delete, or one that isn't saved yet.
+ * `leave` runs once it's gone. Null for an entry she can't delete, or one that isn't saved yet. From a list's long press
+ * (`listed`), a delete that queues nothing says so, rather than closing as if it went.
  */
 export function useDeleteEntry(id: string | undefined, at: string | undefined, leave: () => void, guard?: {
   /** The page's own in-flight guard, so a save and a delete never run together. */
   run: (work: () => Promise<void>) => Promise<void>;
   /** Something is already on its way: Delete doesn't ask. */
   busy: () => boolean;
-}): { title: string; ask: () => void; sheet: ReactNode } | null {
+}, listed = false): { title: string; ask: () => void; sheet: ReactNode } | null {
   const b = useBaby(), toast = useToast(), [asking, setAsking] = useState(false), going = useRef(false),
     row = id ? b.records.find((one) => one.id === id) : undefined;
   if (!row || !deletable(b.state.bootstrap, row, b.owner)) return null;
@@ -130,7 +134,9 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
       deleteDetail(stored, bootstrap, waiting), [
         { text: "Keep entry", style: "cancel" },
         { text: "Delete entry", style: "destructive", onPress: () => log
-          ? remove(() => deleteWithUndo(b, toast, [stored], name, leave))
+          ? remove(async () => {
+            if (!(await deleteWithUndo(b, toast, [stored], name, leave)) && listed) throw Error(notDeleted);
+          })
           : remove(() => b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "delete", record: stored }), "Entry removed.") },
       ])) };
   }

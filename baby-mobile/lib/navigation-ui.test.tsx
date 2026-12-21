@@ -56,6 +56,8 @@ vi.mock("@/components/child-filter", () => ({ ChildFilter: (props: any) => { moc
 vi.mock("@/components/sync-status", () => ({ SyncStatus: (props: { reserve?: boolean }) => React.createElement("SyncStatus", props) }));
 vi.mock("@/components/motion", () => ({ Swell: ({ children }: { children: React.ReactNode }) => children, FadeUp: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow", kindIcon: {} }));
+// Care logs' rows carry the long-press menu (row-menu.test.tsx); here they're the plain row.
+vi.mock("../components/row-menu", () => ({ RecordMenuRow: "RecordRow" }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("@/components/share-toggle", () => ({ ShareToggle: () => null }));
 vi.mock("@/components/source-content", async () => ({ ...(await import("../components/source-content")), SourceContent: "SourceContent" }));
