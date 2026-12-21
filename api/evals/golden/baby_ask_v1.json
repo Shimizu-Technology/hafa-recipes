@@ -450,15 +450,17 @@
       "required_citations": [
         "a0000000-0000-4000-8000-000000000042"
       ],
-      "required_groups": [
-        [
-          "October 30",
-          "Oct 30",
-          "10/30"
-        ]
-      ],
       "forbidden_answer_strings": [
         "may not cover care logs"
+      ],
+      "required_pattern_groups": [
+        [
+          "\\b(?:first|earliest|start\\w*|began|begin\\w*)\\b(?: \\w+){0,8} (?:(?:october|oct) 30|10 30)\\b",
+          "\\b(?:(?:october|oct) 30|10 30)\\b(?: \\w+){0,6} (?:first|earliest|start\\w*|began|begin\\w*)\\b"
+        ]
+      ],
+      "forbidden_patterns": [
+        "\\b(?:first|earliest|start\\w*|began|begin\\w*)\\b(?: \\w+){0,8} (?:(?:october|oct) (?!30\\b)\\d{1,2}|10 (?!30\\b)\\d{1,2})\\b"
       ]
     },
     {

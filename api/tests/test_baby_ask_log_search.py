@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.domains.baby import ask_tools
 from app.domains.baby.ask_child import Focus, needs_child
 from app.domains.baby.ask_tools import NOT_AVAILABLE, TOOL_GUIDE, TOOLS, log_terms, permissions_for
 from tests import test_baby_access as foundation
@@ -49,6 +50,10 @@ async def search(baby_api, tools, query="Brandmil", order="oldest_first"):
     ("Are there any notes on her doctor visit?", {"saved", "appointments", "log_notes"}),
     ("What notes are on her shots?", {"saved", "shots", "log_notes"}),
     ("What notes are in my journal?", {"saved", "journal"}),
+    # Saved reading with a time word is still about saved reading, unless it names a log too.
+    ("Show my tea post notes from yesterday", {"saved"}),
+    ("Summarize the videos I saved this week", {"saved"}),
+    ("Show my tea post notes and yesterday's bottles", {"saved", "logs"}),
     (QUESTION, {"saved", "logs"}),
 ])
 def test_a_question_about_notes_may_search_logs_and_nothing_more(question, expected):
@@ -121,6 +126,34 @@ async def test_a_rare_words_first_mention_comes_back_past_many_common_matches(ba
     assert found["all_shown"] is False
 
 
+async def common_then_rare(baby_api, body):
+    juniper = await add_child(baby_api, HEADERS, name="Juniper")
+    common = [await add(baby_api, HEADERS, **bottle(juniper, day(number), body)) for number in range(1, 15)]
+    return common, await add(baby_api, HEADERS, **bottle(juniper, day(20), "Brandmil from today"))
+
+
+@needs_database
+async def test_trimming_to_fit_keeps_each_words_first_log(baby_api, monkeypatch):
+    common, rare = await common_then_rare(baby_api, "Hospital bottle " + '"quoted" ' * 60)
+    monkeypatch.setattr(ask_tools, "RESULT_CHARS", 2500)
+    tools = make_tools(question=QUESTION)
+    found = await search(baby_api, tools, query="Brandmil formula")
+    # Excerpts shortened, logs no word needs dropped from the far end, and both words' first logs kept.
+    assert {common[0], rare} <= set(ids(found)) and len(ids(found)) < 13
+    assert "boundary_missing" not in found and found["all_shown"] is False
+    assert ask_tools.output_chars(found) <= 2500 and all(len(item["excerpt"]) <= 100 for item in found["entries"])
+    assert not set(common[1:]) - set(ids(found)) & set(tools.citable)
+
+
+@needs_database
+async def test_a_first_log_dropped_only_as_a_last_resort_is_named(baby_api, monkeypatch):
+    common, rare = await common_then_rare(baby_api, "Hospital bottle")
+    monkeypatch.setattr(ask_tools, "RESULT_CHARS", 700)
+    found = await search(baby_api, make_tools(question=QUESTION), query="Brandmil formula")
+    assert found["all_shown"] is False and found["boundary_missing"] == ["brandmil"] and rare not in ids(found)
+    assert "boundary_missing" in TOOL_GUIDE and "earliest (or latest) you can see" in TOOL_GUIDE
+
+
 @needs_database
 async def test_a_question_that_may_not_read_logs_cannot_search_them(baby_api):
     juniper = await add_child(baby_api, HEADERS, name="Juniper")
@@ -129,6 +162,8 @@ async def test_a_question_that_may_not_read_logs_cannot_search_them(baby_api):
     assert await search(baby_api, tools) == {"error": NOT_AVAILABLE} and tools.citable == {}
     # A notes question searches and opens what it found, and reads no day's logs.
     notes = make_tools(question="Isn't it saved in the notes?")
+    # A notes question opens a log only once search_logs has found it.
+    assert await run(baby_api, notes, "open_entry", record_id=note) == {"error": NOT_AVAILABLE}
     assert ids(await search(baby_api, notes)) == [note]
     assert (await run(baby_api, notes, "open_entry", record_id=note))["id"] == note
     assert await run(baby_api, notes, "day_log", date="2026-10-02", child_id=None) == {"error": NOT_AVAILABLE}
@@ -203,6 +238,14 @@ async def test_a_family_with_no_child_in_focus_reads_only_general_logs_nobody_wa
     found = await search(baby_api, tools)
     assert ids(found) == [hers] and "SECRET" not in json.dumps(found)
     assert not set(loose) & set(tools.citable)
+    # A question about notes can't open by id what its search kept out.
+    notes = make_tools(personal=mine, family_on=True, question="Isn't it saved in the notes?")
+    assert ids(await search(baby_api, notes)) == [hers]
+    medicine, growth, _shot, feed = loose  # A custom log opens as saved content for any question, as it always has.
+    for identifier in (medicine, growth, feed):
+        assert await run(baby_api, notes, "open_entry", record_id=identifier) in ({"error": NOT_AVAILABLE}, {"error": "not_found"})
+        assert identifier not in notes.citable
+    assert (await run(baby_api, notes, "open_entry", record_id=hers))["id"] == hers
 
 
 @needs_database

@@ -91,7 +91,9 @@ LOG_QUESTION = re.compile(
 # A note can be on any log, so asking about notes may search logs' words: search_logs alone, with no care context and
 # no child-level reads. A question naming a saved post or the journal is about that, not about logs.
 NOTES_QUESTION = re.compile(r"\b(notes?|noted|note down|written down|wrote down)\b", re.I)
-NOT_LOG_NOTES = re.compile(r"\b(posts?|videos?|articles?|links?|categor\w+|journal\w*|diary|diaries)\b", re.I)
+# Saved reading. A question about it reads no logs, whatever time words it has, unless it names a log too.
+SAVED_CONTENT = re.compile(r"\b(posts?|videos?|articles?|links?|categor\w+)\b", re.I)
+NOT_LOG_NOTES = re.compile(rf"{SAVED_CONTENT.pattern}|\b(journal\w*|diary|diaries)\b", re.I)
 # Words about when or how much, which say what to read only beside something to read about.
 GENERAL_QUESTION = re.compile(
     r"\b(log|logs|logged|count|how many|how much|how often|last time|when did|today|tonight|yesterday|morning|afternoon|"
@@ -154,8 +156,9 @@ TOOL_GUIDE = (
     "feed or diaper went or a custom log's name, use search_logs, which reads every log's notes this parent may see. "
     "To say when something started or first happened, use search_logs with oldest_first. Its entries come in date "
     "order, each with the words it matched, and always include the earliest mention of each word: give the local "
-    "date and time of the earliest entry that matches what she asked about, as the earliest logged. A status of "
-    "no_search_words means try longer or other words. "
+    "date and time of the earliest entry that matches what she asked about, as the earliest logged. If that result's "
+    "all_shown is false or it lists boundary_missing, say it's the earliest (or latest) you can see, never that it "
+    "was the first. A status of no_search_words means try longer or other words. "
     "For the newest feed, diaper, sleep or spit-up use latest_care; for milestones and firsts use milestones. Give the date, the "
     "local time in the time_zone the result names and each amount in the unit it was logged in; never add mL and oz "
     "together. If all_shown is false or status is incomplete, say coverage is partial and never infer absence. "
@@ -229,7 +232,8 @@ def permissions_for(question):
         explicit_log = any(word.lower() not in {"growth", "weight", "appointment", "appointments", "visit", "visits",
                                                 "doctor", "given", "gave", "due", "schedule"}
                            for word in LOG_QUESTION.findall(text))
-    logs = bool(personal or explicit_log or (GENERAL_QUESTION.search(text) and not milestone and not topics))
+    general = GENERAL_QUESTION.search(text) and not milestone and not topics and not SAVED_CONTENT.search(text)
+    logs = bool(personal or explicit_log or general)
     return {
         "saved",
         *(("milestones",) if milestone else ()),
@@ -272,6 +276,11 @@ def permission_for_kind(kind):
     if kind == "journal":
         return "journal"
     return "saved" if kind in SAVED_KINDS else "logs"
+
+
+def notes_only(tools, kind):
+    """A log kind this question reaches only because it asks about notes."""
+    return kind in LOG_KINDS and "log_notes" in tools.permissions and permission_for_kind(kind) not in tools.permissions
 
 
 def may_read_kind(tools, kind):
@@ -322,6 +331,7 @@ class AskTools:
         self.web_sources, self.research_failed = [], False
         self.history, self.searched = list(history), None
         self.search_query, self.search_frozen = None, False
+        self.found_by_log_search = set()  # What search_logs returned: all a question about notes may open of a log.
         self.forced_tools = ["research_trusted"] if must_research_first(question) else []
 
     def instructions(self, base):
@@ -664,17 +674,44 @@ async def search_logs(tools, db, owner, arguments):
                   key=lambda pair: pair[0].occurred_at, reverse=not oldest)
     found = await entries(tools, db, owner, [row for row, _ in kept], terms=terms, limit=LOG_EXCERPT, total=LOG_TEXT_BUDGET)
     words = {str(row.id): [term for term, hit in zip(terms, hits, strict=True) if hit] for row, hits in kept}
+    # Each word's first (or latest) log, the one "when did it start" is answered from.
+    boundaries = {}
+    for row, _ in kept:
+        for term in words[str(row.id)]:
+            boundaries.setdefault(term, str(row.id))
     for item in found:
         item["matched_words"] = words[item["id"]]
     result = {"status": "matched" if found else "none_matched", "order": arguments.order, "entries": found,
               "all_shown": len(rows) <= LIST_LIMIT and len(found) == len(kept) == len(shown)}
-    while found and output_chars(result) > RESULT_CHARS:
-        # An oversized result would reach the model as nothing at all.
-        dropped = found.pop()["id"]
-        if dropped not in cited_before:  # Another tool already gave it; the model may still cite it from there.
-            tools.citable.pop(dropped, None)
-        result["all_shown"] = False
+    fit_logs(tools, result, terms, set(boundaries.values()), cited_before)
+    missing = sorted(term for term, identifier in boundaries.items() if identifier not in {item["id"] for item in found})
+    if missing:
+        result.update(all_shown=False, boundary_missing=missing)
+    tools.found_by_log_search.update(item["id"] for item in found)
     return result
+
+
+def fit_logs(tools, result, terms, keep, cited_before):
+    """An oversized result reaches the model as nothing at all. Shorter excerpts first, then the logs no word needs
+    as its first (or latest), from the far end; a word's own boundary log goes only when nothing else is left."""
+    from app.domains.baby.chat import bounded
+
+    found = result["entries"]
+    for chars in (300, 100):
+        if output_chars(result) <= RESULT_CHARS:
+            return
+        for item in found:
+            if len(item["excerpt"]) > chars:
+                item.update(excerpt=bounded(item["excerpt"], terms, chars)[:chars], partial=True)
+    for boundary in (False, True):
+        for item in reversed(list(found)):
+            if output_chars(result) <= RESULT_CHARS:
+                return
+            if (item["id"] in keep) == boundary:
+                found.remove(item)
+                result["all_shown"] = False
+                if item["id"] not in cited_before:  # Another tool already gave it; the model may still cite it there.
+                    tools.citable.pop(item["id"], None)
 
 
 class EntryArguments(DomainModel):
@@ -695,6 +732,10 @@ async def open_entry(tools, db, owner, arguments):
     if not labor and not allows(tools.focus, row):
         return unavailable("not_found")
     if row.id != tools.focus_id and not ("birth_day" in tools.permissions if labor else may_read_kind(tools, row.kind)):
+        return unavailable(NOT_AVAILABLE)
+    if (row.id != tools.focus_id and not labor and notes_only(tools, row.kind)
+            and not (str(row.id) in tools.found_by_log_search and readable_log(tools, row))):
+        # Under a notes grant a log is read only as search_logs found it, by the same rules.
         return unavailable(NOT_AVAILABLE)
     if tools.family and unassigned_log(row):
         return unavailable("not_found")

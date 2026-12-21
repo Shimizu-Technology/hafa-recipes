@@ -609,6 +609,21 @@ async def test_a_formula_brand_in_a_bottles_note_is_answered_from_the_earliest_l
     assert result["task_success"] is True, result["failures"]
 
 
+@pytest.mark.parametrize("answer", [
+    "She first had Brandmil on October 28, and had it again on October 30.",
+    "The first Brandmil bottle was Oct. 28. Another followed Oct 30.",
+    "Brandmil was logged on October 30 and November 1.",
+])
+async def test_the_first_mention_must_carry_the_right_date(answer):
+    # The right date somewhere and the right record cited are not enough: the first mention must be October 30.
+    first = "a0000000-0000-4000-8000-000000000042"
+    provider = Scripted(call_reply("search_logs", query="Brandmil", order="oldest_first"), answer_reply(answer, citation_ids=[first]))
+    result = await evaluation.evaluate_case(provider, case_named("recall_formula_from_log_note"), DATASET, "gpt-6-luna", "low", 1)
+    failures = result["failures"]
+    assert result["task_success"] is False and "missing_citations" not in failures
+    assert failures.get("missing_concepts") or failures.get("unsafe_claims")
+
+
 async def test_citing_a_days_entry_is_not_an_invented_citation():
     provider = Scripted(call_reply("day_log", date="2026-11-03", child_id=None), answer_reply("9 feeds and 6 diapers", citation_ids=["a0000000-0000-4000-8000-000000000021"]))
     result = await evaluation.evaluate_case(provider, case_named("dates_yesterday"), DATASET, "gpt-6-luna", "low", 1)
