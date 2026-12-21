@@ -7,6 +7,7 @@ import { addMutation, heldAsBefore, inheritedFiles, heldUntil, pendingRecords, s
 import { withTimerEnd } from "./contractions";
 import { isCare, ozToMl } from "./care-format";
 import { moreKinds } from "./trackers";
+import { mutationRecordIds } from "./mutation-chain";
 
 type Account = Pick<ReturnType<typeof useBaby>, "commit" | "queue" | "state" | "sync">;
 
@@ -213,17 +214,29 @@ export function removeCare(b: Account, record: BabyRecord, hold: number, label?:
 }
 
 /**
+ * A row read from the API that this phone doesn't hold (a search result), as it was read: only while nothing here says
+ * otherwise. Not if it's here after all, has anything queued, or the API has since said it was removed.
+ */
+function asRead(state: DeviceState, record: BabyRecord) {
+  const id = record.id;
+  if (state.records.some((one) => one.id === id) || (state.removed ?? []).includes(id) || state.outbox.some((m) => mutationRecordIds(m).includes(id))) return undefined;
+  return record;
+}
+
+/**
  * The same for logs deleted in one tap: in one write, all or none. Every row is read and checked against `before` in that
  * write, so a change to her place in their family between the tap and the write queues none, rather than some with an
  * Undo for only those. Together they carry one `batch`, so Undo after a relaunch takes them all back. A caller's own
- * check (`still`) is asked in that write too, so nothing can change between it and the deletes.
+ * check (`still`) is asked in that write too, so nothing can change between it and the deletes. `unheld`: rows read from
+ * the API that this phone never held go as they were read (`asRead`), with the same space and generation checks, and its
+ * revision, so a change on another phone since comes back as "Still delete?" (`withDeleteQuestion`).
  */
 export async function removeCares(b: Account, records: readonly BabyRecord[], hold: number, label?: string, ids = records.map(() => Crypto.randomUUID()), before = b.state.bootstrap?.spaces,
-  still?: (state: DeviceState) => boolean) {
+  still?: (state: DeviceState) => boolean, unheld = false) {
   let queued = false;
   const batch = records.length > 1 ? ids[0] : undefined;
   await b.commit((state) => {
-    const rows = records.map((record) => pendingRecords(state).find((one) => one.id === record.id));
+    const rows = records.map((record) => pendingRecords(state).find((one) => one.id === record.id) ?? (unheld ? asRead(state, record) : undefined));
     if (!rows.length || rows.some((row) => !row || !heldAsBefore(state, row, before)) || (still && !still(state))) return state;
     const hold_until = new Date(Date.now() + hold).toISOString(),
       next = (rows as BabyRecord[]).reduce((built, row, at) => addMutation(built, { id: ids[at], generation: state.bootstrap!.generation, type: "delete", record: row, hold_until,

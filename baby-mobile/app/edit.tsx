@@ -484,8 +484,12 @@ export default function Edit() {
           loaded.current = true;
           // Add's Photo goes straight to her photos (#989). A draft she left is opened as it was, without asking again.
           // A moment takes several at once, as many as Today has room for when they're going there.
-          if (!milestoneForm && (params.photo || entryMode === "photo") && !restored.current && !d.existing) void (arrived.current ?? Promise.resolve()).then(() => {
-            if (active && !retired.current) void choose("photo", { limit: entryMode === "photo" ? photoCap(d!) : !params.moment ? 1 : params.today ? Math.min(8, Math.max(1, roomOnToday(b.latest(), params.child ?? ""))) : 8 });
+          // A log's Add a photo (its long press) opens them on a saved diaper, spit-up or bottle, as its Choose photos does: a
+          // parent's, onto the draft she left if there is one, with room for what that holds (`photoRoom`).
+          const adding = !!params.photo && !!d.existing && logAlbum(d) && (d.kind !== "feeding" || d.data.method === "bottle")
+            && addsDiaperPhotos(b.state.bootstrap, b.records.find((row) => row.id === d!.id)?.space_id ?? d.space_id);
+          if (!milestoneForm && ((params.photo || entryMode === "photo") && !restored.current && !d.existing || adding)) void (arrived.current ?? Promise.resolve()).then(() => {
+            if (active && !retired.current) void choose("photo", { limit: adding ? photoCap(d!) : entryMode === "photo" ? photoCap(d!) : !params.moment ? 1 : params.today ? Math.min(8, Math.max(1, roomOnToday(b.latest(), params.child ?? ""))) : 8 });
           });
         }
       } catch (e) {

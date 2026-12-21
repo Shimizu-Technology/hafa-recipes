@@ -231,3 +231,13 @@ describe("under a day's header on Stats' logs (#6)", () => {
     expect(renderer!.root.findByType("Row" as never).props.icon).toBe("care:baby-bottle-outline");
   });
 });
+
+it("puts its pressable row in a long-press menu when given one, opening the entry's page, and never with its own tap", async () => {
+  const menu = vi.fn(() => "menu"), record = row("diaper", { type: "wet" }, "Diaper");
+  await act(async () => { renderer = create(<RecordRow record={record} now={now} menu={menu} />); });
+  const props = renderer!.root.findByType("Row" as never).props as { title: string; menu?: (pressable: unknown) => unknown };
+  expect(props.menu!("pressable")).toBe("menu");
+  expect(menu).toHaveBeenCalledWith("pressable", { pathname: "/record/[id]", params: { id: "x" } }, props.title);
+  await act(async () => renderer!.update(<RecordRow record={record} now={now} menu={menu} onPress={() => undefined} />));
+  expect((renderer!.root.findByType("Row" as never).props as { menu?: unknown }).menu).toBeUndefined();
+});

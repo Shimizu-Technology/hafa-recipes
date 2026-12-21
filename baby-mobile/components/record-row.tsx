@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { eventKindName } from "../lib/events";
-import { router } from "expo-router";
+import { router, type Href } from "expo-router";
 import { PhotoPreview } from "./photo-preview";
 import type { BabyRecord, Kind, LocalFile } from "@/lib/models";
 import { kindName, kindWord } from "@/lib/models";
@@ -14,7 +14,7 @@ import { kickDetail } from "../lib/kicks";
 import { journalName, journalPreview } from "../lib/journal-title";
 import { clockIn, keyDate, recordDay } from "../lib/tracker";
 import { useBaby } from "@/lib/context";
-import { Text, View } from "react-native";
+import { Text, View, type PressableProps } from "react-native";
 import { Image } from "expo-image";
 import { Row, fonts, useColors, type IconName } from "./ui";
 import { SavedThumb } from "./saved-thumb";
@@ -73,7 +73,9 @@ function JournalThumb({ saved, waiting, onKnown, journalOnly, label }: {
 /** `now` lets a screen share one clock between rows and its summary so durations agree. */
 /** `onPress` replaces opening the entry, for a list that opens each one somewhere else (No child assigned opens its editor). */
 /** `underDay`: a log under its day's header on one baby's page, so it gives the time alone, without its day, kind or baby. */
-export function RecordRow({ record, pending = false, now, onPress, wrap, underDay }: { record: BabyRecord; wrap?: boolean; pending?: boolean; now?: Date; onPress?: () => void; underDay?: boolean }) {
+/** `menu` puts the row in a long-press menu (`RecordMenuRow`), which then opens `href` on a tap. */
+export function RecordRow({ record, pending = false, now, onPress, wrap, underDay, menu }: { record: BabyRecord; wrap?: boolean; pending?: boolean; now?: Date; onPress?: () => void; underDay?: boolean;
+  menu?: (row: ReactElement<PressableProps>, href: Href, title: string) => ReactNode }) {
   // Bumped once a thumbnail learns an item's type, so a file it reads isn't an image becomes "1 paper" and is passed by.
   const [, learned] = useState(0);
   const baby = useBaby(), bootstrap = baby.state.bootstrap, children = bootstrap?.children ?? [],
@@ -120,6 +122,7 @@ export function RecordRow({ record, pending = false, now, onPress, wrap, underDa
     .filter(Boolean)
     .join(" · ");
   if (record.kind === "source") return <SavedPostRow record={record} pending={pending} />;
+  const href = { pathname: "/record/[id]" as const, params: { id: record.id } };
   return (
     <Row
       title={title}
@@ -131,7 +134,8 @@ export function RecordRow({ record, pending = false, now, onPress, wrap, underDa
       leading={record.kind === "journal" || record.kind === "question" ? <DateBlock iso={record.occurred_at} /> : undefined}
       // Every journal row keeps the photo's width, with or without one (UI-07).
       thumb={savedPhoto || waitingPhoto ? <JournalThumb label={title} journalOnly={record.data.private_recovery} saved={savedPhoto} waiting={waitingPhoto} onKnown={() => learned((n) => n + 1)} /> : record.kind === "journal" ? null : undefined}
-      onPress={onPress ?? (() => router.push({ pathname: record.kind === "event" ? "/event/[id]" : "/record/[id]", params: { id: record.id } }))}
+      onPress={onPress ?? (() => router.push(href))}
+      menu={menu && !onPress ? (row) => menu(row, href, title) : undefined}
     />
   );
 }

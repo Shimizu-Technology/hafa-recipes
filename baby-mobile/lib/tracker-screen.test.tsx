@@ -54,8 +54,11 @@ vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => now }));
 vi.mock("@/components/more-logs", () => ({ MoreLogs: (props: any) => { mock.more.push(props); return "more-logs"; } }));
 vi.mock("@/components/quick-log", () => ({ QuickLog: (props: any) => { mock.quick.push(props); return "quick-log"; } }));
 vi.mock("@/components/tracker-day", () => import("../components/tracker-day"));
-// The long-press menu has its own tests (row-menu.test.tsx); here Day's rows are the plain row.
-vi.mock("../components/row-menu", async () => ({ TrackerLogRow: (await import("../components/tracker-day")).TimelineRow }));
+// The long-press menu has its own tests (row-menu.test.tsx); here a row with one draws the plain row inside it.
+vi.mock("../components/row-menu", async () => {
+  const { TimelineRow } = await import("../components/tracker-day");
+  return { TrackerLogRow: function TrackerLogRow(props: React.ComponentProps<typeof TimelineRow>) { return React.createElement(TimelineRow, props); } };
+});
 vi.mock("@/components/tracker-month", () => ({ TrackerMonth: "TrackerMonth" }));
 vi.mock("@/components/calendar-day", () => import("../components/calendar-day"));
 vi.mock("@/components/tracker-stats", () => import("../components/tracker-stats"));
@@ -650,6 +653,8 @@ describe("each view has its own things, once", () => {
       await onCalendar(logs(2));
       expect(view().props.value).toBe("month");
       expect(timeline().map((n) => n.props.record.id)).toEqual(["d1", "d0"]);
+      // Each with the long-press menu Day's own rows have.
+      expect(renderer!.root.findAll((n) => (n.type as { name?: string }).name === "TrackerLogRow").map((n) => n.props.record.id)).toEqual(["d1", "d0"]);
       expect(quiet()).toContain("Open this day");
       expect(renderer!.root.findAll((n) => String(n.type) === "HeaderIconButton")).toHaveLength(1);
     });

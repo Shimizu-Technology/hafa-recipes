@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord } from "@/lib/models";
+import { photoCount, waitingFiles } from "../lib/concerns";
 import { endSleepWithUndo, smallSpitUp } from "../lib/quick-undo";
 import { spitUpRoute } from "../lib/trackers";
 import { rowActions, type RowActionId } from "../lib/row-actions";
@@ -9,14 +10,19 @@ import { tap, useToast } from "./ui";
 import { useDeleteEntry } from "./delete-entry";
 import { ItemContextMenu, type ItemAction } from "./item-context-menu";
 import { TimelineRow } from "./tracker-day";
+import { RecordRow } from "./record-row";
 
-/** A Tracker Day row's long-press choices, built from `rowActions`, each through the path its own page uses. */
+/**
+ * A log row's long-press choices, built from `rowActions`, each through the path its own page uses: Tracker's day, the
+ * calendar's day, Care logs, Stats' details and Search. A row read from the API that this phone doesn't hold (Search)
+ * still deletes, as it was read (`useDeleteEntry`'s `known`).
+ */
 export function useRowMenu(record: BabyRecord, rows: readonly BabyRecord[], now: Date): ItemAction[] {
   const b = useBaby(), toast = useToast(), busy = useRef(false),
     held = b.records.some((one) => one.id === record.id),
     ids = rowActions(record, { bootstrap: b.state.bootstrap, owner: b.owner, rows, held, now }),
     // The editor's own Delete: it asks first, then deletes at once with Undo. Null if it can't find or delete the entry.
-    deletion = useDeleteEntry(ids.includes("delete") ? record.id : undefined, undefined, () => undefined);
+    deletion = useDeleteEntry(ids.includes("delete") ? record.id : undefined, undefined, () => undefined, undefined, record);
   /** Once at a time, however fast she taps; a failure says why. */
   const once = (work: () => Promise<void>) => () => {
     if (busy.current) return;
@@ -29,6 +35,9 @@ export function useRowMenu(record: BabyRecord, rows: readonly BabyRecord[], now:
     spit_up_small: { id: "spit_up_small", label: "Small spit-up", systemImage: "plus.circle", icon: "add-circle-outline", now: true, onPress: once(() => smallSpitUp(b, toast, record).then(() => tap("success"))) },
     spit_up_details: { id: "spit_up_details", label: "More details…", systemImage: "square.and.pencil", icon: "create-outline",
       onPress: () => router.push(spitUpRoute(record.child_id ?? undefined, undefined, record.id)) },
+    // The editor, with the photo picker opening once it's in (`params.photo`), as the entry's page's Add a photo.
+    add_photo: { id: "add_photo", label: photoCount(record, waitingFiles(b.state, record)) ? "Add or remove photos" : "Add a photo", systemImage: "camera", icon: "camera-outline",
+      onPress: () => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind, photo: "1" } }) },
     ...(deletion ? { delete: { id: "delete", label: deletion.title, systemImage: "trash" as const, icon: "trash-outline" as const, destructive: true, onPress: deletion.ask } } : {}),
   };
   const spitUp = ids.filter((id) => id.startsWith("spit_up_")).map((id) => made[id]!);
@@ -43,4 +52,10 @@ export function useRowMenu(record: BabyRecord, rows: readonly BabyRecord[], now:
 export function TrackerLogRow(props: Omit<Parameters<typeof TimelineRow>[0], "wrap"> & { rows: readonly BabyRecord[] }) {
   const actions = useRowMenu(props.record, props.rows, props.now);
   return <TimelineRow {...props} wrap={(row, href, title) => <ItemContextMenu href={href} title={title} actions={actions}>{row}</ItemContextMenu>} />;
+}
+
+/** A list's log row (Care logs, Stats' details, Search) with the same long-press menu. Anything with none taps as before. */
+export function RecordMenuRow({ rows, ...props }: Parameters<typeof RecordRow>[0] & { rows?: readonly BabyRecord[] }) {
+  const b = useBaby(), actions = useRowMenu(props.record, rows ?? b.records, props.now ?? new Date());
+  return <RecordRow {...props} menu={actions.length ? (row, href, title) => <ItemContextMenu href={href} title={title} actions={actions}>{row}</ItemContextMenu> : undefined} />;
 }

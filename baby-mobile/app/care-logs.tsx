@@ -6,7 +6,8 @@ import { useHistoryPage } from "../lib/use-history-page";
 import { careFilters } from "../lib/use-open-journal";
 import { Button, Copy, FilterChips, Grouped, Empty, Loading, Notice, QuietRow, Screen } from "@/components/ui";
 import { HeaderSearch } from "@/components/header-search";
-import { RecordRow } from "@/components/record-row";
+import { RecordMenuRow } from "../components/row-menu";
+import { DeleteQuestions } from "../components/record-menu";
 import { ChildFilter, everyBaby } from "@/components/child-filter";
 import { assignmentLabel } from "../lib/spaces";
 import { SyncStatus } from "@/components/sync-status";
@@ -44,6 +45,8 @@ function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string | nu
       <Stack.Screen options={headerActions(<CareActions />)} />
       <HeaderSearch value={q} onChange={setQ} placeholder="Search care logs" />
       <SyncStatus reserve />
+      {/* A log deleted from its long press that the other phone changed first asks here. */}
+      <DeleteQuestions />
       <ChildFilter scroll chosen={scoped} onChoose={scoped !== undefined ? (id) => router.setParams({ child: id || everyBaby }) : undefined} />
       {/* Several babies: whose logs these are, or that they're every baby's. The same line either way, so a chip moves nothing. */}
       {children.length > 1 && <Copy kind="small" tone="muted">{shownBaby ? `Care logs for ${assignmentLabel(shownBaby, b.state.bootstrap!)}.` : "Every baby’s care logs."}</Copy>}
@@ -69,7 +72,7 @@ function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string | nu
       {loading && !records.length ? <Loading label="Loading care logs…" /> : records.length ? (
         <Grouped separatorInset={72}>
           {records.map((r) => (
-            <RecordRow key={r.id} record={r} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === r.id)} />
+            <RecordMenuRow key={r.id} record={r} rows={records} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === r.id)} />
           ))}
         </Grouped>
       ) : (
