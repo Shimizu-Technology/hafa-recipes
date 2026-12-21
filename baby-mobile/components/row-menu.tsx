@@ -14,15 +14,18 @@ import { RecordRow } from "./record-row";
 
 /**
  * A log row's long-press choices, built from `rowActions`, each through the path its own page uses: Tracker's day, the
- * calendar's day, Care logs, Stats' details and Search. A row read from the API that this phone doesn't hold (Search)
- * still deletes, as it was read (`useDeleteEntry`'s `known`).
+ * calendar's day, Care logs, Stats' details and Search. A row this phone doesn't hold (a search result read from the
+ * API) has no Delete, as on Tracker: Delete reads the phone's own copy.
  */
 export function useRowMenu(record: BabyRecord, rows: readonly BabyRecord[], now: Date): ItemAction[] {
   const b = useBaby(), toast = useToast(), busy = useRef(false),
     held = b.records.some((one) => one.id === record.id),
-    ids = rowActions(record, { bootstrap: b.state.bootstrap, owner: b.owner, rows, held, now }),
+    // The row itself is in the timeline it's read against, so a feed timer only Search read (not held here) still counts
+    // as running, while the newer feeds around it still say one was left going.
+    timeline = rows.some((one) => one.id === record.id) ? rows : [record, ...rows],
+    ids = rowActions(record, { bootstrap: b.state.bootstrap, owner: b.owner, rows: timeline, held, now }),
     // The editor's own Delete: it asks first, then deletes at once with Undo. Null if it can't find or delete the entry.
-    deletion = useDeleteEntry(ids.includes("delete") ? record.id : undefined, undefined, () => undefined, undefined, record);
+    deletion = useDeleteEntry(ids.includes("delete") ? record.id : undefined, undefined, () => undefined, undefined, true);
   /** Once at a time, however fast she taps; a failure says why. */
   const once = (work: () => Promise<void>) => () => {
     if (busy.current) return;

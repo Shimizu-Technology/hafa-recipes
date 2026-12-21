@@ -48,10 +48,7 @@ export interface RowActionContext {
   owner: string;
   /** The rows around it, so a feed knows whether it's the one running. */
   rows: readonly BabyRecord[];
-  /**
-   * Whether `b.records` holds it. Finish sleep and a spit-up after it read the phone's own copy. Delete doesn't need it: a
-   * row read from the API (Search) is deleted as it was read, in its space as held now (`removeCares`' `unheld`).
-   */
+  /** Whether `b.records` holds it, which Delete, Finish sleep and a spit-up after it read (`useDeleteEntry`, `removeCares`). */
   held: boolean;
   now?: Date;
 }
@@ -70,14 +67,15 @@ function inProgress(record: BabyRecord, rows: readonly BabyRecord[], now: Date) 
  * (`deletable`), a spit-up after a feed as the feed page's (`FeedSpitUps`), Add a photo as the page's button (a diaper,
  * spit-up or bottle, the parents' own). Nothing for an event, a note or question, a recovered private photo, or anything
  * still being timed. A copy this phone holds only in part (`cache_partial`) gets nothing that writes or counts from the
- * row itself (Finish sleep, Add photo, Delete): its editor reads it whole first.
+ * row itself (Finish sleep, Add photo, Delete): its editor reads it whole first. One this phone doesn't hold (a search
+ * result) gets no Finish sleep, spit-up after it or Delete either: those read the phone's own copy.
  */
 export function rowActions(record: BabyRecord, { bootstrap, owner, rows, held, now = new Date() }: RowActionContext): RowActionId[] {
   if (!undoableDelete(record) || record.data.private_recovery || inProgress(record, rows, now)) return [];
   const caregiver = familySpaces(bootstrap).some((space) => space.id === record.space_id && space.role === "caregiver"),
     canEdit = recordMenuKeys(record, caregiver && !caregiverCanWrite(record.kind)).includes("edit"),
     whole = held && !record.cache_partial,
-    canDelete = !record.cache_partial && deletable(bootstrap, record, owner),
+    canDelete = whole && deletable(bootstrap, record, owner),
     photo = canEdit && !record.cache_partial && (record.kind === "diaper" || record.kind === "spit_up" || bottlePhotos(record))
       && addsDiaperPhotos(bootstrap, record.space_id);
   if (record.kind === "sleep" && !record.data.end_at) return [...(canEdit && whole ? ["finish_sleep" as const] : []), ...(canEdit ? ["edit" as const] : [])];

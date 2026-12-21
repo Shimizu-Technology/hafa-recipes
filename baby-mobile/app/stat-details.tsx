@@ -78,7 +78,7 @@ function Entries({ kind, range: opened, child, name, initial, part }: {
         <View accessible accessibilityRole="header" accessibilityLabel={`${day.title}, ${day.total.spoken}`}>
           <Copy numeric kind="label">{`${day.title} · ${day.total.text}`}</Copy>
         </View>
-        <Grouped>{day.rows.map(record => <RecordMenuRow key={record.id} record={record} rows={care.all} wrap underDay
+        <Grouped>{day.rows.map(record => <RecordMenuRow key={record.id} record={record} wrap underDay
           pending={b.state.outbox.some(m => m.type === "save" && m.record.id === record.id)} />)}</Grouped>
       </View>)}
       {rows.length > limit && <Button secondary title="Show older entries" onPress={() => show(limit + 40)} />}

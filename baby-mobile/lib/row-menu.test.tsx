@@ -51,9 +51,7 @@ vi.mock("../components/record-row", async () => {
   } };
 });
 import { RecordMenuRow, TrackerLogRow } from "../components/row-menu";
-import { DeleteQuestions } from "../components/record-menu";
 import { notDeleted } from "../components/delete-entry";
-import { withDeleteQuestion } from "./outbox";
 import { menuDismissMs } from "../components/item-context-menu";
 
 const now = new Date("2026-12-21T20:00:00.000Z"), at = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60_000).toISOString();
@@ -245,13 +243,8 @@ describe("a list's log row: Care logs, Stats' details and Search", () => {
     await act(async () => { renderer = create(<RecordMenuRow record={record} now={now} />); });
     return renderer!.root;
   }
-  const family = (generation = 1) => ({ ...scope.account.state.bootstrap, personal_space_id: "me",
-    spaces: [{ id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation, access_version: 1 }] });
-  const confirm = async (root: ReactTestRenderer["root"], label: string) => {
-    await choose(root, label);
-    const button = scope.alert.mock.calls[0][2].find((one: { text: string }) => one.text === "Delete entry");
-    await act(async () => { await button.onPress(); });
-  };
+  const family = () => ({ ...scope.account.state.bootstrap, personal_space_id: "me",
+    spaces: [{ id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }] });
   it("gives a care log the same menu, and opens it once on a plain tap, as before", async () => {
     setup([row("diaper", { type: "wet" })]);
     const root = await list(scope.account.records[0]);
@@ -267,32 +260,27 @@ describe("a list's log row: Care logs, Stats' details and Search", () => {
     await act(async () => { root.findByType("PressTarget" as React.ElementType).props.onPress(); });
     expect(scope.push).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "journal" } });
   });
-  it("deletes a search result this phone never held, as it was read, with Undo", async () => {
+  it("gives a search result this phone doesn't hold Edit and Add a photo, but no Delete", async () => {
     const b = setup([]), found = { ...row("diaper", { type: "wet" }, "juniper-found"), space_id: "fam", generation: 1 };
     b.state = { ...b.state, bootstrap: family() } as DeviceState;
     const root = await list(found);
-    expect(names(menuTree(root))).toEqual(["Edit", "Add a photo", { inline: ["Delete diaper"] }]);
-    await confirm(root, "Delete diaper");
-    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: found, hold_until: expect.any(String), label: "Diaper" })]);
-    expect(scope.toast).toHaveBeenCalledWith("Diaper deleted.", expect.objectContaining({ label: "Undo" }));
-    // The other phone changed it first: it comes back, and Still delete? asks, where DeleteQuestions is mounted.
-    const m = b.state.outbox[0] as Extract<Mutation, { type: "delete" }>;
-    b.state = withDeleteQuestion(b.state, m, { ...found, revision: 3, data: { type: "dirty" } });
-    await act(async () => { renderer!.update(<DeleteQuestions />); });
-    expect(renderer!.root.findAll((node) => (node.type as unknown) === "Button").map((one) => one.props.title)).toEqual(["Delete", "Keep"]);
+    expect(names(menuTree(root))).toEqual(["Edit", "Add a photo"]);
   });
-  it("says so when a search result can't be deleted, rather than closing as if it went", async () => {
-    // Read before her family's place changed (generation 1, held at 2 now), and one the API has since said was removed.
-    for (const [found, removed] of [[{ ...row("diaper", { type: "wet" }, "juniper-stale"), space_id: "fam", generation: 1 }, []],
-      [{ ...row("diaper", { type: "wet" }, "juniper-gone"), space_id: "fam", generation: 2 }, ["juniper-gone"]]] as const) {
-      scope.alert.mockReset(); scope.toast.mockReset();
-      const b = setup([]);
-      b.state = { ...b.state, bootstrap: family(2), removed: [...removed] } as DeviceState;
-      const root = await list(found);
-      await confirm(root, "Delete diaper");
-      expect(b.state.outbox).toEqual([]);
-      expect(scope.toast).toHaveBeenCalledExactlyOnceWith(notDeleted);
-      await act(async () => renderer!.unmount()); renderer = undefined;
-    }
+  it("gives a feed timer only Search read, still running, no menu, as on Tracker", async () => {
+    setup([]);
+    const running = { ...row("feeding", { method: "breast", actions: [{ id: "s", action: "start", at: at(10), side: "left" }] }, "juniper-running"), occurred_at: at(10) };
+    const root = await list(running);
+    expect(root.findAll((node) => (node.type as unknown) === "LinkMenu")).toHaveLength(0);
+  });
+  it("says so when a log goes before her Delete does, rather than closing as if it went", async () => {
+    const b = setup([row("diaper", { type: "wet" }, "juniper-diaper")]);
+    const root = await list(b.records[0]);
+    await choose(root, "Delete diaper");
+    // The other phone deleted it while she was asked.
+    b.state = { ...b.state, records: [] };
+    const button = scope.alert.mock.calls[0][2].find((one: { text: string }) => one.text === "Delete entry");
+    await act(async () => { await button.onPress(); });
+    expect(b.state.outbox).toEqual([]);
+    expect(scope.toast).toHaveBeenCalledExactlyOnceWith(notDeleted);
   });
 });

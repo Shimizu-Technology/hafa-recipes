@@ -72,7 +72,7 @@ function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string | nu
       {loading && !records.length ? <Loading label="Loading care logs…" /> : records.length ? (
         <Grouped separatorInset={72}>
           {records.map((r) => (
-            <RecordMenuRow key={r.id} record={r} rows={records} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === r.id)} />
+            <RecordMenuRow key={r.id} record={r} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === r.id)} />
           ))}
         </Grouped>
       ) : (

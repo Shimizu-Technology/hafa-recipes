@@ -30,6 +30,7 @@ it("gives each care log, older pages too, its long-press row, and asks a co-pare
   m.outbox = [{ type: "save", record: feed }];
   await act(async () => { renderer = create(<CareLogs />); });
   expect(all("DeleteQuestions")).toHaveLength(1);
-  expect(all("RecordMenuRow").map((n) => [n.props.record.id, n.props.pending, n.props.rows])).toEqual([
-    ["juniper-feed", true, m.records], ["juniper-older", false, m.records]]);
+  // No rows of its own: each is read against the phone's, so a newer feed than the page shows still counts.
+  expect(all("RecordMenuRow").map((n) => [n.props.record.id, n.props.pending, "rows" in n.props])).toEqual([
+    ["juniper-feed", true, false], ["juniper-older", false, false]]);
 });

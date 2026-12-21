@@ -8,6 +8,10 @@ import { diaperDetailsSlot, doorFor } from "./entry-shape";
 const scope = vi.hoisted(() => ({
   account: null as any, params: {} as Record<string, string>, dismiss: vi.fn(), back: vi.fn(), push: vi.fn(), toast: vi.fn(),
   alert: vi.fn(), pickPhotos: vi.fn(), camera: vi.fn(), permission: vi.fn(),
+  // As expo-router does: the route's params change, and a page mounted on it again reads them.
+  setParams: vi.fn((next: Record<string, string | undefined>) => {
+    scope.params = Object.fromEntries(Object.entries({ ...scope.params, ...next }).filter(([, value]) => value !== undefined)) as Record<string, string>;
+  }),
 }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", FlatList: "FlatList", TextInput: "TextInput", Modal: "Modal",
@@ -22,7 +26,7 @@ vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView",
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
 vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: () => () => {}, isFocused: () => true }), useLocalSearchParams: () => scope.params, Stack: { Screen: () => null },
-  router: { push: scope.push, dismissTo: scope.dismiss, back: scope.back, canGoBack: () => true } }));
+  router: { push: scope.push, dismissTo: scope.dismiss, back: scope.back, canGoBack: () => true, setParams: (next: Record<string, string | undefined>) => scope.setParams(next) } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `fixture-${++id}` }; });
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: (...args: unknown[]) => scope.pickPhotos(...args), launchCameraAsync: (...args: unknown[]) => scope.camera(...args),
@@ -473,6 +477,46 @@ describe("a log's Add a photo (its long press), on a saved entry", () => {
     await open({ id: "saved-diaper", kind: "diaper", photo: "1" });
     await arrive();
     expect(scope.pickPhotos).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens them once: the page mounted again on the same route doesn't open them again", async () => {
+    const record = saved("diaper", { type: "wet" });
+    family("parent", [record]);
+    await open({ id: record.id, kind: "diaper", photo: "1" });
+    await arrive();
+    expect(scope.pickPhotos).toHaveBeenCalledTimes(1);
+    expect(scope.params).toEqual({ id: record.id, kind: "diaper" });
+    await act(async () => renderer?.unmount());
+    await act(async () => { renderer = TestRenderer.create(<Edit />); });
+    await act(async () => { await scope.account.drain(); });
+    await arrive();
+    expect(scope.pickPhotos).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens nothing on a copy this phone holds only in part, with a draft she left or without", async () => {
+    const record = saved("diaper", { type: "wet" }), partial = { ...record, cache_partial: true };
+    // Cached in part: the page reads it whole, but the long press asked of the part.
+    const account = family("parent", [partial]);
+    account.api.record.mockResolvedValue(record);
+    await open({ id: record.id, kind: "diaper", photo: "1" });
+    await arrive();
+    await act(async () => renderer?.unmount()); renderer = undefined;
+    // A draft she left over a copy held in part.
+    family("parent", [partial], { [`record:${record.id}`]: { ...record, existing: true, files: [] } });
+    await open({ id: record.id, kind: "diaper", photo: "1" });
+    await arrive();
+    expect(scope.pickPhotos).not.toHaveBeenCalled();
+  });
+
+  it("opens nothing when she's become a caregiver since the page was drawn", async () => {
+    const record = saved("diaper", { type: "wet" }), account = family("parent", [record]),
+      parent = account.state, caregiver = { ...parent, bootstrap: { ...parent.bootstrap, spaces: parent.bootstrap.spaces.map((space: { id: string }) =>
+        space.id === "fam" ? { ...space, role: "caregiver" } : space) } };
+    // What the page drew from says parent; the account as it is now says caregiver.
+    account.latest = () => caregiver;
+    await open({ id: record.id, kind: "diaper", photo: "1" });
+    await arrive();
+    expect(scope.pickPhotos).not.toHaveBeenCalled();
   });
 
   it("adds to the draft she left for it, counting the photos already on that draft", async () => {

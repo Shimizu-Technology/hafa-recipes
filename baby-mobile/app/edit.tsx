@@ -485,11 +485,17 @@ export default function Edit() {
           // Add's Photo goes straight to her photos (#989). A draft she left is opened as it was, without asking again.
           // A moment takes several at once, as many as Today has room for when they're going there.
           // A log's Add a photo (its long press) opens them on a saved diaper, spit-up or bottle, as its Choose photos does: a
-          // parent's, onto the draft she left if there is one, with room for what that holds (`photoRoom`).
-          const adding = !!params.photo && !!d.existing && logAlbum(d) && (d.kind !== "feeding" || d.data.method === "bottle")
-            && addsDiaperPhotos(b.state.bootstrap, b.records.find((row) => row.id === d!.id)?.space_id ?? d.space_id);
+          // parent's, onto the draft she left if there is one, with room for what that holds (`photoRoom`). Her place in the
+          // family is read as it is now, past the reads above. Not while the phone's copy is held only in part, with a draft
+          // she left or without: the long press never offers it on one.
+          const held = liveState.records.find((row) => row.id === d!.id),
+            adding = !!params.photo && !!d.existing && logAlbum(d) && (d.kind !== "feeding" || d.data.method === "bottle")
+              && !held?.cache_partial && addsDiaperPhotos(liveState.bootstrap, held?.space_id ?? d.space_id);
           if (!milestoneForm && ((params.photo || entryMode === "photo") && !restored.current && !d.existing || adding)) void (arrived.current ?? Promise.resolve()).then(() => {
-            if (active && !retired.current) void choose("photo", { limit: adding ? photoCap(d!) : entryMode === "photo" ? photoCap(d!) : !params.moment ? 1 : params.today ? Math.min(8, Math.max(1, roomOnToday(b.latest(), params.child ?? ""))) : 8 });
+            if (!active || retired.current) return;
+            // Once: a remount (SpaceBoundary's, or Android bringing the page back after the picker) doesn't open it again.
+            if (adding) router.setParams({ photo: undefined });
+            void choose("photo", { limit: adding ? photoCap(d!) : entryMode === "photo" ? photoCap(d!) : !params.moment ? 1 : params.today ? Math.min(8, Math.max(1, roomOnToday(b.latest(), params.child ?? ""))) : 8 });
           });
         }
       } catch (e) {

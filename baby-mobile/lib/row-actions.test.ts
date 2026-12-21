@@ -52,16 +52,16 @@ describe("a Tracker row's long-press actions", () => {
     // A family moment or note is the parents' (#988): nothing, and notes aren't on this menu anyway.
     expect(ids(row("journal"), { bootstrap: boot("caregiver") })).toEqual([]);
   });
-  it("never offers Delete, Add a photo or Finish on a copy held only in part; one read from the API still deletes", () => {
+  it("never offers Delete, Add a photo or Finish on a copy held only in part, nor Delete or Finish on one this phone doesn't hold", () => {
     expect(ids(row("diaper", {}, { cache_partial: true }))).toEqual(["edit"]);
     expect(ids(row("sleep", {}, { cache_partial: true }))).toEqual(["edit"]);
-    // Not held here (a search result): deleted as it was read, and its photos added in the editor, which reads it first.
-    expect(ids(row("diaper"), { held: false })).toEqual(["edit", "add_photo", "delete"]);
+    // Not held here (a search result): no Delete, which reads the phone's copy; its photos are added in the editor, which reads it first.
+    expect(ids(row("diaper"), { held: false })).toEqual(["edit", "add_photo"]);
     expect(ids(row("sleep"), { held: false })).toEqual(["edit"]);
-    expect(ids(row("sleep", { end_at: minutesAgo(5) }), { held: false })).toEqual(["edit", "delete"]);
+    expect(ids(row("sleep", { end_at: minutesAgo(5) }), { held: false })).toEqual(["edit"]);
     // Nor a spit-up linked to it: the editor checks the link against the phone's own whole copy.
     expect(ids(row("feeding", { method: "bottle" }, { cache_partial: true }))).toEqual(["edit"]);
-    expect(ids(row("feeding", { method: "bottle" }), { held: false })).toEqual(["edit", "add_photo", "delete"]);
+    expect(ids(row("feeding", { method: "bottle" }), { held: false })).toEqual(["edit", "add_photo"]);
   });
   it("keeps Add a photo the parents': a caregiver's diaper, spit-up or bottle has none, as on its page", () => {
     for (const record of [row("diaper"), row("spit_up"), row("feeding", { method: "bottle" })])

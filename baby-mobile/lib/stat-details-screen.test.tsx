@@ -232,10 +232,13 @@ describe("the list (#6)", () => {
   });
 });
 
-it("gives each log its long-press row, read against the list's own logs, and asks a co-parent's Still delete? here", async () => {
+it("gives each log its long-press row, read against the phone's own logs, and asks a co-parent's Still delete? here", async () => {
   const poo = { id: "juniper-poo", kind: "diaper", child_id: "a", occurred_at: mock.params.start, data: { type: "both" } };
   mock.care.mockReturnValue({ read: true, all: [poo] });
   await act(async () => { screen = create(<StatDetails />); });
   expect(screen.root.findAll(n => String(n.type) === "DeleteQuestions")).toHaveLength(1);
-  expect(screen.root.find(n => String(n.type) === "RecordMenuRow").props).toMatchObject({ record: poo, rows: [poo], underDay: true });
+  const props = screen.root.find(n => String(n.type) === "RecordMenuRow").props;
+  expect(props).toMatchObject({ record: poo, underDay: true });
+  // Not the filtered list: a newer feed than the window shows still says a timer was left going.
+  expect("rows" in props).toBe(false);
 });
