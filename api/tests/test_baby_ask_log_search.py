@@ -151,6 +151,8 @@ async def test_a_first_log_dropped_only_as_a_last_resort_is_named(baby_api, monk
     monkeypatch.setattr(ask_tools, "RESULT_CHARS", 700)
     found = await search(baby_api, make_tools(question=QUESTION), query="Brandmil formula")
     assert found["all_shown"] is False and found["boundary_missing"] == ["brandmil"] and rare not in ids(found)
+    # The note fits too: adding it never pushes the result back over the limit.
+    assert ask_tools.output_chars(found) <= 700
     assert "boundary_missing" in TOOL_GUIDE and "earliest (or latest) you can see" in TOOL_GUIDE
 
 

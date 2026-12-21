@@ -697,15 +697,17 @@ def fit_logs(tools, result, terms, keep, cited_before):
     from app.domains.baby.chat import bounded
 
     found = result["entries"]
+    # Room for a boundary_missing list added afterwards, so the note never pushes the result back over the limit.
+    limit = RESULT_CHARS - 64 - sum(len(term) + 4 for term in terms)
     for chars in (300, 100):
-        if output_chars(result) <= RESULT_CHARS:
+        if output_chars(result) <= limit:
             return
         for item in found:
             if len(item["excerpt"]) > chars:
                 item.update(excerpt=bounded(item["excerpt"], terms, chars)[:chars], partial=True)
     for boundary in (False, True):
         for item in reversed(list(found)):
-            if output_chars(result) <= RESULT_CHARS:
+            if output_chars(result) <= limit:
                 return
             if (item["id"] in keep) == boundary:
                 found.remove(item)

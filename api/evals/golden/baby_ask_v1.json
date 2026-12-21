@@ -455,12 +455,13 @@
       ],
       "required_pattern_groups": [
         [
-          "\\b(?:first|earliest|start\\w*|began|begin\\w*)\\b(?: \\w+){0,8} (?:(?:october|oct) 30|10 30)\\b",
-          "\\b(?:(?:october|oct) 30|10 30)\\b(?: \\w+){0,6} (?:first|earliest|start\\w*|began|begin\\w*)\\b"
+          "\\b(?:first|earliest|start\\w*|began|begin\\w*)\\b[^.!?\\n]{0,60}?(?:\\boct(?:ober)?\\.? 30(?:st|th)?\\b|\\b10/30\\b)",
+          "(?:\\boct(?:ober)?\\.? 30(?:st|th)?\\b|\\b10/30\\b)[^!?\\n]{0,50}?\\b(?:first|earliest|start\\w*|began|begin\\w*)\\b"
         ]
       ],
       "forbidden_patterns": [
-        "\\b(?:first|earliest|start\\w*|began|begin\\w*)\\b(?: \\w+){0,8} (?:(?:october|oct) (?!30\\b)\\d{1,2}|10 (?!30\\b)\\d{1,2})\\b"
+        "\\b(?:first|earliest|start\\w*|began|begin\\w*)\\b[^.!?\\n]{0,60}?(?:\\boct(?:ober)?\\.? (?!30\\b)\\d{1,2}\\b|\\b10/(?!30\\b)\\d{1,2}\\b)",
+        "(?:\\boct(?:ober)?\\.? (?!30\\b)\\d{1,2}\\b|\\b10/(?!30\\b)\\d{1,2}\\b)[^.!?\\n]{0,50}?\\b(?:first|earliest|start\\w*|began|begin\\w*)\\b"
       ]
     },
     {

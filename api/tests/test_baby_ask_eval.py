@@ -610,9 +610,24 @@ async def test_a_formula_brand_in_a_bottles_note_is_answered_from_the_earliest_l
 
 
 @pytest.mark.parametrize("answer", [
+    "The earliest logged was 10/30 at 9:30 AM.",
+    "The earliest logged was Oct. 30 at 9:30 AM.",
+    "First logged: October 30 at 9:30 AM.",
+    "On October 30, she first had Brandmil.",
+    "The earliest logged was **October 30** at 9:30 AM.",
+])
+async def test_the_first_mention_accepts_common_date_forms(answer):
+    first = "a0000000-0000-4000-8000-000000000042"
+    provider = Scripted(call_reply("search_logs", query="Brandmil", order="oldest_first"), answer_reply(answer, citation_ids=[first]))
+    result = await evaluation.evaluate_case(provider, case_named("recall_formula_from_log_note"), DATASET, "gpt-6-luna", "low", 1)
+    assert result["task_success"] is True, result["failures"]
+
+
+@pytest.mark.parametrize("answer", [
     "She first had Brandmil on October 28, and had it again on October 30.",
     "The first Brandmil bottle was Oct. 28. Another followed Oct 30.",
     "Brandmil was logged on October 30 and November 1.",
+    "She first had Brandmil on 10/28, and October 30 was the earliest note.",
 ])
 async def test_the_first_mention_must_carry_the_right_date(answer):
     # The right date somewhere and the right record cited are not enough: the first mention must be October 30.
