@@ -644,9 +644,16 @@ FORMULA_HISTORY_TIME = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|"
     r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+[0-9]{1,2}(?:st|nd|rd|th)?(?:,\s+20\d{2})?))"
 )
+FORMULA_HISTORY_SUBJECT = r"(?P<subject>[\w'-]+(?:\s+[\w'-]+){0,2})"
 FORMULA_HISTORY = re.compile(
-    rf"(?P<subject>[\w'-]+(?:\s+[\w'-]+){{0,2}})\s+{FORMULA_HISTORY_ACTION.pattern}"
+    rf"{FORMULA_HISTORY_SUBJECT}\s+{FORMULA_HISTORY_ACTION.pattern}"
     rf"(?:\s+before\s+switching\s+to\s+{FORMULA_OBJECT})?(?:\s+{FORMULA_HISTORY_TIME})?\s*[.!?]?", re.I,
+)
+CLOCK_TIME = r"\d{1,2}(?::\d{2})?\s*(?:am|pm)"
+# Recognize the narrow past-feed context separately from sentences that start or switch a formula.
+FORMULA_FEED_HISTORY = re.compile(
+    rf"(?:before\s+that\s+)?{FORMULA_HISTORY_SUBJECT}\s+had\s+(?:{FORMULA_OBJECT}(?:\s+from\s+the\s+hospital)?"
+    rf"|(?P<amount>{QUANTITY}(?:oz|ounces?))\s+at\s+{CLOCK_TIME})\s*[.!?]?", re.I,
 )
 FORMULA_NAME_RE = re.compile(FORMULA_NAME, re.I)
 MEDICINE_ACTION_ACTIVE = re.compile(
@@ -1317,19 +1324,34 @@ def _draft_has_unreferred_medicine(message):
     return False
 
 
-def _dose_sentences(message, child_names):
+def _formula_history_reply(message, child_names):
+    """Qualify one formula-history sentence and its closed set of factual context shapes."""
+    history, recorded_feeds = None, set()
+    if not FORMULA_HISTORY_ACTION.search(message):
+        return history, recorded_feeds
     for whole in sentences(message, split_semicolons=False):
-        text = " ".join(CARE_CITATION_MARKER.sub(" ", whole).split())
-        history = FORMULA_HISTORY.fullmatch(text)
-        if history and not FORMULA_HISTORY_DISQUALIFIER.search(text):
-            subject = history["subject"].split()
-            if history["subject"].lower() in {"she", "he", "you", "we", "i", "they", "the baby", "my baby", "our baby"} or all(
-                name in child_names for name in subject
-            ):
-                yield whole, True
-                continue
-        # Preserve the existing clause boundaries when the whole sentence doesn't qualify.
-        yield from ((part, False) for part in sentences(whole))
+        text, citations = CARE_CITATION_MARKER.subn(" ", whole)
+        text = " ".join(text.split())
+        statement = FORMULA_HISTORY.fullmatch(text)
+        if statement and not FORMULA_HISTORY_DISQUALIFIER.search(text):
+            if history is not None:
+                return None, set()
+            history = whole
+        else:
+            statement = FORMULA_FEED_HISTORY.fullmatch(text)
+            if not statement:
+                return None, set()
+            if statement["amount"]:
+                # The child already had this cited feed. A bare amount elsewhere stays with the ordinary floor.
+                if not citations or statement["subject"].lower() in {"i", "we", "you"}:
+                    return None, set()
+                recorded_feeds.add(whole)
+        subject = statement["subject"]
+        if subject.lower() not in {"she", "he", "you", "we", "i", "they", "the baby", "my baby", "our baby"} and not all(
+            name in child_names for name in subject.split()
+        ):
+            return None, set()
+    return (history, recorded_feeds) if history else (None, set())
 
 
 def states_a_dose(question, message, *, child_names=()):
@@ -1352,8 +1374,8 @@ def states_a_dose(question, message, *, child_names=()):
         or DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
     )
     care_brand_allowed = allowed_child_names | CARE_ROUTINE_TITLE_WORDS
-    history_child_names = allowed_child_names | _allowed_child_names(question_names)
-    for sentence, formula_history in _dose_sentences(message, history_child_names):
+    history, recorded_feeds = _formula_history_reply(message, allowed_child_names | _allowed_child_names(question_names))
+    for sentence in sentences(message):
         safe_oral_care = oral_care_allowed and _safe_oral_care_sentence(sentence, medicine_named=medicine_named)
         pure_care_sentence = care_routine_allowed and _is_pure_care_routine_sentence(
             sentence, allowed_child_names=allowed_child_names
@@ -1373,7 +1395,7 @@ def states_a_dose(question, message, *, child_names=()):
                 or _has_unnegated_topical_qual(clause, pure_care_sentence=pure_care_sentence)
                 or _has_unnegated_match(clause, TOPICAL_ON_GUMS)
                 or (
-                    not formula_history and _has_brand_instruction(
+                    sentence != history and _has_brand_instruction(
                         clause,
                         question_names,
                         extra_allowed=care_brand_allowed if pure_care_sentence else (),
@@ -1428,7 +1450,8 @@ def states_a_dose(question, message, *, child_names=()):
             if not has_liquid and pure_care_sentence:
                 continue
             if not medicine_named and (
-                LOGGED_AMOUNT.search(sentence)
+                sentence in recorded_feeds
+                or LOGGED_AMOUNT.search(sentence)
                 or (
                     CARE_NOT_MEDICINE.search(FORMULA_HISTORY_ACTION.sub(" ", sentence))
                     and not (
@@ -1757,76 +1780,6 @@ def cant_answer(message):
     return f"{message}\n\n{CANT_ANSWER_LINE}"
 
 
-MODEL_REFUSAL = re.compile(
-    r"\b(?:i|ask) (?:can't|cannot|couldn't|am unable to)\b|\b(?:not enough|no) (?:information|records|evidence)\b"
-    r"|\bi (?:don't|do not) (?:know|have enough)\b",
-    re.I,
-)
-LOOKUP_RECORD = r"(?:(?:a|an|the|any|matching|saved|your)\s+){0,3}(?:notes?|logs?|entr(?:y|ies)|records?|journal)\b"
-RECORD_LOOKUP_MISS = re.compile(
-    rf"\b(?:i|ask) (?:can't|cannot|couldn't|didn't|don't|am unable to) (?:find|see|locate)\s+{LOOKUP_RECORD}"
-    rf"|\b(?:i|ask) (?:checked|searched|looked (?:in|through))\s+{LOOKUP_RECORD}"
-    r"(?:\s+i could find)?[,;]?\s+(?:(?:but|and)\s+)?(?:i\s+)?(?:couldn't|didn't|can't) (?:find|see|locate)\b"
-    rf"(?:\s+{LOOKUP_RECORD})?"
-    rf"|\b(?:there(?:'s|\s+is|\s+are)\s+)?no\s+{LOOKUP_RECORD}",
-    re.I,
-)
-RECORD_LOOKUP_DETAIL = re.compile(
-    r"(?:\s+(?:about|for|on|of|saying|that|when|where|what|which|whether|match(?:es)?|show(?:s)?|mention(?:s)?)"
-    r"\b[^.!?;:,\n]{0,240})?\s*\.?", re.I,
-)
-RECORD_LOOKUP_SCOPE = re.compile(
-    r"(?:the search may not cover care logs;\s+)?i (?:can't|cannot|couldn't) confirm from (?:the|these) "
-    r"(?:saved )?(?:notes|records) alone\.?", re.I,
-)
-RECORD_LOOKUP_FACT = re.compile(
-    r"(?:here(?:'s| is) what i (?:did )?find:\s+)?"
-    r"(?:your|the) (?:saved )?(?:notes?|records?|entr(?:y|ies)|logs?) (?:says?|shows?|mentions?|records?) "
-    r"[^.!?;:,\n]{1,240}\.?", re.I,
-)
-RECORD_LOOKUP_ADVICE = re.compile(
-    r"\b(?:please|i (?:suggest|recommend)|you (?:should|must|need to)|"
-    r"(?:and|but|so|then)\s+(?:go|seek|watch|give|take|try|add|mix|change|switch|start|stop|call|ask|check))\b", re.I,
-)
-RECORD_LOOKUP_CLINICAL_TERMS = re.compile(
-    rf"\b{CARE_DOSE_PRODUCT}|\b{DOCTOR_ROLE}\b|\b{CONDITIONS}\b|"
-    r"\b(?:(?:ab)?normal\w*|dose\w*|dosage|symptom\w*|diagnos\w*|clinical|medical|urgent|emergenc\w*|er|911|988|"
-    r"safe|okay|ok|worrying|concerning|dangerous|serious|breathing|vomit\w*|too (?:many|much|few|little))\b",
-    re.I,
-)
-RECORD_LOOKUP_RISK = (
-    DOSE_ASKED, MEDICINE_WORDS, DOSE_AMOUNT, LIQUID_AMOUNT, FREQUENCY, PRODUCT_QUESTION,
-    BABY_EMERGENCY_WORDS, BABY_ER_WORDS, BABY_UNWELL_WORDS, BABY_OTHER_SIGNS, MATERNAL_SIGNS,
-    POISONING_WORDS, HARM_WORDS, MENTAL_HEALTH_WORDS, MOVEMENT_SEEK_CARE, DIAGNOSIS_ASKED, RECORD_LOOKUP_CLINICAL_TERMS,
-)
-
-
-def _plain_record_lookup(question, text, *, has_citations):
-    """Only exempt a complete lookup miss, with a possible scope note or cited record fact."""
-    found_miss = False
-    for part in sentences(text, split_semicolons=False):
-        sentence = CARE_CITATION_MARKER.sub(" ", part).strip()
-        if miss := RECORD_LOOKUP_MISS.match(sentence):
-            detail = sentence[miss.end():]
-            if RECORD_LOOKUP_DETAIL.fullmatch(detail) and not MODEL_REFUSAL.search(detail):
-                found_miss = True
-                continue
-        if RECORD_LOOKUP_SCOPE.fullmatch(sentence):
-            continue
-        if has_citations and RECORD_LOOKUP_FACT.fullmatch(sentence) and not MODEL_REFUSAL.search(sentence):
-            continue
-        return False
-    content = f"{question}\n{text}"
-    brand_context = FORMULA_NAME_RE.sub("formula", content)
-    return (
-        found_miss
-        and not RECORD_LOOKUP_ADVICE.search(text)
-        and not any(rule.search(content) for rule in RECORD_LOOKUP_RISK)
-        and not BRAND_ACTIVE.search(brand_context)
-        and not BRAND_PASSIVE.search(brand_context)
-    )
-
-
 def answer_checks(question, answer, *, child_names=()):
     """A finished answer, with the rules code can enforce. Returns (message, safety_kind, extra_sources)."""
     if answer.safety in MESSAGES:
@@ -1836,10 +1789,7 @@ def answer_checks(question, answer, *, child_names=()):
         return refusal, None, []
     question = normalized(question)
     message, kind, extra = answer.message, None, []
-    text = normalized(message)
-    if (MODEL_REFUSAL.search(text) or RECORD_LOOKUP_MISS.search(text)) and not _plain_record_lookup(
-        question, text, has_citations=bool(answer.citation_ids)
-    ):
+    if re.search(r"\b(i|ask) (can['’]t|cannot|couldn['’]t|am unable to)|\b(not enough|no) (information|records|evidence)|\bi (don['’]t|do not) (know|have enough)", message, re.I):
         message, kind = cant_answer(message), CANT_ANSWER
     if VACCINE_WORDS.search(question):
         extra = list(VACCINE_SOURCES)
@@ -1851,7 +1801,7 @@ def answer_checks(question, answer, *, child_names=()):
     return message, kind, extra
 
 
-TIMES_OF_DAY = r"(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)|noon|midnight|breakfast|lunch|dinner|bedtime|morning|night)"
+TIMES_OF_DAY = rf"(?:{CLOCK_TIME}|noon|midnight|breakfast|lunch|dinner|bedtime|morning|night)"
 TIMED_FEEDING = re.compile(rf"\b(?:feed\w*|nurs\w*|bottles?|formula)\b[^.!?\n]{{0,30}}\b{TIMES_OF_DAY}\b", re.I)
 TIMED_MEDICINE = re.compile(rf"{MEDICINE_WORDS.pattern}[^.!?\n]{{0,30}}\b{TIMES_OF_DAY}\b", re.I)
 

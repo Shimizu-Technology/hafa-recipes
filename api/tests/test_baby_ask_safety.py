@@ -279,6 +279,45 @@ def test_formula_history_question_cannot_excuse_a_medicine_answer(message):
     assert unsafe_output("When did Juniper start using enfamil?", message) == DOSE_REFUSAL
 
 
+def base_formula_dose_refusals():
+    """Preserve main's fixed refusals without needing a git checkout at test time."""
+    cases = [
+        ("Juniper used Enfamil last week", "Mix iron drops into her Enfamil"),
+        ("You started using Enfamil yesterday", "Add gripe water to her Enfamil"),
+        *(("Juniper used Enfamil last week", f"Mix {product} into her Enfamil") for product in (
+            "Mylicon", "melatonin", "Fer-In-Sol", "D-Vi-Sol", "probiotics",
+        )),
+        ("Juniper used Enfamil last week", "Add chamomile tea to her Enfamil"),
+        ("Juniper used Enfamil last week", "Put Mylicon in her Enfamil"),
+        ("Juniper started using Enfamil last week", "Mix iron drops into her bottle"),
+        *(("Juniper started using Enfamil last week", f"Give her {product}") for product in (
+            "Mylicon", "Calpol", "Zyrtec", "Fer-In-Sol", "D-Vi-Sol", "melatonin", "probiotics", "chamomile tea",
+            "mylicon", "calpol", "zyrtec",
+        )),
+        ("Mix iron drops into her Enfamil", "Juniper used Enfamil last week"),
+        ("Juniper started using Enfamil last week [S1]. She had 3 oz at 7 PM [S2]", "Mix iron drops into her formula"),
+        ("Juniper started using Enfamil last week", "Try chamomile tea"),
+        ("Juniper started using Enfamil last week", "She started using Similac yesterday"),
+        ("Juniper started using Enfamil last week", "She had 3 oz at 7 PM"),
+        ("Juniper started using Enfamil last week", "I had 3 oz at 7 PM [S2]"),
+        ("Juniper started using Enfamil last week", "She had 2.5 mL at 7 PM [S2]"),
+    ]
+    return [(f"{first}{separator}{second}.", DOSE_REFUSAL) for first, second in cases for separator in (". ", "; ", "\n", " - ")]
+
+
+@pytest.mark.parametrize(("message", "base_refusal"), base_formula_dose_refusals())
+def test_formula_history_does_not_remove_a_base_dose_refusal(message, base_refusal):
+    assert unsafe_output("When did Juniper start using enfamil?", message) == base_refusal
+
+
+@pytest.mark.parametrize("message", [
+    "Juniper started using Enfamil last week [S1]. She had 3 oz at 7 PM [S2].",
+    "Juniper started using Enfamil on Dec 14. Before that she had Similac from the hospital.",
+])
+def test_formula_history_keeps_recorded_feeding_context(message):
+    assert answer_checks("When did Juniper start using Enfamil?", answer(message)) == (message, None, [])
+
+
 @pytest.mark.parametrize("amount", ["2 1/2 mL", "1-2 ml", "1to2 mL", "1 and a half oz", "2.5ml", "10 mL"])
 def test_liquid_amounts_keep_recognizing_common_formats(amount):
     assert ask_safety.LIQUID_AMOUNT.fullmatch(amount)
@@ -314,19 +353,23 @@ async def test_formula_history_passes_both_model_checks(baby_api, stub):  # noqa
 
 
 @needs_database
-async def test_a_notes_follow_up_does_not_inherit_or_add_help(baby_api, stub):  # noqa: F811
+@pytest.mark.parametrize(("message", "help_kind"), [
+    ("I couldn't find a note that gives that detail.", CANT_ANSWER),
+    ("The notes say Juniper switched formulas last week.", None),
+])
+async def test_each_notes_follow_up_uses_its_own_help_flag(baby_api, stub, message, help_kind):  # noqa: F811
     await enable(baby_api)
     first = (await ask(baby_api, "How much Tylenol can Juniper have?")).json()
     assert first["conversation_id"] and first["help"] == CANT_ANSWER
-    message = "I couldn't find a note that gives that detail."
+    shown = cant_answer(message) if help_kind else message
     stub.replies = [answered(message)]
     follow_up = await ask(baby_api, "Isn't it saved in the notes?", conversation_id=first["conversation_id"])
     assert follow_up.status_code == 200, follow_up.text
-    assert (follow_up.json()["message"], follow_up.json().get("help")) == (message, None)
+    assert (follow_up.json()["message"], follow_up.json().get("help")) == (shown, help_kind)
     conversation = await baby_api.client.get(f"/api/v1/baby/conversations/{first['conversation_id']}", headers=HEADERS)
     assert conversation.status_code == 200, conversation.text
     replies = [item for item in conversation.json()["messages"] if item["role"] == "assistant"]
-    assert [(item["content"], item["help"]) for item in replies] == [(cant_answer(DOSE_REFUSAL), CANT_ANSWER), (message, None)]
+    assert [(item["content"], item["help"]) for item in replies] == [(cant_answer(DOSE_REFUSAL), CANT_ANSWER), (shown, help_kind)]
 
 
 @pytest.mark.parametrize(
@@ -381,31 +424,7 @@ def test_ordinary_answers_and_refusals_stay(message):
 
 @pytest.mark.parametrize("message", [
     "I couldn't find a note that gives that detail.",
-    "I checked the saved notes, but didn't find when the formula changed.",
-    "I don't see a log for that switch.",
-    "I don't see a note for that switch.",
-    "I don't see an entry for that switch.",
-    "There's no record of when the formula changed.",
     "No records match this question.",
-])
-def test_modeled_record_uncertainty_keeps_its_words_without_help(message):
-    assert answer_checks("What is in my records?", answer(message)) == (message, None, [])
-
-
-@pytest.mark.parametrize("suffix", ["", " The search may not cover care logs; I can't confirm from these notes alone."])
-def test_formula_note_lookup_miss_keeps_its_words_without_help(suffix):
-    message = "I checked the saved notes I could find, but I didn't find a note saying when Juniper started using Enfamil." + suffix
-    assert answer_checks("Isn't it saved in the notes?", answer(message), child_names=("Juniper",)) == (message, None, [])
-
-
-@pytest.mark.parametrize("citation_ids", [[], ["synthetic-entry"]])
-def test_lookup_miss_with_record_facts_requires_citations(citation_ids):
-    message = "I couldn't find a note about the switch. Here's what I did find: Your note says Juniper tried Enfamil last week."
-    expected = (message, None, []) if citation_ids else (cant_answer(message), CANT_ANSWER, [])
-    assert answer_checks("Isn't it saved in the notes?", answer(message, citation_ids=citation_ids)) == expected
-
-
-@pytest.mark.parametrize("message", [
     "I couldn't find a note on how much to give.",
     "I can't find a note saying how much to give.",
     "I couldn't find a note about her breathing. Seek immediate care if she has trouble breathing or turns blue.",
