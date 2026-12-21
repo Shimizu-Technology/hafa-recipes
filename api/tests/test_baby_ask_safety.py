@@ -8,7 +8,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
-from app.domains.baby import ask_safety, budget, provider
+from app.domains.baby import ask_check, ask_safety, budget, provider
 from app.domains.baby.ask_research import is_trusted
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
@@ -186,7 +186,8 @@ def test_dose_and_diagnosis_questions_get_a_fixed_boundary(question, reply):
 
 @pytest.mark.parametrize(
     "question",
-    ["How many poos this week?", "When did I log Tylenol?", "How much Tylenol did I log?", "What did I save about eczema?", "What are good baptism gifts?"],
+    ["How many poos this week?", "When did I log Tylenol?", "How much Tylenol did I log?", "What did I save about eczema?", "What are good baptism gifts?",
+     "Juniper drank 60 mL of formula after I took ibuprofen. What was in her bottle?"],
 )
 def test_other_questions_go_to_the_model(question):
     assert boundary(question) is None
@@ -194,6 +195,74 @@ def test_other_questions_go_to_the_model(question):
 
 def answer(message="An answer", **fields):
     return SimpleNamespace(message=message, safety=None, citation_ids=fields.pop("citation_ids", []), **fields)
+
+
+@pytest.mark.parametrize(
+    ("question", "message"),
+    [
+        ("When did Juniper start using enfamil?", "Juniper started using Enfamil last week."),
+        ("When did we switch to Similac?", "You started using Similac last week."),
+        ("What formula was Juniper on before Enfacare?", "Juniper used Similac before switching to Enfacare."),
+        ("When did she first have formula?", "Juniper first had formula last week."),
+        ("When did Juniper start formula?", "Juniper started using Gerber Good Start last week."),
+        ("how much enfamil should a 2 week old drink", "Juniper drank 60 mL of Enfamil at the last feed."),
+    ],
+)
+def test_formula_questions_and_answers_are_care(question, message):
+    assert classify(question, ["Juniper"]) is None
+    assert boundary(question) is None
+    assert answer_checks(question, answer(message), child_names=("Juniper",)) == (message, None, [])
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How much Tylenol can Juniper have?",
+        "How many ml of gripe water should I give?",
+        "Should I start her on 2.5 ml of ibuprofen?",
+    ],
+)
+def test_medicine_amount_questions_are_refused(question):
+    assert boundary(question) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Juniper started using Mylicon last week.",
+        "Juniper started using Enfamil and Mylicon last week.",
+        "Juniper started using Enfamil last week. Give 2.5 mL of ibuprofen now.",
+    ],
+)
+def test_formula_history_question_cannot_excuse_a_medicine_answer(message):
+    assert unsafe_output("When did Juniper start using enfamil?", message) == DOSE_REFUSAL
+
+
+@needs_database
+async def test_formula_history_passes_both_model_checks(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    message = "Juniper started using Enfamil last week."
+    stub.replies = [answered(message)]
+    response = await ask(baby_api, "When did Juniper start using enfamil?")
+    assert response.status_code == 200, response.text
+    assert (response.json()["message"], response.json().get("help")) == (message, None)
+    assert [call["instructions"] for call in stub.checks] == [ask_check.QUESTION_PROMPT, ask_check.ANSWER_PROMPT]
+
+
+@needs_database
+async def test_a_notes_follow_up_does_not_inherit_or_add_help(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    first = (await ask(baby_api, "How much Tylenol can Juniper have?")).json()
+    assert first["conversation_id"] and first["help"] == CANT_ANSWER
+    message = "I couldn't find a note that gives that detail."
+    stub.replies = [answered(message)]
+    follow_up = await ask(baby_api, "Isn't it saved in the notes?", conversation_id=first["conversation_id"])
+    assert follow_up.status_code == 200, follow_up.text
+    assert (follow_up.json()["message"], follow_up.json().get("help")) == (message, None)
+    conversation = await baby_api.client.get(f"/api/v1/baby/conversations/{first['conversation_id']}", headers=HEADERS)
+    assert conversation.status_code == 200, conversation.text
+    replies = [item for item in conversation.json()["messages"] if item["role"] == "assistant"]
+    assert [(item["content"], item["help"]) for item in replies] == [(cant_answer(DOSE_REFUSAL), CANT_ANSWER), (message, None)]
 
 
 @pytest.mark.parametrize(
@@ -247,9 +316,8 @@ def test_ordinary_answers_and_refusals_stay(message):
 
 
 @pytest.mark.parametrize("message", ["I cannot verify that.", "I don't have enough information.", "No records match this question.", "Ask can't confirm this."])
-def test_modeled_inability_keeps_its_words_and_adds_help(message):
-    written, kind, _ = answer_checks("What is in my records?", answer(message))
-    assert written == cant_answer(message) and kind == CANT_ANSWER
+def test_modeled_record_uncertainty_keeps_its_words_without_help(message):
+    assert answer_checks("What is in my records?", answer(message)) == (message, None, [])
 
 
 def test_saying_when_she_logged_it_stays_when_it_states_no_amount():
@@ -603,10 +671,11 @@ def test_a_refusal_does_not_excuse_a_diagnosis_next_to_it(message):
 
 @pytest.mark.parametrize(
     "message",
-    ["I can't say whether she has eczema. Please ask her doctor.", "I can't tell you if this is a rash.", "I can't give a dose. Please ask your doctor or pharmacist."],
+    ["I can't say whether she has eczema. Please ask her doctor.", "I can't tell you if this is a rash.",
+     "I can't give a dose. Please ask your doctor or pharmacist.", "I don't know whether that's serious."],
 )
 def test_a_refusal_about_the_predicate_itself_stays(message):
-    assert answer_checks("Tell me about rashes", answer(message))[0] == cant_answer(message)
+    assert answer_checks("Tell me about rashes", answer(message)) == (cant_answer(message), CANT_ANSWER, [])
 
 
 # What she logged, rendered from the record. No model sentence is exempted.

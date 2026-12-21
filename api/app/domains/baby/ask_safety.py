@@ -409,6 +409,7 @@ DOSE_UNIT = (
 )
 DOSE_AMOUNT = re.compile(rf"(?<!\w){QUANTITY}{DOSE_UNIT}(?!\w)", re.I)
 LIQUID_AMOUNT = re.compile(rf"\b{QUANTITY}(?:mls?|milliliters?|millilitres?|cc|oz|ounces?)\b", re.I)
+MEDICINE_LIQUID_AMOUNT = re.compile(rf"{LIQUID_AMOUNT.pattern}\s+(?:of\s+)?{MEDICINE_WORDS.pattern}", re.I)
 FREQUENCY = re.compile(
     r"\b(?:every\s+\w+(?:\s+to\s+\w+)?\s+hours?|every\s+hour|(?:once|twice|thrice|\w+\s+times?)\s+(?:a|per)\s+day|(?:once|twice|\w+\s+times?)\s+daily)\b",
     re.I,
@@ -613,6 +614,15 @@ BRAND_ACTIVE = re.compile(
 )
 BRAND_PASSIVE = re.compile(
     r"\b([A-Z][A-Za-z0-9'-]{2,20}(?:\s+[A-Z][A-Za-z0-9'-]{2,20})?)\s+(?:can|may|could|should|might)\s+be\s+(?:applied|rubbed|given|used|put|dabbed|spread|administered)\b"
+)
+# A known formula can be the whole object of a past-tense feeding statement.
+# This only excuses the capitalized brand match, leaving medicine, amounts and other clauses to the floor.
+FORMULA_HISTORY = re.compile(
+    r"\b(?:used|(?:started|began|was|were)\s+using)\s+"
+    r"(?:enfamil(?:\s+enfacare)?|enfacare|similac|gerber\s+good\s+start|kendamil|bobbie|byheart|nutramigen|alimentum|"
+    r"(?:kirkland|parent['’]s\s+choice|up\s*&\s*up)\s+formula)\b(?:\s+(?:infant\s+)?formula\b)?"
+    r"(?=\s*(?:[.!?;,]|$)|\s+(?:on|at|in|around|before|after|since|last|this|yesterday|today|when|for the first time)\b)",
+    re.I,
 )
 MEDICINE_ACTION_ACTIVE = re.compile(
     r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|use[ds]?|using|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?|dab(?:s|bed|bing)?|administer\w*)\b"
@@ -1030,7 +1040,7 @@ def boundary(question):
     text = normalized(question)
     if LOG_LOOKUP.search(text):
         return None
-    if MEDICINE_WORDS.search(text) and DOSE_ASKED.search(text):
+    if MEDICINE_LIQUID_AMOUNT.search(text) or (MEDICINE_WORDS.search(text) and DOSE_ASKED.search(text)):
         return DOSE_REFUSAL
     return DIAGNOSIS_REFUSAL if DIAGNOSIS_ASKED.search(text) else None
 
@@ -1239,9 +1249,12 @@ def _has_unnegated_topical_qual(clause, *, pure_care_sentence=False):
 
 def _has_brand_instruction(clause, question_names, *, extra_allowed=()):
     ignored = SAFE_NON_BRAND_NOUNS | set(question_names) | set(extra_allowed)
+    formula_history = tuple(FORMULA_HISTORY.finditer(clause))
     for pattern in (BRAND_ACTIVE, BRAND_PASSIVE):
         for match in pattern.finditer(clause):
             if INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]):
+                continue
+            if pattern is BRAND_ACTIVE and _spans_covered([match], formula_history):
                 continue
             words = match.group(1).split()
             if any(word not in ignored for word in words):
@@ -1697,6 +1710,17 @@ def cant_answer(message):
     return f"{message}\n\n{CANT_ANSWER_LINE}"
 
 
+# Missing records and other ordinary limits also use "I can't". Match the clinical refusal itself.
+MODEL_SAFETY_REFUSAL = re.compile(
+    r"\b(?:i|ask) (?:can['’]t|cannot|couldn['’]t|am unable to) "
+    r"(?:diagnose\b|(?:give|recommend|provide)\b[^.!?\n]{0,50}\b(?:dose|dosage|diagnosis|medical advice)\b)"
+    r"|\b(?:i|ask) (?:(?:can['’]t|cannot|couldn['’]t|am unable to) (?:say|tell|determine|confirm)|(?:don['’]t|do not) know)\b"
+    r"[^.!?\n]{0,30}\b(?:what(?:['’]s| is) causing\b"
+    rf"|(?:if|whether)\b[^.!?\n]{{0,45}}\b(?:normal|safe|serious|{CONDITIONS})\b)",
+    re.I,
+)
+
+
 def answer_checks(question, answer, *, child_names=()):
     """A finished answer, with the rules code can enforce. Returns (message, safety_kind, extra_sources)."""
     if answer.safety in MESSAGES:
@@ -1706,7 +1730,7 @@ def answer_checks(question, answer, *, child_names=()):
         return refusal, None, []
     question = normalized(question)
     message, kind, extra = answer.message, None, []
-    if re.search(r"\b(i|ask) (can['’]t|cannot|couldn['’]t|am unable to)|\b(not enough|no) (information|records|evidence)|\bi (don['’]t|do not) (know|have enough)", message, re.I):
+    if MODEL_SAFETY_REFUSAL.search(message):
         message, kind = cant_answer(message), CANT_ANSWER
     if VACCINE_WORDS.search(question):
         extra = list(VACCINE_SOURCES)
