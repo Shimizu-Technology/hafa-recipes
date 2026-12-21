@@ -159,7 +159,7 @@ def published_answer(question, result, tools, *, child_names=None):
     focus = getattr(getattr(tools, "focus", None), "child_id", None)
     for identifier in result.citation_ids:
         item = tools.citable[identifier]
-        if item.get("kind") != "feeding":
+        if item.get("kind") != "feeding" or not focus or item.get("child_id") != str(focus):
             continue
         feed = getattr(tools, "feeding_details", {}).get(identifier, {})
         timestamp = item.get("occurred_at")
@@ -167,7 +167,7 @@ def published_answer(question, result, tools, *, child_names=None):
         clock = f"{at.hour % 12 or 12}:{at.minute:02d}{'pm' if at.hour >= 12 else 'am'}" if at else None
         feeding_evidence.append(FeedingEvidence(
             text=" ".join((item.get("title") or "", feed.get("note", item.get("excerpt")) or "")),
-            child=names[0] if len(names) == 1 and focus and item.get("child_id") == str(focus) else None,
+            child=names[0] if len(names) == 1 else None,
             amount=feed.get("amount"),
             unit=feed.get("unit"),
             clock=clock,

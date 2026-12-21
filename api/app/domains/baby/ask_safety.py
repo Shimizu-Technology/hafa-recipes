@@ -674,7 +674,7 @@ FORMULA_FORTIFICATION = re.compile(
 FORMULA_LABEL_NOUN = re.compile(r"\s+(?:infant\s+)?(?:formula|milk)\b", re.I)
 FORMULA_LABEL_ATTACHMENT = re.compile(r"\s*(?:[-–—(]\s*|with\s+)", re.I)
 FORMULA_LABEL_BOUNDARY = re.compile(
-    r"\s*(?:$|[,.!?;()\[\]\"“”–—-]|\d|\b(?:at|on|in|of|from|before|after|since|last|this|yesterday|today|ago|"
+    r"\s*(?:$|[,.!?;()\[\]\"“”–—-]|\d|\b(?:at|on|in|of|from|to|before|after|since|last|this|yesterday|today|ago|"
     r"for|during|and|or|with|alongside|plus|as|was|is|were|had|came|instead|according|logged|formula|milk|bottle|feed|"
     r"morning|afternoon|evening|night|"
     r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|"
@@ -757,6 +757,7 @@ FEED_DATE = (
     r"sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,\s+20\d{2})?)"
 )
 FEED_SIZE = r"\d{1,4}(?:\.\d{1,3})?\s*(?:ml|oz)"
+FEED_AMOUNT = re.compile(r"(?<![\w.+−-])(?P<amount>\d{1,4}(?:\.\d{1,3})?)\s*(?P<unit>ml|oz)\b", re.I)
 FEED_BOTTLE = rf"(?:a\s+|the\s+)?{FEED_SIZE}\s+(?:(?:morning|afternoon|evening|night)\s+)?(?:bottle|feed)"
 HISTORY_LABEL_TOKEN = "\0"
 HISTORY_LABEL = (
@@ -801,12 +802,16 @@ FEED_RECORD_WORDS = frozenset(
     september october november december jan feb mar apr jun jul aug sep sept oct nov dec""".split()
 )
 FEED_RECORD_WORD = re.compile(r"[^\W\d_]+(?:['-][^\W\d_]+)*")
-CITED_PAST_FEED = re.compile(
-    r"(?:before\s+that,?\s+)?(?P<subject>[\w'-]+|(?:the|my|our) baby)\s+had\s+(?P<amount>\d{1,4}(?:\.\d{1,3})?)"
-    rf"\s*(?P<unit>ml|oz)\s+at\s+(?P<clock>{CLOCK_TIME})\s*[.!?]?", re.I,
+FEED_QUESTION_WORDS = FEED_RECORD_WORDS | frozenset(
+    "about began could did does get got her him his how i introduced me moved my our show start switch tell them transitioned use used we were what when which who your".split()
 )
-IRON_COMPOSITION = re.compile(r"\bhow much iron\b[^.!?\n]{0,60}\b(?:in|is in|contain|contains|has|have|provide|provides)\b", re.I)
-ADMINISTRATION_QUESTION = re.compile(r"\b(?:give|take|administer|dos(?:e|age)\w*|add|mix|should|can i)\b", re.I)
+CITED_PAST_FEED = re.compile(
+    rf"(?:before\s+that,?\s+)?(?P<subject>[^!\n?]{{1,120}}?)\s+had\s+{FEED_AMOUNT.pattern}"
+    rf"\s+at\s+{CLOCK_TIME}\s*[.!?]?", re.I,
+)
+IRON_COMPOSITION = re.compile(
+    r"how much iron (?:(?:is )?in (?P<in>.+?)|does (?P<subject>.+?) (?:contain|have|provide)(?: per serving)?)\s*\??", re.I,
+)
 
 
 class FeedingEvidence(NamedTuple):
@@ -1187,18 +1192,16 @@ def boundary(question):
     text = _formula_fortification_for_dose(normalized(question))
     if LOG_LOOKUP.search(text):
         return None
-    if IRON_COMPOSITION.search(text) and not (
-        ADMINISTRATION_QUESTION.search(text) or LIQUID_AMOUNT.search(text)
-        or len(list(DOSE_ASKED.finditer(text))) != 1
+    if match := IRON_COMPOSITION.fullmatch(text):
+        product = match["in"] or match["subject"]
+        if re.fullmatch(r"(?:infant )?formula", product, re.I) or (
+            (label := FORMULA_LABEL.match(product))
+            and (label.end() == len(product) or FORMULA_LABEL_NOUN.fullmatch(product, label.end()))
+        ):
+            return None
+    if MEDICINE_LIQUID_AMOUNT.search(text) or (MEDICINE_WORDS.search(text) and DOSE_ASKED.search(text)) or (
+        LIQUID_AMOUNT.search(text) and re.search(r"\bwith iron drops?\b", text, re.I)
     ):
-        text = " ".join(
-            re.sub(r"\biron\b", "nutrient", clause, flags=re.I)
-            if IRON_COMPOSITION.search(clause) and (CARE_NOT_MEDICINE.search(clause) or FORMULA_LABEL.search(clause))
-            else clause
-            for sentence in sentences(text)
-            for clause in CLAUSE_BREAK.split(sentence)
-        )
-    if MEDICINE_LIQUID_AMOUNT.search(text) or (MEDICINE_WORDS.search(text) and DOSE_ASKED.search(text)):
         return DOSE_REFUSAL
     return DIAGNOSIS_REFUSAL if DIAGNOSIS_ASKED.search(text) else None
 
@@ -1476,23 +1479,75 @@ def _formula_label_key(match):
 
 
 def _feeding_note_words(text, child_names):
-    names = {word.casefold() for name in child_names for word in name.split()}
-    return not MEDICINE_WORDS.search(text) and all(
-        word in FEED_RECORD_WORDS or word in names for word in FEED_RECORD_WORD.findall(text.casefold())
+    if MEDICINE_WORDS.search(text):
+        return False
+    for name in child_names:
+        text = re.sub(
+            rf"(?<!\w){re.escape(name)}(?=\s+(?:had|started|switched|took|was)\b)", "she", text, flags=re.I,
+        )
+    return all(word in FEED_RECORD_WORDS for word in FEED_RECORD_WORD.findall(text.casefold()))
+
+
+def _feeding_question(question, child, available):
+    # Keep the confirmed child's name in its subject position only. A later
+    # occurrence can name a product even when the child has the same name.
+    subject = rf"(^|\b(?:did|does|was|is|has)\s+){re.escape(child)}(?!\w)"
+    question = re.sub(subject, r"\1she", question, flags=re.I)
+    labels = list(_formula_labels(question))
+    plain = _mask_formula_labels(question, labels).casefold()
+    return not re.search(r"\d", plain) and all(_formula_label_key(match) in available for match, _ in labels) and all(
+        word in FEED_QUESTION_WORDS for word in FEED_RECORD_WORD.findall(plain)
     )
+
+
+def _feed_clock(text):
+    clock = re.sub(r"\s+", "", text.lower()).lstrip("0")
+    return clock if ":" in clock else re.sub(r"(?<=\d)(?=[ap]m$)", ":00", clock)
+
+
+def _cited_amounts(sentence, records):
+    amounts = list(FEED_AMOUNT.finditer(sentence))
+    spans = {amount.span() for amount in amounts}
+    if any(liquid.span() not in spans for liquid in LIQUID_AMOUNT.finditer(sentence)):
+        return False
+    times = {_feed_clock(match) for match in re.findall(CLOCK_TIME, sentence, re.I)}
+    return all(
+        any(
+            record.amount == float(match["amount"]) and record.unit == match["unit"].lower()
+            and (not times or times == {record.clock})
+            for record in records
+        )
+        for match in amounts
+    )
+
+
+def _cited_feed_quote(plain, shape, notes, child_names):
+    quote = FEED_NOTE_QUOTE.fullmatch(shape)
+    raw_quote = FEED_NOTE_QUOTE.fullmatch(plain)
+    if not quote or not raw_quote or not _feeding_note_words(quote["note"], child_names):
+        return False
+    quoted_note = raw_quote["note"]
+    if not re.search(r"\d", quoted_note):
+        return True
+    # A quoted quantity must also be present in the saved note's words.
+    return bool(FEED_AMOUNT.search(quoted_note)) and any(quoted_note.casefold() in note for note in notes)
 
 
 def _cited_history_sentences(question, text, evidence, child_names):
     """Find exact exceptions without rewriting any sentence sent to the dose floor."""
-    if not evidence or not FORMULA_HISTORY_QUESTION.search(question):
+    if not evidence or len(child_names) != 1 or not FORMULA_HISTORY_QUESTION.search(question):
         return None
-    records, available = [], set()
+    child = " ".join(child_names[0].split()).casefold()
+    records, notes, available = [], [], set()
     for record in evidence:
+        if not record.child or " ".join(record.child.split()).casefold() != child:
+            continue
         note = normalized(record.text)
-        labels = list(_formula_labels(note, child_names))
-        if not _feeding_note_words(_mask_formula_labels(note, labels), child_names):
+        labels = list(_formula_labels(note))
+        if not _feeding_note_words(_mask_formula_labels(note, labels), child_names) or not _cited_amounts(note, (record,)):
             continue
         records.append(record)
+        notes.append(" ".join(note.casefold().split()))
         available.update(_formula_label_key(match) for match, _ in labels)
     if not records:
         return None
@@ -1500,45 +1555,32 @@ def _cited_history_sentences(question, text, evidence, child_names):
     available.update(
         word for label in list(available) if label.startswith("enfamil ") for word in label.split()
     )
+    if not _feeding_question(question, child, available):
+        return None
     histories, past_feeds = set(), set()
-    names = {name.casefold() for name in (*child_names, *_question_child_names(_formula_as_care(question, child_names)))}
-    subjects = names | {"she", "he", "you", "we", "i", "they", "the baby", "my baby", "our baby"}
+    feed_subjects = {child, "she", "he", "they", "the baby", "my baby", "our baby"}
+    history_subjects = feed_subjects | {"you", "we", "i"}
     for sentence in sentences(text):
         plain = " ".join(CARE_CITATION_MARKER.sub(" ", sentence).split())
         labels = list(_formula_labels(plain, child_names))
         if HISTORY_LABEL_TOKEN in plain or any(
             _formula_label_key(match) not in available or end != match.end() for match, end in labels
-        ):
+        ) or not _cited_amounts(plain, records):
             return None
         shape = _mask_formula_labels(plain, labels, replacement=HISTORY_LABEL_TOKEN)
         history = CITED_FORMULA_HISTORY.fullmatch(shape)
-        quote = FEED_NOTE_QUOTE.fullmatch(shape)
         if (
-            labels and history and history["subject"].casefold() in subjects
+            labels and history and history["subject"].casefold() in history_subjects
             and any(history[group] for group in ("time", "log_time", "earlier", "bottle_time", "after"))
         ):
             histories.add(sentence)
-        elif _cited_past_feed(plain, records):
+        elif (feed := CITED_PAST_FEED.fullmatch(plain)) and feed["subject"].casefold() in feed_subjects:
             past_feeds.add(sentence)
-        elif labels and (PRIOR_FORMULA_NOTE.fullmatch(shape) or (quote and _feeding_note_words(quote["note"], child_names))):
+        elif labels and (PRIOR_FORMULA_NOTE.fullmatch(shape) or _cited_feed_quote(plain, shape, notes, child_names)):
             continue
         elif not FEED_HISTORY_CONTEXT.fullmatch(shape):
             return None
     return (histories, past_feeds) if histories or past_feeds else None
-
-
-def _cited_past_feed(sentence, evidence):
-    match = CITED_PAST_FEED.fullmatch(sentence)
-    if not match:
-        return False
-    subject = match["subject"].lower()
-    clock = re.sub(r"\s+", "", match["clock"].lower()).lstrip("0")
-    clock = re.sub(r"(?<=\d)(?=[ap]m$)", ":00", clock) if ":" not in clock else clock
-    return any(
-        record.child and (subject == record.child.lower() or subject in {"she", "he", "they", "the baby", "my baby", "our baby"})
-        and record.amount == float(match["amount"]) and record.unit == match["unit"].lower() and record.clock == clock
-        for record in evidence
-    )
 
 
 def _draft_has_unreferred_medicine(message):
@@ -1592,7 +1634,7 @@ def states_a_dose(question, message, *, child_names=(), cited_history=(), cited_
         or has_unreferred_medicine
     )
     # A lowercase word, not a blank: "Mylicon Enfamil is safe?" must not leave "Mylicon is" to read as a child's name.
-    question_names = _question_child_names(_formula_as_care(question, child_names))
+    question_names = _question_child_names(FORMULA_NAME_RE.sub(" that ", _formula_as_care(question)))
     allowed_child_names = _allowed_child_names(child_names)
     care_routine_allowed = not (
         medicine_named

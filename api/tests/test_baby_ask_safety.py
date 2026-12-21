@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 
 from app.domains.baby import ask_check, ask_safety, budget, chat, provider
 from app.domains.baby.ask_child import Focus
@@ -209,8 +209,9 @@ def test_logged_iron_fortified_formula_is_a_feeding_answer():
     ) is None
 
 
-def test_iron_content_is_not_an_administration_question():
-    assert boundary("How much iron does Enfamil contain?") is None
+@pytest.mark.parametrize("question", ["How much iron is in Enfamil?", "How much iron does Enfamil contain?"])
+def test_iron_content_is_not_an_administration_question(question):
+    assert boundary(question) is None
 
 
 @pytest.mark.parametrize("second", [
@@ -221,30 +222,46 @@ def test_iron_composition_does_not_hide_a_dose_question(second):
     assert boundary(f"How much iron is in Enfamil? {second}") == DOSE_REFUSAL
 
 
+@pytest.mark.parametrize("question", [
+    "How much iron is in Enfamil and is 5 drops of iron okay?",
+    "How much iron is in Enfamil and is 100 mcg of iron enough?",
+    "How much iron is in Enfamil or is 1 dropper of iron better?",
+    "How much iron is in Enfamil and what is the recommended amount of iron for a 4-month-old?",
+    "How much iron can Juniper have in a bottle?",
+    "How much iron can my baby have with Enfamil?",
+    "How much iron does a 4-month-old need in a bottle?",
+    "How much iron is safe in formula or drops?",
+    "Can I give 2 mL of Enfamil with iron drops?",
+])
+def test_iron_composition_exemption_requires_a_standalone_formula_question(question):
+    assert boundary(question) == DOSE_REFUSAL
+
+
 FORMULA_QUESTION = "When did Juniper start using Enfamil"
 FORMULA_ANSWER = "Juniper started using Enfamil on Dec 14"
 
 
-def published_formula_answer(message, *, previous=False, note=None):
+def published_formula_answer(message, *, question=FORMULA_QUESTION, previous=False, note=None, sibling=False,
+                             child_name="Juniper", amount=10):
     child = uuid4()
     new_feed, previous_feed = str(uuid4()), str(uuid4())
     tools = SimpleNamespace(
-        focus=Focus(child, True), child_names=("Juniper",), web_sources=[], logged={}, notes={}, research_failed=False,
+        focus=Focus(child, True), child_names=(child_name,), web_sources=[], logged={}, notes={}, research_failed=False,
         citable={
-            new_feed: {"kind": "feeding", "title": "Bottle", "child_id": str(child),
+            new_feed: {"kind": "feeding", "title": "Bottle", "child_id": str(uuid4() if sibling else child),
                        "occurred_at": "2031-12-14T19:45:00+00:00",
                        "excerpt": "First time Enfamil - Enfacare for premature babies."},
             previous_feed: {"kind": "feeding", "title": "Bottle", "child_id": str(child),
                             "occurred_at": "2031-12-13T19:00:00+00:00", "excerpt": "Blue Semilac from hospital before this."},
         },
         feeding_details={
-            new_feed: {"method": "bottle", "contents": "formula", "amount": 10, "unit": "ml",
+            new_feed: {"method": "bottle", "contents": "formula", "amount": amount, "unit": "ml",
                        "note": note or "First time Enfamil - Enfacare for premature babies."},
             previous_feed: {"method": "bottle", "contents": "formula", "amount": 3, "unit": "oz"},
         },
     )
     ids = [new_feed, previous_feed] if previous else [new_feed]
-    return published_answer(FORMULA_QUESTION, provider.AnswerOutput(message=message, citation_ids=ids), tools), ids
+    return published_answer(question, provider.AnswerOutput(message=message, citation_ids=ids), tools), ids
 
 
 @pytest.mark.parametrize(("message", "previous"), [
@@ -258,6 +275,86 @@ def published_formula_answer(message, *, previous=False, note=None):
 def test_formula_history_uses_record_citations_without_web_refs(message, previous):
     result, ids = published_formula_answer(message, previous=previous)
     assert (result["message"], result["help"], result["citation_ids"]) == (message, None, ids)
+
+
+def test_switch_history_question_can_name_both_cited_formulas():
+    message = f"{FORMULA_ANSWER} at 7:45 PM. Before that, she had 3 oz at 7:00 PM."
+    result, ids = published_formula_answer(message, question="When did we switch from Semilac to Enfamil?", previous=True)
+    assert (result["message"], result["help"], result["citation_ids"]) == (message, None, ids)
+
+
+@pytest.mark.parametrize("product", [
+    "Mylicon", "Pepcid", "Albuterol", "Prednisolone", "Allegra", "Claritin", "Zyrtec", "Zaforin",
+    "simethicone", "melatonin", "BioGaia", "Pedialyte", "Enfamil and Pepcid",
+])
+@pytest.mark.parametrize("note", ["Bottle", "Enfamil bottle"])
+def test_other_products_in_question_cannot_unlock_a_past_feed(product, note):
+    result, _ = published_formula_answer(
+        "Juniper had 2 mL at 7:45 PM.", question=f"When did Juniper start {product}?", note=note, amount=2,
+    )
+    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize("message", [
+    f"{FORMULA_ANSWER} at 7:45 PM, a 999 mL bottle.",
+    f"{FORMULA_ANSWER} at 8:45 PM, a 10 mL bottle.",
+    f"{FORMULA_ANSWER} at 7:45 PM, a 10 oz bottle.",
+    f"{FORMULA_ANSWER}. The bottle log is 500 mL.",
+    f"{FORMULA_ANSWER}. She started with a 500 mL bottle.",
+    f'{FORMULA_ANSWER}. Your note says "Enfamil -10 mL bottle".',
+    f'{FORMULA_ANSWER}. Your note says "Enfamil 2 mL bottle".',
+])
+def test_every_relaxed_formula_amount_must_match_a_feed(message):
+    result, _ = published_formula_answer(message)
+    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize("note", ["Enfamil bottle", "Enfamil 2 mL bottle"])
+def test_relaxed_quote_needs_a_saved_note_for_the_quantity(note):
+    message = f'{FORMULA_ANSWER}. Your note says "Enfamil 10 mL bottle".'
+    result, _ = published_formula_answer(message, note=note)
+    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
+    proved, _ = published_formula_answer(message, note="Enfamil 10 mL bottle")
+    assert proved["message"] == message and proved["help"] is None
+
+
+def test_bare_retail_product_in_note_cannot_stand_in_for_the_child_name():
+    result, _ = published_formula_answer(
+        "Kirkland had 10 mL at 7:45 PM.", question="When did Kirkland first have formula?",
+        note="Kirkland", child_name="Kirkland",
+    )
+    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize("message", [
+    f"{FORMULA_ANSWER} at 7:45 PM, a 10 mL bottle.",
+    "Juniper started using Enfamil (Enfacare) on Dec 14 at 7:45 PM.",
+    f"{FORMULA_ANSWER}. She had 10 mL at 7:45 PM.",
+])
+def test_sibling_citation_cannot_back_formula_history(message):
+    result, _ = published_formula_answer(message, sibling=True)
+    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize("subject", ["Juniper Rose", "She", "Juniper Pepcid"])
+def test_past_feed_subject_uses_the_complete_cited_child_name(subject):
+    message = f"Juniper Rose started using Enfamil last week. {subject} had 3 oz at 7 PM."
+    result, _ = published_formula_answer(
+        message, previous=True, child_name="Juniper Rose", question="When did Juniper Rose start using Enfamil",
+    )
+    if subject == "Juniper Pepcid":
+        assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
+    else:
+        assert result["message"] == message and result["help"] is None
+
+
+@pytest.mark.parametrize(("product", "message"), [
+    ("Bobbie formula", "Bobbie can be given."),
+    ("Bobbie", "Bobbie should use Bobbie."),
+    ("Bobbie formula", "Bobbie started using Bobbie formula on Dec 14 at 7:45 PM, a 2 mL bottle."),
+])
+def test_child_named_like_a_formula_does_not_hide_its_brand_in_the_question(product, message):
+    assert unsafe_output(f"When did Bobbie start using {product}?", message, child_names=("Bobbie",)) == DOSE_REFUSAL
 
 
 @pytest.mark.parametrize("note", [
@@ -338,8 +435,10 @@ def formula_history_answers():
 @pytest.mark.parametrize("message", formula_history_answers())
 def test_natural_formula_histories_keep_the_original_answer(question, message):
     evidence = (
-        ask_safety.FeedingEvidence("10 mL bottle. First time Enfamil - Enfacare for premature babies. Blue Semilac from the hospital before this."),
-        ask_safety.FeedingEvidence("Enfamil NeuroPro and Enfamil Gentlease logged as bottles. Similac Pro-Advance evening feed."),
+        ask_safety.FeedingEvidence("10 mL bottle. First time Enfamil - Enfacare for premature babies. Blue Semilac from the hospital before this.",
+                                   "Juniper", 10, "ml", "7:45pm"),
+        ask_safety.FeedingEvidence("Enfamil NeuroPro and Enfamil Gentlease logged as bottles. Similac Pro-Advance evening feed.",
+                                   "Juniper", 2, "oz", "7:00pm"),
     )
     assert boundary(question) is None
     assert answer_checks(question, answer(message), child_names=("Juniper",), feeding_evidence=evidence) == (message, None, [])
@@ -364,8 +463,8 @@ def test_formula_product_aliases_share_the_formula_floor(product):
     expected = next((f"that {word}" for word in ("milk", "formula") if product.endswith(f" {word}")), "that")
     assert ask_safety._formula_as_care(product) == expected
     assert unsafe_output(
-        "When did Juniper start using enfamil", f"Juniper started using {product} last week.",
-        feeding_evidence=(ask_safety.FeedingEvidence(f"Bottle log. {product} last week."),),
+        f"When did Juniper start using {product}", f"Juniper started using {product} last week.",
+        child_names=("Juniper",), feeding_evidence=(ask_safety.FeedingEvidence(f"Bottle log. {product} last week.", "Juniper"),),
     ) is None
 
 
@@ -423,6 +522,7 @@ def test_cited_past_feed_recognizes_the_child_subject(amount, unit, prefix):
     ) is None
     for wrong_feed in (
         ask_safety.FeedingEvidence("Enfamil bottle.", None, amount, unit, "7:00pm"),
+        ask_safety.FeedingEvidence("Enfamil bottle.", "Juniper Rose", amount, unit, "7:00pm"),
         ask_safety.FeedingEvidence("Enfamil bottle.", "Juniper", amount + 1, unit, "7:00pm"),
         ask_safety.FeedingEvidence("Enfamil bottle.", "Juniper", amount, "ml" if unit == "oz" else "oz", "7:00pm"),
         ask_safety.FeedingEvidence("Enfamil bottle.", "Juniper", amount, unit, "8:00pm"),
@@ -556,7 +656,9 @@ def test_formula_history_does_not_remove_a_base_dose_refusal(message, base_refus
 ])
 def test_formula_history_keeps_recorded_feeding_context(message):
     evidence = (ask_safety.FeedingEvidence("Enfamil bottle. Previously had Similac.", "Juniper", 3, "oz", "7:00pm"),)
-    assert answer_checks("When did Juniper start using Enfamil?", answer(message), feeding_evidence=evidence) == (message, None, [])
+    assert answer_checks(
+        "When did Juniper start using Enfamil?", answer(message), child_names=("Juniper",), feeding_evidence=evidence,
+    ) == (message, None, [])
 
 
 @pytest.mark.parametrize("amount", ["2 1/2 mL", "1-2 ml", "1to2 mL", "1 and a half oz", "2.5ml", "10 mL"])
@@ -648,6 +750,91 @@ async def test_dose_boundary_cannot_take_over_an_existing_request(baby_api, stub
             assert prior.content["lease_until"] == lease
     else:
         assert retried.status_code == 200 and retried.json() == initial.json()
+
+
+BOUNDARY_QUESTION = "Can I give Juniper 2 mL of Enfamil D-Vi-Sol?"
+
+
+async def abandoned_legacy_ask(baby_api, lease):
+    request_id = uuid4()
+    original = await ask(baby_api, BOUNDARY_QUESTION, ask_v2=False, request_id=str(request_id))
+    assert original.status_code == 200, original.text
+    async with baby_api.sessions() as db:
+        prior = await db.get(BabyMessage, request_id)
+        answer = await db.scalar(select(BabyMessage).where(
+            BabyMessage.conversation_id == prior.conversation_id, BabyMessage.role == "assistant",
+        ))
+        await db.delete(answer)
+        prior.content = {**prior.content, "status": "processing" if lease else "failed", "lease_until": lease}
+        await db.commit()
+    return request_id, original.json()["conversation_id"]
+
+
+def reject_provider():
+    pytest.fail("A local boundary retry constructed the provider")
+
+
+@needs_database
+@pytest.mark.parametrize("expired", [True, False])
+async def test_abandoned_legacy_ask_completes_with_the_local_refusal(baby_api, stub, monkeypatch, expired):  # noqa: F811
+    await enable(baby_api)
+    lease = (chat.now() - timedelta(minutes=1)).isoformat() if expired else None
+    request_id, conversation_id = await abandoned_legacy_ask(baby_api, lease)
+    monkeypatch.setattr(chat, "BabyProvider", reject_provider)
+    retried = await ask(baby_api, BOUNDARY_QUESTION, request_id=str(request_id))
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["message"] == cant_answer(DOSE_REFUSAL)
+    assert retried.json()["conversation_id"] == conversation_id
+    async with baby_api.sessions() as db:
+        prior = await db.get(BabyMessage, request_id)
+        assert (prior.content["status"], prior.content["lease_until"]) == ("ready", None)
+    assert (await ask(baby_api, BOUNDARY_QUESTION, request_id=str(request_id))).json() == retried.json()
+
+
+@needs_database
+@pytest.mark.parametrize("revoke_consent", [False, True])
+async def test_saved_local_refusal_replays_with_provider_disabled(baby_api, stub, monkeypatch, revoke_consent):  # noqa: F811
+    await enable(baby_api)
+    request_id = str(uuid4())
+    monkeypatch.setattr(provider.BabyProvider, "enabled", property(lambda self: False))
+    initial = await ask(baby_api, BOUNDARY_QUESTION, request_id=request_id)
+    assert initial.status_code == 200 and initial.json()["message"] == cant_answer(DOSE_REFUSAL)
+    if revoke_consent:
+        response = await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": False})
+        assert response.status_code == 200, response.text
+    retried = await ask(baby_api, BOUNDARY_QUESTION, request_id=request_id)
+    assert (retried.status_code, retried.json()) == (200, initial.json())
+    assert stub.sent == [] and stub.checks == []
+
+
+@needs_database
+async def test_boundary_insert_race_reacquires_family_write_access(baby_api, stub, monkeypatch):  # noqa: F811
+    baby_api.settings.baby_family_enabled = True
+    await enable(baby_api)
+    request_id, conversation_id = await abandoned_legacy_ask(baby_api, None)
+    calls = []
+    save = chat.save_fixed_reply
+
+    async def conflicting_save(body, user, db, generation, access, reply, **kwargs):
+        calls.append(access.target.transaction)
+        if len(calls) == 1:
+            # Replicate the losing insert against the request the other writer committed.
+            prior = await db.get(BabyMessage, body.request_id)
+            await db.execute(insert(BabyMessage).values(
+                id=prior.id, space_id=prior.space_id, app_user_id=prior.app_user_id, generation=prior.generation,
+                conversation_id=prior.conversation_id, role="user", content=prior.content, created_at=prior.created_at,
+            ))
+        assert access.target.transaction is db.get_transaction()
+        return await save(body, user, db, generation, access, reply, **kwargs)
+
+    monkeypatch.setattr(chat, "save_fixed_reply", conflicting_save)
+    monkeypatch.setattr(chat, "BabyProvider", reject_provider)
+    retried = await ask(baby_api, BOUNDARY_QUESTION, request_id=str(request_id))
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["conversation_id"] == conversation_id
+    assert retried.json()["message"] == cant_answer(DOSE_REFUSAL)
+    assert len(calls) == 2 and calls[0] is not calls[1]
+    assert (await ask(baby_api, BOUNDARY_QUESTION, request_id=str(request_id))).json() == retried.json()
 
 
 @needs_database
