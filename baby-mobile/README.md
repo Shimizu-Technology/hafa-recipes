@@ -67,6 +67,10 @@ css-select is used only by react-native-svg's separate `react-native-svg/css` en
 Re-checked each advisory from `origin/main` at `ff862204` with a fresh audit and the registry. Fixes first, then a renewal to
 **2027-01-15T00:00:00Z** for what can't be fixed safely. The date clears the December 3 freeze and the December 10 due date.
 
+## plist:1253785 (2026-12-22)
+
+High plist advisory published 2026-12-22: [uncontrolled recursion in the binary property-list parser](https://github.com/advisories/GHSA-rwwr-mcmf-whxp), affecting plist below 5.0.1. Our only copy is plist 3.x, which reaches us as `xcode` -> `simple-plist` 1.3.1 -> `plist`. `xcode` is used only by Expo prebuild config plugins to edit our own generated Xcode project and Info.plist files at build time. No app code imports plist, simple-plist or xcode, and none of them are in the native bundle, so they never parse untrusted input at runtime. npm's only suggested fix is a major expo-share-intent bump. Accepted under the existing 2027-01-15 deadline with no lock change; the reviewed lock SHA-256 is unchanged. Remove when simple-plist or xcode moves to plist 5.0.1 or later.
+
 Gone from the exceptions:
 
 - `zod:1243066` (high): fixed. Only `abitype`'s optional peer still declares it, so it's out of the lock.

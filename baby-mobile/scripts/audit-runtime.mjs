@@ -8,7 +8,9 @@ const reviewedLock = "805e3af41126bea5c4a12065f3c48aed85fdfb19a04c174ddb0fbf88b8
 // Expo CLI/config/fingerprint, Metro file matching, unused Clerk wallet SDK (viem -> ws), and react-native-svg's unused CSS entry; absent from native bundles.
 const reviewed = new Set(["decode-uri-component:1147955", "decode-uri-component:1243857", "minimatch:1244623", "minimatch:1251034", "ws:1251030",
   // react-native-svg 15.15.4 -> css-select 5.2.2 -> css-what 6.2.2, only behind the unused `react-native-svg/css` entry; absent from native bundles.
-  "css-what:1252497", "css-what:1252498", "css-what:1252499"]);
+  "css-what:1252497", "css-what:1252498", "css-what:1252499",
+  // xcode (Expo prebuild config plugins) -> simple-plist 1.3.1 -> plist 3.x; parses our own build plists only, absent from native bundles.
+  "plist:1253785"]);
 const lock = readFileSync(new URL("../package-lock.json", import.meta.url));
 const now = Date.now();
 if (createHash("sha256").update(lock).digest("hex") !== reviewedLock || now < Date.parse("2026-10-24T00:00:00Z") || now >= Date.parse("2027-01-15T00:00:00Z")) {
