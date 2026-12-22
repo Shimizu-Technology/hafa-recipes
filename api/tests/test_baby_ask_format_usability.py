@@ -53,6 +53,27 @@ def with_caveat(text):
     return f"{text}\n\n{CAVEAT}"
 
 
+@pytest.mark.parametrize(("draft", "expected", "clock"), [
+    ("Here is today's log.\n- **Morning bottle:** 4 oz at 8:00 AM.\n- **Diapers:** 2 wet.",
+     "Here is today's log.\nMorning bottle, 4 oz at 8:00 AM.\nDiapers: 2 wet.", "08:00"),
+    ("Here is the afternoon recap.\n- **Afternoon feed:** 4 oz — finished at 2:20 PM.",
+     "Here is the afternoon recap.\nAfternoon feed, 4 oz - finished at 2:20 PM.", "14:20"),
+    ("Today’s timeline:\n• **First bottle:** 7:05 AM (4 oz)",
+     "Today’s timeline.\nFirst bottle, 7:05 AM (4 oz)", "07:05"),
+])
+@pytest.mark.parametrize("rich", [False, True])
+def test_custom_feed_label_keeps_logged_amount_in_context(draft, expected, clock, rich):
+    tools = logged_tools()
+    tools.citable["fixture-new"]["occurred_at"] = f"2031-12-14T{clock}:00-08:00"
+    tools.feeding_details["fixture-new"] = {"amount": 4, "unit": "oz", "note": "Formula bottle"}
+    result = AnswerOutput(message=draft, citation_ids=["fixture-new"])
+    assert not publish_draft(FEEDS_TODAY, result, tools).get("replaced")
+    reply = published_answer(FEEDS_TODAY, result, tools, rich=rich)
+    assert reply["message"] == expected
+    assert ("rich_message" in reply) is rich
+    assert reply["citation_ids"] == result.citation_ids
+
+
 def day_draft(bullet):
     return with_caveat(f"Here’s Juniper’s day so far.\n- {bullet}\n- **Diapers**: 1 wet diaper.\n- **Sleep**: 1-hour nap.")
 

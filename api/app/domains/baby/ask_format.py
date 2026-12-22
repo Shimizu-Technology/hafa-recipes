@@ -40,8 +40,18 @@ TABLE_SEPARATOR = re.compile(r":?-+:?")
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
 TABLE_TAG = re.compile(r"</?(?:table|thead|tbody|tfoot|tr|th|td|caption|colgroup|col)(?=[\s/>])", re.I)
-CODE_FENCE = re.compile(r"^ *(?:> *)?(?P<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^ *(?:> *)?(?P=fence)[`~]* *$|\Z)", re.M | re.S)
-REFERENCE_DEFINITION = re.compile(r"^ *(?:> *)?\[(S[0-9]+)\]:\s*\S[^\n]*$", re.M)
+BLOCK_PREFIX = r"[^\S\n]*(?:>[^\S\n]*)*"
+CODE_FENCE = re.compile(
+    rf"^{BLOCK_PREFIX}(?P<fence>(?P<marker>[`~])(?P=marker){{2,}})[^\n]*\n"
+    rf".*?(?:^{BLOCK_PREFIX}(?P=fence)(?P=marker)*[^\S\n]*$|\Z)",
+    re.M | re.S,
+)
+CODE_SPAN = re.compile(r"(?<!`)(?P<run>`+)(?!`)(?:(?!\n[^\S\n]*\n).)*?(?<!`)(?P=run)(?!`)", re.S)
+REFERENCE_DEFINITION = re.compile(
+    rf"^{BLOCK_PREFIX}\[([^\]\n]+)\]:[^\S\n]*(?:\n{BLOCK_PREFIX})?"
+    r"""(?:<[^<>\n]*>|[^\s<>]+)(?:[^\S\n]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[^\S\n]*$""",
+    re.M,
+)
 LINK_DESTINATION_TOKEN = re.compile(r"\\[^\n]|[()\n]")
 DECORATIVE_EMOJI = "🍼💤🌙📝💧💛✨📌📸🗓📋🌼👶🧷⏰"
 DISPLAY_REF = re.compile(r"\[(S\d+)\]")
@@ -60,20 +70,38 @@ def normalize_text(text):
 
 
 def guard_citations(text):
-    """Mark only citations that stand alone in the raw draft."""
-    text = text.translate(REF_GUARD_CHARACTERS)
+    """Keep only citations that stand alone in both readings of the draft."""
+    from app.domains.baby.chat import strip_assistant_control_markers
+
+    # Remember the original occurrences before cleanup can assemble tokens
+    # or change their surrounding brackets and escapes.
+    # The temporary brackets have the same width as the original brackets.
+    marked = mark_standalone_citations(text.translate(REF_GUARD_CHARACTERS))
+    text = strip_assistant_control_markers(normalize_text(marked))
+    literal_starts = {match.start() for match in GUARDED_REF.finditer(text)}
+    text = GUARDED_REF.sub(r"[\1]", text)
+    return mark_standalone_citations(text, literal_starts) if literal_starts else text
+
+
+def mark_standalone_citations(text, allowed_starts=None):
     if not CITATION.search(text):
         return text
-    # Ignore brackets in HTML and inline code. Keep offsets into the raw draft.
+    # Ignore brackets in HTML and code without moving the recorded offsets.
     def mask(match):
         return re.sub(r"[^\n]", " ", match[0])
 
     scan = HTML_COMMENT.sub(mask, text)
     scan = HTML_TAG.sub(mask, scan)
     scan = CODE_FENCE.sub(mask, scan)
-    scan = re.sub(r"`+[^`\n]*`+", mask, scan)
-    definitions = set(REFERENCE_DEFINITION.findall(scan))
-    scan = REFERENCE_DEFINITION.sub(mask, scan)
+    scan = CODE_SPAN.sub(mask, scan)
+    definitions = set()
+    for definition in REFERENCE_DEFINITION.finditer(text):
+        # The label must be outside code and HTML. A destination such as
+        # <https://example.test/> can itself look like an HTML tag.
+        if scan[definition.start(1) - 1] == "[":
+            definitions.add(definition[1])
+            start, end = definition.span()
+            scan = scan[:start] + mask(definition) + scan[end:]
     stack, pairs = [], {}
     for token in re.finditer(r"\\[^\n]|[\[\]]", scan):
         if token[0] == "[":
@@ -107,7 +135,7 @@ def guard_citations(text):
             if end in pairs and scan[pairs[end]:pairs[end] + 1] != "(":
                 index = pairs[end]
             continue
-        if ref and ref[1] not in definitions:
+        if ref and ref[1] not in definitions and (allowed_starts is None or start in allowed_starts):
             parts.extend((text[copied:start], f"\ue000{ref[1]}\ue001"))
             copied = end
     parts.append(text[copied:])
@@ -144,7 +172,12 @@ def safety_markup_views(text):
     decoded = normalize_text(unescape(text))
     cleaned = INTRAWORD_MARKUP.sub(r"\2", re.sub(r"\*{2,}|_{2,}|`+", "", decoded))
     clean_html = HTML_COMMENT.sub(" ", cleaned)
-    return decoded, HTML_TAG.sub("", BLOCK_TAG.sub(" ", clean_html)), HTML_TAG.sub("", clean_html)
+    return (
+        decoded,
+        HTML_TAG.sub("", BLOCK_TAG.sub(" ", clean_html)),
+        HTML_TAG.sub("", clean_html),
+        HTML_TAG.sub("", HTML_COMMENT.sub("", cleaned)),
+    )
 
 
 def canonicalize_rich_draft(text):
@@ -154,8 +187,9 @@ def canonicalize_rich_draft(text):
     # A tight en dash between digits denotes a range. A prose dash can
     # separate two different quantities, even when both neighbors are digits.
     text = re.sub(r" *— *| +– *| *– +|(?<![0-9])–|–(?![0-9])", " - ", text)
-    rows = text.split("\n")
-    text = "\n".join(canonical_row(row, rows[index + 1] if index + 1 < len(rows) else "")
+    custom_bullets = []
+    rows = [strip_quote_prefix(row) for row in text.split("\n")]
+    text = "\n".join(canonical_row(row, rows[index + 1] if index + 1 < len(rows) else "", custom_bullets)
                      for index, row in enumerate(rows) if not RULE_ROW.fullmatch(row)).strip()
     text = re.sub(r"""(?<=[\w)”"])(?<![0-9]): +(?=\w|['"“(])""", ", ", text)
     text = re.sub(r"(?<=[^\W\d_]):$", ".", text, flags=re.M)
@@ -163,11 +197,10 @@ def canonicalize_rich_draft(text):
     text = re.sub(r"(?<=[0-9]) ?°([FC])\b", r" degrees \1", text)
     text = re.sub(r"(?<=[0-9]) *× *(?=[0-9])", " x ", text)
     text = re.sub(r"(?<![\w~])~ *(?=[0-9])", "about ", text)
-    return FINAL_CAVEAT.sub("\n\n" + CAVEAT, text)
+    return FINAL_CAVEAT.sub("\n\n" + CAVEAT, text), custom_bullets
 
 
-def canonical_row(row, next_row):
-    row = strip_quote_prefix(row)
+def canonical_row(row, next_row, custom_bullets):
     row = re.sub(r"(?<!\w)#(?=[0-9])", "Number ", row)
     heading = HEADING_PREFIX.sub("", row)
     if heading != row:
@@ -184,7 +217,9 @@ def canonical_row(row, next_row):
         if label:
             return f"- {label[0]}{strip_inline(body[label.end():])}"
         if label := BOLD_LABEL.match(body):
-            return f"- {strip_inline(label[1])}. {strip_inline(body[label.end():])}"
+            name, clause = strip_inline(label[1]), strip_inline(body[label.end():])
+            custom_bullets.append((name, clause))
+            return f"- {name}, {clause}"
         if next_row.startswith(" ") and LIST_PREFIX.match(next_row) and (header := LABEL_HEADER.fullmatch(body)):
             return strip_inline(header[1])
         if body.endswith(("**:", ":**")):
@@ -203,6 +238,7 @@ def flatten_markdown_links(text):
             return match[0]
         return label_only(match)
 
+    text = REFERENCE_DEFINITION.sub("", text)
     return REFERENCE_LINK.sub(reference_label, INLINE_LINK.sub(label_only, text))
 
 

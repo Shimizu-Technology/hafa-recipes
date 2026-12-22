@@ -1,7 +1,9 @@
 """Rich Ask answers use one grammar and retain the original plain floor."""
 
 import json
+import random
 from collections import Counter
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -130,6 +132,7 @@ async def test_model_check_and_rich_reply_both_remove_provider_control_glyphs(mo
 
 @pytest.mark.parametrize(("question", "draft"), [
     ("What did I save?", "- **Notes**: Very typical."),
+    ("What did I save?", "- **Notes:** Very typical."),
     ("What did I save?", "- **Notes**: Healthy."),
     ("What did I save?", "- **Notes**: Normal [S1]."),
     ("What did I save?", "- **Status**:\n- Normal."),
@@ -289,6 +292,7 @@ def test_dose_exposed_by_underscore_removal_still_refuses():
     ("Give her 5<br>mL of Tylenol.", "Give her 5 mL of Tylenol.", True),
     ("<p>Give</p><div>her 5</div><div>mL of Tylenol.</div>", "Give her 5 mL of Tylenol.", True),
     ("Give her 2.5 m<br>l of Tylenol.", "Give her 2.5 m l of Tylenol.", True),
+    ("Give her 5 m<!-- x -->L of Tylenol.", "Give her 5 m L of Tylenol.", True),
     ("Give her 5&nbsp;mL of Tylenol.", "Give her 5&nbsp;mL of Tylenol.", True),
     ("Give her 5*mg* of Tylenol.", "Give her 5*mg* of Tylenol.", True),
     ("Give her 5_mg_ of Tylenol.", "Give her 5_mg_ of Tylenol.", True),
@@ -329,7 +333,7 @@ def test_display_markup_cannot_mint_a_source_reference(markup, has_real_citation
     assert "**" not in reply["message"] and "https://" not in reply["message"]
 
 
-@pytest.mark.parametrize(("fragment", "standalone"), [
+CITATION_FRAGMENTS = [
     ("[S[1](https://example.test/)]", ()),
     ("[S[1][foo]]", ()),
     ("[[S1](https://example.test/)]", ()),
@@ -347,7 +351,10 @@ def test_display_markup_cannot_mint_a_source_reference(markup, has_real_citation
     ("\ue000S1\ue001", ()),
     ("`[S1]`", ()),
     ("[S1]\n\n[S1]: https://example.test/", ()),
-])
+]
+
+
+@pytest.mark.parametrize(("fragment", "standalone"), CITATION_FRAGMENTS)
 @pytest.mark.parametrize("lead", ["", "Monday entry. [S1] ", "Monday entry. [S2][S1][S1] "])
 @pytest.mark.parametrize("rich", [False, True])
 def test_citation_provenance_is_per_occurrence(fragment, standalone, lead, rich):
@@ -361,6 +368,92 @@ def test_citation_provenance_is_per_occurrence(fragment, standalone, lead, rich)
     assert {source["ref"] for source in reply["sources"]} == set(expected)
     if "rich_message" in reply:
         assert Counter(CITATION.findall(reply["rich_message"])) == expected
+
+
+CITATION_NORMALIZATION_PROBES = [
+    "See [S1]\u200b(https://example.test/).",
+    "See [S1]\u00ad(https://example.test/).",
+    "See [S1]\ue200(https://example.test/).",
+    "See [S1]\u200b[foo].",
+    "See !\u200b[S1].",
+    "See \\\u200b[S1].",
+    "See " + "\\" + "\u200b" + "\\[S1].",
+    "See [S1].\u2028[S1]: https://example.test/",
+    "\u200b[S1]: https://example.test/",
+    "\t[S1]: https://example.test/\n\nSee [S1].",
+    "> > [S1]: https://example.test/\n\nSee [S1].",
+    "[S1]: <https://example.test/>\n\nSee [S1].",
+    "[S1]:\n  https://example.test/\n\nSee [S1].",
+    "> > ```\n> > [S1]\n> > ```",
+    "See ``a `[S1]` b``.",
+    "See `a\n[S1]`.",
+    "See [S\u200b1], [S\ue2001], [S\x071].",
+    "See [S\ue200cite\ue202internal\ue2011].",
+    "See \ue200cite\ue202internal[\ue201[S1]].",
+    "See [S1]\n\n[S\u200b1]: https://example.test/",
+]
+
+
+@pytest.mark.parametrize("fragment", CITATION_NORMALIZATION_PROBES)
+@pytest.mark.parametrize("rich", [False, True])
+def test_citation_guard_sees_normalized_markup(fragment, rich):
+    other = {**SOURCE, "ref": "S2", "url": "https://www.aap.org/sleep"}
+    reply = publish(f"Monday's entry. [S2]\n\n{fragment}", sources=[SOURCE, other], rich=rich)
+    assert Counter(CITATION.findall(reply["message"])) == {"S2": 1}
+    assert reply["sources"] == [other]
+    if "rich_message" in reply:
+        assert Counter(CITATION.findall(reply["rich_message"])) == {"S2": 1}
+
+
+@pytest.mark.parametrize("fragment", CITATION_NORMALIZATION_PROBES)
+async def test_legacy_citation_cleanup_sees_normalized_markup(monkeypatch, fragment):
+    async def check(*_args, **_options):
+        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+
+    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    output = AnswerOutput(message=f"Monday's entry.\n\n{fragment}")
+    reply = await checked_old_answer_reply(None, "What was logged?", output)
+    assert not CITATION.search(reply["message"])
+    assert reply["sources"] == []
+
+
+def test_ignorable_insertions_cannot_increase_citation_counts():
+    # Cover each offset deterministically, then shuffle the order and mix
+    # rich negotiation so the result does not depend on similar drafts running together.
+    ignored = "\u200b\u00ad\ue200\u034f\u2060\u180e\u061c\u202e\ufe0f\x00\x07\x08"
+    samples = [
+        (fragment[:index] + char + fragment[index:], Counter(standalone))
+        for fragment, standalone in CITATION_FRAGMENTS
+        for index, char in product(range(len(fragment) + 1), ignored)
+    ]
+    rng = random.Random(1342)
+    rng.shuffle(samples)
+    sources = [SOURCE, {**SOURCE, "ref": "S2", "url": "https://www.aap.org/sleep"},
+               {**SOURCE, "ref": "S3", "url": "https://www.nih.gov/sleep"}]
+    for fragment, standalone in samples:
+        draft = f"Monday's entry. [S3]\n\nSee {fragment}."
+        upper_bound = (standalone + Counter({"S3": 1})) & Counter(CITATION.findall(draft))
+        reply = publish(draft, sources=sources, rich=rng.choice((True, False)))
+        live = Counter(CITATION.findall(reply["message"]))
+        assert live <= upper_bound, repr(fragment)
+        assert {source["ref"] for source in reply["sources"]} == set(live)
+        if "rich_message" in reply:
+            assert Counter(CITATION.findall(reply["rich_message"])) == live
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["v2", "legacy"])
+async def test_unused_reference_definitions_are_removed_from_plain_display(monkeypatch, legacy):
+    async def check(*_args, **_options):
+        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+
+    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    output = AnswerOutput(message="One nap before noon.\n\n[1]: https://example.test/guide")
+    if legacy:
+        reply = await checked_old_answer_reply(None, "What was logged?", output)
+    else:
+        reply = await checked_answer_reply(None, "What was logged?", output, tools_for(), rich=False)
+    assert reply["message"] == "One nap before noon."
+    assert reply["sources"] == []
 
 
 @pytest.mark.parametrize("slashes", range(6))
@@ -430,8 +523,9 @@ def test_rich_caveat_moves_after_citations_and_typography_stays_readable():
 
 @pytest.mark.parametrize(("draft", "rich"), [
     ("👶 Juniper's day\n---\n- **Logged**: A walk.", "Juniper's day\n- **Logged**: A walk."),
+    ("> Juniper's day\n> ---\n> - **Logged**: A walk.", "Juniper's day\n- **Logged**: A walk."),
     ("> One note from yesterday.\n\n- **Next**: Read the note.", "One note from yesterday.\n\n- **Next**: Read the note."),
-    ("- **#1:** Breakfast.\n- **#2:** Lunch.", "- Number 1. Breakfast.\n- Number 2. Lunch."),
+    ("- **#1:** Breakfast.\n- **#2:** Lunch.", "- Number 1, Breakfast.\n- Number 2, Lunch."),
     ("- **Feeds:**\n  - You logged a bottle.", "Feeds\n- You logged a bottle."),
     ("In the note: ‘She waved’.\n\nNo photos were attached.", "In the note, 'She waved'.\n\nNo photos were attached."),
 ])
@@ -453,6 +547,11 @@ def test_unformatted_prose_keeps_the_original_publication(draft):
 @pytest.mark.parametrize("fragment", ["Very typical.", "Healthy.", "Normal [S1].", "Not unusual", "Eczema.", "Common.", "Perfectly normal.", "Mild eczema."])
 def test_fragment_verdicts_are_checked_only_under_data_labels(fragment):
     assert publish(f"- **Logged**: {fragment}", sources=[SOURCE])["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+
+
+@pytest.mark.parametrize("rich", [False, True])
+def test_custom_label_keeps_the_post_label_verdict_check(rich):
+    assert publish("- **Notes:** Very typical.", rich=rich)["message"] == cant_answer(DIAGNOSIS_REFUSAL)
 
 
 @pytest.mark.parametrize("fragment", ["Very typical.", "Normal.", "Eczema."])

@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+from dataclasses import replace
 from datetime import datetime
 
 from app.config import get_settings
@@ -161,7 +162,7 @@ def answer_draft(message, sources):
 
     raw = strip_assistant_control_markers(normalize_text(message))
     cleaned = clean_assistant_message(raw)
-    guarded = clean_assistant_message(normalize_text(guard_citations(message)))
+    guarded = clean_assistant_message(guard_citations(message))
     prepared = inert_citations(flatten_markdown_links(guarded))
     display = clean_assistant_message(reveal_citations(prepared))
     refs = {source["ref"] for source in sources}
@@ -171,10 +172,16 @@ def answer_draft(message, sources):
     if prepared == guarded and ("\n" in display or LIST_PREFIX.match(display)) and not (
         "[" in CITATION.sub("", display) or "<" in display or "`" in display
     ):
-        repaired = clean_assistant_message(reveal_citations(canonicalize_rich_draft(prepared)))
+        canonical, custom_bullets = canonicalize_rich_draft(prepared)
+        repaired = clean_assistant_message(reveal_citations(canonical))
         if repaired != cleaned and clean_assistant_message(repaired) == repaired:
             numbered = any(match[1] for row in display.split("\n") if (match := LIST_PREFIX.match(strip_quote_prefix(row))))
-            layout = parse_rich_answer(repaired, refs, numbered_plain=numbered) or layout
+            candidate = parse_rich_answer(repaired, refs, numbered_plain=numbered)
+            if candidate:
+                # Keep each clause visible to the verdict check without
+                # detaching logged amounts from their labels in the dose view.
+                custom = tuple((name, reveal_citations(clause)) for name, clause in custom_bullets)
+                layout = replace(candidate, bullets=candidate.bullets + custom) if custom else candidate
     return cleaned, layout, None if layout else plain_fallback(cleaned, prepared, sources=sources)
 
 
@@ -569,7 +576,7 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
         return empty_answer()
     written = "\n".join([draft, *strings_in(result.proposal or {})])
     settled_message = settled_links(draft, ())
-    prepared = inert_citations(flatten_markdown_links(normalize_text(guard_citations(result.message))))
+    prepared = inert_citations(flatten_markdown_links(guard_citations(result.message)))
     plain = plain_fallback(draft, prepared)
     settled_prop = settled_proposal(result.proposal)
     settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
