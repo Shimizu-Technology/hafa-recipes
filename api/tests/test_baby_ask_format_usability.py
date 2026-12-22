@@ -6,8 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.domains.baby.ask_format import CAVEAT
-from app.domains.baby.ask_v2 import answer_draft, publish_draft, published_answer
+from app.domains.baby.ask_format import CAVEAT, parse_rich_answer
+from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, DOSE_REFUSAL, cant_answer
+from app.domains.baby.ask_v2 import answer_draft, bullet_verdicts, publish_draft, published_answer
 from app.domains.baby.provider import AnswerOutput
 
 FEEDS_TODAY = "What feeds did I log for Juniper today?"
@@ -72,6 +73,55 @@ def test_custom_feed_label_keeps_logged_amount_in_context(draft, expected, clock
     assert reply["message"] == expected
     assert ("rich_message" in reply) is rich
     assert reply["citation_ids"] == result.citation_ids
+
+
+@pytest.mark.parametrize(("prefix", "parent", "step"), [
+    ("- ", "", None),
+    ("* ", "", None),
+    ("• ", "", None),
+    ("1. ", "", 1),
+    ("3) ", "", 3),
+    ("> > - ", "", None),
+    ("  - ", "- The saved entries are below.\n", None),
+])
+@pytest.mark.parametrize(("main_label", "custom_label", "clause", "refusal"), [
+    ("Logged", "Custom", "Healthy.", DIAGNOSIS_REFUSAL),
+    ("Logged", "Custom", "Give 5 mL of Tylenol.", DOSE_REFUSAL),
+    ("Feeds", "Morning bottle", "4 oz at 7:45 PM.", None),
+])
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize("rich", [False, True])
+def test_repaired_labeled_rows_match_the_strict_layout_floor(
+    prefix, parent, step, main_label, custom_label, clause, refusal, custom, rich,
+):
+    tools = logged_tools()
+    tools.feeding_details["fixture-new"] = {"amount": 4, "unit": "oz", "note": "Formula bottle"}
+    label = custom_label if custom else main_label
+    draft = f"Here is the log.\n{parent}{prefix}**{label}:** {clause}"
+    result = AnswerOutput(message=draft, citation_ids=["fixture-new"])
+
+    # Main's strict grammar accepts this label and clause with its native
+    # bullet marker. Run that layout through the existing floor.
+    strict_draft = f"- **{main_label}**: {clause}"
+    strict = parse_rich_answer(strict_draft)
+    assert strict is not None
+    baseline = publish_draft(FEEDS_TODAY, result.model_copy(update={"message": strict_draft}), tools,
+                             draft=strict_draft, layout=strict, rich=rich)
+    _, repaired, _ = answer_draft(draft, tools.web_sources)
+    assert repaired is not None
+    assert bullet_verdicts(repaired.bullets) == bullet_verdicts(strict.bullets)
+    reply = published_answer(FEEDS_TODAY, result, tools, rich=rich)
+    if refusal:
+        assert reply["message"] == baseline["message"] == cant_answer(refusal)
+        assert "rich_message" not in reply
+    else:
+        assert not baseline.get("replaced") and not reply.get("replaced")
+        assert clause in reply["message"]
+        assert ("rich_message" in reply) is rich
+        if step is not None:
+            assert f"\n{step}. {label}, {clause}" in reply["message"]
+            if rich:
+                assert f"\n- Step {step}. {label}, {clause}" in reply["rich_message"]
 
 
 def day_draft(bullet):

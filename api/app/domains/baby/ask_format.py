@@ -36,6 +36,7 @@ REFERENCE_LINK = re.compile(LINK_LABEL + r"\[([^\]\n]*)\](?!\()")
 EMPHASIS = re.compile(r"(?<!\w)([*_])(?=\S)([^\n]+?)(?<=\S)\1(?!\w)")
 INTRAWORD_MARKUP = re.compile(r"([*_])(?=\S)([^*_\n]+?)(?<=\S)\1")
 QUOTE_PREFIX = re.compile(r"^ *>+ *(?=[0-9]+[.)] +|[^\s=0-9]|$)")
+INDENTED_CODE_QUOTE = re.compile(r"^(?: {0,3}> ?)+")
 TABLE_SEPARATOR = re.compile(r":?-+:?")
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
@@ -94,12 +95,13 @@ def mark_standalone_citations(text, allowed_starts=None):
     scan = HTML_TAG.sub(mask, scan)
     scan = CODE_FENCE.sub(mask, scan)
     scan = CODE_SPAN.sub(mask, scan)
+    scan = mask_indented_code(text, scan)
     definitions = set()
     for definition in REFERENCE_DEFINITION.finditer(text):
         # The label must be outside code and HTML. A destination such as
         # <https://example.test/> can itself look like an HTML tag.
         if scan[definition.start(1) - 1] == "[":
-            definitions.add(definition[1])
+            definitions.add(definition[1].casefold())
             start, end = definition.span()
             scan = scan[:start] + mask(definition) + scan[end:]
     stack, pairs = [], {}
@@ -135,11 +137,49 @@ def mark_standalone_citations(text, allowed_starts=None):
             if end in pairs and scan[pairs[end]:pairs[end] + 1] != "(":
                 index = pairs[end]
             continue
-        if ref and ref[1] not in definitions and (allowed_starts is None or start in allowed_starts):
+        if ref and ref[1].casefold() not in definitions and (allowed_starts is None or start in allowed_starts):
             parts.extend((text[copied:start], f"\ue000{ref[1]}\ue001"))
             copied = end
     parts.append(text[copied:])
     return "".join(parts)
+
+
+def mask_indented_code(text, scan):
+    """Mask code while keeping offsets and the list's content indentation."""
+    rows = scan.split("\n")
+    list_indents = [0]
+    previous_blank = True
+    code_indent = None
+    quote_depth = 0
+    for index, (original, row) in enumerate(zip(text.split("\n"), rows, strict=True)):
+        quoted = INDENTED_CODE_QUOTE.match(original)
+        depth = quoted[0].count(">") if quoted else 0
+        if depth != quote_depth:
+            quote_depth = depth
+            list_indents = [0]
+            previous_blank = True
+            code_indent = None
+        if quoted:
+            original, row = original[quoted.end():], row[quoted.end():]
+        if not row.strip():
+            previous_blank = True
+            continue
+        content = original.lstrip(" \t")
+        indent = len(original[:len(original) - len(content)].expandtabs(4))
+        bullet = LIST_PREFIX.match(content)
+        if previous_blank or bullet or code_indent is not None:
+            while indent < list_indents[-1]:
+                list_indents.pop()
+        if code_indent is not None and indent < code_indent:
+            code_indent = None
+        if previous_blank and indent >= list_indents[-1] + 4:
+            code_indent = list_indents[-1] + 4
+        if code_indent is not None:
+            rows[index] = " " * len(rows[index])
+        elif bullet:
+            list_indents.append(indent + bullet.end())
+        previous_blank = False
+    return "\n".join(rows)
 
 
 def link_destination_end(text, start):
@@ -187,9 +227,9 @@ def canonicalize_rich_draft(text):
     # A tight en dash between digits denotes a range. A prose dash can
     # separate two different quantities, even when both neighbors are digits.
     text = re.sub(r" *— *| +– *| *– +|(?<![0-9])–|–(?![0-9])", " - ", text)
-    custom_bullets = []
+    labeled_clauses = []
     rows = [strip_quote_prefix(row) for row in text.split("\n")]
-    text = "\n".join(canonical_row(row, rows[index + 1] if index + 1 < len(rows) else "", custom_bullets)
+    text = "\n".join(canonical_row(row, rows[index + 1] if index + 1 < len(rows) else "", labeled_clauses)
                      for index, row in enumerate(rows) if not RULE_ROW.fullmatch(row)).strip()
     text = re.sub(r"""(?<=[\w)”"])(?<![0-9]): +(?=\w|['"“(])""", ", ", text)
     text = re.sub(r"(?<=[^\W\d_]):$", ".", text, flags=re.M)
@@ -197,29 +237,28 @@ def canonicalize_rich_draft(text):
     text = re.sub(r"(?<=[0-9]) ?°([FC])\b", r" degrees \1", text)
     text = re.sub(r"(?<=[0-9]) *× *(?=[0-9])", " x ", text)
     text = re.sub(r"(?<![\w~])~ *(?=[0-9])", "about ", text)
-    return FINAL_CAVEAT.sub("\n\n" + CAVEAT, text), custom_bullets
+    return FINAL_CAVEAT.sub("\n\n" + CAVEAT, text), labeled_clauses
 
 
-def canonical_row(row, next_row, custom_bullets):
+def canonical_row(row, next_row, labeled_clauses):
     row = re.sub(r"(?<!\w)#(?=[0-9])", "Number ", row)
     heading = HEADING_PREFIX.sub("", row)
     if heading != row:
         row = HEADING_SUFFIX.sub("", heading)
     bullet = LIST_PREFIX.match(row)
     if bullet:
-        body = row[bullet.end():]
-        if bullet[1]:
-            return f"- Step {bullet[1]}. {strip_inline(body.strip(DECORATIVE_EMOJI + ' '))}"
-        row = "- " + body
-        row = COLON_LABEL.sub(r"\1**: ", row)
+        step = f"Step {bullet[1]}. " if bullet[1] else ""
+        row = COLON_LABEL.sub(r"\1**: ", "- " + row[bullet.end():])
         body = row[2:].strip(DECORATIVE_EMOJI + " ")
-        label = LABEL.match(body)
-        if label:
-            return f"- {label[0]}{strip_inline(body[label.end():])}"
-        if label := BOLD_LABEL.match(body):
+        standard = LABEL.match(body)
+        if label := standard or BOLD_LABEL.match(body):
             name, clause = strip_inline(label[1]), strip_inline(body[label.end():])
-            custom_bullets.append((name, clause))
-            return f"- {name}, {clause}"
+            if standard and not step:
+                return f"- {label[0]}{clause}"
+            labeled_clauses.append((name, clause))
+            return f"- {step}{name}, {clause}"
+        if step:
+            return f"- {step}{strip_inline(body)}"
         if next_row.startswith(" ") and LIST_PREFIX.match(next_row) and (header := LABEL_HEADER.fullmatch(body)):
             return strip_inline(header[1])
         if body.endswith(("**:", ":**")):

@@ -384,6 +384,7 @@ CITATION_NORMALIZATION_PROBES = [
     "> > [S1]: https://example.test/\n\nSee [S1].",
     "[S1]: <https://example.test/>\n\nSee [S1].",
     "[S1]:\n  https://example.test/\n\nSee [S1].",
+    "See [S1].\n\n[s1]: https://example.test/",
     "> > ```\n> > [S1]\n> > ```",
     "See ``a `[S1]` b``.",
     "See `a\n[S1]`.",
@@ -462,6 +463,30 @@ def test_only_odd_backslash_runs_escape_citations(slashes):
     reply = publish(draft, sources=[SOURCE])
     assert reply["message"].count("[S1]") == int(slashes % 2 == 0)
     assert reply["sources"] == ([SOURCE] if slashes % 2 == 0 else [])
+
+
+@pytest.mark.parametrize(("draft", "live"), [
+    ("Two naps.\n\n    Use [S1] here.", False),
+    ("Two naps.\n\n\tUse [S1] here.", False),
+    ("Two naps.\n\n    First code row.\n    Use [S1] here.", False),
+    ("Two naps.\n    Use [S1] here.", True),
+    ("- One nap.\n\n    Use [S1] here.", True),
+    ("1. One nap.\n\n    Use [S1] here.", True),
+    ("- One nap.\n  - First note.\n\n    Use [S1] here.", True),
+    ("- One nap.\n\n      Use [S1] here.", False),
+    ("- One nap.\n\nSeparate note.\n\n    Use [S1] here.", False),
+    ("> Two naps.\n>\n>     Use [S1] here.", False),
+    ("> - One nap.\n>\n>     Use [S1] here.", True),
+])
+@pytest.mark.parametrize("rich", [False, True])
+def test_indented_code_cannot_cite_but_list_continuations_can(draft, live, rich):
+    reply = publish(draft, rich=rich, sources=[SOURCE])
+    assert CITATION.findall(reply["message"]) == (["S1"] if live else [])
+    assert reply["sources"] == ([SOURCE] if live else [])
+    if live and rich:
+        assert "rich_message" in reply
+    if layout := reply.get("rich_message"):
+        assert CITATION.findall(layout) == (["S1"] if live else [])
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["v2", "legacy"])
@@ -552,6 +577,14 @@ def test_fragment_verdicts_are_checked_only_under_data_labels(fragment):
 @pytest.mark.parametrize("rich", [False, True])
 def test_custom_label_keeps_the_post_label_verdict_check(rich):
     assert publish("- **Notes:** Very typical.", rich=rich)["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+
+
+@pytest.mark.parametrize("label", ["Logged", "Custom"])
+@pytest.mark.parametrize("rich", [False, True])
+def test_numbered_label_keeps_the_post_label_verdict_check(label, rich):
+    reply = publish(f"1. **{label}:** Healthy.", rich=rich)
+    assert reply["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+    assert "rich_message" not in reply
 
 
 @pytest.mark.parametrize("fragment", ["Very typical.", "Normal.", "Eczema."])

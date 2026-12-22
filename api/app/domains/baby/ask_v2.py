@@ -172,7 +172,7 @@ def answer_draft(message, sources):
     if prepared == guarded and ("\n" in display or LIST_PREFIX.match(display)) and not (
         "[" in CITATION.sub("", display) or "<" in display or "`" in display
     ):
-        canonical, custom_bullets = canonicalize_rich_draft(prepared)
+        canonical, labeled_clauses = canonicalize_rich_draft(prepared)
         repaired = clean_assistant_message(reveal_citations(canonical))
         if repaired != cleaned and clean_assistant_message(repaired) == repaired:
             numbered = any(match[1] for row in display.split("\n") if (match := LIST_PREFIX.match(strip_quote_prefix(row))))
@@ -180,8 +180,8 @@ def answer_draft(message, sources):
             if candidate:
                 # Keep each clause visible to the verdict check without
                 # detaching logged amounts from their labels in the dose view.
-                custom = tuple((name, reveal_citations(clause)) for name, clause in custom_bullets)
-                layout = replace(candidate, bullets=candidate.bullets + custom) if custom else candidate
+                clauses = tuple((name, reveal_citations(clause)) for name, clause in labeled_clauses)
+                layout = replace(candidate, bullets=candidate.bullets + clauses) if clauses else candidate
     return cleaned, layout, None if layout else plain_fallback(cleaned, prepared, sources=sources)
 
 
