@@ -383,3 +383,9 @@ Because `mobile/` uses the `fingerprint` runtime version policy, this ships with
 
 Reviewed mobile lock SHA-256: `89428999395f20251a5eda605859b02650dab81b4072466cd46cb75cf9f5e3db`.
 Fresh audit: 23 inherited findings, 14 reviewed upstream advisories, 0 critical, 0 unexpected.
+
+### plist:1253785 (2026-12-22)
+
+[GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp), high: uncontrolled recursion in plist's binary property-list parser, range below 5.0.1. npm audit began flagging it on 2026-12-21. Our only copy is plist 3.1.1, reached as `expo-share-intent` 8.0.1 -> `@expo/config-plugins` 57.0.13 -> `xcode` 4.0.0 -> `simple-plist` 1.3.1 -> `plist`. Expo prebuild config plugins use it on our own generated plists. plist 3.1.1 has no binary parser (`parseBinary` arrived in 5.0.0), and `xcode` uses `simple-plist` only to read `.xccurrentversion` in CoreData models, which Recipes doesn't have. No app code imports plist, simple-plist, bplist-parser or xcode.
+
+No fix is installable: simple-plist 1.4.0 still declares plist ^3.0.5, and an override to plist 5 is ESM-only with breaking output changes. `mobile/scripts/audit-policy.mjs` pins plist, simple-plist and xcode (version and integrity) and their declaring parents and ranges, with the same expiry and drift tests as the other build-tool exceptions. Recipes has no automated native-bundle check; a one-off iOS Hermes export with source maps on this date contained none of these packages. Accepted under the existing 2027-01-15 deadline with no lock change. Remove when simple-plist or xcode moves to a fixed plist.

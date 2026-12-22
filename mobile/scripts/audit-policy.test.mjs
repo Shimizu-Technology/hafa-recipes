@@ -54,6 +54,7 @@ const buildToolAdvisories = [
   { packageName: 'minimatch', source: 1244623, parent: 'node_modules/@expo/fingerprint' },
   { packageName: 'minimatch', source: 1251034, parent: 'node_modules/@expo/fingerprint' },
   { packageName: 'ws', source: 1251030, parent: 'node_modules/viem' },
+  { packageName: 'plist', source: 1253785, parent: 'node_modules/simple-plist' },
 ];
 
 describe.each(buildToolAdvisories)('$packageName temporary dependency review', (advisory) => {

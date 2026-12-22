@@ -159,6 +159,42 @@ const reviewedBuildToolAdvisories = {
       }
     }
   },
+  // expo-share-intent -> @expo/config-plugins -> xcode 4.0.0 -> simple-plist 1.3.1 -> plist 3.1.1
+  // (GHSA-rwwr-mcmf-whxp). Expo prebuild only, on our own generated plists; plist 3.x has no
+  // binary parser and no app code imports any of these. Absent from native bundles.
+  "plist:1253785": {
+    "packages": {
+      "node_modules/plist": {
+        "version": "3.1.1",
+        "integrity": "sha512-ZIfcLJC+7E7FBFnDxm9MPmt7D+DidyQ26lewieO75AdhA2ayMtsJSES0iWzqJQbcVRSrTufQoy0DR94xHue0oA=="
+      },
+      "node_modules/simple-plist": {
+        "version": "1.3.1",
+        "integrity": "sha512-iMSw5i0XseMnrhtIzRb7XpQEXepa9xhWxGUojHBL43SIpQuDQkh3Wpy67ZbDzZVr6EKxvwVChnVpdl8hEVLDiw=="
+      },
+      "node_modules/xcode": {
+        "version": "4.0.0",
+        "integrity": "sha512-dDaoWzc9EP2fp9FS9PVZUkyvFxY4y1TOV9pcKaKLk++Ei/qb97XDFEVP7GnW7Osii/TzVABJ0jq2F+9/lq0TVA=="
+      }
+    },
+    "declarations": {
+      "plist": {
+        "node_modules/simple-plist": {
+          "dependencies": "^3.0.5"
+        }
+      },
+      "simple-plist": {
+        "node_modules/xcode": {
+          "dependencies": "^1.3.1"
+        }
+      },
+      "xcode": {
+        "node_modules/@expo/config-plugins": {
+          "dependencies": "^4.0.0"
+        }
+      }
+    }
+  },
   "minimatch:1244623": reviewedMinimatchTree,
   // @expo/fingerprint 0.20.17 still requires minimatch ^10.2.6 (GHSA-c859-jr93-m5j4); build-only.
   "minimatch:1251034": reviewedMinimatchTree,
