@@ -241,6 +241,23 @@ def test_markup_cleanup_cannot_introduce_tappable_addresses_or_citations():
     assert reply["unconfirmed"] and not reply["sources"]
 
 
+def test_adjacent_citations_survive_in_plain_prose_and_markdown_fallbacks():
+    sources = [SOURCE, {**SOURCE, "ref": "S2", "url": "https://www.aap.org/sleep"}]
+    plain = "The two entries agree. [S1][S2]"
+    expected = publish_draft(
+        "What did I save about Juniper?", AnswerOutput(message=plain), tools_for(sources=sources),
+    )
+    assert expected["message"] == plain and expected["sources"] == sources
+    assert publish(plain, sources=sources) == expected
+    assert publish("- **Notes**: " + plain, sources=sources) == {**expected, "message": "Notes: " + plain}
+
+
+def test_numeric_colon_in_fallback_retains_the_original_values():
+    reply = publish("- **Logged**: The note lists a 3: 2 ratio.")
+    assert reply["message"] == "Logged: The note lists a 3: 2 ratio."
+    assert "rich_message" not in reply
+
+
 @pytest.mark.parametrize("draft", ["One nap—before noon.", "Item #3: Write 2 * 3 on the label. 📝"])
 def test_unformatted_prose_keeps_the_original_publication(draft):
     assert publish(draft) == publish_draft("What did I save about Juniper?", AnswerOutput(message=draft), tools_for())
