@@ -249,13 +249,20 @@ async def test_locked_crossed_day_delivers_or_reports_timeout(monitor, hold_unti
             await dispatch.get(spend.SpendDay, day, with_for_update=True)
             blocker = await dispatch.scalar(text("SELECT pg_backend_pid()"))
             request = tasks.create_task(monitor.api.client.post(PATH, headers=AUTH))
-            async with monitor.api.sessions() as probe, asyncio.timeout(3):
-                while not request.done() and not await probe.scalar(text("""
-                    SELECT EXISTS (
-                        SELECT 1 FROM pg_stat_activity WHERE :blocker = ANY(pg_blocking_pids(pid))
-                    )
-                """), {"blocker": blocker}):
+            blocked = False
+            async with asyncio.timeout(3):
+                while not request.done():
+                    # End each probe transaction so newly connected backends are visible.
+                    async with monitor.api.sessions() as probe:
+                        blocked = await probe.scalar(text("""
+                            SELECT EXISTS (
+                                SELECT 1 FROM pg_stat_activity WHERE :blocker = ANY(pg_blocking_pids(pid))
+                            )
+                        """), {"blocker": blocker})
+                    if blocked:
+                        break
                     await asyncio.sleep(0.01)
+            assert blocked, "Spend check did not wait on the locked day"
             if hold_until_timeout:
                 response = await asyncio.wait_for(request, 7)
         if not hold_until_timeout:

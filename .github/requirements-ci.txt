@@ -1,3 +1,2 @@
-# CI-only plugins. The API lockfile pins pytest and its dependencies.
+# CI-only plugin; pytest and its dependencies come from api/uv.lock.
 pytest-split==0.11.0
-pytest-timeout==2.4.0
