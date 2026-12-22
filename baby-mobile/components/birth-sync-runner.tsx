@@ -3,6 +3,7 @@ import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { reconcileBirths, undoWindows } from "../lib/birth-sync";
 import { undoWindow } from "../lib/running-feed";
+import { activeTimeoutAt } from "../lib/active-timers";
 
 /**
  * Puts what the Birth record says (a Hep B shot, a going-home weight) into Shots and Growth on a parent's phone: for
@@ -27,14 +28,15 @@ export function BirthSyncRunner() {
     // What's rendered and what's held now: a birth that landed between the two is still seen.
     for (const m of [...b.state.outbox, ...b.latest().outbox]) if (m.type === "child_birth") seen.current.set(m.child_id, clock);
     const { recent, wait } = undoWindows(seen.current, clock, undoWindow(true));
-    // Come back once the last birth seen is past its Undo window.
-    const timer = wait === undefined ? undefined : setTimeout(() => setTick((value) => value + 1), wait);
+    // Come back once the last birth seen is past its Undo window (measured again then, on the monotonic clock), or when the
+    // app is next in front if that's later.
+    const stop = wait === undefined ? undefined : activeTimeoutAt(() => setTick((value) => value + 1), Date.now() + wait);
     if (ready) {
       const before = b.latest(), all = (state: typeof before) => reconcileBirths(state, Crypto.randomUUID, Date.now(), recent);
       // Worked out first on what's held, so a phone with nothing to do writes nothing.
       if (all(before) !== before) void b.commit(all).then(() => b.sync()).catch(() => undefined);
     }
-    return () => clearTimeout(timer);
+    return () => stop?.();
   }, [ready, b.state.bootstrap?.children, b.records, b.state.outbox, b.state.pendingNews, tick]);
   return null;
 }

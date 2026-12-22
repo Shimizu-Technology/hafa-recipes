@@ -1109,9 +1109,39 @@ export function lockedKeychainRead(message: string) {
   return /getValueWithKeyAsync/i.test(message) && /user interaction is not allowed/i.test(message)
     && /KeyChainException|ExpoSecureStore/i.test(message);
 }
-export const unlockDeviceMessage = "Your phone couldn’t open secure storage. Unlock it and try again.";
+/**
+ * The Keychain shut by the phone's lock, for any SecureStore call: a read, a write (the vault's manifest is kept with
+ * `setItemAsync`) or a delete, or the bare exception. Not only reads, as `lockedKeychainRead` is for upgrades.
+ */
+export function lockedKeychain(message: string) {
+  return /user interaction is not allowed/i.test(message)
+    && /KeyChainException|ExpoSecureStore|(get|set|delete)ValueWithKeyAsync/i.test(message);
+}
+/**
+ * iOS refusing a file because the phone is locked (Data Protection): the POSIX error, Foundation's permission errors
+ * (NSCocoaErrorDomain 257 and 513, with their own words), and expo-file-system's own words for a read or write it couldn't
+ * do. Its legacy read of a locked file opens nothing, so it even says the file doesn't exist. Those words also fit a real
+ * fault, so only trust this while the app isn't in front: in front, the phone is unlocked.
+ */
+export function lockedFileAccess(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  const code = (error as { code?: unknown }).code, text = `${error.message} ${typeof code === "string" ? code : ""}`;
+  return /\bEPERM\b|operation not permitted|NSCocoaErrorDomain\D{0,20}\b(257|513)\b|don[’']t have permission/i.test(text)
+    || /protected data|data protection|protection class/i.test(text)
+    || /File '.*' (is not readable|is not writable|does not exist)|Writing to '.*' file has failed/.test(text)
+    || /Unable to (read from|write to) a file handle|Unable to write base64 data|ERR_FILE_NOT_(READABLE|WRITABLE|EXISTS)/.test(text);
+}
+/**
+ * Storage the phone's lock is keeping shut: the Keychain, or a protected file, said by the error or the one it wraps
+ * (`inVault`). Only trust it while the app isn't in front.
+ */
+export function lockedStorage(error: unknown, depth = 0): boolean {
+  if (!(error instanceof Error)) return false;
+  return lockedKeychain(error.message) || lockedFileAccess(error) || (depth < 2 && lockedStorage(error.cause, depth + 1));
+}
+export const unlockDeviceMessage ="Your phone couldn’t open secure storage. Unlock it and try again.";
 export function messageFor(error: unknown) {
-  if (error instanceof Error && lockedKeychainRead(error.message)) return unlockDeviceMessage;
+  if (error instanceof Error && lockedKeychain(error.message)) return unlockDeviceMessage;
   return error instanceof Error ? error.message : "Something interrupted this step. Your draft is safe. Try again.";
 }
 export function optimisticRecord(write: RecordWrite): BabyRecord {

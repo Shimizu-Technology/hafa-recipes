@@ -46,6 +46,7 @@ import { isBirthStep } from "../../lib/hospital-visit";
 import { paperProblems, visitPapers, withoutWaitingPaper } from "../../lib/visit-papers";
 import { useDeleteEntry } from "../../components/delete-entry";
 import { endSleepWithUndo } from "../../lib/quick-undo";
+import { activeTimeoutAt } from "../../lib/active-timers";
 
 function PrivateRecovery({ id }: { id: string }) {
   const deletion = useDeleteEntry(id, undefined, () => router.canGoBack() ? router.back() : router.replace("/"));
@@ -76,10 +77,9 @@ export default function RecordDetail() {
     : null;
   useEffect(() => {
     if (contractionStartMs === null || !Number.isFinite(contractionStartMs)) return;
-    const remaining = contractionStartMs + contractionLimit - Date.now();
-    if (remaining <= 0) return;
-    const timer = setTimeout(() => setContractionTick((n) => n + 1), remaining);
-    return () => clearTimeout(timer);
+    const at = contractionStartMs + contractionLimit;
+    if (at <= Date.now()) return;
+    return activeTimeoutAt(() => setContractionTick((n) => n + 1), at);
   }, [contractionStartMs]);
   /** Reads it from the service, and says plainly when it's gone: deleted, or the other parent made it private. */
   function load(active = () => true) {

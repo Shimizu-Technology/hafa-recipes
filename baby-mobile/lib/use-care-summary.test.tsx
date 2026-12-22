@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ baby: null as any, days: undefined as any }));
-vi.mock("react-native", () => ({ AppState: { currentState: "active" } }));
+vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 vi.mock("expo-router", async () => {
   const { useEffect } = await import("react");
   return { useFocusEffect: (fn: () => void) => useEffect(fn, [fn]) };

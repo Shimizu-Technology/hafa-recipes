@@ -13,6 +13,7 @@ const scope = vi.hoisted(() => ({
   push: vi.fn(), dismiss: vi.fn(), reset: vi.fn(), toast: vi.fn(),
   stock: { hasShareIntent: false, shareIntent: { webUrl: "", text: "", files: [] as unknown[] } },
 }));
+vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, View: "View", Image: "Image",
   Alert: { alert: (title: string, message: string, buttons = []) => scope.alerts.push({ title, message, buttons }) },

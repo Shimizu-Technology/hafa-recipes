@@ -94,7 +94,8 @@ export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => vo
     let wasOn: boolean | undefined;
     const net = NetInfo.addEventListener((network) => {
       const on = network.isConnected !== false && network.isInternetReachable !== false;
-      if (on && wasOn === false) void reconnect.current(false);
+      // Away, it's only noted: coming back to the app tries anyway.
+      if (on && wasOn === false && AppState.currentState === "active") void reconnect.current(false);
       wasOn = on;
     });
     return () => { app.remove(); net(); };

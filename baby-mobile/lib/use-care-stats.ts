@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
+import { activeInterval } from "./active-timers";
 import { useFocusEffect } from "expo-router";
 import { useBaby } from "./context";
 import { messageFor } from "./models";
@@ -82,9 +83,10 @@ export function useCareStats(choice: StatsChoice | null, childId: string | null)
     void read();
     if (!choice) return () => { asked.current++; asking.current = 0; };
     shown.current = true;
-    const timer = rolling ? setInterval(() => { if (AppState.currentState === "active") void read(); }, rollingPollMs) : undefined,
+    // The rolling poll rests while the app isn't in front; coming back reads either way.
+    const timer = rolling ? activeInterval(() => { if (AppState.currentState === "active") void read(); }, rollingPollMs) : undefined,
       back = AppState.addEventListener("change", (state) => { if (state === "active") void read(); });
-    return () => { asked.current++; asking.current = 0; after.current = false; shown.current = false; clearTimeout(waiting.current); waiting.current = undefined; clearInterval(timer); back.remove(); };
+    return () => { asked.current++; asking.current = 0; after.current = false; shown.current = false; clearTimeout(waiting.current); waiting.current = undefined; timer?.(); back.remove(); };
   }, [read, rolling]));
   // Always an asked-for read, whatever a caller passes it.
   const refresh = useCallback(() => read(), [read]), current = answer?.key === key ? answer : undefined;

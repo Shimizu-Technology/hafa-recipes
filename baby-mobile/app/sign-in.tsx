@@ -8,7 +8,7 @@ import {
   type Verification,
 } from "@/lib/auth-recovery";
 import { useEffect, useRef, useState } from "react";
-import { AppState, View, Platform, useColorScheme, type TextInput } from "react-native";
+import { View, Platform, useColorScheme, type TextInput } from "react-native";
 import * as AppleAuthentication from "expo-apple-authentication";
 import { useSignIn, useSignUp } from "@clerk/expo/legacy";
 import { useSSO } from "@clerk/expo";
@@ -19,6 +19,7 @@ import { callbackUrl, socialSignIn } from "@/lib/social";
 import { configuration } from "@/lib/config";
 import { signupSetup } from "@/lib/signup-setup";
 import { nativeAppleSignIn } from "@/lib/native-apple-sign-in";
+import { activeInterval } from "../lib/active-timers";
 WebBrowser.maybeCompleteAuthSession();
 type Mode = "signin" | "signup" | "recover";
 export default function SignIn() {
@@ -56,18 +57,14 @@ export default function SignIn() {
   }
   useEffect(() => {
     if (!sendUntil) return;
-    const timer = setInterval(() => {
+    // Counts down only while the app is in front, and catches up on coming back.
+    let stop = () => {};
+    stop = activeInterval(() => {
       const now = Date.now();
       setClock(now);
-      if (now >= sendUntil) clearInterval(timer);
-    }, 1000);
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") setClock(Date.now());
-    });
-    return () => {
-      clearInterval(timer);
-      sub.remove();
-    };
+      if (now >= sendUntil) stop();
+    }, 1000, true);
+    return () => stop();
   }, [sendUntil]);
   async function run(action: () => Promise<void>) {
     if (guard.current) return;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBaby } from "@/lib/context";
 import { useToast } from "@/components/ui";
 import { clockIn } from "../lib/tracker";
+import { activeInterval, activeTimeoutAt } from "../lib/active-timers";
 import { deliveredWords, memberName, newsAvailable, nextHold, partnersFor, sendPending, skippedWords, type FamilyNow } from "../lib/family-news";
 
 /**
@@ -43,18 +44,17 @@ export function NewsRunner() {
       .catch(() => undefined)
       .finally(() => { running.current = false; });
   }, [waiting, b.online, b.state.pendingNews, b.state.outbox, tick]);
-  // When Undo's window closes on something held, look again then.
+  // When Undo's window closes on something held, look again then. Both looks wait while the app isn't in front, and run on
+  // coming back.
   useEffect(() => {
     const at = nextHold(b.state.pendingNews);
     if (!Number.isFinite(at)) return;
-    const timer = setTimeout(() => setTick((n) => n + 1), Math.max(0, at - Date.now()) + 100);
-    return () => clearTimeout(timer);
+    return activeTimeoutAt(() => setTick((n) => n + 1), at + 100);
   }, [b.state.pendingNews]);
   // A server hiccup isn't a state change, so look again now and then while something's waiting.
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(() => setTick((n) => n + 1), 30_000);
-    return () => clearInterval(timer);
+    return activeInterval(() => setTick((n) => n + 1), 30_000, true);
   }, [waiting]);
   return null;
 }

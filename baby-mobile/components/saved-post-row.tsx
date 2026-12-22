@@ -133,7 +133,7 @@ export function SourceHero({ record, title, topic, distance }: { record: BabyRec
     timing = timingLabel(record.data.relevance),
     meta = [record.data.creator, platformName(record), savedWhen(record.created_at || record.occurred_at)].filter(Boolean).join(" · ");
   return <View style={{ gap: 12 }}>
-    {thumbnail && !broken && <Image source={{ uri: thumbnail }} accessibilityIgnoresInvertColors contentFit="cover" transition={200} onError={() => setBroken(true)}
+    {thumbnail && !broken && <Image source={{ uri: thumbnail }} accessibilityIgnoresInvertColors cachePolicy="memory" contentFit="cover" transition={200} onError={() => setBroken(true)}
       style={{ width: "100%", aspectRatio: 16 / 10, borderRadius: radii.hero, backgroundColor: c.placeholder }} />}
     {!!(timing || topic) && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {!!timing && <Pill icon="calendar-outline" label={[timing, distance].filter(Boolean).join(" · ")} />}

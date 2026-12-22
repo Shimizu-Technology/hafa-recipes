@@ -106,6 +106,7 @@ vi.mock("@/components/ui", ui);
 vi.mock("../components/ui", ui);
 
 import Root from "../app/_layout";
+import { AppState } from "react-native";
 import { createSignedInRecord, offlineBanner, offlineWaitMs } from "./offline-account";
 import { createVault, type SecretStorage } from "./vault";
 
@@ -236,6 +237,22 @@ it("keeps the pages' own safe area under the banner, so full-screen sheets clear
   expect(live.props.accessibilityLiveRegion).toBe("polite");
   expect(banner().props.style).toMatchObject({ paddingLeft: 28, paddingRight: 30, paddingTop: 53 });
   expect(view!.root.findAll((node) => String(node.type) === "Copy" && node.props.children === offlineBanner)[0].props.limit).toBe(1.5);
+});
+
+it("leaves a network that came back while away to her return to the app, rather than reloading sign-in in the background", async () => {
+  await signedInHereBefore();
+  await open();
+  await wait(offlineWaitMs);
+  expect(f.loads).toBe(1);
+  f.reachable = true;
+  const app = AppState as { currentState: string };
+  app.currentState = "background";
+  try {
+    await act(async () => { f.network({ isConnected: false }); f.network({ isConnected: true }); await vi.advanceTimersByTimeAsync(1); });
+    expect(f.loads).toBe(1);
+  } finally { app.currentState = "active"; }
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(2);
 });
 
 it("reloads Clerk from offline once sign-in answers, and reopens offline at once while it loads", async () => {

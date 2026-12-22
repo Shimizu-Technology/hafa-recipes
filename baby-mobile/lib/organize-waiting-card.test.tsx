@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState } from "./models";
 
 const w = vi.hoisted(() => ({ baby: null as any, consent: true, pages: [] as any[] }));
-vi.mock("react-native", () => ({ View: "View" }));
+vi.mock("react-native", () => ({ View: "View", AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${Math.random()}` }));
 vi.mock("@/lib/context", () => ({ useBaby: () => w.baby }));
 vi.mock("@/lib/ai-consent", () => ({ ensureAiConsent: async () => w.consent }));

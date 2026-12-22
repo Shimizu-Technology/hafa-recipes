@@ -2,10 +2,10 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mock = vi.hoisted(() => ({ signedIn: true, baby: null as any, foreground: null as null | ((state: string) => void), previous: null as string | null,
+const mock = vi.hoisted(() => ({ appState: "active", signedIn: true, baby: null as any, foreground: null as null | ((state: string) => void), previous: null as string | null,
   suspendSession: vi.fn(async () => undefined), clearSession: vi.fn(async () => undefined), configureSession: vi.fn(async () => undefined), noteSignedIn: vi.fn(async () => undefined),
   publishCategories: vi.fn(async () => undefined) }));
-vi.mock("react-native", () => ({ Platform: { OS: "ios" }, AppState: { addEventListener: (_: string, fn: (state: string) => void) => { mock.foreground = fn; return { remove() {} }; } } }));
+vi.mock("react-native", () => ({ Platform: { OS: "ios" }, AppState: { get currentState() { return mock.appState; }, addEventListener: (_: string, fn: (state: string) => void) => { mock.foreground = fn; return { remove() {} }; } } }));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: mock.signedIn }) }));
 vi.mock("./context", () => ({ useBaby: () => mock.baby }));
 vi.mock("./config", () => ({ configuration: { apiBase: "https://api.test" } }));
@@ -29,7 +29,7 @@ const mount = async (baby: any) => {
   mock.baby = baby;
   await act(async () => { renderer = create(<Probe />); });
 };
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); mock.previous = null; mock.signedIn = true; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); mock.previous = null; mock.signedIn = true; mock.appState = "active"; });
 afterEach(async () => { await act(async () => renderer?.unmount()); vi.unstubAllGlobals(); });
 
 describe("the share sheet's sign-in note", () => {
@@ -37,12 +37,46 @@ describe("the share sheet's sign-in note", () => {
     await act(async () => { renderer = create(<ShareSessionGuard />); });
     expect(mock.noteSignedIn).toHaveBeenCalledTimes(1);
   });
-  it("is written again on the way to another app, since clearing a space takes it while still signed in", async () => {
+  it("is written again on coming back and on the way to another app, since clearing a space takes it while still signed in", async () => {
     await act(async () => { renderer = create(<ShareSessionGuard />); });
     await act(async () => { mock.foreground?.("active"); });
-    expect(mock.noteSignedIn).toHaveBeenCalledTimes(1);
-    await act(async () => { mock.foreground?.("inactive"); });
     expect(mock.noteSignedIn).toHaveBeenCalledTimes(2);
+    await act(async () => { mock.foreground?.("inactive"); });
+    expect(mock.noteSignedIn).toHaveBeenCalledTimes(3);
+  });
+  it("waits for her to open the app after a cold launch in the background", async () => {
+    mock.appState = "background";
+    await act(async () => { renderer = create(<ShareSessionGuard />); });
+    expect(mock.noteSignedIn).not.toHaveBeenCalled();
+    mock.appState = "active";
+    await act(async () => { mock.foreground?.("active"); });
+    expect(mock.noteSignedIn).toHaveBeenCalledOnce();
+  });
+  it("retires a signed-out session only once she opens the app, not on a background launch", async () => {
+    mock.signedIn = false;
+    mock.appState = "background";
+    await act(async () => { renderer = create(<ShareSessionGuard />); });
+    expect(mock.suspendSession).not.toHaveBeenCalled();
+    mock.appState = "active";
+    await act(async () => { mock.foreground?.("active"); });
+    expect(mock.suspendSession).toHaveBeenCalledOnce();
+  });
+  it("asks for no credential on a background launch, and does on opening the app", async () => {
+    mock.appState = "background";
+    const baby: any = account({});
+    baby.api.records = vi.fn(async () => ({ items: [] }));
+    await mount(baby);
+    expect(baby.api.request).not.toHaveBeenCalled();
+    expect(mock.noteSignedIn).not.toHaveBeenCalled();
+    mock.appState = "active";
+    await act(async () => { mock.foreground?.("active"); });
+    expect(baby.api.request).toHaveBeenCalledOnce();
+  });
+  it("is never written in the background, where its file lock could outlast the app's suspension (0xdead10cc)", async () => {
+    await act(async () => { renderer = create(<ShareSessionGuard />); });
+    expect(mock.noteSignedIn).toHaveBeenCalledTimes(1);
+    await act(async () => { mock.foreground?.("background"); });
+    expect(mock.noteSignedIn).toHaveBeenCalledTimes(1);
   });
 });
 describe("the share sheet's categories", () => {

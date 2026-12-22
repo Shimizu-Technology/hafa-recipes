@@ -8,7 +8,8 @@ import { SavedThumb } from "../components/saved-thumb";
 import { snapshotVisit, pregnancyForVisit, visitHasWeeks } from "../lib/prenatal";
 import { useSaveBeforeReload } from "../lib/offline-account";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, AppState, Image, Platform, View } from "react-native";
+import { AccessibilityInfo, Alert, AppState, Platform, View } from "react-native";
+import { Image } from "expo-image";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
@@ -1999,7 +2000,7 @@ export default function Edit() {
             <Card key={f.id} tone="soft">
               {f.mime_type.startsWith("image/") && (
                 <PhotoPreview photo={{ key: f.id, file: f, caption: f.name }}>
-                  <Image source={{ uri: f.uri }} style={{ height: 150, borderRadius: 14 }} accessibilityLabel={f.name} />
+                  <Image source={{ uri: f.uri }} cachePolicy="none" contentFit="cover" style={{ height: 150, borderRadius: 14 }} accessibilityLabel={f.name} />
                 </PhotoPreview>
               )}
               <Copy>{f.name}</Copy>
@@ -2012,7 +2013,7 @@ export default function Edit() {
             <View key={item.key} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <View style={{ width: 64, height: 64, borderRadius: 10, overflow: "hidden" }}>
                 {item.file ? <PhotoPreview photo={{ key: item.file.id, file: item.file, caption: `Photo ${index + 1}` }}>
-                  <Image source={{ uri: item.file.uri }} style={{ width: 64, height: 64 }} accessibilityLabel={`Photo ${index + 1}`} />
+                  <Image source={{ uri: item.file.uri }} cachePolicy="none" contentFit="cover" style={{ width: 64, height: 64 }} accessibilityLabel={`Photo ${index + 1}`} />
                 </PhotoPreview> : <SavedThumb id={item.id!} verify previewLabel={`Photo ${index + 1}`} />}
               </View>
               <View style={{ flex: 1, gap: 4 }}>

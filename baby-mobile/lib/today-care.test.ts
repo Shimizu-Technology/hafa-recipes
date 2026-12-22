@@ -9,7 +9,7 @@ import { arrivedSince, carePollMs, glanceLimit, todayCareRows, useTodayCare } fr
 
 const scope = vi.hoisted(() => ({ account: null as unknown, focused: true, appState: "active" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
-vi.mock("react-native", () => ({ AppState: { get currentState() { return scope.appState; } } }));
+vi.mock("react-native", () => ({ AppState: { get currentState() { return scope.appState; }, addEventListener: () => ({ remove() {} }) } }));
 vi.mock("expo-router", async () => {
   const React = await import("react");
   return { useFocusEffect: (callback: () => (() => void) | undefined) =>
