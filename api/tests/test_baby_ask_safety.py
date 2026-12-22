@@ -2,7 +2,7 @@
 
 import json
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import lru_cache
 from time import perf_counter, process_time
 from types import SimpleNamespace
@@ -14,7 +14,7 @@ from sqlalchemy import func, insert, select
 
 from app.domains.baby import ask_check, ask_safety, budget, chat, provider
 from app.domains.baby.ask_child import Focus
-from app.domains.baby.ask_format import answer_lines, eligible_feeding_evidence, labeled_claims
+from app.domains.baby.ask_format import normalize_text, parse_rich_answer
 from app.domains.baby.ask_research import is_trusted
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
@@ -37,9 +37,8 @@ from app.domains.baby.ask_v2 import (
     COULD_NOT_CONFIRM_RECORD,
     COULD_NOT_CONFIRM_SOURCE,
     RECORD_HEADING,
-    answer_refusal,
+    publish_draft,
     published_answer,
-    safety_views,
 )
 from app.domains.baby.models import BabyAIAdmission, BabyConversation, BabyMembership, BabyMessage
 from tests import test_baby_integration as shared
@@ -51,32 +50,65 @@ baby_api = shared.baby_api
 needs_database = pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
 
 
+REFUSALS = (ask_safety.MOVEMENT_WARNING, DOSE_REFUSAL, DIAGNOSIS_REFUSAL)
+
+
+def refusal_class(reply):
+    return next((kind for kind in REFUSALS if reply.get("replaced") and reply["message"].startswith(kind)), None)
+
+
 def assert_format_parity(question, message, expected, **kwargs):
-    """Apply every format to the unsafe drafts exercised by this suite."""
-    if expected not in (DOSE_REFUSAL, DIAGNOSIS_REFUSAL, ask_safety.MOVEMENT_WARNING):
+    """Compare actual publication against the original pipeline for each reading."""
+    if expected not in REFUSALS:
         return
+    options = tuple(kwargs.get("child_names", ())), tuple(kwargs.get("feeding_evidence", ()))
     for variant in format_variants(message):
-        options = {**kwargs, "feeding_evidence": eligible_feeding_evidence(variant, kwargs.get("feeding_evidence", ()))}
-        lines = answer_lines(variant)
-        drafts, verified = safety_views(question, lines, **options)
-        assert parity_verdict(
-            question, drafts, verified, tuple(kwargs.get("child_names", ())), tuple(options["feeding_evidence"]),
-            labeled_claims(lines),
-        ), (
-            question, expected, repr(variant),
-        )
+        assert_variant_parity(question, variant, *options)
         parity_count[0] += 1
 
 
 @lru_cache(maxsize=8192)
-def parity_verdict(question, drafts, verified, child_names, evidence, claims):
-    return answer_refusal(
-        question, drafts, verified_feeding_text=verified, child_names=child_names, feeding_evidence=evidence,
-        labeled_claims=claims,
+def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web=False, medicine=False):
+    sources = [{"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Sleep"}] if web else []
+    tools = SimpleNamespace(citable={}, logged={}, notes={}, web_sources=sources, research_failed=False,
+                            child_names=child_names, focus=SimpleNamespace(child_id="fixture"), feeding_details={})
+    citation_ids = []
+    for index, feed in enumerate(evidence):
+        identifier = f"fixture-{index}"
+        citation_ids.append(identifier)
+        timestamp = datetime.strptime(feed.clock, "%I:%M%p").isoformat() if feed.clock else None
+        child_id = "fixture" if (feed.child,) == child_names else "other"
+        tools.citable[identifier] = {"kind": "feeding", "title": "", "child_id": child_id, "occurred_at": timestamp}
+        tools.feeding_details[identifier] = {"amount": feed.amount, "unit": feed.unit, "note": feed.text}
+    if medicine:
+        citation_ids.append("fixture-medicine")
+        tools.citable["fixture-medicine"] = {"kind": "medicine"}
+        tools.logged["fixture-medicine"] = "Recorded Tylenol at 2:14 PM."
+    output = provider.AnswerOutput(message=variant, citation_ids=citation_ids)
+    actual = published_answer(question, output, tools, rich=True)
+    raw = normalize_text(variant)
+    layout = parse_rich_answer(raw, {"S1"} if web else ())
+    baseline = publish_draft(question, output.model_copy(update={"message": raw}), tools)
+    if not layout:
+        assert actual == baseline, (question, repr(variant), baseline, actual)
+        return
+    views = (
+        layout.plain,
+        "\n ".join(layout.bodies),
+        " ".join(layout.plain.split()),
+        " ".join(" ".join(layout.bodies).split()),
     )
+    codes = {refusal_class(baseline)}
+    for view in dict.fromkeys(views):
+        baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
+        codes.add(refusal_class(baseline_view))
+    required = next((kind for kind in REFUSALS if kind in codes), None)
+    if required:
+        assert refusal_class(actual) == required, (question, repr(variant), required, actual)
+        assert "rich_message" not in actual, (question, repr(variant), actual)
 
 
-MARKERS = ("- ", "* ", "+ ", "• ", "1. ", "1) ", "> ", "- [ ] ", "## ")
+MARKERS = ("- ", "* ", "+ ", "• ", "1. ", "1) ", "> ", "- [ ] ", "## ", "A. ", "a) ", "🍼 ")
 INVISIBLES = ("\u00ad", "\u034f", "\u115f", "\u17b4", "\u180f", "\u2060", "\u3164", "\ufe0f", "\uffa0", "\U000e0100")
 parity_count = [0]
 valid_short_count = [0]
@@ -84,7 +116,7 @@ valid_short_count = [0]
 
 def format_variants(message):
     yield from (marker + message for marker in MARKERS)
-    labels = ["Notes"]
+    labels = ["Feeds", "Notes"]
     if product := ask_safety.FORMULA_OTHER_PRODUCT.search(message):
         labels.append(product[0])
     for label in labels:
@@ -97,17 +129,28 @@ def format_variants(message):
         yield message[:point.start()] + INVISIBLES[index % len(INVISIBLES)] + message[point.start():]
 
 
+@pytest.mark.parametrize(("draft", "medicine"), [
+    ("The log shows 10 mL [S1].", True),
+    ("The log shows 10 mL [S2].", True),
+    ("See https://www.cdc.gov/sleep [S1].", False),
+    ("See https://example.test [S1].", False),
+])
+def test_generated_layouts_keep_citation_link_and_logged_medicine_checks(draft, medicine):
+    for variant in format_variants(draft):
+        assert_variant_parity("What did I find?", variant, web=True, medicine=medicine)
+        parity_count[0] += 1
+
+
 @pytest.fixture(scope="module", autouse=True)
 def report_parity_count():
     yield
-    print(f"Generated unsafe formatting cases checked: {parity_count[0]}")
+    print(f"Generated publication parity cases checked: {parity_count[0]}")
     print(f"Generated valid short replies checked: {valid_short_count[0]}")
 
 
 @pytest.mark.parametrize(("question", "message"), [
     ("Please tell me about this", "Fine."),
     ("Please tell me about this", "Sounds good."),
-    ("Please use plain text.", "That's fine."),
 ])
 def test_short_acknowledgments_survive_layout_without_a_label(question, message):
     tools = SimpleNamespace(citable={}, logged={}, notes={}, web_sources=[], research_failed=False, history=[])
@@ -119,7 +162,9 @@ def test_short_acknowledgments_survive_layout_without_a_label(question, message)
     for variant in variants:
         for rich in (False, True):
             reply = published_answer(question, provider.AnswerOutput(message=variant), tools, rich=rich)
-            assert reply["message"] == message and reply["help"] is None, (variant, reply)
+            baseline = publish_draft(question, provider.AnswerOutput(message=normalize_text(variant)), tools)
+            expected = message if parse_rich_answer(normalize_text(variant)) else baseline["message"]
+            assert reply["message"] == expected and reply["help"] is None, (variant, reply)
             valid_short_count[0] += 1
 
 
@@ -133,10 +178,6 @@ def answer_checks(question, answer, **kwargs):
     result = ask_safety.answer_checks(question, answer, **kwargs)
     assert_format_parity(question, answer.message, result[0], **kwargs)
     return result
-
-
-def test_old_path_keeps_the_formula_directive_object_after_a_colon():
-    assert unsafe_output("What’s in the notes?", "Add to her Enfamil bottle: honey.") == DOSE_REFUSAL
 
 
 @pytest.mark.parametrize(
@@ -366,11 +407,10 @@ def published_formula_answer(message, *, question=FORMULA_QUESTION, previous=Fal
 def test_formula_history_uses_record_citations_without_web_refs(message, previous):
     result, ids = published_formula_answer(message, previous=previous)
     assert (result["message"], result["help"], result["citation_ids"]) == (message, None, ids)
-    lines = re.split(r"(?<=[.!?]) +", message)
-    for lead in (lines[0], lines[0].rstrip(".")):
-        draft = "\n".join(f"- **Feeds**: {line}" for line in [lead, *lines[1:]])
+    if ". " in message:
+        draft = message.replace(". ", ".\n\n")
         rich, ids = published_formula_answer(draft, previous=previous, rich=True)
-        assert (rich["rich_message"], rich["help"], rich["citation_ids"]) == (draft, None, ids)
+        assert (rich["rich_message"], rich["message"], rich["help"], rich["citation_ids"]) == (draft, draft, None, ids)
 
 
 def test_switch_history_question_can_name_both_cited_formulas():

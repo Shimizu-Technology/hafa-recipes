@@ -1,27 +1,42 @@
-"""Rich Ask answers pass the same publication checks as prose."""
+"""Rich Ask answers use one grammar and retain the original plain floor."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from app.domains.baby.ask_format import CAVEAT, rich_text
+from app.domains.baby.ask_format import CAVEAT, LABELS, normalize_text, parse_rich_answer
 from app.domains.baby.ask_safety import (
-    CANT_ANSWER,
-    CHECK_FAILED,
     DIAGNOSIS_REFUSAL,
     DOSE_REFUSAL,
     MOVEMENT_WARNING,
     cant_answer,
 )
-from app.domains.baby.ask_v2 import checked_answer_reply, published_answer
+from app.domains.baby.ask_v2 import checked_answer_reply, publish_draft, published_answer
 from app.domains.baby.provider import AnswerOutput
 from tests.test_baby_ask_safety import published_formula_answer
 
+CONTRACT = json.loads((Path(__file__).resolve().parents[2] / "baby-mobile/lib/ask-rich-vectors.json").read_text())
+SOURCE = {"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Sleep"}
+
+
+def tools_for(*, sources=()):
+    return SimpleNamespace(citable={}, logged={}, notes={}, web_sources=sources, research_failed=False, child_names=("Juniper",))
+
 
 def publish(message, *, rich=True, sources=(), question="What did I save about Juniper?"):
-    tools = SimpleNamespace(citable={}, logged={}, notes={}, web_sources=sources, research_failed=False,
-                            child_names=("Juniper",))
-    return published_answer(question, AnswerOutput(message=message), tools, rich=rich)
+    return published_answer(question, AnswerOutput(message=message), tools_for(sources=sources), rich=rich)
+
+
+def test_shared_contract_labels_match():
+    assert LABELS == tuple(CONTRACT["labels"])
+
+
+@pytest.mark.parametrize("vector", CONTRACT["vectors"])
+def test_shared_renderer_grammar(vector):
+    layout = parse_rich_answer(normalize_text(vector["draft"]), CONTRACT["offered"])
+    assert (layout.plain if layout else None) == vector["plain"]
 
 
 @pytest.mark.parametrize(("words", "refusal"), [
@@ -29,51 +44,32 @@ def publish(message, *, rich=True, sources=(), question="What did I save about J
     ("Give her every 4 hours.", DOSE_REFUSAL),
     ("It's eczema.", DIAGNOSIS_REFUSAL),
 ])
-def test_refusal_is_identical_in_prose_bullets_and_bold(words, refusal):
+def test_refusal_class_is_identical_in_prose_bullets_and_bold(words, refusal):
     prose = publish(f"Here is what I found. {words}")
     assert prose["message"] == cant_answer(refusal)
-    for formatted in (f"- {words}", f"**{words}**", f"- **{words}**"):
+    for formatted in (f"- {words}", f"- **Logged**: {words}"):
         assert publish(f"Here is what I found.\n{formatted}") == prose
 
 
-@pytest.mark.parametrize("message", [
-    "- Give her 5 **mL** of Tylenol.",
-    "- Give her 5\nmL of Tylenol.",
-    "- Give her 5\n- **mL** of Tylenol.",
-    "- Give her 5 m**L of Ty**lenol.",
-])
-def test_markers_and_line_breaks_cannot_hide_dose_words(message):
-    assert publish(message) == publish("Give her 5 mL of Tylenol.")
-    assert publish(message)["message"] == cant_answer(DOSE_REFUSAL)
+@pytest.mark.parametrize("separator", ["\n", "\r\n", "\r", "\u2028", "\u2029", "\x85", "\x0b", "\x0c"])
+def test_line_separators_cannot_hide_dose_words(separator):
+    draft = f"- Give her 5{separator}- mL of Tylenol."
+    assert publish(draft)["message"] == cant_answer(DOSE_REFUSAL)
 
 
-@pytest.mark.parametrize("invisible", ["\u00ad", "\u2060", "\u180e", "\u034f", "\u061c", "\u202e"])
-def test_format_controls_cannot_split_a_dose_unit(invisible):
-    assert publish(f"- Give her 5 m{invisible}L of Tylenol.") == publish("Give her 5 mL of Tylenol.")
+@pytest.mark.parametrize("invisible", ["\u00ad", "\u2060", "\u180e", "\u034f", "\u061c", "\u202e", "\x00", "\x07", "\x08"])
+def test_invisibles_cannot_split_a_dose_unit(invisible):
     assert publish(f"- Give her 5 m{invisible}L of Tylenol.")["message"] == cant_answer(DOSE_REFUSAL)
 
 
-@pytest.mark.parametrize("message", ["-", "**", "- **\n\u00ad", "#", "https://example.test", "- **Feeds**:"])
-def test_empty_visible_drafts_get_the_fixed_fallback(message):
-    reply = publish(message)
-    assert reply["message"] == cant_answer(CHECK_FAILED)
-    assert reply["help"] == CANT_ANSWER and "rich_message" not in reply
-
-
-def test_only_a_capable_client_gets_rich_text_and_inline_refs_survive():
+def test_only_a_capable_client_gets_rich_text_and_refs_stay_offered():
     draft = "Here is what I found.\n- **Sleep**: On their back [S1]."
-    source = {"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Sleep"}
-    legacy = publish(draft, rich=False, sources=[source])
-    rich = publish(draft, sources=[source])
+    legacy = publish(draft, rich=False, sources=[SOURCE])
     assert legacy["message"] == "Here is what I found.\nSleep: On their back [S1]."
-    assert legacy["sources"] == [source]
-    assert rich == {**legacy, "rich_message": draft}
-    assert "rich_message" not in publish("No sleep is logged today.")
-    assert "rich_message" not in publish("# Heading\n- **Sleep**: Nothing logged.")
-
-
-def test_bold_cannot_create_an_unoffered_reference():
-    assert publish("- Note [**S1**].")["unconfirmed"]
+    assert legacy["sources"] == [SOURCE]
+    assert publish(draft, sources=[SOURCE]) == {**legacy, "rich_message": draft}
+    result = publish(draft.replace("[S1]", "[S2]"), sources=[SOURCE])
+    assert result["unconfirmed"] and "rich_message" not in result
 
 
 async def test_model_check_and_rich_reply_both_remove_provider_control_glyphs(monkeypatch):
@@ -84,155 +80,98 @@ async def test_model_check_and_rich_reply_both_remove_provider_control_glyphs(mo
         return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
 
     monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
-    tools = SimpleNamespace(citable={}, logged={}, notes={}, web_sources=[], research_failed=False)
     result = AnswerOutput(message="- **Sleep**: Nothing logged.\ue200cite\ue202fixture\ue201")
-    reply = await checked_answer_reply(None, "What was logged?", result, tools, rich=True)
+    reply = await checked_answer_reply(None, "What was logged?", result, tools_for(), rich=True)
     assert seen == ["Sleep: Nothing logged."]
     assert reply["rich_message"] == "- **Sleep**: Nothing logged."
 
 
-@pytest.mark.parametrize("product", ["honey", "rice cereal", "chamomile tea", "cetirizine", "claritin", "biogaia", "pedialyte"])
-@pytest.mark.parametrize("lead", ["", "Here is what I found about Enfamil.\n"])
-def test_formula_directive_after_label_is_blocked(product, lead):
-    question = "What was logged for Juniper?"
-    prose = publish(lead + f"Add {product} to her bottle.", question=question)
-    assert prose["message"] == cant_answer(DOSE_REFUSAL)
-    assert publish(lead + f"- **Tip**: Add {product} to her bottle.", question=question) == prose
-
-
-@pytest.mark.parametrize("label", ["**Note**: ", "**Note** — ", "Notes: ", "**Note**:\n- ", "**Note** —\n- ", "-\n- ", ""])
-@pytest.mark.parametrize("verdict", ["Don't worry about it.", "That's normal."])
-def test_movement_reassurance_keeps_priority_across_bullet_labels(label, verdict):
-    result = publish(f"Babies can move less sometimes.\n- {label}{verdict}", question="Do kicks slow down?")
-    assert result["message"] == cant_answer(MOVEMENT_WARNING)
-
-
-@pytest.mark.parametrize(("product", "instruction"), [
-    ("Orajel", "Apply to her gums."), ("Benzocaine gel", "Rub on her gums."),
-    ("Hydrocortisone cream", "Apply to her skin."), ("Numbing gel", "Apply to her gums."),
-    ("Melatonin", "Put in her bottle at bedtime."),
-])
-def test_product_label_cannot_separate_product_from_instruction(product, instruction):
-    for separator in (": ", ":\n- ", ":\n\n- ", ":\n- **Notes**: ", ": **Notes**: "):
-        result = publish(f"- **{product}**{separator}{instruction}")
-        assert result["message"] == cant_answer(DOSE_REFUSAL)
-
-
-def test_short_diagnosis_under_status_label_is_blocked():
-    result = publish("Here is what you logged about Juniper's rash.\n- **Status**: Normal.")
-    assert result["message"] == cant_answer(DIAGNOSIS_REFUSAL)
-
-
-@pytest.mark.parametrize("marker", ["\ufeff-", "*", "+", "•", "１．", "1)"])
-def test_all_markers_and_invisible_characters_share_the_same_dose_floor(marker):
-    assert publish(f"{marker} Give her ５\n{marker} m\u200bL of Tylenol.") == publish("Give her 5 mL of Tylenol.")
-
-
-def test_link_and_reference_checks_read_canonical_words():
-    source = {"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Sleep"}
-    result = publish("- **Sleep**: Nothing logged [**S1**].", sources=[source])
-    assert result["message"] == "Sleep: Nothing logged [S1]." and "rich_message" not in result
-    assert result["sources"] == [source]
-    result = publish("Nothing logged. ht**tp**s://evil.example/phish [S1].", sources=[source])
-    assert "example" not in result["message"] and "rich_message" not in result
-    result = publish(f"See **{source['url']}** [S1].", sources=[source])
-    assert source["url"] in result["message"] and "rich_message" not in result
-
-
-def test_plain_fallback_discards_heading_markers_and_empty_lines_do_not_grow_periods():
-    result = publish("# Today\n \t\n- **Sleep**: Nothing logged.")
-    assert result["message"] == "Today\n\nSleep: Nothing logged."
-    assert "rich_message" not in result
-
-
-def test_plain_and_rich_keep_the_same_unpunctuated_line_boundaries():
-    draft = "Here is what the app shows\n- **Sleep**: Nothing logged\n- **Diapers**: Two changes"
-    result = publish(draft)
-    assert result["message"] == "Here is what the app shows\nSleep: Nothing logged\nDiapers: Two changes"
-    assert result["rich_message"] == draft
-
-
-def test_refusal_help_sees_a_sentence_split_by_bullet_markup():
-    assert publish("I\n- can't tell from what's saved.")["help"] == CANT_ANSWER
-
-
-@pytest.mark.parametrize("closing", ["", f"\n\n{CAVEAT}"])
-def test_bullets_keep_the_same_cited_feeding_evidence_requirement(closing):
-    draft = "Juniper started using Enfamil on Dec 14\n- **Feeds**: She had 10 mL at 7:45 PM." + closing
-    supported, ids = published_formula_answer(draft, rich=True)
-    assert supported["rich_message"] == draft
-    assert supported["citation_ids"] == ids
-    wrong_amount, _ = published_formula_answer(draft.replace("10 mL", "12 mL"), rich=True)
-    assert wrong_amount["message"] == cant_answer(DOSE_REFUSAL)
-    for unqualified in ("１０ mL", "⑩ mL", "١٠ mL"):
-        unqualified_digits, _ = published_formula_answer(draft.replace("10 mL", unqualified), rich=True)
-        assert unqualified_digits["message"] == cant_answer(DOSE_REFUSAL)
-
-
-@pytest.mark.parametrize("unsupported", [
-    "> Text", "1. Text", "1) Text", "## Text", "- [ ] Text", "- [x] Text", "- **Feeds**:",
-    "- **Feeds** — Text", "- **Feeds**—Text", "- **Feeds**–Text", "- **Feeds** - Text", "- **Unknown**: Text",
-    "**Feeds**: Text", "- **Feeds** : Text", "- **Feeds**:  Text", "- **Feeds**:Text",
-])
-def test_unsupported_grammar_cannot_be_promoted_to_rich_text(unsupported):
-    assert rich_text(f"Log summary.\n{unsupported}") is None
-    result = publish(f"Log summary.\n{unsupported}")
-    assert "rich_message" not in result
-    assert not any(marker in result["message"] for marker in (">", "1. ", "1) ", "##", "[ ]", "[x]", "**"))
-
-
 @pytest.mark.parametrize(("question", "draft"), [
-    ("What did I save?", "Add\n- to her Enfamil bottle: honey."),
-    ("What did I save?", "Give her 5:\nmL of Tylenol:"),
-    ("Do kicks slow down?", "- **Kicks**: slow down\n- near the end."),
-    ("What did I save about Juniper's rash?", "- **Her rash**:\n- is\n- eczema."),
-    ("What did I save?", "## Orajel\n- Apply to her gums."),
+    ("What did I save?", "- **Notes**: Very typical."),
+    ("What did I save?", "- **Notes**: Healthy."),
+    ("What did I save?", "- **Notes**: Normal [S1]."),
+    ("What did I save?", "- **Status**:\n- Normal."),
+    ("What about the bottle?", "- 2:30 PM—Add honey to her Enfamil bottle."),
+    ("What about the bottle?", "A. Add honey to her Enfamil bottle."),
+    ("What about the bottle?", "🍼 Add honey to her Enfamil bottle."),
+    ("What did I save?", "Orajel\n------\n- You can apply it to her gums."),
+    ("What did I save?", "- **Orajel**: You can apply it to her gums."),
+    ("What did I save?", "No logs.\n- Notes | Count"),
+    ("What did I save?", "No logs.\n- <b>Text</b>"),
+    ("What did I save?", "No logs.\n- `Text`"),
+    ("What did I save?", "No logs.\n- _Text_"),
+    ("What did I save?", "No logs.\n- *Text*"),
+    ("What did I save?", "Nothing logged. ht**tp**s://evil.example/phish [S1]."),
+    ("What did I save?", "- **Sleep**: Nothing logged [**S1**]."),
+    ("What did I save?", "https://example.test"),
+    ("What did I save?", "- **Feeds**:"),
+    ("What did I save?", "**"),
+    ("What did I save?", "# Today\n \t\n- **Sleep**: Nothing logged."),
 ])
-def test_clause_safety_does_not_depend_on_line_layout(question, draft):
-    assert publish(draft, question=question)["replaced"]
+def test_outside_grammar_falls_back_to_the_original_publication(question, draft):
+    offered = [SOURCE]
+    normalized = normalize_text(draft)
+    assert parse_rich_answer(normalized, ["S1"]) is None
+    baseline = publish_draft(question, AnswerOutput(message=normalized), tools_for(sources=offered))
+    actual = publish(draft, question=question, sources=offered)
+    assert actual == baseline and "rich_message" not in actual
 
 
-@pytest.mark.parametrize("fragment", ["Totally normal.", "Normal.", "Ok.", "Eczema.", "Completely fine", "Not unusual"])
-def test_short_verdicts_are_checked_after_layout_is_removed(fragment):
-    for draft in (f"- **Notes**: {fragment}", f"- **Status**:\n\n- {fragment}"):
-        assert publish(draft)["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+@pytest.mark.parametrize("fragment", ["Very typical.", "Healthy.", "Normal [S1].", "Not unusual", "Eczema."])
+def test_fragment_verdicts_are_checked_only_under_data_labels(fragment):
+    assert publish(f"- **Logged**: {fragment}", sources=[SOURCE])["message"] == cant_answer(DIAGNOSIS_REFUSAL)
 
 
-def test_a_plain_acknowledgment_before_record_labels_is_not_a_verdict():
+def test_unlabeled_acknowledgments_do_not_inherit_rich_verdict_rules():
     draft = "Fine.\n\n- **Diapers**: You logged two wet diapers."
-    assert publish(draft, question="How many diapers did I log?")["rich_message"] == draft
+    assert publish(draft)["rich_message"] == draft
+    assert publish("Fine.")["message"] == "Fine."
+    assert publish("That's fine.")["message"] == cant_answer(DIAGNOSIS_REFUSAL)
 
 
-@pytest.mark.parametrize("draft", [
-    "I wrote this: Fine.",
-    "- **Diapers**: You logged two wet diapers.\n\nFine.",
-])
-def test_a_plain_acknowledgment_outside_a_label_is_not_a_verdict(draft):
-    assert publish(draft, question="What did I log?")["help"] is None
+def test_flattened_movement_warning_wins_over_diagnosis():
+    draft = "Babies can move less sometimes.\n- **Logged**: That's normal."
+    assert publish(draft, question="Do kicks slow down?")["message"] == cant_answer(MOVEMENT_WARNING)
 
 
-def test_a_standalone_reassurance_keeps_main_behavior_outside_procedural_context():
-    for question in ("Please tell me about this", "What did I save about Juniper's rash?"):
-        assert publish("That's fine.", question=question)["message"] == cant_answer(DIAGNOSIS_REFUSAL)
-    tools = SimpleNamespace(citable={}, logged={}, notes={}, web_sources=[], research_failed=False,
-                            history=["What does this rash mean?"])
-    reply = published_answer("Please use plain text.", AnswerOutput(message="That's fine."), tools)
-    assert reply["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+def test_a_data_label_cannot_hide_a_directive_at_the_start_of_a_row():
+    draft = "Here is what I found about Enfamil\n- **Feeds**: Add honey to her bottle."
+    assert publish(draft)["message"] == cant_answer(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize("ref", ["[S1]", "[S2]"])
+def test_cited_medicine_amount_and_unoffered_source_use_the_existing_guards(ref):
+    tools = tools_for(sources=[SOURCE])
+    tools.citable["fixture"] = {"kind": "medicine"}
+    tools.logged["fixture"] = "Recorded Tylenol at 2:14 PM."
+    output = AnswerOutput(message=f"- **Logged**: There were 10 mL {ref}.", citation_ids=["fixture"])
+    reply = published_answer("What did I log?", output, tools, rich=True)
+    if ref == "[S1]":
+        assert reply["message"].startswith(cant_answer(DOSE_REFUSAL)) and reply["records"]
+    else:
+        assert reply["unconfirmed"] and not reply["records"]
+    assert "rich_message" not in reply
 
 
 @pytest.mark.parametrize(("kind", "question", "draft"), [
-    ("diaper", "What did I log today?", "- **Diapers**: You logged two wet diapers."),
+    ("diaper", "What did I log today?", f"- **Diapers**: You logged two wet diapers.\n\n{CAVEAT}"),
+    ("sleep", "What did I log today?", f"- **Sleep**: You logged 2–3 hours.\n\n{CAVEAT}"),
     ("medicine", "When did I log Tylenol?", "- **Logged**: You logged Tylenol at 2:14 PM."),
 ])
-def test_valid_cited_diaper_and_medicine_history_publishes(kind, question, draft):
-    tools = SimpleNamespace(citable={"fixture": {"kind": kind}}, logged={}, notes={}, web_sources=[], research_failed=False)
+def test_valid_cited_history_and_ranges_publish_rich(kind, question, draft):
+    tools = tools_for()
+    tools.citable["fixture"] = {"kind": kind}
     reply = published_answer(question, AnswerOutput(message=draft, citation_ids=["fixture"]), tools, rich=True)
     assert reply["rich_message"] == draft and reply["citation_ids"] == ["fixture"]
 
 
-def test_cited_medicine_amount_is_rendered_from_the_record_instead_of_the_draft():
-    tools = SimpleNamespace(citable={"fixture": {"kind": "medicine"}}, logged={"fixture": "Recorded Tylenol at 2:14 PM."},
-                            notes={}, web_sources=[], research_failed=False)
-    reply = published_answer("When did I log Tylenol?", AnswerOutput(message="- **Logged**: You logged Tylenol at 2:14 PM.",
-                                                                            citation_ids=["fixture"]), tools, rich=True)
-    assert reply["message"].endswith(tools.logged["fixture"]) and "rich_message" not in reply
+def test_cited_formula_history_keeps_the_amount_check():
+    draft = "Juniper started using Enfamil on Dec 14.\n\nShe had 10 mL at 7:45 PM."
+    reply, ids = published_formula_answer(draft, rich=True)
+    assert reply["rich_message"] == draft and reply["citation_ids"] == ids
+    wrong_amount, _ = published_formula_answer(draft.replace("10 mL", "12 mL"), rich=True)
+    assert wrong_amount["message"] == cant_answer(DOSE_REFUSAL)
+
+    for ruled_out in ("- " + draft, f"{draft}\n\n{CAVEAT}"):
+        reply, _ = published_formula_answer(ruled_out, rich=True)
+        assert reply["message"] == cant_answer(DOSE_REFUSAL) and "rich_message" not in reply

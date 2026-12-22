@@ -175,11 +175,15 @@ async def conversation_reply(db, row, access):
     return {**conversation_response(row), "child_id": await conversation_child(db, row, access)}
 
 
-def clean_assistant_message(message):
+def strip_assistant_control_markers(message):
     """Structured citation cards carry references; model control glyphs never do."""
     # A marker is cite + ID(s); an unterminated one must not swallow the answer after it.
     message = re.sub(r"\ue200cite(?:\ue202[^\s\ue200-\ue2ff]*)+\ue201?", "", message)
-    message = re.sub(r"[\ue200-\ue2ff]", "", message)
+    return re.sub(r"[\ue200-\ue2ff]", "", message)
+
+
+def clean_assistant_message(message):
+    message = strip_assistant_control_markers(message)
     message = re.sub(r"[ \t]+([,.;:!?])", r"\1", message)
     return re.sub(r"[ \t]{2,}", " ", message).strip()
 
@@ -1370,8 +1374,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                     context, displays = list(tools.citable.values()), tools.displays
                     with ask_timing.phase("answer_check"):
                         published = await checked_answer_reply(
-                            provider, body.message, result.model_copy(update={"message": clean_assistant_message(result.message)}), tools,
-                            rich=rich,
+                            provider, body.message, result, tools, rich=rich,
                         )
                     ask_timing.published_outcome(published, result)
             else:

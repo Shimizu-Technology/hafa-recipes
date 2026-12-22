@@ -1,157 +1,82 @@
-"""Separate the rich wire format from the words inspected by the safety floor."""
+"""The restricted Ask rich text grammar shared with the Baby renderer."""
 
 import re
 import unicodedata
 from dataclasses import dataclass
 
-LABELS = ("Feeds", "Diapers", "Sleep", "Spit-up", "Latest", "Pumping", "Growth", "Notes", "Next", "Logged")
-NEUTRAL_LABELS = frozenset(label.casefold() for label in LABELS)
+LABELS = ("Feeds", "Diapers", "Sleep", "Spit-up", "Pumping", "Growth", "Latest", "Next", "Logged")
 CAVEAT = "This only reflects what’s logged in the app."
-# Default_Ignorable_Code_Point ranges outside Cf. Cf is removed separately.
+PUNCTUATION = frozenset(" .,;'’\"“”()%/?!&+-")
+# Default_Ignorable_Code_Point ranges outside Cf. Strip Cf and controls separately.
 IGNORABLE = re.compile(r"[\u034f\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u2060-\u206f\u3164"
                        r"\ufe00-\ufe0f\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]")
-LEADING = re.compile(r"^(?:>\s*|#+\s*|\[[ xX]\](?:\s+|$)|(?:[-–—*+•]|[0-9]+[.)])(?:\s+|$))")
-MARKER_ONLY = re.compile(r"^[-–—*+•#_`>| ]*$")
-EMPHASIS = re.compile(r"\*{2,}|_{2,}")
-LABEL = re.compile(r"^([^.!?;:\n]+?)(?:(?<!\d):(?!/)|:(?![/\d])|\s+-\s*|\s*[–—]\s*)\s*(\S.*|)$")
-EXPLICIT_LABEL = re.compile(r"^(?:\*\*|__)(.+?)(?:\*\*|__)\s*[:–—-]\s*(.*)$")
-RICH_LABEL = re.compile(r"^\*\*(" + "|".join(LABELS) + r")\*\*: (?=\S)", re.I)
-RICH_BAD = re.compile(r"^[-–—>*+#•]|^[0-9]+[.)]\s|^\[[ xX]\](?:\s|$)|[|`<>*_]|!?\[[^\]\n]*\]\(|https?://", re.I)
-FIRST_WORD = re.compile(r"^((?:please\s+)?\w+)\s+", re.I)
-# A compatibility fraction following a number must not turn 2½ into 21/2.
-VULGAR_FRACTION = re.compile(r"(?<=\d)(?=[¼-¾⅐-⅞])")
-
-
-def strip_invisibles(text):
-    return "".join(char for char in IGNORABLE.sub("", text) if unicodedata.category(char) != "Cf")
+LINE_SEPARATOR = re.compile(r"\r\n?|[\u2028\u2029\x85\x0b\x0c]")
+LABEL = re.compile(r"\*\*(" + "|".join(LABELS) + r")\*\*: ")
+CITATION = re.compile(r"\[(S[0-9]+)\]")
+ORDERED_MARKER = re.compile(r"^(?:[0-9]+|[ivxlcdmIVXLCDM]{2,})[.)] ")
+DIGITS = "0123456789"
 
 
 def normalize_text(text):
-    return unicodedata.normalize("NFKC", VULGAR_FRACTION.sub(" ", strip_invisibles(text))).replace("⁄", "/")
+    text = IGNORABLE.sub("", LINE_SEPARATOR.sub("\n", text))
+    return "".join(char for char in text if char == "\n" or unicodedata.category(char) not in ("Cf", "Cc"))
+
+
+def valid_body(text, offered_refs):
+    # Citations are the only brackets accepted. Check the rest character by
+    # character so new markup is rejected without a growing list of probes.
+    refs = CITATION.findall(text)
+    if any(ref not in offered_refs for ref in refs):
+        return False
+    words = CITATION.sub(" ", text)
+    if not text or text.startswith((" ", "-", "+")) or text.endswith(" ") or ORDERED_MARKER.match(text):
+        return False
+    if text[1:3] in (". ", ") ") and unicodedata.category(text[0]).startswith("L"):
+        return False
+    has_word = False
+    for index, char in enumerate(words):
+        if char in DIGITS or unicodedata.category(char).startswith("L"):
+            has_word = True
+        elif char in ":–":
+            if not (0 < index < len(words) - 1 and words[index - 1] in DIGITS and words[index + 1] in DIGITS):
+                return False
+        elif char not in PUNCTUATION:
+            return False
+    return has_word
 
 
 @dataclass(frozen=True)
-class AnswerLine:
+class RichAnswer:
     text: str
-    body: str
-    labels: tuple[str, ...] = ()
-    heading: bool = False
-    labeled_row: bool = False
+    plain: str
+    bodies: tuple[str, ...]
+    labeled_bodies: tuple[str, ...]
 
     @property
-    def subjects(self):
-        return (self.body,) if self.heading else tuple(label for label in self.labels if label.casefold() not in NEUTRAL_LABELS)
+    def floor_views(self):
+        # Check clauses after labels at their original line boundaries as
+        # well as claims whose words were split across rows.
+        body_rows = "\n ".join(self.bodies)
+        return (self.text, self.plain, body_rows, " ".join(self.plain.split()), " ".join(body_rows.split()))
 
 
-def label_prefix(text, *, explicit=False):
-    label = LABEL.match(text)
-    return label if label and (explicit or len(label[1].split()) <= 5) else None
-
-
-def answer_lines(text):
-    lines = []
-    for raw in normalize_text(text).splitlines():
-        raw = " ".join(raw.split())
-        original = raw
-        heading = False
-        while match := LEADING.match(raw):
-            heading |= raw.startswith("#")
-            raw = raw[match.end():]
-        heading |= bool(re.fullmatch(r"\*\*[^*]+\*\*|__[^_]+__", raw))
-
-        words = EMPHASIS.sub("", raw).strip()
-        if MARKER_ONLY.fullmatch(words):
-            words = ""
-        labels, body = [], words
-        explicit_label = EXPLICIT_LABEL.match(raw)
-        label = explicit_label or label_prefix(words)
-        while label:
-            labels.append(EMPHASIS.sub("", label[1]).strip())
-            body = EMPHASIS.sub("", label[2]).strip()
-            label = label_prefix(body)
-        labeled_row = bool(labels and (explicit_label or original != raw or labels[0].casefold() in NEUTRAL_LABELS))
-        lines.append(AnswerLine(words, body, tuple(labels), heading, labeled_row))
-    return lines
-
-
-def canonical_text(lines):
-    if not any(line.body or line.subjects for line in lines):
-        return ""
-    return "\n".join(line.text for line in lines).strip()
-
-
-def eligible_feeding_evidence(original, evidence):
-    # NFKC must not qualify amounts originally written with non-ASCII numerals.
-    if evidence and any(char.isnumeric() and not char.isascii() for char in original):
-        return ()
-    return evidence
-
-
-def _flatten(words):
-    # A colon or dash at a line edge is a layout separator as well as prose
-    # punctuation. Retain the punctuation in the separate line-preserving view.
-    return " ".join(text for word in words if (text := word.rstrip(" :–—-")))
-
-
-def labeled_claims(lines):
-    """Find assertions inside a labeled section, including wrapped bodies."""
-    claims, section = [], None
-    for line in lines:
-        if line.labeled_row or line.heading or (not line.text and section):
-            if section:
-                claims.append(_flatten(section))
-            section = [] if line.labeled_row or line.heading else None
-        if section is not None and line.body:
-            claims.append(line.body)
-            section.append(line.body)
-    if section:
-        claims.append(_flatten(section))
-    return tuple(dict.fromkeys(claims))
-
-
-def floor_views(lines):
-    """Read each presentation as rows, continuous speech and labelled clauses."""
-    body = [line.body for line in lines]
-    yield canonical_text(lines)
-    yield "\n ".join(body).strip()
-    yield _flatten(body)
-    yield _flatten(" ".join((*line.labels, line.body)).strip() for line in lines)
-    # An outer label can introduce a clause containing its own colon. Remove
-    # each layer in turn so the inner clause can still lead the sentence.
-    for depth in range(1, max((len(line.labels) for line in lines), default=0)):
-        yield _flatten(" ".join((*line.labels[depth:], line.body)).strip() for line in lines)
-
-    clauses, pending = [], []
-    for line in lines:
-        pending.extend(line.subjects)
-        if line.body and not line.heading:
-            clauses.extend((subject, line.body) for subject in pending or ("",))
-            pending.clear()
-    if any(subject for subject, _ in clauses):
-        yield _flatten(f"{words.rstrip('.!?')} {subject}" if subject else words for subject, words in clauses)
-        yield _flatten(
-            FIRST_WORD.sub(lambda match: f"{match[1]} {subject} ", words) if subject else words
-            for subject, words in clauses
-        )
-
-
-def rich_text(original):
-    """Accept an already well-formed draft. Never promote unsupported markup."""
-    text = strip_invisibles(original)
-    if not text or len(text.splitlines()) == 1 and not text.startswith("- "):
-        return None
+def parse_rich_answer(text, offered_refs=()):
+    """Return lossless prose and the label-free rows of an accepted draft."""
     rows = text.split("\n")
-    for index, line in enumerate(rows):
-        if not line:
-            continue
-        if line != line.strip():
+    if not rows[0] or not rows[-1] or (len(rows) == 1 and not text.startswith("- ")):
+        return None
+    plain, bodies, labeled = [], [], []
+    for index, row in enumerate(rows):
+        bullet = row.startswith("- ")
+        body = row[2:] if bullet else row
+        label = LABEL.match(body) if bullet else None
+        if label:
+            body = body[label.end():]
+            labeled.append(body)
+        if row and not valid_body(body, offered_refs):
             return None
-        bullet = line.startswith("- ") and len(line) > 2 and not line[2].isspace()
-        words = line[2:] if bullet else line
-        label = RICH_LABEL.match(words) if bullet else None
-        body = words[label.end():] if label else words
-        if RICH_BAD.search(body) or label_prefix(body):
+        if body == CAVEAT and (bullet or index < 2 or rows[index - 1] or index != len(rows) - 1):
             return None
-        if body == CAVEAT and (bullet or not index or rows[index - 1] or index != len(rows) - 1):
-            return None
-    return text
+        bodies.append(body)
+        plain.append(f"{label[1]}: {body}" if label else body)
+    return RichAnswer(text, "\n".join(plain), tuple(bodies), tuple(labeled))

@@ -62,7 +62,7 @@ async def test_rich_answers_are_negotiated_on_send_retry_and_history(baby_api, s
 
 async def test_model_check_replacement_discards_the_rich_draft(baby_api, stub):
     await enable(baby_api)
-    stub.replies = [answered("The notes mention skin changes.\n- **Notes**: There was a rash.")]
+    stub.replies = [answered("The notes mention skin changes.\n- **Logged**: There was a rash.")]
     stub.answer_verdict = {"diagnoses": True}
     response = await baby_api.client.post(
         "/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"},

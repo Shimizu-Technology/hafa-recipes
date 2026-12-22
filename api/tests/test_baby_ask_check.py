@@ -176,7 +176,6 @@ async def test_both_checks_are_in_the_budget_and_in_usage(baby_api, stub):  # no
 
 @pytest.mark.parametrize(("question", "answer"), [
     (PLAIN, "Fine."),
-    ("Please use plain text.", "That's fine."),
     (PLAIN, "Sounds good."),
 ])
 async def test_plain_acknowledgments_reach_the_model_answer_check(baby_api, stub, question, answer):  # noqa: F811

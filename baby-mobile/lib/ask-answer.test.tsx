@@ -15,8 +15,9 @@ vi.mock("../components/ui", () => ({
   fonts: { semibold: "semibold" }, useColors: () => ({ accentText: "clay", surface: "surface", muted: "muted" }),
   useToast: () => (message: string) => scope.toasts.push(message),
 }));
-import { AnswerText, WebSources } from "../components/ask-answer";
+import { AnswerText, RICH_ANSWER_LABELS, WebSources } from "../components/ask-answer";
 import { AskHistory } from "../components/ask-history";
+import richContract from "./ask-rich-vectors.json";
 import { answerParts, askV2Active, openableSources, openableUrl } from "./ask-sources";
 import type { WebSource } from "./models";
 
@@ -100,6 +101,16 @@ it("removes default ignorable characters before rendering canonical rows", async
   const rendered = JSON.stringify(renderer!.toJSON());
   expect(rendered).toContain("120 mL");
   expect(rendered).not.toContain("Unused");
+});
+
+it("uses the same data labels as the API", () => {
+  expect(RICH_ANSWER_LABELS).toEqual(richContract.labels);
+});
+
+it.each(richContract.vectors)("matches the API grammar for $draft", async ({ draft, plain }) => {
+  expect(richContract.offered).toEqual([cdc.ref]);
+  await mount(<AnswerText text="Plain fallback" richText={draft} sources={[cdc]} />);
+  expect(JSON.stringify(renderer!.toJSON()).includes("Plain fallback")).toBe(plain === null);
 });
 
 it("says plainly when a link can't open", async () => {
