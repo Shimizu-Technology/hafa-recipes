@@ -64,6 +64,14 @@ def canonical_text(lines):
     return "\n".join(line.text for line in lines).strip()
 
 
+def eligible_feeding_evidence(original, evidence):
+    # NFKC is for the displayed text. It must not qualify amounts written using
+    # non-ASCII digits for the exact cited-feeding exception.
+    if evidence and any(char.isnumeric() and not char.isascii() for char in original):
+        return ()
+    return evidence
+
+
 def floor_views(lines):
     """Keep semantic line boundaries and recover phrases that wrap within them."""
     # Known category names are display metadata. Other labels remain visible to

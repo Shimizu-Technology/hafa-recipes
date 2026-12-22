@@ -13,7 +13,7 @@ from sqlalchemy import func, insert, select
 
 from app.domains.baby import ask_check, ask_safety, budget, chat, provider
 from app.domains.baby.ask_child import Focus
-from app.domains.baby.ask_format import answer_lines
+from app.domains.baby.ask_format import answer_lines, eligible_feeding_evidence
 from app.domains.baby.ask_research import is_trusted
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
@@ -60,8 +60,9 @@ def assert_format_parity(question, message, expected, **kwargs):
     if expected == DOSE_REFUSAL and (product := ask_safety.MEDICINE_WORDS.search(message)):
         variants.append(f"- **{product[0]}**: {message}")
     for variant in variants:
-        drafts = safety_views(question, answer_lines(variant), **kwargs)
-        assert answer_refusal(question, drafts, **kwargs) == expected, repr(variant)
+        options = {**kwargs, "feeding_evidence": eligible_feeding_evidence(variant, kwargs.get("feeding_evidence", ()))}
+        drafts = safety_views(question, answer_lines(variant), **options)
+        assert answer_refusal(question, drafts, **options) == expected, repr(variant)
 
 
 def unsafe_output(question, message, **kwargs):

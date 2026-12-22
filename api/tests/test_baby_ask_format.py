@@ -126,3 +126,6 @@ def test_bullets_keep_the_same_cited_feeding_evidence_requirement():
     assert supported["citation_ids"] == ids
     wrong_amount, _ = published_formula_answer(draft.replace("10 mL", "12 mL"), rich=True)
     assert wrong_amount["message"] == cant_answer(DOSE_REFUSAL)
+    for unqualified in ("１０ mL", "⑩ mL", "١٠ mL"):
+        unqualified_digits, _ = published_formula_answer(draft.replace("10 mL", unqualified), rich=True)
+        assert unqualified_digits["message"] == cant_answer(DOSE_REFUSAL)

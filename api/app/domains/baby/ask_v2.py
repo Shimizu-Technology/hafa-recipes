@@ -12,6 +12,7 @@ from app.domains.baby.ask_format import (
     LABELS,
     answer_lines,
     canonical_text,
+    eligible_feeding_evidence,
     floor_views,
     plain_prose,
     rich_text,
@@ -223,6 +224,7 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
             unit=feed.get("unit"),
             clock=clock,
         ))
+    feeding_evidence = eligible_feeding_evidence(result.message, feeding_evidence)
     drafts = safety_views(question, lines, child_names=names, feeding_evidence=feeding_evidence)
     if refusal := answer_refusal(question, drafts, child_names=names, feeding_evidence=feeding_evidence):
         return replaced_answer(refusal, records, citations)
