@@ -300,7 +300,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
           <Card>
             <Tiles>
               <Tile open={() => open("diaper")} label="Diapers" value={String(stats.diapers.count)} />
-              {averages && <Tile open={() => open("diaper")} label="Per day" spoken="Diapers per day" value={stats.diapers.average_per_day === null ? nothing : String(stats.diapers.average_per_day)} note={averageNote(stats.diapers.days_logged, stats.diapers.days_total)} />}
+              {averages && <Tile open={() => open("diaper")} label="All diapers per day" value={stats.diapers.average_per_day === null ? nothing : String(stats.diapers.average_per_day)} note={averageNote(stats.diapers.days_logged, stats.diapers.days_total)} />}
             </Tiles>
             {!single && <ByDay what="Diapers" />}
             {!single && <StatBars colors={colors} onOpen={openDay} hint={barHint} bars={days.map((day) => {
