@@ -135,7 +135,8 @@ jobs:
         env:
           PYTHONPATH: ../.github/ci
         run: >-
-          timeout --verbose --kill-after=15s 31m bash -o pipefail -c '
+          timeout --verbose --kill-after=15s 31m
+          bash ../.github/ci/with_memory_log.sh bash -o pipefail -c '
           uv run --frozen --no-sync python -u ../.github/ci/run_pytest.py 1800
           -p ci_shards -c pyproject.toml --rootdir=. -v
           --timeout=60 --timeout-method=thread
@@ -228,7 +229,8 @@ jobs:
         env:
           PYTHONPATH: ../.github/ci
         run: >-
-          timeout --verbose --kill-after=15s 31m bash -o pipefail -c '
+          timeout --verbose --kill-after=15s 31m
+          bash ../.github/ci/with_memory_log.sh bash -o pipefail -c '
           uv run --frozen --no-sync python -u ../.github/ci/run_pytest.py 1800
           -p ci_shards -c pyproject.toml --rootdir=. -v -k baby
           --timeout=60 --timeout-method=thread

@@ -48,6 +48,21 @@ async def no_answer_verdict_needed(provider, question, result, *, child_names=()
     return None
 
 
+async def database_override(request: Request):
+    # FastAPI caches dependency callables, so keep the session factory on the test app.
+    async with request.app.state.test_sessions() as db:
+        yield db
+
+
+async def identity_override(request: Request):
+    return ClerkUser(
+        id=request.headers.get("X-Test-Owner", "owner"),
+        clerk_user_id="different-subject",
+        clerk_issuer="https://example.test",
+        clerk_environment="test",
+    )
+
+
 @pytest.fixture
 async def baby_api(monkeypatch, request):
     require_disposable_test_database(DATABASE_URL)
@@ -99,21 +114,9 @@ async def baby_api(monkeypatch, request):
             await db.commit()
         app = FastAPI()
         app.include_router(router)
-
-        async def database():
-            async with sessions() as db:
-                yield db
-
-        async def identity(request: Request):
-            return ClerkUser(
-                id=request.headers.get("X-Test-Owner", "owner"),
-                clerk_user_id="different-subject",
-                clerk_issuer="https://example.test",
-                clerk_environment="test",
-            )
-
-        app.dependency_overrides[get_db] = database
-        app.dependency_overrides[get_current_user] = identity
+        app.state.test_sessions = sessions
+        app.dependency_overrides[get_db] = database_override
+        app.dependency_overrides[get_current_user] = identity_override
         monkeypatch.setattr(security, "get_settings", lambda: settings)
         # A busy test machine isn't what the check budget is about; its own test sets it.
         monkeypatch.setattr("app.domains.baby.push_worker.CHECK_BUDGET", timedelta(minutes=1))
