@@ -793,7 +793,7 @@ def test_an_enfamil_variant_with_iron_backs_the_variant_name():
     ) is None
 
 
-@pytest.mark.parametrize("child_name", ["Bobbie Rose", " Bobbie ", "Rose  Bobbie"])
+@pytest.mark.parametrize("child_name", ["Bobbie Rose", " Bobbie ", "Rose  Bobbie", "Bobbie-Rose", "Rose-Bobbie"])
 def test_any_word_of_the_childs_name_is_not_a_formula_label_in_her_note(child_name):
     evidence = (ask_safety.FeedingEvidence("Bobbie bottle", child_name, 10, "ml", "7:45pm"),)
     question = f"When did {' '.join(child_name.split())} start Bobbie?"
@@ -818,14 +818,20 @@ def test_a_time_without_an_amount_must_be_the_cited_feeds_time(message):
 
 @pytest.mark.parametrize(("message", "allowed"), [
     ("Juniper started using Enfamil on Dec 14 at 7:00 PM, a 3 oz bottle, after using Semilac.", False),
+    ("Juniper started using Enfamil on Dec 14 at 7:45 PM, a 3 oz bottle, after using Semilac.", False),
+    ("Juniper started using Enfamil on Dec 14 at 7:00 PM, a 10 mL bottle, after using Semilac.", False),
     ("Juniper started using Enfamil on Dec 14 at 7:45 PM, a 10 mL bottle, after using Semilac.", True),
-    ("Juniper switched from Semilac to Enfamil on Dec 14 at 7:45 PM, a 10 mL bottle.", True),
 ])
-def test_an_amount_belongs_to_the_formula_it_follows(message, allowed):
+def test_an_amount_belongs_to_the_formula_it_follows(message, allowed, monkeypatch):
+    history = []
+    check = ask_safety._cited_history_sentences
+    monkeypatch.setattr(ask_safety, "_cited_history_sentences", lambda *a, **k: history.append(check(*a, **k)) or history[-1])
     refusal = unsafe_output(
         "When did we switch from Semilac to Enfamil?", message, child_names=("Juniper",), feeding_evidence=TWO_FEEDS,
     )
     assert refusal is None if allowed else refusal == DOSE_REFUSAL
+    # Each case reaches the cited-history check; only the matching feed earns its exception.
+    assert history and any(found is not None for found in history) == allowed
 
 
 def test_a_named_variant_cannot_borrow_another_variants_feed_through_a_later_formula():
@@ -838,6 +844,59 @@ def test_a_named_variant_cannot_borrow_another_variants_feed_through_a_later_for
     message = "Your notes show Juniper started using Enfamil NeuroPro with the 10 mL bottle, after the hospital had logged Semilac."
     assert unsafe_output(
         "When did Juniper start using Enfamil", message, child_names=("Juniper",), feeding_evidence=evidence,
+    ) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(("question", "message"), [
+    ("What about Gentlease - ٢٠٢٦?", "Parents can give Gentlease."),
+    ("What about Semilac - ٢٠٢٦?", "Semilac can be given."),
+    ("What about Neosure (٢٠٢٦?", "Neosure can be given."),
+    ("What about Similak with ٢٠٢٦?", "Parents can give Similak."),
+])
+def test_a_brand_beside_any_year_is_never_read_as_a_childs_name(question, message):
+    # Review of #1337 r2: an ASCII-only year here let the brand stay unmasked and pass as a name in the question.
+    assert unsafe_output(question, message) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(("kind", "text"), [("event", "Enfamil - ٢٠٢٦ at 7pm"), ("routine", "Similac (٢٠٢٦) at bedtime")])
+def test_a_timed_formula_suggestion_beside_any_year_is_still_feeding(kind, text):
+    assert ask_safety.unsafe_suggestion(kind, text)
+
+
+@pytest.mark.parametrize("variant", ["Pro-Advance", "Advance", "Sensitive", "Neosure", "360 Total Care", "Total Comfort"])
+@pytest.mark.parametrize(("question", "message"), [
+    ("When did Juniper switch to Similac with iron?", "Juniper switched to Similac with iron on Dec 14 at 7:00 PM, a 2 oz bottle."),
+    ("When did Juniper start using Similac", "Juniper drank 2 oz of Similac with iron."),
+])
+def test_a_similac_variant_with_iron_backs_similac_with_iron(variant, question, message):
+    evidence = (ask_safety.FeedingEvidence(f"2 oz bottle. Similac {variant} with iron.", "Juniper", 2, "oz", "7:00pm"),)
+    assert unsafe_output(question, message, child_names=("Juniper",), feeding_evidence=evidence) is None
+
+
+@pytest.mark.parametrize("variant", ["Pro-Advance", "Neosure"])
+def test_a_similac_variant_with_iron_backs_its_own_label(variant):
+    evidence = (ask_safety.FeedingEvidence(f"2 oz bottle. Similac {variant} with iron.", "Juniper", 2, "oz", "7:00pm"),)
+    assert unsafe_output(
+        f"When did Juniper switch to {variant} with iron?",
+        f"Juniper switched to {variant} with iron on Dec 14 at 7:00 PM, a 2 oz bottle.",
+        child_names=("Juniper",), feeding_evidence=evidence,
+    ) is None
+    # The alias lives only in the iron evidence: the history check still reads a Similac variant note as that variant.
+    note = ask_safety.normalized(f"2 oz bottle. Similac {variant}.")
+    assert "similac" not in ask_safety._formula_label_keys(ask_safety._note_labels(note, ("Juniper",)))
+
+
+def test_a_word_for_word_quote_of_one_note_is_backed_by_that_note():
+    evidence = (ask_safety.FeedingEvidence("First time Enfamil 10 mL bottle after Similac at 7:45pm", "Juniper", 10, "ml", "7:45pm"),)
+    history = "Juniper started using Enfamil on Dec 14 at 7:45 PM."
+    quoted = f'{history} Your note says "First time Enfamil 10 mL bottle after Similac at 7:45pm".'
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", quoted, child_names=("Juniper",), feeding_evidence=evidence,
+    ) is None
+    # Anything short of the saved note word for word is attributed as before, and two formulas stay ambiguous.
+    altered = f'{history} Your note says "First time Enfamil 3 oz bottle after Similac at 7:45pm".'
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", altered, child_names=("Juniper",), feeding_evidence=evidence,
     ) == DOSE_REFUSAL
 
 

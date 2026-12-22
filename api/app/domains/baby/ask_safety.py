@@ -752,7 +752,8 @@ FORMULA_FEED_CONTEXT = re.compile(
     r"(?:that|she|he|you|before|after|according|on|at|previously|a\s+note|"
     r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:'s)?|"
     r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
-    r"sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|[0-9]{4}\b)", re.I,
+    # \d, not [0-9]: _formula_labels reads this on refusal paths too (question names, timed suggestions).
+    r"sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\d{4}\b)", re.I,
 )
 FORMULA_HISTORY_QUESTION = re.compile(r"\b(?:when did|first|before|switch|started|history|logs?|notes?|was [^.!?\n]{1,60} on)\b", re.I)
 FEED_DATE = (
@@ -1498,9 +1499,9 @@ def _child_feeds(evidence, child_names):
 
 
 def _note_labels(note, child_names):
-    # The child's own name, or any word of it, is never read as a formula label in her notes.
+    # The child's own name, or any word of it (hyphenated parts too), is never read as a formula label in her notes.
     names = {" ".join(name.split()).casefold() for name in child_names}
-    names |= {word for name in names for word in name.split()}
+    names |= {word for name in names for word in re.split(r"[\s-]+", name) if word}
     return [(match, end) for match, end in _formula_labels(note) if " ".join(match[0].split()).casefold() not in names]
 
 
@@ -1513,11 +1514,20 @@ def _qualified_feeds(evidence, child_names):
             yield record, note, labels
 
 
+# Similac variants that are formula labels on their own. Generic words ("total", "care") never are.
+SIMILAC_VARIANT_LABELS = {"pro-advance": ("pro-advance", "pro advance"), "pro advance": ("pro-advance", "pro advance"),
+                          "neosure": ("neosure",)}
+
+
 def _iron_formula_keys(evidence, child_names):
     """Labels that one of this child's qualifying cited feeds itself records as "<formula> with iron"."""
     keys = set()
     for _, _, labels in _qualified_feeds(evidence, child_names):
         keys |= _formula_label_keys([(match, end) for match, end in labels if end != match.end()])
+    # Here only, a recorded Similac variant also backs "Similac" and its own variant label.
+    for key in list(keys):
+        if key.startswith("similac "):
+            keys |= {"similac", *SIMILAC_VARIANT_LABELS.get(key.removeprefix("similac "), ())}
     return keys
 
 
@@ -1586,6 +1596,15 @@ def _attributed_feeds(plain, labels, backing, records):
     return [record for record, keys in backing if keys & named]
 
 
+def _quoted_feeds(plain, shape, records, notes, child_names):
+    """The cited feeds whose saved note holds this sentence's quote word for word, or None if it isn't such a quote."""
+    quote, raw_quote = FEED_NOTE_QUOTE.fullmatch(shape), FEED_NOTE_QUOTE.fullmatch(plain)
+    if not quote or not raw_quote or not _feeding_note_words(quote["note"], child_names):
+        return None
+    quoted = " ".join(raw_quote["note"].casefold().split())
+    return [record for record, note in zip(records, notes) if quoted in note] or None
+
+
 def _cited_feed_quote(plain, shape, notes, child_names):
     quote = FEED_NOTE_QUOTE.fullmatch(shape)
     raw_quote = FEED_NOTE_QUOTE.fullmatch(plain)
@@ -1627,10 +1646,11 @@ def _cited_history_sentences(question, text, evidence, child_names):
             _formula_label_key(match) not in available or end != match.end() for match, end in labels
         ):
             return None
-        sources = _attributed_feeds(plain, labels, backing, records)
+        shape = _mask_formula_labels(plain, labels, replacement=HISTORY_LABEL_TOKEN)
+        # A word-for-word quote of a saved note is backed by that note's own feed, however many formulas it names.
+        sources = _quoted_feeds(plain, shape, records, notes, child_names) or _attributed_feeds(plain, labels, backing, records)
         if sources is None or not _cited_amounts(plain, sources, times_alone=True):
             return None
-        shape = _mask_formula_labels(plain, labels, replacement=HISTORY_LABEL_TOKEN)
         history = CITED_FORMULA_HISTORY.fullmatch(shape)
         if (
             labels and history and history["subject"].casefold() in history_subjects
