@@ -26,6 +26,11 @@ it("installs the iOS update-store hook without changing the default protection",
   expect(exp.ios.entitlements["com.apple.developer.default-data-protection"]).toBe("NSFileProtectionComplete");
 });
 
+it("uses the same internal Expo Updates import as the generated module provider", () => {
+  const generated = protectUpdatesInAppDelegate(readTemplate());
+  expect(generated.match(/^.*\bimport EXUpdates$/gm)).toEqual(["internal import EXUpdates"]);
+});
+
 it("protects Expo's cache before the installed template starts React Native", () => {
   const updatesSource = readFileSync(join(updatesRoot, "ios/EXUpdates/UpdatesUtils.swift"), "utf8");
   expect(updatesSource).toContain(".applicationSupportDirectory");
