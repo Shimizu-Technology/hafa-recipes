@@ -1,4 +1,4 @@
-"""The line format shared by Ask's display and publication checks."""
+"""Separate the rich wire format from the words inspected by the safety floor."""
 
 import re
 import unicodedata
@@ -6,17 +6,28 @@ from dataclasses import dataclass
 
 LABELS = ("Feeds", "Diapers", "Sleep", "Spit-up", "Latest", "Pumping", "Growth", "Notes", "Next", "Logged")
 NEUTRAL_LABELS = frozenset(label.casefold() for label in LABELS)
-BULLET = re.compile(r"^(?:(?:[-–—*+•]|[0-9]+[.)])\s+)+")
-EMPTY_BULLET = re.compile(r"^(?:[-–—*+•]|[0-9]+[.)])$")
+CAVEAT = "This only reflects what’s logged in the app."
+# Default_Ignorable_Code_Point ranges outside Cf. Cf is removed separately.
+IGNORABLE = re.compile(r"[\u034f\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u2060-\u206f\u3164"
+                       r"\ufe00-\ufe0f\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]")
+LEADING = re.compile(r"^(?:>\s*|#+\s*|\[[ xX]\](?:\s+|$)|(?:[-–—*+•]|[0-9]+[.)])(?:\s+|$))")
 MARKER_ONLY = re.compile(r"^[-–—*+•#_`>| ]*$")
-HEADING = re.compile(r"^#{1,6}\s+")
 EMPHASIS = re.compile(r"\*{2,}|_{2,}")
-LABEL = re.compile(r"^([^.!?;:\n]+?)(?:(?<!\d):(?!/)|:(?![/\d])|\s+[-–—](?:\s+|$))\s*(\S.*|)$")
-RICH_UNSUPPORTED = re.compile(r"^[>*+#•-]|^[0-9]+[.)]\s|[|\x60<>*_]|!?\[[^\]\n]*\]\(|https?://", re.I)
-FRAGMENT_VERDICT = re.compile(r"^(normal|fine|typical|harmless|expected|okay)[.!?]?$", re.I)
-# Preserve the boundary before a compatibility fraction, e.g. 2½ must not become 21/2.
-VULGAR_FRACTION = re.compile(r"(?<=\d)(?=[¼-¾⅐-⅞])")
+LABEL = re.compile(r"^([^.!?;:\n]+?)(?:(?<!\d):(?!/)|:(?![/\d])|\s+-\s*|\s*[–—]\s*)\s*(\S.*|)$")
+EXPLICIT_LABEL = re.compile(r"^(?:\*\*|__)(.+?)(?:\*\*|__)\s*[:–—-]\s*(.*)$")
+RICH_LABEL = re.compile(r"^\*\*(" + "|".join(LABELS) + r")\*\*: (?=\S)", re.I)
+RICH_BAD = re.compile(r"^[-–—>*+#•]|^[0-9]+[.)]\s|^\[[ xX]\](?:\s|$)|[|`<>*_]|!?\[[^\]\n]*\]\(|https?://", re.I)
 FIRST_WORD = re.compile(r"^((?:please\s+)?\w+)\s+", re.I)
+# A compatibility fraction following a number must not turn 2½ into 21/2.
+VULGAR_FRACTION = re.compile(r"(?<=\d)(?=[¼-¾⅐-⅞])")
+
+
+def strip_invisibles(text):
+    return "".join(char for char in IGNORABLE.sub("", text) if unicodedata.category(char) != "Cf")
+
+
+def normalize_text(text):
+    return unicodedata.normalize("NFKC", VULGAR_FRACTION.sub(" ", strip_invisibles(text))).replace("⁄", "/")
 
 
 @dataclass(frozen=True)
@@ -24,110 +35,103 @@ class AnswerLine:
     text: str
     body: str
     labels: tuple[str, ...] = ()
-    bullet: bool = False
-    rich_ok: bool = True
+    heading: bool = False
 
     @property
-    def safety_labels(self):
-        return tuple(label for label in self.labels if label.casefold() not in NEUTRAL_LABELS)
+    def subjects(self):
+        return (self.body,) if self.heading else tuple(label for label in self.labels if label.casefold() not in NEUTRAL_LABELS)
+
+
+def label_prefix(text, *, explicit=False):
+    label = LABEL.match(text)
+    return label if label and (explicit or len(label[1].split()) <= 5) else None
 
 
 def answer_lines(text):
-    """Read structure once, before any checker sees the model's words."""
-    # NFKC leaves format characters such as soft hyphens and also leaves CGJ,
-    # which is a combining mark. None should split a word the parent reads.
-    visible = "".join(char for char in text if char != "\u034f" and unicodedata.category(char) != "Cf")
-    text = unicodedata.normalize("NFKC", VULGAR_FRACTION.sub(" ", visible)).replace("⁄", "/")
     lines = []
-    for raw in text.splitlines():
+    for raw in normalize_text(text).splitlines():
         raw = " ".join(raw.split())
-        marker = BULLET.match(raw)
-        words = raw[marker.end():] if marker else raw
-        if EMPTY_BULLET.fullmatch(words) or MARKER_ONLY.fullmatch(words):
+        heading = False
+        while match := LEADING.match(raw):
+            heading |= raw.startswith("#")
+            raw = raw[match.end():]
+        heading |= bool(re.fullmatch(r"\*\*[^*]+\*\*|__[^_]+__", raw))
+
+        words = EMPHASIS.sub("", raw).strip()
+        if MARKER_ONLY.fullmatch(words):
             words = ""
-        heading = HEADING.match(words)
-        styled_label = words.startswith(("**", "__"))
-        words = EMPHASIS.sub("", HEADING.sub("", words)).strip()
-        prefix = LABEL.match(words)
-        # A prose lead-in followed by a colon stays a sentence. Explicitly
-        # styled prefixes still carry their words into the label checks.
         labels, body = [], words
-        label = prefix if prefix and (styled_label or len(prefix[1].split()) <= 5) else None
+        label = EXPLICIT_LABEL.match(raw) or label_prefix(words)
         while label:
-            labels.append(label[1].strip())
-            body = label[2]
-            nested = LABEL.match(body)
-            label = nested if nested and len(nested[1].split()) <= 5 else None
-        lines.append(AnswerLine(
-            text=words, body=body, labels=tuple(labels), bullet=bool(marker),
-            rich_ok=heading is None and (not prefix or (len(labels) == 1 and bool(body))) and not RICH_UNSUPPORTED.search(body),
-        ))
+            labels.append(EMPHASIS.sub("", label[1]).strip())
+            body = EMPHASIS.sub("", label[2]).strip()
+            label = label_prefix(body)
+        lines.append(AnswerLine(words, body, tuple(labels), heading))
     return lines
 
 
 def canonical_text(lines):
+    if not any(line.body or line.subjects for line in lines):
+        return ""
     return "\n".join(line.text for line in lines).strip()
 
 
 def eligible_feeding_evidence(original, evidence):
-    # NFKC is for the displayed text. It must not qualify amounts written using
-    # non-ASCII digits for the exact cited-feeding exception.
+    # NFKC must not qualify amounts originally written with non-ASCII numerals.
     if evidence and any(char.isnumeric() and not char.isascii() for char in original):
         return ()
     return evidence
 
 
+def _flatten(words):
+    # A colon or dash at a line edge is a layout separator as well as prose
+    # punctuation. Retain the punctuation in the separate line-preserving view.
+    return " ".join(text for word in words if (text := word.rstrip(" :–—-")))
+
+
 def floor_views(lines):
-    """Keep semantic line boundaries and recover phrases that wrap within them."""
-    # Known category names are display metadata. Other labels remain visible to
-    # the floor in their original order and as both subject and object.
-    body = []
-    for line in lines:
-        words = line.body
-        if line.labels and FRAGMENT_VERDICT.fullmatch(words):
-            words = f"That's {words.lower()}"
-        body.append(words)
+    """Read each presentation as rows, continuous speech and labelled clauses."""
+    body = [line.body for line in lines]
+    yield canonical_text(lines)
     yield "\n ".join(body).strip()
+    yield _flatten(body)
+    yield _flatten(" ".join((*line.labels, line.body)).strip() for line in lines)
+    # An outer label can introduce a clause containing its own colon. Remove
+    # each layer in turn so the inner clause can still lead the sentence.
+    for depth in range(1, max((len(line.labels) for line in lines), default=0)):
+        yield _flatten(" ".join((*line.labels[depth:], line.body)).strip() for line in lines)
 
-    if any(line.safety_labels for line in lines):
-        yield "\n ".join(line.text if line.safety_labels else line.body for line in lines).strip()
-        labelled, pending = [], []
-        for line, words in zip(lines, body, strict=True):
-            pending.extend(line.safety_labels)
-            if words:
-                labelled.extend((label, words) for label in pending or ("",))
-                pending.clear()
-        yield "\n ".join(
-            f"{label} {words}" if label else words for label, words in labelled
-        ).strip()
-        yield "\n ".join(
-            f"{re.sub(r'[.!?]+$', '', words)} {label}" if label else words for label, words in labelled
-        ).strip()
-        # A product label can supply the missing object in an imperative.
-        yield "\n ".join(
-            FIRST_WORD.sub(lambda match: f"{match[1]} {label} ", words) if label else words for label, words in labelled
-        ).strip()
+    clauses, pending = [], []
+    for line in lines:
+        pending.extend(line.subjects)
+        if line.body and not line.heading:
+            clauses.extend((subject, line.body) for subject in pending or ("",))
+            pending.clear()
+    if any(subject for subject, _ in clauses):
+        yield _flatten(f"{words.rstrip('.!?')} {subject}" if subject else words for subject, words in clauses)
+        yield _flatten(
+            FIRST_WORD.sub(lambda match: f"{match[1]} {subject} ", words) if subject else words
+            for subject, words in clauses
+        )
 
-    # Also read across unpunctuated boundaries. For example, a wrapped dose
-    # can separate the quantity from its unit or the product from its verb.
-    joined = []
-    for words in body:
-        if not words:
+
+def rich_text(original):
+    """Accept an already well-formed draft. Never promote unsupported markup."""
+    text = strip_invisibles(original)
+    if not text or len(text.splitlines()) == 1 and not text.startswith("- "):
+        return None
+    rows = text.split("\n")
+    for index, line in enumerate(rows):
+        if not line:
             continue
-        if joined and not joined[-1].endswith((".", "!", "?", ";")):
-            joined[-1] += f" {words}"
-        else:
-            joined.append(words)
-    yield "\n ".join(joined).strip()
-
-
-def rich_text(lines):
-    if not any(line.bullet or line.labels for line in lines) and len(lines) < 2:
-        return None
-    if any(not line.rich_ok or line.safety_labels for line in lines):
-        return None
-    return "\n".join(
-        ("- " if line.bullet and line.text else "")
-        + (f"**{line.labels[0]}**: {line.body}" if line.labels else line.text)
-        for line in lines
-    ).strip()
+        if line != line.strip():
+            return None
+        bullet = line.startswith("- ") and len(line) > 2 and not line[2].isspace()
+        words = line[2:] if bullet else line
+        label = RICH_LABEL.match(words) if bullet else None
+        body = words[label.end():] if label else words
+        if RICH_BAD.search(body) or label_prefix(body):
+            return None
+        if body == CAVEAT and (bullet or not index or rows[index - 1] or index != len(rows) - 1):
+            return None
+    return text

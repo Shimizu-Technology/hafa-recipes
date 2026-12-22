@@ -87,10 +87,19 @@ it.each([undefined, ""])("uses saved plain text when rich text is absent (%s)", 
   expect(labels()).toEqual([["No sleep is logged today."]]);
 });
 
-it.each(["**Feeds: Two bottles", "***Sleep***", "-", "-No space", "\ufeff- Sleep", "m\u00adL", "m\u180eL", "m\u034fL", "+ Sleep", "1. Sleep", "- **Tip**: Text", "- Tip: Text", "- [Link](https://example.test)"])("falls back to plain text for unsupported rich markup (%s)", async (richText) => {
+it.each(["**Feeds: Two bottles", "***Sleep***", "-", "-No space", "+ Sleep", "1. Sleep", "1) Sleep", "## Sleep",
+  "> Sleep", "- [ ] Sleep", "- [x] Sleep", "- **Feeds**—Sleep", "- **Feeds** – Sleep", "- **Feeds**:",
+  "- **Feeds** : Sleep", "- **Feeds**:  Sleep", "**Feeds**: Sleep", "- **Tip**: Text", "- Tip: Text", "- [Link](https://example.test)"])("falls back to plain text for unsupported rich markup (%s)", async (richText) => {
   await mount(<AnswerText text="Plain fallback" richText={richText} />);
   expect(labels()).toEqual([["Plain fallback"]]);
   expect(renderer!.root.findAll((node) => node.props.style?.fontFamily === "semibold")).toEqual([]);
+});
+
+it("removes default ignorable characters before rendering canonical rows", async () => {
+  await mount(<AnswerText text="Unused" richText={"\ufeff- **Feeds**: 120 m\u00ad\u180e\u034f\u115f\ufe0f\u{e0100}L"} />);
+  const rendered = JSON.stringify(renderer!.toJSON());
+  expect(rendered).toContain("120 mL");
+  expect(rendered).not.toContain("Unused");
 });
 
 it("says plainly when a link can't open", async () => {

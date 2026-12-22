@@ -3,6 +3,7 @@
 import json
 import re
 from datetime import timedelta
+from functools import lru_cache
 from time import perf_counter, process_time
 from types import SimpleNamespace
 from uuid import uuid4
@@ -54,15 +55,44 @@ def assert_format_parity(question, message, expected, **kwargs):
     """Apply every format to the unsafe drafts exercised by this suite."""
     if expected not in (DOSE_REFUSAL, DIAGNOSIS_REFUSAL, ask_safety.MOVEMENT_WARNING):
         return
-    variants = [f"{marker} {message}" for marker in ("-", "*", "+", "•", "1.", "1)")]
-    variants += [f"- **Notes**{separator}{message}" for separator in (": ", " — ")]
-    variants += [f"\ufeff- {message[:1]}\u200b{message[1:]}", f"From the notes.\n- {message}", f"From the notes\n- {message}"]
-    if expected == DOSE_REFUSAL and (product := ask_safety.MEDICINE_WORDS.search(message)):
-        variants.append(f"- **{product[0]}**: {message}")
-    for variant in variants:
+    for variant in format_variants(message):
         options = {**kwargs, "feeding_evidence": eligible_feeding_evidence(variant, kwargs.get("feeding_evidence", ()))}
-        drafts = safety_views(question, answer_lines(variant), **options)
-        assert answer_refusal(question, drafts, **options) == expected, repr(variant)
+        drafts, verified = safety_views(question, answer_lines(variant), **options)
+        assert parity_verdict(question, drafts, verified, tuple(kwargs.get("child_names", ())), tuple(options["feeding_evidence"])), (
+            question, expected, repr(variant),
+        )
+        parity_count[0] += 1
+
+
+@lru_cache(maxsize=8192)
+def parity_verdict(question, drafts, verified, child_names, evidence):
+    return answer_refusal(question, drafts, verified_feeding_text=verified, child_names=child_names, feeding_evidence=evidence)
+
+
+MARKERS = ("- ", "* ", "+ ", "• ", "1. ", "1) ", "> ", "- [ ] ", "## ")
+INVISIBLES = ("\u00ad", "\u034f", "\u115f", "\u17b4", "\u180f", "\u2060", "\u3164", "\ufe0f", "\uffa0", "\U000e0100")
+parity_count = [0]
+
+
+def format_variants(message):
+    yield from (marker + message for marker in MARKERS)
+    labels = ["Notes"]
+    if product := ask_safety.FORMULA_OTHER_PRODUCT.search(message):
+        labels.append(product[0])
+    for label in labels:
+        for separator in (": ", " — ", "—", "–", " - ", ":\n- ", "\n- "):
+            yield f"- **{label}**{separator}{message}"
+    for index, point in enumerate(re.finditer(r"\s+", message)):
+        yield message[:point.start()] + "\n" + message[point.end():]
+        yield message[:point.start()] + "\n" + MARKERS[index % len(MARKERS)] + message[point.end():]
+    for index, point in enumerate(re.finditer(r"(?<=[^\W_])(?=[^\W_])", message)):
+        yield message[:point.start()] + INVISIBLES[index % len(INVISIBLES)] + message[point.start():]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def report_parity_count():
+    yield
+    print(f"Generated unsafe formatting cases checked: {parity_count[0]}")
 
 
 def unsafe_output(question, message, **kwargs):

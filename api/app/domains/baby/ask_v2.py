@@ -14,6 +14,7 @@ from app.domains.baby.ask_format import (
     canonical_text,
     eligible_feeding_evidence,
     floor_views,
+    normalize_text,
     rich_text,
 )
 from app.domains.baby.ask_profile import PROFILE_RULE
@@ -142,21 +143,20 @@ def safety_views(question, lines, *, child_names=(), feeding_evidence=()):
     from app.domains.baby.ask_safety import _cited_history_sentences, normalized
 
     drafts = tuple(floor_views(lines))
-    if feeding_evidence and drafts[0] != drafts[-1] and _cited_history_sentences(
-        normalized(question), normalized(drafts[0]), feeding_evidence, child_names,
+    if feeding_evidence and not any(line.subjects for line in lines) and _cited_history_sentences(
+        normalized(question), normalized(drafts[1]), feeding_evidence, child_names,
     ):
-        # Each sentence already matched the closed evidence grammar. Merging
-        # those independently verified facts would invalidate the exact match.
-        return (*drafts[:-1], drafts[0])
-    return drafts
+        return drafts, drafts[1]
+    return drafts, None
 
 
-def answer_refusal(question, drafts, *, child_names=(), feeding_evidence=()):
+def answer_refusal(question, drafts, *, child_names=(), feeding_evidence=(), verified_feeding_text=None):
     from app.domains.baby.ask_safety import MOVEMENT_WARNING, unsafe_output
 
     refusal = None
     for draft in dict.fromkeys(drafts):
-        verdict = unsafe_output(question, draft, child_names=child_names, feeding_evidence=feeding_evidence)
+        verdict = unsafe_output(question, draft, child_names=child_names, feeding_evidence=feeding_evidence,
+                                verified_feeding_text=verified_feeding_text, fragments=True)
         if verdict == MOVEMENT_WARNING:
             return verdict
         refusal = refusal or verdict
@@ -202,8 +202,6 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
     # If a link was removed or rewritten, use only the sanitised wording. Its
     # line layout can no longer be reconstructed from the model's draft.
     same_text = message == canonical
-    if not same_text:
-        lines = answer_lines(message)
     records, quoted = record_lines(result, tools)
     # Her saved text never carries a tappable address, whatever a saved post put in it.
     records = [settled_links(line, ()) for line in records]
@@ -227,13 +225,16 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
             clock=clock,
         ))
     feeding_evidence = eligible_feeding_evidence(result.message, feeding_evidence)
-    drafts = safety_views(question, lines, child_names=names, feeding_evidence=feeding_evidence)
-    if refusal := answer_refusal(question, drafts, child_names=names, feeding_evidence=feeding_evidence):
+    drafts, verified_feeding = safety_views(question, lines, child_names=names, feeding_evidence=feeding_evidence)
+    if not same_text:
+        drafts = (message, *drafts, *floor_views(answer_lines(message)))
+    if refusal := answer_refusal(question, drafts, child_names=names, feeding_evidence=feeding_evidence,
+                                  verified_feeding_text=verified_feeding):
         return replaced_answer(refusal, records, citations)
     if any(identifier in tools.logged for identifier in citations) and any(LIQUID_AMOUNT.search(draft) for draft in drafts):
         return replaced_answer(DOSE_REFUSAL, records, citations)
     # The help cue must also see a sentence whose words were wrapped across rows.
-    plain = drafts[-1]
+    plain = verified_feeding or tuple(floor_views(lines))[2]
     checked, help_kind, extra = answer_checks(
         question, result.model_copy(update={"message": plain}), child_names=names, feeding_evidence=feeding_evidence,
     )
@@ -251,8 +252,10 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
         "citation_ids": citations, "help": help_kind, "proposal": result.proposal,
         "sources": sources + [item for item in extra if item["url"] not in shown], "records": records,
     }
-    if rich and same_text and kept and not records and (formatted := rich_text(lines)):
-        reply["rich_message"] = formatted + checked[len(plain):]
+    if rich and same_text and kept and not records and rich_text(result.message):
+        formatted = normalize_text(clean_assistant_message(result.message)) + checked[len(plain):]
+        if rich_text(formatted):
+            reply["rich_message"] = formatted
     return reply
 
 
@@ -465,12 +468,13 @@ async def checked_answer_reply(provider, question, result, tools, *, model=None,
         MESSAGES,
         cant_answer,
     )
+    from app.domains.baby.chat import clean_assistant_message
 
     published = published_answer(question, result, tools, child_names=child_names, rich=rich)
     if result.safety in MESSAGES or published.get("replaced") or published.get("unconfirmed"):
         return published
     # The model's own words, and nothing rendered from her records.
-    written = "\n".join([canonical_text(answer_lines(result.message)), *strings_in(result.proposal or {})])
+    written = "\n".join([canonical_text(answer_lines(clean_assistant_message(result.message))), *strings_in(result.proposal or {})])
     try:
         verdict = await check_answer(provider, question, written, model=model, effort=effort)
     except CheckFailed:

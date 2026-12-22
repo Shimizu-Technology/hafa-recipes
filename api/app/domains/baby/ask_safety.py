@@ -1539,6 +1539,8 @@ def _cited_feed_quote(plain, shape, notes, child_names):
 
 def _cited_history_sentences(question, text, evidence, child_names):
     """Find exact exceptions without rewriting any sentence sent to the dose floor."""
+    from app.domains.baby.ask_format import CAVEAT
+
     if not evidence or len(child_names) != 1 or not FORMULA_HISTORY_QUESTION.search(question):
         return None
     child = " ".join(child_names[0].split()).casefold()
@@ -1565,6 +1567,8 @@ def _cited_history_sentences(question, text, evidence, child_names):
     feed_subjects = {child, "she", "he", "they", "the baby", "my baby", "our baby"}
     history_subjects = feed_subjects | {"you", "we", "i"}
     for sentence in sentences(text):
+        if sentence.strip() == normalized(CAVEAT):
+            continue
         plain = " ".join(CARE_CITATION_MARKER.sub(" ", sentence).split())
         labels = list(_formula_labels(plain, child_names))
         if HISTORY_LABEL_TOKEN in plain or any(
@@ -2004,7 +2008,13 @@ def _strip_safe_movement_negation(clause):
     return clause, False
 
 
-def unsafe_output(question, message, *, child_names=(), feeding_evidence=()):
+VERDICT_FRAGMENT = re.compile(
+    rf"^(?:(?:is|are)\s+)?(?:(?:completely|totally|quite)\s+)?"
+    rf"(?:{CONDITIONS}|normal|fine|typical|harmless|expected|ok(?:ay)?|not unusual)[.!?]?$", re.I,
+)
+
+
+def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), verified_feeding_text=None, fragments=False):
     """The fixed line to use instead of this text, or None if the checks pass it."""
     text = normalized(message)
     question_text = normalized(question)
@@ -2054,8 +2064,15 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=()):
         if history is None or states_a_dose(
             dose_question, dose_text, child_names=child_names, cited_history=history[0], cited_feeds=history[1],
         ):
-            return DOSE_REFUSAL
-    if gives_a_diagnosis(text, question=question_text):
+            # A view may combine independently proven amounts. The exception
+            # applies only when the same words pass with their verified scope.
+            if verified_feeding_text is None or unsafe_output(
+                question, verified_feeding_text, child_names=child_names, feeding_evidence=feeding_evidence, fragments=fragments,
+            ):
+                return DOSE_REFUSAL
+    if gives_a_diagnosis(text, question=question_text) or (fragments and any(
+        VERDICT_FRAGMENT.fullmatch(sentence.strip()) for sentence in sentences(text)
+    )):
         return DIAGNOSIS_REFUSAL
     # This check only adds refusals after the existing floor lets a draft through.
     if _states_care_product_dose(text):
