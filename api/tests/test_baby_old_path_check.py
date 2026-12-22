@@ -123,6 +123,18 @@ async def test_the_old_path_saves_the_normalized_words_that_passed_the_check(bab
     assert message.content["message"] == expected
 
 
+async def test_the_old_path_checks_and_saves_plain_text_when_the_model_uses_markdown(baby_api, flag_off):
+    question = "What should I pack?"
+    flag_off.old_answer = "# Packing list\n- **Bring**<br>a change of clothes.\n- [x] Phone charger\n- [ ] Insurance card"
+    expected = "Packing list\nBring a change of clothes.\nDone: Phone charger\nNot done: Insurance card"
+    reply = (await old_question(baby_api, question)).json()
+    assert reply["message"] == expected
+    assert json.loads(flag_off.checks[-1]["input"][0]["content"]) == {"question": question, "answer": expected}
+    async with baby_api.sessions() as db:
+        message = await db.scalar(select(BabyMessage).where(BabyMessage.role == "assistant"))
+    assert message.content["message"] == expected
+
+
 async def test_it_counts_on_the_ledger_and_on_the_invocation_record(baby_api, flag_off):
     await old_question(baby_api)
     async with baby_api.sessions() as db:

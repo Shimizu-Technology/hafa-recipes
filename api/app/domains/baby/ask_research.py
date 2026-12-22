@@ -380,7 +380,7 @@ def invented_refs(message, offered):
     return bool(set(re.findall(REF, message)) - {source["ref"] for source in offered})
 
 
-def checked_answer(message, offered):
+def checked_answer(message, offered, *, used_refs=None):
     """The sources an answer may show, and its text without any other link or reference.
 
     The refs in its text choose them, so the model never retypes a link, and what it doesn't cite doesn't attach.
@@ -389,7 +389,7 @@ def checked_answer(message, offered):
 
     # Reply cleanup runs again on the way out. Running it first means it can't join text into a new link afterward.
     message = clean_assistant_message(message)
-    used = set(re.findall(REF, message))
+    used = set(re.findall(REF, message)) if used_refs is None else used_refs
     chosen = [source for source in offered if source["ref"] in used]
     refs = {source["ref"] for source in chosen}
 
