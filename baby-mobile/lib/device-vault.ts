@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import { File } from "expo-file-system";
 import * as FileSystem from "expo-file-system/legacy";
 import { AESEncryptionKey, AESSealedData, aesEncryptAsync, aesDecryptAsync } from "expo-crypto";
 import { createVault, storageKey, type SecretStorage } from "./vault";
@@ -58,7 +59,9 @@ export function createDeviceVault(secret: SecretStorage, namespace: string, uuid
       return cached;
     }
     return {
-      read: (name) => FileSystem.readAsStringAsync(base + name),
+      // Expo's legacy reader uses FileHandle.readDataToEndOfFile, which can raise
+      // a native exception if protected data closes after the file is opened.
+      read: async (name) => decoder.decode(await new File(base + name).bytes()),
       write: async (name, value) => {
         await FileSystem.makeDirectoryAsync(base, { intermediates: true });
         await FileSystem.writeAsStringAsync(base + name, value);
