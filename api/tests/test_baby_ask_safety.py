@@ -92,16 +92,18 @@ def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web
     if not layout:
         assert actual == baseline, (question, repr(variant), baseline, actual)
         return
-    views = (
-        layout.plain,
-        "\n ".join(layout.bodies),
-        " ".join(layout.plain.split()),
-        " ".join(" ".join(layout.bodies).split()),
-    )
+    context = (layout.plain, " ".join(layout.plain.split()), "\n ".join(layout.data_rows),
+               " ".join(" ".join(layout.data_rows).split()))
     codes = {refusal_class(baseline)}
-    for view in dict.fromkeys(views):
+    for view in dict.fromkeys(context):
         baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
         codes.add(refusal_class(baseline_view))
+    stripped = ("\n ".join(layout.bodies), " ".join(" ".join(layout.bodies).split()))
+    for view in dict.fromkeys(stripped):
+        baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
+        refusal = refusal_class(baseline_view)
+        if refusal != DOSE_REFUSAL or medicine or ask_safety.FORMULA_OTHER_PRODUCT.search(ask_safety.normalized(view)):
+            codes.add(refusal)
     required = next((kind for kind in REFUSALS if kind in codes), None)
     if required:
         assert refusal_class(actual) == required, (question, repr(variant), required, actual)

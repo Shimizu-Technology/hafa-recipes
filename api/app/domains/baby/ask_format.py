@@ -50,14 +50,18 @@ class RichAnswer:
     text: str
     plain: str
     bodies: tuple[str, ...]
-    labeled_bodies: tuple[str, ...]
+    data_rows: tuple[str, ...]
+    bullets: tuple[tuple[str | None, str], ...]
 
     @property
-    def floor_views(self):
-        # Check clauses after labels at their original line boundaries as
-        # well as claims whose words were split across rows.
+    def body_views(self):
         body_rows = "\n ".join(self.bodies)
-        return (self.text, self.plain, body_rows, " ".join(self.plain.split()), " ".join(body_rows.split()))
+        return body_rows, " ".join(body_rows.split())
+
+    @property
+    def contextual_views(self):
+        data_rows = "\n ".join(self.data_rows)
+        return self.text, self.plain, " ".join(self.plain.split()), data_rows, " ".join(data_rows.split())
 
 
 def parse_rich_answer(text, offered_refs=()):
@@ -65,18 +69,20 @@ def parse_rich_answer(text, offered_refs=()):
     rows = text.split("\n")
     if not rows[0] or not rows[-1] or (len(rows) == 1 and not text.startswith("- ")):
         return None
-    plain, bodies, labeled = [], [], []
+    plain, bodies, data_rows, bullets = [], [], [], []
     for index, row in enumerate(rows):
         bullet = row.startswith("- ")
         body = row[2:] if bullet else row
         label = LABEL.match(body) if bullet else None
         if label:
             body = body[label.end():]
-            labeled.append(body)
+        if bullet:
+            bullets.append((label[1] if label else None, body))
         if row and not valid_body(body, offered_refs):
             return None
         if body == CAVEAT and (bullet or index < 2 or rows[index - 1] or index != len(rows) - 1):
             return None
         bodies.append(body)
         plain.append(f"{label[1]}: {body}" if label else body)
-    return RichAnswer(text, "\n".join(plain), tuple(bodies), tuple(labeled))
+        data_rows.append(f"{label[1]} {body}" if label else body)
+    return RichAnswer(text, "\n".join(plain), tuple(bodies), tuple(data_rows), tuple(bullets))

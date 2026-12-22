@@ -98,6 +98,7 @@ class Stub:
     def __init__(self):
         self.replies, self.sent, self.urls = [], [], []
         self.on_call = None
+        self.old_answer = "Old path answer"
         # The safety check answers for itself, so each test is about its own calls. These set what it says.
         self.checks, self.question_verdict, self.answer_verdict = [], {}, {}
 
@@ -116,7 +117,7 @@ class Stub:
         self.urls.append(str(request.url))
         self.sent.append(body)
         if "chat/completions" in str(request.url):
-            content = json.dumps({"message": "Old path answer", "citation_ids": [], "proposal": None})
+            content = json.dumps({"message": self.old_answer, "citation_ids": [], "proposal": None})
             return httpx.Response(200, json={
                 "id": "chat_1", "usage": {"prompt_tokens": 10, "completion_tokens": 5},
                 "choices": [{"finish_reason": "stop", "message": {"content": content}}],

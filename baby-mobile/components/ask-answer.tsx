@@ -26,6 +26,7 @@ function validBody(text: string, offered: Set<string>) {
   const words = text.replace(citation, " ");
   if (!text || /^[ +\-]/.test(text) || text.endsWith(" ") || ordered.test(text)) return false;
   const characters = words.replace(/(?<=[0-9])[:–](?=[0-9])/g, " ");
+  // A newer JS Unicode table may accept extra letters. The API validates every draft before sending it.
   return /[\p{L}0-9]/u.test(characters) && /^[\p{L}0-9 .,;'’"“”()%/?!&+\-]+$/u.test(characters);
 }
 

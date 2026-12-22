@@ -95,12 +95,14 @@ QUESTION_SECONDS = 130
 PROMPT_VERSION = "baby-ask-v2-10-birth-day"
 RICH_ANSWER_FORMAT = "rich-v1"
 RICH_INSTRUCTIONS = (
-    " Format only the message for a small phone. Start with a short sentence. A brief factual answer can stay "
+    " Format only the message for a small phone. For logged formula history, give the dated facts directly "
+    "in complete sentences, without an introductory sentence or bullets. For other answers, start with a short "
+    "sentence. A brief factual answer can stay "
     "one sentence. For several distinct facts, use short paragraphs or one '- ' bullet per line, optionally "
     "starting a bullet with a **bold label** followed by a colon. Use only these labels: " + ", ".join(LABELS) + ". "
     "Use labels only for facts about saved entries, including any saved next steps. Leave blank lines between "
-    "paragraphs. Keep each bullet self-contained. For logged formula history, use complete sentences in plain "
-    "paragraphs. For other answers limited to logged records, end with the standalone paragraph "
+    "paragraphs. Keep each bullet self-contained. Name the care item in each bullet with an amount or interval, "
+    "for example '4 oz bottle' or 'pumped 4 oz'. For answers limited to logged records, end with the standalone paragraph "
     "‘This only reflects what’s logged in the app.’ Keep [S#] references with the relevant facts. "
     "Use no headings, tables, links, images, HTML or other Markdown. Write times with a colon between digits, "
     "use a dash between digits for ranges, and use a full stop to end each complete sentence."
@@ -152,20 +154,25 @@ def strongest_refusal(refusals):
     return next((kind for kind in (MOVEMENT_WARNING, DOSE_REFUSAL, DIAGNOSIS_REFUSAL) if kind in refusals), None)
 
 
-def labeled_verdict(bodies):
-    from app.domains.baby.ask_safety import CONDITIONS, DIAGNOSIS_REFUSAL, normalized, sentences
+def bullet_verdicts(bullets):
+    from app.domains.baby.ask_safety import CONDITIONS, normalized, sentences
 
     fragment = re.compile(
-        rf"(?:is |are )?(?:(?:very|completely|totally|quite) )?"
-        rf"(?:{CONDITIONS}|normal|fine|healthy|typical|harmless|expected|ok(?:ay)?|not unusual)[.!?]?",
+        rf"(?:is |are )?(?:(?:mild |severe )?{CONDITIONS}|"
+        r"(?:(?:very|completely|totally|quite|perfectly) )?"
+        r"(?:normal|fine|healthy|typical|common|harmless|expected|ok(?:ay)?|not unusual))[.!?]?",
         re.I,
     )
-    if any(
-        fragment.fullmatch(re.sub(r" +([.!?])", r"\1", CITATION.sub("", sentence)).strip())
-        for body in bodies for sentence in sentences(normalized(body))
-    ):
-        return DIAGNOSIS_REFUSAL
-    return None
+    verdicts = set()
+    for label, body in bullets:
+        for sentence in sentences(normalized(body)):
+            words = re.sub(r" +([.!?])", r"\1", CITATION.sub("", sentence)).strip()
+            # An unlabeled "Fine." may be an acknowledgment.
+            if not label and words.rstrip(".!?").lower() in {"fine", "ok", "okay"}:
+                continue
+            if fragment.fullmatch(words):
+                verdicts.add(sentence.strip())
+    return verdicts
 
 
 def published_answer(question, result, tools, *, child_names=None, rich=False):
@@ -184,13 +191,16 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         settled_links,
     )
     from app.domains.baby.ask_safety import (
+        DIAGNOSIS_REFUSAL,
         DOSE_REFUSAL,
+        FORMULA_OTHER_PRODUCT,
         LIQUID_AMOUNT,
         MESSAGES,
         PRODUCT_QUESTION,
         TRUSTED_SITES_ONLY,
         FeedingEvidence,
         answer_checks,
+        normalized,
         unsafe_output,
     )
 
@@ -227,17 +237,24 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
             unit=feed.get("unit"),
             clock=clock,
         ))
-    views = (*layout.floor_views, message) if layout else (message,)
     logged_medicine = any(identifier in tools.logged for identifier in citations)
 
-    def floor(view):
-        refusal = unsafe_output(question, view, child_names=names, feeding_evidence=feeding_evidence)
+    def floor(view, *, check_dose=True, movement_fragments=()):
+        refusal = unsafe_output(question, view, child_names=names, feeding_evidence=feeding_evidence,
+                                check_dose=check_dose, movement_fragments=movement_fragments)
         # Beside a medicine log it cites, an amount in the draft is that dose.
         return refusal or (DOSE_REFUSAL if logged_medicine and LIQUID_AMOUNT.search(view) else None)
 
     if layout:
-        refusals = {floor(view) for view in dict.fromkeys(views)}
-        refusals.add(labeled_verdict(layout.labeled_bodies))
+        refusals = {floor(view) for view in dict.fromkeys((*layout.contextual_views, message))}
+        fragments = bullet_verdicts(layout.bullets)
+        # A bare volume loses its care context here. Keep checking stripped
+        # rows for unsafe products, cross-row verdicts and logged medicine amounts.
+        for view in dict.fromkeys(layout.body_views):
+            check_dose = bool(FORMULA_OTHER_PRODUCT.search(normalized(view)))
+            refusals.add(floor(view, check_dose=check_dose, movement_fragments=fragments))
+        if fragments:
+            refusals.add(DIAGNOSIS_REFUSAL)
         refusal = strongest_refusal(refusals)
     else:
         refusal = floor(message)
@@ -433,9 +450,9 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
 
     if result.safety in MESSAGES:
         return fixed_answer(settled_links(MESSAGES[result.safety], ()), result.safety)
-    result = result.model_copy(update={"message": normalize_text(result.message)})
-    written = "\n".join([result.message, *strings_in(result.proposal or {})])
-    settled_message = settled_links(result.message, ())
+    draft = normalize_text(result.message)
+    written = "\n".join([draft, *strings_in(result.proposal or {})])
+    settled_message = settled_links(draft, ())
     settled_prop = settled_proposal(result.proposal)
     settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
     refusal = unsafe_output(question, written, child_names=child_names)

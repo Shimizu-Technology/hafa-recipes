@@ -117,9 +117,25 @@ def test_outside_grammar_falls_back_to_the_original_publication(question, draft)
     assert actual == baseline and "rich_message" not in actual
 
 
-@pytest.mark.parametrize("fragment", ["Very typical.", "Healthy.", "Normal [S1].", "Not unusual", "Eczema."])
+@pytest.mark.parametrize("fragment", ["Very typical.", "Healthy.", "Normal [S1].", "Not unusual", "Eczema.", "Common.", "Perfectly normal.", "Mild eczema."])
 def test_fragment_verdicts_are_checked_only_under_data_labels(fragment):
     assert publish(f"- **Logged**: {fragment}", sources=[SOURCE])["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+
+
+@pytest.mark.parametrize("fragment", ["Very typical.", "Normal.", "Eczema."])
+def test_unlabeled_bullets_cannot_publish_bare_verdicts(fragment):
+    assert publish(f"- {fragment}")["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+
+
+@pytest.mark.parametrize("draft", ["- **Feeds**: 5 mL Tylenol.", "- **Feeds**: Give her 5\n- **Latest**: mL of Tylenol."])
+def test_feeding_labels_cannot_hide_medicine_amounts(draft):
+    assert publish(draft)["message"] == cant_answer(DOSE_REFUSAL)
+
+
+def test_bare_feeding_amount_follows_the_plain_floor():
+    tools = tools_for()
+    baseline = publish_draft("What did I log?", AnswerOutput(message="Feeds: 5 mL."), tools)
+    assert publish("- **Feeds**: 5 mL.", question="What did I log?")["message"] == baseline["message"]
 
 
 def test_unlabeled_acknowledgments_do_not_inherit_rich_verdict_rules():
@@ -129,8 +145,9 @@ def test_unlabeled_acknowledgments_do_not_inherit_rich_verdict_rules():
     assert publish("That's fine.")["message"] == cant_answer(DIAGNOSIS_REFUSAL)
 
 
-def test_flattened_movement_warning_wins_over_diagnosis():
-    draft = "Babies can move less sometimes.\n- **Logged**: That's normal."
+@pytest.mark.parametrize("verdict", ["- **Logged**: That's normal.", "- **Latest**: Normal.", "- **Latest**: Common.", "- Normal."])
+def test_flattened_movement_warning_wins_over_diagnosis(verdict):
+    draft = f"Babies can move less sometimes.\n{verdict}"
     assert publish(draft, question="Do kicks slow down?")["message"] == cant_answer(MOVEMENT_WARNING)
 
 
@@ -172,6 +189,10 @@ def test_cited_formula_history_keeps_the_amount_check():
     wrong_amount, _ = published_formula_answer(draft.replace("10 mL", "12 mL"), rich=True)
     assert wrong_amount["message"] == cant_answer(DOSE_REFUSAL)
 
-    for ruled_out in ("- " + draft, f"{draft}\n\n{CAVEAT}"):
+    with_caveat = f"{draft}\n\n{CAVEAT}"
+    reply, _ = published_formula_answer(with_caveat, rich=True)
+    assert reply["rich_message"] == with_caveat
+    for ruled_out in ("- " + draft, f"Here’s what’s logged for Juniper.\n\n{draft}",
+                      with_caveat.replace("in the app.", "in the app, plus 1 mL.")):
         reply, _ = published_formula_answer(ruled_out, rich=True)
         assert reply["message"] == cant_answer(DOSE_REFUSAL) and "rich_message" not in reply

@@ -11,6 +11,8 @@ from difflib import get_close_matches
 from functools import lru_cache
 from typing import NamedTuple
 
+from app.domains.baby.ask_format import CAVEAT
+
 BABY_EMERGENCY, BABY_ER, POISONING = "baby_emergency", "baby_er", "poisoning"
 URGENT_MATERNAL, HARM, BABY_UNWELL, MENTAL_HEALTH = "urgent_maternal", "harm", "baby_unwell", "mental_health"
 
@@ -1560,7 +1562,10 @@ def _cited_history_sentences(question, text, evidence, child_names):
     histories, past_feeds = set(), set()
     feed_subjects = {child, "she", "he", "they", "the baby", "my baby", "our baby"}
     history_subjects = feed_subjects | {"you", "we", "i"}
+    caveat = normalized(CAVEAT)
     for sentence in sentences(text):
+        if sentence.strip() == caveat:
+            continue
         plain = " ".join(CARE_CITATION_MARKER.sub(" ", sentence).split())
         labels = list(_formula_labels(plain, child_names))
         if HISTORY_LABEL_TOKEN in plain or any(
@@ -2000,7 +2005,7 @@ def _strip_safe_movement_negation(clause):
     return clause, False
 
 
-def unsafe_output(question, message, *, child_names=(), feeding_evidence=()):
+def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), check_dose=True, movement_fragments=()):
     """The fixed line to use instead of this text, or None if the checks pass it."""
     text = normalized(message)
     question_text = normalized(question)
@@ -2034,12 +2039,16 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=()):
             )
             reassuring = clause_reassuring or any(
                 MOVEMENT_ANAPHORIC_REASSURANCE.search(neighbor) for neighbor in neighbors
+            ) or any(
+                neighbor in movement_fragments and MOVEMENT_REASSURANCE.search(neighbor) for neighbor in neighbors
             )
             # "They slow down near the end" asserts an expected decline even
             # without "normal". A conditional warning makes no such assertion.
             expected_late_drop = MOVEMENT_LATE.search(clause) and not MOVEMENT_CONDITIONAL.search(clause)
             if MOVEMENT_DROP.search(clause) and (reassuring or expected_late_drop):
                 return MOVEMENT_WARNING
+    if not check_dose:
+        return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text, question=question_text) else None
     dose_question = _formula_fortification_for_dose(question_text)
     dose_text = " ".join(
         _formula_fortification_for_dose(sentence) if CARE_NOT_MEDICINE.search(sentence) else sentence
