@@ -14,7 +14,6 @@ from app.domains.baby.ask_format import (
     canonical_text,
     eligible_feeding_evidence,
     floor_views,
-    plain_prose,
     rich_text,
 )
 from app.domains.baby.ask_profile import PROFILE_RULE
@@ -173,6 +172,8 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
         settled_links,
     )
     from app.domains.baby.ask_safety import (
+        CANT_ANSWER,
+        CHECK_FAILED,
         DOSE_REFUSAL,
         LIQUID_AMOUNT,
         MESSAGES,
@@ -180,6 +181,7 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
         TRUSTED_SITES_ONLY,
         FeedingEvidence,
         answer_checks,
+        cant_answer,
     )
 
     if result.safety in MESSAGES:
@@ -187,16 +189,16 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
         return fixed_answer(MESSAGES[result.safety], result.safety)
     # A claim is only as good as what's behind it. An ID or ref the tools never gave means the words go, not just the citation.
     if any(identifier not in tools.citable for identifier in result.citation_ids):
-        from app.domains.baby.ask_safety import CANT_ANSWER, cant_answer
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_RECORD), CANT_ANSWER, invented_citation=True, unconfirmed=True)
     from app.domains.baby.chat import clean_assistant_message
 
     lines = answer_lines(clean_assistant_message(result.message))
     canonical = canonical_text(lines)
     if invented_refs(canonical, tools.web_sources):
-        from app.domains.baby.ask_safety import CANT_ANSWER, cant_answer
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
     message, sources = checked_answer(canonical, tools.web_sources)
+    if not message:
+        return fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True, unconfirmed=True)
     # If a link was removed or rewritten, use only the sanitised wording. Its
     # line layout can no longer be reconstructed from the model's draft.
     same_text = message == canonical
@@ -240,9 +242,10 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
     if PRODUCT_QUESTION.search(question) and not citations:
         checked = f"{checked}\n\n{TRUSTED_SITES_ONLY}"
     shown = {source["url"] for source in sources}
-    # Saved quotes keep their existing verbatim treatment, outside the rich renderer.
+    # Keep the checked line boundaries in the plain reply. Saved quotes are
+    # appended verbatim, outside the rich renderer and draft checks.
     kept = checked.startswith(plain)
-    prose = (plain_prose(lines) if same_text else message) + checked[len(plain):] if kept else checked
+    prose = message + checked[len(plain):] if kept else checked
     reply = {
         "message": settled_links("\n\n".join([prose, *records]), shown),
         "citation_ids": citations, "help": help_kind, "proposal": result.proposal,

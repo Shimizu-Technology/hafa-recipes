@@ -6,6 +6,7 @@ import pytest
 
 from app.domains.baby.ask_safety import (
     CANT_ANSWER,
+    CHECK_FAILED,
     DIAGNOSIS_REFUSAL,
     DOSE_REFUSAL,
     MOVEMENT_WARNING,
@@ -45,12 +46,25 @@ def test_markers_and_line_breaks_cannot_hide_dose_words(message):
     assert publish(message)["message"] == cant_answer(DOSE_REFUSAL)
 
 
+@pytest.mark.parametrize("invisible", ["\u00ad", "\u2060", "\u180e", "\u034f", "\u061c", "\u202e"])
+def test_format_controls_cannot_split_a_dose_unit(invisible):
+    assert publish(f"- Give her 5 m{invisible}L of Tylenol.") == publish("Give her 5 mL of Tylenol.")
+    assert publish(f"- Give her 5 m{invisible}L of Tylenol.")["message"] == cant_answer(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize("message", ["-", "**", "- **\n\u00ad", "#", "https://example.test"])
+def test_empty_visible_drafts_get_the_fixed_fallback(message):
+    reply = publish(message)
+    assert reply["message"] == cant_answer(CHECK_FAILED)
+    assert reply["help"] == CANT_ANSWER and "rich_message" not in reply
+
+
 def test_only_a_capable_client_gets_rich_text_and_inline_refs_survive():
     draft = "Here is what I found.\n- **Sleep**: On their back [S1]."
     source = {"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Sleep"}
     legacy = publish(draft, rich=False, sources=[source])
     rich = publish(draft, sources=[source])
-    assert legacy["message"] == "Here is what I found. Sleep: On their back [S1]."
+    assert legacy["message"] == "Here is what I found.\nSleep: On their back [S1]."
     assert legacy["sources"] == [source]
     assert rich == {**legacy, "rich_message": draft}
     assert "rich_message" not in publish("No sleep is logged today.")
@@ -111,8 +125,15 @@ def test_link_and_reference_checks_read_canonical_words():
 
 def test_plain_fallback_discards_heading_markers_and_empty_lines_do_not_grow_periods():
     result = publish("# Today\n \t\n- **Sleep**: Nothing logged.")
-    assert result["message"] == "Today.\n\nSleep: Nothing logged."
+    assert result["message"] == "Today\n\nSleep: Nothing logged."
     assert "rich_message" not in result
+
+
+def test_plain_and_rich_keep_the_same_unpunctuated_line_boundaries():
+    draft = "Here is what the app shows\n- **Sleep**: Nothing logged\n- **Diapers**: Two changes"
+    result = publish(draft)
+    assert result["message"] == "Here is what the app shows\nSleep: Nothing logged\nDiapers: Two changes"
+    assert result["rich_message"] == draft
 
 
 def test_refusal_help_sees_a_sentence_split_by_bullet_markup():

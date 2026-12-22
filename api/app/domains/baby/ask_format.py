@@ -6,9 +6,9 @@ from dataclasses import dataclass
 
 LABELS = ("Feeds", "Diapers", "Sleep", "Spit-up", "Latest", "Pumping", "Growth", "Notes", "Next", "Logged")
 NEUTRAL_LABELS = frozenset(label.casefold() for label in LABELS)
-INVISIBLE = str.maketrans("", "", "\u200b\u200c\u200d\u2060\ufeff")
 BULLET = re.compile(r"^(?:(?:[-–—*+•]|[0-9]+[.)])\s+)+")
 EMPTY_BULLET = re.compile(r"^(?:[-–—*+•]|[0-9]+[.)])$")
+MARKER_ONLY = re.compile(r"^[-–—*+•#_`>| ]*$")
 HEADING = re.compile(r"^#{1,6}\s+")
 EMPHASIS = re.compile(r"\*{2,}|_{2,}")
 LABEL = re.compile(r"^([^.!?;:\n]+?)(?:(?<!\d):(?!/)|:(?![/\d])|\s+[-–—](?:\s+|$))\s*(\S.*|)$")
@@ -34,13 +34,16 @@ class AnswerLine:
 
 def answer_lines(text):
     """Read structure once, before any checker sees the model's words."""
-    text = unicodedata.normalize("NFKC", VULGAR_FRACTION.sub(" ", text.translate(INVISIBLE))).replace("⁄", "/")
+    # NFKC leaves format characters such as soft hyphens and also leaves CGJ,
+    # which is a combining mark. None should split a word the parent reads.
+    visible = "".join(char for char in text if char != "\u034f" and unicodedata.category(char) != "Cf")
+    text = unicodedata.normalize("NFKC", VULGAR_FRACTION.sub(" ", visible)).replace("⁄", "/")
     lines = []
     for raw in text.splitlines():
         raw = " ".join(raw.split())
         marker = BULLET.match(raw)
         words = raw[marker.end():] if marker else raw
-        if EMPTY_BULLET.fullmatch(words):
+        if EMPTY_BULLET.fullmatch(words) or MARKER_ONLY.fullmatch(words):
             words = ""
         heading = HEADING.match(words)
         styled_label = words.startswith(("**", "__"))
@@ -116,17 +119,6 @@ def floor_views(lines):
         else:
             joined.append(words)
     yield "\n ".join(joined).strip()
-
-
-def plain_prose(lines):
-    if not any(line.bullet for line in lines):
-        return canonical_text(lines)
-    paragraphs = canonical_text(lines).split("\n\n")
-    return "\n\n".join(
-        " ".join(line if line.endswith((".", "!", "?", ";", ":")) else f"{line}."
-                 for line in paragraph.splitlines() if line)
-        for paragraph in paragraphs if paragraph
-    )
 
 
 def rich_text(lines):

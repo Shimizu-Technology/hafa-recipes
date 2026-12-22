@@ -77,6 +77,10 @@ def answer_checks(question, answer, **kwargs):
     return result
 
 
+def test_old_path_keeps_the_formula_directive_object_after_a_colon():
+    assert unsafe_output("What’s in the notes?", "Add to her Enfamil bottle: honey.") == DOSE_REFUSAL
+
+
 @pytest.mark.parametrize(
     "message",
     [

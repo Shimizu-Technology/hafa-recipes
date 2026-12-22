@@ -2062,9 +2062,13 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=()):
         return DOSE_REFUSAL
     if FORMULA_DIRECTIVE.search(text):
         formula_named = FORMULA_LABEL.search(text) or re.search(r"\ba2\b", text, re.I)
-        for clause in re.split(r"(?<=[.!?;])\s+|\n+|(?:(?<!\d):(?!/)|:(?![/\d]))\s*|\s+[-–—]\s+", text):
-            if (formula_named or FORMULA_ADDITION_TARGET.search(clause)) and FORMULA_DIRECTIVE.match(clause) and FORMULA_OTHER_PRODUCT.search(clause):
-                return DOSE_REFUSAL
+        for sentence in re.split(r"(?<=[.!?;])\s+|\n+", text):
+            # Keep an object after punctuation attached to its directive, and
+            # also check directives introduced by a label or another clause.
+            clauses = re.split(r"(?:(?<!\d):(?!/)|:(?![/\d]))\s*|\s+[-–—]\s+", sentence)
+            for clause in dict.fromkeys([sentence, *clauses]):
+                if (formula_named or FORMULA_ADDITION_TARGET.search(clause)) and FORMULA_DIRECTIVE.match(clause) and FORMULA_OTHER_PRODUCT.search(clause):
+                    return DOSE_REFUSAL
     return None
 
 

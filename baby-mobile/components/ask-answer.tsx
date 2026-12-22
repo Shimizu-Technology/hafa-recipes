@@ -24,7 +24,7 @@ function answerBlocks(text: string) {
     }
     const bullets = bullet.test(line);
     const words = bullets ? line.slice(2) : line;
-    if (line !== line.trim() || /[\u200b-\u200d\u2060\ufeff]/.test(line)
+    if (line !== line.trim() || /[\p{Cf}\u034f]/u.test(line)
       || unsupported.test(words.replace(label, "")) || (!label.test(words) && unformattedLabel.test(words))) return null;
     if (!current || current.bullets !== bullets) {
       current = { lines: [], bullets };

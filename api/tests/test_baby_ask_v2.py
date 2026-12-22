@@ -30,7 +30,7 @@ USAGE = {
 async def test_rich_answers_are_negotiated_on_send_retry_and_history(baby_api, stub):
     await enable(baby_api)
     draft = "Here’s what’s logged for Juniper today.\n- **Feeds**: Two bottles.\n- **Sleep**: Nothing logged."
-    plain = "Here’s what’s logged for Juniper today. Feeds: Two bottles. Sleep: Nothing logged."
+    plain = "Here’s what’s logged for Juniper today.\nFeeds: Two bottles.\nSleep: Nothing logged."
     stub.replies = [answered(draft), answered(draft)]
     path = "/api/v1/baby/chat"
     rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}

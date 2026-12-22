@@ -87,7 +87,7 @@ it.each([undefined, ""])("uses saved plain text when rich text is absent (%s)", 
   expect(labels()).toEqual([["No sleep is logged today."]]);
 });
 
-it.each(["**Feeds: Two bottles", "***Sleep***", "-", "-No space", "\ufeff- Sleep", "+ Sleep", "1. Sleep", "- **Tip**: Text", "- Tip: Text", "- [Link](https://example.test)"])("falls back to plain text for unsupported rich markup (%s)", async (richText) => {
+it.each(["**Feeds: Two bottles", "***Sleep***", "-", "-No space", "\ufeff- Sleep", "m\u00adL", "m\u180eL", "m\u034fL", "+ Sleep", "1. Sleep", "- **Tip**: Text", "- Tip: Text", "- [Link](https://example.test)"])("falls back to plain text for unsupported rich markup (%s)", async (richText) => {
   await mount(<AnswerText text="Plain fallback" richText={richText} />);
   expect(labels()).toEqual([["Plain fallback"]]);
   expect(renderer!.root.findAll((node) => node.props.style?.fontFamily === "semibold")).toEqual([]);
