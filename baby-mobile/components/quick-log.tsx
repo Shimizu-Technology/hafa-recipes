@@ -251,21 +251,24 @@ export function abandonDraft(draft: Draft) {
  * fails leaves it unsent, and a second call while one is on its way waits on that write instead of making another. A
  * send made for her (`auto`: leaving a box, or the screen) doesn't retry words that just failed, so one failure is one
  * toast; her × or a change to the words does. Answers whether it's kept (`false` from `write` is a failure it has said).
+ * A write that newer words took over from answers as they do, so a wait on it ends with what's now in the box.
  */
 export function sendDraft(draft: Draft, write: (text: string) => unknown, auto = false): Promise<boolean> {
   const text = draft.text.trim();
-  if (text === draft.sent) return Promise.resolve(true);
+  // Back to what's kept, with other words still on their way: those would land, so these are written again, after them.
+  if (text === draft.sent && !draft.writing) return Promise.resolve(true);
   if (draft.writing?.text === text && draft.writing.gen === draft.gen) return draft.writing.done;
   if (auto && draft.failed === text) return Promise.resolve(false);
-  // Newer words take over from a write on its way: that one, answering late or out of order, no longer counts.
-  if (draft.writing) draft.gen++;
+  // Newer words take over from a write on its way: that one, answering late or out of order, no longer counts, and what's
+  // kept isn't known until the newer one answers (the older may land and the newer fail).
+  if (draft.writing) Object.assign(draft, { gen: draft.gen + 1, sent: null });
   const gen = draft.gen;
   const done: Promise<boolean> = Promise.resolve()
     .then(() => write(text))
     .then((result) => result !== false, () => false)
     .then((kept) => {
       if (draft.writing?.done === done) draft.writing = undefined;
-      if (draft.gen !== gen) return false;
+      if (draft.gen !== gen) return draft.writing ? draft.writing.done : !draftUnsent(draft);
       if (kept) Object.assign(draft, { sent: text, failed: undefined });
       else draft.failed = text;
       return kept;
@@ -375,6 +378,8 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     },
     /** Opening it to fix it is under way, so a second tap doesn't open it twice. */
     opening = useRef(false),
+    /** Tap to fix tried to write what she wrote, and is opening Edit: the row going doesn't try it again. */
+    fixed = useRef(false),
     /** Ends the wait before Tap to fix opens Edit: Undo or the row going away cancels it. */
     stopFix = useRef<() => void>(undefined),
     gone = useRef(false),
@@ -390,14 +395,15 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
      * She's leaving this row: what she wrote is sent (unless she undid the entry), tried again if it just failed, and it
      * goes back to fading once that's kept, so nothing waits on a screen she can't see. Done when what she wrote is written.
      */
-    letGo = () => { setHolding(false); setChoosing(false); return flush(false); },
+    letGo = () => { setHolding(false); setChoosing(false); return flush(fixed.current); },
     /** Its "saved" was said to VoiceOver: once for each save, not again as she writes its note. */
     announced = useRef<Saved["key"] | undefined>(undefined);
   writes.current = { onNote, onTextureNote };
   useFocusEffect(useCallback(() => () => { void letGo(); }, []));
   // The row can leave while she's mid-note (a new log replaces it). What she wrote stays unless she undid the entry, and
-  // words that just failed are tried once more, in case the phone can keep them now.
-  useEffect(() => () => { gone.current = true; stopFix.current?.(); void flush(false); }, []);
+  // words that just failed are tried once more, in case the phone can keep them now. Not when Tap to fix has just tried
+  // them on its way to Edit: one failure, one toast.
+  useEffect(() => () => { gone.current = true; stopFix.current?.(); void flush(fixed.current); }, []);
   useEffect(() => {
     if (saved.faded) { fade.setValue(0); return; }
     let active = true, timer: ReturnType<typeof setTimeout> | undefined;
@@ -456,7 +462,12 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     setKept(true);
     stopFix.current?.();
     Keyboard.dismiss();
-    for (let round = 0; round < 2; round++) {
+    // Each round writes what she changed while the last was writing; past a few, she's still typing: the row stays, and says so.
+    for (let round = 0; ; round++) {
+      if (round === 4) {
+        toast("Your note isn't saved yet. Tap × to try again.");
+        break;
+      }
       let waited: ReturnType<typeof setTimeout> | undefined;
       const outcome = await Promise.race([flush(false), new Promise<"late">((done) => { waited = setTimeout(() => done("late"), fixWait); })]);
       clearTimeout(waited);
@@ -467,6 +478,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
         toast("Your note isn't saved yet. Tap × to try again.");
         break;
       }
+      // It couldn't be kept, and the write's own toast said why.
       if (!outcome) break;
       if (!anyUnsent()) {
         setHolding(false);
@@ -501,6 +513,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     // She undid it or dismissed it while it was being written, or the row is gone: there's nothing here to fix.
     if (undone.current || dismissed.current || gone.current) return;
     // What she changes in Edit, photos too, isn't this row's to undo: its Undo goes as she leaves, so coming back can't delete it.
+    fixed.current = true;
     onGone();
     router.push({ pathname: "/edit", params: { id: saved.recordId! } });
   }

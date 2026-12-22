@@ -2419,18 +2419,79 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     it("writes no note for a log she undid, when the box blurs after Undo (Neon rounds 3 and 4)", async () => {
       const { b, commit } = await typed();
       await act(async () => { await vi.advanceTimersByTimeAsync(400); });
-      // Any write of the note at all, tried on the entry as it was: Undo's own write, queued first, would otherwise
-      // hide one by removing the entry before it lands.
-      let noted = false;
-      const before = b.state;
-      b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => {
-        noted ||= change(before).outbox.some((m) => m.type === "save" && m.record.body === "seedy");
-        await commit(change);
-      });
+      // Undo's own write, queued first, removes the entry, so a note write after it would change nothing it can see.
+      // What's counted is the writes: Undo's take-back is the only one.
+      const after: DeviceState[] = [];
+      b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => { await commit(change); after.push(b.state); });
       // The blur Undo's tap brings lands on the box as it goes: it sends nothing for the undone entry.
       const box = note();
       await act(async () => { target("Undo Poo")!.props.onPress(); box.props.onBlur(); await vi.advanceTimersByTimeAsync(30_000); });
-      expect(noted).toBe(false);
+      expect(after).toHaveLength(1);
+      expect(pendingRecords(after[0])).toHaveLength(0);
+    });
+    /** A first note write that answers after `wait`; every later one at once, in order behind it, as the account's do. */
+    function slowFirst(b: ReturnType<typeof setup>, commit: (change: (state: DeviceState) => DeviceState) => Promise<void>, wait: number) {
+      let line: Promise<unknown> = Promise.resolve(), slow = true;
+      b.commit.mockImplementation((change: (state: DeviceState) => DeviceState) => {
+        const delay = slow ? wait : 0;
+        slow = false;
+        const next = line.then(() => new Promise((done) => setTimeout(done, delay))).then(() => commit(change));
+        line = next.catch(() => undefined);
+        return next;
+      });
+    }
+    it("closes with the note as she left it when she empties it while it writes, then taps × (Neon round 5)", async () => {
+      const { b, commit } = await typed();
+      slowFirst(b, commit, 1000);
+      await act(async () => { note().props.onBlur(); await vi.advanceTimersByTimeAsync(10); });
+      await act(async () => note().props.onChangeText(""));
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(2000); });
+      expect(row().props.pointerEvents).toBe("none");
+      expect(pendingRecords(b.state)[0].body).toBe("");
+    });
+    it("keeps the note as she left it when she empties it while it writes and logs something else (Neon round 5)", async () => {
+      const { b, commit } = await typed();
+      slowFirst(b, commit, 1000);
+      await act(async () => { note().props.onBlur(); await vi.advanceTimersByTimeAsync(10); });
+      await act(async () => note().props.onChangeText(""));
+      await press("Diaper");
+      await press("Pee");
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      // The Poo and the Pee, neither with the words she took out.
+      expect(pendingRecords(b.state).map((r) => r.body)).toEqual(["", ""]);
+    });
+    it("writes an emptied note after an older one landed and the newer failed (Neon round 5)", async () => {
+      const { b, commit } = await typed();
+      // "seedy" lands slowly; the change after it can't be kept.
+      let line: Promise<unknown> = Promise.resolve(), n = 0;
+      b.commit.mockImplementation((change: (state: DeviceState) => DeviceState) => {
+        const mine = n++;
+        const next = line.then(() => new Promise((done) => setTimeout(done, mine === 0 ? 1000 : 0))).then(() => {
+          if (mine === 1) throw new Error("The phone is locked.");
+          return commit(change);
+        });
+        line = next.catch(() => undefined);
+        return next;
+      });
+      await act(async () => { note().props.onBlur(); await vi.advanceTimersByTimeAsync(10); });
+      await act(async () => { note().props.onFocus(); note().props.onChangeText("seedy, then runny"); note().props.onBlur(); await vi.advanceTimersByTimeAsync(2000); });
+      expect(pendingRecords(b.state)[0].body).toBe("seedy");
+      await act(async () => { note().props.onFocus(); note().props.onChangeText(""); });
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(100); });
+      expect(row().props.pointerEvents).toBe("none");
+      expect(pendingRecords(b.state)[0].body).toBe("");
+    });
+    it("says once that a note it couldn't keep wasn't kept when Tap to fix opens Edit from the dock (Neon round 5)", async () => {
+      // In the dock the row goes as Edit opens, rather than fading in its place.
+      scope.thumbReach = true;
+      const { b } = await typed();
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      b.commit.mockImplementation(async () => { throw new Error("The phone is locked."); });
+      scope.toast.mockClear();
+      await act(async () => { target("Saved: Poo")!.props.onPress(); await vi.advanceTimersByTimeAsync(3500); });
+      expect(router.push).toHaveBeenCalledTimes(1);
+      expect(b.commit).toHaveBeenCalledTimes(1);
+      expect(scope.toast).toHaveBeenCalledTimes(1);
     });
     it("fades as usual once another panel has come and gone over a note box she'd only focused (Neon round 4)", async () => {
       setup();
@@ -3426,9 +3487,44 @@ describe("what she types on a saved row (Draft)", () => {
     answers[1](true);
     expect(await second).toBe(true);
     answers[0](true);
-    expect(await first).toBe(false);
+    // The earlier write answers as what's in the box now: kept.
+    expect(await first).toBe(true);
     expect(draft.sent).toBe("seedy, then runny");
     expect(draftUnsent(draft)).toBe(false);
+  });
+  it("writes the kept words again when she goes back to them while other words are writing (Neon round 5)", async () => {
+    const draft = newDraft(""), writes: string[] = [], answers: ((kept: boolean) => void)[] = [];
+    const write = (text: string) => { writes.push(text); return new Promise<boolean>((done) => { answers.push(done); }); };
+    draft.text = "seedy";
+    void sendDraft(draft, write);
+    await Promise.resolve(); await Promise.resolve();
+    draft.text = "";
+    const back = sendDraft(draft, write);
+    await Promise.resolve(); await Promise.resolve();
+    expect(writes).toEqual(["seedy", ""]);
+    answers[0](true);
+    answers[1](true);
+    expect(await back).toBe(true);
+    expect(draft.sent).toBe("");
+  });
+  it("knows nothing is kept when an older write landed and the newer failed (Neon round 5)", async () => {
+    const draft = newDraft(""), writes: string[] = [], answers: ((kept: boolean) => void)[] = [];
+    const write = (text: string) => { writes.push(text); return new Promise<boolean>((done) => { answers.push(done); }); };
+    draft.text = "seedy";
+    void sendDraft(draft, write);
+    await Promise.resolve(); await Promise.resolve();
+    draft.text = "seedy, then runny";
+    const newer = sendDraft(draft, write);
+    await Promise.resolve(); await Promise.resolve();
+    answers[0](true);
+    answers[1](false);
+    expect(await newer).toBe(false);
+    // She clears it: that's written, as "seedy" may be what landed.
+    draft.text = "";
+    expect(draftUnsent(draft)).toBe(true);
+    void sendDraft(draft, write);
+    await Promise.resolve(); await Promise.resolve();
+    expect(writes).toEqual(["seedy", "seedy, then runny", ""]);
   });
   it("ignores a write from before the box was reset or the write was given up on", async () => {
     const draft = newDraft("");
@@ -3439,7 +3535,8 @@ describe("what she types on a saved row (Draft)", () => {
     // The texture moved off Other: its note is gone, and kept as gone.
     resetDraft(draft, "");
     answer(true);
-    expect(await stale).toBe(false);
+    // It doesn't count, and answers as the box now stands: nothing in it to keep.
+    expect(await stale).toBe(true);
     expect(draft).toMatchObject({ text: "", sent: "", writing: undefined });
     expect(draftUnsent(draft)).toBe(false);
     // Given up on: the words stay unsent, and the next try writes afresh.
