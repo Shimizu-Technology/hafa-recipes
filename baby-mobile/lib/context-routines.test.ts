@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import legacy from "./fixtures/legacy-family-39-40.json";
-import { emptyState, lockedStorage, optimisticRecord, type BabyRecord, type DeviceState, type Mutation, type RecordPage } from "./models";
+import { emptyState, lockedStorage, messageFor, optimisticRecord, unlockDeviceMessage, type BabyRecord, type DeviceState, type Mutation, type RecordPage } from "./models";
 const mock = vi.hoisted(() => ({
   api: {} as any,
   saved: null as DeviceState | null,
@@ -5100,6 +5100,53 @@ describe("while the phone is away from the app, locked or not (build 97)", () =>
     expect(baby.state.outbox).toEqual([]);
     expect(baby.error).toBe("");
   });
+  it("says nothing when restoring routines meets the locked vault at the end of a pass away from the app", async () => {
+    mock.saved = { ...emptyState(), bootstrap, outbox: [queued(8500)] } as unknown as DeviceState;
+    await mount(); await flush();
+    let lockOnRoutines = true;
+    mock.api.records = vi.fn(async (filters: { kind?: string }) => {
+      if (filters.kind === "routine" && lockOnRoutines) mock.lockedVault = Error("Calling the 'setValueWithKeyAsync' function has failed.\n→ Caused by: KeyChainException: User interaction is not allowed.");
+      return page([]);
+    });
+    state("background");
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(mock.lockedWrites).toBeGreaterThan(0);
+    expect(baby.error).toBe("");
+    lockOnRoutines = false;
+    mock.lockedVault = null;
+    state("active");
+    await act(async () => { mock.foreground!("active"); await settle(); });
+    await flush();
+    expect(baby.error).toBe("");
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("doesn't arm the Undo-window pass when a pass ends after the app went inactive", async () => {
+    mock.saved = { ...emptyState(), bootstrap, outbox: [queued(8500)] } as unknown as DeviceState;
+    await mount(); await flush();
+    let answer!: (value: typeof bootstrap) => void;
+    mock.api.bootstrap.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await act(async () => { void baby.sync(); await settle(); });
+    expect(answer).toBeTypeOf("function");
+    // Control Center comes down while that pass is out, and it finishes there.
+    state("inactive");
+    await act(async () => { mock.foreground!("inactive"); await settle(); });
+    await act(async () => { answer(bootstrap); await settle(); });
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(mock.api.save).not.toHaveBeenCalled();
+    state("active");
+    await act(async () => { mock.foreground!("active"); await settle(); });
+    await flush();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+  });
+  it("still reports a missing file in front: only away is it taken for the lock", async () => {
+    mock.saved = { ...emptyState(), bootstrap, outbox: [queued()] } as unknown as DeviceState;
+    mock.api.save.mockRejectedValueOnce(Error("Calling the 'readAsStringAsync' function has failed\n→ Caused by: File '/var/mobile/Containers/Data/Application/A/Documents/baby/photo.jpg' does not exist"));
+    await mount(); await flush();
+    expect(baby.state.outbox[0].error).toContain("does not exist");
+  });
   it("keeps the usual failure for the same file error in front, where the phone is unlocked", async () => {
     mock.saved = { ...emptyState(), bootstrap, outbox: [queued()] } as unknown as DeviceState;
     mock.api.save.mockRejectedValueOnce(Error(lockedFile));
@@ -5112,6 +5159,13 @@ describe("while the phone is away from the app, locked or not (build 97)", () =>
     expect(lockedStorage(Error("Error Domain=NSCocoaErrorDomain Code=257 \"The file couldn’t be opened.\""))).toBe(true);
     expect(lockedStorage(Object.assign(Error("Calling the 'readAsStringAsync' function has failed"), { code: "ERR_FILE_NOT_READABLE" }))).toBe(true);
     expect(lockedStorage(Error("Calling the 'getValueWithKeyAsync' function has failed.\n→ Caused by: KeyChainException: User interaction is not allowed. (ExpoSecureStore)"))).toBe(true);
+    // Writes and deletes too: the vault's manifest is kept with setItemAsync. And the bare exception (#1321's own fixture).
+    const keptShut = ["setValueWithKeyAsync", "deleteValueWithKeyAsync"].map((call) => Error(`Calling the '${call}' function has failed.\n→ Caused by: User interaction is not allowed. (at ExpoSecureStore/SecureStoreModule.swift:90)`));
+    for (const error of keptShut) expect(lockedStorage(error)).toBe(true);
+    expect(lockedStorage(Error("KeyChainException: User interaction is not allowed."))).toBe(true);
+    // Never shown to her as the raw native words.
+    for (const error of [...keptShut, Error("KeyChainException: User interaction is not allowed.")]) expect(messageFor(error)).toBe(unlockDeviceMessage);
+    expect(lockedStorage(Error("KeyChainException: The item already exists."))).toBe(false);
     expect(lockedStorage(Object.assign(Error("Håfa Baby couldn’t open what’s saved on this phone."), { cause: Error("EPERM: Operation not permitted") }))).toBe(true);
     expect(lockedStorage(Error("Choose a file smaller than 25 MB."))).toBe(false);
     expect(lockedStorage(Error("Could not connect. You’re offline."))).toBe(false);

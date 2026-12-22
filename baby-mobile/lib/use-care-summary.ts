@@ -32,8 +32,8 @@ export function useCareSummary(childId: string | null, from: string, to: string,
       }).catch(() => undefined);
     };
     void read();
-    // The timer rests while the app isn't in front, where it never read anyway.
-    const stop = timed ? activeInterval(() => { if (AppState.currentState === "active") void read(); }, summaryPollMs) : undefined;
+    // The timer rests while the app isn't in front, and reads once on coming back.
+    const stop = timed ? activeInterval(() => { if (AppState.currentState === "active") void read(); }, summaryPollMs, true) : undefined;
     return () => { active = false; stop?.(); };
   }, [key, waiting, timed, tick]));
   return answer?.key === key ? answer.days : undefined;

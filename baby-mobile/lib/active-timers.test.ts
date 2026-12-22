@@ -57,6 +57,17 @@ describe("activeInterval", () => {
     go("active");
     expect(tick).toHaveBeenCalledOnce();
   });
+  it("catches up on the first return to the front after a cold launch in the background", () => {
+    app.state = "background";
+    const tick = vi.fn();
+    activeInterval(tick, 30_000, true);
+    vi.advanceTimersByTime(3_600_000);
+    expect(tick).not.toHaveBeenCalled();
+    go("active");
+    expect(tick).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(30_000);
+    expect(tick).toHaveBeenCalledTimes(2);
+  });
   it("leaves nothing running when a catch-up tick is the one that stops it", () => {
     let stop = () => {};
     const tick = vi.fn(() => stop());
@@ -87,6 +98,8 @@ describe("activeTimeoutAt", () => {
     expect(fire).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(fire).toHaveBeenCalledOnce();
+    // Fired, it listens no more.
+    expect(app.listeners.size).toBe(0);
     go("background");
     go("active");
     expect(fire).toHaveBeenCalledOnce();
@@ -100,6 +113,7 @@ describe("activeTimeoutAt", () => {
     go("active");
     vi.advanceTimersByTime(0);
     expect(fire).toHaveBeenCalledOnce();
+    expect(app.listeners.size).toBe(0);
   });
   it("still waits out the rest of its time on coming back early", () => {
     const fire = vi.fn();

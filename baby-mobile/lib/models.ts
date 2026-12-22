@@ -1110,6 +1110,14 @@ export function lockedKeychainRead(message: string) {
     && /KeyChainException|ExpoSecureStore/i.test(message);
 }
 /**
+ * The Keychain shut by the phone's lock, for any SecureStore call: a read, a write (the vault's manifest is kept with
+ * `setItemAsync`) or a delete, or the bare exception. Not only reads, as `lockedKeychainRead` is for upgrades.
+ */
+export function lockedKeychain(message: string) {
+  return /user interaction is not allowed/i.test(message)
+    && /KeyChainException|ExpoSecureStore|(get|set|delete)ValueWithKeyAsync/i.test(message);
+}
+/**
  * iOS refusing a file because the phone is locked (Data Protection): the POSIX error, Foundation's permission errors
  * (NSCocoaErrorDomain 257 and 513, with their own words), and expo-file-system's own words for a read or write it couldn't
  * do. Its legacy read of a locked file opens nothing, so it even says the file doesn't exist. Those words also fit a real
@@ -1129,11 +1137,11 @@ export function lockedFileAccess(error: unknown) {
  */
 export function lockedStorage(error: unknown, depth = 0): boolean {
   if (!(error instanceof Error)) return false;
-  return lockedKeychainRead(error.message) || lockedFileAccess(error) || (depth < 2 && lockedStorage(error.cause, depth + 1));
+  return lockedKeychain(error.message) || lockedFileAccess(error) || (depth < 2 && lockedStorage(error.cause, depth + 1));
 }
 export const unlockDeviceMessage ="Your phone couldn’t open secure storage. Unlock it and try again.";
 export function messageFor(error: unknown) {
-  if (error instanceof Error && lockedKeychainRead(error.message)) return unlockDeviceMessage;
+  if (error instanceof Error && lockedKeychain(error.message)) return unlockDeviceMessage;
   return error instanceof Error ? error.message : "Something interrupted this step. Your draft is safe. Try again.";
 }
 export function optimisticRecord(write: RecordWrite): BabyRecord {

@@ -18,13 +18,18 @@ import { shareCategories } from "./share-categories";
 import { accessKey, generationOf, spaceFence, spacesLive, startsShared } from "./spaces";
 export { revokeShareSession } from "./share-session-state";
 
+/**
+ * In front, or on the way to or from it: not a cold launch in the background (a Lock Screen tap, an upload's wake), where
+ * the shared container's protected files can be shut and a file lock held into suspension ends the app (0xdead10cc).
+ */
+const inFront = () => AppState.currentState === "active" || AppState.currentState === "inactive";
 export function ShareSessionGuard() {
   const { isLoaded, isSignedIn } = useAuth();
   useEffect(() => {
     if (!isLoaded || Platform.OS !== "ios") return;
     if (!isSignedIn) {
       const retire = () => void revokeShareAuthority().catch(() => undefined);
-      retire();
+      if (inFront()) retire();
       const app = AppState.addEventListener("change", state => { if (state === "active") retire(); });
       return () => app.remove();
     }
@@ -33,7 +38,7 @@ export function ShareSessionGuard() {
     // share can come from. Never once in the background: the note locks a protected file in the shared container, and
     // iOS ends an app suspended holding one (0xdead10cc).
     const note = () => void serializeShareSession(() => Share.noteSignedIn()).catch(() => undefined);
-    note();
+    if (inFront()) note();
     const app = AppState.addEventListener("change", (state) => { if (state === "active" || state === "inactive") note(); });
     return () => app.remove();
   }, [isLoaded, isSignedIn]);
@@ -92,7 +97,8 @@ export function useShareSession() {
       }
     };
     const sync = () => current() ? running ??= send().finally(() => { running = null; }) : Promise.resolve();
-    void sync();
+    // Launched in the background, it waits for her to open the app.
+    if (inFront()) void sync();
     const listener = AppState.addEventListener("change", state => { if (state === "active") void sync(); });
     const stopAsking = onShareSessionAsked(sync);
     return () => { alive = false; listener.remove(); stopAsking(); };

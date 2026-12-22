@@ -23,7 +23,7 @@ import { Button, Card, Copy, fonts, tap, useColors, useToast } from "./ui";
 export function useSecondClock(running: boolean) {
   const [now, setNow] = useState(() => new Date()),
     [focused, setFocused] = useState(true),
-    [foreground, setForeground] = useState(AppState.currentState !== "background" && AppState.currentState !== "inactive");
+    [foreground, setForeground] = useState(AppState.currentState === "active");
   useFocusEffect(
     useCallback(() => {
       setFocused(true);

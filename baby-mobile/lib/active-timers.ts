@@ -18,21 +18,25 @@ export function whileActive(start: () => (() => void) | void): () => void {
 
 /** `setInterval`, only while the app is in front. `catchUp` ticks once on coming back, for what moved on while it was away. */
 export function activeInterval(tick: () => void, ms: number, catchUp = false): () => void {
-  let started = false;
-  return whileActive(() => {
-    if (catchUp && started) tick();
-    started = true;
+  // Only a start already in front, as it's set up, has nothing to catch up on. One launched in the background does.
+  let initial = true;
+  const stop = whileActive(() => {
+    if (catchUp && !initial) tick();
     const timer = setInterval(tick, ms);
     return () => clearInterval(timer);
   });
+  initial = false;
+  return stop;
 }
 
 /** `setTimeout` for the moment `at` (ms since the epoch), only while the app is in front. Missed while away, it fires on coming back. */
 export function activeTimeoutAt(fire: () => void, at: number): () => void {
-  let fired = false;
-  return whileActive(() => {
+  let fired = false, done = () => {};
+  done = whileActive(() => {
     if (fired) return;
-    const timer = setTimeout(() => { fired = true; fire(); }, Math.max(0, at - Date.now()));
+    // Once fired it listens no more.
+    const timer = setTimeout(() => { fired = true; done(); fire(); }, Math.max(0, at - Date.now()));
     return () => clearTimeout(timer);
   });
+  return done;
 }

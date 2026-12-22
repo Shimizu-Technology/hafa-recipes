@@ -288,10 +288,10 @@ export function useTodayCare({ kinds = glanceKinds, occurred_from, occurred_to, 
       deleted: new Set(latest.current.state.outbox.flatMap((change) => change.type === "delete" ? [change.record.id] : [])),
     };
     void refresh();
-    // Never in the background (the timer itself rests there; coming back reads anyway), and never on top of a look still under way.
+    // Never in the background (the timer itself rests there, and looks once on coming back), and never on top of a look still under way.
     const stop = timed ? activeInterval(() => {
       if (!looking.current) latestLookAgain.current();
-    }, carePollMs) : undefined;
+    }, carePollMs, true) : undefined;
     return () => { active.current = false; request.current++; lookToken.current++; looking.current = false; again.current = false; stop?.(); };
   }, [key, timed, skip]));
   const ids = page?.key === key ? page.ids : null,
