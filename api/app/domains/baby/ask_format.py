@@ -23,7 +23,8 @@ BOLD_LABEL = re.compile(r"^\*\*([^*\n]+?)(?::\*\*|\*\*:) +")
 LABEL_HEADER = re.compile(r"^\*\*([^*\n]+?)(?::\*\*|\*\*:)$")
 FINAL_CAVEAT = re.compile(r"(?:\n+(?:- )?|(?<=[.!?\]\ue001]) +)This only reflects what['’]s logged in the app\.$")
 TYPOGRAPHY = str.maketrans({"‘": "'", "‑": "-", "−": "-", "…": "..."})
-LIST_PREFIX = re.compile(r"^ *(?:[-+*•] +|[0-9]+[.)] +)")
+LIST_PREFIX = re.compile(r"^ *(?:[-+*•] +|([0-9]+)[.)] +)")
+STEP_LABEL = re.compile(r"^Step ([0-9]+)\. ")
 TASK_PREFIX = re.compile(r"^\[([ xX])\](?: +|$)")
 HEADING_PREFIX = re.compile(r"^ *#+(?: +|$)")
 HEADING_SUFFIX = re.compile(r" +#+ *$")
@@ -34,10 +35,11 @@ INLINE_LINK = re.compile(LINK_LABEL + r"\((?:[^()\n]|\([^()\n]*\))*\)")
 REFERENCE_LINK = re.compile(LINK_LABEL + r"\[([^\]\n]*)\](?!\()")
 EMPHASIS = re.compile(r"(?<!\w)([*_])(?=\S)([^\n]+?)(?<=\S)\1(?!\w)")
 INTRAWORD_MARKUP = re.compile(r"([*_])(?=\S)([^*_\n]+?)(?<=\S)\1")
-QUOTE_PREFIX = re.compile(r"^ *>+ *(?=[^\s=0-9]|$)")
+QUOTE_PREFIX = re.compile(r"^ *>+ *(?=[0-9]+[.)] +|[^\s=0-9]|$)")
 TABLE_SEPARATOR = re.compile(r":?-+:?")
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+TABLE_TAG = re.compile(r"</?(?:table|thead|tbody|tfoot|tr|th|td|caption|colgroup|col)(?=[\s/>])", re.I)
 CODE_FENCE = re.compile(r"^ *(?:> *)?(?P<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^ *(?:> *)?(?P=fence)[`~]* *$|\Z)", re.M | re.S)
 REFERENCE_DEFINITION = re.compile(r"^ *(?:> *)?\[(S[0-9]+)\]:\s*\S[^\n]*$", re.M)
 LINK_DESTINATION_TOKEN = re.compile(r"\\[^\n]|[()\n]")
@@ -99,7 +101,9 @@ def guard_citations(text):
             if scan[target_end:target_end + 1] != "(" and not (ref and target):
                 index = target_end
                 continue
-        if start and text[start - 1] in "!\\":
+        # The bracket scan consumed escaped characters in pairs, so only
+        # unescaped opening brackets have a matching entry in pairs.
+        if start and text[start - 1] == "!":
             if end in pairs and scan[pairs[end]:pairs[end] + 1] != "(":
                 index = pairs[end]
             continue
@@ -170,7 +174,10 @@ def canonical_row(row, next_row):
         row = HEADING_SUFFIX.sub("", heading)
     bullet = LIST_PREFIX.match(row)
     if bullet:
-        row = "- " + row[bullet.end():]
+        body = row[bullet.end():]
+        if bullet[1]:
+            return f"- Step {bullet[1]}. {strip_inline(body.strip(DECORATIVE_EMOJI + ' '))}"
+        row = "- " + body
         row = COLON_LABEL.sub(r"\1**: ", row)
         body = row[2:].strip(DECORATIVE_EMOJI + " ")
         label = LABEL.match(body)
@@ -213,10 +220,11 @@ def strip_markdown(text):
     """Flatten model markup for plain display, preserving ordinary prose."""
     # A table's columns or a struck-out sentence can change meaning in
     # plain text. Let the caller use its empty-draft reply after safety checks.
-    if "~~" in text:
+    text = HTML_COMMENT.sub(" ", text)
+    if "~~" in text or TABLE_TAG.search(text):
         return ""
     rows = []
-    text = HTML_TAG.sub("", BLOCK_TAG.sub(" ", HTML_COMMENT.sub(" ", text)))
+    text = HTML_TAG.sub("", BLOCK_TAG.sub(" ", text))
     input_rows = [strip_quote_prefix(row) for row in text.split("\n")]
     for index, row in enumerate(input_rows):
         if "|" in row:
@@ -232,10 +240,12 @@ def strip_markdown(text):
             return ""
         if RULE_ROW.fullmatch(row) or DECORATION_ROW.fullmatch(row):
             continue
+        number = None
         while True:
             heading = HEADING_PREFIX.sub("", row)
             bare = HEADING_SUFFIX.sub("", heading) if heading != row else QUOTE_PREFIX.sub("", row)
             if bullet := LIST_PREFIX.match(bare):
+                number = number or bullet[1]
                 bare = bare[bullet.end():]
                 if task := TASK_PREFIX.match(bare):
                     status = "Done: " if task[1].strip() else "Not done: "
@@ -243,7 +253,8 @@ def strip_markdown(text):
             if bare == row:
                 break
             row = bare
-        rows.append(flatten_markdown_links(strip_inline(row)))
+        row = flatten_markdown_links(strip_inline(row))
+        rows.append(f"{number}. {row}" if number is not None else row)
     return "\n".join(rows)
 
 
@@ -289,7 +300,7 @@ class RichAnswer:
         return self.text, self.plain, " ".join(self.plain.split()), data_rows, " ".join(data_rows.split())
 
 
-def parse_rich_answer(text, offered_refs=()):
+def parse_rich_answer(text, offered_refs=(), *, numbered_plain=False):
     """Return lossless prose and the label-free rows of an accepted draft."""
     rows = text.split("\n")
     if not rows[0] or not rows[-1] or (len(rows) == 1 and not text.startswith("- ")):
@@ -308,6 +319,11 @@ def parse_rich_answer(text, offered_refs=()):
         if body == CAVEAT and (bullet or index < 2 or rows[index - 1] or index != len(rows) - 1):
             return None
         bodies.append(body)
-        plain.append(f"{label[1]}: {body}" if label else body)
+        if label:
+            plain.append(f"{label[1]}: {body}")
+        elif bullet and numbered_plain:
+            plain.append(STEP_LABEL.sub(r"\1. ", body))
+        else:
+            plain.append(body)
         data_rows.append(f"{label[1]} {body}" if label else body)
     return RichAnswer(text, "\n".join(plain), tuple(bodies), tuple(data_rows), tuple(bullets))

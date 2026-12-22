@@ -24,6 +24,7 @@ from app.domains.baby.ask_format import (
     reveal_citations,
     safety_markup_views,
     strip_markdown,
+    strip_quote_prefix,
 )
 from app.domains.baby.ask_profile import PROFILE_RULE
 from app.domains.baby.budget import (
@@ -172,7 +173,8 @@ def answer_draft(message, sources):
     ):
         repaired = clean_assistant_message(reveal_citations(canonicalize_rich_draft(prepared)))
         if repaired != cleaned and clean_assistant_message(repaired) == repaired:
-            layout = parse_rich_answer(repaired, refs) or layout
+            numbered = any(match[1] for row in display.split("\n") if (match := LIST_PREFIX.match(strip_quote_prefix(row))))
+            layout = parse_rich_answer(repaired, refs, numbered_plain=numbered) or layout
     return cleaned, layout, None if layout else plain_fallback(cleaned, prepared, sources=sources)
 
 
@@ -376,6 +378,9 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         "sources": sources + [item for item in extra if item["url"] not in shown], "records": records,
     }
 
+    # Build 98 substitutes the rich text for the whole bubble. Quoted or
+    # server-rendered record text needs the complete plain bubble, with the
+    # caveat before the attributed record block. Record cards render below it.
     if rich and layout and reply["message"] == layout.plain:
         reply["rich_message"] = layout.text
     return reply

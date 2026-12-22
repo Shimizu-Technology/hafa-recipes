@@ -14,7 +14,7 @@ from sqlalchemy import func, insert, select
 
 from app.domains.baby import ask_check, ask_safety, budget, chat, provider
 from app.domains.baby.ask_child import Focus
-from app.domains.baby.ask_format import normalize_text, parse_rich_answer, strip_markdown
+from app.domains.baby.ask_format import CAVEAT, normalize_text, parse_rich_answer, strip_markdown
 from app.domains.baby.ask_research import is_trusted
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
@@ -1761,6 +1761,49 @@ async def test_a_plain_answer_about_a_log_gets_the_line_added(baby_api, stub):  
     lines = body["message"].split("\n\n")
     assert lines[0] == "Here's what you logged." and lines[1].startswith(RECORD_HEADING)
     assert 'Medicine: "Tylenol". Amount: "5 mL". Logged by you:' in lines[1] and lines[1].endswith("at 7:00 PM.")
+
+
+@needs_database
+@pytest.mark.parametrize("record_output", ["card", "quoted note", "medicine line"])
+async def test_caveat_and_saved_records_keep_build_98s_bubble_contract(baby_api, stub, record_output):  # noqa: F811
+    await enable(baby_api)
+    if record_output == "medicine line":
+        entry = await medicine(baby_api)
+        read = tool_call("open_entry", json.dumps({"record_id": entry}))
+        question = "When did I log Tylenol?"
+    else:
+        entry = await add(baby_api, HEADERS, kind="journal", title="Visit notes", body="Juniper brought a blue hat.")
+        read = tool_call("journal", '{"query":null,"from_date":null,"to_date":null}')
+        question = "What did I write in my journal?"
+    drafts = {
+        "message": f"Here is what you logged.\n- **Logged**: One saved entry.\n\n{CAVEAT}",
+        "citation_ids": [entry],
+    }
+    if record_output == "quoted note":
+        drafts["quotes"] = [{"record_id": entry}]
+    stub.replies = [read, answered(**drafts)]
+    headers = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
+    request_id = str(uuid4())
+    response = await ask(baby_api, question, headers=headers, request_id=request_id)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    plain, separator, record = body["message"].partition(f"\n\n{RECORD_HEADING}\n")
+    assert plain == f"Here is what you logged.\nLogged: One saved entry.\n\n{CAVEAT}"
+    assert [item["id"] for item in body["citations"]] == [entry]
+    if record_output == "card":
+        assert not separator
+        assert body["rich_message"].endswith(f"\n\n{CAVEAT}")
+        assert parse_rich_answer(body["rich_message"]).plain == plain
+    else:
+        assert separator and "rich_message" not in body
+        expected = "Juniper brought a blue hat." if record_output == "quoted note" else 'Amount: "5 mL".'
+        assert expected in record
+        assert "**" not in body["message"] and "\n- " not in body["message"]
+
+    replay = (await ask(baby_api, question, headers=headers, request_id=request_id)).json()
+    assert (replay["message"], replay.get("rich_message"), replay["citations"]) == (
+        body["message"], body.get("rich_message"), body["citations"],
+    )
 
 
 @needs_database

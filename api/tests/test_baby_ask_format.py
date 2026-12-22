@@ -222,6 +222,7 @@ def test_rich_repairs_keep_ranges_and_signed_values_and_move_the_caveat():
     ("| Item | Count |\n| --- | --- | |\n| Wet | 3 |", None),
     ("| Item |\n| :-: |\n| Wet |", None),
     ("| Item |\n-\n| Wet |", None),
+    ("<table><tr><td>Feeds</td><td>8 oz</td></tr><tr><td>Sleep</td><td>2 hr</td></tr></table>", None),
     ("Notes | Count", "Notes, Count"),
     ("**", None),
     ("- ~~Use the old note.~~", None),
@@ -291,6 +292,7 @@ def test_dose_exposed_by_underscore_removal_still_refuses():
     ("Give her 5&nbsp;mL of Tylenol.", "Give her 5&nbsp;mL of Tylenol.", True),
     ("Give her 5*mg* of Tylenol.", "Give her 5*mg* of Tylenol.", True),
     ("Give her 5_mg_ of Tylenol.", "Give her 5_mg_ of Tylenol.", True),
+    ("<table><tr><td>Give her 5</td><td>mL of Tylenol.</td></tr></table>", "Give her 5 mL of Tylenol.", True),
 ])
 async def test_html_boundaries_in_the_checked_reply(monkeypatch, legacy, draft, plain, refused):
     seen = []
@@ -359,6 +361,41 @@ def test_citation_provenance_is_per_occurrence(fragment, standalone, lead, rich)
     assert {source["ref"] for source in reply["sources"]} == set(expected)
     if "rich_message" in reply:
         assert Counter(CITATION.findall(reply["rich_message"])) == expected
+
+
+@pytest.mark.parametrize("slashes", range(6))
+def test_only_odd_backslash_runs_escape_citations(slashes):
+    draft = "See " + "\\" * slashes + "[S1]."
+    reply = publish(draft, sources=[SOURCE])
+    assert reply["message"].count("[S1]") == int(slashes % 2 == 0)
+    assert reply["sources"] == ([SOURCE] if slashes % 2 == 0 else [])
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["v2", "legacy"])
+async def test_plain_numbered_checklists_keep_step_identifiers(monkeypatch, legacy):
+    seen = []
+
+    async def check(_provider, _question, text, **_options):
+        seen.append(text)
+        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+
+    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    output = AnswerOutput(message="Step 3 is next.\n2) [x] Pack the charger.\n3. [ ] Pack the folder.")
+    question = "What should I pack?"
+    if legacy:
+        reply = await checked_old_answer_reply(None, question, output)
+    else:
+        reply = await checked_answer_reply(None, question, output, tools_for(), rich=True)
+    expected = "Step 3 is next.\n2. Done: Pack the charger.\n3. Not done: Pack the folder."
+    assert reply["message"] == expected
+    assert seen == [expected]
+    assert "rich_message" not in reply
+
+
+def test_rich_numbered_steps_keep_original_identifiers():
+    reply = publish("> The remaining steps.\n> 3. Pack the folder.\n> 5) Put the bag by the door.")
+    assert reply["rich_message"] == "The remaining steps.\n- Step 3. Pack the folder.\n- Step 5. Put the bag by the door."
+    assert reply["message"] == "The remaining steps.\n3. Pack the folder.\n5. Put the bag by the door."
 
 
 def test_adjacent_citations_survive_in_plain_prose_and_markdown_fallbacks():
