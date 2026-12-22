@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
+import { activeInterval } from "./active-timers";
 import { useFocusEffect } from "expo-router";
 import { useBaby } from "./context";
 import { otherDays } from "./care-days";
@@ -31,8 +32,9 @@ export function useCareSummary(childId: string | null, from: string, to: string,
       }).catch(() => undefined);
     };
     void read();
-    const timer = timed ? setInterval(() => { if (AppState.currentState === "active") void read(); }, summaryPollMs) : undefined;
-    return () => { active = false; clearInterval(timer); };
+    // The timer rests while the app isn't in front, where it never read anyway.
+    const stop = timed ? activeInterval(() => { if (AppState.currentState === "active") void read(); }, summaryPollMs) : undefined;
+    return () => { active = false; stop?.(); };
   }, [key, waiting, timed, tick]));
   return answer?.key === key ? answer.days : undefined;
 }

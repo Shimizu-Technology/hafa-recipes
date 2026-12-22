@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AppState, Text, View, useWindowDimensions } from "react-native";
+import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import type { BabyRecord, Child } from "@/lib/models";
 import { feedTotals, runningLimit, type RunningFeed } from "../lib/feed-reducer";
@@ -8,15 +8,15 @@ import { babyAge, careGlance, nextSide } from "@/lib/care-glance";
 import { bottleLeftover, expiredShowsFor, leftoverLine, leftoverRoom, leftoverSpoken, type BottleLeftover } from "../lib/bottle-leftover";
 import { Card, Copy, PressTarget, fonts, typeScale, useColors } from "./ui";
 import { HeldLine } from "./held-line";
+import { activeInterval, activeTimeoutAt } from "../lib/active-timers";
 
-/** Keep elapsed care times current while Today is open, and the moment the app comes back: timers don't run in the background. */
+/**
+ * Keep elapsed care times current while Today is open, and the moment the app comes back. It rests while the app isn't in
+ * front: React Native's timers keep firing in the background, on every wake, with nothing on screen to show.
+ */
 export function useMinuteClock() {
   const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 30_000),
-      back = AppState.addEventListener("change", (state) => { if (state === "active") setNow(new Date()); });
-    return () => { clearInterval(timer); back.remove(); };
-  }, []);
+  useEffect(() => activeInterval(() => setNow(new Date()), 30_000, true), []);
   return now;
 }
 
@@ -28,8 +28,7 @@ export function useBoundaryClock(now: Date, at: number | null) {
   const [reached, setReached] = useState<number | null>(null);
   useEffect(() => {
     if (at === null || !(at > now.getTime())) return;
-    const timer = setTimeout(() => setReached(at), Math.max(0, at - Date.now()));
-    return () => clearTimeout(timer);
+    return activeTimeoutAt(() => setReached(at), at);
   }, [at, now]);
   return reached !== null && reached === at && reached > now.getTime() ? new Date(reached) : now;
 }

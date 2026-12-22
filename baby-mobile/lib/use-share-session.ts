@@ -29,10 +29,12 @@ export function ShareSessionGuard() {
       return () => app.remove();
     }
     // From the moment Clerk knows, since the rest of the setup can be held up. Clearing a space also clears this while
-    // she's still signed in, so it's said again on the way to another app, which is where a share can come from.
+    // she's still signed in, so it's said again on coming back and on the way to another app (inactive), which is where a
+    // share can come from. Never once in the background: the note locks a protected file in the shared container, and
+    // iOS ends an app suspended holding one (0xdead10cc).
     const note = () => void serializeShareSession(() => Share.noteSignedIn()).catch(() => undefined);
     note();
-    const app = AppState.addEventListener("change", (state) => { if (state !== "active") note(); });
+    const app = AppState.addEventListener("change", (state) => { if (state === "active" || state === "inactive") note(); });
     return () => app.remove();
   }, [isLoaded, isSignedIn]);
   return null;

@@ -37,12 +37,18 @@ describe("the share sheet's sign-in note", () => {
     await act(async () => { renderer = create(<ShareSessionGuard />); });
     expect(mock.noteSignedIn).toHaveBeenCalledTimes(1);
   });
-  it("is written again on the way to another app, since clearing a space takes it while still signed in", async () => {
+  it("is written again on coming back and on the way to another app, since clearing a space takes it while still signed in", async () => {
     await act(async () => { renderer = create(<ShareSessionGuard />); });
     await act(async () => { mock.foreground?.("active"); });
-    expect(mock.noteSignedIn).toHaveBeenCalledTimes(1);
-    await act(async () => { mock.foreground?.("inactive"); });
     expect(mock.noteSignedIn).toHaveBeenCalledTimes(2);
+    await act(async () => { mock.foreground?.("inactive"); });
+    expect(mock.noteSignedIn).toHaveBeenCalledTimes(3);
+  });
+  it("is never written in the background, where its file lock could outlast the app's suspension (0xdead10cc)", async () => {
+    await act(async () => { renderer = create(<ShareSessionGuard />); });
+    expect(mock.noteSignedIn).toHaveBeenCalledTimes(1);
+    await act(async () => { mock.foreground?.("background"); });
+    expect(mock.noteSignedIn).toHaveBeenCalledTimes(1);
   });
 });
 describe("the share sheet's categories", () => {

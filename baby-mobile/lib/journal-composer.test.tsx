@@ -753,7 +753,7 @@ describe("#1242: a saved bottle's album", () => {
     pictures(account);
     scope.params = { id: "f", kind: "feeding" };
     await open();
-    const shown = () => photos()[0].findAll((node) => String(node.type) === "Image").map((node) => [node.props.accessibilityLabel, node.props.source.uri]);
+    const shown = () => photos()[0].findAll((node) => String(node.type) === "ExpoImage" && String(node.props.source?.uri).startsWith("file://")).map((node) => [node.props.accessibilityLabel, node.props.source.uri]);
     // The uploaded copy shows once, in its place in the saved list, and the new ones follow, as the save will put them.
     expect(shown()).toEqual([["Photo 2", "file:///f1"], ["Photo 4", "file:///f2"], ["Photo 5", "file:///f3"]]);
     expect(photos()[0].findAll((node) => node.props.title === "Remove attachment")).toHaveLength(0);

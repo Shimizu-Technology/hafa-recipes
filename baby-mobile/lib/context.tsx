@@ -27,6 +27,7 @@ import {
   emptyState,
   messageFor,
   lockedKeychainRead,
+  lockedStorage,
   type BabyRecord,
   type BabySpace,
   type Bootstrap,
@@ -1280,9 +1281,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
           // without writing another failure to the locked vault or blocking the next sync.
           // Nor restore routines or start a queued rerun against it: the next foreground or active pass retries.
           // New feeds and timer taps only, as on upgrade (`upgradedState`): both replay by ID. An edit carries a revision the
-          // API may already have moved past, and other changes keep the usual failure and Retry.
+          // API may already have moved past, and other changes keep the usual failure and Retry while the app is in front.
+          // Away from it (leaving, or a background wake) any change stops the same way on locked storage, a protected file
+          // included: no failure she'd have to Retry, and the pass on coming back sends it.
           const feed = next.type === "feed_action" || (next.type === "save" && next.record.kind === "feeding" && !next.record.revision);
-          if (feed && e instanceof Error && !(e instanceof ApiError) && lockedKeychainRead(e.message)) {
+          if (e instanceof Error && !(e instanceof ApiError) &&
+            ((feed && lockedKeychainRead(e.message)) || (AppState.currentState !== "active" && lockedStorage(e)))) {
             restoreAfterSync = false;
             rerun.current = false;
             rerunLeaving.current = false;
@@ -1459,7 +1463,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
           }
         }
     } catch (e) {
-      if (current()) noteFailure(e);
+      // The phone locked under the pass while it was away: a vault write or protected file was refused. Nothing is said
+      // or written about it, nothing more runs against the locked storage, and the pass on coming back tries again.
+      if (AppState.currentState !== "active" && !(e instanceof ApiError) && lockedStorage(e)) {
+        restoreAfterSync = false;
+        rerun.current = false;
+        rerunLeaving.current = false;
+      } else if (current()) noteFailure(e);
     } finally {
       // A failed upload/release must not leave reminders stale on every subsequent sync.
       if (restoreAfterSync && !reauthenticating.current) {
@@ -1476,10 +1486,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
           () => current() && !closing.current && !deleting.current, confirmedAt);
       busy.current = false;
       if (alive.current) setSyncing(false);
-      // Come back for anything still inside its Undo window, not only on the next 15-second pass.
+      // Come back for anything still inside its Undo window, not only on the next 15-second pass. Only while the app is in
+      // front: away, leaving sends what's held (`release`), and coming back runs a pass anyway.
       const held = ref.current.outbox.map((change) => heldUntil(change)).filter(until => until > 0 && Number.isFinite(until));
       clearTimeout(heldSync.current);
-      if (held.length && alive.current)
+      if (held.length && alive.current && AppState.currentState === "active")
         heldSync.current = setTimeout(() => void funcs.current.sync(), Math.max(0, Math.min(...held) - Date.now()) + 50);
       runAgain();
     }
@@ -1605,16 +1616,32 @@ export function BabyProvider({ children }: PropsWithChildren) {
     });
     puller.current = pulls;
     pulls.brisk();
+    // The 15-second pass, only while the app is in front. React Native keeps timers in the background, and an overdue one
+    // fires into JavaScript on every background wake (a Lock Screen tap, a finished upload), locked or not.
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stopTimer = () => { clearInterval(timer); timer = undefined; },
+      startTimer = () => {
+        stopTimer();
+        timer = setInterval(() => {
+          if (AppState.currentState === "active") void funcs.current.sync();
+        }, 15000);
+      };
+    if (AppState.currentState === "active") startTimer();
     const app = AppState.addEventListener("change", (status) => {
       if (status === "active") {
         leaveGeneration.current++;
         rerunLeaving.current = false;
         setForeground(n => n + 1);
+        // What the network did while she was away is shown now (NetInfo only notes it then).
+        setOnline(onlineRef.current);
+        startTimer();
         void funcs.current.sync();
         pulls.brisk();
       }
       else {
         // `inactive` too (Control Center, the app switcher, a call): nothing to show it to until she's back.
+        stopTimer();
+        clearTimeout(heldSync.current);
         pulls.stop();
         if (status === "background" || status === "inactive")
           void funcs.current.release(status === "inactive").catch(() => undefined);
@@ -1624,20 +1651,19 @@ export function BabyProvider({ children }: PropsWithChildren) {
       const on = network.isConnected !== false && network.isInternetReachable !== false;
       if (on && !onlineRef.current) reconnects.current++;
       onlineRef.current = on;
+      // Away, the network is only noted: nothing is drawn or synced on a background wake. Coming back does both.
+      if (AppState.currentState !== "active") return;
       setOnline(on);
       // Back online: the sync sends the widget taps that waited first.
       if (on) void funcs.current.sync();
     });
-    const timer = setInterval(() => {
-      if (AppState.currentState === "active") void funcs.current.sync();
-    }, 15000);
     return () => {
       cancelled = true;
       vault.current?.retire();
       identityVault.retire();
       app.remove();
       net();
-      clearInterval(timer);
+      stopTimer();
       clearTimeout(heldSync.current);
       pulls.close();
       if (puller.current === pulls) puller.current = null;

@@ -7,6 +7,7 @@ import { messageFor, type BabyRecord } from "../lib/models";
 import { isCaregiver } from "../lib/spaces";
 import { advanceOrganize, clearOrganize, findWaiting, organizeAgainAt, organizeHeld, organizeWords, startOrganize, stopOrganize, waitingSource } from "../lib/organize-waiting";
 import { addDays, clockIn, recordDay } from "../lib/tracker";
+import { activeTimeoutAt } from "../lib/active-timers";
 import { Button, Card, Copy, Notice, useColors } from "./ui";
 
 /**
@@ -23,9 +24,8 @@ export function OrganizeRunner() {
       return;
     }
     if (run?.paused_until) {
-      const wait = Math.max(1000, new Date(run.paused_until).getTime() - Date.now() + 500);
-      const timer = setTimeout(() => setTick((n) => n + 1), wait);
-      return () => clearTimeout(timer);
+      // In front only: a pause that ends while she's away is picked up on coming back.
+      return activeTimeoutAt(() => setTick((n) => n + 1), Math.max(Date.now() + 1000, new Date(run.paused_until).getTime() + 500));
     }
   }, [running, b.state.outbox, b.state.imports, run, tick]);
   return null;
@@ -55,7 +55,7 @@ export function OrganizeWaiting({ scan = 0, disabled = false }: { scan?: number;
   const local = (b.records ?? []).filter((row) => waitingSource(row, b.state)).map((row) => row.id).join(",");
   useEffect(() => {
     if (!allowed || running) return;
-    let alive = true, timer: ReturnType<typeof setTimeout> | undefined;
+    let alive = true, stop: (() => void) | undefined;
     findWaiting((offset) => latest.current.api.records({ kind: "source", limit: 100, offset }), latest.current.state)
       .then((rows) => { if (alive && latest.current.current()) setFound(rows); })
       // Nothing to offer is the safe answer, since the posts are all still in Saved. A look that failed (opening, no
@@ -63,16 +63,15 @@ export function OrganizeWaiting({ scan = 0, disabled = false }: { scan?: number;
       .catch(() => {
         if (!alive) return;
         setFound([]);
-        if (attempt < retries.length) timer = setTimeout(() => setAttempt((n) => n + 1), retries[attempt]);
+        if (attempt < retries.length) stop = activeTimeoutAt(() => setAttempt((n) => n + 1), Date.now() + retries[attempt]);
       });
-    return () => { alive = false; if (timer) clearTimeout(timer); };
+    return () => { alive = false; stop?.(); };
   }, [allowed, running, scan, bootstrap?.generation, local, attempt]);
   const held = organizeHeld(b.state);
   // Offer it again when the limit could have passed, without waiting for something else to change.
   useEffect(() => {
     if (!held) return;
-    const timer = setTimeout(() => setClock((n) => n + 1), Math.min(24 * 3600_000, new Date(b.state.organizeHeldUntil!).getTime() - Date.now() + 1000));
-    return () => clearTimeout(timer);
+    return activeTimeoutAt(() => setClock((n) => n + 1), Date.now() + Math.min(24 * 3600_000, new Date(b.state.organizeHeldUntil!).getTime() - Date.now() + 1000));
   }, [held, b.state.organizeHeldUntil]);
   if (!allowed || (!run && !found.length)) return null;
   async function start() {

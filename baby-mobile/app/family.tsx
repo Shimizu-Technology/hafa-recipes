@@ -18,6 +18,7 @@ import { askForShareSession } from "@/lib/share-session-state";
 import { askToNotify } from "@/lib/reminder-permission";
 import { friendlyDay } from "../lib/family-format";
 import { sourceTitle } from "../lib/source-title";
+import { activeInterval } from "../lib/active-timers";
 
 const everyPage = async (read: (offset: number) => Promise<{ items: BabyRecord[]; has_more: boolean }>) => {
   const rows: BabyRecord[] = [];
@@ -264,8 +265,9 @@ function InFamily() {
   useEffect(() => {
     alive.current = true;
     void load();
-    const again = setInterval(() => { if (!reading.current) void load(true); }, 30_000);
-    return () => { alive.current = false; clearInterval(again); };
+    // Only while the app is in front, and once on coming back.
+    const stop = activeInterval(() => { if (!reading.current) void load(true); }, 30_000, true);
+    return () => { alive.current = false; stop(); };
   }, [family.id]);
   async function run(action: () => Promise<unknown>, problem = codeProblem) {
     setBusy(true);

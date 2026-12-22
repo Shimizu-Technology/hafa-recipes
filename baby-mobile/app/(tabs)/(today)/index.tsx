@@ -45,6 +45,7 @@ import { useTodayPhotoStrip } from "../../../components/today-photos";
 import { birthDayDetail, birthDayDue, birthSteps } from "../../../lib/birth-day";
 import { olderCareChild } from "../../../lib/child-home";
 import { OlderChildPlaces } from "../../../components/older-child-places";
+import { activeTimeoutAt } from "../../../lib/active-timers";
 
 /** Medicine has its own read, so a few days of feeds and diapers can't push the last dose of Vitamin D out of the care page. */
 const medicineKind = ["medicine" as const];
@@ -132,10 +133,8 @@ export default function Today() {
   }, null);
   useEffect(() => {
     if (nextContractionExpiry === null) return;
-    const remaining = nextContractionExpiry - Date.now();
-    if (remaining <= 0) return;
-    const timer = setTimeout(() => setContractionExpiry((n) => n + 1), remaining);
-    return () => clearTimeout(timer);
+    if (nextContractionExpiry <= Date.now()) return;
+    return activeTimeoutAt(() => setContractionExpiry((n) => n + 1), nextContractionExpiry);
   }, [nextContractionExpiry]);
   const timingRow = activeContractions.length > 0 && <Row
     title={activeContractions.length > 1 ? `${activeContractions.length} contractions timing now` : "Contraction timing now"}

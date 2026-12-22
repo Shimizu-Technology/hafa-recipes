@@ -144,7 +144,7 @@ it("shows photos, colour, texture and notes with no toggle, then saves the diape
   await act(async () => field("Notes")!.props.onChange("After the bottle"));
   await act(async () => button("Choose photos")!.props.onPress());
   expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"] });
-  expect(all("Image")).toHaveLength(1);
+  expect(all("ExpoImage")).toHaveLength(1);
   expect(button("Remove attachment")).toBeDefined();
   await settle();
   expect(account.state.drafts[diaperDetailsSlot("a")]).toMatchObject({ child_id: "a", files: [photo] });
@@ -318,7 +318,7 @@ it.each(["removed", "caregiver"])("blocks a pending photo save after access chan
   await act(async () => { await account.drain().catch(() => {}); renderer!.update(<Edit />); });
   expect(saves()).toHaveLength(0);
   expect(button("Choose photos")).toBeUndefined();
-  expect(all("Image")).toHaveLength(0);
+  expect(all("ExpoImage")).toHaveLength(0);
   expect(scope.back).not.toHaveBeenCalled();
 });
 
@@ -360,7 +360,7 @@ it.each(["new generation", "removed baby", "changed space"])("lets a parent disc
   });
   await open(route());
   await settle();
-  expect(all("Image")).toHaveLength(0);
+  expect(all("ExpoImage")).toHaveLength(0);
   expect(account.state.drafts[slot]).toEqual(kept);
   await act(async () => button("Discard this draft")!.props.onPress());
   const actions = scope.alert.mock.calls.at(-1)![2];
@@ -379,7 +379,7 @@ it.each(["new generation", "removed baby", "changed space"])("lets a parent disc
     renderer = undefined;
     await open(route());
     expect(chips("Diaper")!.props.value).toBe("");
-    expect(all("Image")).toHaveLength(0);
+    expect(all("ExpoImage")).toHaveLength(0);
   }
 });
 

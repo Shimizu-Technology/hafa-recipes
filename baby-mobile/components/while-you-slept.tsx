@@ -5,6 +5,7 @@ import { useBaby } from "@/lib/context";
 import type { BabyRecord } from "@/lib/models";
 import { awayLast, awaySince, awaySummary, awayWindow, awayWords } from "@/lib/while-you-slept";
 import { careLogs } from "../lib/use-open-journal";
+import { whileActive } from "../lib/active-timers";
 import { Button, Card, Copy, PressTarget } from "./ui";
 
 /** One read's latest answer, as `useTodayCare` gives it. */
@@ -62,25 +63,31 @@ export function useAwayLook(childId: string | null, answers: readonly AwayAnswer
 /** How often a card waiting below the fold checks whether she has scrolled to it. */
 const lookEvery = 700;
 /**
- * Calls `onSeen` once enough of the view is on screen to read its heading, checking only while this screen is in front.
- * `waiting` is what it waits for (this look), or null for nothing.
+ * Calls `onSeen` once enough of the view is on screen to read its heading, checking only while this screen and the app are
+ * in front. `waiting` is what it waits for (this look), or null for nothing.
  */
 function useOnScreen(view: RefObject<View | null>, waiting: object | null, onSeen: () => void) {
   const report = useRef(onSeen);
   report.current = onSeen;
   useFocusEffect(useCallback(() => {
     if (!waiting) return;
-    let done = false;
+    let done = false, stop = () => {};
     const check = () => view.current?.measureInWindow((_x, y, _width, height) => {
       // Its heading is clear of the bars at the top and bottom of the screen by about a line.
       if (done || !(height > 0 && y >= 100 && y + Math.min(height, 72) <= Dimensions.get("window").height - 100)) return;
       done = true;
-      clearInterval(timer);
+      stop();
       report.current();
     });
-    const timer = setInterval(check, lookEvery);
-    check();
-    return () => { done = true; clearInterval(timer); };
+    // Looks at once, and again each time the app comes back; never while it's away, when nothing can be seen.
+    stop = whileActive(() => {
+      if (done) return;
+      check();
+      if (done) return;
+      const timer = setInterval(check, lookEvery);
+      return () => clearInterval(timer);
+    });
+    return () => { done = true; stop(); };
   }, [waiting]));
 }
 

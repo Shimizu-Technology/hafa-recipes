@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import legacy from "./fixtures/legacy-family-39-40.json";
-import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation, type RecordPage } from "./models";
+import { emptyState, lockedStorage, optimisticRecord, type BabyRecord, type DeviceState, type Mutation, type RecordPage } from "./models";
 const mock = vi.hoisted(() => ({
   api: {} as any,
   saved: null as DeviceState | null,
@@ -4985,5 +4985,136 @@ describe("the light pull between passes (lib/change-pull.ts)", () => {
     renderer = undefined;
     await wait(30_000);
     expect(pulls()).toBe(before);
+  });
+});
+describe("while the phone is away from the app, locked or not (build 97)", () => {
+  const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); }),
+    diaper = () => ({ ...careWrite("diaper", null, { type: "wet" }, new Date("2026-11-04T12:09:00.000Z")), id: "diaper" }),
+    queued = (hold?: number) => ({ id: "queued", type: "save" as const, generation: 1, files: [], record: diaper(),
+      ...(hold ? { hold_until: new Date(Date.now() + hold).toISOString() } : {}) }),
+    passes = () => mock.api.bootstrap.mock.calls.length,
+    state = (status: string) => { (AppState as { currentState: string }).currentState = status; },
+    // What expo-file-system says when iOS keeps a protected file shut (NSCocoaErrorDomain 513 under it).
+    lockedFile = "Calling the 'writeAsStringAsync' function has failed\n→ Caused by: File '/var/mobile/Containers/Data/Application/A/Documents/baby/state.json' is not writable\n→ Caused by: The file “state.json” couldn’t be saved because you don’t have permission.";
+  let server: Map<string, BabyRecord>;
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    server = new Map();
+    mock.api.save = vi.fn(async (r: BabyRecord) => { const row = { ...r, revision: (r.revision ?? 0) + 1, created_at: r.occurred_at, updated_at: r.occurred_at }; server.set(row.id, row); return row; });
+  });
+  afterEach(() => state("active"));
+
+  it("runs no 15-second pass while away, inactive included, and starts them again on coming back", async () => {
+    await mount(); await flush();
+    const before = passes();
+    await act(async () => { mock.foreground!("inactive"); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(passes()).toBe(before);
+    await act(async () => { mock.foreground!("active"); await settle(); });
+    await flush();
+    expect(passes()).toBe(before + 1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    await flush();
+    expect(passes()).toBe(before + 2);
+  });
+  it("doesn't come back for a change whose Undo ran out while away; coming back sends it", async () => {
+    mock.saved = { ...emptyState(), bootstrap, outbox: [queued(8500)] } as unknown as DeviceState;
+    await mount(); await flush();
+    expect(mock.api.save).not.toHaveBeenCalled();
+    // Control Center keeps the hold (`release(true)`), and nothing wakes to send it once it's over.
+    await act(async () => { mock.foreground!("inactive"); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(mock.api.save).not.toHaveBeenCalled();
+    await act(async () => { mock.foreground!("active"); await settle(); });
+    await flush();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("only notes the network while away: nothing is drawn or synced until she's back", async () => {
+    await mount(); await flush();
+    const before = passes();
+    state("inactive");
+    await act(async () => { mock.foreground!("inactive"); await settle(); });
+    await act(async () => { network.listener!({ isConnected: false, isInternetReachable: false }); await settle(); });
+    expect(baby.online).toBe(true);
+    await act(async () => { network.listener!({ isConnected: true, isInternetReachable: true }); await settle(); });
+    await act(async () => { network.listener!({ isConnected: false, isInternetReachable: false }); await settle(); });
+    await flush();
+    expect(passes()).toBe(before);
+    expect(baby.online).toBe(true);
+    state("active");
+    await act(async () => { mock.foreground!("active"); await settle(); });
+    expect(baby.online).toBe(false);
+    await act(async () => { network.listener!({ isConnected: true, isInternetReachable: true }); await settle(); });
+    await flush();
+    expect(baby.online).toBe(true);
+    expect(passes()).toBeGreaterThan(before);
+  });
+  it("stops a leaving pass at a protected file: no failure to Retry, nothing more against it, sent on coming back", async () => {
+    mock.saved = { ...emptyState(), bootstrap, outbox: [queued(8500)] } as unknown as DeviceState;
+    await mount(); await flush();
+    // The phone locks: the change lands, and saving its answer meets the protected file.
+    mock.api.save.mockImplementationOnce(async (r: BabyRecord) => {
+      const row = { ...r, revision: 1, created_at: r.occurred_at, updated_at: r.occurred_at };
+      server.set(row.id, row);
+      mock.lockedVault = Error(lockedFile);
+      return row;
+    });
+    state("background");
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    // One refused write: no failure written onto it, no routine restore and no queued pass chained against the locked file.
+    expect(mock.lockedWrites).toBe(1);
+    expect(baby.error).toBe("");
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "queued" })]);
+    expect(baby.state.outbox[0].error).toBeUndefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(mock.lockedWrites).toBe(1);
+    mock.lockedVault = null; // She unlocks and opens Håfa Baby.
+    state("active");
+    await act(async () => { mock.foreground!("active"); await settle(); });
+    await flush();
+    expect(mock.api.save.mock.calls.map(([r]: any[]) => r.id)).toEqual(["diaper", "diaper"]);
+    expect(server.size).toBe(1);
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.error).toBe("");
+  });
+  it("says nothing when a pass away from the app can't write the locked vault at all, and tries again on coming back", async () => {
+    mock.saved = { ...emptyState(), bootstrap, outbox: [queued(8500)] } as unknown as DeviceState;
+    await mount(); await flush();
+    mock.api.bootstrap.mockImplementationOnce(async () => { mock.lockedVault = Error("EPERM: Operation not permitted"); return { ...bootstrap, generation: 1, profile: { ...bootstrap.profile, display_name: "Juniper's" } }; });
+    state("background");
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(baby.error).toBe("");
+    const refused = mock.lockedWrites;
+    expect(refused).toBeGreaterThan(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(mock.lockedWrites).toBe(refused);
+    mock.lockedVault = null;
+    state("active");
+    await act(async () => { mock.foreground!("active"); await settle(); });
+    await flush();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.error).toBe("");
+  });
+  it("keeps the usual failure for the same file error in front, where the phone is unlocked", async () => {
+    mock.saved = { ...emptyState(), bootstrap, outbox: [queued()] } as unknown as DeviceState;
+    mock.api.save.mockRejectedValueOnce(Error(lockedFile));
+    await mount(); await flush();
+    expect(baby.state.outbox[0].error).toBeTruthy();
+  });
+  it("knows iOS's words for a protected file, and the Keychain's, without taking every failure for one", () => {
+    expect(lockedStorage(Error(lockedFile))).toBe(true);
+    expect(lockedStorage(Error("EPERM: operation not permitted, open '/var/mobile/state.json'"))).toBe(true);
+    expect(lockedStorage(Error("Error Domain=NSCocoaErrorDomain Code=257 \"The file couldn’t be opened.\""))).toBe(true);
+    expect(lockedStorage(Object.assign(Error("Calling the 'readAsStringAsync' function has failed"), { code: "ERR_FILE_NOT_READABLE" }))).toBe(true);
+    expect(lockedStorage(Error("Calling the 'getValueWithKeyAsync' function has failed.\n→ Caused by: KeyChainException: User interaction is not allowed. (ExpoSecureStore)"))).toBe(true);
+    expect(lockedStorage(Object.assign(Error("Håfa Baby couldn’t open what’s saved on this phone."), { cause: Error("EPERM: Operation not permitted") }))).toBe(true);
+    expect(lockedStorage(Error("Choose a file smaller than 25 MB."))).toBe(false);
+    expect(lockedStorage(Error("Could not connect. You’re offline."))).toBe(false);
+    expect(lockedStorage("EPERM")).toBe(false);
   });
 });

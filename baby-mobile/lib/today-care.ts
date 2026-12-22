@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
+import { activeInterval } from "./active-timers";
 import { useFocusEffect } from "expo-router";
 import { currentListRows } from "./changes";
 import { useBaby } from "@/lib/context";
@@ -287,11 +288,11 @@ export function useTodayCare({ kinds = glanceKinds, occurred_from, occurred_to, 
       deleted: new Set(latest.current.state.outbox.flatMap((change) => change.type === "delete" ? [change.record.id] : [])),
     };
     void refresh();
-    const timer = timed ? setInterval(() => {
-      // Never in the background, and never on top of a look still under way.
+    // Never in the background (the timer itself rests there; coming back reads anyway), and never on top of a look still under way.
+    const stop = timed ? activeInterval(() => {
       if (!looking.current) latestLookAgain.current();
     }, carePollMs) : undefined;
-    return () => { active.current = false; request.current++; lookToken.current++; looking.current = false; again.current = false; clearInterval(timer); };
+    return () => { active.current = false; request.current++; lookToken.current++; looking.current = false; again.current = false; stop?.(); };
   }, [key, timed, skip]));
   const ids = page?.key === key ? page.ids : null,
     // One past the limit shows whether this phone's own unsent rows pushed a read row off the end.

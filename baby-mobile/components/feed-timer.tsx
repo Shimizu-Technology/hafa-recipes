@@ -23,15 +23,16 @@ import { Button, Card, Copy, fonts, tap, useColors, useToast } from "./ui";
 export function useSecondClock(running: boolean) {
   const [now, setNow] = useState(() => new Date()),
     [focused, setFocused] = useState(true),
-    [foreground, setForeground] = useState(AppState.currentState !== "background");
+    [foreground, setForeground] = useState(AppState.currentState !== "background" && AppState.currentState !== "inactive");
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
       return () => setFocused(false);
     }, [])
   );
+  // Inactive too (Control Center, a call, the phone locking): nothing on screen needs the seconds then.
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", (status) => setForeground(status !== "background"));
+    const subscription = AppState.addEventListener("change", (status) => setForeground(status === "active"));
     return () => subscription.remove();
   }, []);
   useEffect(() => {
