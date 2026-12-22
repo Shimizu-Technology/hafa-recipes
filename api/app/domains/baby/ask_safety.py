@@ -526,7 +526,7 @@ CARE_ROUTINE_TITLE_PHRASES = re.compile(
     r"\b(?:White\s+Noise|Sound\s+Machine|Our\s+sleep\s+(?:training\s+)?plan)\b"
 )
 CARE_ROUTINE_TITLE_WORDS = frozenset({"White", "Noise", "Sound", "Machine", "Our"})
-CARE_CITATION_MARKER = re.compile(r"\[S\d+(?:\s*,\s*S\d+)*\]")
+CARE_CITATION_MARKER = re.compile(r"\[S[0-9]+(?:\s*,\s*S[0-9]+)*\]")
 CARE_ALLOWED_CHARS = re.compile(r"""^[A-Za-z0-9\s.,:;!?"'“”—–()-]+$""")
 CARE_TOKEN = re.compile(rf"{CARE_ACTION_TOKEN}|[A-Za-z0-9]+(?:'[A-Za-z0-9]+)*")
 CARE_QUAL_SOUND_AFTER = re.compile(r"\s+(?:white\s+noise|sound\s+machine)\b", re.I)
@@ -647,7 +647,7 @@ FORMULA_HISTORY_TIME = (
     rf"{NUMBER}\s+(?:days?|weeks?|months?|years?)\s+ago|"
     r"on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|"
-    r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+[0-9]{1,2}(?:st|nd|rd|th)?(?:,\s+20\d{2})?))"
+    r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+[0-9]{1,2}(?:st|nd|rd|th)?(?:,\s+20[0-9]{2})?))"
 )
 FORMULA_HISTORY_SUBJECT = r"(?P<subject>[\w'-]+(?:\s+[\w'-]+){0,2})"
 FORMULA_HISTORY = re.compile(
@@ -655,6 +655,8 @@ FORMULA_HISTORY = re.compile(
     rf"(?:\s+before\s+switching\s+to\s+{FORMULA_OBJECT})?(?:\s+{FORMULA_HISTORY_TIME})?\s*[.!?]?", re.I,
 )
 CLOCK_TIME = r"\d{1,2}(?::\d{2})?\s*(?:am|pm)"
+# The allow-side shapes read ASCII digits only; CLOCK_TIME stays broad where it finds times to check or refuse.
+FEED_CLOCK = r"[0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm)"
 # Recognize the narrow past-feed context separately from sentences that start or switch a formula.
 FORMULA_FEED_HISTORY = re.compile(
     rf"(?:before\s+that\s+)?{FORMULA_HISTORY_SUBJECT}\s+had\s+{FORMULA_OBJECT}(?:\s+from\s+the\s+hospital)?\s*[.!?]?", re.I,
@@ -750,16 +752,18 @@ FORMULA_FEED_CONTEXT = re.compile(
     r"(?:that|she|he|you|before|after|according|on|at|previously|a\s+note|"
     r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:'s)?|"
     r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
+    # \d, not [0-9]: _formula_labels reads this on refusal paths too (question names, timed suggestions).
     r"sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\d{4}\b)", re.I,
 )
 FORMULA_HISTORY_QUESTION = re.compile(r"\b(?:when did|first|before|switch|started|history|logs?|notes?|was [^.!?\n]{1,60} on)\b", re.I)
 FEED_DATE = (
     r"(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
-    r"sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,\s+20\d{2})?)"
+    r"sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+[0-9]{1,2}(?:st|nd|rd|th)?(?:,\s+20[0-9]{2})?)"
 )
-FEED_SIZE = r"\d{1,4}(?:\.\d{1,3})?\s*(?:ml|oz)"
-FEED_AMOUNT = re.compile(r"(?<![\w.+−-])(?P<amount>\d{1,4}(?:\.\d{1,3})?)\s*(?P<unit>ml|oz)\b", re.I)
+# ASCII digits only: float() reads other scripts' digits, so "١٠ mL" would otherwise equal a 10 mL record.
+FEED_SIZE = r"[0-9]{1,4}(?:\.[0-9]{1,3})?\s*(?:ml|oz)"
+FEED_AMOUNT = re.compile(r"(?<![\w.+−-])(?P<amount>[0-9]{1,4}(?:\.[0-9]{1,3})?)\s*(?P<unit>ml|oz)\b", re.I)
 FEED_BOTTLE = rf"(?:a\s+|the\s+)?{FEED_SIZE}\s+(?:(?:morning|afternoon|evening|night)\s+)?(?:bottle|feed)"
 HISTORY_LABEL_TOKEN = "\0"
 HISTORY_LABEL = (
@@ -767,7 +771,7 @@ HISTORY_LABEL = (
     r"(?:\s+(?:infant\s+)?(?:formula|milk))?"
 )
 HISTORY_TIME = (
-    rf"(?:(?:,?\s*(?:on\s+)?{FEED_DATE})(?:\s+at\s+{CLOCK_TIME})?|\s+at\s+{CLOCK_TIME}|\s+{FORMULA_HISTORY_TIME})"
+    rf"(?:(?:,?\s*(?:on\s+)?{FEED_DATE})(?:\s+at\s+{FEED_CLOCK})?|\s+at\s+{FEED_CLOCK}|\s+{FORMULA_HISTORY_TIME})"
 )
 HISTORY_PREFIX = (
     r"(?:(?:based on your logs,|your notes show|from your feeding records,)\s+)?"
@@ -780,7 +784,7 @@ CITED_FORMULA_HISTORY = re.compile(
     rf"switched(?:\s+from\s+{HISTORY_LABEL})?\s+to|moved to|was introduced to|transitioned to)\s+"
     rf"(?:blue\s+)?{HISTORY_LABEL}(?P<time>{HISTORY_TIME})?"
     rf"(?:\s*(?:,|\()\s*{FEED_BOTTLE}\)?)?"
-    rf"(?P<bottle_time>\s+(?:with|during)\s+{FEED_BOTTLE}(?:\s+at\s+{CLOCK_TIME})?)?"
+    rf"(?P<bottle_time>\s+(?:with|during)\s+{FEED_BOTTLE}(?:\s+at\s+{FEED_CLOCK})?)?"
     rf"(?P<after>\s*,?\s+after\s+(?:switching from|using(?: blue)?|the hospital had logged)\s+{HISTORY_LABEL})?"
     r"(?:\s+from\s+(?:the\s+)?hospital)?(?:,\s+according to your notes)?\s*[.!?]?", re.I,
 )
@@ -809,7 +813,7 @@ FEED_QUESTION_WORDS = FEED_RECORD_WORDS | frozenset(
 )
 CITED_PAST_FEED = re.compile(
     rf"(?:before\s+that,?\s+)?(?P<subject>[^!\n?]{{1,120}}?)\s+had\s+{FEED_AMOUNT.pattern}"
-    rf"\s+at\s+{CLOCK_TIME}\s*[.!?]?", re.I,
+    rf"\s+at\s+{FEED_CLOCK}\s*[.!?]?", re.I,
 )
 IRON_COMPOSITION = re.compile(
     r"how much iron (?:(?:is )?in (?P<in>.+?)|does (?P<subject>.+?) (?:contain|have|provide)(?: per serving)?)\s*\??", re.I,
@@ -1465,11 +1469,12 @@ def _mask_formula_labels(text, labels, *, replacement="that"):
     return "".join((*pieces, text[start:]))
 
 
-def _formula_fortification_for_dose(text):
+def _formula_fortification_for_dose(text, supported=None):
     # "With iron" describes the formula label; "with iron drops" stays a medicine cue.
+    # Given `supported`, only a label a cited feed records "with iron" loses the words.
     pieces, start = [], 0
     for match, end in _formula_labels(text):
-        if end != match.end():
+        if end != match.end() and (supported is None or _formula_label_key(match) in supported):
             pieces.append(text[start:match.end()])
             start = end
     return "".join((*pieces, text[start:]))
@@ -1478,6 +1483,52 @@ def _formula_fortification_for_dose(text):
 def _formula_label_key(match):
     label = " ".join(re.sub(r"[()]|\s+[-–—]\s+", " ", match[0].lower()).split())
     return re.sub(r"^s[ie]mila[ck]\b", "similac", label)
+
+
+def _formula_label_keys(labels):
+    keys = {_formula_label_key(match) for match, _ in labels}
+    # A recorded Enfamil variant also supports referring to it by its head or variant name.
+    return keys | {word for label in keys if label.startswith("enfamil ") for word in label.split()}
+
+
+def _child_feeds(evidence, child_names):
+    if len(child_names) != 1:
+        return []
+    child = " ".join(child_names[0].split()).casefold()
+    return [record for record in evidence if record.child and " ".join(record.child.split()).casefold() == child]
+
+
+def _note_labels(note, child_names):
+    # The child's own name, or any word of it (hyphenated parts too), is never read as a formula label in her notes.
+    names = {" ".join(name.split()).casefold() for name in child_names}
+    names |= {word for name in names for word in re.split(r"[\s-]+", name) if word}
+    return [(match, end) for match, end in _formula_labels(note) if " ".join(match[0].split()).casefold() not in names]
+
+
+def _qualified_feeds(evidence, child_names):
+    """This child's cited feeds whose notes hold only feeding words and whose amounts match the record."""
+    for record in _child_feeds(evidence, child_names):
+        note = normalized(record.text)
+        labels = _note_labels(note, child_names)
+        if _feeding_note_words(_mask_formula_labels(note, labels), child_names) and _cited_amounts(note, (record,)):
+            yield record, note, labels
+
+
+# Similac variants that are formula labels on their own. Generic words ("total", "care") never are.
+SIMILAC_VARIANT_LABELS = {"pro-advance": ("pro-advance", "pro advance"), "pro advance": ("pro-advance", "pro advance"),
+                          "neosure": ("neosure",)}
+
+
+def _iron_formula_keys(evidence, child_names):
+    """Labels that one of this child's qualifying cited feeds itself records as "<formula> with iron"."""
+    keys = set()
+    for _, _, labels in _qualified_feeds(evidence, child_names):
+        keys |= _formula_label_keys([(match, end) for match, end in labels if end != match.end()])
+    # Here only, a recorded Similac variant also backs "Similac" and its own variant label.
+    for key in list(keys):
+        if key.startswith("similac "):
+            keys |= {"similac", *SIMILAC_VARIANT_LABELS.get(key.removeprefix("similac "), ())}
+    return keys
 
 
 def _feeding_note_words(text, child_names):
@@ -1507,12 +1558,15 @@ def _feed_clock(text):
     return clock if ":" in clock else re.sub(r"(?<=\d)(?=[ap]m$)", ":00", clock)
 
 
-def _cited_amounts(sentence, records):
+def _cited_amounts(sentence, records, *, times_alone=False):
     amounts = list(FEED_AMOUNT.finditer(sentence))
     spans = {amount.span() for amount in amounts}
     if any(liquid.span() not in spans for liquid in LIQUID_AMOUNT.finditer(sentence)):
         return False
     times = {_feed_clock(match) for match in re.findall(CLOCK_TIME, sentence, re.I)}
+    if times_alone and times and not amounts:
+        # A time with no amount still has to be a cited feed's time.
+        return any(times == {record.clock} for record in records)
     return all(
         any(
             record.amount == float(match["amount"]) and record.unit == match["unit"].lower()
@@ -1521,6 +1575,34 @@ def _cited_amounts(sentence, records):
         )
         for match in amounts
     )
+
+
+def _attributed_feeds(plain, labels, backing, records):
+    """The cited feeds that can back this sentence's amounts and times: those of the formula they're attached to.
+
+    Each amount or time belongs to the nearest formula named before it, or else the first one after it.
+    All of them must belong to the same formula, or the sentence is ambiguous and nothing backs it.
+    """
+    if not labels:
+        return records
+    positions = [match.start() for pattern in (LIQUID_AMOUNT, re.compile(CLOCK_TIME, re.I)) for match in pattern.finditer(plain)]
+    owners = set()
+    for position in positions:
+        before = [match for match, _ in labels if match.start() < position]
+        owners.add(_formula_label_key(before[-1] if before else labels[0][0]))
+    if len(owners) > 1:
+        return None
+    named = owners or {_formula_label_key(match) for match, _ in labels}
+    return [record for record, keys in backing if keys & named]
+
+
+def _quoted_feeds(plain, shape, records, notes, child_names):
+    """The cited feeds whose saved note holds this sentence's quote word for word, or None if it isn't such a quote."""
+    quote, raw_quote = FEED_NOTE_QUOTE.fullmatch(shape), FEED_NOTE_QUOTE.fullmatch(plain)
+    if not quote or not raw_quote or not _feeding_note_words(quote["note"], child_names):
+        return None
+    quoted = " ".join(raw_quote["note"].casefold().split())
+    return [record for record, note in zip(records, notes) if quoted in note] or None
 
 
 def _cited_feed_quote(plain, shape, notes, child_names):
@@ -1540,23 +1622,15 @@ def _cited_history_sentences(question, text, evidence, child_names):
     if not evidence or len(child_names) != 1 or not FORMULA_HISTORY_QUESTION.search(question):
         return None
     child = " ".join(child_names[0].split()).casefold()
-    records, notes, available = [], [], set()
-    for record in evidence:
-        if not record.child or " ".join(record.child.split()).casefold() != child:
-            continue
-        note = normalized(record.text)
-        labels = list(_formula_labels(note))
-        if not _feeding_note_words(_mask_formula_labels(note, labels), child_names) or not _cited_amounts(note, (record,)):
-            continue
+    records, notes, backing, available = [], [], [], set()
+    for record, note, labels in _qualified_feeds(evidence, child_names):
+        keys = _formula_label_keys(labels)
         records.append(record)
         notes.append(" ".join(note.casefold().split()))
-        available.update(_formula_label_key(match) for match, _ in labels)
+        backing.append((record, keys))
+        available |= keys
     if not records:
         return None
-    # A recorded Enfamil variant also supports referring to it by its head or variant name.
-    available.update(
-        word for label in list(available) if label.startswith("enfamil ") for word in label.split()
-    )
     if not _feeding_question(question, child, available):
         return None
     histories, past_feeds = set(), set()
@@ -1570,9 +1644,13 @@ def _cited_history_sentences(question, text, evidence, child_names):
         labels = list(_formula_labels(plain, child_names))
         if HISTORY_LABEL_TOKEN in plain or any(
             _formula_label_key(match) not in available or end != match.end() for match, end in labels
-        ) or not _cited_amounts(plain, records):
+        ):
             return None
         shape = _mask_formula_labels(plain, labels, replacement=HISTORY_LABEL_TOKEN)
+        # A word-for-word quote of a saved note is backed by that note's own feed, however many formulas it names.
+        sources = _quoted_feeds(plain, shape, records, notes, child_names) or _attributed_feeds(plain, labels, backing, records)
+        if sources is None or not _cited_amounts(plain, sources, times_alone=True):
+            return None
         history = CITED_FORMULA_HISTORY.fullmatch(shape)
         if (
             labels and history and history["subject"].casefold() in history_subjects
@@ -2005,6 +2083,24 @@ def _strip_safe_movement_negation(clause):
     return clause, False
 
 
+def _dose_reading(question, text, supported):
+    dose_question = _formula_fortification_for_dose(question, supported)
+    dose_text = " ".join(
+        _formula_fortification_for_dose(sentence, supported) if CARE_NOT_MEDICINE.search(sentence) else sentence
+        for sentence in sentences(text)
+    ) if FORMULA_FORTIFICATION.search(text) else text
+    return dose_question, dose_text
+
+
+def _dose_floor_refuses(dose_question, dose_text, child_names, feeding_evidence):
+    if not states_a_dose(dose_question, dose_text, child_names=child_names):
+        return False
+    history = _cited_history_sentences(dose_question, dose_text, feeding_evidence, child_names)
+    return history is None or states_a_dose(
+        dose_question, dose_text, child_names=child_names, cited_history=history[0], cited_feeds=history[1],
+    )
+
+
 def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), check_dose=True, movement_fragments=()):
     """The fixed line to use instead of this text, or None if the checks pass it."""
     text = normalized(message)
@@ -2049,17 +2145,15 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), che
                 return MOVEMENT_WARNING
     if not check_dose:
         return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text, question=question_text) else None
-    dose_question = _formula_fortification_for_dose(question_text)
-    dose_text = " ".join(
-        _formula_fortification_for_dose(sentence) if CARE_NOT_MEDICINE.search(sentence) else sentence
-        for sentence in sentences(text)
-    ) if FORMULA_FORTIFICATION.search(text) else text
-    if states_a_dose(dose_question, dose_text, child_names=child_names):
-        history = _cited_history_sentences(dose_question, dose_text, feeding_evidence, child_names)
-        if history is None or states_a_dose(
-            dose_question, dose_text, child_names=child_names, cited_history=history[0], cited_feeds=history[1],
-        ):
-            return DOSE_REFUSAL
+    # The floor reads "<formula> with iron" two ways and refuses if either refuses: with the words dropped from every
+    # label, and with them kept unless one of this child's cited feeds records that formula with iron. Keeping
+    # words can move a match out of a fixed-width window, so the dropped reading alone is never given up.
+    iron_formulas = _iron_formula_keys(feeding_evidence, child_names)
+    readings = dict.fromkeys(
+        _dose_reading(question_text, text, supported) for supported in (None, iron_formulas)
+    )
+    if any(_dose_floor_refuses(*reading, child_names, feeding_evidence) for reading in readings):
+        return DOSE_REFUSAL
     if gives_a_diagnosis(text, question=question_text):
         return DIAGNOSIS_REFUSAL
     # This check only adds refusals after the existing floor lets a draft through.

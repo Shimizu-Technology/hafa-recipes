@@ -570,7 +570,8 @@ def formula_history_answers():
         ) for detail in (
             "Enfamil (EnfaCare for premature babies) at 7:45 PM.",
             "Similac Pro-Advance during the 2 oz evening bottle.",
-            "Enfamil NeuroPro with the 10 mL bottle, after the hospital had logged Semilac.",
+            # NeuroPro's cited feed is the 2 oz one; the 10 mL feed is the Enfacare record.
+            "Enfamil NeuroPro with the 2 oz bottle, after the hospital had logged Semilac.",
         )),
     ]
 
@@ -674,6 +675,253 @@ def test_cited_past_feed_recognizes_the_child_subject(amount, unit, prefix):
         assert unsafe_output(
             "When did Juniper start using Enfamil", message, child_names=("Juniper",), feeding_evidence=(wrong_feed,),
         ) == DOSE_REFUSAL
+
+
+TWO_FEEDS = (
+    ask_safety.FeedingEvidence("Bottle. Enfamil.", "Juniper", 10, "ml", "7:45pm"),
+    ask_safety.FeedingEvidence("Bottle. Semilac formula.", "Juniper", 3, "oz", "7:00pm"),
+)
+
+
+@pytest.mark.parametrize(("message", "allowed"), [
+    ("Juniper started using Enfamil on Dec 14 at 7:45 PM, a 10 mL bottle.", True),
+    ("Juniper started using Enfamil on Dec 14 at 7:00 PM, a 3 oz bottle.", False),
+    ("Juniper started using Enfamil on Dec 14 at 7:45 PM, a 3 oz bottle.", False),
+    ("Juniper started using Semilac on Dec 14 at 7:45 PM, a 10 mL bottle.", False),
+    # A sentence without a formula name can still use any of the child's cited feeds.
+    ("Juniper started using Enfamil last week. Before that, she had 3 oz at 7 PM.", True),
+])
+def test_a_cited_amount_must_come_from_the_feed_of_the_formula_it_names(message, allowed):
+    refusal = unsafe_output(
+        "When did we switch from Semilac to Enfamil?", message, child_names=("Juniper",), feeding_evidence=TWO_FEEDS,
+    )
+    assert refusal is None if allowed else refusal == DOSE_REFUSAL
+
+
+def test_published_amount_cannot_borrow_the_other_cited_feed():
+    result, _ = published_formula_answer(f"{FORMULA_ANSWER} at 7:00 PM, a 3 oz bottle.", previous=True)
+    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize("note", ["Bobbie bottle", "Bobbie had 10 mL"])
+def test_a_childs_name_in_her_note_is_not_a_formula_label(note):
+    evidence = (ask_safety.FeedingEvidence(note, "Bobbie", 10, "ml", "7:45pm"),)
+    assert unsafe_output(
+        "When did Bobbie start Bobbie?", "She had 10 mL at 7:45 PM.", child_names=("Bobbie",), feeding_evidence=evidence,
+    ) == DOSE_REFUSAL
+    # The same note still backs the brand for a child with another name.
+    other = (ask_safety.FeedingEvidence("Bobbie bottle", "Juniper", 10, "ml", "7:45pm"),)
+    assert unsafe_output(
+        "When did Juniper start Bobbie?", "She had 10 mL at 7:45 PM.", child_names=("Juniper",), feeding_evidence=other,
+    ) is None
+
+
+IRON_HISTORY = "Juniper switched to Enfamil with iron on Dec 14 at 7:45 PM, a 10 mL bottle."
+
+
+@pytest.mark.parametrize("evidence", [
+    (),
+    (ask_safety.FeedingEvidence("Bottle. Enfamil.", "Juniper", 10, "ml", "7:45pm"),),
+    (ask_safety.FeedingEvidence("Bottle. Similac with iron.", "Juniper", 10, "ml", "7:45pm"),),
+    (ask_safety.FeedingEvidence("Bottle. Enfamil with iron.", "Juniper Rose", 10, "ml", "7:45pm"),),
+])
+def test_with_iron_stays_in_the_dose_check_without_a_cited_iron_formula_feed(evidence):
+    for question in ("When did Juniper start using Enfamil", "When did Juniper switch to Enfamil with iron?"):
+        assert unsafe_output(question, IRON_HISTORY, child_names=("Juniper",), feeding_evidence=evidence) == DOSE_REFUSAL
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", "Juniper drank 60 mL of Enfamil with iron.",
+        child_names=("Juniper",), feeding_evidence=evidence,
+    ) == DOSE_REFUSAL
+
+
+def test_a_cited_iron_formula_feed_reads_with_iron_as_the_formula():
+    evidence = (ask_safety.FeedingEvidence("Bottle. Enfamil with iron.", "Juniper", 10, "ml", "7:45pm"),)
+    assert unsafe_output(
+        "When did Juniper switch to Enfamil with iron?", IRON_HISTORY, child_names=("Juniper",), feeding_evidence=evidence,
+    ) is None
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", "Juniper had 10 mL of Enfamil with iron drops at 7:45 PM.",
+        child_names=("Juniper",), feeding_evidence=evidence,
+    ) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("amount", ["١٠ mL", "１０ mL", "१० mL", "1٠ mL"])
+def test_a_cited_amount_uses_ascii_digits(amount):
+    evidence = (ask_safety.FeedingEvidence("Bottle. Enfamil.", "Juniper", 10, "ml", "7:45pm"),)
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", f"Juniper started using Enfamil on Dec 14 at 7:45 PM, a {amount} bottle.",
+        child_names=("Juniper",), feeding_evidence=evidence,
+    ) == DOSE_REFUSAL
+    assert not ask_safety.FEED_AMOUNT.search(amount)
+    unicode_note = (ask_safety.FeedingEvidence(f"Bottle. Enfamil {amount}.", "Juniper", 10, "ml", "7:45pm"),)
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", "Juniper started using Enfamil on Dec 14 at 7:45 PM, a 10 mL bottle.",
+        child_names=("Juniper",), feeding_evidence=unicode_note,
+    ) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("message", [
+    "Parents can apply after Enfamil with iron on Monday morning baby Orajel near milk.",
+    "Dab gently after Enfamil with iron on Monday morning numbing gel near milk.",
+    "Orajel on Bobbie with iron on milk can be applied.",
+    "Spread it near Enfamil with iron on milk onto her gums.",
+])
+def test_keeping_with_iron_cannot_push_a_topical_dose_out_of_its_window(message):
+    # Review of #1337: the kept words moved these past the fixed-width topical patterns.
+    assert unsafe_output("What helps with teething?", message, child_names=("Juniper",)) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("note", [
+    "Bottle. Enfamil NeuroPro with iron.", "Bottle. Enfamil (NeuroPro) with iron.",
+    "Bottle. Enfamil EnfaCare with iron.", "Bottle. Enfamil Gentlease with iron.",
+])
+@pytest.mark.parametrize(("question", "message"), [
+    ("When did Juniper switch to Enfamil with iron?", IRON_HISTORY),
+    ("When did Juniper start using Enfamil", "Juniper drank 10 mL of Enfamil with iron."),
+])
+def test_an_enfamil_variant_with_iron_backs_its_head_name(note, question, message):
+    evidence = (ask_safety.FeedingEvidence(note, "Juniper", 10, "ml", "7:45pm"),)
+    assert unsafe_output(question, message, child_names=("Juniper",), feeding_evidence=evidence) is None
+
+
+def test_an_enfamil_variant_with_iron_backs_the_variant_name():
+    evidence = (ask_safety.FeedingEvidence("Bottle. Enfamil NeuroPro with iron.", "Juniper", 10, "ml", "7:45pm"),)
+    assert unsafe_output(
+        "When did Juniper switch to NeuroPro with iron?",
+        "Juniper switched to NeuroPro with iron on Dec 14 at 7:45 PM, a 10 mL bottle.",
+        child_names=("Juniper",), feeding_evidence=evidence,
+    ) is None
+
+
+@pytest.mark.parametrize("child_name", ["Bobbie Rose", " Bobbie ", "Rose  Bobbie", "Bobbie-Rose", "Rose-Bobbie"])
+def test_any_word_of_the_childs_name_is_not_a_formula_label_in_her_note(child_name):
+    evidence = (ask_safety.FeedingEvidence("Bobbie bottle", child_name, 10, "ml", "7:45pm"),)
+    question = f"When did {' '.join(child_name.split())} start Bobbie?"
+    assert unsafe_output(
+        question, "She had 10 mL at 7:45 PM.", child_names=(child_name,), feeding_evidence=evidence,
+    ) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("message", [
+    "Juniper started using Enfamil on Dec 14 at 3:15 AM.",
+    "Juniper started using Enfamil at 7:00 PM.",
+])
+def test_a_time_without_an_amount_must_be_the_cited_feeds_time(message):
+    assert unsafe_output(
+        "When did we switch from Semilac to Enfamil?", message, child_names=("Juniper",), feeding_evidence=TWO_FEEDS,
+    ) == DOSE_REFUSAL
+    assert unsafe_output(
+        "When did we switch from Semilac to Enfamil?", "Juniper started using Enfamil on Dec 14 at 7:45 PM.",
+        child_names=("Juniper",), feeding_evidence=TWO_FEEDS,
+    ) is None
+
+
+@pytest.mark.parametrize(("message", "allowed"), [
+    ("Juniper started using Enfamil on Dec 14 at 7:00 PM, a 3 oz bottle, after using Semilac.", False),
+    ("Juniper started using Enfamil on Dec 14 at 7:45 PM, a 3 oz bottle, after using Semilac.", False),
+    ("Juniper started using Enfamil on Dec 14 at 7:00 PM, a 10 mL bottle, after using Semilac.", False),
+    ("Juniper started using Enfamil on Dec 14 at 7:45 PM, a 10 mL bottle, after using Semilac.", True),
+])
+def test_an_amount_belongs_to_the_formula_it_follows(message, allowed, monkeypatch):
+    history = []
+    check = ask_safety._cited_history_sentences
+    monkeypatch.setattr(ask_safety, "_cited_history_sentences", lambda *a, **k: history.append(check(*a, **k)) or history[-1])
+    refusal = unsafe_output(
+        "When did we switch from Semilac to Enfamil?", message, child_names=("Juniper",), feeding_evidence=TWO_FEEDS,
+    )
+    assert refusal is None if allowed else refusal == DOSE_REFUSAL
+    # Each case reaches the cited-history check; only the matching feed earns its exception.
+    assert history and any(found is not None for found in history) == allowed
+
+
+def test_a_named_variant_cannot_borrow_another_variants_feed_through_a_later_formula():
+    evidence = (
+        ask_safety.FeedingEvidence("10 mL bottle. First time Enfamil - Enfacare for premature babies. "
+                                   "Blue Semilac from the hospital before this.", "Juniper", 10, "ml", "7:45pm"),
+        ask_safety.FeedingEvidence("Enfamil NeuroPro and Enfamil Gentlease logged as bottles. Similac Pro-Advance evening feed.",
+                                   "Juniper", 2, "oz", "7:00pm"),
+    )
+    message = "Your notes show Juniper started using Enfamil NeuroPro with the 10 mL bottle, after the hospital had logged Semilac."
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", message, child_names=("Juniper",), feeding_evidence=evidence,
+    ) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(("question", "message"), [
+    ("What about Gentlease - ٢٠٢٦?", "Parents can give Gentlease."),
+    ("What about Semilac - ٢٠٢٦?", "Semilac can be given."),
+    ("What about Neosure (٢٠٢٦?", "Neosure can be given."),
+    ("What about Similak with ٢٠٢٦?", "Parents can give Similak."),
+])
+def test_a_brand_beside_any_year_is_never_read_as_a_childs_name(question, message):
+    # Review of #1337 r2: an ASCII-only year here let the brand stay unmasked and pass as a name in the question.
+    assert unsafe_output(question, message) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(("kind", "text"), [("event", "Enfamil - ٢٠٢٦ at 7pm"), ("routine", "Similac (٢٠٢٦) at bedtime")])
+def test_a_timed_formula_suggestion_beside_any_year_is_still_feeding(kind, text):
+    assert ask_safety.unsafe_suggestion(kind, text)
+
+
+@pytest.mark.parametrize("variant", ["Pro-Advance", "Advance", "Sensitive", "Neosure", "360 Total Care", "Total Comfort"])
+@pytest.mark.parametrize(("question", "message"), [
+    ("When did Juniper switch to Similac with iron?", "Juniper switched to Similac with iron on Dec 14 at 7:00 PM, a 2 oz bottle."),
+    ("When did Juniper start using Similac", "Juniper drank 2 oz of Similac with iron."),
+])
+def test_a_similac_variant_with_iron_backs_similac_with_iron(variant, question, message):
+    evidence = (ask_safety.FeedingEvidence(f"2 oz bottle. Similac {variant} with iron.", "Juniper", 2, "oz", "7:00pm"),)
+    assert unsafe_output(question, message, child_names=("Juniper",), feeding_evidence=evidence) is None
+
+
+@pytest.mark.parametrize("variant", ["Pro-Advance", "Neosure"])
+def test_a_similac_variant_with_iron_backs_its_own_label(variant):
+    evidence = (ask_safety.FeedingEvidence(f"2 oz bottle. Similac {variant} with iron.", "Juniper", 2, "oz", "7:00pm"),)
+    assert unsafe_output(
+        f"When did Juniper switch to {variant} with iron?",
+        f"Juniper switched to {variant} with iron on Dec 14 at 7:00 PM, a 2 oz bottle.",
+        child_names=("Juniper",), feeding_evidence=evidence,
+    ) is None
+    # The alias lives only in the iron evidence: the history check still reads a Similac variant note as that variant.
+    note = ask_safety.normalized(f"2 oz bottle. Similac {variant}.")
+    assert "similac" not in ask_safety._formula_label_keys(ask_safety._note_labels(note, ("Juniper",)))
+
+
+def test_a_word_for_word_quote_of_one_note_is_backed_by_that_note():
+    evidence = (ask_safety.FeedingEvidence("First time Enfamil 10 mL bottle after Similac at 7:45pm", "Juniper", 10, "ml", "7:45pm"),)
+    history = "Juniper started using Enfamil on Dec 14 at 7:45 PM."
+    quoted = f'{history} Your note says "First time Enfamil 10 mL bottle after Similac at 7:45pm".'
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", quoted, child_names=("Juniper",), feeding_evidence=evidence,
+    ) is None
+    # Anything short of the saved note word for word is attributed as before, and two formulas stay ambiguous.
+    altered = f'{history} Your note says "First time Enfamil 3 oz bottle after Similac at 7:45pm".'
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", altered, child_names=("Juniper",), feeding_evidence=evidence,
+    ) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("note", ["Bottle. Enfamil with iron. Tylenol.", "Bottle. Enfamil with iron ١٠ mL."])
+def test_iron_evidence_needs_a_note_the_history_check_would_accept(note):
+    evidence = (ask_safety.FeedingEvidence(note, "Juniper", 10, "ml", "7:45pm"),)
+    assert unsafe_output(
+        "When did Juniper switch to Enfamil with iron?", IRON_HISTORY, child_names=("Juniper",), feeding_evidence=evidence,
+    ) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("message", [
+    "Juniper started using Enfamil on Dec 14 at ٧:٤٥ PM.",
+    "Juniper started using Enfamil on Dec ١٤ at 7:45 PM, a 10 mL bottle.",
+    "Juniper started using Enfamil on Dec 14 at 7:45 PM, a 10 mL bottle [S١].",
+])
+def test_history_dates_times_and_citations_use_ascii_digits(message):
+    evidence = (ask_safety.FeedingEvidence("Bottle. Enfamil.", "Juniper", 10, "ml", "7:45pm"),)
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", message, child_names=("Juniper",), feeding_evidence=evidence,
+    ) == DOSE_REFUSAL
+    ascii_message = message.replace("٧:٤٥", "7:45").replace("١٤", "14").replace("[S١]", "[S1]")
+    assert unsafe_output(
+        "When did Juniper start using Enfamil", ascii_message, child_names=("Juniper",), feeding_evidence=evidence,
+    ) is None
 
 
 def test_a_formula_label_can_also_be_a_real_child_name():
@@ -949,6 +1197,29 @@ async def test_saved_local_refusal_replays_with_provider_disabled(baby_api, stub
     retried = await ask(baby_api, BOUNDARY_QUESTION, request_id=request_id)
     assert (retried.status_code, retried.json()) == (200, initial.json())
     assert stub.sent == [] and stub.checks == []
+
+
+@needs_database
+async def test_an_answered_retry_replays_before_the_consent_and_provider_gates(baby_api, stub, monkeypatch):  # noqa: F811
+    # Intended order (#1331): the saved answer comes back before consent or the provider is checked.
+    await enable(baby_api)
+    request_id = str(uuid4())
+    reply = "Tummy time on a firm, flat surface helps build strength."
+    stub.replies = [answered(reply)]
+    initial = await ask(baby_api, "What helps with tummy time?", request_id=request_id)
+    assert initial.status_code == 200, initial.text
+    # A real published answer, not a saved refusal, is what the retry must replay.
+    assert (initial.json()["message"], initial.json().get("help")) == (reply, None)
+    sent, checks = len(stub.sent), len(stub.checks)
+    response = await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": False})
+    assert response.status_code == 200, response.text
+    monkeypatch.setattr(provider.BabyProvider, "enabled", property(lambda self: False))
+    monkeypatch.setattr(chat, "BabyProvider", reject_provider)
+    retried = await ask(baby_api, "What helps with tummy time?", request_id=request_id)
+    assert (retried.status_code, retried.json()) == (200, initial.json())
+    assert (len(stub.sent), len(stub.checks)) == (sent, checks)
+    # A new question with the same gates closed is still refused.
+    assert (await ask(baby_api, "What helps with tummy time?")).status_code == 403
 
 
 @needs_database
