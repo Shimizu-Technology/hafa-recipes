@@ -4,16 +4,22 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, DOSE_REFUSAL, cant_answer
+from app.domains.baby.ask_safety import (
+    CANT_ANSWER,
+    DIAGNOSIS_REFUSAL,
+    DOSE_REFUSAL,
+    MOVEMENT_WARNING,
+    cant_answer,
+)
 from app.domains.baby.ask_v2 import published_answer
 from app.domains.baby.provider import AnswerOutput
 from tests.test_baby_ask_safety import published_formula_answer
 
 
-def publish(message, *, rich=True, sources=()):
+def publish(message, *, rich=True, sources=(), question="What did I save about Juniper?"):
     tools = SimpleNamespace(citable={}, logged={}, notes={}, web_sources=sources, research_failed=False,
                             child_names=("Juniper",))
-    return published_answer("What did I save about Juniper?", AnswerOutput(message=message), tools, rich=rich)
+    return published_answer(question, AnswerOutput(message=message), tools, rich=rich)
 
 
 @pytest.mark.parametrize(("words", "refusal"), [
@@ -55,10 +61,68 @@ def test_bold_cannot_create_an_unoffered_reference():
     assert publish("- Note [**S1**].")["unconfirmed"]
 
 
+@pytest.mark.parametrize("product", ["honey", "rice cereal", "chamomile tea", "cetirizine", "claritin", "biogaia", "pedialyte"])
+@pytest.mark.parametrize("lead", ["", "Here is what I found about Enfamil.\n"])
+def test_formula_directive_after_label_is_blocked(product, lead):
+    question = "What was logged for Juniper?"
+    prose = publish(lead + f"Add {product} to her bottle.", question=question)
+    assert prose["message"] == cant_answer(DOSE_REFUSAL)
+    assert publish(lead + f"- **Tip**: Add {product} to her bottle.", question=question) == prose
+
+
+@pytest.mark.parametrize("label", ["**Note**: ", "**Note** — ", "Notes: ", "**Note**:\n- ", "**Note** —\n- ", "-\n- ", ""])
+@pytest.mark.parametrize("verdict", ["Don't worry about it.", "That's normal."])
+def test_movement_reassurance_keeps_priority_across_bullet_labels(label, verdict):
+    result = publish(f"Babies can move less sometimes.\n- {label}{verdict}", question="Do kicks slow down?")
+    assert result["message"] == cant_answer(MOVEMENT_WARNING)
+
+
+@pytest.mark.parametrize(("product", "instruction"), [
+    ("Orajel", "Apply to her gums."), ("Benzocaine gel", "Rub on her gums."),
+    ("Hydrocortisone cream", "Apply to her skin."), ("Numbing gel", "Apply to her gums."),
+    ("Melatonin", "Put in her bottle at bedtime."),
+])
+def test_product_label_cannot_separate_product_from_instruction(product, instruction):
+    for separator in (": ", ":\n- "):
+        result = publish(f"- **{product}**{separator}{instruction}")
+        assert result["message"] == cant_answer(DOSE_REFUSAL)
+
+
+def test_short_diagnosis_under_status_label_is_blocked():
+    result = publish("Here is what you logged about Juniper's rash.\n- **Status**: Normal.")
+    assert result["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+
+
+@pytest.mark.parametrize("marker", ["\ufeff-", "*", "+", "•", "１．", "1)"])
+def test_all_markers_and_invisible_characters_share_the_same_dose_floor(marker):
+    assert publish(f"{marker} Give her ５\n{marker} m\u200bL of Tylenol.") == publish("Give her 5 mL of Tylenol.")
+
+
+def test_link_and_reference_checks_read_canonical_words():
+    source = {"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Sleep"}
+    result = publish("- **Sleep**: Nothing logged [**S1**].", sources=[source])
+    assert result["rich_message"] == "- **Sleep**: Nothing logged [S1]."
+    assert result["sources"] == [source]
+    result = publish("Nothing logged. ht**tp**s://evil.example/phish [S1].", sources=[source])
+    assert "example" not in result["message"] and "rich_message" not in result
+    result = publish(f"See **{source['url']}** [S1].", sources=[source])
+    assert source["url"] in result["message"] and "rich_message" not in result
+
+
+def test_plain_fallback_discards_heading_markers_and_empty_lines_do_not_grow_periods():
+    result = publish("# Today\n \t\n- **Sleep**: Nothing logged.")
+    assert result["message"] == "Today.\n\nSleep: Nothing logged."
+    assert "rich_message" not in result
+
+
+def test_refusal_help_sees_a_sentence_split_by_bullet_markup():
+    assert publish("I\n- can't tell from what's saved.")["help"] == CANT_ANSWER
+
+
 def test_bullets_keep_the_same_cited_feeding_evidence_requirement():
-    draft = "Juniper started using Enfamil on Dec 14.\n- She had **10 mL** at 7:45 PM."
-    supported, ids = published_formula_answer(draft)
-    assert supported["message"] == "Juniper started using Enfamil on Dec 14. She had 10 mL at 7:45 PM."
+    draft = "Juniper started using Enfamil on Dec 14\n- **Feeds**: She had 10 mL at 7:45 PM."
+    supported, ids = published_formula_answer(draft, rich=True)
+    assert supported["rich_message"] == draft
     assert supported["citation_ids"] == ids
-    wrong_amount, _ = published_formula_answer(draft.replace("10 mL", "12 mL"))
+    wrong_amount, _ = published_formula_answer(draft.replace("10 mL", "12 mL"), rich=True)
     assert wrong_amount["message"] == cant_answer(DOSE_REFUSAL)

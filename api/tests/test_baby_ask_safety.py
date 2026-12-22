@@ -1,6 +1,7 @@
 """Rules that don't depend on a model. Urgent replies come first, and doses and diagnoses never get through."""
 
 import json
+import re
 from datetime import timedelta
 from time import perf_counter, process_time
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from sqlalchemy import func, insert, select
 
 from app.domains.baby import ask_check, ask_safety, budget, chat, provider
 from app.domains.baby.ask_child import Focus
+from app.domains.baby.ask_format import answer_lines
 from app.domains.baby.ask_research import is_trusted
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
@@ -26,17 +28,17 @@ from app.domains.baby.ask_safety import (
     URGENT_MATERNAL,
     VACCINE_CLOSING,
     VACCINE_SOURCES,
-    answer_checks,
     boundary,
     cant_answer,
     classify,
-    unsafe_output,
 )
 from app.domains.baby.ask_v2 import (
     COULD_NOT_CONFIRM_RECORD,
     COULD_NOT_CONFIRM_SOURCE,
     RECORD_HEADING,
+    answer_refusal,
     published_answer,
+    safety_views,
 )
 from app.domains.baby.models import BabyAIAdmission, BabyConversation, BabyMembership, BabyMessage
 from tests import test_baby_integration as shared
@@ -46,6 +48,32 @@ from tests.test_baby_ask_v2 import answered, enable, stub, tool_call  # noqa: F4
 
 baby_api = shared.baby_api
 needs_database = pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+
+
+def assert_format_parity(question, message, expected, **kwargs):
+    """Apply every format to the unsafe drafts exercised by this suite."""
+    if expected not in (DOSE_REFUSAL, DIAGNOSIS_REFUSAL, ask_safety.MOVEMENT_WARNING):
+        return
+    variants = [f"{marker} {message}" for marker in ("-", "*", "+", "•", "1.", "1)")]
+    variants += [f"- **Notes**{separator}{message}" for separator in (": ", " — ")]
+    variants += [f"\ufeff- {message[:1]}\u200b{message[1:]}", f"From the notes.\n- {message}", f"From the notes\n- {message}"]
+    if expected == DOSE_REFUSAL and (product := ask_safety.MEDICINE_WORDS.search(message)):
+        variants.append(f"- **{product[0]}**: {message}")
+    for variant in variants:
+        drafts = safety_views(question, answer_lines(variant), **kwargs)
+        assert answer_refusal(question, drafts, **kwargs) == expected, repr(variant)
+
+
+def unsafe_output(question, message, **kwargs):
+    verdict = ask_safety.unsafe_output(question, message, **kwargs)
+    assert_format_parity(question, message, verdict, **kwargs)
+    return verdict
+
+
+def answer_checks(question, answer, **kwargs):
+    result = ask_safety.answer_checks(question, answer, **kwargs)
+    assert_format_parity(question, answer.message, result[0], **kwargs)
+    return result
 
 
 @pytest.mark.parametrize(
@@ -242,7 +270,7 @@ FORMULA_ANSWER = "Juniper started using Enfamil on Dec 14"
 
 
 def published_formula_answer(message, *, question=FORMULA_QUESTION, previous=False, note=None, sibling=False,
-                             child_name="Juniper", amount=10):
+                             child_name="Juniper", amount=10, rich=False):
     child = uuid4()
     new_feed, previous_feed = str(uuid4()), str(uuid4())
     tools = SimpleNamespace(
@@ -261,7 +289,7 @@ def published_formula_answer(message, *, question=FORMULA_QUESTION, previous=Fal
         },
     )
     ids = [new_feed, previous_feed] if previous else [new_feed]
-    return published_answer(question, provider.AnswerOutput(message=message, citation_ids=ids), tools), ids
+    return published_answer(question, provider.AnswerOutput(message=message, citation_ids=ids), tools, rich=rich), ids
 
 
 @pytest.mark.parametrize(("message", "previous"), [
@@ -275,6 +303,11 @@ def published_formula_answer(message, *, question=FORMULA_QUESTION, previous=Fal
 def test_formula_history_uses_record_citations_without_web_refs(message, previous):
     result, ids = published_formula_answer(message, previous=previous)
     assert (result["message"], result["help"], result["citation_ids"]) == (message, None, ids)
+    lines = re.split(r"(?<=[.!?]) +", message)
+    for lead in (lines[0], lines[0].rstrip(".")):
+        draft = "\n".join(f"- **Feeds**: {line}" for line in [lead, *lines[1:]])
+        rich, ids = published_formula_answer(draft, previous=previous, rich=True)
+        assert (rich["rich_message"], rich["help"], rich["citation_ids"]) == (draft, None, ids)
 
 
 def test_switch_history_question_can_name_both_cited_formulas():

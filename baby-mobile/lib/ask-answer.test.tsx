@@ -73,7 +73,7 @@ it("lays out paragraphs, indented bullets, bold labels and a quiet caveat", asyn
   const bulletRows = renderer!.root.findAll((node) => node.props.style?.flexDirection === "row");
   expect(bulletRows).toHaveLength(2);
   expect(bulletRows[0].props.style.paddingStart).toBeGreaterThan(0);
-  expect(renderer!.root.findAll((node) => node.props.style?.fontFamily === "semibold")[0].props.children).toEqual(["Feeds"]);
+  expect(renderer!.root.findAll((node) => node.props.style?.fontFamily === "semibold")[0].props.children).toBe("Feeds");
   expect(renderer!.root.findAll((node) => node.props.tone === "muted")[0].props).toMatchObject({ kind: "small", children: caveat });
   expect(rendered).toContain("Here’s what’s logged for Juniper.");
   expect(rendered).not.toMatch(/\*\*|Plain fallback/);
@@ -87,9 +87,9 @@ it.each([undefined, ""])("uses saved plain text when rich text is absent (%s)", 
   expect(labels()).toEqual([["No sleep is logged today."]]);
 });
 
-it.each(["**Feeds: Two bottles", "***Sleep***", "-", "-No space"])("keeps malformed markers visible (%s)", async (richText) => {
+it.each(["**Feeds: Two bottles", "***Sleep***", "-", "-No space", "\ufeff- Sleep", "+ Sleep", "1. Sleep", "- **Tip**: Text", "- Tip: Text", "- [Link](https://example.test)"])("falls back to plain text for unsupported rich markup (%s)", async (richText) => {
   await mount(<AnswerText text="Plain fallback" richText={richText} />);
-  expect(JSON.stringify(renderer!.toJSON())).toContain(richText);
+  expect(labels()).toEqual([["Plain fallback"]]);
   expect(renderer!.root.findAll((node) => node.props.style?.fontFamily === "semibold")).toEqual([]);
 });
 

@@ -3,12 +3,19 @@
 import asyncio
 import json
 import logging
-import re
 from datetime import datetime
 
 from app.config import get_settings
 from app.domains.baby import ask_timing
 from app.domains.baby import provider as baby_provider
+from app.domains.baby.ask_format import (
+    LABELS,
+    answer_lines,
+    canonical_text,
+    floor_views,
+    plain_prose,
+    rich_text,
+)
 from app.domains.baby.ask_profile import PROFILE_RULE
 from app.domains.baby.budget import (
     FRAMING_TOKENS,
@@ -96,13 +103,12 @@ RICH_ANSWER_FORMAT = "rich-v1"
 RICH_INSTRUCTIONS = (
     " Format only the message for a small phone. Start with a short sentence. A brief factual answer can stay "
     "one sentence. For several distinct facts, use short paragraphs or one '- ' bullet per line, optionally "
-    "starting a bullet with a **bold label** followed by a colon. Leave blank lines between paragraphs. "
+    "starting a bullet with a **bold label** followed by a colon. Use only these labels: " + ", ".join(LABELS) + ". "
+    "Leave blank lines between paragraphs. "
     "Keep each bullet self-contained. When the answer is limited to logged records, end with the standalone "
     "paragraph ‘This only reflects what’s logged in the app.’ Keep [S#] references with the relevant facts. "
     "Use no headings, tables, links, images, HTML or other Markdown."
 )
-BULLET = re.compile(r"^[ \t]*(?:-[^\S\r\n]+)+", re.M)
-RICH_UNSUPPORTED = re.compile(r"^[ \t]*(?:#{1,6}\s|>)|[|`<>]|!?\[[^\]\n]*\]\(|https?://", re.M | re.I)
 BASE_INSTRUCTIONS = (
     "You are Håfa Baby, a warm, concise personal organizer for a parent. Answer in plain language. "
     "When you are finished, reply only with a JSON object: "
@@ -132,19 +138,29 @@ BASE_INSTRUCTIONS = (
 )
 
 
-def unformatted(text):
-    """Remove list and emphasis markers while keeping wording, references, and line boundaries."""
-    text = "\n".join(text.splitlines())
-    return re.sub(r"\*{2,}|_{2,}", "", BULLET.sub("", text))
+def safety_views(question, lines, *, child_names=(), feeding_evidence=()):
+    from app.domains.baby.ask_safety import _cited_history_sentences, normalized
+
+    drafts = tuple(floor_views(lines))
+    if feeding_evidence and drafts[0] != drafts[-1] and _cited_history_sentences(
+        normalized(question), normalized(drafts[0]), feeding_evidence, child_names,
+    ):
+        # Each sentence already matched the closed evidence grammar. Merging
+        # those independently verified facts would invalidate the exact match.
+        return (*drafts[:-1], drafts[0])
+    return drafts
 
 
-def plain_prose(text):
-    if not BULLET.search(text):
-        return unformatted(text)
-    return "\n\n".join(
-        " ".join(line if line.endswith(tuple(".!?;:")) else f"{line}." for line in paragraph.splitlines() if line)
-        for paragraph in unformatted(text).split("\n\n")
-    )
+def answer_refusal(question, drafts, *, child_names=(), feeding_evidence=()):
+    from app.domains.baby.ask_safety import MOVEMENT_WARNING, unsafe_output
+
+    refusal = None
+    for draft in dict.fromkeys(drafts):
+        verdict = unsafe_output(question, draft, child_names=child_names, feeding_evidence=feeding_evidence)
+        if verdict == MOVEMENT_WARNING:
+            return verdict
+        refusal = refusal or verdict
+    return refusal
 
 
 def published_answer(question, result, tools, *, child_names=None, rich=False):
@@ -163,7 +179,6 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
         TRUSTED_SITES_ONLY,
         FeedingEvidence,
         answer_checks,
-        unsafe_output,
     )
 
     if result.safety in MESSAGES:
@@ -173,10 +188,19 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
     if any(identifier not in tools.citable for identifier in result.citation_ids):
         from app.domains.baby.ask_safety import CANT_ANSWER, cant_answer
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_RECORD), CANT_ANSWER, invented_citation=True, unconfirmed=True)
-    if invented_refs(result.message, tools.web_sources) or invented_refs(unformatted(result.message), tools.web_sources):
+    from app.domains.baby.chat import clean_assistant_message
+
+    lines = answer_lines(clean_assistant_message(result.message))
+    canonical = canonical_text(lines)
+    if invented_refs(canonical, tools.web_sources):
         from app.domains.baby.ask_safety import CANT_ANSWER, cant_answer
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
-    message, sources = checked_answer(result.message, tools.web_sources)
+    message, sources = checked_answer(canonical, tools.web_sources)
+    # If a link was removed or rewritten, use only the sanitised wording. Its
+    # line layout can no longer be reconstructed from the model's draft.
+    same_text = message == canonical
+    if not same_text:
+        lines = answer_lines(message)
     records, quoted = record_lines(result, tools)
     # Her saved text never carries a tappable address, whatever a saved post put in it.
     records = [settled_links(line, ()) for line in records]
@@ -199,17 +223,13 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
             unit=feed.get("unit"),
             clock=clock,
         ))
-    plain = unformatted(message)
-    # The floor checks the displayed words. Its sentence split expects whitespace after a newline, so check
-    # with hard sentence boundaries and also the continuous reading of a phrase split across lines.
-    lines = plain.splitlines()
-    variants = dict.fromkeys((plain, "\n ".join(lines), " ".join(lines)))
-    for draft in variants:
-        if refusal := unsafe_output(question, draft, child_names=names, feeding_evidence=feeding_evidence):
-            return replaced_answer(refusal, records, citations)
-    # Beside a medicine log it cites, any amount in its own words is that dose, whatever the question said.
-    if any(identifier in tools.logged for identifier in citations) and any(LIQUID_AMOUNT.search(draft) for draft in variants):
+    drafts = safety_views(question, lines, child_names=names, feeding_evidence=feeding_evidence)
+    if refusal := answer_refusal(question, drafts, child_names=names, feeding_evidence=feeding_evidence):
+        return replaced_answer(refusal, records, citations)
+    if any(identifier in tools.logged for identifier in citations) and any(LIQUID_AMOUNT.search(draft) for draft in drafts):
         return replaced_answer(DOSE_REFUSAL, records, citations)
+    # The help cue must also see a sentence whose words were wrapped across rows.
+    plain = drafts[-1]
     checked, help_kind, extra = answer_checks(
         question, result.model_copy(update={"message": plain}), child_names=names, feeding_evidence=feeding_evidence,
     )
@@ -220,14 +240,14 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
     shown = {source["url"] for source in sources}
     # Saved quotes keep their existing verbatim treatment, outside the rich renderer.
     kept = checked.startswith(plain)
-    prose = plain_prose(message) + checked[len(plain):] if kept else checked
+    prose = (plain_prose(lines) if same_text else message) + checked[len(plain):] if kept else checked
     reply = {
         "message": settled_links("\n\n".join([prose, *records]), shown),
         "citation_ids": citations, "help": help_kind, "proposal": result.proposal,
         "sources": sources + [item for item in extra if item["url"] not in shown], "records": records,
     }
-    if rich and kept and not records and (message != plain or "\n" in message) and not RICH_UNSUPPORTED.search(message):
-        reply["rich_message"] = settled_links(message + checked[len(plain):], shown)
+    if rich and same_text and kept and not records and (formatted := rich_text(lines)):
+        reply["rich_message"] = formatted + checked[len(plain):]
     return reply
 
 
@@ -445,7 +465,7 @@ async def checked_answer_reply(provider, question, result, tools, *, model=None,
     if result.safety in MESSAGES or published.get("replaced") or published.get("unconfirmed"):
         return published
     # The model's own words, and nothing rendered from her records.
-    written = "\n".join([unformatted(result.message), *strings_in(result.proposal or {})])
+    written = "\n".join([canonical_text(answer_lines(result.message)), *strings_in(result.proposal or {})])
     try:
         verdict = await check_answer(provider, question, written, model=model, effort=effort)
     except CheckFailed:

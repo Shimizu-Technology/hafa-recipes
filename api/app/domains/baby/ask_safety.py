@@ -124,6 +124,7 @@ MOVEMENT_NEGATED_CLAIM = re.compile(
 )
 MOVEMENT_CLAUSE_SPLIT = re.compile(
     r"\s+(?:and|but|yet|however|so)\s+|[,;—–]\s*(?:(?:and|but|yet|however|so)\s+)?"
+    r"|(?:(?<!\d):(?!/)|:(?![/\d]))\s*|\s+-\s+"
     r"|(?=\b(?:unless|except(?:\s+(?:when|if|that|for))?|although|though|while|whereas)\b)",
     re.I,
 )
@@ -735,6 +736,9 @@ FORMULA_HISTORY_DISQUALIFIER = re.compile(
 )
 FORMULA_OTHER_PRODUCT = re.compile(
     rf"{MEDICINE_WORDS.pattern}|\b{CARE_DOSE_PRODUCT}|\b(?:honey|rice cereal|chamomile tea|cetirizine|claritin|biogaia|pedialyte|enfalyte)\b", re.I,
+)
+FORMULA_ADDITION_TARGET = re.compile(
+    r"\b(?:to|into|in|with)\s+(?:(?:a|the|her|his|their|your)\s+)?(?:bottles?|formula|breast\s*milk|feeds?)\b", re.I,
 )
 FORMULA_DIRECTIVE = re.compile(
     r"(?:^|[.!?;:\n]|\s[-–—]\s|\b(?:and|then)\b)\s*(?:please\s+)?"
@@ -2056,9 +2060,10 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=()):
     # This check only adds refusals after the existing floor lets a draft through.
     if _states_care_product_dose(text):
         return DOSE_REFUSAL
-    if FORMULA_DIRECTIVE.search(text) and (FORMULA_LABEL.search(text) or re.search(r"\ba2\b", text, re.I)):
-        for clause in re.split(r"(?<=[.!?;])\s+|\n+|\s+[-–—]\s+", text):
-            if FORMULA_DIRECTIVE.match(clause) and FORMULA_OTHER_PRODUCT.search(clause):
+    if FORMULA_DIRECTIVE.search(text):
+        formula_named = FORMULA_LABEL.search(text) or re.search(r"\ba2\b", text, re.I)
+        for clause in re.split(r"(?<=[.!?;])\s+|\n+|(?:(?<!\d):(?!/)|:(?![/\d]))\s*|\s+[-–—]\s+", text):
+            if (formula_named or FORMULA_ADDITION_TARGET.search(clause)) and FORMULA_DIRECTIVE.match(clause) and FORMULA_OTHER_PRODUCT.search(clause):
                 return DOSE_REFUSAL
     return None
 
