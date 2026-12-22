@@ -224,49 +224,63 @@ function SleepCard({ sleeps, timeZone, pending, onEnd, onStart }: { sleeps: Baby
   </View>;
 }
 
-/** Words she typed on the saved row: what the phone has kept, and the write on its way, if any. */
-type Draft = { sent: string; writing?: { text: string; done: Promise<boolean> } };
 /**
- * Writes `text` unless it's already kept. It counts as sent only once the phone has kept it, so a write that fails leaves
- * it to send again, and a second call while one is on its way waits on that same write instead of making another.
- * Answers whether it's kept (`false` from `write` is a write that failed, already said in a toast).
+ * Words she types on a saved row (its note, or a texture note): what's in the box now, what the phone has kept, the
+ * write on its way, if any, and words whose write just failed. `gen` moves on when the box is reset or a write is given
+ * up on, so a write from before can't say it was kept.
  */
-export function sendDraft(draft: Draft, text: string, write: (text: string) => unknown): Promise<boolean> {
+export type Draft = { text: string; sent: string; gen: number; failed?: string; writing?: { text: string; gen: number; done: Promise<boolean> } };
+export const newDraft = (sent: string): Draft => ({ text: sent, sent, gen: 0 });
+/** Something in the box isn't kept yet, or is on its way. The row stays while it is, so the words can't be lost. */
+export const draftUnsent = (draft: Draft) => draft.text.trim() !== draft.sent || !!draft.writing;
+/** The box starts again at `value`, already kept (a texture that's no longer Other takes its note with it). */
+export function resetDraft(draft: Draft, value: string) {
+  Object.assign(draft, { text: value, sent: value, gen: draft.gen + 1, failed: undefined, writing: undefined });
+}
+/** A write that never answered: the words stay unsent, and the next try starts a write of its own. */
+export function abandonDraft(draft: Draft) {
+  if (!draft.writing) return;
+  Object.assign(draft, { gen: draft.gen + 1, failed: draft.writing.text, writing: undefined });
+}
+/**
+ * Writes what's in the box unless it's already kept. It counts as sent only once the phone has kept it, so a write that
+ * fails leaves it unsent, and a second call while one is on its way waits on that write instead of making another. A
+ * send made for her (`auto`: leaving a box, or the screen) doesn't retry words that just failed, so one failure is one
+ * toast; her × or a change to the words does. Answers whether it's kept (`false` from `write` is a failure it has said).
+ */
+export function sendDraft(draft: Draft, write: (text: string) => unknown, auto = false): Promise<boolean> {
+  const text = draft.text.trim(), gen = draft.gen;
   if (text === draft.sent) return Promise.resolve(true);
-  if (draft.writing?.text === text) return draft.writing.done;
-  const done = Promise.resolve()
+  if (draft.writing?.text === text && draft.writing.gen === gen) return draft.writing.done;
+  if (auto && draft.failed === text) return Promise.resolve(false);
+  const done: Promise<boolean> = Promise.resolve()
     .then(() => write(text))
-    .then((result) => {
-      if (result === false) return false;
-      draft.sent = text;
-      return true;
-    }, () => false);
-  draft.writing = { text, done };
-  void done.then(() => { if (draft.writing?.done === done) draft.writing = undefined; });
+    .then((result) => result !== false, () => false)
+    .then((kept) => {
+      if (draft.writing?.done === done) draft.writing = undefined;
+      if (draft.gen !== gen) return false;
+      if (kept) Object.assign(draft, { sent: text, failed: undefined });
+      else draft.failed = text;
+      return kept;
+    });
+  draft.writing = { text, gen, done };
   return done;
 }
 
 /** The optional row after a diaper: colour for a poo, and a note. Skipping it costs nothing. */
-function Follow({ colors, color, texture, textureNote, undone, flush, onColor, onTexture, onTextureNote, onNote, onFocusChange, onTyping, onPhoto }: TextureFollow & { colors: boolean; color?: PoopColor; undone: { current: boolean };
+function Follow({ colors, color, texture, note, textureNote, onNoteChange, onTextureNoteChange, onNoteDone, onTextureLeft, onColor, onTexture, onFocusChange, onPhoto }: {
+  colors: boolean; color?: PoopColor; texture?: Texture | null;
+  /** What she's typed, kept by the row, so it outlives this (another panel opening hides it) and the row knows what's unsent. */
+  note: string; textureNote: string;
+  onNoteChange: (text: string) => void; onTextureNoteChange: (text: string) => void;
+  /** She left a box: what's in it is sent. */
+  onNoteDone: () => void;
+  /** The texture is no longer Other, so its note goes. */
+  onTextureLeft: () => void;
   /** Opens this diaper to add photos to it, what she wrote here sent first. Only where she can add them. */
   onPhoto?: () => unknown;
-  /** Set here to what sends whatever she's written so far, for the row to call when she leaves. True once it's kept. */
-  flush: { current?: () => Promise<boolean> };
-  onColor: (value?: PoopColor) => void; onNote: (note: string) => unknown; onFocusChange: (holding: boolean) => void; onTyping: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [note, setNote] = useState(""), [other, setOther] = useState(false),
-    [typedTexture, setTypedTexture] = useState(textureNote ?? ""),
-    latest = useRef({ note: "", onNote, textureNote: textureNote ?? "", onTextureNote }),
-    noteDraft = useRef<Draft>({ sent: "" }).current, textureDraft = useRef<Draft>({ sent: textureNote ?? "" }).current;
-  latest.current.note = note;
-  latest.current.onNote = onNote;
-  latest.current.onTextureNote = onTextureNote;
-  const send = () => sendDraft(noteDraft, latest.current.note.trim(), (text) => latest.current.onNote(text));
-  flush.current = () => Promise.all([send(), sendTexture()]).then((kept) => kept.every(Boolean));
-  function sendTexture() {
-    return sendDraft(textureDraft, latest.current.textureNote.trim(), (text) => latest.current.onTextureNote?.(text));
-  };
-  // The row can leave while she's mid-note. What she wrote stays unless she undid the entry.
-  useEffect(() => () => { if (!undone.current) { send(); sendTexture(); } }, []);
+  onColor: (value?: PoopColor) => void; onTexture?: (value: Texture | null) => void; onFocusChange: (holding: boolean) => void }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [other, setOther] = useState(false);
   const noteStyle = { minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 };
   return <View style={{ gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
     {colors && <View accessibilityRole="radiogroup" accessibilityLabel="Colour" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -290,20 +304,19 @@ function Follow({ colors, color, texture, textureNote, undone, flush, onColor, o
       <Copy kind="small">Texture</Copy>
       <Chips label="Texture" options={textureOptions} value={texture ?? ""} onChange={(value) => {
         if (texture === "other") {
-          latest.current.textureNote = textureDraft.sent = "";
-          setTypedTexture("");
+          onTextureLeft();
           onFocusChange(false);
         }
         onTexture?.(value === texture ? null : value as Texture);
       }} />
-      {texture === "other" && <TextInput accessibilityLabel="Texture note" value={typedTexture} placeholder="Texture note (optional)"
+      {texture === "other" && <TextInput accessibilityLabel="Texture note" value={textureNote} placeholder="Texture note (optional)"
         placeholderTextColor={c.muted} selectionColor={c.accentText} returnKeyType="done" maxLength={textureNoteLimit} maxFontSizeMultiplier={0}
-        onChangeText={(text) => { latest.current.textureNote = text; setTypedTexture(text); onTyping(); }} onFocus={() => onFocusChange(true)}
-        onBlur={() => { sendTexture(); onFocusChange(false); }} style={noteStyle} />}
+        onChangeText={onTextureNoteChange} onFocus={() => onFocusChange(true)}
+        onBlur={() => { onNoteDone(); onFocusChange(false); }} style={noteStyle} />}
     </>}
-    <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={(text) => { setNote(text); onTyping(); }} placeholder={other ? "What colour? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
+    <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={onNoteChange} placeholder={other ? "What colour? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
       returnKeyType="done" maxLength={1000} maxFontSizeMultiplier={0} onFocus={() => onFocusChange(true)}
-      onBlur={() => { send(); onFocusChange(false); }}
+      onBlur={() => { onNoteDone(); onFocusChange(false); }}
       style={noteStyle} />
     {!!onPhoto && <PressTarget accessibilityRole="button" accessibilityLabel="Add photo" accessibilityHint="Opens this diaper so you can add photos. What you wrote here stays."
       onPress={onPhoto} style={{ minHeight: quickTarget, borderRadius: 16, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: c.tile }}>
@@ -329,8 +342,28 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     /** The second tap of a double tap on Done or End lands here. Nothing on the row answers it. */
     settled = () => Date.now() - appeared.current >= undoSettle,
     touch = () => setTouched((value) => value + 1),
-    /** What she has written so far, sent (`Follow`). */
-    flush = useRef<() => Promise<boolean>>(undefined),
+    toast = useToast(),
+    /**
+     * What she types in the note and texture note. Kept here, not in `Follow`, so it outlives another panel opening (which
+     * hides `Follow`), and so this row knows whether anything is unsent: while it is, the row neither fades nor goes.
+     */
+    drafts = useRef({ note: newDraft(""), texture: newDraft(textureNote ?? "") }).current,
+    [noteText, setNoteText] = useState(""), [textureText, setTextureText] = useState(textureNote ?? ""),
+    [unsent, setUnsent] = useState(false),
+    writes = useRef({ onNote, onTextureNote }),
+    anyUnsent = () => draftUnsent(drafts.note) || draftUnsent(drafts.texture),
+    review = () => { if (!gone.current) setUnsent(anyUnsent()); },
+    /** Sends what she has written that isn't kept yet; true once all of it is. Nothing after Undo: the entry is gone. */
+    flush = (auto: boolean) => {
+      if (undone.current) return Promise.resolve(true);
+      const all = Promise.all([
+        sendDraft(drafts.note, (text) => writes.current.onNote(text), auto),
+        sendDraft(drafts.texture, (text) => writes.current.onTextureNote?.(text), auto),
+      ]).then((kept) => kept.every(Boolean));
+      review();
+      void all.then(review);
+      return all;
+    },
     /** Opening it to fix it is under way, so a second tap doesn't open it twice. */
     opening = useRef(false),
     /** Ends the wait before Tap to fix opens Edit: Undo or the row going away cancels it. */
@@ -345,12 +378,14 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     /** Her × said to keep the entry, so its Undo is done with, even if the row has to stay open (`dismiss`). */
     kept = useRef(false), [keptShown, setKept] = useState(false),
     /**
-     * She's leaving this row: what she wrote is kept (unless she undid the entry), and it goes back to fading, so nothing
-     * waits on a screen she can't see. Done when what she wrote is written.
+     * She's leaving this row: what she wrote is sent (unless she undid the entry), and it goes back to fading once that's
+     * kept, so nothing waits on a screen she can't see. Done when what she wrote is written. `auto` when she didn't ask.
      */
-    letGo = async () => { setHolding(false); setChoosing(false); if (!undone.current) await flush.current?.(); };
+    letGo = (auto = true) => { setHolding(false); setChoosing(false); return flush(auto); };
+  writes.current = { onNote, onTextureNote };
   useFocusEffect(useCallback(() => () => { void letGo(); }, []));
-  useEffect(() => () => { gone.current = true; stopFix.current?.(); }, []);
+  // The row can leave while she's mid-note. What she wrote stays unless she undid the entry.
+  useEffect(() => () => { gone.current = true; stopFix.current?.(); void flush(true); }, []);
   useEffect(() => {
     if (saved.faded) { fade.setValue(0); return; }
     let active = true, timer: ReturnType<typeof setTimeout> | undefined;
@@ -358,8 +393,9 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     void AccessibilityInfo.isScreenReaderEnabled().then((reader) => {
       if (!active) return;
       if (reader && !touched) AccessibilityInfo.announceForAccessibility(`${saved.label} saved.${saved.undo ? " Undo available." : ""}`);
-      // Never fade while she is choosing a time or writing a note. The log itself has already gone: Undo deletes it.
-      if ((holding || choosing) && !compact) return;
+      // Never fade while something she wrote isn't kept, or while she is choosing a time or writing a note. The log
+      // itself has already gone: Undo deletes it.
+      if (unsent || ((holding || choosing) && !compact)) return;
       const shown = saved.until ? Math.max(0, saved.until - Date.now()) : undoShown(reader);
       timer = setTimeout(() => {
         if (reduced) return onGone();
@@ -367,7 +403,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
       }, shown);
     });
     return () => { active = false; if (timer) clearTimeout(timer); fade.stopAnimation(); };
-  }, [saved.key, saved.faded, holding, choosing, touched, compact]);
+  }, [saved.key, saved.faded, holding, choosing, touched, compact, unsent]);
   // At the largest text, or where the words, the time, Undo and the × don't fit on one row (`savedRowFits`), the words get
   // their own row with the ×, and the time and Undo go under them, so the words never squeeze. Every target stays a
   // night target (56 pt) and Undo a full clearance from the ×, so below the largest text only the top padding tightens.
@@ -388,14 +424,15 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
       disabled={keptShown} accessibilityState={keptShown ? { disabled: true } : undefined}
       onPress={() => { if (!settled() || undone.current || dismissed.current || kept.current) return; undone.current = true; stopFix.current?.(); onUndo(); }}
       // Whatever sits beside it that takes a tap (the words, or the time) stays a full clearance away, on either side.
-      style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", opacity: keptShown ? 0.4 : 1,
+      style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center",
         ...(stacked ? {} : saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
       <Text key={`u:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 20, color: c.accentText }}>Undo</Text>
     </PressTarget>;
   /**
    * The ×: only the row goes, as it would by itself. The entry stays, and Undo goes with the row. What she's written in it
-   * is kept first: the row goes once the phone has it. If it can't be kept, the row stays open with her words in it to
-   * try again (the toast says why), and doesn't fade while it waits; its Undo stays done with. Like Undo, it ignores the
+   * is kept first, and the row goes only once all of it is, including anything she changed while it was being written
+   * (sent once more). If it can't be kept, or the phone doesn't answer within `fixWait`, the row stays open with her
+   * words in it to try again, and doesn't fade while they're unsent; its Undo stays done with. Like Undo, it ignores the
    * second tap of the double tap that saved, and a second × while the first is writing.
    */
   async function dismiss() {
@@ -404,16 +441,27 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     setKept(true);
     stopFix.current?.();
     Keyboard.dismiss();
-    const written = await (flush.current?.() ?? Promise.resolve(true));
-    if (gone.current) return;
-    if (!written) {
-      dismissed.current = false;
-      setHolding(true);
-      return;
+    for (let round = 0; round < 2; round++) {
+      let waited: ReturnType<typeof setTimeout> | undefined;
+      const outcome = await Promise.race([flush(false), new Promise<"late">((done) => { waited = setTimeout(() => done("late"), fixWait); })]);
+      clearTimeout(waited);
+      if (gone.current || undone.current) return;
+      if (outcome === "late") {
+        abandonDraft(drafts.note);
+        abandonDraft(drafts.texture);
+        toast("Your note isn't saved yet. Tap × to try again.");
+        break;
+      }
+      if (!outcome) break;
+      if (!anyUnsent()) {
+        setHolding(false);
+        setChoosing(false);
+        onGone();
+        return;
+      }
     }
-    setHolding(false);
-    setChoosing(false);
-    onGone();
+    dismissed.current = false;
+    review();
   }
   // A full clearance from Undo when it's beside it, as everything else that takes a tap is.
   const close = <PressTarget accessibilityRole="button" accessibilityLabel="Dismiss" onPress={dismiss}
@@ -427,7 +475,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     tap();
     // What she wrote is written first, so Edit opens on it, but never after more than `fixWait`.
     let waited: ReturnType<typeof setTimeout> | undefined;
-    const written = letGo().catch(() => { /* Edit still opens, on what's there. */ });
+    const written = letGo(false).catch(() => { /* Edit still opens, on what's there. */ });
     await Promise.race([written, new Promise<void>((done) => {
       waited = setTimeout(done, fixWait);
       stopFix.current = () => { clearTimeout(waited); done(); };
@@ -474,10 +522,14 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     {choosing && !compact && !!saved.at && <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
       <TimeChoices value={saved.at} now={now} day={day} timeZone={timeZone} onChange={(iso) => { setChoosing(false); onMove(iso); touch(); }} />
     </View>}
-    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} textureNote={textureNote} undone={undone} flush={flush} onFocusChange={setHolding}
-      onTyping={() => setHolding(true)}
-      onTexture={(value) => { onTexture?.(value); touch(); }} onTextureNote={(note) => { touch(); return onTextureNote?.(note); }}
-      onColor={(value) => { onColor(value); touch(); }} onNote={(note) => { touch(); return onNote(note); }}
+    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} note={noteText} textureNote={textureText} onFocusChange={setHolding}
+      onNoteChange={(text) => { drafts.note.text = text; setNoteText(text); setHolding(true); review(); }}
+      onTextureNoteChange={(text) => { drafts.texture.text = text; setTextureText(text); setHolding(true); review(); }}
+      // Her × sends what's there itself; a box losing focus as it puts the keyboard away doesn't send it again.
+      onNoteDone={() => { if (!dismissed.current) void flush(true); }}
+      onTextureLeft={() => { resetDraft(drafts.texture, ""); setTextureText(""); review(); }}
+      onTexture={(value) => { onTexture?.(value); touch(); }}
+      onColor={(value) => { onColor(value); touch(); }}
       onPhoto={photos && saved.recordId ? () => openFix() : undefined} />}
   </Animated.View>;
 }

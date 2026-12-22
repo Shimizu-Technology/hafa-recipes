@@ -5,7 +5,7 @@ import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./
 import { pendingRecords } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
-const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false, blurs: new Set<() => void>(), arrivals: undefined as number | undefined }));
+const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false, blurs: new Set<() => void>(), arrivals: undefined as number | undefined, onKeyboardDismiss: undefined as undefined | (() => void) }));
 const historyRead = vi.hoisted(() => vi.fn((_options: any) => ({ all: [] as BabyRecord[], loading: false, error: "", incomplete: false })));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: historyRead }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
@@ -13,7 +13,7 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, KeyboardAvoidingView: "KeyboardAvoidingView", Modal: "Modal",
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667, width: scope.width }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
-  Alert: { alert() {} }, Keyboard: { dismiss: () => scope.taps.push("keyboard away") },
+  Alert: { alert() {} }, Keyboard: { dismiss: () => { scope.taps.push("keyboard away"); scope.onKeyboardDismiss?.(); } },
   AccessibilityInfo: { isScreenReaderEnabled: () => scope.readerAnswer ?? Promise.resolve(scope.reader), announceForAccessibility: (text: string) => scope.announced.push(text) },
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start(done?: (result: { finished: boolean }) => void) { done?.({ finished: true }); } }) },
 }));
@@ -48,7 +48,7 @@ vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "Ke
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
   get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
-import { QuickLog, quickTarget, savedRowFits, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
+import { QuickLog, abandonDraft, draftUnsent, newDraft, quickTarget, resetDraft, savedRowFits, sendDraft, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
 import type { Tracker } from "./trackers";
 import { amendCare, careWrite } from "./quick-care";
 import { router } from "expo-router";
@@ -101,7 +101,7 @@ const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false; scope.settle = 0; scope.width = 390; scope.snapshots = false; scope.blurs.clear(); scope.arrivals = undefined;
+  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false; scope.settle = 0; scope.width = 390; scope.snapshots = false; scope.blurs.clear(); scope.arrivals = undefined; scope.onKeyboardDismiss = undefined;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -2329,13 +2329,103 @@ describe("round 5: what leaving, Undo and fixing send", () => {
       await act(async () => { undo.props.onPress(); });
       expect(pendingRecords(b.state)).toHaveLength(1);
       // She can still change the note, and the next × sends that.
-      await act(async () => note().props.onChangeText("seedy"));
+      await act(async () => note().props.onChangeText("seedy, after the bath"));
       b.commit.mockImplementation(commit);
       await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
       expect(row().props.pointerEvents).toBe("none");
       expect(pendingRecords(b.state)).toHaveLength(1);
+      expect(pendingRecords(b.state)[0].body).toBe("seedy, after the bath");
+    });
+    /** As on a phone: putting the keyboard away blurs the box a frame later, not in the same call. */
+    const blurLater = () => { scope.onKeyboardDismiss = () => { setTimeout(() => { note().props.onBlur(); }, 16); }; };
+    it("makes no second write or toast when the blur lands after a × that failed fast, and doesn't fade (Neon round 3)", async () => {
+      const { b } = await typed();
+      blurLater();
+      b.commit.mockImplementation(async () => { throw new Error("The phone is locked."); });
+      scope.toast.mockClear();
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(b.commit).toHaveBeenCalledTimes(1);
+      expect(scope.toast).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(row().props.pointerEvents).toBeUndefined();
+      expect(note().props.value).toBe("seedy");
+    });
+    it("stays while a write takes longer than 8 s, says so after 3 s, and a × then writes it afresh (Neon round 3)", async () => {
+      const { b, commit } = await typed();
+      blurLater();
+      // The first write answers only after 10 s.
+      b.commit.mockImplementationOnce(async (change: (state: DeviceState) => DeviceState) => { await new Promise((done) => setTimeout(done, 10_000)); await commit(change); });
+      scope.toast.mockClear();
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(20); });
+      expect(b.commit).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(scope.toast).toHaveBeenCalledWith("Your note isn't saved yet. Tap × to try again.");
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      // Past 8 s and past the late write: still open, still hers, × working again.
+      expect(row().props.pointerEvents).toBeUndefined();
+      expect(note().props.value).toBe("seedy");
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
+      expect(b.commit).toHaveBeenCalledTimes(2);
+      expect(row().props.pointerEvents).toBe("none");
       expect(pendingRecords(b.state)[0].body).toBe("seedy");
-      expect(notes(b)).toHaveLength(1);
+    });
+    it("frees the row from a write that never answers, and a × then writes it afresh (Neon round 3)", async () => {
+      const { b, commit } = await typed();
+      b.commit.mockImplementationOnce(() => new Promise<void>(() => undefined));
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(3000); });
+      expect(row().props.pointerEvents).toBeUndefined();
+      // Tap to fix and the time answer again.
+      await act(async () => { target("Change time")!.props.onPress(); });
+      expect(target("Change time")!.props.accessibilityState).toMatchObject({ expanded: true });
+      await act(async () => { target("Change time")!.props.onPress(); });
+      b.commit.mockImplementation(commit);
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
+      expect(row().props.pointerEvents).toBe("none");
+      expect(pendingRecords(b.state)[0].body).toBe("seedy");
+    });
+    it("sends what she typed while the × was writing before it goes (Neon round 3)", async () => {
+      const { b, commit } = await typed();
+      b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => { await new Promise((done) => setTimeout(done, 50)); await commit(change); });
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(10); });
+      // Autocorrect lands, or she keeps typing, while "seedy" is being written.
+      await act(async () => note().props.onChangeText("seedy, then runny"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+      expect(row().props.pointerEvents).toBeUndefined();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+      expect(row().props.pointerEvents).toBe("none");
+      expect(pendingRecords(b.state)[0].body).toBe("seedy, then runny");
+    });
+    it("doesn't fade when the note's own blur couldn't keep it, without any ×, and doesn't retry it on the next blur (Neon round 3)", async () => {
+      const { b } = await typed();
+      b.commit.mockImplementation(async () => { throw new Error("The phone is locked."); });
+      scope.toast.mockClear();
+      await act(async () => { note().props.onBlur(); await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { note().props.onFocus(); note().props.onBlur(); await vi.advanceTimersByTimeAsync(0); });
+      expect(b.commit).toHaveBeenCalledTimes(1);
+      expect(scope.toast).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(row().props.pointerEvents).toBeUndefined();
+      expect(note().props.value).toBe("seedy");
+    });
+    it("keeps what she typed when another panel opens over it, and stays until it's sent (Neon round 3)", async () => {
+      await typed();
+      await press("Breastfeed");
+      expect(note()).toBeUndefined();
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      await press("Breastfeed");
+      expect(note().props.value).toBe("seedy");
+    });
+    it("writes no note for a log she undid, when the box blurs after Undo (Neon round 3)", async () => {
+      const { b } = await typed();
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      const before = b.commit.mock.calls.length;
+      await act(async () => { target("Undo Poo")!.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
+      const afterUndo = b.commit.mock.calls.length;
+      expect(afterUndo).toBeGreaterThan(before);
+      await act(async () => { note()?.props.onBlur(); await vi.advanceTimersByTimeAsync(30_000); });
+      expect(b.commit.mock.calls.length).toBe(afterUndo);
+      expect(b.state.outbox.some((m) => m.type === "save" && m.record.body === "seedy")).toBe(false);
     });
     it("opens no time choices from a tap on the time while the × is writing (Neon, #1343)", async () => {
       const { b, commit } = await typed();
@@ -3236,5 +3326,52 @@ describe("bottle good for", () => {
     await mount(rows);
     await press("Bottle", rows);
     expect(renderer!.root.findAll((n) => n.props.label === "Formula" && Array.isArray(n.props.options))[0].props.limit).toBe(statusTextLimit);
+  });
+});
+
+describe("what she types on a saved row (Draft)", () => {
+  it("counts words as sent only once kept, shares a write on its way, and lets her retry what failed", async () => {
+    const draft = newDraft(""), writes: string[] = [];
+    let answer!: (kept: boolean) => void;
+    draft.text = "seedy";
+    expect(draftUnsent(draft)).toBe(true);
+    const write = (text: string) => { writes.push(text); return new Promise<boolean>((done) => { answer = done; }); };
+    const first = sendDraft(draft, write), again = sendDraft(draft, write);
+    await Promise.resolve(); await Promise.resolve();
+    expect(writes).toEqual(["seedy"]);
+    answer(false);
+    expect([await first, await again]).toEqual([false, false]);
+    expect(draft.sent).toBe("");
+    expect(draftUnsent(draft)).toBe(true);
+    // Leaving the box doesn't try the same words again; her own retry does.
+    expect(await sendDraft(draft, write, true)).toBe(false);
+    expect(writes).toEqual(["seedy"]);
+    const retry = sendDraft(draft, write);
+    await Promise.resolve(); await Promise.resolve();
+    answer(true);
+    expect(await retry).toBe(true);
+    expect(draft.sent).toBe("seedy");
+    expect(draftUnsent(draft)).toBe(false);
+  });
+  it("ignores a write from before the box was reset or the write was given up on", async () => {
+    const draft = newDraft("");
+    let answer!: (kept: boolean) => void;
+    draft.text = "lumpy";
+    const stale = sendDraft(draft, () => new Promise<boolean>((done) => { answer = done; }));
+    await Promise.resolve(); await Promise.resolve();
+    // The texture moved off Other: its note is gone, and kept as gone.
+    resetDraft(draft, "");
+    answer(true);
+    expect(await stale).toBe(false);
+    expect(draft).toMatchObject({ text: "", sent: "", writing: undefined });
+    expect(draftUnsent(draft)).toBe(false);
+    // Given up on: the words stay unsent, and the next try writes afresh.
+    draft.text = "seedy";
+    void sendDraft(draft, () => new Promise<boolean>(() => undefined));
+    abandonDraft(draft);
+    expect(draftUnsent(draft)).toBe(true);
+    const writes: string[] = [];
+    expect(await sendDraft(draft, (text) => { writes.push(text); return true; })).toBe(true);
+    expect(writes).toEqual(["seedy"]);
   });
 });
