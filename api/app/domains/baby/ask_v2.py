@@ -13,7 +13,9 @@ from app.domains.baby.ask_format import (
     CAVEAT,
     CITATION,
     LABELS,
+    LIST_PREFIX,
     canonicalize_rich_draft,
+    flatten_markdown_links,
     normalize_text,
     parse_rich_answer,
     strip_markdown,
@@ -113,9 +115,11 @@ RICH_INSTRUCTIONS = (
     "paragraphs. Keep each bullet self-contained. Name the care item in each bullet with an amount or interval, "
     "for example '4 oz bottle' or 'pumped 4 oz'. For answers limited to logged records, put a blank line after "
     f"the last fact, then write exactly '{CAVEAT}' alone on the final line. Keep [S#] references with the relevant facts. "
-    "Use no headings, tables, links, images, HTML or other Markdown. Write times with a colon between digits, "
-    "and put a hyphen between digits for ranges. In prose, use commas or periods instead of colons, em dashes "
-    "or en dashes. Write out degrees, times and about instead of symbols, and skip emoji."
+    "Use a single level of '- ' bullets. For steps, keep their order using these same bullets. For a checklist, "
+    "write 'Done' or 'Not done' as words in each item. Use no headings, numbered or nested lists, checkboxes, "
+    "tables, links, images, HTML, or emphasis within a sentence. Write times with a colon between digits, "
+    "and put a hyphen between digits for ranges. Use commas or periods instead of dashes or colons in prose. "
+    "Write out degrees, times and about instead of symbols, and skip emoji."
 )
 BASE_INSTRUCTIONS = (
     "You are Håfa Baby, a warm, concise personal organizer for a parent. Answer in plain language. "
@@ -155,18 +159,26 @@ def answer_draft(message, sources):
     # The normal reply cleanup must be a no-op on a rich draft so the plain
     # words we check are the words that will be saved verbatim.
     layout = parse_rich_answer(raw, refs) if cleaned == raw else None
-    if cleaned.startswith("- ") or "\n- " in cleaned:
+    if flatten_markdown_links(cleaned) != cleaned:
+        layout = None
+    elif ("\n" in cleaned or LIST_PREFIX.match(cleaned)) and not (
+        "[" in CITATION.sub("", cleaned) or "<" in cleaned or "`" in cleaned
+    ):
         repaired = canonicalize_rich_draft(cleaned)
         if repaired != cleaned and clean_assistant_message(repaired) == repaired:
             layout = parse_rich_answer(repaired, refs) or layout
-    return cleaned, layout, None if layout else plain_fallback(cleaned)
+    return cleaned, layout, None if layout else plain_fallback(cleaned, sources=sources)
 
 
-def plain_fallback(draft):
-    from app.domains.baby.ask_research import settled_links
+def plain_fallback(draft, *, sources=None):
+    from app.domains.baby.ask_research import checked_answer, settled_links
 
-    plain = strip_markdown(draft)
-    if plain == draft:
+    # Handle links while their label and destination are still identifiable.
+    # Then settle URLs before removing line markup a URL may have hidden.
+    prepared = flatten_markdown_links(draft)
+    settled = settled_links(prepared, ()) if sources is None else checked_answer(prepared, sources)[0]
+    plain = strip_markdown(settled)
+    if plain == settled and prepared == draft:
         return None
     # Removing emphasis can assemble a URL. Plain fallbacks cite through
     # [S#]; they don't turn a de-formatted string into a tappable address.
@@ -299,7 +311,6 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     views = (message,)
     if transformed:
         views += (original, previous_message)
-    if repaired:
         previous_layout = parse_rich_answer(result.message, {source["ref"] for source in tools.web_sources})
     if original != result.message and not unconfirmed_ref:
         # Normalization can expose a new match, but must also keep any
@@ -531,7 +542,7 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
         return empty_answer()
     written = "\n".join([draft, *strings_in(result.proposal or {})])
     settled_message = settled_links(draft, ())
-    plain = plain_fallback(settled_message)
+    plain = plain_fallback(draft)
     settled_prop = settled_proposal(result.proposal)
     settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
     refusal = unsafe_output(question, written, child_names=child_names)

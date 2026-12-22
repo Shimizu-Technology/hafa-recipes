@@ -63,7 +63,7 @@ async def test_rich_answers_are_negotiated_on_send_retry_and_history(baby_api, s
 
 async def test_markdown_fallback_saves_the_checked_plain_answer(baby_api, stub):
     await enable(baby_api)
-    stub.replies = [answered("# Today\n- **Notes**: Juniper smiled.\n- *Play* on the mat.")]
+    stub.replies = [answered("https://example.test/ # Packing list\n- [x] Phone charger\n- [ ] Insurance card")]
     path = "/api/v1/baby/chat"
     headers = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
     body = {"request_id": str(uuid4()), "message": "What’s logged for Juniper today?", "ask_v2": True}
@@ -73,7 +73,7 @@ async def test_markdown_fallback_saves_the_checked_plain_answer(baby_api, stub):
     assert response.status_code == 200, response.text
     answer = response.json()
     checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
-    assert checked == answer["message"] == "Today\nNotes: Juniper smiled.\nPlay on the mat."
+    assert checked == answer["message"] == "Packing list\nDone: Phone charger\nNot done: Insurance card"
     replay = (await client.post(path, headers=headers, json=body)).json()
     history = (await client.get(f"/api/v1/baby/conversations/{answer['conversation_id']}", headers=headers)).json()
     assert replay["message"] == history["messages"][-1]["content"] == checked

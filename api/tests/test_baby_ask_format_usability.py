@@ -204,3 +204,100 @@ def test_realistic_formatted_drafts_fit_the_build_98_grammar():
         for draft in FORMAT_DRAFTS
     )
     assert published / len(FORMAT_DRAFTS) >= 0.95
+
+
+# Independently drafted before broadening the formatter. Each case is a
+# complete synthetic answer to a plausible Ask prompt, including the layout
+# the model might choose without following the rich instructions exactly.
+HELD_OUT_DRAFTS = (
+    # Summaries
+    "### Juniper's day so far\n* **Bottles:** Three were logged before lunch.\n* **Naps:** One short nap.\n\n"
+    "This only reflects what's logged in the app.",
+    "**Yesterday at a glance**\n\n• Two walks outside\n• Three changes\n• No evening note",
+    "Juniper had a quiet afternoon 💛\n\n* One story after lunch.\n* Her first note about the new toy.",
+    "**Most recent:** a nap ended at 2:20 PM. [S1]\n\n**Earlier:** you logged floor play before lunch.",
+    "Today's entries are mostly from the morning.\n+ **Diaper changes**: Two were wet.\n+ You saved **one** photo.",
+    "There were two nap entries. [S1] This only reflects what's logged in the app.\n\n- The earlier nap had no end time.",
+    "You wrote down **three** things.\n- A walk in the morning\n  - The stroller note was from that walk\n- A story after lunch",
+    "Two entries stood out today.\n\nHer nap was shorter than yesterday’s — you noted an early start.\n\n"
+    "You also added a new picture at the end of the day.",
+    "## Last evening\n1. You saved the park photo.\n2. Juniper played on the mat.\n3. The final note was at 8:10 PM.",
+    "Juniper’s week in the log:\n* **Play:** A new board book.\n* **Visits:** One calendar entry. [S1] "
+    "This only reflects what’s logged in the app.",
+    "You logged two changes on Wednesday — one before breakfast and one afterward.\n\n"
+    "Thursday’s tracker has no diaper entries.\n\nThis only reflects what's logged in the app.",
+    "The park visit was your most recent entry.\n\n- **Latest:** Juniper smiled with her new hat on. ✨\n"
+    "- There were no notes after the visit.",
+    # How-tos
+    "You can keep the note simple.\n1. Open your journal entry.\n2. Add a short title and the **date**.\n3. Save it.",
+    "## Sort the packing list\n- [x] Phone charger\n- [ ] Paperwork\n- [ ] Spare socks",
+    "### Getting ready\n* Put the printed directions by the door.\n  * Add the parking note to the same folder.\n* Set out the bag.",
+    "A short record is enough.\n\n**What to include:** where you were and one thing you noticed.\n\n"
+    "**What to skip:** anything you don't remember.",
+    "Try this sequence:\n1) Find yesterday's photo.\n2) Add it to a new entry.\n3) Tag it as a milestone if you want.",
+    "Here’s a way to tidy the notes: group them by visit.\n* Put the clinic handout first.\n* Keep your questions underneath.",
+    "Start with the existing list.\n- **Tools:** A folder and a pen.\n- **Tip:** Write Juniper’s name on the cover.",
+    "📌 A few ways to organize it\n+ Group the entries by week.\n+ Save copies of the pages you want to bring.",
+    "Open the saved recipe note.\n\nUse the original directions for the oven setting.\n\n"
+    "Put the shopping list in a separate note so it is easier to find.",
+    "Make one pass through the bag before leaving.\n* **Essentials** first\n* **Extras** only if there is room",
+    "## Keep it easy to find\n\nCall the note 'Questions for the visit'.\n\nUse one line for each question. [S2]",
+    "You can track it in two steps.\n1. Jot down what happened when it’s fresh.\n"
+    "    * Include the local time if you know it.\n2. Add details later if needed.",
+    # Comparisons
+    "**Monday vs Tuesday**\n- **Monday:** Two morning notes.\n- **Tuesday:** One afternoon note and a photo.",
+    "The two entries describe the same visit.\n* One has the check-in time.\n* The other includes a note about parking.",
+    "There is a **20-minute difference** between the nap entries.\n\nThe earlier entry has a start and end time — "
+    "the later one only has a start time.",
+    "### Keep or move\n+ **Keep in the bag:** An extra outfit.\n+ **Move to the car:** The spare blanket.",
+    "The notes cover different parts of the day.\n1. On Friday, you wrote about a morning walk.\n"
+    "2. On Saturday, you noted a visit after lunch.",
+    "Both lists include paperwork, but only the newer one includes **parking directions**.\n\n"
+    "The older list is still useful for the checklist at home.",
+    "## The two options\n\n**Option A:** Use one note with a date at the top.\n\n"
+    "**Option B:** Keep a separate note for each visit.",
+    "Juniper’s morning entries are easier to compare.\n• Both include a timestamp.\n• Only one has a photo attached. 📸",
+    "Yesterday and today look different in the log — yesterday has two entries and today has one.\n\n"
+    "The newer note is from 12:30 PM.",
+    "Two ways to name the entry:\n- **By date** helps you search the calendar.\n"
+    "- **By topic** helps when you remember what happened.",
+    "Which one is more recent? The entry with the blue hat.\n\n"
+    "The other picture is from a prior day. [S1] This only reflects what's logged in the app.",
+    "Item | Old list | New list\n- | - | -\nCharger | Packed | Still to pack\nPaperwork | Packed | Packed",
+    # Schedules
+    "### Tomorrow morning\n1. 8:05 AM: Leave for the library.\n2. 9:10 AM: Pick up the packet.\n3. 10:30 AM: Call home.",
+    "Your calendar has two entries — one at 11:00 AM and one after lunch.\n* **Before lunch:** The library.\n"
+    "* **Afternoon:** The park.",
+    "Juniper has an appointment on Wednesday.\n+ Check-in is at 9:20 AM.\n+ The note says to bring the folder.",
+    "You have time between errands.\n\nThe first stop is **8:00–8:30 AM**.\n\nThe second starts at 10:00 AM.",
+    "The morning looks like this:\n- **Next up:** Print directions at 7:00 AM.\n  - Keep the copy on top of the folder.\n"
+    "- Leave for the station at 7:40 AM.",
+    "There are two reminders on the calendar.\n• Friday: Call for directions.\n• Saturday: Put the packet by the bag.",
+    "**Today after 3 PM**\n1) Pick up the forms.\n2) Put them by the door.\n3) Check the departure time.",
+    "## On Sunday\n\nYou saved the appointment for 3:15 PM. The earlier **2:45 PM** entry is a reminder.",
+    "At 7:00 — 3 tasks are on the checklist.\n* Pick up the map\n* Bring the bag\n* Print the note",
+    "The note lists the next two days.\n\nMay 4 — 3 errands after lunch.\n\nMay 5 — 1 call in the morning.",
+    "🗓️ The weekend plan\n- **Saturday morning:** Library.\n- **Sunday afternoon:** Park.\n\n"
+    "Both are in the calendar. [S1]",
+    "You have one appointment and two things to prepare.\n* Find the forms.\n* Put the charger in the bag.\n"
+    "* **Appointment:** 9:45 AM. [S2] This only reflects what's logged in the app.",
+)
+
+
+def test_held_out_replies_still_fit_build_98():
+    tools = logged_tools()
+    tools.web_sources = [
+        {"ref": "S1", "url": "https://www.cdc.gov/sleep"},
+        {"ref": "S2", "url": "https://www.aap.org/sleep"},
+    ]
+    assert len(HELD_OUT_DRAFTS) >= 40
+    eligible = sum(answer_draft(draft, tools.web_sources)[1] is not None for draft in HELD_OUT_DRAFTS)
+    published = sum(
+        "rich_message" in published_answer(
+            "Can you summarize this for me?", AnswerOutput(message=draft), tools, rich=True,
+        )
+        for draft in HELD_OUT_DRAFTS
+    )
+    print(f"Held-out drafts: {eligible}/{len(HELD_OUT_DRAFTS)} eligible, {published}/{len(HELD_OUT_DRAFTS)} published rich")
+    assert eligible / len(HELD_OUT_DRAFTS) >= 0.9
+    assert published / len(HELD_OUT_DRAFTS) >= 0.9

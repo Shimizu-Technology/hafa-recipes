@@ -37,6 +37,7 @@ from app.domains.baby.ask_v2 import (
     COULD_NOT_CONFIRM_RECORD,
     COULD_NOT_CONFIRM_SOURCE,
     RECORD_HEADING,
+    answer_draft,
     publish_draft,
     published_answer,
 )
@@ -85,26 +86,25 @@ def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web
         tools.citable["fixture-medicine"] = {"kind": "medicine"}
         tools.logged["fixture-medicine"] = "Recorded Tylenol at 2:14 PM."
     output = provider.AnswerOutput(message=variant, citation_ids=citation_ids)
-    actual = published_answer(question, output, tools, rich=True)
+    cleaned, repaired, plain = answer_draft(variant, sources)
+    actual = publish_draft(question, output, tools, rich=True, draft=cleaned, layout=repaired, plain=plain)
     original = publish_draft(question, output, tools)
     original_refusal = refusal_class(original)
     raw = normalize_text(variant)
     layout = parse_rich_answer(raw, {"S1"} if web else ())
     baseline = original if raw == variant else publish_draft(question, output.model_copy(update={"message": raw}), tools)
     codes = {original_refusal, refusal_class(baseline)}
-    if not layout:
-        if not original_refusal and strip_markdown(raw) == raw:
+    layouts = dict.fromkeys(candidate for candidate in (layout, repaired) if candidate is not None)
+    if not layouts:
+        if not original_refusal and plain is None and strip_markdown(raw) == raw:
             assert actual == baseline, (question, repr(variant), baseline, actual)
         elif not actual.get("replaced") and not actual.get("unconfirmed"):
             assert strip_markdown(actual["message"]) == actual["message"], (question, repr(variant), actual)
-    else:
-        context = (layout.plain, " ".join(layout.plain.split()), "\n ".join(layout.data_rows),
-                   " ".join(" ".join(layout.data_rows).split()))
-        for view in dict.fromkeys(context):
+    for layout in layouts:
+        for view in dict.fromkeys(layout.contextual_views):
             baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
             codes.add(refusal_class(baseline_view))
-        stripped = ("\n ".join(layout.bodies), " ".join(" ".join(layout.bodies).split()))
-        for view in dict.fromkeys(stripped):
+        for view in dict.fromkeys(layout.body_views):
             baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
             refusal = refusal_class(baseline_view)
             if refusal != DOSE_REFUSAL or medicine or ask_safety.FORMULA_OTHER_PRODUCT.search(ask_safety.normalized(view)):

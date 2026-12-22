@@ -142,7 +142,7 @@ async def test_model_check_and_rich_reply_both_remove_provider_control_glyphs(mo
     ("What did I save?", "**"),
     ("What did I save?", "# Today\n \t\n- **Sleep**: Nothing logged."),
 ])
-def test_outside_grammar_falls_back_to_the_original_publication(question, draft):
+def test_outside_grammar_preserves_original_refusals_and_cleans_display(question, draft):
     offered = [SOURCE]
     normalized = normalize_text(draft)
     assert parse_rich_answer(normalized, ["S1"]) is None
@@ -152,7 +152,8 @@ def test_outside_grammar_falls_back_to_the_original_publication(question, draft)
         assert actual == baseline
     else:
         assert strip_markdown(actual["message"]) == actual["message"]
-    assert "rich_message" not in actual
+    if "rich_message" in actual:
+        assert parse_rich_answer(actual["rich_message"], ["S1"]).plain == actual["message"]
 
 
 def test_daily_summary_with_a_prose_colon_and_em_dash_publishes_rich():
@@ -185,7 +186,7 @@ def test_repair_preserves_the_boundary_before_a_prohibited_formula_directive():
 def test_rich_repairs_keep_ranges_and_signed_values_and_move_the_caveat():
     draft = (
         "Here are the notes:\n- **Logged:** The forecast was −3°C at 7:00 PM.\n"
-        "- **Next**: The walk should take 15 — 20 minutes…\n"
+        "- **Next**: The walk should take 15–20 minutes…\n"
         "- This only reflects what's logged in the app."
     )
     reply = publish(draft)
@@ -196,12 +197,22 @@ def test_rich_repairs_keep_ranges_and_signed_values_and_move_the_caveat():
 
 
 @pytest.mark.parametrize(("draft", "plain"), [
-    ("# Today\n- **Notes**: A short nap.\n- *Play* on the mat.", "Today\nNotes: A short nap.\nPlay on the mat."),
-    ("## Checklist ##\n1. Pack the forms.\n2) Bring a pen.", "Checklist\nPack the forms.\nBring a pen."),
-    ("> The note says to pack a bag.\n- [x] Phone charger.", "The note says to pack a bag.\nPhone charger."),
+    ("> The note says to pack a bag.\n>\n- [x] Phone charger.\n- [ ] Insurance card.",
+     "The note says to pack a bag.\n\nDone: Phone charger.\nNot done: Insurance card."),
     ("Breakfast\n===\n* Toast.\n+ A banana.", "Breakfast\nToast.\nA banana."),
     ("Check the `title` or __saved list__.", "Check the title or saved list."),
     ("<p>Bring<br>a change of cl<b>oth</b>es.</p><p>Pack a pen.</p>", "Bring a change of clothes. Pack a pen."),
+    ("Bring a <!-- note -->change of clothes.", "Bring a change of clothes."),
+    ("Check __10__cm or re__check__.", "Check 10cm or recheck."),
+    ("See __below. Fill in ____ here.", "See below. Fill in here."),
+    ("https://example.test/ # Today", "Today"),
+    ("https://example.test/ - One bottle.", "One bottle."),
+    ("https://example.test/ * One bottle.", "One bottle."),
+    ("https://example.test/ |---|---|", None),
+    ("| Item | Count |\n| - | -- |\n| Wet | 3 |", None),
+    ("| Item |\n| :-: |\n| Wet |", None),
+    ("| Item |\n-\n| Wet |", None),
+    ("Notes | Count", "Notes, Count"),
     ("**", None),
     ("- ~~Use the old note.~~", None),
 ])
@@ -239,7 +250,40 @@ def test_markup_cleanup_cannot_introduce_tappable_addresses_or_citations():
     assert reply["sources"] == [SOURCE]
     assert "http" not in reply["message"]
     reply = publish("- **Sleep**: See [**S1**].", sources=[SOURCE])
-    assert reply["unconfirmed"] and not reply["sources"]
+    assert "[S1]" not in reply["message"] and not reply["sources"]
+
+
+def test_fallback_still_checks_all_views_of_a_previously_eligible_layout(monkeypatch):
+    draft = "Here is the entry.\n- **Logged**: See [S1](note)."
+    original_layout = parse_rich_answer(draft, ["S1"])
+    assert original_layout
+
+    def floor(_question, text, **_options):
+        return DOSE_REFUSAL if text == original_layout.plain else None
+
+    monkeypatch.setattr("app.domains.baby.ask_safety.unsafe_output", floor)
+    assert publish(draft, sources=[SOURCE])["message"] == cant_answer(DOSE_REFUSAL)
+
+
+def test_dose_exposed_by_underscore_removal_still_refuses():
+    reply = publish("Check __10__mL or re__check__.")
+    assert reply["message"] == cant_answer(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize("markup", [
+    "[S1](https://example.test/not-the-source)",
+    "![S1](https://example.test/image.png)",
+    "![S1][S1]",
+    "[**S1**]",
+    "[S<b>1</b>]",
+])
+@pytest.mark.parametrize("has_real_citation", [False, True])
+def test_display_markup_cannot_mint_a_source_reference(markup, has_real_citation):
+    lead = "The first entry is from Monday. [S1] " if has_real_citation else ""
+    reply = publish(f"{lead}See {markup}.", sources=[SOURCE])
+    assert reply["message"].count("[S1]") == int(has_real_citation)
+    assert reply["sources"] == ([SOURCE] if has_real_citation else [])
+    assert "**" not in reply["message"] and "https://" not in reply["message"]
 
 
 def test_adjacent_citations_survive_in_plain_prose_and_markdown_fallbacks():
@@ -250,7 +294,26 @@ def test_adjacent_citations_survive_in_plain_prose_and_markdown_fallbacks():
     )
     assert expected["message"] == plain and expected["sources"] == sources
     assert publish(plain, sources=sources) == expected
-    assert publish("- **Notes**: " + plain, sources=sources) == {**expected, "message": "Notes: " + plain}
+    assert publish("> " + plain, sources=sources) == expected
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    ("Total 4—3 wet and 1 dirty.", "Total 4 - 3 wet and 1 dirty."),
+    ("Bottle 1 — 4 oz at 8:00 AM.", "Bottle 1 - 4 oz at 8:00 AM."),
+    ("May 4 — 3 bottles logged.", "May 4 - 3 bottles logged."),
+    ("At 7:00 – 3 bottles logged.", "At 7:00 - 3 bottles logged."),
+])
+def test_numbered_facts_keep_their_separator(body, expected):
+    draft = f"Here's the log.\n- **Logged**: {body}"
+    reply = publish(draft, question="What was logged today?")
+    assert reply["rich_message"] == f"Here's the log.\n- **Logged**: {expected}"
+    assert reply["message"] == f"Here's the log.\nLogged: {expected}"
+
+
+def test_rich_caveat_moves_after_citations_and_typography_stays_readable():
+    draft = "- **Logged**: It was 1°F and you wrote ‘cold’. [S1] This only reflects what's logged in the app."
+    reply = publish(draft, sources=[SOURCE])
+    assert reply["rich_message"] == f"- **Logged**: It was 1 degree F and you wrote 'cold'. [S1]\n\n{CAVEAT}"
 
 
 def test_numeric_colon_in_fallback_retains_the_original_values():
