@@ -3,7 +3,7 @@ import { FeedEnded } from "./feed-ended";
 import { FinishedFeed, type FinishedChoice } from "./finished-feed";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFocusEffect } from "expo-router";
-import { AccessibilityInfo, Animated, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
+import { AccessibilityInfo, Animated, Keyboard, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { useBaby } from "@/lib/context";
 import { pendingRecords, undoable } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
@@ -43,6 +43,8 @@ export const undoClearance = 16;
  * running card its End, above the dock on a small phone.
  */
 export const statusTextLimit = 2;
+/** The window width, in points at 100% text, below which what just saved takes two rows (`SavedRow`). */
+export const savedRowWidth = 420;
 const rowGap = 10;
 
 export type Saved = { key: number; label: string;
@@ -290,7 +292,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
   compact?: boolean;
   color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
   onMove: (iso: string | null) => void; onColor: (value?: PoopColor) => void; onNote: (note: string) => unknown }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), reduced = useReducedMotion(), fade = useRef(new Animated.Value(1)).current,
+  const c = useColors(), { fontScale, width } = useWindowDimensions(), reduced = useReducedMotion(), fade = useRef(new Animated.Value(1)).current,
     [choosing, setChoosing] = useState(false), [holding, setHolding] = useState(false), [touched, setTouched] = useState(0),
     undone = useRef(false),
     // A double tap's second tap lands just after this appears. Undo waits until it can't be that.
@@ -329,7 +331,9 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     });
     return () => { active = false; if (timer) clearTimeout(timer); fade.stopAnimation(); };
   }, [saved.key, saved.faded, holding, choosing, touched, compact]);
-  const stacked = fontScale >= 2,
+  // One row needs about 420 pt for the words, the time, Undo and the ×, scaled with the text (a Plus or Pro Max). Short
+  // of that the words get their own row with the ×, and the time and Undo go under them, so the words never squeeze.
+  const stacked = fontScale >= 2 || width / fontScale < savedRowWidth,
     said = (detail: string) => <>
       <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: c.addFill }}>
         <Icon name="checkmark" size={17} color={c.onAdd} />
@@ -346,6 +350,22 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
         ...(stacked ? {} : saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
       <Text key={`u:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 20, color: c.accentText }}>Undo</Text>
     </PressTarget>;
+  /**
+   * The ×: only the row goes, as it would by itself. The entry and what she's written in it stay, and Undo goes with
+   * the row. Like Undo, it ignores the second tap of the double tap that saved.
+   */
+  function dismiss() {
+    if (!settled() || saved.faded) return;
+    stopFix.current?.();
+    Keyboard.dismiss();
+    void letGo();
+    onGone();
+  }
+  // A full clearance from Undo when it's beside it, as everything else that takes a tap is.
+  const close = <PressTarget accessibilityRole="button" accessibilityLabel="Dismiss" onPress={dismiss}
+    style={{ width: 44, minHeight: quickTarget, alignItems: "center", justifyContent: "center", ...(!stacked && saved.undo && !saved.undoLeft ? { marginLeft: undoClearance - rowGap } : {}) }}>
+    <Icon name="close" size={20} color={c.muted} />
+  </PressTarget>;
   /** Opens what saved, the same one, once what she wrote is written. */
   async function openFix() {
     if (!saved.recordId || !settled() || opening.current) return;
@@ -383,7 +403,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
       // clearance below the words, so nothing squeezes the words to a letter a line. A long time ("Yesterday 11:45 PM")
       // wraps under Undo rather than pushing out of the card.
       ? <View style={{ paddingTop: 8, paddingHorizontal: 12, paddingBottom: 4, gap: undoClearance }}>
-        {words}
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: rowGap }}><View style={{ flex: 1, minWidth: 0 }}>{words}</View>{close}</View>
         {(chip || undo) && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: chip && undo ? "space-between" : saved.undoLeft ? "flex-start" : "flex-end", flexWrap: "wrap", gap: undoClearance }}>
           {saved.undoLeft && undo}
           {chip}
@@ -395,6 +415,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
         {words}
         {chip}
         {!saved.undoLeft && undo}
+        {close}
       </View>}
     {choosing && !compact && !!saved.at && <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
       <TimeChoices value={saved.at} now={now} day={day} timeZone={timeZone} onChange={(iso) => { setChoosing(false); onMove(iso); touch(); }} />

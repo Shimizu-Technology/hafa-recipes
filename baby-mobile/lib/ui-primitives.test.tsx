@@ -6,6 +6,8 @@ const mock = vi.hoisted(() => ({
   options: [] as any[],
   fontScale: 1, reduced: false, keyboard: false, scheme: "light", listener: null as null | ((value: boolean) => void),
   timings: [] as { toValue: number; duration: number; useNativeDriver: boolean }[],
+  /** What each animation runs when it ends, in order, for a test to finish it. */
+  ends: [] as (((result: { finished: boolean }) => void) | undefined)[],
   baby: { online: true, unreachable: false, syncing: false, error: "", state: { outbox: [] as any[], feedNotices: undefined as string[] | undefined } }, push: vi.fn(),
   scrollToTop: [] as { current: { scrollToTop: () => void } }[],
   appState: [] as ((state: string) => void)[],
@@ -15,6 +17,8 @@ const headerElement = (options: any) => options?.headerRight?.() ?? options?.uns
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", TextInput: "TextInput",
   ActivityIndicator: "ActivityIndicator", InputAccessoryView: "InputAccessoryView", KeyboardAvoidingView: "KeyboardAvoidingView",
+  // The responder's own handlers stand in for its touch props, so a test can drive a swipe.
+  PanResponder: { create: (config: any) => ({ panHandlers: { panConfig: config } }) },
   Platform: { get OS() { return mock.platform; } }, Keyboard: { dismiss: vi.fn(), isVisible: () => mock.keyboard },
   useColorScheme: () => mock.scheme, useWindowDimensions: () => ({ fontScale: mock.fontScale }),
   AccessibilityInfo: { isReduceMotionEnabled: async () => mock.reduced, isScreenReaderEnabled: async () => false,
@@ -25,7 +29,7 @@ vi.mock("react-native", () => ({
     View: "AnimatedView",
     Value: class { value: number; constructor(v: number) { this.value = v; } setValue(v: number) { this.value = v; } stopAnimation() {} interpolate() { return 0; } },
     createAnimatedComponent: () => "AnimatedPressable",
-    timing: (_: unknown, config: any) => { mock.timings.push(config); return { start() {} }; },
+    timing: (_: unknown, config: any) => { mock.timings.push(config); return { start(end?: (result: { finished: boolean }) => void) { mock.ends.push(end); } }; },
     parallel: () => ({ start() {} }),
   },
 }));
@@ -49,7 +53,7 @@ import { HeaderSearch } from "../components/header-search";
 import { MedicalSource } from "../components/medical-source";
 import * as uiForIcon from "../components/ui";
 import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, TabActions, TabStack, headerActions, initials } from "../components/tab-stack";
-import { Choice, Copy, PressTarget, Row, Chips, chipScroll, ToastProvider, Button, palettes, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space } from "../components/ui";
+import { Choice, Copy, PressTarget, Row, Chips, chipScroll, ToastProvider, Button, palettes, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space, swipesAway } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 import { heldReleased } from "./held-release";
 import { BannerShown } from "./offline-account";
@@ -1090,18 +1094,29 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
   const labelOf = (child: ReactTestInstance | string) => typeof child === "string" ? child
     : child.findAll(n => n.props.testID === "toast-slot").length ? "slot" : child.findAllByType("AnimatedPressable" as React.ElementType)[0]?.props.accessibilityLabel;
   const row = () => box().findAll(n => String(n.type) === "View" && n.props.style?.justifyContent === "flex-end")[0]?.children.map(labelOf);
+  /** The words' own row in a stacked toast, which the × shares. */
+  const top = () => box().findAll(n => String(n.type) === "View" && n.props.style?.alignItems === "flex-start")[0];
   async function open(...actions: Parameters<ReturnType<typeof useToast>>) {
     await mount(<ToastProvider><Host /></ToastProvider>);
     await act(async () => { show(...actions); await Promise.resolve(); await Promise.resolve(); });
   }
   afterEach(() => { mock.fontScale = 1; vi.useRealTimers(); });
 
+  it("swipes away down or to the side, far or fast enough, and never up", () => {
+    expect(swipesAway({ dx: 0, dy: 33, vx: 0, vy: 0 })).toBe(true);
+    expect(swipesAway({ dx: 0, dy: 20, vx: 0, vy: 0.6 })).toBe(true);
+    expect(swipesAway({ dx: 0, dy: 20, vx: 0, vy: 0.2 })).toBe(false);
+    expect(swipesAway({ dx: 0, dy: -200, vx: 0, vy: -3 })).toBe(false);
+    expect(swipesAway({ dx: -73, dy: 10, vx: 0, vy: 0 })).toBe(true);
+    expect(swipesAway({ dx: 30, dy: 0, vx: 0.8, vy: 0 })).toBe(true);
+    expect(swipesAway({ dx: 30, dy: 0, vx: 0.2, vy: 0 })).toBe(false);
+  });
   it("keeps a one-action toast exactly as it was: one row, the words filling it, the action beside them", async () => {
     await open("Saved", { label: "Undo", onPress() {} });
     expect(box().props.style).toMatchObject({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 56, paddingLeft: 17, paddingRight: 8 });
     expect(message().props.style[0]).toEqual({ flex: 1, paddingVertical: 9 });
-    // The action is the toast's own child, with no row around it.
-    expect(box().children.map(labelOf)).toEqual([undefined, "Undo"]);
+    // The action is the toast's own child, with no row around it, and the × comes after it.
+    expect(box().children.map(labelOf)).toEqual([undefined, "Undo", "Dismiss"]);
     expect(button("Undo")!.props.style[0]).toEqual({ minHeight: 44, minWidth: 64, paddingHorizontal: 14, borderRadius: 14, alignItems: "center", justifyContent: "center", opacity: 1 });
     expect(row()).toBeUndefined();
   });
@@ -1109,8 +1124,128 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
     mock.fontScale = 2;
     await open("Saved · on Today once it’s synced", { label: "Undo", onPress() {} }, { label: "Open album", onPress() {} });
     expect(box().props.style).toMatchObject({ flexDirection: "column", alignItems: "stretch" });
-    expect(message().props.style[0]).not.toHaveProperty("flex");
+    // The words share their row with the × alone; the actions keep a row of their own.
+    expect(top()?.children.map(labelOf)).toEqual([undefined, "Dismiss"]);
+    expect(message().props.style[0]).toEqual({ flex: 1, paddingVertical: 9 });
     expect(row()).toEqual(["Undo", "Open album"]);
+  });
+  it("puts a × on every toast: named Dismiss for VoiceOver, a 44 pt button in the toast's own colours", async () => {
+    for (const actions of [["Saved"], ["Saved", { label: "Undo", onPress() {} }], ["Saved", { label: "Undo", onPress() {} }, { label: "Open album", onPress() {} }]] as Parameters<ReturnType<typeof useToast>>[]) {
+      await open(...actions);
+      const close = button("Dismiss")!;
+      expect(close.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Dismiss" });
+      expect(close.props.style[0]).toMatchObject({ width: 44, height: 44, alignItems: "center", justifyContent: "center" });
+      expect(close.findByType("Icon" as React.ElementType).props).toMatchObject({ name: "close", color: palettes.light.background });
+      // VoiceOver goes in reading order: the words, then beside them what it offers and the ×. With two, the × is up
+      // with the words and the actions are on the row under them.
+      const offered = actions.slice(1).map((one) => (one as { label: string }).label);
+      expect(pressables().map(n => n.props.accessibilityLabel).filter(Boolean)).toEqual(offered.length > 1 ? ["Dismiss", ...offered] : [...offered, "Dismiss"]);
+    }
+  });
+  it("gives a plain message a × beside it, on one row", async () => {
+    await open("Undone.");
+    expect(box().props.style).toMatchObject({ flexDirection: "row" });
+    expect(box().children.map(labelOf)).toEqual([undefined, "Dismiss"]);
+  });
+  it("puts one action under the words at large text, with the × staying up with the words, so it never crowds Undo", async () => {
+    mock.fontScale = 1.6;
+    await open("Saved: Breast · Left", { label: "Undo", onPress() {} });
+    expect(box().props.style).toMatchObject({ flexDirection: "column", alignItems: "stretch" });
+    expect(top()?.children.map(labelOf)).toEqual([undefined, "Dismiss"]);
+    expect(row()).toEqual(["Undo"]);
+    // Below that it's one row as before.
+    mock.fontScale = 1.4;
+    await open("Saved: Breast · Left", { label: "Undo", onPress() {} });
+    expect(box().children.map(labelOf)).toEqual([undefined, "Undo", "Dismiss"]);
+  });
+  it("takes the toast away from its ×, running nothing, and ignores the second tap of a double tap on Save", async () => {
+    vi.useFakeTimers();
+    const undo = vi.fn();
+    await open("Saved: Wet", { label: "Undo", onPress: undo });
+    await act(async () => { button("Dismiss")!.props.onPress(); });
+    expect(button("Undo")).toBeDefined();
+    await act(async () => { vi.advanceTimersByTime(350); });
+    await act(async () => { button("Dismiss")!.props.onPress(); });
+    expect(renderer!.root.findAllByType("AnimatedView" as React.ElementType)).toHaveLength(0);
+    expect(undo).not.toHaveBeenCalled();
+    // The × and Undo in the same turn: only the first counts, and the entry stays.
+    await act(async () => { show("Saved: Wet", { label: "Undo", onPress: undo }); await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { vi.advanceTimersByTime(350); });
+    const [close, tap] = [button("Dismiss")!, button("Undo")!];
+    await act(async () => { close.props.onPress(); tap.props.onPress(); });
+    expect(undo).not.toHaveBeenCalled();
+  });
+  it("keeps the toast that comes after the one dismissed", async () => {
+    vi.useFakeTimers();
+    await open("Saved: Wet", { label: "Undo", onPress() {} });
+    await act(async () => { vi.advanceTimersByTime(350); });
+    const close = button("Dismiss")!;
+    await act(async () => { show("Undone."); await Promise.resolve(); });
+    await act(async () => { close.props.onPress(); });
+    expect(renderer!.root.findAllByType("Text" as React.ElementType).map(n => n.props.children)).toContain("Undone.");
+  });
+  describe("swiping it away", () => {
+    const pan = () => box().props.panConfig;
+    const gesture = (dx: number, dy: number, vx = 0, vy = 0) => ({ dx, dy, vx, vy });
+    afterEach(() => { mock.reduced = false; });
+    it("starts on a move down or to either side past the slop, taking the touch from Undo, and never on a move up", async () => {
+      await open("Saved: Wet", { label: "Undo", onPress() {} });
+      const starts = (dx: number, dy: number) => [pan().onMoveShouldSetPanResponderCapture({}, gesture(dx, dy)), pan().onMoveShouldSetPanResponder({}, gesture(dx, dy))];
+      expect(starts(0, 4)).toEqual([false, false]);
+      expect(starts(0, 12)).toEqual([true, true]);
+      expect(starts(-14, 0)).toEqual([true, true]);
+      expect(starts(14, 0)).toEqual([true, true]);
+      expect(starts(0, -40)).toEqual([false, false]);
+      expect(pan().onPanResponderTerminationRequest()).toBe(false);
+    });
+    it("follows her finger, then sends it off and takes it away without running Undo", async () => {
+      vi.useFakeTimers();
+      const undo = vi.fn();
+      await open("Saved: Wet", { label: "Undo", onPress: undo });
+      await act(async () => { vi.advanceTimersByTime(350); });
+      await act(async () => { pan().onPanResponderMove({}, gesture(4, 30)); });
+      expect(box().props.style.transform[2].translateY.value).toBe(30);
+      expect(box().props.style.transform[1].translateX.value).toBe(0);
+      const late = button("Undo")!;
+      mock.timings = []; mock.ends = [];
+      await act(async () => { pan().onPanResponderRelease({}, gesture(4, 40)); });
+      // Down and out, fading as it goes.
+      expect(mock.timings).toEqual([expect.objectContaining({ toValue: 120, useNativeDriver: true }), expect.objectContaining({ toValue: 0, duration: 180, useNativeDriver: true })]);
+      // A tap already on its way finds nothing to run.
+      await act(async () => { late.props.onPress(); });
+      expect(undo).not.toHaveBeenCalled();
+      await act(async () => { mock.ends.at(-1)!({ finished: true }); });
+      expect(renderer!.root.findAllByType("AnimatedView" as React.ElementType)).toHaveLength(0);
+      expect(undo).not.toHaveBeenCalled();
+    });
+    it("goes off the side it was swiped to", async () => {
+      await open("Saved: Wet");
+      await act(async () => { pan().onPanResponderMove({}, gesture(-50, 6)); });
+      expect(box().props.style.transform[1].translateX.value).toBe(-50);
+      expect(box().props.style.transform[2].translateY.value).toBe(0);
+      mock.timings = [];
+      await act(async () => { pan().onPanResponderRelease({}, gesture(-90, 6)); });
+      expect(mock.timings[0]).toMatchObject({ toValue: -480 });
+    });
+    it("settles back where it was from a short swipe, still offering Undo", async () => {
+      await open("Saved: Wet", { label: "Undo", onPress() {} });
+      mock.timings = []; mock.ends = [];
+      await act(async () => { pan().onPanResponderRelease({}, gesture(0, 20)); });
+      expect(mock.timings.map((one) => one.toValue)).toEqual([0, 0]);
+      await act(async () => { mock.ends.forEach((end) => end?.({ finished: true })); });
+      expect(button("Undo")).toBeDefined();
+    });
+    it("stays put with Reduce Motion, and fades away instead", async () => {
+      mock.reduced = true;
+      await open("Saved: Wet", { label: "Undo", onPress() {} });
+      expect(box().props.style.transform).toEqual([]);
+      await act(async () => { pan().onPanResponderMove({}, gesture(0, 40)); });
+      mock.timings = []; mock.ends = [];
+      await act(async () => { pan().onPanResponderRelease({}, gesture(0, 40)); });
+      expect(mock.timings).toEqual([expect.objectContaining({ toValue: 0, duration: 180 })]);
+      await act(async () => { mock.ends.at(-1)!({ finished: true }); });
+      expect(renderer!.root.findAllByType("AnimatedView" as React.ElementType)).toHaveLength(0);
+    });
   });
   it("runs each action on its own tap, after the same settle as Undo", async () => {
     vi.useFakeTimers();

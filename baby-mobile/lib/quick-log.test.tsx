@@ -13,7 +13,7 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, KeyboardAvoidingView: "KeyboardAvoidingView", Modal: "Modal",
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667, width: scope.width }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
-  Alert: { alert() {} },
+  Alert: { alert() {} }, Keyboard: { dismiss: () => scope.taps.push("keyboard away") },
   AccessibilityInfo: { isScreenReaderEnabled: () => scope.readerAnswer ?? Promise.resolve(scope.reader), announceForAccessibility: (text: string) => scope.announced.push(text) },
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start(done?: (result: { finished: boolean }) => void) { done?.({ finished: true }); } }) },
 }));
@@ -1409,7 +1409,8 @@ describe("the running-sleep card", () => {
     expect(undo.props.style).toMatchObject({ minHeight: quickTarget, minWidth: quickTarget });
     // A long time wraps under Undo rather than leaving the card, and a full clearance stays between them.
     expect(undo.parent!.props.style).toMatchObject({ flexWrap: "wrap", gap: 16 });
-    scope.fontScale = 1;
+    // At 100% on a phone wide enough for one row (a Pro Max), it's one row again.
+    scope.fontScale = 1; scope.width = 440;
     await refresh();
     expect(target("Undo Sleep started")!.parent!.findAll((n) => n === target("Saved: Sleep started"))).toHaveLength(1);
   });
@@ -1636,6 +1637,64 @@ describe("Undo that can't be hit by accident", () => {
     expect(pendingRecords(b.state)).toEqual([]);
   });
 
+  it("takes what saved away from its ×, keeping the entry, and ignores the second tap of a double tap", async () => {
+    scope.settle = 350;
+    const b = setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Both");
+    expect(target("Dismiss")!.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Dismiss" });
+    await press("Dismiss");
+    expect(target("Undo Both sides")).toBeDefined();
+    await act(async () => { vi.advanceTimersByTime(350); });
+    await press("Dismiss");
+    expect(target("Undo Both sides")).toBeUndefined();
+    expect(target("Dismiss")).toBeUndefined();
+    // Only the row went: the feed is saved, and nothing was taken back.
+    expect(pendingRecords(b.state)).toHaveLength(1);
+    expect(b.state.outbox.map((m) => m.type)).toEqual(["save"]);
+  });
+  it("keeps what she was writing when she dismisses a diaper mid-note, and puts the keyboard away", async () => {
+    const b = setup();
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    const note = renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
+    await act(async () => { note.props.onFocus(); note.props.onChangeText("After the bath"); });
+    await press("Dismiss");
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(target("Undo Poo")).toBeUndefined();
+    expect(scope.taps).toContain("keyboard away");
+    expect(pendingRecords(b.state)).toHaveLength(1);
+    expect(pendingRecords(b.state)[0].body).toBe("After the bath");
+  });
+  it("puts the × after Undo, a full clearance from it, where one row fits; elsewhere it's up with the words, over the time and Undo", async () => {
+    scope.width = 440;
+    setup();
+    await mount();
+    await press("Diaper");
+    await touchAt(40);
+    await press("Pee");
+    let close = target("Dismiss")!, row = close.parent!;
+    expect(row.children.at(-1)).toBe(close);
+    expect(row.children.at(-2)).toBe(undoNode());
+    expect(close.props.style).toMatchObject({ width: 44, minHeight: quickTarget });
+    expect(close.props.style.marginLeft + row.props.style.gap).toBeGreaterThanOrEqual(16);
+    // A 390 pt phone: the words keep their width, and the × doesn't sit beside Undo.
+    await act(async () => renderer!.unmount());
+    scope.width = 390;
+    setup();
+    await mount();
+    await press("Diaper");
+    await touchAt(40);
+    await press("Pee");
+    close = target("Dismiss")!;
+    expect(close.parent!.findAll((n) => n === target("Saved: Pee"))).toHaveLength(1);
+    expect(close.parent!.findAll((n) => n === undoNode())).toHaveLength(0);
+    expect(close.props.style.marginLeft).toBeUndefined();
+    expect(undoNode().parent!.props.style).toMatchObject({ flexWrap: "wrap", gap: 16 });
+  });
+
   it("after Done tapped on the right, puts Undo on the left of the row, away from where Done was", async () => {
     await running();
     expect(target("Done")).toBeDefined();
@@ -1673,13 +1732,16 @@ describe("Undo that can't be hit by accident", () => {
   });
 
   it("after a tap on the left half, keeps Undo on the right, with the time chip 16 pt clear of it and no reach toward it", async () => {
+    scope.width = 440;
     setup();
     await mount();
     await press("Diaper");
     await touchAt(40);
     await press("Pee");
     const undo = undoNode(), row = undo.parent!, chip = target("Change time")!;
-    expect(row.children.at(-1)).toBe(undo);
+    // Undo ends the row's choices; only the × comes after it.
+    expect(row.children.at(-2)).toBe(undo);
+    expect(row.children.at(-1)).toBe(target("Dismiss"));
     expect(chip.props.hitSlop).toEqual({ top: 8, bottom: 8, left: 8, right: 0 });
     expect(undo.props.style.marginLeft + row.props.style.gap).toBeGreaterThanOrEqual(16);
   });
@@ -1876,6 +1938,7 @@ describe("nothing on the saved row answers the second tap of a double tap", () =
   });
 
   it("keeps Undo a full clearance from the words after Done, with no time on the row, on either side", async () => {
+    scope.width = 440;
     await running();
     await touchAt(40);
     await press("Done");
