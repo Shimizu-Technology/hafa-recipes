@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("expo-file-system", () => ({}));
 vi.mock("expo-file-system/legacy", () => ({}));
 vi.mock("expo-crypto", () => ({}));
 import { persistedCache } from "./device-vault";

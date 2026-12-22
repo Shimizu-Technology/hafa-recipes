@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("expo-file-system", () => ({}));
 vi.mock("expo-file-system/legacy", () => ({}));
 vi.mock("expo-crypto", () => ({}));
 import { persistedCache } from "./device-vault";
@@ -86,11 +87,16 @@ describe("where a family save lives", () => {
     vi.resetModules();
     const held = new Map<string, string>(), disk = new Map<string, string>();
     vi.doMock("react-native", () => ({ Platform: { OS: "ios" } }));
+    vi.doMock("expo-file-system", () => ({
+      File: class {
+        constructor(readonly uri: string) {}
+        async bytes() { return new TextEncoder().encode(disk.get(this.uri)!); }
+      },
+    }));
     vi.doMock("expo-file-system/legacy", () => ({
       documentDirectory: "file:///docs/",
       makeDirectoryAsync: async () => undefined,
       writeAsStringAsync: async (name: string, value: string) => { disk.set(name, value); },
-      readAsStringAsync: async (name: string) => disk.get(name)!,
       deleteAsync: async (name: string) => { for (const key of [...disk.keys()]) if (key.startsWith(name)) disk.delete(key); },
     }));
     vi.doMock("expo-crypto", () => {
@@ -117,22 +123,28 @@ describe("where a family save lives", () => {
     await make().clear();
     expect(disk.size).toBe(0);
     expect(held.size).toBe(0);
-    vi.doUnmock("react-native"); vi.doUnmock("expo-file-system/legacy"); vi.doUnmock("expo-crypto");
+    vi.doUnmock("react-native"); vi.doUnmock("expo-file-system"); vi.doUnmock("expo-file-system/legacy"); vi.doUnmock("expo-crypto");
   });
 });
 describe("opening the vault after a reinstall (F4)", () => {
-  async function phone(info: (name: string) => Promise<{ exists?: boolean }>) {
+  async function phone(info: (name: string) => Promise<{ exists?: boolean }>, locked = () => false) {
     vi.resetModules();
     const held = new Map<string, string>(), disk = new Map<string, string>();
     vi.doMock("react-native", () => ({ Platform: { OS: "ios" } }));
+    vi.doMock("expo-file-system", () => ({
+      File: class {
+        constructor(readonly uri: string) {}
+        async bytes() {
+          if (locked()) throw Error("Protected data is unavailable");
+          if (!disk.has(this.uri)) throw Error("File does not exist");
+          return new TextEncoder().encode(disk.get(this.uri)!);
+        }
+      },
+    }));
     vi.doMock("expo-file-system/legacy", () => ({
       documentDirectory: "file:///var/mobile/Containers/Data/Application/ABC/Documents/",
       makeDirectoryAsync: async () => undefined,
       writeAsStringAsync: async (name: string, value: string) => { disk.set(name, value); },
-      readAsStringAsync: async (name: string) => {
-        if (!disk.has(name)) throw Error(`Call to function 'FileSystem.readAsStringAsync' has been rejected.\n→ Caused by: FileNotExistsException: File '${name}' does not exist`);
-        return disk.get(name)!;
-      },
       getInfoAsync: info,
       deleteAsync: async (name: string) => { for (const key of [...disk.keys()]) if (key.startsWith(name)) disk.delete(key); },
     }));
@@ -167,6 +179,18 @@ describe("opening the vault after a reinstall (F4)", () => {
     p.disk.clear();
     gone = true;
     await expect(p.openDeviceVault(p.make())).rejects.toThrow(p.vaultProblem);
+  });
+  it("keeps the outbox when a protected read is denied until unlock", async () => {
+    let locked = false;
+    const p = await phone(async () => ({ exists: true }), () => locked);
+    const state = { records: [], outbox: [{ id: "unsent" }] };
+    await p.make().write(state);
+    const saved = new Map(p.disk);
+    locked = true;
+    await expect(p.openDeviceVault(p.make())).rejects.toThrow(p.vaultProblem);
+    expect(p.disk).toEqual(saved);
+    locked = false;
+    expect(await p.openDeviceVault(p.make())).toEqual(state);
   });
   it("says what happened in plain words, never the native error or a file path, and keeps what's saved", async () => {
     const p = await phone(async () => { throw Error("Call to function 'FileSystem.getInfoAsync' has been rejected."); });

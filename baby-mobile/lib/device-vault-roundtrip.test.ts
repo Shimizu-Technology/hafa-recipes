@@ -2,10 +2,18 @@ import { randomUUID, type webcrypto } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 const disk = vi.hoisted(() => new Map<string, string>());
+vi.mock("expo-file-system", () => ({
+  File: class {
+    constructor(readonly uri: string) {}
+    async bytes() {
+      if (!disk.has(this.uri)) throw Error("Missing section");
+      return new TextEncoder().encode(disk.get(this.uri)!);
+    }
+  },
+}));
 vi.mock("expo-file-system/legacy", () => ({
   documentDirectory: "file:///docs/",
   makeDirectoryAsync: async () => undefined,
-  readAsStringAsync: async (name: string) => { if (!disk.has(name)) throw Error("Missing section"); return disk.get(name)!; },
   writeAsStringAsync: async (name: string, value: string) => { disk.set(name, value); },
   deleteAsync: async (name: string) => { for (const key of disk.keys()) if (key.startsWith(name)) disk.delete(key); },
 }));
