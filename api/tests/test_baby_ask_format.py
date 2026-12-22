@@ -20,7 +20,12 @@ from app.domains.baby.ask_safety import (
     MOVEMENT_WARNING,
     cant_answer,
 )
-from app.domains.baby.ask_v2 import checked_answer_reply, publish_draft, published_answer
+from app.domains.baby.ask_v2 import (
+    checked_answer_reply,
+    checked_old_answer_reply,
+    publish_draft,
+    published_answer,
+)
 from app.domains.baby.provider import AnswerOutput
 from tests.test_baby_ask_safety import published_formula_answer
 
@@ -268,6 +273,32 @@ def test_fallback_still_checks_all_views_of_a_previously_eligible_layout(monkeyp
 def test_dose_exposed_by_underscore_removal_still_refuses():
     reply = publish("Check __10__mL or re__check__.")
     assert reply["message"] == cant_answer(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["v2", "legacy"])
+@pytest.mark.parametrize(("draft", "plain", "refused"), [
+    ("Bring<br>a change of cl<strong>o</strong><i>t</i><em>h</em><span>e</span><b>s</b>.",
+     "Bring a change of clothes.", False),
+    ("Give her 5<br>mL of Tylenol.", "Give her 5 mL of Tylenol.", True),
+    ("<p>Give</p><div>her 5</div><div>mL of Tylenol.</div>", "Give her 5 mL of Tylenol.", True),
+])
+async def test_html_boundaries_in_the_checked_reply(monkeypatch, legacy, draft, plain, refused):
+    seen = []
+
+    async def check(_provider, _question, text, **_options):
+        seen.append(text)
+        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+
+    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    question = "What did I save?"
+    output = AnswerOutput(message=draft)
+    if legacy:
+        reply = await checked_old_answer_reply(None, question, output, child_names=("Juniper",))
+    else:
+        reply = await checked_answer_reply(None, question, output, tools_for(), rich=True)
+    assert reply["message"] == (cant_answer(DOSE_REFUSAL) if refused else plain)
+    assert "rich_message" not in reply
+    assert seen == ([] if refused else [plain])
 
 
 @pytest.mark.parametrize("markup", [
