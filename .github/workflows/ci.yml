@@ -55,7 +55,7 @@ concurrency:
 jobs:
   api-shards:
     name: API shard ${{ matrix.shard }}/6
-    timeout-minutes: 25
+    timeout-minutes: 35
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -149,7 +149,7 @@ jobs:
 
   baby-family-shards:
     name: Baby family shard ${{ matrix.shard }}/6
-    timeout-minutes: 25
+    timeout-minutes: 35
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

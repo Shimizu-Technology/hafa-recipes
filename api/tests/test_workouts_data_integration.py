@@ -77,6 +77,16 @@ def user(identifier="owner"):
     )
 
 
+async def db_override(request: Request):
+    # FastAPI caches dependency callables, so keep the session factory on the test app.
+    async with request.app.state.test_sessions() as db:
+        yield db
+
+
+async def auth_override(request: Request):
+    return user(request.headers.get("X-Test-User", "owner"))
+
+
 @pytest.fixture
 async def data_api(monkeypatch):
     require_disposable_test_database(DATABASE_URL)
@@ -98,14 +108,7 @@ async def data_api(monkeypatch):
         await db.commit()
     app = FastAPI()
     app.include_router(router)
-
-    async def db_override():
-        async with sessions() as db:
-            yield db
-
-    async def auth_override(request: Request):
-        return user(request.headers.get("X-Test-User", "owner"))
-
+    app.state.test_sessions = sessions
     app.dependency_overrides[get_db] = db_override
     app.dependency_overrides[get_current_user] = auth_override
     monkeypatch.setattr(security, "get_settings", settings)

@@ -98,13 +98,13 @@ async def test_overlap_and_a_gap_during_sending(monitor):
     try:
         await asyncio.wait_for(started.wait(), 2)
         async with monitor.api.sessions.begin() as db:
-            record = await db.get(spend.SpendDay, day, with_for_update=True)
+            record = await db.get(spend.SpendDay, day, with_for_update={"nowait": True})
             record.unpriced_count = 1
             db.add(spend.SpendAttempt(
                 attempt_id=uuid4(), chst_day=day, dispatched_at=monitor.now - timedelta(minutes=5),
                 lease_until=monitor.now - timedelta(minutes=1), capability="coach", model="test",
             ))
-        overlap = await monitor.api.client.post(PATH, headers=AUTH)
+        overlap = await asyncio.wait_for(monitor.api.client.post(PATH, headers=AUTH), 7)
         snapshot = overlap.json()["days"][0]
         assert overlap.status_code == 200
         assert snapshot["delivery"] == "sending"
@@ -112,7 +112,7 @@ async def test_overlap_and_a_gap_during_sending(monitor):
         assert snapshot["incomplete"] is True
     finally:
         release.set()
-        completed = await initial
+        completed = await asyncio.wait_for(initial, 7)
     assert completed.headers["Cache-Control"] == "no-store"
     report = completed.json()["days"][0]
     assert report["delivery"] == "sent"
@@ -243,30 +243,42 @@ async def test_locked_crossed_day_delivers_or_reports_timeout(monitor, hold_unti
         return httpx.Response(200, json={"id": "provider-id"})
 
     monitor.transport(send)
-    async with monitor.api.sessions.begin() as dispatch:
-        await dispatch.get(spend.SpendDay, day, with_for_update=True)
-        blocker = await dispatch.scalar(text("SELECT pg_backend_pid()"))
-        request = asyncio.create_task(monitor.api.client.post(PATH, headers=AUTH))
-        async with monitor.api.sessions() as probe, asyncio.timeout(3):
-            while not request.done() and not await probe.scalar(text("""
-                SELECT EXISTS (
-                    SELECT 1 FROM pg_stat_activity WHERE :blocker = ANY(pg_blocking_pids(pid))
-                )
-            """), {"blocker": blocker}):
-                await asyncio.sleep(0.01)
-        if hold_until_timeout:
-            response = await asyncio.wait_for(request, 7)
+    # Drain the request before fixture teardown even if observing the lock fails.
+    async with asyncio.TaskGroup() as tasks:
+        async with monitor.api.sessions.begin() as dispatch:
+            await dispatch.get(spend.SpendDay, day, with_for_update=True)
+            blocker = await dispatch.scalar(text("SELECT pg_backend_pid()"))
+            request = tasks.create_task(monitor.api.client.post(PATH, headers=AUTH))
+            blocked = False
+            async with asyncio.timeout(3):
+                while not request.done():
+                    # End each probe transaction so newly connected backends are visible.
+                    async with monitor.api.sessions() as probe:
+                        blocked = await probe.scalar(text("""
+                            SELECT EXISTS (
+                                SELECT 1 FROM pg_stat_activity WHERE :blocker = ANY(pg_blocking_pids(pid))
+                            )
+                        """), {"blocker": blocker})
+                    if blocked:
+                        break
+                    await asyncio.sleep(0.01)
+            assert blocked, "Spend check did not wait on the locked day"
+            if hold_until_timeout:
+                response = await asyncio.wait_for(request, 7)
+        if not hold_until_timeout:
+            response = await asyncio.wait_for(request, 3)
     if hold_until_timeout:
         assert response.status_code == 503
         assert response.json()["mail_failures"] == [{"chst_day": day.isoformat(), "code": "CLAIM_LOCK_TIMEOUT"}]
         assert not sends
-        async with monitor.api.sessions() as db:
-            assert await db.get(spend.SpendCheckState, spend_check.LAST_SUCCESS) is None
     else:
-        response = await asyncio.wait_for(request, 3)
         assert response.status_code == 200
         assert response.json()["days"][0]["delivery"] == "sent"
         assert sends == [f"spend:{day}:crossed"]
+    async with monitor.api.sessions() as db:
+        assert await db.get(spend.SpendDay, day, with_for_update={"nowait": True}) is not None
+        if hold_until_timeout:
+            assert await db.get(spend.SpendCheckState, spend_check.LAST_SUCCESS) is None
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
@@ -466,6 +478,7 @@ async def test_locked_sentry_marker_day_keeps_checkpoint_and_other_due_day_sends
     assert days[locked.isoformat()]["marker_gap"] is False
     assert days[healthy.isoformat()]["delivery"] == "sent"
     async with monitor.api.sessions() as db:
+        assert await db.get(spend.SpendDay, locked, with_for_update={"nowait": True}) is not None
         for name in (spend_sentry.CHECKPOINT, spend_check.LAST_SUCCESS):
             assert (await db.get(spend.SpendCheckState, name)).recorded_at == checkpoint
         assert (await db.get(spend_check.SpendDelivery, healthy)).provider_id == "healthy-delivery"
