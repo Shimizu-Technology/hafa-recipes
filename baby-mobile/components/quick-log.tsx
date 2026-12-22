@@ -268,7 +268,9 @@ export function sendDraft(draft: Draft, write: (text: string) => unknown, auto =
     .then((result) => result !== false, () => false)
     .then((kept) => {
       if (draft.writing?.done === done) draft.writing = undefined;
-      if (draft.gen !== gen) return draft.writing ? draft.writing.done : !draftUnsent(draft);
+      // Taken over: as the newer write answers, or, with none on its way (the box was reset), failed only if what's in
+      // the box now is what failed. Anything else is still to be written, by whoever waited on this.
+      if (draft.gen !== gen) return draft.writing ? draft.writing.done : draft.failed !== draft.text.trim();
       if (kept) Object.assign(draft, { sent: text, failed: undefined });
       else draft.failed = text;
       return kept;
@@ -359,7 +361,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
      * What she types in the note and texture note. Kept here, not in `Follow`, so it outlives another panel opening (which
      * hides `Follow`), and so this row knows whether anything is unsent: while it is, the row neither fades nor goes.
      */
-    drafts = useRef({ note: newDraft(""), texture: newDraft(textureNote ?? "") }).current,
+    drafts = useRef({ note: newDraft(""), texture: newDraft((textureNote ?? "").trim()) }).current,
     [noteText, setNoteText] = useState(""), [textureText, setTextureText] = useState(textureNote ?? ""),
     [unsent, setUnsent] = useState(false),
     writes = useRef({ onNote, onTextureNote }),
@@ -502,8 +504,8 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     tap();
     // What she wrote is written first, so Edit opens on it, but never after more than `fixWait`.
     let waited: ReturnType<typeof setTimeout> | undefined;
-    const written = letGo().catch(() => { /* Edit still opens, on what's there. */ });
-    await Promise.race([written, new Promise<void>((done) => {
+    const written = letGo().catch(() => undefined /* Edit still opens, on what's there. */);
+    const outcome = await Promise.race([written, new Promise<void>((done) => {
       waited = setTimeout(done, fixWait);
       stopFix.current = () => { clearTimeout(waited); done(); };
     })]);
@@ -512,6 +514,10 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     opening.current = false;
     // She undid it or dismissed it while it was being written, or the row is gone: there's nothing here to fix.
     if (undone.current || dismissed.current || gone.current) return;
+    // What she wrote couldn't be kept, and its toast said so: the row stays, open, with her words in it, for her to try
+    // again (Tap to fix, Done or ×), rather than Edit opening without them. Only a write that never answered (`fixWait`)
+    // lets Edit open anyway.
+    if (outcome === false) return;
     // What she changes in Edit, photos too, isn't this row's to undo: its Undo goes as she leaves, so coming back can't delete it.
     fixed.current = true;
     onGone();
@@ -556,9 +562,10 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
       // Her × sends what's there itself; a box losing focus as it puts the keyboard away doesn't send it again. Done, her
       // own ask, tries again words that just failed; a blur alone doesn't, so one failure is one toast.
       onNoteDone={(asked) => { if (!dismissed.current) void flush(!asked); }}
-      onTextureLeft={() => { resetDraft(drafts.texture, ""); setTextureText(""); review(); }}
-      onTexture={(value) => { onTexture?.(value); touch(); }}
-      onColor={(value) => { onColor(value); touch(); }}
+      // While her × is keeping what's here, the colour and texture hold still, as the time and Undo do.
+      onTextureLeft={() => { if (dismissed.current) return; resetDraft(drafts.texture, ""); setTextureText(""); review(); }}
+      onTexture={(value) => { if (dismissed.current) return; onTexture?.(value); touch(); }}
+      onColor={(value) => { if (dismissed.current) return; onColor(value); touch(); }}
       onPhoto={photos && saved.recordId ? () => openFix() : undefined} />}
   </Animated.View>;
 }

@@ -2442,6 +2442,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     }
     it("closes with the note as she left it when she empties it while it writes, then taps × (Neon round 5)", async () => {
       const { b, commit } = await typed();
+      blurLater();
       slowFirst(b, commit, 1000);
       await act(async () => { note().props.onBlur(); await vi.advanceTimersByTimeAsync(10); });
       await act(async () => note().props.onChangeText(""));
@@ -2462,6 +2463,7 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     });
     it("writes an emptied note after an older one landed and the newer failed (Neon round 5)", async () => {
       const { b, commit } = await typed();
+      blurLater();
       // "seedy" lands slowly; the change after it can't be kept.
       let line: Promise<unknown> = Promise.resolve(), n = 0;
       b.commit.mockImplementation((change: (state: DeviceState) => DeviceState) => {
@@ -2481,17 +2483,52 @@ describe("round 5: what leaving, Undo and fixing send", () => {
       expect(row().props.pointerEvents).toBe("none");
       expect(pendingRecords(b.state)[0].body).toBe("");
     });
-    it("says once that a note it couldn't keep wasn't kept when Tap to fix opens Edit from the dock (Neon round 5)", async () => {
-      // In the dock the row goes as Edit opens, rather than fading in its place.
+    it.each(["Saved: Poo", "Add photo"])("stays open with her note when %s can't keep it first, says so once, and opens Edit on a retry (Neon rounds 5 and 6)", async (label) => {
+      // In the dock the row would go as Edit opens, rather than fading in its place.
       scope.thumbReach = true;
-      const { b } = await typed();
+      vi.mocked(router.push).mockClear();
+      const { b, commit } = await typed();
       await act(async () => { await vi.advanceTimersByTimeAsync(400); });
       b.commit.mockImplementation(async () => { throw new Error("The phone is locked."); });
       scope.toast.mockClear();
-      await act(async () => { target("Saved: Poo")!.props.onPress(); await vi.advanceTimersByTimeAsync(3500); });
-      expect(router.push).toHaveBeenCalledTimes(1);
+      await act(async () => { target(label)!.props.onPress(); await vi.advanceTimersByTimeAsync(3500); });
+      expect(router.push).not.toHaveBeenCalled();
       expect(b.commit).toHaveBeenCalledTimes(1);
       expect(scope.toast).toHaveBeenCalledTimes(1);
+      expect(note().props.value).toBe("seedy");
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(target(label)).toBeDefined();
+      // The phone can keep it now: the next tap writes it, then opens Edit.
+      b.commit.mockImplementation(commit);
+      await act(async () => { target(label)!.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
+      expect(router.push).toHaveBeenCalledTimes(1);
+      expect(pendingRecords(b.state)[0].body).toBe("seedy");
+    });
+    it("writes a texture note typed after Other was tapped off and on while × was writing (Neon round 6)", async () => {
+      const b = setup(), commit = b.commit.getMockImplementation()!;
+      blurLater();
+      await mount();
+      await press("Diaper");
+      await press("Poo");
+      const texture = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.accessibilityLabel === "Texture")[0];
+      const other = () => texture().findAll((n) => String(n.type) === "Pressable").find((n) => n.props.accessibilityLabel === "Other")!;
+      const box = () => renderer!.root.findAll((n) => String(n.type) === "TextInput" && n.props.accessibilityLabel === "Texture note")[0];
+      await act(async () => other().props.onPress());
+      await refresh();
+      await act(async () => { box().props.onFocus(); box().props.onChangeText("lumpy"); });
+      slowFirst(b, commit, 1000);
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(10); });
+      // Other off, then on again, while "lumpy" writes; then other words.
+      await act(async () => other().props.onPress());
+      await refresh();
+      if (!box()) { await act(async () => other().props.onPress()); await refresh(); }
+      await act(async () => box().props.onChangeText("mucusy"));
+      scope.toast.mockClear();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      await refresh();
+      // It went with what she last wrote, or it stayed and said why: never quietly neither.
+      expect(row().props.pointerEvents).toBe("none");
+      expect(pendingRecords(b.state)[0].data).toMatchObject({ texture: "other", texture_note: "mucusy" });
     });
     it("fades as usual once another panel has come and gone over a note box she'd only focused (Neon round 4)", async () => {
       setup();
@@ -3525,6 +3562,20 @@ describe("what she types on a saved row (Draft)", () => {
     void sendDraft(draft, write);
     await Promise.resolve(); await Promise.resolve();
     expect(writes).toEqual(["seedy", "seedy, then runny", ""]);
+  });
+  it("lets what waited on a write from before a reset go on to the new words, rather than call them failed (Neon round 6)", async () => {
+    const draft = newDraft("");
+    let answer!: (kept: boolean) => void;
+    draft.text = "lumpy";
+    const stale = sendDraft(draft, () => new Promise<boolean>((done) => { answer = done; }));
+    await Promise.resolve(); await Promise.resolve();
+    resetDraft(draft, "");
+    draft.text = "mucusy";
+    answer(false);
+    // Not failed: "mucusy" was never tried. Still unsent, for the next round to write.
+    expect(await stale).toBe(true);
+    expect(draftUnsent(draft)).toBe(true);
+    expect(draft.failed).toBeUndefined();
   });
   it("ignores a write from before the box was reset or the write was given up on", async () => {
     const draft = newDraft("");
