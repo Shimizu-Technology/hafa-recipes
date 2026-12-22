@@ -8,6 +8,7 @@ import {
   InputAccessoryView,
   Keyboard,
   KeyboardAvoidingView,
+  PanResponder,
   RefreshControl,
   Platform,
   Pressable,
@@ -18,6 +19,7 @@ import {
   useColorScheme,
   useWindowDimensions,
   type GestureResponderEvent,
+  type PanResponderGestureState,
   type PressableProps,
   type TextInputProps,
   type TextStyle,
@@ -1302,6 +1304,23 @@ export function Row({
 }
 /** Undo ignores taps for this long after it appears, so the second tap of a double tap can't land on it. */
 export const undoSettle = 350;
+/** How far a finger goes on a toast before it's a swipe rather than a tap, down or to either side. Up starts nothing. */
+const swipeSlop = 10;
+const swipeStarts = ({ dx, dy }: Pick<PanResponderGestureState, "dx" | "dy">) => Math.abs(dx) > swipeSlop || dy > swipeSlop;
+/** Faster than this back toward where it started (points per ms) is a flick back, which keeps the toast. */
+const flickBack = 0.1;
+/**
+ * Whether a swipe that let go sends the toast away: far enough or fast enough, down or to the side it went, and not
+ * flicked back the other way as she let go. Short of that it settles back where it was. Up never does. A finger that
+ * stops before lifting has a little speed either way, so only a real flick back counts.
+ */
+export function swipesAway({ dx, dy, vx, vy }: Pick<PanResponderGestureState, "dx" | "dy" | "vx" | "vy">) {
+  if (Math.abs(dx) > Math.abs(dy)) {
+    const onward = Math.sign(dx) * vx;
+    return onward > -flickBack && (Math.abs(dx) > 72 || (Math.abs(dx) > 24 && onward > 0.6));
+  }
+  return vy > -flickBack && (dy > 32 || (dy > 16 && vy > 0.5));
+}
 export interface ToastAction {
   label: string;
   onPress: () => void | Promise<void>;
@@ -1352,8 +1371,55 @@ export function ToastProvider({ children }: PropsWithChildren) {
     spend = (key: number, at: number) => setSpent((now) => [...now.filter((one) => one.startsWith(`${key}:`)), `${key}:${at}`]),
     live = (toast?.actions ?? []).map((one, at) => !spent.includes(`${toast!.key}:${at}`) && !(one.until && one.until <= Date.now()) ? one : undefined),
     two = (toast?.actions.length ?? 0) > 1;
-  const showing = useRef(toast);
+  const showing = useRef(toast), dragX = useRef(new Animated.Value(0)).current, dragY = useRef(new Animated.Value(0)).current,
+    stillNow = useRef(still),
+    /** The toast a swipe started on. One shown mid-swipe isn't moved or sent away by it, and keeps its own settle. */
+    grabbed = useRef<number | undefined>(undefined),
+    /** The timer that clears the toast by itself, so a swipe that sends it away can stop it. */
+    hide = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   showing.current = toast;
+  stillNow.current = still;
+  /**
+   * Swiping it down or to the side sends it away; nothing it offers runs. A move past the slop takes the touch from
+   * whatever it started on, so a swipe that starts on Undo can't undo. It follows her finger, but with Reduce Motion
+   * it stays put and fades. The toast floats over the page, so a scroll under it never sees these touches.
+   */
+  const swipe = useMemo(() => {
+    // With Reduce Motion it never moved, so there's nothing to put back.
+    const back = () => stillNow.current || [dragX, dragY].forEach((value) => Animated.timing(value, { toValue: 0, duration: 160, easing: easeOut, useNativeDriver: true }).start());
+    return PanResponder.create({
+      onMoveShouldSetPanResponderCapture: (_, gesture) => swipeStarts(gesture),
+      onMoveShouldSetPanResponder: (_, gesture) => swipeStarts(gesture),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => { grabbed.current = showing.current?.key; },
+      onPanResponderMove: (_, { dx, dy }) => {
+        if (stillNow.current || grabbed.current === undefined || showing.current?.key !== grabbed.current) return;
+        dragX.setValue(Math.abs(dx) > Math.abs(dy) ? dx : 0);
+        dragY.setValue(Math.abs(dx) > Math.abs(dy) ? 0 : Math.max(0, dy));
+      },
+      onPanResponderRelease: (_, gesture) => {
+        const key = grabbed.current;
+        grabbed.current = undefined;
+        // The toast it started on has gone, and any shown since stays where it is.
+        if (key === undefined || showing.current?.key !== key) return;
+        if (open.current !== key || !swipesAway(gesture)) return back();
+        // From here no action can run, a tap on its way finds nothing, and the timer can't start a fade of its own.
+        open.current = null;
+        clearTimeout(hide.current);
+        if (!stillNow.current) {
+          const sideways = Math.abs(gesture.dx) > Math.abs(gesture.dy);
+          Animated.timing(sideways ? dragX : dragY, { toValue: sideways ? Math.sign(gesture.dx) * 480 : 120, duration: 180, easing: easeOut, useNativeDriver: true }).start();
+        }
+        Animated.timing(enter, { toValue: 0, duration: 180, easing: easeOut, useNativeDriver: true }).start(() => close(key));
+      },
+      onPanResponderTerminate: () => {
+        const key = grabbed.current;
+        grabbed.current = undefined;
+        if (key !== undefined && showing.current?.key === key) back();
+      },
+    });
+  }, []);
+  useEffect(() => () => [enter, dragX, dragY].forEach((value) => value.stopAnimation()), []);
   useEffect(() => onHeldReleased(() => { showing.current?.actions.forEach((one, at) => { if (one.held) spend(showing.current!.key, at); }); }), []);
   useEffect(() => {
     if (!toast) return;
@@ -1364,16 +1430,17 @@ export function ToastProvider({ children }: PropsWithChildren) {
     if (!toast) return;
     // Rise 8pt and fade in quickly; with Reduce Motion only the fade remains. VoiceOver hears the
     // message, and an Undo stays much longer so it can be reached by swiping.
-    let timer: ReturnType<typeof setTimeout> | undefined,
-      active = true;
+    let active = true;
     enter.setValue(0);
+    dragX.setValue(0);
+    dragY.setValue(0);
     void Promise.all([AccessibilityInfo.isReduceMotionEnabled(), AccessibilityInfo.isScreenReaderEnabled()]).then(
       ([reduce, reader]) => {
         if (!active) return;
         setStill(reduce);
         if (reader) AccessibilityInfo.announceForAccessibility(toast.actions.length ? `${toast.message}. ${toast.actions.map((one) => one.label).join(" or ")} available.` : toast.message);
         Animated.timing(enter, { toValue: 1, duration: 200, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-        timer = setTimeout(
+        hide.current = setTimeout(
           () =>
             Animated.timing(enter, { toValue: 0, duration: 150, easing: easeOut, useNativeDriver: true }).start(
               () => close(toast.key)
@@ -1385,7 +1452,10 @@ export function ToastProvider({ children }: PropsWithChildren) {
     );
     return () => {
       active = false;
-      if (timer) clearTimeout(timer);
+      clearTimeout(hide.current);
+      hide.current = undefined;
+      // A fade or swipe still running on the toast that's going ends here; its own close finds a newer toast and leaves it.
+      [enter, dragX, dragY].forEach((value) => value.stopAnimation());
     };
   }, [toast]);
   function press(at: number) {
@@ -1396,11 +1466,27 @@ export function ToastProvider({ children }: PropsWithChildren) {
     close(toast.key);
     void action.onPress();
   }
+  /** The ×: it takes the toast away and runs nothing. It waits out the same settle as Undo, for a double tap's second tap. */
+  function dismiss() {
+    if (!toast || open.current !== toast.key || Date.now() - appeared.current < undoSettle) return;
+    close(toast.key);
+  }
+  // One action sits beside the words, with the × after it. Two, or one at large text, go on their own row under the
+  // words, and the × stays up with the words, so neither crowds an action.
+  const stacked = two || (!!toast?.actions.length && fontScale >= 1.5),
+    words = toast && <PressTarget style={{ flex: 1, paddingVertical: 9 }} onPress={() => close(toast.key)}>
+      <Text key={fontScale} maxFontSizeMultiplier={2} style={{ color: c.background, fontFamily: fonts.regular, fontSize: 15, lineHeight: 20 }}>
+        {toast.message}
+      </Text>
+    </PressTarget>;
   return (
     <ToastContext.Provider value={show.current}>
       {children}
       {!!toast && (
         <Animated.View
+          {...swipe.panHandlers}
+          // VoiceOver's escape (two-finger Z) from anywhere in it takes it away, as the × does.
+          onAccessibilityEscape={() => { if (open.current === toast.key) close(toast.key); }}
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
           style={{
@@ -1413,12 +1499,12 @@ export function ToastProvider({ children }: PropsWithChildren) {
             paddingLeft: 17,
             paddingRight: 8,
             borderRadius: radii.toast,
-            flexDirection: two ? "column" : "row",
-            alignItems: two ? "stretch" : "center",
-            gap: two ? 0 : 8,
+            flexDirection: stacked ? "column" : "row",
+            alignItems: stacked ? "stretch" : "center",
+            gap: stacked ? 0 : 8,
             minHeight: 56,
             opacity: enter,
-            transform: still ? [] : [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }],
+            transform: still ? [] : [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }, { translateX: dragX }, { translateY: dragY }],
             shadowColor: "#000",
             shadowOpacity: 0.16,
             shadowRadius: 14,
@@ -1426,19 +1512,30 @@ export function ToastProvider({ children }: PropsWithChildren) {
             elevation: 6,
           }}
         >
-          <PressTarget style={two ? { paddingVertical: 9, paddingRight: 9 } : { flex: 1, paddingVertical: 9 }} onPress={() => close(toast.key)}>
-            <Text key={fontScale} maxFontSizeMultiplier={2} style={{ color: c.background, fontFamily: fonts.regular, fontSize: 15, lineHeight: 20 }}>
-              {toast.message}
-            </Text>
-          </PressTarget>
+          {stacked ? <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>{words}<ToastClose onPress={dismiss} /></View> : words}
           {/* Two actions get their own row, end-aligned. One that stops working keeps its room there, so the other stays put. */}
           {two ? <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 4 }}>
             {toast.actions.map((one, at) => <ToastButton key={at} action={live[at]} placeholder={one} onPress={() => press(at)} />)}
-          </View> : live[0] && <ToastButton action={live[0]} onPress={() => press(0)} />}
+          </View> : live[0] && (stacked
+            ? <View style={{ flexDirection: "row", justifyContent: "flex-end" }}><ToastButton action={live[0]} onPress={() => press(0)} /></View>
+            : <ToastButton action={live[0]} onPress={() => press(0)} />)}
+          {!stacked && <ToastClose onPress={dismiss} />}
         </Animated.View>
       )}
     </ToastContext.Provider>
   );
+}
+/** Takes a toast away by hand, in the toast's own colours, as big a target as its actions. */
+function ToastClose({ onPress }: { onPress: () => void }) {
+  const c = useColors();
+  return <PressTarget
+    accessibilityRole="button"
+    accessibilityLabel="Dismiss"
+    onPress={onPress}
+    style={({ pressed: on }) => ({ width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", opacity: on ? 0.6 : 1 })}
+  >
+    <Icon name="close" size={20} color={c.background} />
+  </PressTarget>;
 }
 /** A toast's action. With no `action` it's an empty, hidden slot as wide as `placeholder`'s, for one gone from a row of two. */
 function ToastButton({ action, placeholder, onPress }: { action?: ToastAction; placeholder?: ToastAction; onPress: () => void }) {
