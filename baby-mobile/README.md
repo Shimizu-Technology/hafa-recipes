@@ -52,6 +52,10 @@ Reassess after dependency/navigation/signing changes. Web is a preview/export
 surface with memory-only state, not the supported release target.
 
 
+## plist:1253785 (2026-12-22)
+
+High plist advisory [GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp) (published 2026-11-06, flagged by npm audit on 2026-12-21): uncontrolled recursion in plist's binary property-list parser, range below 5.0.1. Our only copy is plist 3.1.1, reached as `@expo/config-plugins` -> `xcode` 4.0.0 -> `simple-plist` 1.3.1 -> `plist`. plist 3.1.1 has no binary parser (`parseBinary` arrived in 5.0.0), and `xcode` only calls `simple-plist` to read `.xccurrentversion` in CoreData models, which Baby doesn't have. No app code imports plist, simple-plist, bplist-parser or xcode, and `scripts/check-native-bundles.mjs` now fails if any of them reach a native bundle. npm's only suggested fixes are breaking major downgrades (expo-sharing 14.0.8 / expo-share-intent 3.2.3), and an override to plist 5 is ESM-only with breaking output changes. Accepted under the existing 2027-01-15 deadline with no lock change; the reviewed lock SHA-256 is unchanged. Remove when simple-plist or xcode moves to a fixed plist.
+
 ## expo-image-manipulator 57.0.23 (2026-12-11)
 
 Added so photos are made the size they're sent (2000 px, the API's own size, as JPEG) before they upload. The lock gains only `expo-image-manipulator` 57.0.23, the version Workouts already ships; its one dependency, `expo-image-loader`, was already in the tree. A fresh `npm audit --omit=dev` reports the same 8 reviewed advisories and nothing new, zero critical. Reviewed lock SHA-256: `d7bb80e1d85d584e1912c381a07165956961e88145a677d79171cf789bb56d23`. It's a native module, so it ships in a new build; Baby has no over-the-air path.
