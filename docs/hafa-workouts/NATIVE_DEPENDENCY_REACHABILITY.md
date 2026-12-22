@@ -837,3 +837,9 @@ audit reports 15 findings (12 moderate, 3 high, 0 critical). All of them are
 advisories already reviewed here, so the new packages add no advisory. The native
 bundle gate passes on a fresh all-platform export. The exceptions still expire on
 January 15, 2027. The reviewed lockfile SHA-256 is `0f1f3fe79e90e5719ce01403c9f5d3dae5b834c1c00a80237a8e04ba38eb4fc3`.
+
+### plist:1253785 (2026-12-22)
+
+High plist advisory [GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp): uncontrolled recursion in plist's binary property-list parser, range below 5.0.1. npm audit began flagging it on 2026-12-21. Our only copy is plist 3.1.1, reached as `xcode` 4.0.0 -> `simple-plist` 1.3.1 -> `plist`. `xcode` comes from two `@expo/config-plugins` copies: 57.0.13 under `expo-share-intent`, and 55.0.12 under the Apple Watch target plugin (`@bacons/apple-targets` -> `@expo/prebuild-config`). plist 3.1.1 has no binary parser (`parseBinary` arrived in 5.0.0). `xcode` uses `simple-plist` only to read `.xccurrentversion` in CoreData models, which Workouts doesn't have. No app code imports plist, simple-plist, bplist-parser or xcode, and the iOS and Android Hermes source-map check now rejects all of them plus `@expo/config-plugins`.
+
+No fix is installable: simple-plist 1.4.0 still declares plist ^3.0.5, and an override to plist 5 is ESM-only with breaking output changes. Accepted under the existing 2027-01-15 deadline, with no lock change. The reviewed lock SHA-256 is unchanged: `0f1f3fe79e90e5719ce01403c9f5d3dae5b834c1c00a80237a8e04ba38eb4fc3`. Remove when simple-plist or xcode moves to a fixed plist.

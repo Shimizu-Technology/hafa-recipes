@@ -19,6 +19,8 @@ const reviewed = new Set([
   "minimatch:1244623",
   "minimatch:1251034",
   "picomatch:1247710",
+  // xcode (Expo prebuild config plugins) -> simple-plist 1.3.1 -> plist 3.x; parses our own build plists only, absent from native bundles.
+  "plist:1253785",
   "stream-json:1164823",
   "stream-json:1241262",
   "stream-json:1241263",
