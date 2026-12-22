@@ -1074,6 +1074,8 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
             ):
                 raise HTTPException(409, "This question identity was used with different content")
             answer = await db.get(BabyMessage, answer_id)
+            # Intended order: a retry of an answered question replays the saved answer before the consent and
+            # provider gates below. Nothing new reaches a model, and the reply that already published comes back.
             if answer:
                 if access.enabled and not set(answer.context_space_ids or []).issubset({str(g.id) for g in readable.spaces}):
                     raise HTTPException(404, "Conversation context is no longer available")

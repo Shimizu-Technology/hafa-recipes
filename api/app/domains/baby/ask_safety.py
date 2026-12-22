@@ -758,8 +758,9 @@ FEED_DATE = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
     r"sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,\s+20\d{2})?)"
 )
-FEED_SIZE = r"\d{1,4}(?:\.\d{1,3})?\s*(?:ml|oz)"
-FEED_AMOUNT = re.compile(r"(?<![\w.+−-])(?P<amount>\d{1,4}(?:\.\d{1,3})?)\s*(?P<unit>ml|oz)\b", re.I)
+# ASCII digits only: float() reads other scripts' digits, so "١٠ mL" would otherwise equal a 10 mL record.
+FEED_SIZE = r"[0-9]{1,4}(?:\.[0-9]{1,3})?\s*(?:ml|oz)"
+FEED_AMOUNT = re.compile(r"(?<![\w.+−-])(?P<amount>[0-9]{1,4}(?:\.[0-9]{1,3})?)\s*(?P<unit>ml|oz)\b", re.I)
 FEED_BOTTLE = rf"(?:a\s+|the\s+)?{FEED_SIZE}\s+(?:(?:morning|afternoon|evening|night)\s+)?(?:bottle|feed)"
 HISTORY_LABEL_TOKEN = "\0"
 HISTORY_LABEL = (
@@ -1465,11 +1466,12 @@ def _mask_formula_labels(text, labels, *, replacement="that"):
     return "".join((*pieces, text[start:]))
 
 
-def _formula_fortification_for_dose(text):
+def _formula_fortification_for_dose(text, supported=None):
     # "With iron" describes the formula label; "with iron drops" stays a medicine cue.
+    # Given `supported`, only a label a cited feed records "with iron" loses the words.
     pieces, start = [], 0
     for match, end in _formula_labels(text):
-        if end != match.end():
+        if end != match.end() and (supported is None or _formula_label_key(match) in supported):
             pieces.append(text[start:match.end()])
             start = end
     return "".join((*pieces, text[start:]))
@@ -1478,6 +1480,28 @@ def _formula_fortification_for_dose(text):
 def _formula_label_key(match):
     label = " ".join(re.sub(r"[()]|\s+[-–—]\s+", " ", match[0].lower()).split())
     return re.sub(r"^s[ie]mila[ck]\b", "similac", label)
+
+
+def _formula_label_keys(labels):
+    keys = {_formula_label_key(match) for match, _ in labels}
+    # A recorded Enfamil variant also supports referring to it by its head or variant name.
+    return keys | {word for label in keys if label.startswith("enfamil ") for word in label.split()}
+
+
+def _child_feeds(evidence, child_names):
+    if len(child_names) != 1:
+        return []
+    child = " ".join(child_names[0].split()).casefold()
+    return [record for record in evidence if record.child and " ".join(record.child.split()).casefold() == child]
+
+
+def _iron_formula_keys(evidence, child_names):
+    """Labels that one of this child's cited feeds itself records as "<formula> with iron"."""
+    keys = set()
+    for record in _child_feeds(evidence, child_names):
+        note = normalized(record.text)
+        keys.update(_formula_label_key(match) for match, end in _formula_labels(note, child_names) if end != match.end())
+    return keys
 
 
 def _feeding_note_words(text, child_names):
@@ -1540,23 +1564,20 @@ def _cited_history_sentences(question, text, evidence, child_names):
     if not evidence or len(child_names) != 1 or not FORMULA_HISTORY_QUESTION.search(question):
         return None
     child = " ".join(child_names[0].split()).casefold()
-    records, notes, available = [], [], set()
-    for record in evidence:
-        if not record.child or " ".join(record.child.split()).casefold() != child:
-            continue
+    records, notes, backing, available = [], [], [], set()
+    for record in _child_feeds(evidence, child_names):
         note = normalized(record.text)
-        labels = list(_formula_labels(note))
+        # The child's own name is never read as a formula label, even one spelled like a brand.
+        labels = list(_formula_labels(note, child_names))
         if not _feeding_note_words(_mask_formula_labels(note, labels), child_names) or not _cited_amounts(note, (record,)):
             continue
+        keys = _formula_label_keys(labels)
         records.append(record)
         notes.append(" ".join(note.casefold().split()))
-        available.update(_formula_label_key(match) for match, _ in labels)
+        backing.append((record, keys))
+        available |= keys
     if not records:
         return None
-    # A recorded Enfamil variant also supports referring to it by its head or variant name.
-    available.update(
-        word for label in list(available) if label.startswith("enfamil ") for word in label.split()
-    )
     if not _feeding_question(question, child, available):
         return None
     histories, past_feeds = set(), set()
@@ -1568,9 +1589,12 @@ def _cited_history_sentences(question, text, evidence, child_names):
             continue
         plain = " ".join(CARE_CITATION_MARKER.sub(" ", sentence).split())
         labels = list(_formula_labels(plain, child_names))
+        # An amount or time in a sentence that names a formula must come from a cited feed of that formula.
+        named = {_formula_label_key(match) for match, _ in labels}
+        sources = [record for record, keys in backing if keys & named] if named else records
         if HISTORY_LABEL_TOKEN in plain or any(
             _formula_label_key(match) not in available or end != match.end() for match, end in labels
-        ) or not _cited_amounts(plain, records):
+        ) or not _cited_amounts(plain, sources):
             return None
         shape = _mask_formula_labels(plain, labels, replacement=HISTORY_LABEL_TOKEN)
         history = CITED_FORMULA_HISTORY.fullmatch(shape)
@@ -2049,9 +2073,11 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), che
                 return MOVEMENT_WARNING
     if not check_dose:
         return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text, question=question_text) else None
-    dose_question = _formula_fortification_for_dose(question_text)
+    # Without a cited feed that says "<formula> with iron", the iron stays in the text the dose floor reads.
+    iron_formulas = _iron_formula_keys(feeding_evidence, child_names)
+    dose_question = _formula_fortification_for_dose(question_text, iron_formulas)
     dose_text = " ".join(
-        _formula_fortification_for_dose(sentence) if CARE_NOT_MEDICINE.search(sentence) else sentence
+        _formula_fortification_for_dose(sentence, iron_formulas) if CARE_NOT_MEDICINE.search(sentence) else sentence
         for sentence in sentences(text)
     ) if FORMULA_FORTIFICATION.search(text) else text
     if states_a_dose(dose_question, dose_text, child_names=child_names):
