@@ -2283,6 +2283,69 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     expect(pendingRecords(b.state)).toHaveLength(1);
     expect(pendingRecords(b.state)[0].body).toBe("seedy");
   });
+  describe("a × with a note still to send (CodeRabbit, #1343)", () => {
+    const row = () => renderer!.root.findAll((n) => String(n.type) === "AnimatedView")[0];
+    const notes = (b: ReturnType<typeof setup>) => b.state.outbox.filter((m) => m.type === "save" && m.record.body === "seedy");
+    async function typed() {
+      const b = setup(), commit = b.commit.getMockImplementation()!;
+      await mount();
+      await press("Diaper");
+      await press("Poo");
+      await act(async () => note().props.onFocus());
+      await act(async () => note().props.onChangeText("seedy"));
+      return { b, commit };
+    }
+    it("goes only once the phone has kept the note, and a second × while it writes writes nothing more", async () => {
+      const { b, commit } = await typed();
+      b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => { await new Promise((done) => setTimeout(done, 50)); await commit(change); });
+      const close = target("Dismiss")!;
+      await act(async () => { void close.props.onPress(); void close.props.onPress(); await vi.advanceTimersByTimeAsync(10); });
+      // Still writing: the row is still there, open.
+      expect(row().props.pointerEvents).toBeUndefined();
+      expect(target("Dismiss")).toBeDefined();
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(100); });
+      expect(row().props.pointerEvents).toBe("none");
+      expect(pendingRecords(b.state)).toHaveLength(1);
+      expect(pendingRecords(b.state)[0].body).toBe("seedy");
+      // One write of the note for all three taps (and the blur that put the keyboard away).
+      expect(b.commit).toHaveBeenCalledTimes(1);
+      expect(notes(b)).toHaveLength(1);
+    });
+    it("stays open with what she wrote when the note can't be kept, then goes once it can; Undo stays done with", async () => {
+      const { b, commit } = await typed();
+      b.commit.mockImplementation(async () => { throw new Error("The phone is locked."); });
+      scope.toast.mockClear();
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
+      expect(scope.toast).toHaveBeenCalled();
+      // Open, her words still in the box to edit, and it doesn't fade while it waits.
+      expect(row().props.pointerEvents).toBeUndefined();
+      expect(note().props.value).toBe("seedy");
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(row().props.pointerEvents).toBeUndefined();
+      expect(target("Dismiss")).toBeDefined();
+      // Undo stays where it was, dimmed, and does nothing: her × kept the entry.
+      const undo = target("Undo Poo")!;
+      expect(undo.props).toMatchObject({ disabled: true, accessibilityState: { disabled: true } });
+      await act(async () => { undo.props.onPress(); });
+      expect(pendingRecords(b.state)).toHaveLength(1);
+      // She can still change the note, and the next × sends that.
+      await act(async () => note().props.onChangeText("seedy"));
+      b.commit.mockImplementation(commit);
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
+      expect(row().props.pointerEvents).toBe("none");
+      expect(pendingRecords(b.state)).toHaveLength(1);
+      expect(pendingRecords(b.state)[0].body).toBe("seedy");
+      expect(notes(b)).toHaveLength(1);
+    });
+    it("opens no time choices from a tap on the time while the × is writing (Neon, #1343)", async () => {
+      const { b, commit } = await typed();
+      b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => { await new Promise((done) => setTimeout(done, 50)); await commit(change); });
+      const chip = target("Change time")!;
+      await act(async () => { void target("Dismiss")!.props.onPress(); chip.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
+      expect(target("Change time")!.props.accessibilityState).toMatchObject({ expanded: false });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    });
+  });
 });
 
 describe("a Switch never pushes down the card it was tapped on (UI-07)", () => {
