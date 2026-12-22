@@ -107,7 +107,7 @@ const prepareUpdates = `
 function protectUpdatesInAppDelegate(contents) {
   const imports = mergeContents({
     src: contents,
-    newSrc: "import EXUpdates",
+    newSrc: "internal import EXUpdates",
     tag: "baby-updates-import",
     anchor: /^import ReactAppDependencyProvider$/,
     offset: 1,
