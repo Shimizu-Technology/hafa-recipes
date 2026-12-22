@@ -13,6 +13,8 @@ final class BabyTimerBackgroundDelivery: NSObject, URLSessionTaskDelegate {
 
   private lazy var session: URLSession = {
     let configuration = URLSessionConfiguration.background(withIdentifier: Self.identifier)
+    configuration.urlCache = nil
+    configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     configuration.sharedContainerIdentifier = BabyCareShared.appGroup
     configuration.sessionSendsLaunchEvents = true
     configuration.isDiscretionary = false
