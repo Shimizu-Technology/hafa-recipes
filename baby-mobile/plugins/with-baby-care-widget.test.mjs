@@ -352,6 +352,8 @@ describe("Håfa Baby care widget target", () => {
     expect(taps).toContain("await BabyTimerBackgroundDelivery.shared.cancel(");
     const delivery = readFileSync(sourcePath("BabyTimerBackgroundDelivery.swift"), "utf8");
     expect(delivery).toMatch(/URLSessionConfiguration\.background[\s\S]*sharedContainerIdentifier = BabyCareShared\.appGroup/);
+    expect(delivery).toContain("configuration.urlCache = nil");
+    expect(delivery).toContain("configuration.requestCachePolicy = .reloadIgnoringLocalCacheData");
     expect(delivery).toContain("task.earliestBeginDate = tap.backgroundStart(at: .now())");
     expect(delivery).toContain("task.cancel()");
     expect(delivery).toContain("store.complete(id)");

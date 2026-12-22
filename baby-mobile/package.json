@@ -7,6 +7,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "postinstall": "node scripts/patch-expo-updates.cjs",
     "start": "EXPO_PUBLIC_BABY_RELEASE_AUDIENCE=private-family expo start",
     "ios": "EXPO_PUBLIC_BABY_RELEASE_AUDIENCE=private-family expo run:ios",
     "android": "EXPO_PUBLIC_BABY_RELEASE_AUDIENCE=private-family expo run:android",
@@ -76,6 +77,13 @@
     "typescript": "~6.0.3",
     "vite": "8.2.1",
     "vitest": "4.1.11"
+  },
+  "expo": {
+    "autolinking": {
+      "ios": {
+        "buildFromSource": ["expo-updates"]
+      }
+    }
   },
   "overrides": {
     "xcode": {

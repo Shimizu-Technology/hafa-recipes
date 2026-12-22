@@ -20,5 +20,10 @@ const shareFonts = require("./plugins/with-baby-share.cjs").shareFonts.map((font
 
 /** @type {import('expo/fingerprint').Config} */
 module.exports = {
-  extraSources: [{ type: "dir", filePath: "widget/ios", reasons: ["babyCareWidget"] }, ...pluginFiles, ...shareFonts],
+  extraSources: [
+    { type: "dir", filePath: "widget/ios", reasons: ["babyCareWidget"] },
+    { type: "file", filePath: "scripts/patch-expo-updates.cjs", reasons: ["babyExpoUpdatesFallback"] },
+    ...pluginFiles,
+    ...shareFonts,
+  ],
 };
