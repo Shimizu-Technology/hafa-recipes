@@ -390,7 +390,8 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
       const entry = owned.current!.entry; entry.question = ""; entry.requestId = undefined;
       firstSends.delete(body.request_id);
       activate(snapshot.context, result.conversation_id ?? undefined, [...snapshot.messages, { role: "user", content: text },
-        { role: "assistant", content: result.message, citations: result.citations, proposal: result.proposal, sources: result.sources, help: result.help }], snapshot.focusedTitle);
+        { role: "assistant", content: result.message, rich_message: result.rich_message, citations: result.citations,
+          proposal: result.proposal, sources: result.sources, help: result.help }], snapshot.focusedTitle);
     } catch (failure) { fail(operation, failure); }
   }
   function setQuestion(question: string) {

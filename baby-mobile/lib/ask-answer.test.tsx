@@ -64,6 +64,35 @@ it("tapping a reference in the answer opens its page", async () => {
   expect(scope.opened).toEqual([cdc.url]);
 });
 
+it("lays out paragraphs, indented bullets, bold labels and a quiet caveat", async () => {
+  const caveat = "This only reflects what’s logged in the app.";
+  await mount(<AnswerText text="Plain fallback" sources={[cdc]} richText={
+    `Here’s what’s logged for Juniper.\n\n- **Feeds**: Two bottles.\n- **Sleep**: Nothing logged [S1].\n\n${caveat}`
+  } />);
+  const rendered = JSON.stringify(renderer!.toJSON());
+  const bulletRows = renderer!.root.findAll((node) => node.props.style?.flexDirection === "row");
+  expect(bulletRows).toHaveLength(2);
+  expect(bulletRows[0].props.style.paddingStart).toBeGreaterThan(0);
+  expect(renderer!.root.findAll((node) => node.props.style?.fontFamily === "semibold")[0].props.children).toEqual(["Feeds"]);
+  expect(renderer!.root.findAll((node) => node.props.tone === "muted")[0].props).toMatchObject({ kind: "small", children: caveat });
+  expect(rendered).toContain("Here’s what’s logged for Juniper.");
+  expect(rendered).not.toMatch(/\*\*|Plain fallback/);
+  const ref = renderer!.root.findAll((node) => node.props.accessibilityRole === "link")[0];
+  await act(async () => ref.props.onPress());
+  expect(scope.opened).toEqual([cdc.url]);
+});
+
+it.each([undefined, ""])("uses saved plain text when rich text is absent (%s)", async (richText) => {
+  await mount(<AnswerText text="No sleep is logged today." richText={richText} />);
+  expect(labels()).toEqual([["No sleep is logged today."]]);
+});
+
+it.each(["**Feeds: Two bottles", "***Sleep***", "-", "-No space"])("keeps malformed markers visible (%s)", async (richText) => {
+  await mount(<AnswerText text="Plain fallback" richText={richText} />);
+  expect(JSON.stringify(renderer!.toJSON())).toContain(richText);
+  expect(renderer!.root.findAll((node) => node.props.style?.fontFamily === "semibold")).toEqual([]);
+});
+
 it("says plainly when a link can't open", async () => {
   scope.fail = true;
   await mount(<AnswerText text="[S1]" sources={[cdc]} />);

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime
 
 from app.config import get_settings
@@ -91,6 +92,17 @@ NOT_HER_WORDS = ("source", "collection")  # What someone else said, saved. Quoti
 # With both safety checks, inside the three-minute answer lease, so a stale answer can never overlap its own retry.
 QUESTION_SECONDS = 130
 PROMPT_VERSION = "baby-ask-v2-10-birth-day"
+RICH_ANSWER_FORMAT = "rich-v1"
+RICH_INSTRUCTIONS = (
+    " Format only the message for a small phone. Start with a short sentence. A brief factual answer can stay "
+    "one sentence. For several distinct facts, use short paragraphs or one '- ' bullet per line, optionally "
+    "starting a bullet with a **bold label** followed by a colon. Leave blank lines between paragraphs. "
+    "Keep each bullet self-contained. When the answer is limited to logged records, end with the standalone "
+    "paragraph ‘This only reflects what’s logged in the app.’ Keep [S#] references with the relevant facts. "
+    "Use no headings, tables, links, images, HTML or other Markdown."
+)
+BULLET = re.compile(r"^[ \t]*(?:-[^\S\r\n]+)+", re.M)
+RICH_UNSUPPORTED = re.compile(r"^[ \t]*(?:#{1,6}\s|>)|[|`<>]|!?\[[^\]\n]*\]\(|https?://", re.M | re.I)
 BASE_INSTRUCTIONS = (
     "You are Håfa Baby, a warm, concise personal organizer for a parent. Answer in plain language. "
     "When you are finished, reply only with a JSON object: "
@@ -120,7 +132,22 @@ BASE_INSTRUCTIONS = (
 )
 
 
-def published_answer(question, result, tools, *, child_names=None):
+def unformatted(text):
+    """Remove list and emphasis markers while keeping wording, references, and line boundaries."""
+    text = "\n".join(text.splitlines())
+    return re.sub(r"\*{2,}|_{2,}", "", BULLET.sub("", text))
+
+
+def plain_prose(text):
+    if not BULLET.search(text):
+        return unformatted(text)
+    return "\n\n".join(
+        " ".join(line if line.endswith(tuple(".!?;:")) else f"{line}." for line in paragraph.splitlines() if line)
+        for paragraph in unformatted(text).split("\n\n")
+    )
+
+
+def published_answer(question, result, tools, *, child_names=None, rich=False):
     """What may be shown, before the model check. Production saves this, and the evaluation grades this, not the model's own text."""
     from app.domains.baby.ask_research import (
         UNAVAILABLE_NOTICE,
@@ -146,7 +173,7 @@ def published_answer(question, result, tools, *, child_names=None):
     if any(identifier not in tools.citable for identifier in result.citation_ids):
         from app.domains.baby.ask_safety import CANT_ANSWER, cant_answer
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_RECORD), CANT_ANSWER, invented_citation=True, unconfirmed=True)
-    if invented_refs(result.message, tools.web_sources):
+    if invented_refs(result.message, tools.web_sources) or invented_refs(unformatted(result.message), tools.web_sources):
         from app.domains.baby.ask_safety import CANT_ANSWER, cant_answer
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
     message, sources = checked_answer(result.message, tools.web_sources)
@@ -172,24 +199,36 @@ def published_answer(question, result, tools, *, child_names=None):
             unit=feed.get("unit"),
             clock=clock,
         ))
-    refusal = unsafe_output(question, message, child_names=names, feeding_evidence=feeding_evidence)
+    plain = unformatted(message)
+    # The floor checks the displayed words. Its sentence split expects whitespace after a newline, so check
+    # with hard sentence boundaries and also the continuous reading of a phrase split across lines.
+    lines = plain.splitlines()
+    variants = dict.fromkeys((plain, "\n ".join(lines), " ".join(lines)))
+    for draft in variants:
+        if refusal := unsafe_output(question, draft, child_names=names, feeding_evidence=feeding_evidence):
+            return replaced_answer(refusal, records, citations)
     # Beside a medicine log it cites, any amount in its own words is that dose, whatever the question said.
-    if not refusal and any(identifier in tools.logged for identifier in citations) and LIQUID_AMOUNT.search(message):
-        refusal = DOSE_REFUSAL
-    if refusal:
-        return replaced_answer(refusal, records, citations)
-    message, help_kind, extra = answer_checks(
-        question, result.model_copy(update={"message": message}), child_names=names, feeding_evidence=feeding_evidence,
+    if any(identifier in tools.logged for identifier in citations) and any(LIQUID_AMOUNT.search(draft) for draft in variants):
+        return replaced_answer(DOSE_REFUSAL, records, citations)
+    checked, help_kind, extra = answer_checks(
+        question, result.model_copy(update={"message": plain}), child_names=names, feeding_evidence=feeding_evidence,
     )
     if tools.research_failed and not sources:
-        message = f"{message}\n\n{UNAVAILABLE_NOTICE}"
+        checked = f"{checked}\n\n{UNAVAILABLE_NOTICE}"
     if PRODUCT_QUESTION.search(question) and not citations:
-        message = f"{message}\n\n{TRUSTED_SITES_ONLY}"
+        checked = f"{checked}\n\n{TRUSTED_SITES_ONLY}"
     shown = {source["url"] for source in sources}
-    return {
-        "message": settled_links("\n\n".join([message, *records]), shown), "citation_ids": citations, "help": help_kind, "proposal": result.proposal,
+    # Saved quotes keep their existing verbatim treatment, outside the rich renderer.
+    kept = checked.startswith(plain)
+    prose = plain_prose(message) + checked[len(plain):] if kept else checked
+    reply = {
+        "message": settled_links("\n\n".join([prose, *records]), shown),
+        "citation_ids": citations, "help": help_kind, "proposal": result.proposal,
         "sources": sources + [item for item in extra if item["url"] not in shown], "records": records,
     }
+    if rich and kept and not records and (message != plain or "\n" in message) and not RICH_UNSUPPORTED.search(message):
+        reply["rich_message"] = settled_links(message + checked[len(plain):], shown)
+    return reply
 
 
 def fixed_answer(message, help_kind, **fields):
@@ -389,7 +428,7 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
     return None
 
 
-async def checked_answer_reply(provider, question, result, tools, *, model=None, effort=None, child_names=None):
+async def checked_answer_reply(provider, question, result, tools, *, model=None, effort=None, child_names=None, rich=False):
     """What publishes: the model's answer only if the check read it, and only if it passed."""
     from app.domains.baby.ask_check import CheckFailed, check_answer
     from app.domains.baby.ask_research import strings_in
@@ -402,11 +441,11 @@ async def checked_answer_reply(provider, question, result, tools, *, model=None,
         cant_answer,
     )
 
-    published = published_answer(question, result, tools, child_names=child_names)
+    published = published_answer(question, result, tools, child_names=child_names, rich=rich)
     if result.safety in MESSAGES or published.get("replaced") or published.get("unconfirmed"):
         return published
     # The model's own words, and nothing rendered from her records.
-    written = "\n".join([result.message, *strings_in(result.proposal or {})])
+    written = "\n".join([unformatted(result.message), *strings_in(result.proposal or {})])
     try:
         verdict = await check_answer(provider, question, written, model=model, effort=effort)
     except CheckFailed:
@@ -470,7 +509,7 @@ def response_text(data):
 
 
 async def answer_question(provider, *, tools, message, now_local, context_pack, history, focus=None, model=None, effort=None,
-                          checked=None):
+                          checked=None, rich=False):
     """Up to five rounds that may read through tools, then one that has to answer.
 
     checked, when given, is the question check running alongside (``alongside_question_check``). Every tool waits for
@@ -506,9 +545,9 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
                 data = await provider.responses_call(
                     capability="baby_ask",
                     model=model,
-                    prompt_version=PROMPT_VERSION,
+                    prompt_version=f"{PROMPT_VERSION}-{RICH_ANSWER_FORMAT}" if rich else PROMPT_VERSION,
                     body={
-                        "instructions": tools.instructions(BASE_INSTRUCTIONS),
+                        "instructions": tools.instructions(BASE_INSTRUCTIONS + (RICH_INSTRUCTIONS if rich else "")),
                         "input": items,
                         "max_output_tokens": MAX_OUTPUT_TOKENS,
                         "reasoning": {"effort": effort_for(model, effort)},

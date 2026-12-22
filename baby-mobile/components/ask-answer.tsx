@@ -8,12 +8,57 @@ function useOpenLink() {
   return (url: string) => void Linking.openURL(url).catch(() => toast("This device couldn’t open that link."));
 }
 
+const caveat = /^This only reflects what[’']s logged in the app\.$/;
+const bullet = /^- +(?=\S)/;
+
+function answerBlocks(text: string) {
+  const blocks: { lines: string[]; bullets: boolean }[] = [];
+  let current: typeof blocks[number] | undefined;
+  for (const line of text.split(/\r?\n/).map((value) => value.trim())) {
+    if (!line) {
+      current = undefined;
+      continue;
+    }
+    const bullets = bullet.test(line);
+    if (!current || current.bullets !== bullets) {
+      current = { lines: [], bullets };
+      blocks.push(current);
+    }
+    current.lines.push(bullets ? line.replace(bullet, "") : line);
+  }
+  return blocks;
+}
+
+function boldParts(text: string) {
+  const parts = text.split(/(\*\*[^*\s](?:[^*\n]*[^*\s])?\*\*)/g);
+  return text.includes("***") || parts.some((part, index) => index % 2 === 0 && part.includes("**")) ? [text] : parts;
+}
+
 /** The answer's words. Web references inside them open their page. */
-export function AnswerText({ text, sources }: { text: string; sources?: WebSource[] }) {
+export function AnswerText({ text, richText, sources }: { text: string; richText?: string; sources?: WebSource[] }) {
   const c = useColors(), open = useOpenLink();
-  return <Copy>{answerParts(text, sources).map((part, index) => part.url
+  const links = (line: string) => answerParts(line, sources).map((part, index) => part.url
     ? <Text key={index} accessibilityRole="link" onPress={() => open(part.url!)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>{part.text}</Text>
-    : part.text)}</Copy>;
+    : part.text);
+  const inline = (line: string) => boldParts(line).map((part, index) => index % 2
+    ? <Text key={index} style={{ fontFamily: fonts.semibold }}>{links(part.slice(2, -2))}</Text>
+    : links(part));
+  if (!richText?.trim()) return <Copy>{links(text)}</Copy>;
+  const blocks = answerBlocks(richText);
+  return <View style={{ gap: 10 }}>
+    {blocks.map(({ lines, bullets }, index) => {
+      const paragraph = lines.join("\n");
+      if (bullets) return <View key={index} style={{ gap: 4 }}>
+        {lines.map((line, row) => <View key={row} style={{ flexDirection: "row", gap: 8, paddingStart: 4 }}>
+          <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><Copy>•</Copy></View>
+          <View style={{ flex: 1 }}><Copy>{inline(line)}</Copy></View>
+        </View>)}
+      </View>;
+      return index === blocks.length - 1 && index > 0 && caveat.test(paragraph)
+        ? <Copy key={index} kind="small" tone="muted">{paragraph}</Copy>
+        : <Copy key={index}>{inline(paragraph)}</Copy>;
+    })}
+  </View>;
 }
 
 function SourceList({ heading, sources }: { heading: string; sources: WebSource[] }) {

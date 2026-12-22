@@ -610,6 +610,7 @@ export interface Proposal {
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  rich_message?: string;
   citations?: Citation[];
   proposal?: Proposal;
   sources?: WebSource[];
@@ -631,6 +632,7 @@ export interface ChatResult {
   /** Null only when an urgent reply couldn't be kept in the chat: she still gets the reply. */
   conversation_id: string | null;
   message: string;
+  rich_message?: string;
   citations: Citation[];
   proposal?: Proposal;
   sources?: WebSource[];

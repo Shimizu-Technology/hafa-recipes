@@ -256,7 +256,8 @@ function AskChat({ back }: { back: boolean }) {
         m.role === "user" ? <Question key={m.id ?? index} text={m.content} /> : (
           <View key={m.id ?? index} style={{ gap: 12 }}>
             {!!m.help && <Button title="Open Help" onPress={() => router.push("/help")} />}
-            <AnswerText text={readableCitations(m.content, m.citations)} sources={m.sources} />
+            <AnswerText text={readableCitations(m.content, m.citations)} sources={m.sources}
+              richText={m.rich_message && readableCitations(m.rich_message, m.citations)} />
             {!!m.citations?.length && (
               <View style={{ gap: 8 }}>
                 <Copy kind="small" tone="muted">

@@ -49,6 +49,7 @@ export const familyClient = 3 as const;
 export const laborHeader = "X-Baby-Labor" as const;
 export const laborCapability = "1" as const;
 export const sendsCareDetails = true;
+const askAnswerHeaders = { "X-Baby-Answer-Format": "rich-v1" };
 /** What a write is fenced by: a generation, and the space it's for. A bare generation is the personal space's. */
 export type Fence = number | { generation: number; space_id?: string | null };
 /**
@@ -796,9 +797,9 @@ export function createBabyApi(
         focus_date?: string;
       },
       g: number
-    ) => request<ChatResult>("/chat", "POST", body, g),
+    ) => request<ChatResult>("/chat", "POST", body, g, undefined, askAnswerHeaders),
     conversations: () => request<{ items: Conversation[] }>("/conversations"),
-    conversation: (id: string) => request<Conversation>(`/conversations/${id}`),
+    conversation: (id: string) => request<Conversation>(`/conversations/${id}`, "GET", undefined, undefined, undefined, askAnswerHeaders),
     /** What's changed in each space since these cursors. A bigger access version than the last means start again. */
     changes: (cursor: Record<string, number>, access: Record<string, number>, signal?: AbortSignal) =>
       request<ChangesAnswer>("/changes?" + query({ cursor: JSON.stringify(cursor), access_version: JSON.stringify(access) }), "GET", undefined, undefined, undefined, undefined, true, false, signal),

@@ -5,10 +5,11 @@ import math
 import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from sqlalchemy import String, and_, case, cast, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
@@ -50,6 +51,7 @@ from app.domains.baby.ask_safety import (
     classify,
     unsafe_suggestion,
 )
+from app.domains.baby.ask_v2 import RICH_ANSWER_FORMAT
 from app.domains.baby.dependencies import Access, Client, Database, Generation, User
 from app.domains.baby.lifecycle import digest, now, owned
 from app.domains.baby.models import BabyChild, BabyConversation, BabyMessage, BabyRecord
@@ -139,9 +141,15 @@ def model_history(history_rows) -> list[dict[str, str]]:
     ]
 
 
-def public_answer_content(content: dict) -> dict:
+def public_answer_content(content: dict, *, rich=False) -> dict:
     """Strip server-only provenance keys before returning stored assistant content."""
-    return {key: value for key, value in content.items() if key not in {LABOR_SAFE_HISTORY_KEY, CHILD_SCOPE_KEY, HISTORY_RECORDS}}
+    hidden = {LABOR_SAFE_HISTORY_KEY, CHILD_SCOPE_KEY, HISTORY_RECORDS}
+    if not rich:
+        hidden.add("rich_message")
+    return {key: value for key, value in content.items() if key not in hidden}
+
+
+AnswerFormat = Annotated[str | None, Header(alias="X-Baby-Answer-Format")]
 
 
 def focus_date_of(messages):
@@ -183,8 +191,8 @@ def citations_for(citations, *, legacy):
     return [item for item in citations or [] if item.get("kind", "source") in V1_KINDS]
 
 
-def message_response(row, *, legacy=False):
-    return {
+def message_response(row, *, legacy=False, rich=False):
+    response = {
         "id": row.id,
         "conversation_id": row.conversation_id,
         "role": row.role,
@@ -197,6 +205,9 @@ def message_response(row, *, legacy=False):
         "created_at": row.created_at,
         "status": row.content.get("status", "ready"),
     }
+    if rich and row.role == "assistant" and row.content.get("rich_message"):
+        response["rich_message"] = row.content["rich_message"]
+    return response
 
 
 def singular(word):
@@ -810,7 +821,7 @@ async def conversations(user: User, db: Database, access: Access = None):
 
 @router.get("/conversations/{identifier}")
 async def get_conversation(identifier: UUID, user: User, db: Database, client: Client = None,
-                           access: Access = None):
+                           access: Access = None, answer_format: AnswerFormat = None):
     row = await db.scalar(select(BabyConversation).where(
         BabyConversation.id == identifier, conversation_scope(BabyConversation, access)))
     if row is None:
@@ -827,7 +838,8 @@ async def get_conversation(identifier: UUID, user: User, db: Database, client: C
     return {
         **await conversation_reply(db, row, access),
         "focus_date": focus_date_of(messages),
-        "messages": [message_response(message, legacy=legacy_client(client)) for message in messages],
+        "messages": [message_response(message, legacy=legacy_client(client), rich=answer_format == RICH_ANSWER_FORMAT)
+                     for message in messages],
     }
 
 
@@ -882,10 +894,10 @@ async def delete_conversation(
 @router.post("/chat")
 async def chat(
     body: ChatRequest, user: User, db: Database, generation: Generation, client: Client = None,
-    access: Access = None,
+    access: Access = None, answer_format: AnswerFormat = None,
 ):
     try:
-        return await answer_chat(body, user, db, generation, client, access)
+        return await answer_chat(body, user, db, generation, client, access, rich=answer_format == RICH_ANSWER_FORMAT)
     except HTTPException as failure:
         raise says_where_to_go(failure) from None
 
@@ -1012,13 +1024,13 @@ async def fixed_reply(body, user, db, generation, access, message, help_kind, *,
     return {"conversation_id": conversation_id, **reply}
 
 
-async def answer_chat(body, user, db, generation, client, access, *, retries=2):
+async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False):
     """One timing line per question, retries included, around the answer itself."""
     with ask_timing.question():
-        return await _answer_chat(body, user, db, generation, client, access, retries=retries)
+        return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich)
 
 
-async def _answer_chat(body, user, db, generation, client, access, *, retries=2):
+async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False):
     # After sign-in and access, and before anything that could say no: the AI being off, a limit, a budget, consent.
     urgent = classify(body.message, await child_names(db, access, user.id))
     if urgent:
@@ -1063,7 +1075,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
                     raise HTTPException(404, "Conversation context is no longer available")
                 ask_timing.replayed()
                 return {
-                    "conversation_id": answer.conversation_id, **public_answer_content(answer.content),
+                    "conversation_id": answer.conversation_id, **public_answer_content(answer.content, rich=rich),
                     "citations": citations_for(
                         answer.content.get("citations", []), legacy=legacy_client(client)
                     ),
@@ -1349,7 +1361,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
                 published, result = await alongside_question_check(check, lambda checked: answer_question(
                     provider, tools=tools, message=body.message, history=history,
                     now_local=now().astimezone(zone).isoformat(timespec="minutes"),
-                    context_pack=pack, focus=focus, checked=checked,
+                    context_pack=pack, focus=focus, checked=checked, rich=rich,
                 ))
                 if published:
                     ask_timing.refused("question_check")
@@ -1359,6 +1371,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
                     with ask_timing.phase("answer_check"):
                         published = await checked_answer_reply(
                             provider, body.message, result.model_copy(update={"message": clean_assistant_message(result.message)}), tools,
+                            rich=rich,
                         )
                     ask_timing.published_outcome(published, result)
             else:
@@ -1416,6 +1429,8 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
         if published:
             message = clean_assistant_message(published["message"]) if use_v2 else settled_links(published["message"], ())
             payload.update(message=message, sources=published["sources"], help=published["help"])
+            if "rich_message" in published:
+                payload["rich_message"] = published["rich_message"]
         access = await access_for(db, user.id, client=client,
                                   space_id=personal_space_id if access.enabled else None,
                                   generation=generation, write=True)
@@ -1492,7 +1507,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2)
             if retries:
                 access = await access_for(db, user.id, client=client, space_id=personal_space_id,
                                           generation=generation, write=True)
-                return await answer_chat(original_body, user, db, generation, client, access, retries=retries - 1)
+                return await answer_chat(original_body, user, db, generation, client, access, retries=retries - 1, rich=rich)
             raise HTTPException(409, "Your library changed while answering; please retry") from None
         if isinstance(failure, HTTPException):
             raise failure
