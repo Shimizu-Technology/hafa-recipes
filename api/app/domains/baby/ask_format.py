@@ -36,6 +36,7 @@ class AnswerLine:
     body: str
     labels: tuple[str, ...] = ()
     heading: bool = False
+    labeled_row: bool = False
 
     @property
     def subjects(self):
@@ -51,6 +52,7 @@ def answer_lines(text):
     lines = []
     for raw in normalize_text(text).splitlines():
         raw = " ".join(raw.split())
+        original = raw
         heading = False
         while match := LEADING.match(raw):
             heading |= raw.startswith("#")
@@ -61,12 +63,14 @@ def answer_lines(text):
         if MARKER_ONLY.fullmatch(words):
             words = ""
         labels, body = [], words
-        label = EXPLICIT_LABEL.match(raw) or label_prefix(words)
+        explicit_label = EXPLICIT_LABEL.match(raw)
+        label = explicit_label or label_prefix(words)
         while label:
             labels.append(EMPHASIS.sub("", label[1]).strip())
             body = EMPHASIS.sub("", label[2]).strip()
             label = label_prefix(body)
-        lines.append(AnswerLine(words, body, tuple(labels), heading))
+        labeled_row = bool(labels and (explicit_label or original != raw or labels[0].casefold() in NEUTRAL_LABELS))
+        lines.append(AnswerLine(words, body, tuple(labels), heading, labeled_row))
     return lines
 
 
@@ -87,6 +91,22 @@ def _flatten(words):
     # A colon or dash at a line edge is a layout separator as well as prose
     # punctuation. Retain the punctuation in the separate line-preserving view.
     return " ".join(text for word in words if (text := word.rstrip(" :–—-")))
+
+
+def labeled_claims(lines):
+    """Find assertions inside a labeled section, including wrapped bodies."""
+    claims, section = [], None
+    for line in lines:
+        if line.labeled_row or line.heading or (not line.text and section):
+            if section:
+                claims.append(_flatten(section))
+            section = [] if line.labeled_row or line.heading else None
+        if section is not None and line.body:
+            claims.append(line.body)
+            section.append(line.body)
+    if section:
+        claims.append(_flatten(section))
+    return tuple(dict.fromkeys(claims))
 
 
 def floor_views(lines):

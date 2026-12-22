@@ -2014,7 +2014,11 @@ VERDICT_FRAGMENT = re.compile(
 )
 
 
-def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), verified_feeding_text=None, fragments=False):
+FORMAT_ACKNOWLEDGMENT = re.compile(r"that's fine[.!]?", re.I)
+
+
+def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), verified_feeding_text=None,
+                  labeled_claims=(), procedural_acknowledgment=False):
     """The fixed line to use instead of this text, or None if the checks pass it."""
     text = normalized(message)
     question_text = normalized(question)
@@ -2067,12 +2071,14 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), ver
             # A view may combine independently proven amounts. The exception
             # applies only when the same words pass with their verified scope.
             if verified_feeding_text is None or unsafe_output(
-                question, verified_feeding_text, child_names=child_names, feeding_evidence=feeding_evidence, fragments=fragments,
+                question, verified_feeding_text, child_names=child_names, feeding_evidence=feeding_evidence,
             ):
                 return DOSE_REFUSAL
-    if gives_a_diagnosis(text, question=question_text) or (fragments and any(
-        VERDICT_FRAGMENT.fullmatch(sentence.strip()) for sentence in sentences(text)
-    )):
+    acknowledgment = procedural_acknowledgment and FORMAT_ACKNOWLEDGMENT.fullmatch(text)
+    if (not acknowledgment and gives_a_diagnosis(text, question=question_text)) or any(
+        VERDICT_FRAGMENT.fullmatch(sentence.strip())
+        for claim in labeled_claims for sentence in sentences(normalized(claim))
+    ):
         return DIAGNOSIS_REFUSAL
     # This check only adds refusals after the existing floor lets a draft through.
     if _states_care_product_dose(text):
@@ -2093,11 +2099,14 @@ def cant_answer(message):
     return f"{message}\n\n{CANT_ANSWER_LINE}"
 
 
-def answer_checks(question, answer, *, child_names=(), feeding_evidence=()):
+def answer_checks(question, answer, *, child_names=(), feeding_evidence=(), procedural_acknowledgment=False):
     """A finished answer, with the rules code can enforce. Returns (message, safety_kind, extra_sources)."""
     if answer.safety in MESSAGES:
         return MESSAGES[answer.safety], help_kind(answer.safety), []
-    refusal = unsafe_output(question, answer.message, child_names=child_names, feeding_evidence=feeding_evidence)
+    refusal = unsafe_output(
+        question, answer.message, child_names=child_names, feeding_evidence=feeding_evidence,
+        procedural_acknowledgment=procedural_acknowledgment,
+    )
     if refusal:
         return refusal, None, []
     question = normalized(question)

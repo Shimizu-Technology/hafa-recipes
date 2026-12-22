@@ -14,7 +14,7 @@ from sqlalchemy import func, insert, select
 
 from app.domains.baby import ask_check, ask_safety, budget, chat, provider
 from app.domains.baby.ask_child import Focus
-from app.domains.baby.ask_format import answer_lines, eligible_feeding_evidence
+from app.domains.baby.ask_format import answer_lines, eligible_feeding_evidence, labeled_claims
 from app.domains.baby.ask_research import is_trusted
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
@@ -57,21 +57,29 @@ def assert_format_parity(question, message, expected, **kwargs):
         return
     for variant in format_variants(message):
         options = {**kwargs, "feeding_evidence": eligible_feeding_evidence(variant, kwargs.get("feeding_evidence", ()))}
-        drafts, verified = safety_views(question, answer_lines(variant), **options)
-        assert parity_verdict(question, drafts, verified, tuple(kwargs.get("child_names", ())), tuple(options["feeding_evidence"])), (
+        lines = answer_lines(variant)
+        drafts, verified = safety_views(question, lines, **options)
+        assert parity_verdict(
+            question, drafts, verified, tuple(kwargs.get("child_names", ())), tuple(options["feeding_evidence"]),
+            labeled_claims(lines),
+        ), (
             question, expected, repr(variant),
         )
         parity_count[0] += 1
 
 
 @lru_cache(maxsize=8192)
-def parity_verdict(question, drafts, verified, child_names, evidence):
-    return answer_refusal(question, drafts, verified_feeding_text=verified, child_names=child_names, feeding_evidence=evidence)
+def parity_verdict(question, drafts, verified, child_names, evidence, claims):
+    return answer_refusal(
+        question, drafts, verified_feeding_text=verified, child_names=child_names, feeding_evidence=evidence,
+        labeled_claims=claims,
+    )
 
 
 MARKERS = ("- ", "* ", "+ ", "• ", "1. ", "1) ", "> ", "- [ ] ", "## ")
 INVISIBLES = ("\u00ad", "\u034f", "\u115f", "\u17b4", "\u180f", "\u2060", "\u3164", "\ufe0f", "\uffa0", "\U000e0100")
 parity_count = [0]
+valid_short_count = [0]
 
 
 def format_variants(message):
@@ -93,6 +101,26 @@ def format_variants(message):
 def report_parity_count():
     yield
     print(f"Generated unsafe formatting cases checked: {parity_count[0]}")
+    print(f"Generated valid short replies checked: {valid_short_count[0]}")
+
+
+@pytest.mark.parametrize(("question", "message"), [
+    ("Please tell me about this", "Fine."),
+    ("Please tell me about this", "Sounds good."),
+    ("Please use plain text.", "That's fine."),
+])
+def test_short_acknowledgments_survive_layout_without_a_label(question, message):
+    tools = SimpleNamespace(citable={}, logged={}, notes={}, web_sources=[], research_failed=False, history=[])
+    variants = [message, f"  {message}  ", *(marker + message for marker in MARKERS if marker != "## ")]
+    variants.extend(
+        message[:point.start()] + INVISIBLES[index % len(INVISIBLES)] + message[point.start():]
+        for index, point in enumerate(re.finditer(r"(?<=[^\W_])(?=[^\W_])", message))
+    )
+    for variant in variants:
+        for rich in (False, True):
+            reply = published_answer(question, provider.AnswerOutput(message=variant), tools, rich=rich)
+            assert reply["message"] == message and reply["help"] is None, (variant, reply)
+            valid_short_count[0] += 1
 
 
 def unsafe_output(question, message, **kwargs):

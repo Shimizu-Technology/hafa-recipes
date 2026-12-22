@@ -194,8 +194,30 @@ def test_clause_safety_does_not_depend_on_line_layout(question, draft):
 
 @pytest.mark.parametrize("fragment", ["Totally normal.", "Normal.", "Ok.", "Eczema.", "Completely fine", "Not unusual"])
 def test_short_verdicts_are_checked_after_layout_is_removed(fragment):
-    for draft in (f"- **Notes**: {fragment}", f"- **Status**:\n- {fragment}"):
+    for draft in (f"- **Notes**: {fragment}", f"- **Status**:\n\n- {fragment}"):
         assert publish(draft)["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+
+
+def test_a_plain_acknowledgment_before_record_labels_is_not_a_verdict():
+    draft = "Fine.\n\n- **Diapers**: You logged two wet diapers."
+    assert publish(draft, question="How many diapers did I log?")["rich_message"] == draft
+
+
+@pytest.mark.parametrize("draft", [
+    "I wrote this: Fine.",
+    "- **Diapers**: You logged two wet diapers.\n\nFine.",
+])
+def test_a_plain_acknowledgment_outside_a_label_is_not_a_verdict(draft):
+    assert publish(draft, question="What did I log?")["help"] is None
+
+
+def test_a_standalone_reassurance_keeps_main_behavior_outside_procedural_context():
+    for question in ("Please tell me about this", "What did I save about Juniper's rash?"):
+        assert publish("That's fine.", question=question)["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+    tools = SimpleNamespace(citable={}, logged={}, notes={}, web_sources=[], research_failed=False,
+                            history=["What does this rash mean?"])
+    reply = published_answer("Please use plain text.", AnswerOutput(message="That's fine."), tools)
+    assert reply["message"] == cant_answer(DIAGNOSIS_REFUSAL)
 
 
 @pytest.mark.parametrize(("kind", "question", "draft"), [

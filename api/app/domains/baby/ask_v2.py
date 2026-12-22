@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime
 
 from app.config import get_settings
@@ -14,6 +15,7 @@ from app.domains.baby.ask_format import (
     canonical_text,
     eligible_feeding_evidence,
     floor_views,
+    labeled_claims,
     normalize_text,
     rich_text,
 )
@@ -36,6 +38,9 @@ MAX_QUOTES, QUOTE_CHARS = 3, 2000
 COULD_NOT_CONFIRM_RECORD = "I couldn't confirm that from your records."
 COULD_NOT_CONFIRM_SOURCE = "I couldn't confirm that from trusted sources."
 RECORD_HEADING = "From your saved records (formatting may differ; not medical advice):"
+FORMAT_ONLY_REQUEST = re.compile(
+    r"(?:please )?(?:use|answer in|reply in) (?:plain text|short sentences|bullet points|a list)[.!]?", re.I,
+)
 NULLABLE_TEXT = {"type": ["string", "null"]}
 # Strict mode needs every field listed, so what a kind of suggestion doesn't use comes back null, and is dropped on arrival.
 ANSWER_SCHEMA = {
@@ -150,13 +155,15 @@ def safety_views(question, lines, *, child_names=(), feeding_evidence=()):
     return drafts, None
 
 
-def answer_refusal(question, drafts, *, child_names=(), feeding_evidence=(), verified_feeding_text=None):
+def answer_refusal(question, drafts, *, child_names=(), feeding_evidence=(), verified_feeding_text=None,
+                   labeled_claims=(), procedural_acknowledgment=False):
     from app.domains.baby.ask_safety import MOVEMENT_WARNING, unsafe_output
 
     refusal = None
     for draft in dict.fromkeys(drafts):
         verdict = unsafe_output(question, draft, child_names=child_names, feeding_evidence=feeding_evidence,
-                                verified_feeding_text=verified_feeding_text, fragments=True)
+                                verified_feeding_text=verified_feeding_text, labeled_claims=labeled_claims,
+                                procedural_acknowledgment=procedural_acknowledgment)
         if verdict == MOVEMENT_WARNING:
             return verdict
         refusal = refusal or verdict
@@ -226,10 +233,21 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
         ))
     feeding_evidence = eligible_feeding_evidence(result.message, feeding_evidence)
     drafts, verified_feeding = safety_views(question, lines, child_names=names, feeding_evidence=feeding_evidence)
+    claims = labeled_claims(lines)
     if not same_text:
-        drafts = (message, *drafts, *floor_views(answer_lines(message)))
+        sanitized_lines = answer_lines(message)
+        drafts = (message, *drafts, *floor_views(sanitized_lines))
+        claims += labeled_claims(sanitized_lines)
+    # A first-turn request about formatting has no medical referent. A vague
+    # follow-up can refer to a symptom and keeps the ordinary verdict check.
+    procedural = (
+        not tools.citable and not tools.web_sources and not getattr(tools, "history", ())
+        and not getattr(getattr(tools, "focus", None), "source_id", None)
+        and FORMAT_ONLY_REQUEST.fullmatch(question.strip()) is not None
+    )
     if refusal := answer_refusal(question, drafts, child_names=names, feeding_evidence=feeding_evidence,
-                                  verified_feeding_text=verified_feeding):
+                                  verified_feeding_text=verified_feeding, labeled_claims=claims,
+                                  procedural_acknowledgment=procedural):
         return replaced_answer(refusal, records, citations)
     if any(identifier in tools.logged for identifier in citations) and any(LIQUID_AMOUNT.search(draft) for draft in drafts):
         return replaced_answer(DOSE_REFUSAL, records, citations)
@@ -237,6 +255,7 @@ def published_answer(question, result, tools, *, child_names=None, rich=False):
     plain = verified_feeding or tuple(floor_views(lines))[2]
     checked, help_kind, extra = answer_checks(
         question, result.model_copy(update={"message": plain}), child_names=names, feeding_evidence=feeding_evidence,
+        procedural_acknowledgment=procedural,
     )
     if tools.research_failed and not sources:
         checked = f"{checked}\n\n{UNAVAILABLE_NOTICE}"
