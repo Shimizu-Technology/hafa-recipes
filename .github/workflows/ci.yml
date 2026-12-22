@@ -131,14 +131,17 @@ jobs:
         # Pin both so asyncio auto mode and stored node IDs remain unchanged.
         # File-level LPT preserves fixtures and ignores randomized parameter IDs.
         # Print each test ID before it starts so a watchdog exit names the test.
+        # Dump Python stacks at 30 minutes and stop the whole command at 31 minutes.
         env:
           PYTHONPATH: ../.github/ci
         run: >-
-          uv run --frozen --no-sync pytest -p ci_shards -c pyproject.toml --rootdir=. -v
+          timeout --verbose --kill-after=15s 31m bash -o pipefail -c '
+          uv run --frozen --no-sync python -u ../.github/ci/run_pytest.py 1800
+          -p ci_shards -c pyproject.toml --rootdir=. -v
           --timeout=60 --timeout-method=thread
           --ci-shards 6 --ci-shard ${{ matrix.shard }} --ci-selection api
           --durations-path ../.github/pytest-durations.json --store-durations --clean-durations
-          --junitxml=test-results.xml
+          --junitxml=test-results.xml 2>&1 | tee pytest.log'
       - name: Upload timings and test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -147,6 +150,7 @@ jobs:
           path: |
             .github/pytest-durations.json
             api/test-results.xml
+            api/pytest.log
           include-hidden-files: true
           retention-days: 14
 
@@ -220,14 +224,17 @@ jobs:
         # Pin both so asyncio auto mode and stored node IDs remain unchanged.
         # File-level LPT preserves fixtures and ignores randomized parameter IDs.
         # Print each test ID before it starts so a watchdog exit names the test.
+        # Dump Python stacks at 30 minutes and stop the whole command at 31 minutes.
         env:
           PYTHONPATH: ../.github/ci
         run: >-
-          uv run --frozen --no-sync pytest -p ci_shards -c pyproject.toml --rootdir=. -v -k baby
+          timeout --verbose --kill-after=15s 31m bash -o pipefail -c '
+          uv run --frozen --no-sync python -u ../.github/ci/run_pytest.py 1800
+          -p ci_shards -c pyproject.toml --rootdir=. -v -k baby
           --timeout=60 --timeout-method=thread
           --ci-shards 6 --ci-shard ${{ matrix.shard }} --ci-selection baby
           --durations-path ../.github/pytest-durations.json --store-durations --clean-durations
-          --junitxml=test-results.xml
+          --junitxml=test-results.xml 2>&1 | tee pytest.log'
       - name: Upload timings and test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -236,6 +243,7 @@ jobs:
           path: |
             .github/pytest-durations.json
             api/test-results.xml
+            api/pytest.log
           include-hidden-files: true
           retention-days: 14
 
