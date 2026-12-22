@@ -2416,16 +2416,77 @@ describe("round 5: what leaving, Undo and fixing send", () => {
       await press("Breastfeed");
       expect(note().props.value).toBe("seedy");
     });
-    it("writes no note for a log she undid, when the box blurs after Undo (Neon round 3)", async () => {
-      const { b } = await typed();
+    it("writes no note for a log she undid, when the box blurs after Undo (Neon rounds 3 and 4)", async () => {
+      const { b, commit } = await typed();
       await act(async () => { await vi.advanceTimersByTimeAsync(400); });
-      const before = b.commit.mock.calls.length;
-      await act(async () => { target("Undo Poo")!.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
-      const afterUndo = b.commit.mock.calls.length;
-      expect(afterUndo).toBeGreaterThan(before);
-      await act(async () => { note()?.props.onBlur(); await vi.advanceTimersByTimeAsync(30_000); });
-      expect(b.commit.mock.calls.length).toBe(afterUndo);
-      expect(b.state.outbox.some((m) => m.type === "save" && m.record.body === "seedy")).toBe(false);
+      // Any write of the note at all, tried on the entry as it was: Undo's own write, queued first, would otherwise
+      // hide one by removing the entry before it lands.
+      let noted = false;
+      const before = b.state;
+      b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => {
+        noted ||= change(before).outbox.some((m) => m.type === "save" && m.record.body === "seedy");
+        await commit(change);
+      });
+      // The blur Undo's tap brings lands on the box as it goes: it sends nothing for the undone entry.
+      const box = note();
+      await act(async () => { target("Undo Poo")!.props.onPress(); box.props.onBlur(); await vi.advanceTimersByTimeAsync(30_000); });
+      expect(noted).toBe(false);
+    });
+    it("fades as usual once another panel has come and gone over a note box she'd only focused (Neon round 4)", async () => {
+      setup();
+      await mount();
+      await press("Diaper");
+      await press("Poo");
+      await act(async () => note().props.onFocus());
+      // Breastfeed hides the box with no blur, then closes again.
+      await press("Breastfeed");
+      await press("Breastfeed");
+      expect(target("Undo Poo")).toBeDefined();
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(target("Undo Poo")).toBeUndefined();
+    });
+    it("writes, after the slow write it gave up on, a note she then emptied (Neon round 4)", async () => {
+      const { b, commit } = await typed();
+      // Writes queue in order, as the account's do: a later one lands after an earlier one, however slow.
+      let line: Promise<unknown> = Promise.resolve(), slow = true;
+      b.commit.mockImplementation((change: (state: DeviceState) => DeviceState) => {
+        const wait = slow ? 4000 : 0;
+        slow = false;
+        const next = line.then(() => new Promise((done) => setTimeout(done, wait))).then(() => commit(change));
+        line = next.catch(() => undefined);
+        return next;
+      });
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(3000); });
+      expect(scope.toast).toHaveBeenCalledWith("Your note isn't saved yet. Tap × to try again.");
+      await act(async () => note().props.onChangeText(""));
+      // Her × now waits behind that write, then writes the empty note after it.
+      await act(async () => { void target("Dismiss")!.props.onPress(); await vi.advanceTimersByTimeAsync(2000); });
+      expect(row().props.pointerEvents).toBe("none");
+      expect(pendingRecords(b.state)[0].body).toBe("");
+    });
+    it("tries a failed note once more as the row goes for a new log, and when she presses Done (Neon round 4)", async () => {
+      const { b, commit } = await typed();
+      b.commit.mockImplementation(async () => { throw new Error("The phone is locked."); });
+      await act(async () => { note().props.onBlur(); await vi.advanceTimersByTimeAsync(0); });
+      expect(b.commit).toHaveBeenCalledTimes(1);
+      // Done, without changing a word, tries again.
+      await act(async () => { note().props.onSubmitEditing(); note().props.onBlur(); await vi.advanceTimersByTimeAsync(0); });
+      expect(b.commit).toHaveBeenCalledTimes(2);
+      // The phone can keep it now, and a new log takes the row's place.
+      b.commit.mockImplementation(commit);
+      await press("Diaper");
+      await press("Pee");
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(b.state.outbox.some((m) => m.type === "save" && m.record.body === "seedy")).toBe(true);
+    });
+    it("says it saved once, not again as she writes its note (Neon round 4)", async () => {
+      scope.reader = true;
+      await typed();
+      await act(async () => note().props.onChangeText("seedy, after"));
+      await act(async () => { note().props.onBlur(); await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => note().props.onFocus());
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(scope.announced.filter((text) => text.startsWith("Poo saved"))).toHaveLength(1);
     });
     it("opens no time choices from a tap on the time while the × is writing (Neon, #1343)", async () => {
       const { b, commit } = await typed();
@@ -3353,6 +3414,22 @@ describe("what she types on a saved row (Draft)", () => {
     expect(draft.sent).toBe("seedy");
     expect(draftUnsent(draft)).toBe(false);
   });
+  it("keeps the newest words when an earlier write answers after it", async () => {
+    const draft = newDraft(""), answers: ((kept: boolean) => void)[] = [];
+    const write = () => new Promise<boolean>((done) => { answers.push(done); });
+    draft.text = "seedy";
+    const first = sendDraft(draft, write);
+    await Promise.resolve(); await Promise.resolve();
+    draft.text = "seedy, then runny";
+    const second = sendDraft(draft, write);
+    await Promise.resolve(); await Promise.resolve();
+    answers[1](true);
+    expect(await second).toBe(true);
+    answers[0](true);
+    expect(await first).toBe(false);
+    expect(draft.sent).toBe("seedy, then runny");
+    expect(draftUnsent(draft)).toBe(false);
+  });
   it("ignores a write from before the box was reset or the write was given up on", async () => {
     const draft = newDraft("");
     let answer!: (kept: boolean) => void;
@@ -3370,6 +3447,8 @@ describe("what she types on a saved row (Draft)", () => {
     void sendDraft(draft, () => new Promise<boolean>(() => undefined));
     abandonDraft(draft);
     expect(draftUnsent(draft)).toBe(true);
+    // What's kept isn't known now: even an empty box would be written.
+    expect(draft.sent).toBeNull();
     const writes: string[] = [];
     expect(await sendDraft(draft, (text) => { writes.push(text); return true; })).toBe(true);
     expect(writes).toEqual(["seedy"]);
