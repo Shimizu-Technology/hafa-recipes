@@ -1,5 +1,6 @@
 const { withAppDelegate } = require("@expo/config-plugins");
 const { mergeContents } = require("@expo/config-plugins/build/utils/generateCode");
+const { assertExpoUpdatesPatched } = require("../scripts/patch-expo-updates.cjs");
 
 const configureHttpCache = `
   public override func application(
@@ -18,7 +19,7 @@ const configureHttpCache = `
 
   private func removeLegacyHTTPCache(_ application: UIApplication) {
     let defaults = UserDefaults.standard
-    let migrationKey = "baby.removedLegacyHTTPCache"
+    let migrationKey = "baby.removedLegacyHTTPCacheV2"
     guard application.isProtectedDataAvailable, !defaults.bool(forKey: migrationKey),
       let bundleID = Bundle.main.bundleIdentifier else { return }
 
@@ -26,13 +27,15 @@ const configureHttpCache = `
     do {
       let caches = try files.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
       let directory = caches.appendingPathComponent(bundleID, isDirectory: true)
-      // These are Foundation's HTTP cache files. Leave the image cache alone.
-      for name in ["Cache.db", "Cache.db-wal", "Cache.db-shm", "Cache.db-journal"] {
+      // These are Foundation's HTTP cache entries, including its response data directory.
+      for name in ["Cache.db", "Cache.db-wal", "Cache.db-shm", "Cache.db-journal", "fsCachedData"] {
+        let entry = directory.appendingPathComponent(name)
         do {
-          try files.removeItem(at: directory.appendingPathComponent(name))
+          _ = try files.attributesOfItem(atPath: entry.path)
         } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
           continue
         }
+        try files.removeItem(at: entry)
       }
       defaults.set(true, forKey: migrationKey)
     } catch {
@@ -134,6 +137,7 @@ module.exports = function withBabyUpdatesProtection(config) {
     if (config.modResults.language !== "swift") {
       throw new Error("Baby's Expo Updates protection requires a Swift AppDelegate");
     }
+    assertExpoUpdatesPatched(config.modRequest.projectRoot);
     config.modResults.contents = protectUpdatesInAppDelegate(config.modResults.contents);
     return config;
   });
