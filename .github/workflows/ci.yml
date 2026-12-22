@@ -55,7 +55,8 @@ concurrency:
 jobs:
   api-shards:
     name: API shard ${{ matrix.shard }}/6
-    timeout-minutes: 25
+    # Leave room for runner variance, collection, and artifact upload.
+    timeout-minutes: 35
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -129,10 +130,12 @@ jobs:
         # External timing paths otherwise change pytest's inferred root/config.
         # Pin both so asyncio auto mode and stored node IDs remain unchanged.
         # File-level LPT preserves fixtures and ignores randomized parameter IDs.
+        # Print each test ID before it starts so a watchdog exit names the test.
         env:
           PYTHONPATH: ../.github/ci
         run: >-
-          uv run --frozen --no-sync pytest -p ci_shards -c pyproject.toml --rootdir=.
+          uv run --frozen --no-sync pytest -p ci_shards -c pyproject.toml --rootdir=. -v
+          --timeout=60 --timeout-method=thread
           --ci-shards 6 --ci-shard ${{ matrix.shard }} --ci-selection api
           --durations-path ../.github/pytest-durations.json --store-durations --clean-durations
           --junitxml=test-results.xml
@@ -149,7 +152,8 @@ jobs:
 
   baby-family-shards:
     name: Baby family shard ${{ matrix.shard }}/6
-    timeout-minutes: 25
+    # Match the API shard budget and leave room for runner variance.
+    timeout-minutes: 35
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -215,10 +219,12 @@ jobs:
         # External timing paths otherwise change pytest's inferred root/config.
         # Pin both so asyncio auto mode and stored node IDs remain unchanged.
         # File-level LPT preserves fixtures and ignores randomized parameter IDs.
+        # Print each test ID before it starts so a watchdog exit names the test.
         env:
           PYTHONPATH: ../.github/ci
         run: >-
-          uv run --frozen --no-sync pytest -p ci_shards -c pyproject.toml --rootdir=. -q -k baby
+          uv run --frozen --no-sync pytest -p ci_shards -c pyproject.toml --rootdir=. -v -k baby
+          --timeout=60 --timeout-method=thread
           --ci-shards 6 --ci-shard ${{ matrix.shard }} --ci-selection baby
           --durations-path ../.github/pytest-durations.json --store-durations --clean-durations
           --junitxml=test-results.xml
