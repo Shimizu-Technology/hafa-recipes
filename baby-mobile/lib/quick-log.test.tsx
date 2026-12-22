@@ -48,7 +48,7 @@ vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "Ke
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
   get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
-import { QuickLog, quickTarget, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
+import { QuickLog, quickTarget, savedRowFits, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
 import type { Tracker } from "./trackers";
 import { amendCare, careWrite } from "./quick-care";
 import { router } from "expo-router";
@@ -1680,9 +1680,9 @@ describe("Undo that can't be hit by accident", () => {
     expect(row.children.at(-2)).toBe(undoNode());
     expect(close.props.style).toMatchObject({ width: 44, minHeight: quickTarget });
     expect(close.props.style.marginLeft + row.props.style.gap).toBeGreaterThanOrEqual(16);
-    // A 390 pt phone: the words keep their width, and the × doesn't sit beside Undo.
+    // A 375 pt phone, with the time and Undo both on the row: the words keep their width, and the × doesn't sit beside Undo.
     await act(async () => renderer!.unmount());
-    scope.width = 390;
+    scope.width = 375;
     setup();
     await mount();
     await press("Diaper");
@@ -1693,6 +1693,50 @@ describe("Undo that can't be hit by accident", () => {
     expect(close.parent!.findAll((n) => n === undoNode())).toHaveLength(0);
     expect(close.props.style.marginLeft).toBeUndefined();
     expect(undoNode().parent!.props.style).toMatchObject({ flexWrap: "wrap", gap: 16 });
+    // Below the largest text only the top padding tightens: every target stays 56 pt, and Undo a full clearance below the ×.
+    const card = close.parent!.parent!;
+    expect(card.props.style).toMatchObject({ paddingTop: 4, paddingBottom: 4, gap: 16 });
+    expect([close, undoNode(), target("Saved: Pee")!].map((n) => n.props.style.minHeight)).toEqual([quickTarget, quickTarget, quickTarget]);
+  });
+  it("stays on one row on a narrow phone when there's no time on it, as after a feed's Done (Neon, #1343)", async () => {
+    scope.width = 375;
+    await running();
+    await touchAt(40);
+    await press("Done");
+    const close = target("Dismiss")!;
+    expect(close.parent).toBe(undoNode().parent);
+    expect(close.parent!.children.at(-1)).toBe(close);
+    expect(close.props.style.marginLeft + close.parent!.props.style.gap).toBeGreaterThanOrEqual(16);
+  });
+  it("only takes two rows where the words, the time, Undo and the × don't fit on one", () => {
+    const fits = (width: number, time?: string, undo = true, fontScale = 1) => savedRowFits({ width, fontScale, time, undo });
+    // With a clock time and Undo at 100% text: two rows on a 375 or 393 pt phone, one from 402 pt up.
+    expect([375, 393, 402, 430, 440].map((width) => fits(width, "10:40 PM"))).toEqual([false, false, true, true, true]);
+    // Without the time, or without Undo, one row on the smallest phone.
+    expect(fits(375)).toBe(true);
+    expect(fits(375, "10:40 PM", false)).toBe(true);
+    // Larger text needs more room.
+    expect(fits(430, "10:40 PM", true, 1.3)).toBe(false);
+  });
+  it("runs only the first of × and Undo tapped in the same frame (Neon, #1343)", async () => {
+    let b = setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Both");
+    let [close, undo] = [target("Dismiss")!, target("Undo Both sides")!];
+    await act(async () => { close.props.onPress(); undo.props.onPress(); });
+    // × first: the feed stays, and nothing is taken back.
+    expect(pendingRecords(b.state)).toHaveLength(1);
+    expect(b.state.outbox.map((m) => m.type)).toEqual(["save"]);
+    await act(async () => renderer!.unmount());
+    b = setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Both");
+    [close, undo] = [target("Dismiss")!, target("Undo Both sides")!];
+    await act(async () => { undo.props.onPress(); close.props.onPress(); });
+    // Undo first: it's taken back, once.
+    expect(pendingRecords(b.state)).toEqual([]);
   });
 
   it("after Done tapped on the right, puts Undo on the left of the row, away from where Done was", async () => {
@@ -2218,6 +2262,26 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     await act(async () => { void fix.props.onPress(); void undo.props.onPress(); await vi.advanceTimersByTimeAsync(500); });
     expect(router.push).not.toHaveBeenCalled();
     expect(saves()).toHaveLength(0);
+  });
+  it("doesn't open Edit when she taps × while Tap to fix is still writing, though the row stays in its place (Neon, #1343)", async () => {
+    const b = setup(), commit = b.commit.getMockImplementation()!;
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    await act(async () => note().props.onFocus());
+    await act(async () => note().props.onChangeText("seedy"));
+    b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => { await new Promise((done) => setTimeout(done, 50)); await commit(change); });
+    vi.mocked(router.push).mockClear();
+    const fix = targets().find((n) => String(n.props.accessibilityLabel).startsWith("Saved: Poo"))!, close = target("Dismiss")!;
+    await act(async () => { void fix.props.onPress(); close.props.onPress(); await vi.advanceTimersByTimeAsync(500); });
+    // Inline, the row keeps its place (faded, still mounted) so the tiles under it don't move.
+    const row = renderer!.root.findAll((n) => String(n.type) === "AnimatedView")[0];
+    expect(row.props.pointerEvents).toBe("none");
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(router.push).not.toHaveBeenCalled();
+    // The diaper and its note stay.
+    expect(pendingRecords(b.state)).toHaveLength(1);
+    expect(pendingRecords(b.state)[0].body).toBe("seedy");
   });
 });
 

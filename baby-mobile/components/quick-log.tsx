@@ -43,8 +43,21 @@ export const undoClearance = 16;
  * running card its End, above the dock on a small phone.
  */
 export const statusTextLimit = 2;
-/** The window width, in points at 100% text, below which what just saved takes two rows (`SavedRow`). */
-export const savedRowWidth = 420;
+/**
+ * Whether what just saved fits on one row with its ×: the tick, the words (at least two lines of "Saved · Tap to fix"),
+ * the time, Undo a full clearance from both, and the ×. Estimated from the text sizes, on Today's and Tracker's card, 16 pt
+ * in from each edge. Without the time or without Undo it fits on any phone; with both, at 100% text, a clock time
+ * ("10:40 PM") needs a 402 pt phone or wider.
+ */
+export function savedRowFits({ width, fontScale, time, undo, undoLeft }: { width: number; fontScale: number; time?: string; undo: boolean; undoLeft?: boolean }) {
+  const text = Math.min(fontScale, statusTextLimit),
+    // Two lines of "Saved · Tap to fix" at 100% text.
+    words = 66 * text,
+    chip = time ? rowGap + 36 + time.length * 7.4 * Math.min(fontScale, 1.4) : 0,
+    undoBox = undo ? undoClearance + 32 + 40 * text : 0,
+    close = (undo && !undoLeft ? undoClearance : rowGap) + 44;
+  return 12 + 28 + rowGap + words + chip + undoBox + close <= width - 32;
+}
 const rowGap = 10;
 
 export type Saved = { key: number; label: string;
@@ -308,6 +321,11 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     stopFix = useRef<() => void>(undefined),
     gone = useRef(false),
     /**
+     * Her × took the row away. Set in the tap itself, so an Undo in the same frame, or an Edit still waiting on what she
+     * wrote, finds it at once: a kept-in-place row stays mounted after its ×, so `gone` never says so.
+     */
+    dismissed = useRef(false),
+    /**
      * She's leaving this row: what she wrote is kept (unless she undid the entry), and it goes back to fading, so nothing
      * waits on a screen she can't see. Done when what she wrote is written.
      */
@@ -331,9 +349,12 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     });
     return () => { active = false; if (timer) clearTimeout(timer); fade.stopAnimation(); };
   }, [saved.key, saved.faded, holding, choosing, touched, compact]);
-  // One row needs about 420 pt for the words, the time, Undo and the ×, scaled with the text (a Plus or Pro Max). Short
-  // of that the words get their own row with the ×, and the time and Undo go under them, so the words never squeeze.
-  const stacked = fontScale >= 2 || width / fontScale < savedRowWidth,
+  // At the largest text, or where the words, the time, Undo and the × don't fit on one row (`savedRowFits`), the words get
+  // their own row with the ×, and the time and Undo go under them, so the words never squeeze. Every target stays a
+  // night target (56 pt) and Undo a full clearance from the ×, so below the largest text only the top padding tightens.
+  const time = saved.at ? friendlyTime(saved.at, now, timeZone) : undefined,
+    large = fontScale >= 2,
+    stacked = large || !savedRowFits({ width, fontScale, time, undo: !!saved.undo, undoLeft: saved.undoLeft }),
     said = (detail: string) => <>
       <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: c.addFill }}>
         <Icon name="checkmark" size={17} color={c.onAdd} />
@@ -344,7 +365,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
       </View>
     </>,
     undo = !!saved.undo && <PressTarget accessibilityRole="button" accessibilityLabel={`Undo ${saved.label}`}
-      onPress={() => { if (!settled() || undone.current) return; undone.current = true; stopFix.current?.(); onUndo(); }}
+      onPress={() => { if (!settled() || undone.current || dismissed.current) return; undone.current = true; stopFix.current?.(); onUndo(); }}
       // Whatever sits beside it that takes a tap (the words, or the time) stays a full clearance away, on either side.
       style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center",
         ...(stacked ? {} : saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
@@ -355,7 +376,8 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
    * the row. Like Undo, it ignores the second tap of the double tap that saved.
    */
   function dismiss() {
-    if (!settled() || saved.faded) return;
+    if (!settled() || saved.faded || undone.current || dismissed.current || gone.current) return;
+    dismissed.current = true;
     stopFix.current?.();
     Keyboard.dismiss();
     void letGo();
@@ -368,7 +390,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
   </PressTarget>;
   /** Opens what saved, the same one, once what she wrote is written. */
   async function openFix() {
-    if (!saved.recordId || !settled() || opening.current) return;
+    if (!saved.recordId || !settled() || opening.current || dismissed.current) return;
     opening.current = true;
     tap();
     // What she wrote is written first, so Edit opens on it, but never after more than `fixWait`.
@@ -381,8 +403,8 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     clearTimeout(waited);
     stopFix.current = undefined;
     opening.current = false;
-    // She undid it while it was being written, or the row is gone: there's nothing here to fix.
-    if (undone.current || gone.current) return;
+    // She undid it or dismissed it while it was being written, or the row is gone: there's nothing here to fix.
+    if (undone.current || dismissed.current || gone.current) return;
     // What she changes in Edit, photos too, isn't this row's to undo: its Undo goes as she leaves, so coming back can't delete it.
     onGone();
     router.push({ pathname: "/edit", params: { id: saved.recordId! } });
@@ -393,16 +415,16 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
         {said("Saved · Tap to fix")}
       </PressTarget>
       : <View style={{ flex: stacked ? undefined : 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>,
-    chip = !!saved.at && <TimeChip label={friendlyTime(saved.at, now, timeZone)} open={choosing} onPress={() => { if (!settled()) return; tap(); setChoosing(!choosing); }}
+    chip = !!time && <TimeChip label={time} open={choosing} onPress={() => { if (!settled()) return; tap(); setChoosing(!choosing); }}
       // Nothing of the chip reaches toward Undo.
       hitSlop={{ top: 8, bottom: 8, left: stacked && saved.undoLeft && saved.undo ? 0 : 8, right: saved.undoLeft || !saved.undo ? 8 : 0 }} />;
   return <Animated.View pointerEvents={saved.faded ? "none" : undefined} accessibilityElementsHidden={saved.faded ? true : undefined} importantForAccessibility={saved.faded ? "no-hide-descendants" : undefined}
     style={{ opacity: fade, borderRadius: radii.toast, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline }}>
     {stacked
-      // The largest text: what saved on its own lines, then the time and Undo on theirs, at opposite ends and a full
+      // The largest text, or no room for one row: what saved on its own lines, then the time and Undo on theirs, at opposite ends and a full
       // clearance below the words, so nothing squeezes the words to a letter a line. A long time ("Yesterday 11:45 PM")
       // wraps under Undo rather than pushing out of the card.
-      ? <View style={{ paddingTop: 8, paddingHorizontal: 12, paddingBottom: 4, gap: undoClearance }}>
+      ? <View style={{ paddingTop: large ? 8 : 4, paddingHorizontal: 12, paddingBottom: 4, gap: undoClearance }}>
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: rowGap }}><View style={{ flex: 1, minWidth: 0 }}>{words}</View>{close}</View>
         {(chip || undo) && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: chip && undo ? "space-between" : saved.undoLeft ? "flex-start" : "flex-end", flexWrap: "wrap", gap: undoClearance }}>
           {saved.undoLeft && undo}

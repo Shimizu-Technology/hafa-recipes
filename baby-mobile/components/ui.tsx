@@ -1307,14 +1307,19 @@ export const undoSettle = 350;
 /** How far a finger goes on a toast before it's a swipe rather than a tap, down or to either side. Up starts nothing. */
 const swipeSlop = 10;
 const swipeStarts = ({ dx, dy }: Pick<PanResponderGestureState, "dx" | "dy">) => Math.abs(dx) > swipeSlop || dy > swipeSlop;
+/** Faster than this back toward where it started (points per ms) is a flick back, which keeps the toast. */
+const flickBack = 0.1;
 /**
- * Whether a swipe that let go sends the toast away: far enough or fast enough, down or to the side it went. Short of
- * that it settles back where it was. Up never does.
+ * Whether a swipe that let go sends the toast away: far enough or fast enough, down or to the side it went, and not
+ * flicked back the other way as she let go. Short of that it settles back where it was. Up never does. A finger that
+ * stops before lifting has a little speed either way, so only a real flick back counts.
  */
 export function swipesAway({ dx, dy, vx, vy }: Pick<PanResponderGestureState, "dx" | "dy" | "vx" | "vy">) {
-  return Math.abs(dx) > Math.abs(dy)
-    ? Math.abs(dx) > 72 || (Math.abs(dx) > 24 && Math.abs(vx) > 0.6)
-    : dy > 32 || (dy > 16 && vy > 0.5);
+  if (Math.abs(dx) > Math.abs(dy)) {
+    const onward = Math.sign(dx) * vx;
+    return onward > -flickBack && (Math.abs(dx) > 72 || (Math.abs(dx) > 24 && onward > 0.6));
+  }
+  return vy > -flickBack && (dy > 32 || (dy > 16 && vy > 0.5));
 }
 export interface ToastAction {
   label: string;
@@ -1367,7 +1372,11 @@ export function ToastProvider({ children }: PropsWithChildren) {
     live = (toast?.actions ?? []).map((one, at) => !spent.includes(`${toast!.key}:${at}`) && !(one.until && one.until <= Date.now()) ? one : undefined),
     two = (toast?.actions.length ?? 0) > 1;
   const showing = useRef(toast), dragX = useRef(new Animated.Value(0)).current, dragY = useRef(new Animated.Value(0)).current,
-    stillNow = useRef(still);
+    stillNow = useRef(still),
+    /** The toast a swipe started on. One shown mid-swipe isn't moved or sent away by it, and keeps its own settle. */
+    grabbed = useRef<number | undefined>(undefined),
+    /** The timer that clears the toast by itself, so a swipe that sends it away can stop it. */
+    hide = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   showing.current = toast;
   stillNow.current = still;
   /**
@@ -1382,25 +1391,35 @@ export function ToastProvider({ children }: PropsWithChildren) {
       onMoveShouldSetPanResponderCapture: (_, gesture) => swipeStarts(gesture),
       onMoveShouldSetPanResponder: (_, gesture) => swipeStarts(gesture),
       onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => { grabbed.current = showing.current?.key; },
       onPanResponderMove: (_, { dx, dy }) => {
-        if (stillNow.current) return;
+        if (stillNow.current || grabbed.current === undefined || showing.current?.key !== grabbed.current) return;
         dragX.setValue(Math.abs(dx) > Math.abs(dy) ? dx : 0);
         dragY.setValue(Math.abs(dx) > Math.abs(dy) ? 0 : Math.max(0, dy));
       },
       onPanResponderRelease: (_, gesture) => {
-        const key = showing.current?.key;
-        if (key === undefined || open.current !== key || !swipesAway(gesture)) return back();
-        // From here no action can run, and a tap on its way finds nothing.
+        const key = grabbed.current;
+        grabbed.current = undefined;
+        // The toast it started on has gone, and any shown since stays where it is.
+        if (key === undefined || showing.current?.key !== key) return;
+        if (open.current !== key || !swipesAway(gesture)) return back();
+        // From here no action can run, a tap on its way finds nothing, and the timer can't start a fade of its own.
         open.current = null;
+        clearTimeout(hide.current);
         if (!stillNow.current) {
           const sideways = Math.abs(gesture.dx) > Math.abs(gesture.dy);
           Animated.timing(sideways ? dragX : dragY, { toValue: sideways ? Math.sign(gesture.dx) * 480 : 120, duration: 180, easing: easeOut, useNativeDriver: true }).start();
         }
         Animated.timing(enter, { toValue: 0, duration: 180, easing: easeOut, useNativeDriver: true }).start(() => close(key));
       },
-      onPanResponderTerminate: back,
+      onPanResponderTerminate: () => {
+        const key = grabbed.current;
+        grabbed.current = undefined;
+        if (key !== undefined && showing.current?.key === key) back();
+      },
     });
   }, []);
+  useEffect(() => () => [enter, dragX, dragY].forEach((value) => value.stopAnimation()), []);
   useEffect(() => onHeldReleased(() => { showing.current?.actions.forEach((one, at) => { if (one.held) spend(showing.current!.key, at); }); }), []);
   useEffect(() => {
     if (!toast) return;
@@ -1411,8 +1430,7 @@ export function ToastProvider({ children }: PropsWithChildren) {
     if (!toast) return;
     // Rise 8pt and fade in quickly; with Reduce Motion only the fade remains. VoiceOver hears the
     // message, and an Undo stays much longer so it can be reached by swiping.
-    let timer: ReturnType<typeof setTimeout> | undefined,
-      active = true;
+    let active = true;
     enter.setValue(0);
     dragX.setValue(0);
     dragY.setValue(0);
@@ -1422,7 +1440,7 @@ export function ToastProvider({ children }: PropsWithChildren) {
         setStill(reduce);
         if (reader) AccessibilityInfo.announceForAccessibility(toast.actions.length ? `${toast.message}. ${toast.actions.map((one) => one.label).join(" or ")} available.` : toast.message);
         Animated.timing(enter, { toValue: 1, duration: 200, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-        timer = setTimeout(
+        hide.current = setTimeout(
           () =>
             Animated.timing(enter, { toValue: 0, duration: 150, easing: easeOut, useNativeDriver: true }).start(
               () => close(toast.key)
@@ -1434,7 +1452,10 @@ export function ToastProvider({ children }: PropsWithChildren) {
     );
     return () => {
       active = false;
-      if (timer) clearTimeout(timer);
+      clearTimeout(hide.current);
+      hide.current = undefined;
+      // A fade or swipe still running on the toast that's going ends here; its own close finds a newer toast and leaves it.
+      [enter, dragX, dragY].forEach((value) => value.stopAnimation());
     };
   }, [toast]);
   function press(at: number) {
@@ -1464,6 +1485,8 @@ export function ToastProvider({ children }: PropsWithChildren) {
       {!!toast && (
         <Animated.View
           {...swipe.panHandlers}
+          // VoiceOver's escape (two-finger Z) from anywhere in it takes it away, as the × does.
+          onAccessibilityEscape={() => { if (open.current === toast.key) close(toast.key); }}
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
           style={{

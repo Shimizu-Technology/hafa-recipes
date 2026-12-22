@@ -6,6 +6,8 @@ const mock = vi.hoisted(() => ({
   options: [] as any[],
   fontScale: 1, reduced: false, keyboard: false, scheme: "light", listener: null as null | ((value: boolean) => void),
   timings: [] as { toValue: number; duration: number; useNativeDriver: boolean }[],
+  /** How many times an animated value was told to stop. */
+  stops: 0,
   /** What each animation runs when it ends, in order, for a test to finish it. */
   ends: [] as (((result: { finished: boolean }) => void) | undefined)[],
   baby: { online: true, unreachable: false, syncing: false, error: "", state: { outbox: [] as any[], feedNotices: undefined as string[] | undefined } }, push: vi.fn(),
@@ -27,7 +29,7 @@ vi.mock("react-native", () => ({
   Easing: { bezier: vi.fn(), cubic: vi.fn(), out: (value: unknown) => value, in: (value: unknown) => value },
   Animated: {
     View: "AnimatedView",
-    Value: class { value: number; constructor(v: number) { this.value = v; } setValue(v: number) { this.value = v; } stopAnimation() {} interpolate() { return 0; } },
+    Value: class { value: number; constructor(v: number) { this.value = v; } setValue(v: number) { this.value = v; } stopAnimation() { mock.stops++; } interpolate() { return 0; } },
     createAnimatedComponent: () => "AnimatedPressable",
     timing: (_: unknown, config: any) => { mock.timings.push(config); return { start(end?: (result: { finished: boolean }) => void) { mock.ends.push(end); } }; },
     parallel: () => ({ start() {} }),
@@ -1110,6 +1112,11 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
     expect(swipesAway({ dx: -73, dy: 10, vx: 0, vy: 0 })).toBe(true);
     expect(swipesAway({ dx: 30, dy: 0, vx: 0.8, vy: 0 })).toBe(true);
     expect(swipesAway({ dx: 30, dy: 0, vx: 0.2, vy: 0 })).toBe(false);
+    // Flicked back as she lets go, it stays; a finger that just stops still sends it.
+    expect(swipesAway({ dx: 90, dy: 0, vx: -0.5, vy: 0 })).toBe(false);
+    expect(swipesAway({ dx: -90, dy: 0, vx: 0.5, vy: 0 })).toBe(false);
+    expect(swipesAway({ dx: 90, dy: 0, vx: -0.05, vy: 0 })).toBe(true);
+    expect(swipesAway({ dx: 0, dy: 40, vx: 0, vy: -0.5 })).toBe(false);
   });
   it("keeps a one-action toast exactly as it was: one row, the words filling it, the action beside them", async () => {
     await open("Saved", { label: "Undo", onPress() {} });
@@ -1187,6 +1194,8 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
   describe("swiping it away", () => {
     const pan = () => box().props.panConfig;
     const gesture = (dx: number, dy: number, vx = 0, vy = 0) => ({ dx, dy, vx, vy });
+    /** Her finger lands on whichever toast is showing now, as the responder takes the touch. */
+    const grant = () => act(async () => { pan().onPanResponderGrant({}, gesture(0, 0)); });
     afterEach(() => { mock.reduced = false; });
     it("starts on a move down or to either side past the slop, taking the touch from Undo, and never on a move up", async () => {
       await open("Saved: Wet", { label: "Undo", onPress() {} });
@@ -1203,6 +1212,7 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
       const undo = vi.fn();
       await open("Saved: Wet", { label: "Undo", onPress: undo });
       await act(async () => { vi.advanceTimersByTime(350); });
+      await grant();
       await act(async () => { pan().onPanResponderMove({}, gesture(4, 30)); });
       expect(box().props.style.transform[2].translateY.value).toBe(30);
       expect(box().props.style.transform[1].translateX.value).toBe(0);
@@ -1220,6 +1230,7 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
     });
     it("goes off the side it was swiped to", async () => {
       await open("Saved: Wet");
+      await grant();
       await act(async () => { pan().onPanResponderMove({}, gesture(-50, 6)); });
       expect(box().props.style.transform[1].translateX.value).toBe(-50);
       expect(box().props.style.transform[2].translateY.value).toBe(0);
@@ -1229,6 +1240,7 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
     });
     it("settles back where it was from a short swipe, still offering Undo", async () => {
       await open("Saved: Wet", { label: "Undo", onPress() {} });
+      await grant();
       mock.timings = []; mock.ends = [];
       await act(async () => { pan().onPanResponderRelease({}, gesture(0, 20)); });
       expect(mock.timings.map((one) => one.toValue)).toEqual([0, 0]);
@@ -1239,6 +1251,7 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
       mock.reduced = true;
       await open("Saved: Wet", { label: "Undo", onPress() {} });
       expect(box().props.style.transform).toEqual([]);
+      await grant();
       await act(async () => { pan().onPanResponderMove({}, gesture(0, 40)); });
       mock.timings = []; mock.ends = [];
       await act(async () => { pan().onPanResponderRelease({}, gesture(0, 40)); });
@@ -1246,6 +1259,63 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
       await act(async () => { mock.ends.at(-1)!({ finished: true }); });
       expect(renderer!.root.findAllByType("AnimatedView" as React.ElementType)).toHaveLength(0);
     });
+    it("leaves a toast that arrives mid-swipe where it is, with its own settle (Neon, #1343)", async () => {
+      vi.useFakeTimers();
+      const first = vi.fn(), second = vi.fn();
+      await open("Saved: Wet", { label: "Undo", onPress: first });
+      await act(async () => { vi.advanceTimersByTime(350); });
+      await grant();
+      await act(async () => { pan().onPanResponderMove({}, gesture(0, 30)); });
+      // A save lands while her finger is still down.
+      await act(async () => { show("Saved: Poo", { label: "Undo", onPress: second }); await Promise.resolve(); await Promise.resolve(); });
+      await act(async () => { pan().onPanResponderMove({}, gesture(0, 60)); });
+      expect(box().props.style.transform[2].translateY.value).toBe(0);
+      mock.timings = []; mock.ends = [];
+      await act(async () => { pan().onPanResponderRelease({}, gesture(0, 80, 0, 1)); });
+      expect(mock.timings).toEqual([]);
+      expect(renderer!.root.findAllByType("Text" as React.ElementType).map(n => n.props.children)).toContain("Saved: Poo");
+      // Its Undo still ignores a tap until its own 350 ms have passed, and then works.
+      await act(async () => { button("Undo")!.props.onPress(); });
+      expect(second).not.toHaveBeenCalled();
+      await act(async () => { vi.advanceTimersByTime(350); });
+      await act(async () => { button("Undo")!.props.onPress(); });
+      expect(second).toHaveBeenCalledOnce();
+      expect(first).not.toHaveBeenCalled();
+    });
+    it("stops the timer's own fade once a swipe sends the toast away", async () => {
+      vi.useFakeTimers();
+      await open("Saved: Wet", { label: "Undo", onPress() {} });
+      await grant();
+      await act(async () => { pan().onPanResponderRelease({}, gesture(0, 60)); });
+      mock.timings = [];
+      // Past the 8 s it would have shown for: no second fade starts on its way out.
+      await act(async () => { vi.advanceTimersByTime(9000); });
+      expect(mock.timings).toEqual([]);
+    });
+    it("keeps the toast when a sideways swipe is flicked back as she lets go", async () => {
+      await open("Saved: Wet", { label: "Undo", onPress() {} });
+      await grant();
+      mock.timings = [];
+      await act(async () => { pan().onPanResponderRelease({}, gesture(90, 4, -0.8, 0)); });
+      expect(mock.timings.map((one) => one.toValue)).toEqual([0, 0]);
+      expect(button("Undo")).toBeDefined();
+    });
+    it("stops its animations when it goes, and when the app takes the toasts away", async () => {
+      await open("Saved: Wet", { label: "Undo", onPress() {} });
+      mock.stops = 0;
+      await act(async () => { show("Saved: Poo"); await Promise.resolve(); });
+      expect(mock.stops).toBeGreaterThanOrEqual(3);
+      mock.stops = 0;
+      await act(async () => renderer!.unmount());
+      expect(mock.stops).toBeGreaterThanOrEqual(3);
+    });
+  });
+  it("goes with VoiceOver's escape, from anywhere in it, running nothing", async () => {
+    const undo = vi.fn();
+    await open("Saved: Wet", { label: "Undo", onPress: undo });
+    await act(async () => { box().props.onAccessibilityEscape(); });
+    expect(renderer!.root.findAllByType("AnimatedView" as React.ElementType)).toHaveLength(0);
+    expect(undo).not.toHaveBeenCalled();
   });
   it("runs each action on its own tap, after the same settle as Undo", async () => {
     vi.useFakeTimers();
