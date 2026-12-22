@@ -201,6 +201,7 @@ def test_rich_repairs_keep_ranges_and_signed_values_and_move_the_caveat():
     ("> The note says to pack a bag.\n- [x] Phone charger.", "The note says to pack a bag.\nPhone charger."),
     ("Breakfast\n===\n* Toast.\n+ A banana.", "Breakfast\nToast.\nA banana."),
     ("Check the `title` or __saved list__.", "Check the title or saved list."),
+    ("<p>Bring<br>a change of cl<b>oth</b>es.</p><p>Pack a pen.</p>", "Bring a change of clothes. Pack a pen."),
     ("**", None),
     ("- ~~Use the old note.~~", None),
 ])

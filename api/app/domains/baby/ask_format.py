@@ -28,6 +28,10 @@ MARKDOWN_LINK = re.compile(r"!?\[([^\]\n]*)\](?:\([^\n)]*\)|\[([^\]\n]*)\])")
 EMPHASIS = re.compile(r"(?<!\w)(\*|_{1,3})(?=\S)([^\n]+?)(?<=\S)\1(?!\w)")
 QUOTE_PREFIX = re.compile(r"^ *>+ *(?=[^\s=0-9])")
 TABLE_SEPARATOR = re.compile(r"^ *\|? *:?-{3,}:? *(?:\| *:?-{3,}:? *)+\|? *$", re.M)
+BLOCK_TAG = re.compile(
+    r"</?(?:br|hr|p|div|section|article|header|footer|h[1-6]|li|[ou]l|dl|d[dt]|pre|blockquote"
+    r"|table|thead|tbody|tfoot|t[dh]|tr)(?=[\s/>])[^<>]*>", re.I,
+)
 
 
 def normalize_text(text):
@@ -82,6 +86,7 @@ def strip_markdown(text):
             row = bare
         # Adjacent Ask citations look like a Markdown reference link.
         row = MARKDOWN_LINK.sub(plain_link, row)
+        row = BLOCK_TAG.sub(" ", row)
         row = re.sub(r"</?[A-Za-z][^<>]*>", "", row)
         row = EMPHASIS.sub(r"\2", re.sub(r"\*{2,}|`+", "", row))
         rows.append(row)
