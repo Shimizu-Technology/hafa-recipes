@@ -11,6 +11,8 @@ PUNCTUATION = frozenset(" .,;'’\"“”()%/?!&+-")
 IGNORABLE = re.compile(r"[\u034f\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u2060-\u206f\u3164"
                        r"\ufe00-\ufe0f\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]")
 LINE_SEPARATOR = re.compile(r"\r\n?|[\u2028\u2029\x85\x0b\x0c]")
+# Preserve word boundaries when removing controls or folding Unicode spaces.
+HORIZONTAL_SPACE = re.compile(r"[\t\x1c-\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]")
 LABEL = re.compile(r"\*\*(" + "|".join(LABELS) + r")\*\*: ")
 CITATION = re.compile(r"\[(S[0-9]+)\]")
 ORDERED_MARKER = re.compile(r"^(?:[0-9]+|[ivxlcdmIVXLCDM]{2,})[.)] ")
@@ -18,7 +20,8 @@ DIGITS = "0123456789"
 
 
 def normalize_text(text):
-    text = IGNORABLE.sub("", LINE_SEPARATOR.sub("\n", text))
+    text = HORIZONTAL_SPACE.sub(" ", LINE_SEPARATOR.sub("\n", text))
+    text = IGNORABLE.sub("", text)
     return "".join(char for char in text if char == "\n" or unicodedata.category(char) not in ("Cf", "Cc"))
 
 

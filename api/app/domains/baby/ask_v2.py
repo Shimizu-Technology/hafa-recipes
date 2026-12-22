@@ -178,11 +178,10 @@ def bullet_verdicts(bullets):
 def published_answer(question, result, tools, *, child_names=None, rich=False):
     """What may be shown before the model safety check."""
     draft, layout = answer_draft(result.message, tools.web_sources)
-    result = result.model_copy(update={"message": draft})
-    return publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich)
+    return publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft)
 
 
-def publish_draft(question, result, tools, *, child_names=None, layout=None, rich=False):
+def publish_draft(question, result, tools, *, child_names=None, layout=None, rich=False, draft=None):
     """The plain publication pipeline with additional views for eligible layouts."""
     from app.domains.baby.ask_research import (
         UNAVAILABLE_NOTICE,
@@ -191,6 +190,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         settled_links,
     )
     from app.domains.baby.ask_safety import (
+        CANT_ANSWER,
         DIAGNOSIS_REFUSAL,
         DOSE_REFUSAL,
         FORMULA_OTHER_PRODUCT,
@@ -200,6 +200,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         TRUSTED_SITES_ONLY,
         FeedingEvidence,
         answer_checks,
+        cant_answer,
         normalized,
         unsafe_output,
     )
@@ -207,14 +208,23 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     if result.safety in MESSAGES:
         # Comes before citations are checked. Nothing the model wrote or read goes with a fixed reply.
         return fixed_answer(MESSAGES[result.safety], result.safety)
+    original = result.message
+    if draft is not None:
+        result = result.model_copy(update={"message": draft})
+    if not result.message.strip():
+        return empty_answer()
     # A claim is only as good as what's behind it. An ID or ref the tools never gave means the words go, not just the citation.
     if any(identifier not in tools.citable for identifier in result.citation_ids):
-        from app.domains.baby.ask_safety import CANT_ANSWER, cant_answer
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_RECORD), CANT_ANSWER, invented_citation=True, unconfirmed=True)
-    if invented_refs(result.message, tools.web_sources):
-        from app.domains.baby.ask_safety import CANT_ANSWER, cant_answer
+    if invented_refs(original, tools.web_sources):
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
-    message, sources = checked_answer(layout.plain if layout else result.message, tools.web_sources)
+    unconfirmed_ref = original != result.message and invented_refs(result.message, tools.web_sources)
+    # A ref exposed by normalization invalidates the draft. Check the original
+    # wording for a stronger refusal first, without attaching any of its records.
+    incoming = layout.plain if layout else result.message
+    if unconfirmed_ref:
+        incoming = original
+    message, sources = checked_answer(incoming, tools.web_sources)
     records, quoted = record_lines(result, tools)
     # Her saved text never carries a tappable address, whatever a saved post put in it.
     records = [settled_links(line, ()) for line in records]
@@ -245,8 +255,13 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         # Beside a medicine log it cites, an amount in the draft is that dose.
         return refusal or (DOSE_REFUSAL if logged_medicine and LIQUID_AMOUNT.search(view) else None)
 
+    views = (*layout.contextual_views, message) if layout else (message,)
+    if original != result.message and not unconfirmed_ref:
+        # Normalization can expose a new match, but must also keep any
+        # refusal that the earlier publication pipeline would have made.
+        views += (checked_answer(original, tools.web_sources)[0],)
+    refusals = {floor(view) for view in dict.fromkeys(views)}
     if layout:
-        refusals = {floor(view) for view in dict.fromkeys((*layout.contextual_views, message))}
         fragments = bullet_verdicts(layout.bullets)
         # A bare volume loses its care context here. Keep checking stripped
         # rows for unsafe products, cross-row verdicts and logged medicine amounts.
@@ -255,11 +270,11 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
             refusals.add(floor(view, check_dose=check_dose, movement_fragments=fragments))
         if fragments:
             refusals.add(DIAGNOSIS_REFUSAL)
-        refusal = strongest_refusal(refusals)
-    else:
-        refusal = floor(message)
+    refusal = strongest_refusal(refusals)
     if refusal:
-        return replaced_answer(refusal, records, citations)
+        return replaced_answer(refusal, [], []) if unconfirmed_ref else replaced_answer(refusal, records, citations)
+    if unconfirmed_ref:
+        return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
     message, help_kind, extra = answer_checks(
         question, result.model_copy(update={"message": message}), child_names=names, feeding_evidence=feeding_evidence,
     )
@@ -283,6 +298,12 @@ def fixed_answer(message, help_kind, **fields):
 
     help_kind = mobile_help_kind(help_kind)
     return {"message": message, "citation_ids": [], "sources": [], "help": help_kind, "proposal": None, "records": [], **fields}
+
+
+def empty_answer():
+    from app.domains.baby.ask_safety import CANT_ANSWER, CHECK_FAILED, cant_answer
+
+    return fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True, unconfirmed=True)
 
 
 def replaced_answer(refusal, records, citations):
@@ -451,11 +472,16 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
     if result.safety in MESSAGES:
         return fixed_answer(settled_links(MESSAGES[result.safety], ()), result.safety)
     draft = normalize_text(result.message)
+    if not draft.strip():
+        return empty_answer()
     written = "\n".join([draft, *strings_in(result.proposal or {})])
     settled_message = settled_links(draft, ())
     settled_prop = settled_proposal(result.proposal)
     settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
     refusal = unsafe_output(question, written, child_names=child_names)
+    if not refusal and draft != result.message:
+        original_written = "\n".join([result.message, *strings_in(result.proposal or {})])
+        refusal = unsafe_output(question, original_written, child_names=child_names)
     if not refusal and settled_written != written:
         refusal = unsafe_output(question, settled_written, child_names=child_names)
     if not refusal:
@@ -489,8 +515,7 @@ async def checked_answer_reply(provider, question, result, tools, *, model=None,
         cant_answer,
     )
     draft, layout = answer_draft(result.message, tools.web_sources)
-    result = result.model_copy(update={"message": draft})
-    published = publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich)
+    published = publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft)
     if result.safety in MESSAGES or published.get("replaced") or published.get("unconfirmed"):
         return published
     # The model's own words, and nothing rendered from her records.

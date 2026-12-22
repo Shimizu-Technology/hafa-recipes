@@ -15,10 +15,11 @@ const citation = /\[(S[0-9]+)\]/g;
 const ordered = /^(?:[0-9]+|\p{L}|[ivxlcdmIVXLCDM]{2,})[.)] /u;
 const ignorable = /[\p{Cf}\u034f\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u2060-\u206f\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8\u{e0000}-\u{e0fff}]/gu;
 const separators = /\r\n?|[\u2028\u2029\x85\x0b\x0c]/g;
+const horizontalSpace = /[\t\x1c-\x1f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
 const controls = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/g;
 
 function normalizeAnswer(text: string) {
-  return text.replace(separators, "\n").replace(ignorable, "").replace(controls, "");
+  return text.replace(separators, "\n").replace(horizontalSpace, " ").replace(ignorable, "").replace(controls, "");
 }
 
 function validBody(text: string, offered: Set<string>) {
@@ -58,15 +59,15 @@ function answerBlocks(text: string, sources: WebSource[] = []) {
 /** The answer's words. Web references inside them open their page. */
 export function AnswerText({ text, richText, sources }: { text: string; richText?: string; sources?: WebSource[] }) {
   const c = useColors(), open = useOpenLink();
-  const links = (line: string) => answerParts(line, sources).map((part, index) => part.url
+  const links = (line: string, allowBareLinks = true) => answerParts(line, sources, { allowBareLinks }).map((part, index) => part.url
     ? <Text key={index} accessibilityRole="link" onPress={() => open(part.url!)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>{part.text}</Text>
     : part.text);
   const inline = (line: string) => {
     const matched = label.exec(line);
-    return matched ? <><Text style={{ fontFamily: fonts.semibold }}>{matched[1]}</Text>{links(`: ${line.slice(matched[0].length)}`)}</> : links(line);
+    return matched ? <><Text style={{ fontFamily: fonts.semibold }}>{matched[1]}</Text>{links(`: ${line.slice(matched[0].length)}`, false)}</> : links(line, false);
   };
   const blocks = richText ? answerBlocks(richText, sources) : null;
-  if (!blocks?.length) return <Copy>{links(normalizeAnswer(text))}</Copy>;
+  if (!blocks?.length) return <Copy>{links(text)}</Copy>;
   return <View style={{ gap: 10 }}>
     {blocks.map(({ lines, bullets }, index) => {
       const paragraph = lines.join("\n");

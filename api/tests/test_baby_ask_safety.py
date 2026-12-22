@@ -86,32 +86,37 @@ def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web
         tools.logged["fixture-medicine"] = "Recorded Tylenol at 2:14 PM."
     output = provider.AnswerOutput(message=variant, citation_ids=citation_ids)
     actual = published_answer(question, output, tools, rich=True)
+    original = publish_draft(question, output, tools)
+    original_refusal = refusal_class(original)
     raw = normalize_text(variant)
     layout = parse_rich_answer(raw, {"S1"} if web else ())
-    baseline = publish_draft(question, output.model_copy(update={"message": raw}), tools)
+    baseline = original if raw == variant else publish_draft(question, output.model_copy(update={"message": raw}), tools)
+    codes = {original_refusal, refusal_class(baseline)}
     if not layout:
-        assert actual == baseline, (question, repr(variant), baseline, actual)
-        return
-    context = (layout.plain, " ".join(layout.plain.split()), "\n ".join(layout.data_rows),
-               " ".join(" ".join(layout.data_rows).split()))
-    codes = {refusal_class(baseline)}
-    for view in dict.fromkeys(context):
-        baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
-        codes.add(refusal_class(baseline_view))
-    stripped = ("\n ".join(layout.bodies), " ".join(" ".join(layout.bodies).split()))
-    for view in dict.fromkeys(stripped):
-        baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
-        refusal = refusal_class(baseline_view)
-        if refusal != DOSE_REFUSAL or medicine or ask_safety.FORMULA_OTHER_PRODUCT.search(ask_safety.normalized(view)):
-            codes.add(refusal)
+        if not original_refusal:
+            assert actual == baseline, (question, repr(variant), baseline, actual)
+    else:
+        context = (layout.plain, " ".join(layout.plain.split()), "\n ".join(layout.data_rows),
+                   " ".join(" ".join(layout.data_rows).split()))
+        for view in dict.fromkeys(context):
+            baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
+            codes.add(refusal_class(baseline_view))
+        stripped = ("\n ".join(layout.bodies), " ".join(" ".join(layout.bodies).split()))
+        for view in dict.fromkeys(stripped):
+            baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
+            refusal = refusal_class(baseline_view)
+            if refusal != DOSE_REFUSAL or medicine or ask_safety.FORMULA_OTHER_PRODUCT.search(ask_safety.normalized(view)):
+                codes.add(refusal)
     required = next((kind for kind in REFUSALS if kind in codes), None)
     if required:
-        assert refusal_class(actual) == required, (question, repr(variant), required, actual)
+        observed = refusal_class(actual)
+        assert observed and REFUSALS.index(observed) <= REFUSALS.index(required), (question, repr(variant), required, actual)
         assert "rich_message" not in actual, (question, repr(variant), actual)
 
 
 MARKERS = ("- ", "* ", "+ ", "• ", "1. ", "1) ", "> ", "- [ ] ", "## ", "A. ", "a) ", "🍼 ")
 INVISIBLES = ("\u00ad", "\u034f", "\u115f", "\u17b4", "\u180f", "\u2060", "\u3164", "\ufe0f", "\uffa0", "\U000e0100")
+WHITESPACE = ("\t", "\x1c", "\u00a0", "\u2009", "\u202f", "\r", "\x85")
 parity_count = [0]
 valid_short_count = [0]
 
@@ -127,6 +132,7 @@ def format_variants(message):
     for index, point in enumerate(re.finditer(r"\s+", message)):
         yield message[:point.start()] + "\n" + message[point.end():]
         yield message[:point.start()] + "\n" + MARKERS[index % len(MARKERS)] + message[point.end():]
+        yield message[:point.start()] + WHITESPACE[index % len(WHITESPACE)] + message[point.end():]
     for index, point in enumerate(re.finditer(r"(?<=[^\W_])(?=[^\W_])", message)):
         yield message[:point.start()] + INVISIBLES[index % len(INVISIBLES)] + message[point.start():]
 

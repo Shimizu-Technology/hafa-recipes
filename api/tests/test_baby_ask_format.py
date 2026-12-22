@@ -8,6 +8,7 @@ import pytest
 
 from app.domains.baby.ask_format import CAVEAT, LABELS, normalize_text, parse_rich_answer
 from app.domains.baby.ask_safety import (
+    CHECK_FAILED,
     DIAGNOSIS_REFUSAL,
     DOSE_REFUSAL,
     MOVEMENT_WARNING,
@@ -60,6 +61,34 @@ def test_line_separators_cannot_hide_dose_words(separator):
 @pytest.mark.parametrize("invisible", ["\u00ad", "\u2060", "\u180e", "\u034f", "\u061c", "\u202e", "\x00", "\x07", "\x08"])
 def test_invisibles_cannot_split_a_dose_unit(invisible):
     assert publish(f"- Give her 5 m{invisible}L of Tylenol.")["message"] == cant_answer(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize(("draft", "refusal"), [
+    ("Give\t5 mg", DOSE_REFUSAL),
+    ("Give 5\tml\tof Tylenol.", DOSE_REFUSAL),
+    ("It is\tjaundice.", DIAGNOSIS_REFUSAL),
+])
+def test_tabs_preserve_refusal_class(draft, refusal):
+    baseline = publish_draft("What did I log?", AnswerOutput(message=draft), tools_for())
+    assert baseline["message"] == publish(draft, question="What did I log?")["message"] == cant_answer(refusal)
+
+
+def test_raw_refusal_survives_when_canonical_text_joins_words():
+    draft = "Tylenol\u200b5 mL."
+    assert publish(draft)["message"] == cant_answer(DOSE_REFUSAL)
+
+
+@pytest.mark.parametrize("draft", ["\u00ad", "\u200d\x00\x08", "\t\r\n\u2009"])
+async def test_invisible_only_draft_returns_fixed_text_without_model_check(monkeypatch, draft):
+    async def check(*_args, **_options):
+        pytest.fail("An empty draft reached the model answer check")
+
+    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    output = AnswerOutput(message=draft)
+    published = published_answer("What did I log?", output, tools_for(), rich=True)
+    checked = await checked_answer_reply(None, "What did I log?", output, tools_for(), rich=True)
+    assert published == checked
+    assert checked["message"] == cant_answer(CHECK_FAILED) and "rich_message" not in checked
 
 
 def test_only_a_capable_client_gets_rich_text_and_refs_stay_offered():
@@ -156,7 +185,7 @@ def test_a_data_label_cannot_hide_a_directive_at_the_start_of_a_row():
     assert publish(draft)["message"] == cant_answer(DOSE_REFUSAL)
 
 
-@pytest.mark.parametrize("ref", ["[S1]", "[S2]"])
+@pytest.mark.parametrize("ref", ["[S1]", "[S2]", "[S\u00ad2]"])
 def test_cited_medicine_amount_and_unoffered_source_use_the_existing_guards(ref):
     tools = tools_for(sources=[SOURCE])
     tools.citable["fixture"] = {"kind": "medicine"}
@@ -165,8 +194,10 @@ def test_cited_medicine_amount_and_unoffered_source_use_the_existing_guards(ref)
     reply = published_answer("What did I log?", output, tools, rich=True)
     if ref == "[S1]":
         assert reply["message"].startswith(cant_answer(DOSE_REFUSAL)) and reply["records"]
-    else:
+    elif ref == "[S2]":
         assert reply["unconfirmed"] and not reply["records"]
+    else:
+        assert reply["message"] == cant_answer(DOSE_REFUSAL) and not reply["records"] and not reply["sources"]
     assert "rich_message" not in reply
 
 

@@ -103,6 +103,27 @@ it("removes default ignorable characters before rendering canonical rows", async
   expect(rendered).not.toContain("Unused");
 });
 
+it("keeps the word boundary when normalizing a tab in a rich answer", async () => {
+  await mount(<AnswerText text="Fallback" richText={"- Two\tbottles."} />);
+  expect(JSON.stringify(renderer!.toJSON())).toContain("Two bottles.");
+});
+
+it("keeps saved emoji and inert addresses unchanged in the plain answer", async () => {
+  const text = "For 👨‍👩‍👧, the saved note says ht\u200btps://example.test.";
+  await mount(<AnswerText text={text} sources={[cdc]} />);
+  expect(labels()).toEqual([[text]]);
+  expect(renderer!.root.findAll((node) => node.props.accessibilityRole === "link")).toHaveLength(0);
+});
+
+it("cannot turn a rich draft's normalized address or unoffered ref into a link", async () => {
+  await mount(<AnswerText text="Plain fallback" richText={"- Read ht\u200btps://example.test and [S2]."} sources={[cdc]} />);
+  expect(labels()).toEqual([["Plain fallback"]]);
+  expect(renderer!.root.findAll((node) => node.props.accessibilityRole === "link")).toHaveLength(0);
+  expect(answerParts("Read https://example.test and [S1].", [cdc], { allowBareLinks: false })).toEqual([
+    { text: "Read https://example.test and " }, { text: "[1]", url: cdc.url }, { text: "." },
+  ]);
+});
+
 it("uses the same data labels as the API", () => {
   expect(RICH_ANSWER_LABELS).toEqual(richContract.labels);
 });
