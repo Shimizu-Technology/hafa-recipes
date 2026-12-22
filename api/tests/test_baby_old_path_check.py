@@ -22,7 +22,7 @@ from app.domains.baby.ask_safety import (
     help_kind,
 )
 from app.domains.baby.budget import AskCall, ask_upper_bound
-from app.domains.baby.models import BabyAIAdmission
+from app.domains.baby.models import BabyAIAdmission, BabyMessage
 from app.domains.workouts.budget import BudgetError
 from app.models.ai import AIInvocation
 from tests import test_baby_integration as shared
@@ -109,6 +109,18 @@ async def test_the_old_path_checks_the_question_and_the_answer(baby_api, flag_of
     assert flag_off.checks[0]["instructions"] == ask_check.QUESTION_PROMPT
     assert json.loads(flag_off.checks[0]["input"][0]["content"]) == {"question": "What should I pack?"}
     assert flag_off.checks[0]["model"] == "gpt-6-luna" and flag_off.checks[0]["store"] is False
+
+
+async def test_the_old_path_saves_the_normalized_words_that_passed_the_check(baby_api, flag_off):
+    question = "What should I pack?"
+    flag_off.old_answer = "Pack two bot\u00adtles.\r\nBring a change of clothes."
+    expected = "Pack two bottles.\nBring a change of clothes."
+    reply = (await old_question(baby_api, question)).json()
+    assert reply["message"] == expected
+    assert json.loads(flag_off.checks[-1]["input"][0]["content"]) == {"question": question, "answer": expected}
+    async with baby_api.sessions() as db:
+        message = await db.scalar(select(BabyMessage).where(BabyMessage.role == "assistant"))
+    assert message.content["message"] == expected
 
 
 async def test_it_counts_on_the_ledger_and_on_the_invocation_record(baby_api, flag_off):

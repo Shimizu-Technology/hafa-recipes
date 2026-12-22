@@ -174,6 +174,19 @@ async def test_both_checks_are_in_the_budget_and_in_usage(baby_api, stub):  # no
     assert reserved == 2 and used == 2
 
 
+@pytest.mark.parametrize(("question", "answer"), [
+    (PLAIN, "Fine."),
+    (PLAIN, "Sounds good."),
+])
+async def test_plain_acknowledgments_reach_the_model_answer_check(baby_api, stub, question, answer):  # noqa: F811
+    await enable(baby_api)
+    stub.replies = [answered(answer)]
+    body = (await ask(baby_api, question)).json()
+    assert body["message"] == answer and body["help"] is None
+    assert [check["instructions"] for check in stub.checks] == [QUESTION_PROMPT, ANSWER_PROMPT]
+    assert json.loads(stub.checks[-1]["input"][0]["content"]) == {"question": question, "answer": answer}
+
+
 async def test_with_the_budget_spent_there_is_no_check_and_no_answer(baby_api, stub):  # noqa: F811
     await enable(baby_api)
     async with baby_api.sessions() as db:

@@ -15,8 +15,9 @@ vi.mock("../components/ui", () => ({
   fonts: { semibold: "semibold" }, useColors: () => ({ accentText: "clay", surface: "surface", muted: "muted" }),
   useToast: () => (message: string) => scope.toasts.push(message),
 }));
-import { AnswerText, WebSources } from "../components/ask-answer";
+import { AnswerText, RICH_ANSWER_LABELS, WebSources } from "../components/ask-answer";
 import { AskHistory } from "../components/ask-history";
+import richContract from "./ask-rich-vectors.json";
 import { answerParts, askV2Active, openableSources, openableUrl } from "./ask-sources";
 import type { WebSource } from "./models";
 
@@ -62,6 +63,75 @@ it("tapping a reference in the answer opens its page", async () => {
   expect(link.props.children).toBe("[1]");
   await act(async () => link.props.onPress());
   expect(scope.opened).toEqual([cdc.url]);
+});
+
+it("lays out paragraphs, indented bullets, bold labels and a quiet caveat", async () => {
+  const caveat = "This only reflects what’s logged in the app.";
+  await mount(<AnswerText text="Plain fallback" sources={[cdc]} richText={
+    `Here’s what’s logged for Juniper.\n\n- **Feeds**: Two bottles.\n- **Sleep**: Nothing logged [S1].\n\n${caveat}`
+  } />);
+  const rendered = JSON.stringify(renderer!.toJSON());
+  const bulletRows = renderer!.root.findAll((node) => node.props.style?.flexDirection === "row");
+  expect(bulletRows).toHaveLength(2);
+  expect(bulletRows[0].props.style.paddingStart).toBeGreaterThan(0);
+  expect(renderer!.root.findAll((node) => node.props.style?.fontFamily === "semibold")[0].props.children).toBe("Feeds");
+  expect(renderer!.root.findAll((node) => node.props.tone === "muted")[0].props).toMatchObject({ kind: "small", children: caveat });
+  expect(rendered).toContain("Here’s what’s logged for Juniper.");
+  expect(rendered).not.toMatch(/\*\*|Plain fallback/);
+  const ref = renderer!.root.findAll((node) => node.props.accessibilityRole === "link")[0];
+  await act(async () => ref.props.onPress());
+  expect(scope.opened).toEqual([cdc.url]);
+});
+
+it.each([undefined, ""])("uses saved plain text when rich text is absent (%s)", async (richText) => {
+  await mount(<AnswerText text="No sleep is logged today." richText={richText} />);
+  expect(labels()).toEqual([["No sleep is logged today."]]);
+});
+
+it.each(["**Feeds: Two bottles", "***Sleep***", "-", "-No space", "+ Sleep", "1. Sleep", "1) Sleep", "## Sleep",
+  "> Sleep", "- [ ] Sleep", "- [x] Sleep", "- **Feeds**—Sleep", "- **Feeds** – Sleep", "- **Feeds**:",
+  "- **Feeds** : Sleep", "- **Feeds**:  Sleep", "**Feeds**: Sleep", "- **Tip**: Text", "- Tip: Text", "- [Link](https://example.test)"])("falls back to plain text for unsupported rich markup (%s)", async (richText) => {
+  await mount(<AnswerText text="Plain fallback" richText={richText} />);
+  expect(labels()).toEqual([["Plain fallback"]]);
+  expect(renderer!.root.findAll((node) => node.props.style?.fontFamily === "semibold")).toEqual([]);
+});
+
+it("removes default ignorable characters before rendering canonical rows", async () => {
+  await mount(<AnswerText text="Unused" richText={"\ufeff- **Feeds**: 120 m\u00ad\u180e\u034f\u115f\ufe0f\u{e0100}L"} />);
+  const rendered = JSON.stringify(renderer!.toJSON());
+  expect(rendered).toContain("120 mL");
+  expect(rendered).not.toContain("Unused");
+});
+
+it("keeps the word boundary when normalizing a tab in a rich answer", async () => {
+  await mount(<AnswerText text="Fallback" richText={"- Two\tbottles."} />);
+  expect(JSON.stringify(renderer!.toJSON())).toContain("Two bottles.");
+});
+
+it("keeps saved emoji and inert addresses unchanged in the plain answer", async () => {
+  const text = "For 👨‍👩‍👧, the saved note says ht\u200btps://example.test.";
+  await mount(<AnswerText text={text} sources={[cdc]} />);
+  expect(labels()).toEqual([[text]]);
+  expect(renderer!.root.findAll((node) => node.props.accessibilityRole === "link")).toHaveLength(0);
+});
+
+it("cannot turn a rich draft's normalized address or unoffered ref into a link", async () => {
+  await mount(<AnswerText text="Plain fallback" richText={"- Read ht\u200btps://example.test and [S2]."} sources={[cdc]} />);
+  expect(labels()).toEqual([["Plain fallback"]]);
+  expect(renderer!.root.findAll((node) => node.props.accessibilityRole === "link")).toHaveLength(0);
+  expect(answerParts("Read https://example.test and [S1].", [cdc], { allowBareLinks: false })).toEqual([
+    { text: "Read https://example.test and " }, { text: "[1]", url: cdc.url }, { text: "." },
+  ]);
+});
+
+it("uses the same data labels as the API", () => {
+  expect(RICH_ANSWER_LABELS).toEqual(richContract.labels);
+});
+
+it.each(richContract.vectors)("matches the API grammar for $draft", async ({ draft, plain }) => {
+  expect(richContract.offered).toEqual([cdc.ref]);
+  await mount(<AnswerText text="Plain fallback" richText={draft} sources={[cdc]} />);
+  expect(JSON.stringify(renderer!.toJSON()).includes("Plain fallback")).toBe(plain === null);
 });
 
 it("says plainly when a link can't open", async () => {

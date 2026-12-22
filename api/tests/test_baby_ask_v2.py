@@ -10,8 +10,9 @@ from sqlalchemy import func, select
 
 from app.domains.baby import ask_check, ask_gate, ask_research, ask_tools, ask_v2, budget, provider
 from app.domains.baby.ask_gate import ASK_CONSENT_VERSION
+from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, cant_answer
 from app.domains.baby.ask_tools import AskTools
-from app.domains.baby.ask_v2 import effort_for, response_text
+from app.domains.baby.ask_v2 import RICH_INSTRUCTIONS, effort_for, response_text
 from app.domains.baby.models import BabyAIAdmission, BabyMembership, BabyMessage
 from app.models.ai import AIInvocation
 from tests import test_baby_integration as shared
@@ -24,6 +25,53 @@ USAGE = {
     "input_tokens": 1000, "output_tokens": 50,
     "input_tokens_details": {"cached_tokens": 200}, "output_tokens_details": {"reasoning_tokens": 10},
 }
+
+
+async def test_rich_answers_are_negotiated_on_send_retry_and_history(baby_api, stub):
+    await enable(baby_api)
+    draft = "Here’s what’s logged for Juniper today.\n- **Feeds**: Two bottles.\n- **Sleep**: Nothing logged."
+    plain = "Here’s what’s logged for Juniper today.\nFeeds: Two bottles.\nSleep: Nothing logged."
+    stub.replies = [answered(draft), answered(draft)]
+    path = "/api/v1/baby/chat"
+    rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
+    body = {"request_id": str(uuid4()), "message": "What’s logged for Juniper today?", "ask_v2": True}
+    client = baby_api.client
+
+    original = await client.post(path, headers=rich, json=body)
+    assert original.status_code == 200, original.text
+    answer = original.json()
+    assert (answer["message"], answer["rich_message"]) == (plain, draft)
+    assert RICH_INSTRUCTIONS.strip() in stub.sent[0]["instructions"]
+    checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
+    assert checked.endswith("Feeds: Two bottles.\nSleep: Nothing logged.")
+
+    for headers, has_rich in ((rich, True), (HEADERS, False)):
+        replay = (await client.post(path, headers=headers, json=body)).json()
+        history = (await client.get(f"/api/v1/baby/conversations/{answer['conversation_id']}", headers=headers)).json()
+        assert replay["message"] == history["messages"][-1]["content"] == plain
+        assert replay.get("rich_message") == history["messages"][-1].get("rich_message") == (draft if has_rich else None)
+    assert len(stub.sent) == 1
+
+    legacy = (await client.post(path, headers=HEADERS, json={**body, "request_id": str(uuid4())})).json()
+    assert RICH_INSTRUCTIONS.strip() not in stub.sent[-1]["instructions"]
+    assert legacy["message"] == plain and "rich_message" not in legacy
+    upgraded = (await client.get(f"/api/v1/baby/conversations/{legacy['conversation_id']}", headers=rich)).json()
+    assert upgraded["messages"][-1]["content"] == plain
+    assert "rich_message" not in upgraded["messages"][-1]
+
+
+async def test_model_check_replacement_discards_the_rich_draft(baby_api, stub):
+    await enable(baby_api)
+    stub.replies = [answered("The notes mention skin changes.\n- **Logged**: There was a rash.")]
+    stub.answer_verdict = {"diagnoses": True}
+    response = await baby_api.client.post(
+        "/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"},
+        json={"message": "What did I write about Juniper’s rash?", "ask_v2": True},
+    )
+    assert response.status_code == 200, response.text
+    assert stub.checks[-1]["instructions"] == ask_check.ANSWER_PROMPT
+    assert response.json()["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+    assert "rich_message" not in response.json()
 
 
 def answered(message="Stub answer", **fields):
@@ -50,6 +98,7 @@ class Stub:
     def __init__(self):
         self.replies, self.sent, self.urls = [], [], []
         self.on_call = None
+        self.old_answer = "Old path answer"
         # The safety check answers for itself, so each test is about its own calls. These set what it says.
         self.checks, self.question_verdict, self.answer_verdict = [], {}, {}
 
@@ -68,7 +117,7 @@ class Stub:
         self.urls.append(str(request.url))
         self.sent.append(body)
         if "chat/completions" in str(request.url):
-            content = json.dumps({"message": "Old path answer", "citation_ids": [], "proposal": None})
+            content = json.dumps({"message": self.old_answer, "citation_ids": [], "proposal": None})
             return httpx.Response(200, json={
                 "id": "chat_1", "usage": {"prompt_tokens": 10, "completion_tokens": 5},
                 "choices": [{"finish_reason": "stop", "message": {"content": content}}],
