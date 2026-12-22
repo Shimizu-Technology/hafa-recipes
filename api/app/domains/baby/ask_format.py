@@ -17,12 +17,63 @@ LABEL = re.compile(r"\*\*(" + "|".join(LABELS) + r")\*\*: ")
 CITATION = re.compile(r"\[(S[0-9]+)\]")
 ORDERED_MARKER = re.compile(r"^(?:[0-9]+|[ivxlcdmIVXLCDM]{2,})[.)] ")
 DIGITS = "0123456789"
+COLON_LABEL = re.compile(r"^(- \*\*(?:" + "|".join(LABELS) + r")):\*\* ", re.M)
+FINAL_CAVEAT = re.compile(r"(?:\n+(?:- )?|(?<=[.!?]) +)This only reflects what['’]s logged in the app\.$")
+TYPOGRAPHY = str.maketrans({"‘": "’", "‑": "-", "−": "-", "…": "..."})
+LIST_PREFIX = re.compile(r"^ *(?:[-+*•] |[0-9]+[.)] )(?:\[[ xX]\] +)?")
+HEADING_PREFIX = re.compile(r"^ *#+(?: +|$)")
+HEADING_SUFFIX = re.compile(r" +#+ *$")
+DECORATION_ROW = re.compile(r"^ *(?:`{3,}.*|~{3,}.*|(?:[-*_] *){3,}|=+) *$")
+MARKDOWN_LINK = re.compile(r"!?\[([^\]\n]*)\](?:\([^\n)]*\)|\[[^\]\n]*\])")
+EMPHASIS = re.compile(r"(?<!\w)(\*|_{1,3})(?=\S)([^\n]+?)(?<=\S)\1(?!\w)")
+QUOTE_PREFIX = re.compile(r"^ *>+ *(?=[^\s=0-9])")
+TABLE_SEPARATOR = re.compile(r"^ *\|? *:?-{3,}:? *(?:\| *:?-{3,}:? *)+\|? *$", re.M)
 
 
 def normalize_text(text):
     text = HORIZONTAL_SPACE.sub(" ", LINE_SEPARATOR.sub("\n", text))
     text = IGNORABLE.sub("", text)
     return "".join(char for char in text if char == "\n" or unicodedata.category(char) not in ("Cf", "Cc"))
+
+
+def canonicalize_rich_draft(text):
+    """Make common typography fit build 98's grammar. Callers still validate every view."""
+    text = text.translate(TYPOGRAPHY)
+    text = COLON_LABEL.sub(r"\1**: ", text)
+    text = re.sub(r"(?<=[0-9]) *[—–] *(?=[0-9])", "–", text)
+    text = re.sub(r" +[—–] +|(?<=\w) *— *(?=\w)", " - ", text)
+    text = re.sub(r"(?<=[^\W\d_])–(?=[^\W\d_])", "-", text)
+    text = re.sub(r'(?<=[\w)”"]): +(?=\w|["“(])', ", ", text)
+    text = re.sub(r"(?<=[^\W\d_]):$", ".", text, flags=re.M)
+    text = re.sub(r"(?<=[0-9]) ?°([FC])\b", r" degrees \1", text)
+    text = re.sub(r"(?<=[0-9]) *× *(?=[0-9])", " x ", text)
+    text = re.sub(r"(?<![\w~])~ *(?=[0-9])", "about ", text)
+    text = re.sub(r"(?<=[.!?]) +[🍼💤🌙📝💧]$", "", text, flags=re.M)
+    text = re.sub(r"^(- )[🍼💤🌙📝💧] +", r"\1", text, flags=re.M)
+    return FINAL_CAVEAT.sub("\n\n" + CAVEAT, text)
+
+
+def strip_markdown(text):
+    """Flatten model markup for plain display, preserving ordinary prose."""
+    # A table's columns or a struck-out sentence can change meaning in
+    # plain text. Let the caller use its empty-draft reply after safety checks.
+    if "~~" in text or TABLE_SEPARATOR.search(text):
+        return ""
+    rows = []
+    for row in text.split("\n"):
+        if DECORATION_ROW.fullmatch(row):
+            continue
+        while True:
+            heading = HEADING_PREFIX.sub("", row)
+            bare = HEADING_SUFFIX.sub("", heading) if heading != row else LIST_PREFIX.sub("", QUOTE_PREFIX.sub("", row))
+            if bare == row:
+                break
+            row = bare
+        row = MARKDOWN_LINK.sub(r"\1", row)
+        row = re.sub(r"</?[A-Za-z][^<>]*>", "", row)
+        row = EMPHASIS.sub(r"\2", re.sub(r"\*{2,}|`+", "", row))
+        rows.append(row)
+    return "\n".join(rows)
 
 
 def valid_body(text, offered_refs):

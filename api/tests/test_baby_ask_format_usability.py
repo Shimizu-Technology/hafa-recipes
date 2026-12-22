@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.domains.baby.ask_format import CAVEAT
-from app.domains.baby.ask_v2 import publish_draft, published_answer
+from app.domains.baby.ask_v2 import answer_draft, publish_draft, published_answer
 from app.domains.baby.provider import AnswerOutput
 
 FEEDS_TODAY = "What feeds did I log for Juniper today?"
@@ -125,3 +125,82 @@ def test_ten_formula_history_variants_keep_the_plain_publication_rate():
     assert rich >= baseline >= 5
     assert all(plain == rich for plain, rich in layout_results)
     assert prose == plain_prose == 10
+
+
+# Synthetic model drafts. Each row is a distinct summary or how-to.
+# The single-line fixtures use a lead and one bullet, separated here by a pipe.
+FORMAT_DRAFTS = tuple(line.replace(" | ", "\n- ").replace(r"\n", "\n") for line in r"""
+Here is the diaper log. | **Diapers**: Four changes—three wet and one dirty.
+Juniper had two naps today. | **Sleep**: The second was shorter — by 20 minutes.
+Here is Juniper’s afternoon. | **Latest**: She napped after lunch – the rest of the afternoon is blank.
+Here is the week at a glance. | **Sleep**: Naps ranged from 30–55 minutes.
+Here is what was logged. | **Growth**: The two entries span 22—23 inches.
+The note lists two windows. | **Next**: The earlier one is 9:05–9:25 AM.
+You logged two diaper changes: one wet and one dirty. | **Latest**: The last change was at 6:52 PM.
+You have an appointment tomorrow. | **Next**: Check-in: 8:15 AM.
+You have one item left to pack. | Tip: Put the charger by your keys.
+Here’s what the activity note says. | It suggests a simple toy, e.g. a soft ball.
+You can keep the reminder short. | Add the title, e.g., Call the clinic.
+You saved a recipe note. | It says the oven was set to 350°F.
+The home note has a temperature. | **Logged**: The room was 21 °C in the evening.
+Here is what the craft post lists. | A 4 × 6 inch print fits the frame.
+The maker lists the insert size. | The insert is 5×7 inches.
+Here is what you packed. | Two pairs of socks (~4 oz in all).
+Your note has an estimate. | **Sleep**: The nap was ~45 minutes.
+Here’s how close you are to done. | Your checklist is 75% complete.
+Here are Juniper’s entries. | **Latest**: Her note says “very chatty” this morning.
+A note describes her first ‘big smile’. | **Logged**: You saved it on Monday.
+Here is her latest picture note. | **Logged**: A photo of Juniper’s favorite hat. 📝
+Here’s what you logged. | **Sleep**: One afternoon nap. 💤
+You saved one bedtime note. 🌙 | **Logged**: It mentions a new board book.
+Here is Juniper’s evening. | 🍼 **Feeds**: You logged one bottle.
+Both entries were in the afternoon. | **Diapers**: Two changes. This only reflects what’s logged in the app.
+Here’s what’s recorded. | **Sleep**: No naps.\n\nThat’s all for the afternoon. This only reflects what's logged in the app.
+This is the log for Tuesday. | **Diapers**: One wet change.\n\nThis only reflects what's logged in the app.
+Here’s the recap. | **Spit-up**: One note around lunchtime.\n\nThis only reflects what’s logged in the app.
+Today’s log covers the morning. | **Pumping:** One session was recorded.
+You logged two activities. | **Latest:** You read a board book at 2:05 PM.
+The note includes a time and a location. | **Next**: 10:40 AM at the usual clinic.
+You logged two short naps. | **Sleep**: The second ended at 13:45.
+You have two reminders. | One is for the library, the other is for a call. [S1]
+Here’s what the source covers. | It lists three ways to organize notes [S1] [S2].
+The packing checklist is saved. | **Logged**: The phone charger and snacks are checked off.
+Here is what you can take to the visit. | Bring your written questions and the clinic paperwork.
+Start with your saved list. | Sort items into keep, donate, and put away.
+The saved note has two ideas. | Keep a pen and notebook near the bag. | Put the bag by the door.
+Here is a simple way to capture it. | Add a short title, then write what you observed.
+You have one care note from this morning. | **Logged**: You noticed a new sound during play.
+Juniper was on the play mat today. | **Latest**: You logged floor play just before noon.
+Yesterday’s notes were about packing. | **Next**: Pick up the printed forms on the way.
+You can compare the two notes. | Open Tuesday’s note first, then check Friday’s.
+A few items are still unchecked. | Start with the car‑seat manual and your charger.
+Here’s the play note. | **Logged**: Juniper did peek‑a‑boo after her nap.
+You can keep the plan flexible. | Aim for 10–15 minutes to sort out the bag.
+You can add a journal note about the visit. | Include the date & the questions you brought.
+You can label the photo with one detail. | Try a title like ‘Juniper’s first grin’.
+The saved summary is brief. | **Latest**: No changes from the note you wrote on Sunday.
+Here is the timing for the errands. | The library stop is 2:30–3:15 PM.
+There are two entries with the same title. | **Latest**: The entry timestamp is 9:48 PM.
+You have one next step in the note. | **Next**: Bring the folder with the signed forms (if you have it).
+The log has four entries. | **Diapers**: Two wet, one dirty, and one marked both.
+Here’s the morning recap. | **Sleep**: One nap before the appointment. | **Latest**: You logged a walk afterward.
+You can keep a note with the supplies. | List the items by drawer; then add the room name.
+Here is the saved plan. | Tip: Use a larger bag if the folder won’t fit.
+""".strip().splitlines())
+
+
+def test_realistic_formatted_drafts_fit_the_build_98_grammar():
+    sources = [
+        {"ref": "S1", "url": "https://www.cdc.gov/sleep"},
+        {"ref": "S2", "url": "https://www.aap.org/sleep"},
+    ]
+    missing = [draft for draft in FORMAT_DRAFTS if answer_draft(draft, sources)[1] is None]
+    assert len(FORMAT_DRAFTS) >= 50
+    assert len(missing) / len(FORMAT_DRAFTS) <= 0.05, missing
+    tools = logged_tools()
+    tools.web_sources = sources
+    published = sum(
+        "rich_message" in published_answer("What did I save about Juniper?", AnswerOutput(message=draft), tools, rich=True)
+        for draft in FORMAT_DRAFTS
+    )
+    assert published / len(FORMAT_DRAFTS) >= 0.95

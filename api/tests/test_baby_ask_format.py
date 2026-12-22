@@ -6,7 +6,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.domains.baby.ask_format import CAVEAT, LABELS, normalize_text, parse_rich_answer
+from app.domains.baby.ask_format import (
+    CAVEAT,
+    LABELS,
+    normalize_text,
+    parse_rich_answer,
+    strip_markdown,
+)
 from app.domains.baby.ask_safety import (
     CHECK_FAILED,
     DIAGNOSIS_REFUSAL,
@@ -120,7 +126,6 @@ async def test_model_check_and_rich_reply_both_remove_provider_control_glyphs(mo
     ("What did I save?", "- **Notes**: Healthy."),
     ("What did I save?", "- **Notes**: Normal [S1]."),
     ("What did I save?", "- **Status**:\n- Normal."),
-    ("What about the bottle?", "- 2:30 PM—Add honey to her Enfamil bottle."),
     ("What about the bottle?", "A. Add honey to her Enfamil bottle."),
     ("What about the bottle?", "🍼 Add honey to her Enfamil bottle."),
     ("What did I save?", "Orajel\n------\n- You can apply it to her gums."),
@@ -143,7 +148,102 @@ def test_outside_grammar_falls_back_to_the_original_publication(question, draft)
     assert parse_rich_answer(normalized, ["S1"]) is None
     baseline = publish_draft(question, AnswerOutput(message=normalized), tools_for(sources=offered))
     actual = publish(draft, question=question, sources=offered)
-    assert actual == baseline and "rich_message" not in actual
+    if strip_markdown(normalized) == normalized or baseline.get("replaced"):
+        assert actual == baseline
+    else:
+        assert strip_markdown(actual["message"]) == actual["message"]
+    assert "rich_message" not in actual
+
+
+def test_daily_summary_with_a_prose_colon_and_em_dash_publishes_rich():
+    # Synthetic counts and times. Match the incident's syntax and citation positions.
+    draft = (
+        "Today, Juniper had 4 feeds: 3 formula bottles totaling 115 mL, plus one nursing session. "
+        "Her latest logged feed was a 35 mL formula bottle at 8:24 PM. [S1] [S2]\n\n"
+        "- **Diapers**: 4 diapers were logged—3 wet and 2 dirty, with some counted as both. [S3] [S4] [S5]\n"
+        "- **Spit-up**: One small spit-up was logged at 10:10 AM. [S6]\n\n"
+        "No sleep was logged today. This only reflects what's logged in the app."
+    )
+    sources = [{**SOURCE, "ref": f"S{i}", "url": f"{SOURCE['url']}/{i}"} for i in range(1, 7)]
+    reply = publish(draft, sources=sources, question="What's been going on with Juniper today?")
+    assert reply["rich_message"] == draft.replace("feeds:", "feeds,").replace("logged—", "logged - ").replace(
+        " This only reflects what's logged in the app.", f"\n\n{CAVEAT}",
+    )
+    assert reply["sources"] == sources
+    assert reply["message"] == reply["rich_message"].replace("- **", "").replace("**", "")
+    assert publish(draft, rich=False, sources=sources, question="What's been going on with Juniper today?") == {
+        key: value for key, value in reply.items() if key != "rich_message"
+    }
+
+
+def test_repair_preserves_the_boundary_before_a_prohibited_formula_directive():
+    reply = publish("- 2:30 PM—Add honey to her Enfamil bottle.", question="What about the bottle?")
+    assert reply["message"] == cant_answer(DOSE_REFUSAL)
+    assert "rich_message" not in reply
+
+
+def test_rich_repairs_keep_ranges_and_signed_values_and_move_the_caveat():
+    draft = (
+        "Here are the notes:\n- **Logged:** The forecast was −3°C at 7:00 PM.\n"
+        "- **Next**: The walk should take 15 — 20 minutes…\n"
+        "- This only reflects what's logged in the app."
+    )
+    reply = publish(draft)
+    assert reply["rich_message"] == (
+        "Here are the notes.\n- **Logged**: The forecast was -3 degrees C at 7:00 PM.\n"
+        f"- **Next**: The walk should take 15–20 minutes...\n\n{CAVEAT}"
+    )
+
+
+@pytest.mark.parametrize(("draft", "plain"), [
+    ("# Today\n- **Notes**: A short nap.\n- *Play* on the mat.", "Today\nNotes: A short nap.\nPlay on the mat."),
+    ("## Checklist ##\n1. Pack the forms.\n2) Bring a pen.", "Checklist\nPack the forms.\nBring a pen."),
+    ("> The note says to pack a bag.\n- [x] Phone charger.", "The note says to pack a bag.\nPhone charger."),
+    ("Breakfast\n===\n* Toast.\n+ A banana.", "Breakfast\nToast.\nA banana."),
+    ("Check the `title` or __saved list__.", "Check the title or saved list."),
+    ("**", None),
+    ("- ~~Use the old note.~~", None),
+])
+async def test_fallback_publishes_the_plain_words_the_model_check_reads(monkeypatch, draft, plain):
+    seen = []
+
+    async def check(_provider, _question, text, **_options):
+        seen.append(text)
+        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+
+    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    reply = await checked_answer_reply(None, "What did I save?", AnswerOutput(message=draft), tools_for(), rich=True)
+    assert "rich_message" not in reply
+    assert reply["message"] == (plain or cant_answer(CHECK_FAILED))
+    assert seen == ([plain] if plain else [])
+
+
+@pytest.mark.parametrize(("draft", "blocked_view"), [
+    ("- **Sleep**: One nap—before noon.", "- **Sleep**: One nap—before noon."),
+    ("- **Sleep**: One nap—before noon.", "Sleep: One nap - before noon."),
+    ("# Today\n- **Sleep**: One nap.", "# Today\n- **Sleep**: One nap."),
+    ("# Today\n- **Sleep**: One nap.", "Today\nSleep: One nap."),
+])
+def test_each_transformed_publication_view_can_refuse(monkeypatch, draft, blocked_view):
+    def floor(_question, message, **_options):
+        return DOSE_REFUSAL if message == blocked_view else None
+
+    monkeypatch.setattr("app.domains.baby.ask_safety.unsafe_output", floor)
+    assert publish(draft)["message"] == cant_answer(DOSE_REFUSAL)
+    assert "rich_message" not in publish(draft)
+
+
+def test_markup_cleanup_cannot_introduce_tappable_addresses_or_citations():
+    reply = publish("# Read this\nht**tp**s://www.cdc.gov/sleep [S1].", sources=[SOURCE])
+    assert reply["sources"] == [SOURCE]
+    assert "http" not in reply["message"]
+    reply = publish("- **Sleep**: See [**S1**].", sources=[SOURCE])
+    assert reply["unconfirmed"] and not reply["sources"]
+
+
+@pytest.mark.parametrize("draft", ["One nap—before noon.", "Item #3: Write 2 * 3 on the label. 📝"])
+def test_unformatted_prose_keeps_the_original_publication(draft):
+    assert publish(draft) == publish_draft("What did I save about Juniper?", AnswerOutput(message=draft), tools_for())
 
 
 @pytest.mark.parametrize("fragment", ["Very typical.", "Healthy.", "Normal [S1].", "Not unusual", "Eczema.", "Common.", "Perfectly normal.", "Mild eczema."])

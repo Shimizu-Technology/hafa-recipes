@@ -9,7 +9,15 @@ from datetime import datetime
 from app.config import get_settings
 from app.domains.baby import ask_timing
 from app.domains.baby import provider as baby_provider
-from app.domains.baby.ask_format import CITATION, LABELS, normalize_text, parse_rich_answer
+from app.domains.baby.ask_format import (
+    CAVEAT,
+    CITATION,
+    LABELS,
+    canonicalize_rich_draft,
+    normalize_text,
+    parse_rich_answer,
+    strip_markdown,
+)
 from app.domains.baby.ask_profile import PROFILE_RULE
 from app.domains.baby.budget import (
     FRAMING_TOKENS,
@@ -99,13 +107,15 @@ RICH_INSTRUCTIONS = (
     "in complete sentences, without an introductory sentence or bullets. For other answers, start with a short "
     "sentence. A brief factual answer can stay "
     "one sentence. For several distinct facts, use short paragraphs or one '- ' bullet per line, optionally "
-    "starting a bullet with a **bold label** followed by a colon. Use only these labels: " + ", ".join(LABELS) + ". "
+    "starting a bullet like '- **Feeds**: Two bottles.' with the colon outside the asterisks. "
+    "Use only these labels: " + ", ".join(LABELS) + ". "
     "Use labels only for facts about saved entries, including any saved next steps. Leave blank lines between "
     "paragraphs. Keep each bullet self-contained. Name the care item in each bullet with an amount or interval, "
-    "for example '4 oz bottle' or 'pumped 4 oz'. For answers limited to logged records, end with the standalone paragraph "
-    "‘This only reflects what’s logged in the app.’ Keep [S#] references with the relevant facts. "
+    "for example '4 oz bottle' or 'pumped 4 oz'. For answers limited to logged records, put a blank line after "
+    f"the last fact, then write exactly '{CAVEAT}' alone on the final line. Keep [S#] references with the relevant facts. "
     "Use no headings, tables, links, images, HTML or other Markdown. Write times with a colon between digits, "
-    "use a dash between digits for ranges, and use a full stop to end each complete sentence."
+    "and put a hyphen between digits for ranges. In prose, use commas or periods instead of colons, em dashes "
+    "or en dashes. Write out degrees, times and about instead of symbols, and skip emoji."
 )
 BASE_INSTRUCTIONS = (
     "You are Håfa Baby, a warm, concise personal organizer for a parent. Answer in plain language. "
@@ -145,7 +155,26 @@ def answer_draft(message, sources):
     # The normal reply cleanup must be a no-op on a rich draft so the plain
     # words we check are the words that will be saved verbatim.
     layout = parse_rich_answer(raw, refs) if cleaned == raw else None
-    return cleaned, layout
+    if cleaned.startswith("- ") or "\n- " in cleaned:
+        repaired = canonicalize_rich_draft(cleaned)
+        if repaired != cleaned and clean_assistant_message(repaired) == repaired:
+            layout = parse_rich_answer(repaired, refs) or layout
+    return cleaned, layout, None if layout else plain_fallback(cleaned)
+
+
+def plain_fallback(draft):
+    from app.domains.baby.ask_research import settled_links
+
+    plain = strip_markdown(draft)
+    if plain == draft:
+        return None
+    # Removing emphasis can assemble a URL. Plain fallbacks cite through
+    # [S#]; they don't turn a de-formatted string into a tappable address.
+    while True:
+        settled = settled_links(plain, ())
+        plain = strip_markdown(settled)
+        if plain == settled:
+            return plain
 
 
 def strongest_refusal(refusals):
@@ -177,12 +206,12 @@ def bullet_verdicts(bullets):
 
 def published_answer(question, result, tools, *, child_names=None, rich=False):
     """What may be shown before the model safety check."""
-    draft, layout = answer_draft(result.message, tools.web_sources)
-    return publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft)
+    draft, layout, plain = answer_draft(result.message, tools.web_sources)
+    return publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain)
 
 
-def publish_draft(question, result, tools, *, child_names=None, layout=None, rich=False, draft=None):
-    """The plain publication pipeline with additional views for eligible layouts."""
+def publish_draft(question, result, tools, *, child_names=None, layout=None, rich=False, draft=None, plain=None):
+    """Check the previous publication path and every view used by formatted replies."""
     from app.domains.baby.ask_research import (
         UNAVAILABLE_NOTICE,
         checked_answer,
@@ -219,9 +248,20 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     if invented_refs(original, tools.web_sources):
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
     unconfirmed_ref = original != result.message and invented_refs(result.message, tools.web_sources)
+    repaired = layout is not None and layout.text != result.message
+    transformed = repaired or plain is not None
+    if transformed:
+        previous_message, previous_sources = checked_answer(result.message, tools.web_sources)
+    if plain is not None:
+        # A hidden citation must not become provenance through cleanup.
+        unconfirmed_ref |= invented_refs(plain, previous_sources)
     # A ref exposed by normalization invalidates the draft. Check the original
     # wording for a stronger refusal first, without attaching any of its records.
-    incoming = layout.plain if layout else result.message
+    incoming = result.message
+    if layout:
+        incoming = layout.plain
+    elif plain is not None:
+        incoming = plain
     if unconfirmed_ref:
         incoming = original
     message, sources = checked_answer(incoming, tools.web_sources)
@@ -255,17 +295,25 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         # Beside a medicine log it cites, an amount in the draft is that dose.
         return refusal or (DOSE_REFUSAL if logged_medicine and LIQUID_AMOUNT.search(view) else None)
 
-    views = (*layout.contextual_views, message) if layout else (message,)
+    previous_layout = None
+    views = (message,)
+    if transformed:
+        views += (original, previous_message)
+    if repaired:
+        previous_layout = parse_rich_answer(result.message, {source["ref"] for source in tools.web_sources})
     if original != result.message and not unconfirmed_ref:
         # Normalization can expose a new match, but must also keep any
         # refusal that the earlier publication pipeline would have made.
         views += (checked_answer(original, tools.web_sources)[0],)
+    layouts = [candidate for candidate in (layout, previous_layout) if candidate]
+    for candidate in layouts:
+        views += candidate.contextual_views
     refusals = {floor(view) for view in dict.fromkeys(views)}
-    if layout:
-        fragments = bullet_verdicts(layout.bullets)
+    for candidate in layouts:
+        fragments = bullet_verdicts(candidate.bullets)
         # A bare volume loses its care context here. Keep checking stripped
         # rows for unsafe products, cross-row verdicts and logged medicine amounts.
-        for view in dict.fromkeys(layout.body_views):
+        for view in dict.fromkeys(candidate.body_views):
             check_dose = bool(FORMULA_OTHER_PRODUCT.search(normalized(view)))
             refusals.add(floor(view, check_dose=check_dose, movement_fragments=fragments))
         if fragments:
@@ -275,6 +323,8 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         return replaced_answer(refusal, [], []) if unconfirmed_ref else replaced_answer(refusal, records, citations)
     if unconfirmed_ref:
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
+    if transformed and not any(char.isalnum() for char in message):
+        return empty_answer()
     message, help_kind, extra = answer_checks(
         question, result.model_copy(update={"message": message}), child_names=names, feeding_evidence=feeding_evidence,
     )
@@ -283,6 +333,11 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     if PRODUCT_QUESTION.search(question) and not citations:
         message = f"{message}\n\n{TRUSTED_SITES_ONLY}"
     shown = {source["url"] for source in sources}
+    if transformed:
+        settled = settled_links(message, shown)
+        refusal = floor(settled) if settled not in views else None
+        if refusal:
+            return replaced_answer(refusal, records, citations)
     reply = {
         "message": settled_links("\n\n".join([message, *records]), shown), "citation_ids": citations, "help": help_kind, "proposal": result.proposal,
         "sources": sources + [item for item in extra if item["url"] not in shown], "records": records,
@@ -476,6 +531,7 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
         return empty_answer()
     written = "\n".join([draft, *strings_in(result.proposal or {})])
     settled_message = settled_links(draft, ())
+    plain = plain_fallback(settled_message)
     settled_prop = settled_proposal(result.proposal)
     settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
     refusal = unsafe_output(question, written, child_names=child_names)
@@ -484,6 +540,12 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
         refusal = unsafe_output(question, original_written, child_names=child_names)
     if not refusal and settled_written != written:
         refusal = unsafe_output(question, settled_written, child_names=child_names)
+    if not refusal and plain is not None:
+        settled_message = plain
+        settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
+        refusal = unsafe_output(question, settled_written, child_names=child_names)
+        if not refusal and not any(char.isalnum() for char in settled_message):
+            return empty_answer()
     if not refusal:
         try:
             verdict = await check_answer(provider, question, settled_written)
@@ -514,12 +576,16 @@ async def checked_answer_reply(provider, question, result, tools, *, model=None,
         MESSAGES,
         cant_answer,
     )
-    draft, layout = answer_draft(result.message, tools.web_sources)
-    published = publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft)
+    draft, layout, plain = answer_draft(result.message, tools.web_sources)
+    published = publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain)
     if result.safety in MESSAGES or published.get("replaced") or published.get("unconfirmed"):
         return published
     # The model's own words, and nothing rendered from her records.
-    written = "\n".join([layout.plain if layout else draft, *strings_in(result.proposal or {})])
+    if layout:
+        draft = layout.plain
+    elif plain is not None:
+        draft = plain
+    written = "\n".join([draft, *strings_in(result.proposal or {})])
     try:
         verdict = await check_answer(provider, question, written, model=model, effort=effort)
     except CheckFailed:

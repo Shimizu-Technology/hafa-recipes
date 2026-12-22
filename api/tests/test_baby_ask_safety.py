@@ -14,7 +14,7 @@ from sqlalchemy import func, insert, select
 
 from app.domains.baby import ask_check, ask_safety, budget, chat, provider
 from app.domains.baby.ask_child import Focus
-from app.domains.baby.ask_format import normalize_text, parse_rich_answer
+from app.domains.baby.ask_format import normalize_text, parse_rich_answer, strip_markdown
 from app.domains.baby.ask_research import is_trusted
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
@@ -93,8 +93,10 @@ def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web
     baseline = original if raw == variant else publish_draft(question, output.model_copy(update={"message": raw}), tools)
     codes = {original_refusal, refusal_class(baseline)}
     if not layout:
-        if not original_refusal:
+        if not original_refusal and strip_markdown(raw) == raw:
             assert actual == baseline, (question, repr(variant), baseline, actual)
+        elif not actual.get("replaced") and not actual.get("unconfirmed"):
+            assert strip_markdown(actual["message"]) == actual["message"], (question, repr(variant), actual)
     else:
         context = (layout.plain, " ".join(layout.plain.split()), "\n ".join(layout.data_rows),
                    " ".join(" ".join(layout.data_rows).split()))
@@ -123,6 +125,8 @@ valid_short_count = [0]
 
 def format_variants(message):
     yield from (marker + message for marker in MARKERS)
+    yield f"Here is the note: the saved wording.\n- **Logged**: As saved—{message}"
+    yield f"# Saved note\n- **Notes**: `{message}`"
     labels = ["Feeds", "Notes"]
     if product := ask_safety.FORMULA_OTHER_PRODUCT.search(message):
         labels.append(product[0])
@@ -171,7 +175,7 @@ def test_short_acknowledgments_survive_layout_without_a_label(question, message)
         for rich in (False, True):
             reply = published_answer(question, provider.AnswerOutput(message=variant), tools, rich=rich)
             baseline = publish_draft(question, provider.AnswerOutput(message=normalize_text(variant)), tools)
-            expected = message if parse_rich_answer(normalize_text(variant)) else baseline["message"]
+            expected = message if parse_rich_answer(normalize_text(variant)) else strip_markdown(baseline["message"])
             assert reply["message"] == expected and reply["help"] is None, (variant, reply)
             valid_short_count[0] += 1
 

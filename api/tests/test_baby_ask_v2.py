@@ -29,8 +29,9 @@ USAGE = {
 
 async def test_rich_answers_are_negotiated_on_send_retry_and_history(baby_api, stub):
     await enable(baby_api)
-    draft = "Here’s what’s logged for Juniper today.\n- **Feeds**: Two bottles.\n- **Sleep**: Nothing logged."
-    plain = "Here’s what’s logged for Juniper today.\nFeeds: Two bottles.\nSleep: Nothing logged."
+    draft = "Here’s what’s logged for Juniper today.\n- **Feeds**: Two bottles—both in the morning.\n- **Sleep**: Nothing logged."
+    formatted = draft.replace("bottles—both", "bottles - both")
+    plain = formatted.replace("- **", "").replace("**", "")
     stub.replies = [answered(draft), answered(draft)]
     path = "/api/v1/baby/chat"
     rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
@@ -40,16 +41,16 @@ async def test_rich_answers_are_negotiated_on_send_retry_and_history(baby_api, s
     original = await client.post(path, headers=rich, json=body)
     assert original.status_code == 200, original.text
     answer = original.json()
-    assert (answer["message"], answer["rich_message"]) == (plain, draft)
+    assert (answer["message"], answer["rich_message"]) == (plain, formatted)
     assert RICH_INSTRUCTIONS.strip() in stub.sent[0]["instructions"]
     checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
-    assert checked.endswith("Feeds: Two bottles.\nSleep: Nothing logged.")
+    assert checked == plain
 
     for headers, has_rich in ((rich, True), (HEADERS, False)):
         replay = (await client.post(path, headers=headers, json=body)).json()
         history = (await client.get(f"/api/v1/baby/conversations/{answer['conversation_id']}", headers=headers)).json()
         assert replay["message"] == history["messages"][-1]["content"] == plain
-        assert replay.get("rich_message") == history["messages"][-1].get("rich_message") == (draft if has_rich else None)
+        assert replay.get("rich_message") == history["messages"][-1].get("rich_message") == (formatted if has_rich else None)
     assert len(stub.sent) == 1
 
     legacy = (await client.post(path, headers=HEADERS, json={**body, "request_id": str(uuid4())})).json()
@@ -58,6 +59,25 @@ async def test_rich_answers_are_negotiated_on_send_retry_and_history(baby_api, s
     upgraded = (await client.get(f"/api/v1/baby/conversations/{legacy['conversation_id']}", headers=rich)).json()
     assert upgraded["messages"][-1]["content"] == plain
     assert "rich_message" not in upgraded["messages"][-1]
+
+
+async def test_markdown_fallback_saves_the_checked_plain_answer(baby_api, stub):
+    await enable(baby_api)
+    stub.replies = [answered("# Today\n- **Notes**: Juniper smiled.\n- *Play* on the mat.")]
+    path = "/api/v1/baby/chat"
+    headers = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
+    body = {"request_id": str(uuid4()), "message": "What’s logged for Juniper today?", "ask_v2": True}
+    client = baby_api.client
+
+    response = await client.post(path, headers=headers, json=body)
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
+    assert checked == answer["message"] == "Today\nNotes: Juniper smiled.\nPlay on the mat."
+    replay = (await client.post(path, headers=headers, json=body)).json()
+    history = (await client.get(f"/api/v1/baby/conversations/{answer['conversation_id']}", headers=headers)).json()
+    assert replay["message"] == history["messages"][-1]["content"] == checked
+    assert all("rich_message" not in item for item in (answer, replay, history["messages"][-1]))
 
 
 async def test_model_check_replacement_discards_the_rich_draft(baby_api, stub):
