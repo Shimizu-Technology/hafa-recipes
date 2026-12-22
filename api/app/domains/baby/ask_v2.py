@@ -12,12 +12,17 @@ from app.domains.baby import provider as baby_provider
 from app.domains.baby.ask_format import (
     CAVEAT,
     CITATION,
+    GUARDED_REF,
     LABELS,
     LIST_PREFIX,
     canonicalize_rich_draft,
     flatten_markdown_links,
+    guard_citations,
+    inert_citations,
     normalize_text,
     parse_rich_answer,
+    reveal_citations,
+    safety_markup_views,
     strip_markdown,
 )
 from app.domains.baby.ask_profile import PROFILE_RULE
@@ -155,38 +160,43 @@ def answer_draft(message, sources):
 
     raw = strip_assistant_control_markers(normalize_text(message))
     cleaned = clean_assistant_message(raw)
+    guarded = clean_assistant_message(normalize_text(guard_citations(message)))
+    prepared = inert_citations(flatten_markdown_links(guarded))
+    display = clean_assistant_message(reveal_citations(prepared))
     refs = {source["ref"] for source in sources}
     # The normal reply cleanup must be a no-op on a rich draft so the plain
     # words we check are the words that will be saved verbatim.
-    layout = parse_rich_answer(raw, refs) if cleaned == raw else None
-    if flatten_markdown_links(cleaned) != cleaned:
-        layout = None
-    elif ("\n" in cleaned or LIST_PREFIX.match(cleaned)) and not (
-        "[" in CITATION.sub("", cleaned) or "<" in cleaned or "`" in cleaned
+    layout = parse_rich_answer(raw, refs) if raw == display == cleaned else None
+    if prepared == guarded and ("\n" in display or LIST_PREFIX.match(display)) and not (
+        "[" in CITATION.sub("", display) or "<" in display or "`" in display
     ):
-        repaired = canonicalize_rich_draft(cleaned)
+        repaired = clean_assistant_message(reveal_citations(canonicalize_rich_draft(prepared)))
         if repaired != cleaned and clean_assistant_message(repaired) == repaired:
             layout = parse_rich_answer(repaired, refs) or layout
-    return cleaned, layout, None if layout else plain_fallback(cleaned, sources=sources)
+    return cleaned, layout, None if layout else plain_fallback(cleaned, prepared, sources=sources)
 
 
-def plain_fallback(draft, *, sources=None):
+def plain_fallback(draft, prepared, *, sources=None):
     from app.domains.baby.ask_research import checked_answer, settled_links
+    from app.domains.baby.chat import clean_assistant_message
 
-    # Handle links while their label and destination are still identifiable.
-    # Then settle URLs before removing line markup a URL may have hidden.
-    prepared = flatten_markdown_links(draft)
-    settled = settled_links(prepared, ()) if sources is None else checked_answer(prepared, sources)[0]
+    # Keep authoritative references marked until URL and markup cleanup are done.
+    if sources is None:
+        settled = settled_links(prepared, ())
+    else:
+        refs = set(GUARDED_REF.findall(prepared))
+        settled = checked_answer(prepared, sources, used_refs=refs)[0]
     plain = strip_markdown(settled)
-    if plain == settled and prepared == draft:
-        return None
+    if plain == settled and clean_assistant_message(reveal_citations(prepared)) == draft:
+        if "[" not in draft or clean_assistant_message(reveal_citations(settled)) == checked_answer(draft, sources or ())[0]:
+            return None
     # Removing emphasis can assemble a URL. Plain fallbacks cite through
     # [S#]; they don't turn a de-formatted string into a tappable address.
     while True:
         settled = settled_links(plain, ())
         plain = strip_markdown(settled)
         if plain == settled:
-            return plain
+            return clean_assistant_message(reveal_citations(plain))
 
 
 def strongest_refusal(refusals):
@@ -276,10 +286,17 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         incoming = plain
     if unconfirmed_ref:
         incoming = original
-    message, sources = checked_answer(incoming, tools.web_sources)
+    if (layout or plain is not None) and not unconfirmed_ref:
+        # The formatter already settled links while the original citations
+        # were marked. Keep the exact checked wording and select its sources.
+        message = incoming
+        used_refs = set(CITATION.findall(message))
+        sources = [source for source in tools.web_sources if source["ref"] in used_refs]
+    else:
+        message, sources = checked_answer(incoming, tools.web_sources)
     records, quoted = record_lines(result, tools)
     # Her saved text never carries a tappable address, whatever a saved post put in it.
-    records = [settled_links(line, ()) for line in records]
+    records = [settled_links(inert_citations(line) if draft is not None else line, ()) for line in records]
     citations = list(dict.fromkeys([*result.citation_ids, *quoted]))
     names = tuple(getattr(tools, "child_names", ())) if child_names is None else tuple(child_names)
     feeding_evidence = []
@@ -309,6 +326,8 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
 
     previous_layout = None
     views = (message,)
+    if draft is not None:
+        views += (*safety_markup_views(original), *safety_markup_views(message))
     if transformed:
         views += (original, previous_message)
         previous_layout = parse_rich_answer(result.message, {source["ref"] for source in tools.web_sources})
@@ -349,8 +368,11 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         refusal = floor(settled) if settled not in views else None
         if refusal:
             return replaced_answer(refusal, records, citations)
+    published = settled_links("\n\n".join([message, *records]), shown)
+    live_refs = set(CITATION.findall(published))
+    sources = [source for source in sources if source["ref"] in live_refs]
     reply = {
-        "message": settled_links("\n\n".join([message, *records]), shown), "citation_ids": citations, "help": help_kind, "proposal": result.proposal,
+        "message": published, "citation_ids": citations, "help": help_kind, "proposal": result.proposal,
         "sources": sources + [item for item in extra if item["url"] not in shown], "records": records,
     }
 
@@ -542,7 +564,8 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
         return empty_answer()
     written = "\n".join([draft, *strings_in(result.proposal or {})])
     settled_message = settled_links(draft, ())
-    plain = plain_fallback(draft)
+    prepared = inert_citations(flatten_markdown_links(normalize_text(guard_citations(result.message))))
+    plain = plain_fallback(draft, prepared)
     settled_prop = settled_proposal(result.proposal)
     settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
     refusal = unsafe_output(question, written, child_names=child_names)
@@ -555,7 +578,12 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
         settled_message = plain
         settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
         refusal = unsafe_output(question, settled_written, child_names=child_names)
-        if not refusal and not any(char.isalnum() for char in settled_message):
+    if not refusal:
+        refusal = strongest_refusal({
+            unsafe_output(question, view, child_names=child_names)
+            for view in dict.fromkeys((*safety_markup_views(written), *safety_markup_views(settled_written)))
+        })
+        if not refusal and plain is not None and not any(char.isalnum() for char in settled_message):
             return empty_answer()
     if not refusal:
         try:

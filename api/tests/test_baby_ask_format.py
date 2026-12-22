@@ -1,6 +1,7 @@
 """Rich Ask answers use one grammar and retain the original plain floor."""
 
 import json
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import pytest
 
 from app.domains.baby.ask_format import (
     CAVEAT,
+    CITATION,
     LABELS,
     normalize_text,
     parse_rich_answer,
@@ -215,6 +217,9 @@ def test_rich_repairs_keep_ranges_and_signed_values_and_move_the_caveat():
     ("https://example.test/ * One bottle.", "One bottle."),
     ("https://example.test/ |---|---|", None),
     ("| Item | Count |\n| - | -- |\n| Wet | 3 |", None),
+    ("> | Item | Count |\n> | --- | --- |\n> | Wet | 3 |", None),
+    ("> Item | Count\n> --- | ---\n> Wet | 3", None),
+    ("| Item | Count |\n| --- | --- | |\n| Wet | 3 |", None),
     ("| Item |\n| :-: |\n| Wet |", None),
     ("| Item |\n-\n| Wet |", None),
     ("Notes | Count", "Notes, Count"),
@@ -279,8 +284,13 @@ def test_dose_exposed_by_underscore_removal_still_refuses():
 @pytest.mark.parametrize(("draft", "plain", "refused"), [
     ("Bring<br>a change of cl<strong>o</strong><i>t</i><em>h</em><span>e</span><b>s</b>.",
      "Bring a change of clothes.", False),
+    ("Bring<br\n>a change of clothes.", "Bring a change of clothes.", False),
     ("Give her 5<br>mL of Tylenol.", "Give her 5 mL of Tylenol.", True),
     ("<p>Give</p><div>her 5</div><div>mL of Tylenol.</div>", "Give her 5 mL of Tylenol.", True),
+    ("Give her 2.5 m<br>l of Tylenol.", "Give her 2.5 m l of Tylenol.", True),
+    ("Give her 5&nbsp;mL of Tylenol.", "Give her 5&nbsp;mL of Tylenol.", True),
+    ("Give her 5*mg* of Tylenol.", "Give her 5*mg* of Tylenol.", True),
+    ("Give her 5_mg_ of Tylenol.", "Give her 5_mg_ of Tylenol.", True),
 ])
 async def test_html_boundaries_in_the_checked_reply(monkeypatch, legacy, draft, plain, refused):
     seen = []
@@ -317,6 +327,40 @@ def test_display_markup_cannot_mint_a_source_reference(markup, has_real_citation
     assert "**" not in reply["message"] and "https://" not in reply["message"]
 
 
+@pytest.mark.parametrize(("fragment", "standalone"), [
+    ("[S[1](https://example.test/)]", ()),
+    ("[S[1][foo]]", ()),
+    ("[[S1](https://example.test/)]", ()),
+    ("[S1][S2](note)", ("S1",)),
+    ("[S1][S2](https://example.test/)", ("S1",)),
+    ("[S1][S2](https://example.test/[S1])", ("S1",)),
+    ("[S1][S2]", ("S1", "S2")),
+    ("[title][S1]", ()),
+    ("[S1][title]", ()),
+    ("![S1][S2]", ()),
+    ("![Title [S1]](https://example.test/)", ()),
+    ("[**S1**][S2]", ()),
+    ("[[S1]]", ()),
+    ("[S\u200b1]", ()),
+    ("\ue000S1\ue001", ()),
+    ("`[S1]`", ()),
+    ("[S1]\n\n[S1]: https://example.test/", ()),
+])
+@pytest.mark.parametrize("lead", ["", "Monday entry. [S1] ", "Monday entry. [S2][S1][S1] "])
+@pytest.mark.parametrize("rich", [False, True])
+def test_citation_provenance_is_per_occurrence(fragment, standalone, lead, rich):
+    expected = Counter(CITATION.findall(lead)) + Counter(standalone)
+    if "\n\n[S1]:" in fragment:
+        expected.pop("S1", None)  # The shortcut is explicitly a Markdown link.
+    sources = [SOURCE, {**SOURCE, "ref": "S2", "url": "https://www.aap.org/sleep"}]
+    prefix = "- " if rich else ""
+    reply = publish(f"{prefix}{lead}See {fragment}.", sources=sources, rich=rich)
+    assert Counter(CITATION.findall(reply["message"])) == expected
+    assert {source["ref"] for source in reply["sources"]} == set(expected)
+    if "rich_message" in reply:
+        assert Counter(CITATION.findall(reply["rich_message"])) == expected
+
+
 def test_adjacent_citations_survive_in_plain_prose_and_markdown_fallbacks():
     sources = [SOURCE, {**SOURCE, "ref": "S2", "url": "https://www.aap.org/sleep"}]
     plain = "The two entries agree. [S1][S2]"
@@ -345,6 +389,17 @@ def test_rich_caveat_moves_after_citations_and_typography_stays_readable():
     draft = "- **Logged**: It was 1°F and you wrote ‘cold’. [S1] This only reflects what's logged in the app."
     reply = publish(draft, sources=[SOURCE])
     assert reply["rich_message"] == f"- **Logged**: It was 1 degree F and you wrote 'cold'. [S1]\n\n{CAVEAT}"
+
+
+@pytest.mark.parametrize(("draft", "rich"), [
+    ("👶 Juniper's day\n---\n- **Logged**: A walk.", "Juniper's day\n- **Logged**: A walk."),
+    ("> One note from yesterday.\n\n- **Next**: Read the note.", "One note from yesterday.\n\n- **Next**: Read the note."),
+    ("- **#1:** Breakfast.\n- **#2:** Lunch.", "- Number 1. Breakfast.\n- Number 2. Lunch."),
+    ("- **Feeds:**\n  - You logged a bottle.", "Feeds\n- You logged a bottle."),
+    ("In the note: ‘She waved’.\n\nNo photos were attached.", "In the note, 'She waved'.\n\nNo photos were attached."),
+])
+def test_rich_repairs_supported_layout_variations(draft, rich):
+    assert publish(draft)["rich_message"] == rich
 
 
 def test_numeric_colon_in_fallback_retains_the_original_values():

@@ -1,5 +1,7 @@
 """The review's logged-care drafts compared with Ask's plain pipeline."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -206,10 +208,8 @@ def test_realistic_formatted_drafts_fit_the_build_98_grammar():
     assert published / len(FORMAT_DRAFTS) >= 0.95
 
 
-# Independently drafted before broadening the formatter. Each case is a
-# complete synthetic answer to a plausible Ask prompt, including the layout
-# the model might choose without following the rich instructions exactly.
-HELD_OUT_DRAFTS = (
+# Development examples used to tune the first round of layout repairs.
+LAYOUT_DEV_DRAFTS = (
     # Summaries
     "### Juniper's day so far\n* **Bottles:** Three were logged before lunch.\n* **Naps:** One short nap.\n\n"
     "This only reflects what's logged in the app.",
@@ -284,20 +284,32 @@ HELD_OUT_DRAFTS = (
 )
 
 
-def test_held_out_replies_still_fit_build_98():
+def test_development_layouts_still_fit_build_98():
     tools = logged_tools()
     tools.web_sources = [
         {"ref": "S1", "url": "https://www.cdc.gov/sleep"},
         {"ref": "S2", "url": "https://www.aap.org/sleep"},
     ]
-    assert len(HELD_OUT_DRAFTS) >= 40
-    eligible = sum(answer_draft(draft, tools.web_sources)[1] is not None for draft in HELD_OUT_DRAFTS)
+    eligible = sum(answer_draft(draft, tools.web_sources)[1] is not None for draft in LAYOUT_DEV_DRAFTS)
     published = sum(
         "rich_message" in published_answer(
             "Can you summarize this for me?", AnswerOutput(message=draft), tools, rich=True,
         )
-        for draft in HELD_OUT_DRAFTS
+        for draft in LAYOUT_DEV_DRAFTS
     )
-    print(f"Held-out drafts: {eligible}/{len(HELD_OUT_DRAFTS)} eligible, {published}/{len(HELD_OUT_DRAFTS)} published rich")
-    assert eligible / len(HELD_OUT_DRAFTS) >= 0.9
-    assert published / len(HELD_OUT_DRAFTS) >= 0.9
+    print(f"Development drafts: {eligible}/{len(LAYOUT_DEV_DRAFTS)} eligible, {published}/{len(LAYOUT_DEV_DRAFTS)} published rich")
+    assert eligible / len(LAYOUT_DEV_DRAFTS) >= 0.9
+    assert published / len(LAYOUT_DEV_DRAFTS) >= 0.9
+
+
+def test_frozen_round_three_evaluation():
+    drafts = json.loads((Path(__file__).parent / "fixtures" / "baby_ask_evaluation.json").read_text())
+    tools = logged_tools()
+    tools.web_sources = [{"ref": "S1", "url": "https://www.cdc.gov/sleep"}]
+    eligible = sum(answer_draft(draft, tools.web_sources)[1] is not None for draft in drafts)
+    replies = [published_answer(DAY_SUMMARY, AnswerOutput(message=draft), tools, rich=True) for draft in drafts]
+    published = sum("rich_message" in reply for reply in replies)
+    print(f"Independent evaluation: {eligible}/{len(drafts)} eligible, {published}/{len(drafts)} published rich")
+    assert len(drafts) >= 20
+    assert eligible > 14  # The frozen corpus measured 14/25 at d0ee1ead.
+    assert all(not any(marker in reply["message"] for marker in ("**", "\n> ", "|", "\n- ")) for reply in replies)

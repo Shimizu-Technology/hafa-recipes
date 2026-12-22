@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from dataclasses import dataclass
+from html import unescape
 
 LABELS = ("Feeds", "Diapers", "Sleep", "Spit-up", "Pumping", "Growth", "Latest", "Next", "Logged")
 CAVEAT = "This only reflects what’s logged in the app."
@@ -19,19 +20,31 @@ ORDERED_MARKER = re.compile(r"^(?:[0-9]+|[ivxlcdmIVXLCDM]{2,})[.)] ")
 DIGITS = "0123456789"
 COLON_LABEL = re.compile(r"^(- \*\*(?:" + "|".join(LABELS) + r")):\*\* ", re.M)
 BOLD_LABEL = re.compile(r"^\*\*([^*\n]+?)(?::\*\*|\*\*:) +")
-FINAL_CAVEAT = re.compile(r"(?:\n+(?:- )?|(?<=[.!?\]]) +)This only reflects what['’]s logged in the app\.$")
+LABEL_HEADER = re.compile(r"^\*\*([^*\n]+?)(?::\*\*|\*\*:)$")
+FINAL_CAVEAT = re.compile(r"(?:\n+(?:- )?|(?<=[.!?\]\ue001]) +)This only reflects what['’]s logged in the app\.$")
 TYPOGRAPHY = str.maketrans({"‘": "'", "‑": "-", "−": "-", "…": "..."})
 LIST_PREFIX = re.compile(r"^ *(?:[-+*•] +|[0-9]+[.)] +)")
 TASK_PREFIX = re.compile(r"^\[([ xX])\](?: +|$)")
 HEADING_PREFIX = re.compile(r"^ *#+(?: +|$)")
 HEADING_SUFFIX = re.compile(r" +#+ *$")
-DECORATION_ROW = re.compile(r"^ *(?:`{3,}.*|~{3,}.*|(?:[-*_] *){3,}|=+) *$")
-MARKDOWN_LINK = re.compile(r"(!?)\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\](?:\([^\n)]*\)|\[([^\]\n]*)\])")
+RULE_ROW = re.compile(r"^ *(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$")
+DECORATION_ROW = re.compile(r"^ *(?:`{3,}.*|~{3,}.*|=+|[-+*•]) *$")
+LINK_LABEL = r"(!?)\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]"
+INLINE_LINK = re.compile(LINK_LABEL + r"\((?:[^()\n]|\([^()\n]*\))*\)")
+REFERENCE_LINK = re.compile(LINK_LABEL + r"\[([^\]\n]*)\](?!\()")
 EMPHASIS = re.compile(r"(?<!\w)([*_])(?=\S)([^\n]+?)(?<=\S)\1(?!\w)")
+INTRAWORD_MARKUP = re.compile(r"([*_])(?=\S)([^*_\n]+?)(?<=\S)\1")
 QUOTE_PREFIX = re.compile(r"^ *>+ *(?=[^\s=0-9]|$)")
 TABLE_SEPARATOR = re.compile(r":?-+:?")
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
-DECORATIVE_EMOJI = "🍼💤🌙📝💧💛✨📌📸🗓📋🌼"
+HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+CODE_FENCE = re.compile(r"^ *(?:> *)?(?P<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^ *(?:> *)?(?P=fence)[`~]* *$|\Z)", re.M | re.S)
+REFERENCE_DEFINITION = re.compile(r"^ *(?:> *)?\[(S[0-9]+)\]:\s*\S[^\n]*$", re.M)
+LINK_DESTINATION_TOKEN = re.compile(r"\\[^\n]|[()\n]")
+DECORATIVE_EMOJI = "🍼💤🌙📝💧💛✨📌📸🗓📋🌼👶🧷⏰"
+DISPLAY_REF = re.compile(r"\[(S\d+)\]")
+GUARDED_REF = re.compile(r"\ue000(S[0-9]+)\ue001")
+REF_GUARD_CHARACTERS = str.maketrans({"\ue000": " ", "\ue001": " "})
 BLOCK_TAG = re.compile(
     r"</?(?:br|hr|p|div|section|article|header|footer|h[1-6]|li|[ou]l|dl|d[dt]|pre|blockquote"
     r"|table|thead|tbody|tfoot|t[dh]|tr)(?=[\s/>])[^<>]*>", re.I,
@@ -44,6 +57,92 @@ def normalize_text(text):
     return "".join(char for char in text if char == "\n" or unicodedata.category(char) not in ("Cf", "Cc"))
 
 
+def guard_citations(text):
+    """Mark only citations that stand alone in the raw draft."""
+    text = text.translate(REF_GUARD_CHARACTERS)
+    if not CITATION.search(text):
+        return text
+    # Ignore brackets in HTML and inline code. Keep offsets into the raw draft.
+    def mask(match):
+        return re.sub(r"[^\n]", " ", match[0])
+
+    scan = HTML_COMMENT.sub(mask, text)
+    scan = HTML_TAG.sub(mask, scan)
+    scan = CODE_FENCE.sub(mask, scan)
+    scan = re.sub(r"`+[^`\n]*`+", mask, scan)
+    definitions = set(REFERENCE_DEFINITION.findall(scan))
+    scan = REFERENCE_DEFINITION.sub(mask, scan)
+    stack, pairs = [], {}
+    for token in re.finditer(r"\\[^\n]|[\[\]]", scan):
+        if token[0] == "[":
+            stack.append(token.start())
+        elif token[0] == "]" and stack:
+            pairs[stack.pop()] = token.end()
+
+    parts, copied, index = [], 0, 0
+    while (start := scan.find("[", index)) >= 0:
+        if start not in pairs:
+            # An unclosed bracket can be an outer label.
+            if start in stack:
+                break
+            index = start + 1
+            continue
+        end = pairs[start]
+        index = end
+        ref = CITATION.fullmatch(scan, start, end)
+        if scan[end:end + 1] == "(":
+            index = link_destination_end(scan, end)
+            continue
+        if end in pairs:
+            target_end = pairs[end]
+            target = CITATION.fullmatch(scan, end, target_end)
+            if scan[target_end:target_end + 1] != "(" and not (ref and target):
+                index = target_end
+                continue
+        if start and text[start - 1] in "!\\":
+            if end in pairs and scan[pairs[end]:pairs[end] + 1] != "(":
+                index = pairs[end]
+            continue
+        if ref and ref[1] not in definitions:
+            parts.extend((text[copied:start], f"\ue000{ref[1]}\ue001"))
+            copied = end
+    parts.append(text[copied:])
+    return "".join(parts)
+
+
+def link_destination_end(text, start):
+    depth = 0
+    for token in LINK_DESTINATION_TOKEN.finditer(text, start):
+        if token[0] == "\n":
+            return token.end()
+        if token[0] == "(":
+            depth += 1
+        elif token[0] == ")":
+            depth -= 1
+            if not depth:
+                return token.end()
+    return len(text)
+
+
+def reveal_citations(text):
+    # Spacing keeps a nested or newly assembled reference inert even when
+    # another layer of brackets surrounds it.
+    return GUARDED_REF.sub(r"[\1]", inert_citations(text))
+
+
+def inert_citations(text):
+    return DISPLAY_REF.sub(r" \1 ", text)
+
+
+def safety_markup_views(text):
+    if not any(char in text for char in "<&*_"):
+        return ()
+    decoded = normalize_text(unescape(text))
+    cleaned = INTRAWORD_MARKUP.sub(r"\2", re.sub(r"\*{2,}|_{2,}|`+", "", decoded))
+    clean_html = HTML_COMMENT.sub(" ", cleaned)
+    return decoded, HTML_TAG.sub("", BLOCK_TAG.sub(" ", clean_html)), HTML_TAG.sub("", clean_html)
+
+
 def canonicalize_rich_draft(text):
     """Rewrite familiar answer layouts into the existing build 98 grammar."""
     text = re.sub(r"‘([^\n]*?)’(?!\w)", r"'\1'", text)
@@ -51,8 +150,10 @@ def canonicalize_rich_draft(text):
     # A tight en dash between digits denotes a range. A prose dash can
     # separate two different quantities, even when both neighbors are digits.
     text = re.sub(r" *— *| +– *| *– +|(?<![0-9])–|–(?![0-9])", " - ", text)
-    text = "\n".join(canonical_row(row) for row in text.split("\n")).strip()
-    text = re.sub(r'(?<=[\w)”"])(?<![0-9]): +(?=\w|["“(])', ", ", text)
+    rows = text.split("\n")
+    text = "\n".join(canonical_row(row, rows[index + 1] if index + 1 < len(rows) else "")
+                     for index, row in enumerate(rows) if not RULE_ROW.fullmatch(row)).strip()
+    text = re.sub(r"""(?<=[\w)”"])(?<![0-9]): +(?=\w|['"“(])""", ", ", text)
     text = re.sub(r"(?<=[^\W\d_]):$", ".", text, flags=re.M)
     text = re.sub(r"(?<![0-9.])1 ?°([FC])\b", r"1 degree \1", text)
     text = re.sub(r"(?<=[0-9]) ?°([FC])\b", r" degrees \1", text)
@@ -61,7 +162,9 @@ def canonicalize_rich_draft(text):
     return FINAL_CAVEAT.sub("\n\n" + CAVEAT, text)
 
 
-def canonical_row(row):
+def canonical_row(row, next_row):
+    row = strip_quote_prefix(row)
+    row = re.sub(r"(?<!\w)#(?=[0-9])", "Number ", row)
     heading = HEADING_PREFIX.sub("", row)
     if heading != row:
         row = HEADING_SUFFIX.sub("", heading)
@@ -75,41 +178,35 @@ def canonical_row(row):
             return f"- {label[0]}{strip_inline(body[label.end():])}"
         if label := BOLD_LABEL.match(body):
             return f"- {strip_inline(label[1])}. {strip_inline(body[label.end():])}"
+        if next_row.startswith(" ") and LIST_PREFIX.match(next_row) and (header := LABEL_HEADER.fullmatch(body)):
+            return strip_inline(header[1])
         if body.endswith(("**:", ":**")):
             return row
         return "- " + strip_inline(body)
     return strip_inline(row.strip(DECORATIVE_EMOJI + " "))
 
 
-def plain_link(match):
-    image, label, target = match.groups()
-    if image or target is None:
-        # The label of an inline URL or image is prose, even when it looks
-        # like a reference. Only reference-link syntax can preserve [S#].
-        display = CITATION.sub(r"\1", label)
-        return f" {display} " if image else display
-    label_ref = CITATION.fullmatch(f"[{label}]")
-    target_ref = CITATION.fullmatch(f"[{target}]") if target else None
-    if label_ref:
-        return label_ref[0] + (target_ref[0] if target_ref else "")
-    if target_ref:
-        return f"{label} {target_ref[0]}".strip()
-    return label
-
-
 def flatten_markdown_links(text):
-    return MARKDOWN_LINK.sub(plain_link, text)
+    def label_only(match):
+        image, label = match[1], match[2]
+        return f" {label} " if image else label
+
+    def reference_label(match):
+        if not match[1] and CITATION.fullmatch(f"[{match[2]}]") and CITATION.fullmatch(f"[{match[3]}]"):
+            return match[0]
+        return label_only(match)
+
+    return REFERENCE_LINK.sub(reference_label, INLINE_LINK.sub(label_only, text))
 
 
 def strip_inline(text):
-    # Guard each literal reference during markup removal. De-formatting a
-    # string such as [**S1**] must not mint an additional live citation.
-    text = CITATION.sub(lambda match: f"\0{match[1]}\0", text)
-    text = BLOCK_TAG.sub(" ", text)
-    text = re.sub(r"</?[A-Za-z][^<>]*>", "", text)
-    text = EMPHASIS.sub(r"\2", re.sub(r"\*{2,}|_{2,}|`+", "", text))
-    text = CITATION.sub(r"\1", text)
-    return re.sub(r"\x00(S[0-9]+)\x00", r"[\1]", text)
+    return EMPHASIS.sub(r"\2", re.sub(r"\*{2,}|_{2,}|`+", "", text))
+
+
+def strip_quote_prefix(row):
+    while (bare := QUOTE_PREFIX.sub("", row)) != row:
+        row = bare
+    return row
 
 
 def strip_markdown(text):
@@ -119,16 +216,21 @@ def strip_markdown(text):
     if "~~" in text:
         return ""
     rows = []
-    input_rows = HTML_COMMENT.sub(" ", text).split("\n")
+    text = HTML_TAG.sub("", BLOCK_TAG.sub(" ", HTML_COMMENT.sub(" ", text)))
+    input_rows = [strip_quote_prefix(row) for row in text.split("\n")]
     for index, row in enumerate(input_rows):
         if "|" in row:
-            cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
-            if all(TABLE_SEPARATOR.fullmatch(cell) for cell in cells):
+            cells = [cell.strip() for cell in row.split("|")]
+            while cells and not cells[0]:
+                cells.pop(0)
+            while cells and not cells[-1]:
+                cells.pop()
+            if cells and all(TABLE_SEPARATOR.fullmatch(cell) for cell in cells):
                 return ""
             row = ", ".join(cell for cell in cells if cell)
         elif index and "|" in input_rows[index - 1] and TABLE_SEPARATOR.fullmatch(row.strip()):
             return ""
-        if DECORATION_ROW.fullmatch(row):
+        if RULE_ROW.fullmatch(row) or DECORATION_ROW.fullmatch(row):
             continue
         while True:
             heading = HEADING_PREFIX.sub("", row)
@@ -141,8 +243,7 @@ def strip_markdown(text):
             if bare == row:
                 break
             row = bare
-        # Adjacent Ask citations look like a Markdown reference link.
-        rows.append(strip_inline(flatten_markdown_links(row)))
+        rows.append(flatten_markdown_links(strip_inline(row)))
     return "\n".join(rows)
 
 
