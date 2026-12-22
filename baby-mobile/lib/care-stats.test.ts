@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
-import { averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, splitAtMidnight, diaperStack, feedingMix, perLoggedDay, statsNote, waitingEntries, wholePercents } from "./care-stats";
+import { apiAverage, averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, splitAtMidnight, diaperStack, feedingMix, perLoggedDay, statsNote, waitingEntries, wholePercents } from "./care-stats";
 import { answer, day } from "./care-stats-fixtures";
 
 const guam = "Pacific/Guam", now = new Date("2026-11-04T10:00:00Z"); // 8 PM on Nov 4 in Guam.
@@ -198,5 +198,26 @@ describe("a sleep split at midnight", () => {
     // Without the record here, a span at the edge still counts, as before.
     expect(splitAtMidnight(touching, zone)).toBe(true);
     expect(splitAtMidnight(withSpans([{ record_id: "m", from: "2026-11-04T10:00:00Z", to: "2026-11-04T12:00:00Z" }]), zone)).toBe(false);
+  });
+});
+
+describe("rounds averages as the API does", () => {
+  // Python's round(t / d, 1) for every whole t from 0 to 12 a day over 1 to 31 days, where it gives a tenth less than
+  // rounding half up: exact ties go to even (25/4), and ties a float can't hold go the way they were stored (3/20).
+  // From python3: [f"{t}/{d}" for d in range(1, 32) for t in range(12 * d + 1) if round(t / d, 1) != math.floor(10 * t / d + 0.5) / 10]
+  const lower = new Set("1/4 5/4 9/4 13/4 17/4 21/4 25/4 29/4 33/4 37/4 41/4 45/4 2/8 10/8 18/8 26/8 34/8 42/8 50/8 58/8 66/8 74/8 82/8 90/8 3/12 15/12 27/12 39/12 51/12 63/12 75/12 87/12 99/12 111/12 123/12 135/12 4/16 20/16 36/16 52/16 68/16 84/16 100/16 116/16 132/16 148/16 164/16 180/16 3/20 5/20 7/20 17/20 19/20 23/20 25/20 29/20 33/20 39/20 41/20 43/20 45/20 51/20 53/20 61/20 63/20 65/20 71/20 73/20 81/20 85/20 87/20 91/20 97/20 101/20 105/20 107/20 111/20 117/20 121/20 125/20 127/20 131/20 137/20 141/20 145/20 147/20 151/20 157/20 165/20 167/20 169/20 177/20 179/20 185/20 187/20 189/20 197/20 199/20 205/20 207/20 209/20 217/20 219/20 225/20 227/20 229/20 237/20 239/20 6/24 30/24 54/24 78/24 102/24 126/24 150/24 174/24 198/24 222/24 246/24 270/24 7/28 35/28 63/28 91/28 119/28 147/28 175/28 203/28 231/28 259/28 287/28 315/28".split(" "));
+  const python = (t: number, d: number) => (Math.floor((20 * t + d) / (2 * d)) - (lower.has(`${t}/${d}`) ? 1 : 0)) / 10;
+  it("gives what the API gives", () => {
+    expect([apiAverage(25, 4), apiAverage(63, 20), apiAverage(3, 20), apiAverage(9, 20), apiAverage(39, 10), apiAverage(28, 10), apiAverage(0, 3)]).toEqual([6.2, 3.1, 0.1, 0.5, 3.9, 2.8, 0]);
+    for (let d = 1; d <= 31; d++) for (let t = 0; t <= 12 * d; t++) expect(apiAverage(t, d), `${t}/${d}`).toBe(python(t, d));
+  });
+  it("never puts wet diapers above all diapers when every diaper is wet, over 1 to 31 days", () => {
+    for (let d = 1; d <= 31; d++) for (let t = d; t <= 12 * d; t++) {
+      const days = Array.from({ length: d }, (_, n) => { const count = Math.floor(t / d) + (n < t % d ? 1 : 0);
+        return day(`2026-10-${String(n + 1).padStart(2, "0")}`, false, { diapers: { count, pee: count, poo: 0, dry: 0 } }); });
+      const wet = perLoggedDay(days, (one) => one.diapers.count > 0, (one) => one.diapers.pee)!;
+      expect(wet, `${t}/${d}`).toBeLessThanOrEqual(python(t, d));
+      expect(wet, `${t}/${d}`).toBe(python(t, d));
+    }
   });
 });

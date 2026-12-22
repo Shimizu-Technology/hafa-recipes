@@ -90,9 +90,11 @@ export function StatsGlance({ stats, averages, title = "At a glance", single = f
     {diapers.count > 0 && single && <Row label="Diapers" spoken="Diapers" onPress={() => open("diaper")} value={plain(String(diapers.count))}
       note={joined(plain([`${diapers.pee} pee`, `${diapers.poo} poo`, diapers.dry > 0 && `${diapers.dry} dry`].filter(Boolean).join(", ")),
         isToday && lastAt(rows, childId, now, (row) => row.kind === "diaper" && (row.data.type === "wet" || row.data.type === "both"), "wet diaper", "pee"))} />}
+    {/* Wet diapers are the hydration count; the note gives every diaper too, the number the Diapers section's tile shows. */}
     {diapers.count > 0 && !single && <Row label="Wet diapers" spoken={averages ? "Wet diapers per day" : "Wet diapers"} onPress={() => open("diaper", "Pee")}
       value={averages ? perDay(wetPerDay) : plain(String(diapers.pee))}
-      note={averages ? logged(diapers.days_logged, diapers.days_total) : undefined} />}
+      note={averages ? joined(diapers.average_per_day !== null && plain(`${diapers.average_per_day} ${diapers.average_per_day === 1 ? "diaper" : "diapers"} a day in all`),
+        logged(diapers.days_logged, diapers.days_total)) : plain(`${diapers.count} ${diapers.count === 1 ? "diaper" : "diapers"} in all`)} />}
     {sleep.total_minutes + sleep.open.length > 0 && <Row label="Sleep" spoken={averages ? "Sleep per day" : "Sleep"} onPress={() => open("sleep")}
       value={averages ? perDay(sleep.average_minutes_per_day, duration) : plain(duration(sleep.total_minutes))}
       note={joined(averages && logged(sleep.days_logged, sleep.days_total), sleep.longest_minutes > 0 && plain(`longest ${duration(sleep.longest_minutes)}`), sleeping && plain("sleeping now"))} />}

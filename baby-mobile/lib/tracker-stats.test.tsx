@@ -156,10 +156,11 @@ describe("the rules for honest numbers", () => {
       .map((n) => String(n.props.accessibilityLabel));
     expect(labels.filter((l) => l.startsWith("Per day"))).toEqual([]);
     expect(labels).toContain("Feeds per day: 9. 9 in all, based on 6 logged days of 7");
-    expect(labels).toContain("Diapers per day: 6, based on 6 logged days of 7");
+    expect(labels).toContain("All diapers per day: 6, based on 6 logged days of 7");
     expect(labels.find((l) => l.startsWith("Sleep per day: "))).toMatch(/^Sleep per day: 10/);
-    // Visible text stays short.
-    expect(renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.children === "Per day").length).toBe(2);
+    // Visible text stays short. Diapers say "All per day", apart from At a glance's wet diapers.
+    expect(renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.children === "Per day").length).toBe(1);
+    expect(renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.children === "All per day").length).toBe(1);
     for (const title of ["Feeding", "Diapers", "Sleep"]) {
       const heading = renderer!.root.find((n) => String(n.type) === "Copy" && n.props.kind === "heading" && n.props.children === title);
       const row = heading.parent!;
@@ -608,18 +609,70 @@ describe("At a glance first", () => {
   const glance = () => renderer!.root.findAll((n) => typeof n.type === "function" && n.type.name === "StatsGlance");
   const filled = () => { const days = week(); days[4] = day("2026-11-02", false, { ...feeds(8), diapers: { count: 7, pee: 6, poo: 2, dry: 0 } });
     days[5] = day("2026-11-03", false, { ...feeds(10), diapers: { count: 9, pee: 8, poo: 3, dry: 0 } }); const stats = answer(days);
-    Object.assign(stats.feeding, { average_per_day: 9, days_logged: 2, days_total: 6 }); Object.assign(stats.diapers, { days_logged: 2, days_total: 6 }); return stats; };
+    Object.assign(stats.feeding, { average_per_day: 9, days_logged: 2, days_total: 6 }); Object.assign(stats.diapers, { average_per_day: 8, days_logged: 2, days_total: 6 }); return stats; };
   it("leads with per-day numbers, and puts the reports after the numbers", async () => {
     await mount(filled(), { growth: true });
     const labels = renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityRole === "button").map((n) => String(n.props.accessibilityLabel));
     expect(labels).toContain("Feeds per day: 9. 18 in all, based on 2 logged days of 6");
-    // Wet diapers per logged day: (6 + 8) / 2.
-    expect(labels).toContain("Wet diapers per day: 7. based on 2 logged days of 6");
+    // Wet diapers per logged day: (6 + 8) / 2. Every diaper: (7 + 9) / 2.
+    expect(labels).toContain("Wet diapers per day: 7. 8 diapers a day in all, based on 2 logged days of 6");
     const order = flat();
     expect(order.indexOf("At a glance")).toBeLessThan(order.indexOf("View all Feeding"));
     expect(order.indexOf("View all Diapers")).toBeLessThan(order.indexOf("More reports"));
     expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow").map((n) => n.props.title))
       .toEqual(["Daily patterns", "Doctor summary", "Daily patterns", "Compare days", "Measurements & growth"]);
+  });
+  it("tells wet diapers from all diapers, with the same all-diapers rate as the Diapers tile", async () => {
+    // 10 logged days: 39 diapers, 28 of them wet (pee or both).
+    const days = Array.from({ length: 10 }, (_, n) => day(`2026-10-${String(n + 10).padStart(2, "0")}`, false,
+      { diapers: n < 8 ? { count: 4, pee: 3, poo: 2, dry: 0 } : n === 8 ? { count: 4, pee: 2, poo: 2, dry: 0 } : { count: 3, pee: 2, poo: 1, dry: 0 } }));
+    const stats = answer(days);
+    expect([stats.diapers.count, stats.diapers.pee]).toEqual([39, 28]);
+    Object.assign(stats.diapers, { average_per_day: 3.9, days_logged: 10, days_total: 29 });
+    await mount(stats, { view: month30 });
+    const glance = renderer!.root.find((n) => typeof n.type === "function" && n.type.name === "StatsGlance"),
+      copies = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""));
+    const shown = copies(glance);
+    expect(shown).toContain("Wet diapers");
+    expect(shown).toContain(`${28 / 10} a day`);
+    expect(shown).toContain(`${39 / 10} diapers a day in all · based on 10 logged days of 29`);
+    expect(glance.find((n) => String(n.type) === "Pressable" && String(n.props.accessibilityLabel).startsWith("Wet diapers")).props.accessibilityLabel)
+      .toBe("Wet diapers per day: 2.8. 3.9 diapers a day in all, based on 10 logged days of 29");
+    // The Diapers section's tile gives the same all-diapers rate, under a label that says so (short, so it stays on one line beside "Diapers").
+    const tile = renderer!.root.find((n) => String(n.type) === "Pressable" && String(n.props.accessibilityLabel).startsWith("All diapers per day"));
+    expect(tile.props.accessibilityLabel).toBe("All diapers per day: 3.9, based on 10 logged days of 29");
+    expect(copies(tile)).toContain("All per day");
+    expect(tile.findAll((n) => String(n.type) === "Text").map((n) => n.props.children)).toEqual([`${39 / 10}`]);
+  });
+  const wetRow = () => renderer!.root.find((n) => typeof n.type === "function" && n.type.name === "StatsGlance")
+    .find((n) => String(n.type) === "Pressable" && String(n.props.accessibilityLabel).startsWith("Wet diapers")).props.accessibilityLabel;
+  it("rounds wet diapers as the API rounds all diapers, so every diaper wet never reads more wet than in all", async () => {
+    // 25 diapers, all wet, over 4 days: 6.25, which the API (Python's round) gives as 6.2.
+    const days = [7, 6, 6, 6].map((count, n) => day(`2026-10-${10 + n}`, false, { diapers: { count, pee: count, poo: 0, dry: 0 } }));
+    const stats = answer(days); Object.assign(stats.diapers, { average_per_day: 6.2, days_logged: 4, days_total: 4 });
+    await mount(stats, { view: month30 });
+    expect(wetRow()).toBe("Wet diapers per day: 6.2. 6.2 diapers a day in all, based on 4 logged days of 4");
+  });
+  it("says one diaper, and leaves out the all-diapers rate before a full day of diapers", async () => {
+    const one = answer([day("2026-11-03", false, { diapers: { count: 1, pee: 1, poo: 0, dry: 0 } }), day(today, true)]);
+    Object.assign(one.diapers, { average_per_day: 1, days_logged: 1, days_total: 1 });
+    await mount(one);
+    expect(wetRow()).toBe("Wet diapers per day: 1. 1 diaper a day in all, based on 1 logged day of 1");
+    await act(async () => renderer!.unmount());
+    await mount(answer([day("2026-11-03", true), day(today, true, { diapers: { count: 1, pee: 1, poo: 0, dry: 0 } })], "custom"));
+    expect(wetRow()).toBe("Wet diapers: 1. 1 diaper in all");
+    await act(async () => renderer!.unmount());
+    // A finished day without diapers, and one today so far: an average, but none for diapers yet.
+    const none = answer([day("2026-11-03", false, feeds(4)), day(today, true, { diapers: { count: 2, pee: 2, poo: 0, dry: 0 } })]);
+    Object.assign(none.diapers, { average_per_day: null, days_logged: 0, days_total: 1 });
+    await mount(none);
+    expect(wetRow()).toBe("Wet diapers per day: –. starts after a full day is logged");
+  });
+  it("over days still going, gives wet diapers and every diaper as totals", async () => {
+    await mount(answer([day("2026-11-03", true, { diapers: { count: 5, pee: 4, poo: 2, dry: 0 } }), day(today, true, { diapers: { count: 2, pee: 1, poo: 1, dry: 0 } })], "custom"));
+    const glance = renderer!.root.find((n) => typeof n.type === "function" && n.type.name === "StatsGlance");
+    expect(glance.find((n) => String(n.type) === "Pressable" && String(n.props.accessibilityLabel).startsWith("Wet diapers")).props.accessibilityLabel)
+      .toBe("Wet diapers: 5. 7 diapers in all");
   });
   it("today, gives counts and how long ago, and draws no day bars", async () => {
     const stats = answer([day("2026-11-03", true, { ...feeds(3), diapers: { count: 2, pee: 2, poo: 0, dry: 0 } }), day(today, true, { ...feeds(5), diapers: { count: 4, pee: 3, poo: 1, dry: 0 } })], "24h");

@@ -95,10 +95,27 @@ export function feedingMix(feeding: CareStats["feeding"]) {
   return { values, items, spoken, rest: rest > 0 };
 }
 
+/**
+ * A whole `total` over `days`, to one decimal exactly as the API's Python `round(total / days, 1)` gives it, so a number
+ * worked out here never reads a tenth off one from the API beside it. Python rounds the float `total / days`: on an exact
+ * tie, half to even (25 over 4 days is 6.25, so 6.2); on a tie the float can't hold, by the side it was stored on (63
+ * over 20 is 3.15, stored just under, so 3.1). Everything else goes to the nearest tenth.
+ */
+export function apiAverage(total: number, days: number) {
+  const twenty = 20 * total, twoDays = 2 * days;
+  // Not halfway between tenths: the nearest tenth, in whole numbers, floor((20·total + days) / (2·days)).
+  if (twenty % days !== 0 || (twenty / days) % 2 === 0) return (twenty + days - ((twenty + days) % twoDays)) / twoDays / 10;
+  // total / days is exactly (2·below + 1) / 20. Which side the float landed: 20·x − tie, exactly, as 16x and 4x are exact
+  // and their sum's rounding error is recovered (the larger first). Its sign survives the last addition.
+  const tie = twenty / days, below = (tie - 1) / 2, x = total / days, a = 16 * x, b = 4 * x, sum = a + b,
+    side = (sum - tie) + (b - (sum - a));
+  return (below + (side > 0 || (side === 0 && below % 2 === 1) ? 1 : 0)) / 10;
+}
+
 /** Per finished day with any of it logged, as the API works out its averages: to one decimal. Nothing before a full day is logged. */
 export function perLoggedDay(days: readonly StatsDay[], logged: (day: StatsDay) => boolean, value: (day: StatsDay) => number) {
   const counted = days.filter((day) => !day.partial && logged(day));
-  return counted.length ? Math.round((10 * counted.reduce((sum, day) => sum + value(day), 0)) / counted.length) / 10 : null;
+  return counted.length ? apiAverage(counted.reduce((sum, day) => sum + value(day), 0), counted.length) : null;
 }
 
 /**
