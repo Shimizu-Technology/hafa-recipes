@@ -23,13 +23,13 @@ FIRST_WORD = re.compile(r"^((?:please\s+)?\w+)\s+", re.I)
 class AnswerLine:
     text: str
     body: str
-    label: str = ""
+    labels: tuple[str, ...] = ()
     bullet: bool = False
     rich_ok: bool = True
 
     @property
-    def neutral(self):
-        return self.label.casefold() in NEUTRAL_LABELS
+    def safety_labels(self):
+        return tuple(label for label in self.labels if label.casefold() not in NEUTRAL_LABELS)
 
 
 def answer_lines(text):
@@ -43,19 +43,21 @@ def answer_lines(text):
         if EMPTY_BULLET.fullmatch(words):
             words = ""
         heading = HEADING.match(words)
+        styled_label = words.startswith(("**", "__"))
         words = EMPHASIS.sub("", HEADING.sub("", words)).strip()
         prefix = LABEL.match(words)
         # A prose lead-in followed by a colon stays a sentence. Explicitly
         # styled prefixes still carry their words into the label checks.
-        label = prefix if prefix and (marker or raw.startswith(("**", "__")) or len(prefix[1].split()) <= 5) else None
-        if words and not label and lines and lines[-1].label and not lines[-1].body:
-            prior = lines.pop()
-            lines.append(AnswerLine(f"{prior.text} {words}", words, prior.label, prior.bullet or bool(marker), rich_ok=False))
-            continue
+        labels, body = [], words
+        label = prefix if prefix and (styled_label or len(prefix[1].split()) <= 5) else None
+        while label:
+            labels.append(label[1].strip())
+            body = label[2]
+            nested = LABEL.match(body)
+            label = nested if nested and len(nested[1].split()) <= 5 else None
         lines.append(AnswerLine(
-            text=words, body=label[2] if label else words, label=label[1].strip() if label else "",
-            bullet=bool(marker), rich_ok=heading is None and (not prefix or bool(label and label[2]))
-            and not RICH_UNSUPPORTED.search(label[2] if label else words),
+            text=words, body=body, labels=tuple(labels), bullet=bool(marker),
+            rich_ok=heading is None and (not prefix or (len(labels) == 1 and bool(body))) and not RICH_UNSUPPORTED.search(body),
         ))
     return lines
 
@@ -79,25 +81,28 @@ def floor_views(lines):
     body = []
     for line in lines:
         words = line.body
-        if line.label and FRAGMENT_VERDICT.fullmatch(words):
+        if line.labels and FRAGMENT_VERDICT.fullmatch(words):
             words = f"That's {words.lower()}"
         body.append(words)
     yield "\n ".join(body).strip()
 
-    if any(line.label and not line.neutral for line in lines):
-        yield "\n ".join(line.body if line.neutral else line.text for line in lines).strip()
+    if any(line.safety_labels for line in lines):
+        yield "\n ".join(line.text if line.safety_labels else line.body for line in lines).strip()
+        labelled, pending = [], []
+        for line, words in zip(lines, body, strict=True):
+            pending.extend(line.safety_labels)
+            if words:
+                labelled.extend((label, words) for label in pending or ("",))
+                pending.clear()
         yield "\n ".join(
-            f"{line.label} {line.body}" if line.label and not line.neutral else words
-            for line, words in zip(lines, body, strict=True)
+            f"{label} {words}" if label else words for label, words in labelled
         ).strip()
         yield "\n ".join(
-            f"{re.sub(r'[.!?]+$', '', line.body)} {line.label}" if line.label and not line.neutral else words
-            for line, words in zip(lines, body, strict=True)
+            f"{re.sub(r'[.!?]+$', '', words)} {label}" if label else words for label, words in labelled
         ).strip()
         # A product label can supply the missing object in an imperative.
         yield "\n ".join(
-            FIRST_WORD.sub(lambda match: f"{match[1]} {line.label} ", words) if line.label and not line.neutral else words
-            for line, words in zip(lines, body, strict=True)
+            FIRST_WORD.sub(lambda match: f"{match[1]} {label} ", words) if label else words for label, words in labelled
         ).strip()
 
     # Also read across unpunctuated boundaries. For example, a wrapped dose
@@ -125,12 +130,12 @@ def plain_prose(lines):
 
 
 def rich_text(lines):
-    if not any(line.bullet or line.label for line in lines) and len(lines) < 2:
+    if not any(line.bullet or line.labels for line in lines) and len(lines) < 2:
         return None
-    if any(not line.rich_ok or (line.label and not line.neutral) for line in lines):
+    if any(not line.rich_ok or line.safety_labels for line in lines):
         return None
     return "\n".join(
         ("- " if line.bullet and line.text else "")
-        + (f"**{line.label}**: {line.body}" if line.label else line.text)
+        + (f"**{line.labels[0]}**: {line.body}" if line.labels else line.text)
         for line in lines
     ).strip()

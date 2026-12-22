@@ -83,7 +83,7 @@ def test_movement_reassurance_keeps_priority_across_bullet_labels(label, verdict
     ("Melatonin", "Put in her bottle at bedtime."),
 ])
 def test_product_label_cannot_separate_product_from_instruction(product, instruction):
-    for separator in (": ", ":\n- "):
+    for separator in (": ", ":\n- ", ":\n\n- ", ":\n- **Notes**: ", ": **Notes**: "):
         result = publish(f"- **{product}**{separator}{instruction}")
         assert result["message"] == cant_answer(DOSE_REFUSAL)
 
