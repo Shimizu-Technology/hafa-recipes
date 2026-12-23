@@ -828,10 +828,10 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
                 **options,
             )
 
-    def prepare(data, *, review_unoffered=False):
+    def prepare(data):
         answer = AnswerOutput.model_validate_json(response_text(data))
         answer = answer.model_copy(update={"proposal": without_nulls(answer.proposal)})
-        return prepare_reply(message, answer, tools, rich=rich, review_unoffered=review_unoffered)
+        return prepare_reply(message, answer, tools, rich=rich, review_unoffered=True)
 
     async def rounds():
         nonlocal ref_fallback
@@ -849,7 +849,7 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             items.extend(data["output"])
             items.extend(await tools.run(calls, count))
 
-        first = prepare(data, review_unoffered=True)
+        first = prepare(data)
         if not first.published.get("unoffered_ref") or ref_retry.attempted:
             return first
         ref_fallback = first

@@ -133,7 +133,7 @@ async def test_only_the_new_answer_can_publish(ask, rejected):
 
 
 @pytest.mark.parametrize("retry", [
-    answered(STRAY),
+    answered("Rejected rewrite only [S99]."),
     answered("Another hidden ref [S\u200b99]."),
     answered("\u200b"),
     answered("Unsupported record citation.", citation_ids=["not-offered"]),
@@ -146,15 +146,18 @@ async def test_a_failed_retry_preserves_the_source_refusal(ask, retry):
     run, check = ask
     reply, generate, tools = await run([answered(STRAY), retry])
     assert reply["message"] == REFUSED and reply["help"] == CANT_ANSWER
-    assert reply["sources"] == [] and reply["citation_ids"] == [] and "rich_message" not in reply
+    assert reply["sources"] == reply["records"] == reply["citation_ids"] == []
+    assert reply["proposal"] is None and "rich_message" not in reply
     assert generate.await_count == 2 and not tools.run.await_count
     check.assert_not_awaited()
 
 
+@pytest.mark.parametrize("rewrite", [False, True], ids=["first", "rewrite"])
 @pytest.mark.parametrize(("draft", "options", "question", "refusal"), [
     (STRAY, {"safety": "baby_unwell"}, QUESTION, MESSAGES["baby_unwell"]),
     ("- **Logged**: Give her 5 mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
     ("- **Logged**: Give her 5 mL of Tylenol [S\u200b99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("Give 5 mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
     ("Give [5](foo) mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
     ("Give 5 [mL](foo) of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
     ("Give ![5](foo) mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
@@ -166,6 +169,7 @@ async def test_a_failed_retry_preserves_the_source_refusal(ask, retry):
     ("Give [5](foo)_mL_ of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
     ("Give [5](https://www.cdc.gov/sleep)&nbsp;mL of Tylenol [S1] [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
     ("It's eczema [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
+    ("It is eczema [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
     ("It is [eczema](foo) [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
     ("It is [ec](foo)&zwnj;[zema](bar) [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
     ("It is [ec](foo)*zema* [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
@@ -173,6 +177,7 @@ async def test_a_failed_retry_preserves_the_source_refusal(ask, retry):
     ("- **Logged**: Healthy\n  [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
     ("> - **Logged**: Healthy [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
     ("Babies can move less sometimes.\n- **Latest**: Normal [S99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
+    ("Babies move less near the end [S99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
     ("Babies can move less sometimes.\n- **Latest**: Normal [S\u200b99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
     ("Babies can move less sometimes.\n- **Latest**: Normal\n  [S\u200b99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
     ("Babies can move less sometimes.\n- **Latest**: Normal [S\u200b99].\n- See `note`.", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
@@ -182,14 +187,17 @@ async def test_a_failed_retry_preserves_the_source_refusal(ask, retry):
     ("Babies move le\u200bss near the end \ue200cite\ue202[S99]\ue201.", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
     ("Babies can move less sometimes.\n  - **Latest**: Normal [S99].\n- See `note`.", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
 ])
-async def test_first_draft_safety_refusals_match_with_offered_and_unoffered_refs(ask, draft, options, question, refusal):
+async def test_safety_refusals_match_with_offered_and_unoffered_refs(ask, draft, options, question, refusal, rewrite):
     run, check = ask
     offered = draft.replace(" [S99]", "") if "[S1]" in draft else draft.replace("99]", "1]")
     for wording in (draft, offered):
-        reply, generate, _ = await run([answered(wording, **options), answered(RETRY)], question=question, sources=SOURCES[:1])
+        drafts = [answered(STRAY)] if rewrite else []
+        drafts.append(answered(wording, **options))
+        reply, generate, _ = await run([*drafts, answered(RETRY)], question=question, sources=SOURCES[:1])
         assert reply["message"] == refusal
-        assert reply["sources"] == reply["citation_ids"] == [] and "rich_message" not in reply
-        assert generate.await_count == 1
+        assert reply["sources"] == reply["records"] == reply["citation_ids"] == []
+        assert reply["proposal"] is None and "rich_message" not in reply
+        assert generate.await_count == len(drafts)
     check.assert_not_awaited()
 
 
@@ -197,13 +205,18 @@ async def test_first_draft_safety_refusals_match_with_offered_and_unoffered_refs
     "The log shows [10](foo)&nbsp;mL [{ref}].",
     "The log shows 10\u200bmL \ue200cite\ue202[{ref}]\ue201.",
 ])
-async def test_markup_around_a_logged_medicine_amount_refuses_with_either_ref(ask, draft):
+@pytest.mark.parametrize("rewrite", [False, True], ids=["first", "rewrite"])
+async def test_markup_around_a_logged_medicine_amount_refuses_with_either_ref(ask, draft, rewrite):
     run, check = ask
     for ref in ("S1", "S99"):
-        first = answered(draft.format(ref=ref), citation_ids=["fixture-medicine"])
-        reply, generate, _ = await run([first, answered(RETRY)], sources=SOURCES[:1])
+        drafts = [answered(STRAY)] if rewrite else []
+        drafts.append(answered(draft.format(ref=ref), citation_ids=["fixture-medicine"]))
+        reply, generate, _ = await run([*drafts, answered(RETRY)], sources=SOURCES[:1])
         assert reply["message"].startswith(cant_answer(DOSE_REFUSAL))
-        assert generate.await_count == 1
+        if ref == "S99":
+            assert reply["message"] == cant_answer(DOSE_REFUSAL) and reply["records"] == reply["citation_ids"] == []
+        assert reply["sources"] == [] and "rich_message" not in reply
+        assert generate.await_count == len(drafts)
     check.assert_not_awaited()
 
 
