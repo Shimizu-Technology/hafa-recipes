@@ -1,9 +1,13 @@
 """Synthetic dictation and its privacy, admission and cancellation boundaries."""
 
 import asyncio
+import os
 import shutil
+import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
@@ -12,9 +16,10 @@ from fastapi import HTTPException, Request
 from sqlalchemy import select
 from starlette.requests import ClientDisconnect
 
-from app.domains.baby import budget, dictation, dictation_media, media, provider
+from app.ai_governance import ai_request_context
+from app.domains.baby import budget, dictation, dictation_media, media, provider, push
 from app.domains.baby.dictation_cache import RetryState
-from app.domains.baby.models import BabyAIAdmission, BabyMembership
+from app.domains.baby.models import BabyAIAdmission, BabyMembership, BabyPushDevice
 from tests import test_baby_integration as integration
 
 baby_api = integration.baby_api
@@ -151,6 +156,43 @@ async def test_provider_validates_text_before_invocation_audit(tmp_path, monkeyp
     assert await provider.BabyProvider().dictate(path, on_text=received.append) == expected
 
 
+async def test_provider_checks_consent_after_reading_each_clip(monkeypatch):
+    events = []
+    admitted = True
+
+    class AudioPath:
+        def __init__(self, path):
+            pass
+
+        async def read_bytes(self):
+            events.append("read")
+            return M4A
+
+    async def gate():
+        events.append("gate")
+        if not admitted:
+            raise dictation.failure(403, "ai_consent_required")
+
+    def openai(request):
+        events.append("send")
+        return httpx.Response(200, json={"text": "Juniper."})
+
+    settings = SimpleNamespace(
+        environment="production", openai_api_key="synthetic", baby_api_enabled=True, baby_ai_enabled=True,
+        baby_dictation_enabled=True, baby_dictation_model="gpt-transcribe", is_ai_capability_enabled=lambda _: True,
+    )
+    monkeypatch.setattr(provider, "get_settings", lambda: settings)
+    monkeypatch.setattr(provider.anyio, "Path", AudioPath)
+    monkeypatch.setattr("app.ai_governance.record_ai_invocation", AsyncMock())
+    monkeypatch.setattr(provider.httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(openai))
+    service = provider.BabyProvider(gate=gate)
+    assert await service.dictate("synthetic.m4a") == "Juniper."
+    admitted = False
+    with pytest.raises(HTTPException, match="ai_consent_required"):
+        await service.dictate("synthetic.m4a")
+    assert events == ["read", "gate", "send", "read", "gate"]
+
+
 @pytest.mark.parametrize(("outcomes", "expected", "dispatches"), [
     *[([status], None, 1) for status in (400, 401, 403, 404, 413, 422, 501)],
     ([429, "Juniper."], "Juniper.", 2),
@@ -214,6 +256,12 @@ async def api(baby_api, tmp_path, monkeypatch):
     monkeypatch.setattr(budget, "get_settings", lambda: settings)
     monkeypatch.setattr(dictation.tempfile, "tempdir", str(tmp_path))
     test = SimpleNamespace(api=baby_api, duration=160, levels=[], settings=settings, root=tmp_path)
+
+    async def identity(request: Request):
+        user = await integration.identity_override(request)
+        return user.model_copy(update={"clerk_session_id": request.headers.get("X-Test-Session")})
+
+    monkeypatch.setitem(baby_api.client._transport.app.dependency_overrides, integration.get_current_user, identity)
 
     async def probe(path, **kwargs):
         return 15 if path.read_bytes().endswith(b"short") else test.duration
@@ -644,6 +692,160 @@ async def test_cancellation_as_reservation_commits_releases_the_entire_hold(api,
             await job
     assert await charges(api) == []
     assert list(api.root.iterdir()) == []
+
+
+@integration.pytestmark
+async def test_imports_and_dictation_count_separately_but_share_dollars(api, monkeypatch):
+    await consent(api)
+    monkeypatch.setattr(budget, "MAX_ATTEMPTS", 1)
+    monkeypatch.setattr(budget, "DICTATION_MAX_ATTEMPTS", 2)
+    async with api.api.sessions() as db:
+        member = await db.get(BabyMembership, "owner")
+        fence = member.generation, member.consent_epoch
+
+    async def reserve_dictation():
+        return await budget.reserve(budget.DICTATION_CAPABILITY, "gpt-transcribe", dictation_chunks=(15,),
+                                    consent_fence=fence)
+
+    async def reserve_import():
+        return await budget.reserve("baby_transcription", "whisper-1", duration=15)
+
+    with ai_request_context(user_id="owner"):
+        dictation_hold = await reserve_dictation()
+        import_hold = await reserve_import()
+        # Both prior holds contribute to the same owner's remaining dollar allowance.
+        with monkeypatch.context() as tight:
+            tight.setattr(budget, "OWNER_DAILY_CAP", dictation_hold.amount + import_hold.amount)
+            with pytest.raises(budget.BudgetError, match="budget_exceeded"):
+                await reserve_dictation()
+        await reserve_dictation()
+        with pytest.raises(budget.BudgetError, match="budget_exceeded"):
+            await reserve_dictation()
+        with pytest.raises(budget.BudgetError, match="budget_exceeded"):
+            await reserve_import()
+
+
+@integration.pytestmark
+async def test_sign_out_only_purges_its_session_and_fences_pending_upload(api, monkeypatch):
+    await consent(api)
+    api.api.settings.baby_push_enabled = True
+    client = api.api.client
+    audio = M4A + b"short"
+    session_a = {"X-Test-Session": "a"}
+    session_b = {"X-Test-Session": "b"}
+    calls = []
+
+    async def openai(request):
+        calls.append(request)
+        return httpx.Response(200, json={"text": "Juniper."})
+
+    monkeypatch.setattr(provider.httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(openai))
+
+    async def sign_out(headers, registration=1):
+        response = await client.delete(API + f"/push/devices/synthetic-device?registration={registration}",
+                                       headers={**headers, "X-Baby-Client": "2"})
+        assert response.status_code == 204
+
+    async def upload_during_sign_out(identifier, signing_out, registration=1):
+        request = client.build_request("POST", API + "/dictation", headers=session_a,
+                                       data={"request_id": str(identifier)},
+                                       files={"file": ("synthetic.m4a", audio, "audio/mp4")})
+        body = await request.aread()
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def stream():
+            yield body[:20]
+            started.set()
+            await finish.wait()
+            yield body[20:]
+
+        job = asyncio.create_task(client.post(API + "/dictation", headers=request.headers, content=stream()))
+        try:
+            await asyncio.wait_for(started.wait(), 10)
+            await sign_out(signing_out, registration)
+        finally:
+            finish.set()
+        return await asyncio.wait_for(job, 10)
+
+    request_id = uuid4()
+    assert (await post(api, request_id, audio=audio)).status_code == 200
+    assert (await post(api, request_id, audio=audio, headers=session_b)).status_code == 200
+    assert (await upload_during_sign_out(request_id, {})).status_code == 200
+    assert len(calls) == 3
+    assert (await post(api, request_id, audio=audio, headers=session_b)).status_code == 200
+    assert len(calls) == 3
+    assert (await post(api, request_id, audio=audio)).status_code == 200
+    assert len(calls) == 4
+
+    async with api.api.sessions() as db:
+        db.add(BabyPushDevice(app_user_id="owner", installation_id="synthetic-device", platform="ios",
+                              token="ExpoPushToken[synthetic-device]", updated_at=push.EPOCH + 2 * push.MICROSECOND))
+        await db.commit()
+    await sign_out(session_b)  # An old unregister carrying a newer session token cannot purge that session.
+    assert (await post(api, request_id, audio=audio, headers=session_b)).status_code == 200
+    assert (await upload_during_sign_out(request_id, session_a)).status_code == 200
+    assert len(calls) == 4
+
+    pending_id = uuid4()
+    assert (await upload_during_sign_out(pending_id, session_a, registration=2)).status_code == 403
+    assert len(calls) == 4 and list(api.root.iterdir()) == []
+    assert (await post(api, request_id, audio=audio, headers=session_b)).status_code == 200
+    assert len(calls) == 4
+    assert (await post(api, request_id, audio=audio, headers=session_a)).status_code == 200
+    assert len(calls) == 5
+
+
+async def test_cache_expires_during_retry_without_losing_its_working_text(tmp_path, monkeypatch):
+    from app.domains.baby import dictation_cache as cache
+
+    monkeypatch.setattr(cache, "TTL_SECONDS", 0.02)
+    key = ("synthetic-owner", None, (1, 1), uuid4(), b"recording")
+    source = tmp_path / "recording.m4a"
+    chunks = [dictation_media.Chunk(0, 15, False), dictation_media.Chunk(15, 30, False)]
+
+    async def split(_source, _chunk, output):
+        output.write_bytes(M4A)
+
+    async def dictate(path, **kwargs):
+        await asyncio.sleep(0.04)
+        assert not active.retired and active.chunks == {}
+        return "The kite."
+
+    monkeypatch.setattr(dictation_media, "write_chunk", split)
+    with cache.retry_state(key) as state:
+        state.remember_chunk(0, "Juniper.")
+    with cache.retry_state(key) as active:
+        text = await dictation.transcribe(
+            SimpleNamespace(dictate=dictate), source, chunks, {1: 15}, active, [], original=False,
+        )
+        assert text == "Juniper. The kite."
+        active.finish(text)
+        await asyncio.sleep(0.04)
+        assert not active.retired and active.result is None
+    with cache.retry_state(key) as next_attempt:
+        assert next_attempt.chunks == {} and next_attempt.result is None
+
+
+def test_startup_sweep_removes_only_old_marked_recordings(tmp_path, monkeypatch):
+    monkeypatch.setattr(dictation.tempfile, "tempdir", str(tmp_path))
+
+    def directory(*, marked, age):
+        path = Path(tempfile.mkdtemp(prefix=dictation.TEMP_PREFIX))
+        (path / "recording.m4a").write_bytes(M4A)
+        if marked:
+            (path / dictation.TEMP_MARKER).touch()
+        timestamp = time.time() - age
+        os.utime(path, (timestamp, timestamp))
+        return path
+
+    stale = directory(marked=True, age=dictation.REQUEST_SECONDS + 90)
+    unmarked = directory(marked=False, age=dictation.REQUEST_SECONDS + 90)
+    recent = directory(marked=True, age=dictation.REQUEST_SECONDS - 90)
+    link = tmp_path / "baby-dictation-symlink1"
+    link.symlink_to(unmarked, target_is_directory=True)
+    dictation.sweep_stale_recordings()
+    assert not stale.exists()
+    assert unmarked.exists() and recent.exists() and link.is_symlink()
 
 
 async def test_retry_cache_expiry_and_session_scoped_clear(monkeypatch):

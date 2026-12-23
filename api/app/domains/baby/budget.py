@@ -37,6 +37,7 @@ LEGACY_MAX_OUTPUT = 2400
 DICTATION_CAPABILITY = "baby_dictation"
 DICTATION_MAX_SECONDS = 7200
 DICTATION_MAX_BYTES = 36 * 1024 * 1024
+DICTATION_MAX_ATTEMPTS = 200  # Per owner per rolling day, including paid retries of a recording.
 DICTATION_CHUNK_SECONDS = 82  # 75 seconds, overlap on both sides, and AAC encoder padding.
 DICTATION_ATTEMPTS_PER_CHUNK = 3  # A speech check, a hint-free confirmation, and one transient retry.
 # https://developers.openai.com/api/docs/models/gpt-transcribe
@@ -367,11 +368,14 @@ async def reserve(capability, model, *, images=False, duration=None, max_output_
         # Account-first ordering matches every private mutation/deletion. This
         # global lock serializes budget reservations across server replicas.
         await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK_ID})
-        total, owner_total, owner_count = await spent(db, context.user_id, BabyAIAdmission.capability.not_in(ASK_CAPABILITIES))
+        dictation = capability == DICTATION_CAPABILITY
+        attempts_counted = (BabyAIAdmission.capability == DICTATION_CAPABILITY if dictation
+                            else BabyAIAdmission.capability.not_in((*ASK_CAPABILITIES, DICTATION_CAPABILITY)))
+        total, owner_total, owner_count = await spent(db, context.user_id, attempts_counted)
         if (
             total + amount > GLOBAL_DAILY_CAP
             or owner_total + amount > OWNER_DAILY_CAP
-            or owner_count >= MAX_ATTEMPTS
+            or owner_count >= (DICTATION_MAX_ATTEMPTS if dictation else MAX_ATTEMPTS)
         ):
             raise BudgetError("workouts_ai_budget_exceeded")
         db.add(

@@ -20,7 +20,14 @@ UNIT = {
     "grams": "g", "gram": "g", "liters": "l", "litres": "l", "liter": "l", "litre": "l",
     "teaspoons": "tsp", "teaspoon": "tsp", "tablespoons": "tbsp", "tablespoon": "tbsp",
 }
-NUMBERS = re.compile(r"(?<!\w)(\d+(?:[.,:/]\d+)*)(?:\s*([a-z]+))?", re.I)
+NUMBER = r"(?:\d+(?:[.,:/]\d+)*|\.\d+)"
+NUMBERS = re.compile(rf"(?<!\w)({NUMBER})(?:\s*([a-z]+))?", re.I)
+WORDS = re.compile(rf"{NUMBER}|[^\W\d_]+(?:['’][^\W\d_]+)*")
+
+
+def normalize_number(token):
+    stripped = token.replace(",", "")
+    return "0" + stripped if stripped.startswith(".") else stripped
 
 
 def edit_distance(reference, observed):
@@ -47,16 +54,11 @@ def edit_distance(reference, observed):
 
 
 def words(text):
-    return re.findall(r"\d+(?:[.,:/]\d+)*|[^\W\d_]+(?:['’][^\W\d_]+)*", text.casefold())
+    return [normalize_number(token) for token in WORDS.findall(text.casefold())]
 
 
 def quantities(text):
-    allowed = set(UNIT.values())
-    found = []
-    for number, unit in NUMBERS.findall(text.casefold()):
-        normalized = UNIT.get(unit, unit)
-        found.append((number.replace(",", ""), normalized if normalized in allowed else ""))
-    return found
+    return [(normalize_number(number), UNIT.get(unit, unit)) for number, unit in NUMBERS.findall(text.casefold())]
 
 
 async def evaluate(pairs, key):

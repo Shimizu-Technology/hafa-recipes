@@ -96,7 +96,7 @@ def strip_dictation_echo(transcript):
     return transcript
 
 
-async def request_dictation(client, path, *, key, model, use_hint, on_dispatch=None):
+async def request_dictation(client, path, *, key, model, use_hint, on_dispatch=None, before_send=None):
     audio = await anyio.Path(path).read_bytes()
     request = client.build_request(
         "POST",
@@ -107,6 +107,8 @@ async def request_dictation(client, path, *, key, model, use_hint, on_dispatch=N
                                      if use_hint else {})},
         files={"file": ("dictation.m4a", audio, "audio/mp4")},
     )
+    if before_send:
+        await before_send()
     may_have_dispatched = True
     try:
         response = await client.send(request)
@@ -822,7 +824,6 @@ class BabyProvider:
 
     async def dictate(self, path, *, use_hint=True, on_text=None, on_dispatch=None):
         settings = get_settings()
-        await self.admitted(DICTATION_CAPABILITY)
         model = settings.baby_dictation_model
         async with _RecordedEvenIfCancelled(AIInvocationTracker(
             capability=DICTATION_CAPABILITY, primary_model=model, prompt_version="baby-dictation-v1",
@@ -834,6 +835,7 @@ class BabyProvider:
                     transcript = await request_dictation(
                         self._dictation_http, path, key=self._key(settings), model=model, use_hint=use_hint,
                         on_dispatch=on_dispatch,
+                        before_send=lambda: self.admitted(DICTATION_CAPABILITY),
                     )
                 if on_text:
                     on_text(transcript)

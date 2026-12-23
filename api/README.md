@@ -325,14 +325,18 @@ safety ceilings. `BABY_DICTATION_ENABLED` defaults off and
 
 | Data | Use and retention |
 | --- | --- |
-| Recording and temporary chunks | Streamed to request-local temporary files. Only the audio chunks go to OpenAI for transcription. The API removes the files when the request ends, including cancellation and disconnect. |
-| Transcript | Returned privately as a draft. The API keeps completed chunks and the final result in bounded process memory for up to 15 minutes after new text is saved there. A retry must match the authenticated account, Clerk session, consent generation, request UUID and audio hash. Consent withdrawal, Baby erasure, account deletion, and authenticated push-device sign-out remove matching entries. Other sign-outs remain protected by session identity and expiry. Dictation writes no text to Baby records, Ask history, object storage, exports, logs or telemetry. Sending the draft to Ask uses the normal Ask rules. |
+| Recording and temporary chunks | Streamed to request-local temporary files. The API reads each chunk, then rechecks consent and generation immediately before sending it to OpenAI. A chunk already in flight cannot be recalled. The API removes files when the request ends, including cancellation and disconnect. Startup removes marked directories from interrupted workers once they are older than the maximum request lifetime and cleanup margin. |
+| Transcript | Returned privately as a draft. The API keeps completed chunks and the final result in bounded process memory for up to 15 minutes from the last cached text save, including during an active request. A retry must match the authenticated account, Clerk session, consent generation, request UUID and audio hash. Consent withdrawal, Baby erasure, account deletion, and authenticated push-device sign-out invalidate matching uploads and remove matching retry entries. A sign-out with a session ID clears that session when its device registration matches. A credential without a session ID clears only sessionless requests. Other sign-outs remain protected by session identity and expiry. Dictation writes no text to Baby records, Ask history, object storage, exports, logs or telemetry. Sending the draft to Ask uses the normal Ask rules. |
 | Admission and invocation | Standard content-free Baby accounting. Retrying the same UUID and recording reuses cached chunks and can replay a completed result without another provider call. Missing chunks get a new reservation. A restart or eviction can require re-transcribing the recording. A concurrent request from the same account receives a retryable busy response. |
 
 If a chunk comes back empty, the API checks it again without the vocabulary hint.
 The ledger reserves for missing chunks, those checks, and transient retries.
 It releases unused amounts on completion, failure or disconnect, while keeping
 the conservative cost of dispatched calls and calls whose outcome is unknown.
+Dictation has its own per-account cap of 200 paid admissions per rolling day.
+Dollar ceilings are shared with Ask and imports. The retry cache and session
+invalidation cover the current single API process and need shared coordination
+before adding another worker or replica.
 Uploads are bounded per account. The API has separate capacity for short audio
 checks and long scans, uses AAC packet copies for long clips, and can run six
 long-chunk calls with two provider slots reserved for short dictations.
