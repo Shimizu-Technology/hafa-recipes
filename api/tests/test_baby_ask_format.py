@@ -25,6 +25,8 @@ from app.domains.baby.ask_safety import (
     cant_answer,
 )
 from app.domains.baby.ask_v2 import (
+    PROMPT_VERSION,
+    RICH_INSTRUCTIONS,
     checked_answer_reply,
     checked_old_answer_reply,
     publish_draft,
@@ -43,6 +45,16 @@ def tools_for(*, sources=()):
 
 def publish(message, *, rich=True, sources=(), question="What did I save about Juniper?"):
     return published_answer(question, AnswerOutput(message=message), tools_for(sources=sources), rich=rich)
+
+
+def test_rich_answers_write_a_source_ref_only_for_research_this_question_returned():
+    # The model used [S1] to cite her own logs when the rule didn't say where refs come from (#1348's report).
+    assert (
+        "Keep each [S#] ref that research_trusted returned for this question with the fact it supports, and write none "
+        "otherwise: her entries are cited only in citation_ids."
+    ) in RICH_INSTRUCTIONS
+    assert "Keep [S#] references with the relevant facts" not in RICH_INSTRUCTIONS
+    assert PROMPT_VERSION == "baby-ask-v2-11-research-refs-only"
 
 
 def test_shared_contract_labels_match():
