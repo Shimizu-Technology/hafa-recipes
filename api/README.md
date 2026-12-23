@@ -315,31 +315,34 @@ source text for editing and diagnostics.
 
 ### Baby Ask dictation
 
-`POST /api/v1/baby/dictation` accepts one multipart recording (`file`, mono
-AAC in M4A) and a UUID `request_id`. It returns that UUID and the full editable
-text. Active Baby membership and AI consent are required. Bootstrap advertises
-`dictation.available`, `dictation.max_seconds` (7200), and
-`dictation.max_bytes` (37748736). The duration and byte values are upload
-safety ceilings. `BABY_DICTATION_ENABLED` defaults off and
-`BABY_DICTATION_MODEL` defaults to `gpt-transcribe`.
+`POST /api/v1/baby/dictation` accepts one multipart part (`file`, mono
+AAC in M4A) and a UUID `request_id`. It returns the UUID and the complete
+editable transcript for that part. Active Baby membership and AI consent are
+required. Bootstrap advertises `dictation.available`, `dictation.max_seconds`
+(7200 for the whole session, enforced by the app), and `dictation.max_bytes`
+(8388608 per part). The API caps each part at 600 seconds and 8 MiB.
+`BABY_DICTATION_ENABLED` defaults off and `BABY_DICTATION_MODEL` defaults to
+`gpt-transcribe`.
 
 | Data | Use and retention |
 | --- | --- |
-| Recording and temporary chunks | Streamed to request-local temporary files. The API reads each chunk, then rechecks consent and generation immediately before sending it to OpenAI. A chunk already in flight cannot be recalled. The API removes files when the request ends, including cancellation and disconnect. Startup removes marked directories from interrupted workers once they are older than the maximum request lifetime and cleanup margin. |
-| Transcript | Returned privately as a draft. The API keeps completed chunks and the final result in bounded process memory for up to 15 minutes from the last cached text save, including during an active request. A retry must match the authenticated account, Clerk session, consent generation, request UUID and audio hash. Consent withdrawal, Baby erasure, account deletion, and authenticated push-device sign-out invalidate matching uploads and remove matching retry entries. A sign-out with a session ID clears that session when its device registration matches. A credential without a session ID clears only sessionless requests. Other sign-outs remain protected by session identity and expiry. Dictation writes no text to Baby records, Ask history, object storage, exports, logs or telemetry. Sending the draft to Ask uses the normal Ask rules. |
-| Admission and invocation | Standard content-free Baby accounting. Retrying the same UUID and recording reuses cached chunks and can replay a completed result without another provider call. Missing chunks get a new reservation. A restart or eviction can require re-transcribing the recording. A concurrent request from the same account receives a retryable busy response. |
+| Recording | Streamed to a request-local file. A new M4A copies the entire AAC track without re-encoding and strips client container metadata before a bounded stream sends it to OpenAI. The API rechecks consent and generation immediately before every send. It cannot recall a part already in flight. Both files are removed when the request ends, including cancellation and disconnect. When dictation is enabled, startup removes old, marked directories left by interrupted workers. |
+| Transcript | Returned privately as a draft. A completed part can be replayed from bounded process memory for 15 minutes after the text is saved. A retry matches the account, Clerk session, consent generation, request UUID and audio hash. Consent withdrawal, Baby erasure and account deletion remove matching results and fence in-flight uploads. On sign-out, call authenticated `DELETE /api/v1/baby/dictation/session` before ending the Clerk session, including when push is off or unregistered. This clears only the caller's session. A credential without a session ID clears only sessionless requests. There is no transcript in records, exports, storage, logs or telemetry. Sending the editable draft to Ask uses the normal Ask rules. |
+| Admission and invocation | Standard content-free Baby accounting. An exact retry replays a completed result without another charge. After an interrupted part with no result, the same UUID can start a new charged attempt once the first connection disconnects or its idle timeout expires. A concurrent request receives a retryable busy response. |
 
-If a chunk comes back empty, the API checks it again without the vocabulary hint.
-The ledger reserves for missing chunks, those checks, and transient retries.
-It releases unused amounts on completion, failure or disconnect, while keeping
-the conservative cost of dispatched calls and calls whose outcome is unknown.
-Dictation has its own per-account cap of 200 paid admissions per rolling day.
-Dollar ceilings are shared with Ask and imports. The retry cache and session
-invalidation cover the current single API process and need shared coordination
-before adding another worker or replica.
-Uploads are bounded per account. The API has separate capacity for short audio
-checks and long scans, uses AAC packet copies for long clips, and can run six
-long-chunk calls with two provider slots reserved for short dictations.
+An empty answer on non-silent audio gets one confirmation without the vocabulary
+hint. A transient error can retry once in the same hint mode. The ledger holds
+the cost of at most three calls for the one part. It releases unused amounts
+after success, failure or disconnect, keeping the conservative cost of
+dispatched calls and calls with an unknown outcome. Dictation has a separate
+200-admission rolling daily rate cap. It shares the existing dollar ceilings
+with Ask and imports. The in-memory retry and sign-out state covers the single
+API process and requires shared coordination before adding another worker.
+
+The API allows six recordings across accounts and one per account. An upload
+that stops making progress for five seconds releases its slot. One low-priority
+dictation media process runs at a time. If the queue or account limit is full,
+the API returns HTTP 429 with `Retry-After`.
 
 For synthetic-audio verification with a development provider key, run
 `uv run python -m evals.baby_dictation_eval clip.m4a reference.txt` from `api/`.

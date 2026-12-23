@@ -196,7 +196,8 @@ async def root():
 @app.on_event("startup")
 async def startup():
     """Run on application startup."""
-    await asyncio.to_thread(sweep_stale_recordings)
+    if settings.baby_api_enabled and settings.baby_dictation_enabled:
+        await asyncio.to_thread(sweep_stale_recordings)
     print(f"🚀 {settings.api_title} v{settings.api_version}")
     print(f"📍 Environment: {settings.environment}")
     print("📚 Docs: http://localhost:8000/docs")

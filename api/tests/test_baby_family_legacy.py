@@ -126,9 +126,10 @@ async def test_every_endpoint_with_legacy_client(baby_api, family, legacy_client
     await call("POST", f"/api/v1/baby/records/{uuid4()}/move", expected=403 if enabled else 404,
                json={"space_id": str(personal), "revision": 1})
     bootstrap = await call("GET", "/api/v1/baby/bootstrap")
-    assert bootstrap["dictation"] == {"available": False, "max_seconds": 7200, "max_bytes": 37748736}
+    assert bootstrap["dictation"] == {"available": False, "max_seconds": 7200, "max_bytes": 8388608}
     await call("POST", "/api/v1/baby/bootstrap")
     assert (await call("POST", "/api/v1/baby/dictation", expected=503))["detail"]["code"] == "dictation_unavailable"
+    await call("DELETE", "/api/v1/baby/dictation/session", expected=204)
     await call("POST", "/api/v1/baby/enroll")
     await call("POST", "/api/v1/baby/visit-defaults/read")
     await call("PATCH", "/api/v1/baby/profile", json={"ai_consent": True})

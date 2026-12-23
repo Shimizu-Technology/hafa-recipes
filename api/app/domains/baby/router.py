@@ -40,7 +40,7 @@ from app.domains.baby.access import (
 from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_on
 from app.domains.baby.attachments import retire_unreferenced_attachments, upload_router
 from app.domains.baby.attachments import router as attachments_router
-from app.domains.baby.budget import DICTATION_MAX_BYTES, DICTATION_MAX_SECONDS
+from app.domains.baby.budget import DICTATION_MAX_BYTES, DICTATION_SESSION_SECONDS
 from app.domains.baby.chat import router as chat_router
 from app.domains.baby.contacts import KEYS as CONTACT_KEYS
 from app.domains.baby.contacts import (
@@ -761,7 +761,7 @@ async def bootstrap_state(user, db, *, create, request):
         "ai_available": provider.enabled,
         "dictation": {
             "available": member.status == "active" and provider.dictation_available,
-            "max_seconds": DICTATION_MAX_SECONDS,
+            "max_seconds": DICTATION_SESSION_SECONDS,
             "max_bytes": DICTATION_MAX_BYTES,
         },
         # Present only while the new Ask is on: the disclosure version the app must show.

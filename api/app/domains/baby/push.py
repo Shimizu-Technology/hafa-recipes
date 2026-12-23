@@ -297,17 +297,18 @@ async def unregister_device(installation_id: InstallationId, registration: Regis
     """
     from app.domains.baby.dictation_cache import clear_retry_cache
 
-    removed = await db.execute(
+    await db.execute(
         delete(BabyPushDevice).where(
             BabyPushDevice.app_user_id == user.id,
             BabyPushDevice.installation_id == installation_id,
             BabyPushDevice.updated_at == EPOCH + int(registration) * MICROSECOND,
         )
     )
-    # A delayed unregister can carry the new login's bearer token with the old registration.
     await db.commit()
-    if removed.rowcount or user.clerk_session_id is None:
-        clear_retry_cache(user.id, session=user.clerk_session_id)
+    # Registrations do not identify a Clerk session. Session-bearing clients
+    # clear their state with the dedicated sign-out call.
+    if user.clerk_session_id is None:
+        clear_retry_cache(user.id, session=None)
     return Response(status_code=204)
 
 

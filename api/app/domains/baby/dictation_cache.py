@@ -1,88 +1,50 @@
-"""Bounded process-local retry state for private dictation. No audio is retained."""
+"""Process-local, session-scoped retry results. No audio or partial text is kept."""
 
 import asyncio
+import time
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from threading import Event, Lock
-from typing import TYPE_CHECKING
-from uuid import UUID
-
-if TYPE_CHECKING:
-    from app.domains.baby.dictation_media import Chunk
 
 TTL_SECONDS = 15 * 60
 MAX_ENTRIES = 24
-MAX_TEXT_BYTES = 512 * 1024
-
-Key = tuple[str, str | None, tuple[int, int], UUID, bytes]
+MAX_TEXT_BYTES = 128 * 1024
 ALL_SESSIONS = object()
+_lock = Lock()
+_entries = OrderedDict()
+_uploads = {}
+_ended_sessions = OrderedDict()
+
+
+def _remove(key):
+    if saved := _entries.pop(key, None):
+        saved[1].cancel()
+
+
+def _expire(key):
+    with _lock:
+        _remove(key)
 
 
 @dataclass
 class RetryState:
-    chunks: dict[int, str] = field(default_factory=dict, repr=False)
-    text_bytes: int = 0
+    key: tuple | None = field(default=None, repr=False)
+    invalidated: Event = field(default_factory=Event, repr=False)
     result: str | None = field(default=None, repr=False)
-    plan: tuple["Chunk", ...] | None = field(default=None, repr=False)
-    retired: bool = False
-    active: bool = False
-    key: Key | None = field(default=None, repr=False)
-    expires_at: float | None = None
-    expiration: asyncio.TimerHandle | None = field(default=None, repr=False)
-
-    def remember_chunk(self, index, text):
-        size = len(text.encode("utf-8"))
-        with _lock:
-            if not self.retired and index not in self.chunks and self.text_bytes + size <= MAX_TEXT_BYTES:
-                self.chunks[index] = text
-                self.text_bytes += size
-                self._renew()
 
     def finish(self, result):
         with _lock:
-            if not self.retired and len(result.encode("utf-8")) <= MAX_TEXT_BYTES:
-                self.chunks.clear()
-                self.text_bytes = 0
-                self.plan = None
-                self.result = result
-                self._renew()
-
-    def _renew(self):
-        if self.key is not None:
-            loop = asyncio.get_running_loop()
-            if self.expiration:
-                self.expiration.cancel()
-            self.expires_at = loop.time() + TTL_SECONDS
-            self.expiration = loop.call_at(self.expires_at, _expire, self.key, self)
-
-    def _discard(self):
-        if self.expiration:
-            self.expiration.cancel()
-        self.expiration = self.expires_at = None
-        self.chunks.clear()
-        self.text_bytes = 0
-        self.plan = self.result = None
-
-
-_lock = Lock()
-_entries: OrderedDict[Key, RetryState] = OrderedDict()
-_uploads: dict[tuple[str, str | None], Event] = {}
-
-
-def _remove(key):
-    state = _entries.pop(key)
-    state.retired = True
-    state._discard()
-
-
-def _expire(key, state):
-    with _lock:
-        if _entries.get(key) is state:
-            if state.active:
-                state._discard()
-            else:
-                _remove(key)
+            if self.invalidated.is_set():
+                return
+            self.result = result
+            if self.key is None or len(result.encode("utf-8")) > MAX_TEXT_BYTES:
+                return
+            _remove(self.key)
+            while len(_entries) >= MAX_ENTRIES:
+                _remove(next(iter(_entries)))
+            timer = asyncio.get_running_loop().call_later(TTL_SECONDS, _expire, self.key)
+            _entries[self.key] = (result, timer)
 
 
 @contextmanager
@@ -90,6 +52,11 @@ def request_session(owner, session):
     key = owner, session
     invalidated = Event()
     with _lock:
+        now = time.monotonic()
+        while _ended_sessions and next(iter(_ended_sessions.values())) <= now:
+            _ended_sessions.popitem(last=False)
+        if key in _ended_sessions:
+            invalidated.set()
         _uploads[key] = invalidated
     try:
         yield invalidated
@@ -109,32 +76,30 @@ def clear_retry_cache(owner, *, session=ALL_SESSIONS):
         for key in tuple(_entries):
             if matches(key):
                 _remove(key)
+        if session is ALL_SESSIONS:
+            for key in tuple(_ended_sessions):
+                if matches(key):
+                    _ended_sessions.pop(key)
 
 
-@contextmanager
-def retry_state(key, invalidated=None):
-    """The route admits one request per owner. Active entries cannot be evicted by another owner."""
-    loop = asyncio.get_running_loop()
-    with _lock:
-        state = _entries.get(key)
-        if state and state.expires_at is not None and state.expires_at <= loop.time():
-            _remove(key)
-            state = None
-        if invalidated is not None and invalidated.is_set():
-            state = RetryState(retired=True)
-        elif state is None:
-            if len(_entries) >= MAX_ENTRIES:
-                victim = next(existing for existing, value in _entries.items() if not value.active)
-                _remove(victim)
-            _entries[key] = state = RetryState(key=key)
-        if not state.retired:
-            state.active = True
-            _entries.move_to_end(key)
-    try:
-        yield state
-    finally:
+def end_session(owner, session):
+    if session is not None:
         with _lock:
-            if _entries.get(key) is state:
-                state.active = False
-                if state.expires_at is None:
-                    _remove(key)
+            # An already-issued bearer token may outlive the app's sign-out briefly.
+            key = (owner, session)
+            _ended_sessions[key] = time.monotonic() + TTL_SECONDS
+            _ended_sessions.move_to_end(key)
+            while len(_ended_sessions) > 256:
+                _ended_sessions.popitem(last=False)
+    clear_retry_cache(owner, session=session)
+
+
+def retry_state(key, invalidated):
+    with _lock:
+        saved = _entries.get(key)
+        if saved and saved[1].when() <= asyncio.get_running_loop().time():
+            _remove(key)
+            saved = None
+        if saved:
+            _entries.move_to_end(key)
+        return RetryState(key, invalidated, saved[0] if saved else None)

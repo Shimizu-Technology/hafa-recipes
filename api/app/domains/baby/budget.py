@@ -35,11 +35,11 @@ LOCK_ID = 7340052
 SETTLE_LOCK_TIMEOUT = "5s"  # Settle's SET LOCAL lock_timeout: how long it waits for LOCK_ID.
 LEGACY_MAX_OUTPUT = 2400
 DICTATION_CAPABILITY = "baby_dictation"
-DICTATION_MAX_SECONDS = 7200
-DICTATION_MAX_BYTES = 36 * 1024 * 1024
+DICTATION_SESSION_SECONDS = 7200
+DICTATION_MAX_SECONDS = 600
+DICTATION_MAX_BYTES = 8 * 1024 * 1024
 DICTATION_MAX_ATTEMPTS = 200  # Per owner per rolling day, including paid retries of a recording.
-DICTATION_CHUNK_SECONDS = 82  # 75 seconds, overlap on both sides, and AAC encoder padding.
-DICTATION_ATTEMPTS_PER_CHUNK = 3  # A speech check, a hint-free confirmation, and one transient retry.
+DICTATION_PROVIDER_ATTEMPTS = 3  # A speech check, a hint-free confirmation, and one transient retry.
 # https://developers.openai.com/api/docs/models/gpt-transcribe
 DICTATION_AUDIO_PRICES = {"gpt-transcribe": Decimal("0.0045")}
 
@@ -151,17 +151,16 @@ class QuestionBudget:
 
 
 def upper_bound(capability, model, *, images=False, duration=None, max_output_tokens=LEGACY_MAX_OUTPUT,
-                input_bytes=None, image_count=0, dictation_chunks=()):
+                input_bytes=None, image_count=0, dictation_attempts=1):
     if capability == DICTATION_CAPABILITY:
         if model not in DICTATION_AUDIO_PRICES:
             raise BudgetError("workouts_ai_model_unpriced")
-        if (not 1 <= len(dictation_chunks) <= 122 * DICTATION_ATTEMPTS_PER_CHUNK
-                or any(type(seconds) not in {int, float} or not 0 < seconds <= DICTATION_CHUNK_SECONDS
-                       for seconds in dictation_chunks)):
+        if (type(duration) not in {int, float} or not 0 < duration <= DICTATION_MAX_SECONDS
+                or type(dictation_attempts) is not int or not 1 <= dictation_attempts <= DICTATION_PROVIDER_ATTEMPTS):
             raise BudgetError("workouts_ai_envelope_unsupported")
         configured = get_settings().ai_model_pricing.get(model, {}).get("audio_per_minute", 0)
         rate = max(DICTATION_AUDIO_PRICES[model], Decimal(str(configured)))
-        minutes = sum(math.ceil(seconds / 60) for seconds in dictation_chunks)
+        minutes = math.ceil(duration / 60) * dictation_attempts
         return int((minutes * rate * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
     if capability != "baby_transcription" and input_bytes is not None:
         if model not in STANDARD_TOKEN_PRICES:
@@ -330,7 +329,8 @@ async def record_settlement(reservation, amount, *, sessions=None):
                 await db.execute(update(BabyAIAdmission).where(*held).values(reserved_microusd=amount))
             await db.commit()
     except (SQLAlchemyError, OSError, TimeoutError):
-        pass  # The original reservation remains; keep the completed result.
+        return False  # The original reservation remains; keep the completed result.
+    return True
 
 
 async def settle(reservation, response, *, extra_cost=0, sessions=None):
@@ -349,14 +349,14 @@ async def settle(reservation, response, *, extra_cost=0, sessions=None):
 
 
 async def reserve(capability, model, *, images=False, duration=None, max_output_tokens=LEGACY_MAX_OUTPUT,
-                  input_bytes=None, image_count=0, sessions=None, dictation_chunks=(),
-                  consent_fence=None):
+                  input_bytes=None, image_count=0, sessions=None, dictation_attempts=1,
+                  consent_fence=None, reservation_id=None):
     context = current_ai_context()
     if not context.user_id:
         raise BudgetError("workouts_ai_budget_unavailable")
     amount = upper_bound(capability, model, images=images, duration=duration, max_output_tokens=max_output_tokens,
-                         input_bytes=input_bytes, image_count=image_count, dictation_chunks=dictation_chunks)
-    reservation = Reservation(uuid4(), context.user_id, amount, model)
+                         input_bytes=input_bytes, image_count=image_count, dictation_attempts=dictation_attempts)
+    reservation = Reservation(reservation_id or uuid4(), context.user_id, amount, model)
     async with (sessions or AsyncSessionLocal)() as db:
         if capability == DICTATION_CAPABILITY:
             await db.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": SETTLE_LOCK_TIMEOUT})

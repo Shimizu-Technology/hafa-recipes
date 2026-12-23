@@ -20,14 +20,19 @@ UNIT = {
     "grams": "g", "gram": "g", "liters": "l", "litres": "l", "liter": "l", "litre": "l",
     "teaspoons": "tsp", "teaspoon": "tsp", "tablespoons": "tbsp", "tablespoon": "tbsp",
 }
+UNIT_SYMBOLS = set(UNIT.values()) | {"kg", "lb", "lbs", "mcg", "µg", "µl", "mg", "°f", "°c", "cc", "iu", "mm", "cm"}
 NUMBER = r"(?:\d+(?:[.,:/]\d+)*|\.\d+)"
-NUMBERS = re.compile(rf"(?<!\w)({NUMBER})(?:\s*([a-z]+))?", re.I)
+NUMBERS = re.compile(rf"(?<!\w)({NUMBER})(?:[ \t]*(?:-[ \t]*)?(°[ \t]*[fc]|[a-zµ]+(?:[ \t]*/[ \t]*[a-zµ]+)?))?", re.I)
 WORDS = re.compile(rf"{NUMBER}|[^\W\d_]+(?:['’][^\W\d_]+)*")
 
 
 def normalize_number(token):
     stripped = token.replace(",", "")
-    return "0" + stripped if stripped.startswith(".") else stripped
+    if re.fullmatch(r"\d*\.\d+", stripped):
+        whole, fraction = stripped.split(".")
+        fraction = fraction.rstrip("0")
+        return (whole.lstrip("0") or "0") + ("." + fraction if fraction else "")
+    return stripped
 
 
 def edit_distance(reference, observed):
@@ -58,13 +63,25 @@ def words(text):
 
 
 def quantities(text):
-    return [(normalize_number(number), UNIT.get(unit, unit)) for number, unit in NUMBERS.findall(text.casefold())]
+    result = []
+    for match in NUMBERS.finditer(text.casefold()):
+        number, unit = match.groups()
+        if unit:
+            unit = re.sub(r"\s+", "", unit)
+            joined = match.string[match.end(1):match.start(2)]
+            clock_time = re.search(r"\bat[ 	]+$", match.string[max(0, match.start(1) - 10):match.start(1)])
+            if joined.isspace() and (unit in {"i", "she", "he", "they", "and", "or", "then", "but"}
+                                     or clock_time and unit not in UNIT and unit not in UNIT_SYMBOLS):
+                unit = ""  # A subject following a bare time, as in "at 3 she drank".
+        normalized = "/".join(UNIT.get(part, part) for part in (unit or "").split("/"))
+        result.append((normalize_number(number), normalized))
+    return result
 
 
 async def evaluate(pairs, key):
     # Import the production pipeline without opening a database session or creating invocation receipts.
     os.environ.setdefault("DATABASE_URL", "postgresql://localhost/hafa_dictation_eval_unused")
-    from app.domains.baby.dictation import PROVIDER_FILE_BYTES, prepare, transcribe
+    from app.domains.baby.dictation import MAX_BYTES, prepare, transcribe
     from app.domains.baby.dictation_cache import RetryState
     from app.domains.baby.provider import request_dictation
 
@@ -85,12 +102,13 @@ async def evaluate(pairs, key):
             with tempfile.TemporaryDirectory(prefix="baby-dictation-eval-") as directory:
                 source = Path(directory) / "recording.m4a"
                 source.symlink_to(audio.resolve())
+                if source.stat().st_size > MAX_BYTES:
+                    raise ValueError("Part exceeds the upload cap")
                 start = time.perf_counter()
-                chunks = await prepare(source)
+                cleaned = source.with_name("clean.m4a")
+                _, silent = await prepare(source, cleaned)
                 analyzed = time.perf_counter()
-                original = len(chunks) == 1 and source.stat().st_size <= PROVIDER_FILE_BYTES
-                pending = {i: chunk.seconds for i, chunk in enumerate(chunks)}
-                found = await transcribe(Adapter(), source, chunks, pending, RetryState(), [], original=original)
+                found = "" if silent else await transcribe(Adapter(), cleaned, RetryState())
                 total = time.perf_counter() - start
             ref_words, got_words = words(reference), words(found)
             ref_numbers, got_numbers = quantities(reference), quantities(found)

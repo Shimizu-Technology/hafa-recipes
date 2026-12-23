@@ -16,8 +16,10 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from itertools import islice
 from pathlib import Path
 from typing import Annotated, Any
+from uuid import uuid4
 
 import anyio
 import anyio.lowlevel
@@ -42,6 +44,7 @@ from app.domains.baby.ask_safety import (
 from app.domains.baby.budget import (
     DICTATION_AUDIO_PRICES,
     DICTATION_CAPABILITY,
+    DICTATION_MAX_BYTES,
     SEARCH_CALL_MICROUSD,
     AskCall,
     NoRoomBeside,
@@ -66,16 +69,11 @@ DICTATION_WORDS = (
     "feeding", "diaper", "pumping", "breast milk", "milliliters", "medicine",
     "acetaminophen", "Guam", "CHamoru", "Håfa Adai",
 )
-NO_SPEECH_TEXT = {
-    "silence", "no speech", "no audio", "inaudible", "background noise", "music",
-    "thank you for watching", "thanks for watching", "subtitles by the amara org community",
-}
 DICTATION_ECHO_WORDS = re.compile(r"\w+")
 DICTATION_ECHO_DELIMITER = re.compile(r"^[.,!?;:…\]}]+(?=\D|$)")
 DICTATION_ECHOES = tuple(
     DICTATION_ECHO_WORDS.findall(phrase.casefold()) for phrase in (
         DICTATION_PROMPT,
-        DICTATION_PROMPT.split(". ", 1)[0],
         "Vocabulary: " + " ".join(DICTATION_WORDS),
         "Keywords: " + " ".join(DICTATION_WORDS),
         " ".join(DICTATION_WORDS),
@@ -84,37 +82,65 @@ DICTATION_ECHOES = tuple(
 
 
 def strip_dictation_echo(transcript):
-    tokens = list(DICTATION_ECHO_WORDS.finditer(transcript))
-    words = [token[0].casefold() for token in tokens]
-    start = 0
-    while echo := next((echo for echo in DICTATION_ECHOES if words[start:start + len(echo)] == echo), None):
-        start += len(echo)
-    if start:
-        transcript = DICTATION_ECHO_DELIMITER.sub("", transcript[tokens[start - 1].end():]).lstrip()
-    if start == len(words) or " ".join(words[start:]) in NO_SPEECH_TEXT:
-        return ""
+    while transcript:
+        tokens = list(islice(DICTATION_ECHO_WORDS.finditer(transcript), max(map(len, DICTATION_ECHOES))))
+        words = [token[0].casefold() for token in tokens]
+        echo = next((phrase for phrase in DICTATION_ECHOES if words[:len(phrase)] == phrase), None)
+        if echo is None:
+            return transcript
+        transcript = DICTATION_ECHO_DELIMITER.sub("", transcript[tokens[len(echo) - 1].end():]).lstrip()
     return transcript
 
 
 async def request_dictation(client, path, *, key, model, use_hint, on_dispatch=None, before_send=None):
-    audio = await anyio.Path(path).read_bytes()
+    size = (await anyio.Path(path).stat()).st_size
+    if not 0 < size <= DICTATION_MAX_BYTES:
+        raise ProviderUnavailable()
+    boundary = uuid4().hex
+    fields = [("model", model), ("response_format", "json"), ("chunking_strategy", "auto"), ("temperature", "0")]
+    if use_hint:
+        fields.extend([("prompt", DICTATION_PROMPT), *(("keywords[]", word) for word in DICTATION_WORDS)])
+    prefix = "".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+                     for name, value in fields).encode()
+    prefix += (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="dictation.m4a"\r\n'
+        "Content-Type: audio/mp4\r\n\r\n"
+    ).encode()
+    suffix = f"\r\n--{boundary}--\r\n".encode()
+
+    async def stream():
+        yield prefix
+        async with await anyio.open_file(path, "rb") as audio:
+            while block := await audio.read(65536):
+                yield block
+        yield suffix
+
     request = client.build_request(
-        "POST",
-        "https://api.openai.com/v1/audio/transcriptions",
-        headers={"Authorization": f"Bearer {key}"},
-        data={"model": model, "response_format": "json", "chunking_strategy": "auto",
-              "temperature": "0", **({"prompt": DICTATION_PROMPT, "keywords[]": DICTATION_WORDS}
-                                     if use_hint else {})},
-        files={"file": ("dictation.m4a", audio, "audio/mp4")},
+        "POST", "https://api.openai.com/v1/audio/transcriptions", content=stream(),
+        headers={
+            "Authorization": f"Bearer {key}", "Accept-Encoding": "identity",
+            "Content-Type": f"multipart/form-data; boundary={boundary}", "Content-Length": str(len(prefix) + size + len(suffix)),
+        },
     )
     if before_send:
         await before_send()
     may_have_dispatched = True
     try:
-        response = await client.send(request)
-        response.raise_for_status()
-        data = response.json()
-        return "" if data.get("languages") == [] else strip_dictation_echo(data["text"].strip())
+        response = await client.send(request, stream=True)
+        try:
+            response.raise_for_status()
+            payload = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(payload) + len(chunk) > 128 * 1024:
+                    raise ProviderUnavailable()
+                payload.extend(chunk)
+        finally:
+            await response.aclose()
+        def transcript():
+            text = json.loads(payload)["text"].strip()
+            return strip_dictation_echo(text) if use_hint else text
+
+        return await asyncio.to_thread(transcript)
     except httpx.HTTPStatusError as error:
         if error.response.status_code in {408, 429, 500, 502, 503, 504}:
             raise ProviderBusy() from None
