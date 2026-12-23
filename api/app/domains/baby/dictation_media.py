@@ -119,11 +119,13 @@ def overlap_words(left, right):
 
 def join_transcripts(chunks, texts):
     parts = []
-    for index, (chunk, transcript) in enumerate(zip(chunks, texts, strict=True)):
+    previous = None
+    for chunk, transcript in zip(chunks, texts, strict=True):
         if not transcript:
             continue
-        if chunk.overlap and index and texts[index - 1] and parts:
-            left = WORDS.findall(texts[index - 1].casefold())[-24:]
+        neighbor, previous = previous, (chunk, transcript)
+        if chunk.overlap and neighbor and neighbor[0].end > chunk.start:
+            left = WORDS.findall(neighbor[1].casefold())[-24:]
             right = list(WORDS.finditer(transcript))[:24]
             count = overlap_words(left, [match[0].casefold() for match in right])
             if count:
@@ -131,6 +133,8 @@ def join_transcripts(chunks, texts):
                 if suffix and suffix[0] in ".,!?;:…":
                     parts[-1] = parts[-1].rstrip(".,!?;:…") + suffix
                 elif suffix.strip():
+                    if suffix.lstrip()[:1].islower():
+                        parts[-1] = parts[-1].rstrip(".!?…")
                     parts.append(suffix.strip())
                 continue
         # Keep both readings when the overlap is ambiguous.

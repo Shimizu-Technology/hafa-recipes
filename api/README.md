@@ -329,8 +329,10 @@ safety ceilings. `BABY_DICTATION_ENABLED` defaults off and
 | Transcript | Returned privately as a draft. The API keeps completed chunks and the final result in bounded process memory for up to 15 minutes after new text is saved there. A retry must match the authenticated account, Clerk session, consent generation, request UUID and audio hash. Consent withdrawal, Baby erasure, account deletion, and authenticated push-device sign-out remove matching entries. Other sign-outs remain protected by session identity and expiry. Dictation writes no text to Baby records, Ask history, object storage, exports, logs or telemetry. Sending the draft to Ask uses the normal Ask rules. |
 | Admission and invocation | Standard content-free Baby accounting. Retrying the same UUID and recording reuses cached chunks and can replay a completed result without another provider call. Missing chunks get a new reservation. A restart or eviction can require re-transcribing the recording. A concurrent request from the same account receives a retryable busy response. |
 
-The ledger reserves for missing chunks and their transient retries. It settles to
-the conservative cost of dispatches, including calls whose response was lost.
+If a chunk comes back empty, the API checks it again without the vocabulary hint.
+The ledger reserves for missing chunks, those checks, and transient retries.
+It releases unused amounts on completion, failure or disconnect, while keeping
+the conservative cost of dispatched calls and calls whose outcome is unknown.
 Uploads are bounded per account. The API has separate capacity for short audio
 checks and long scans, uses AAC packet copies for long clips, and can run six
 long-chunk calls with two provider slots reserved for short dictations.

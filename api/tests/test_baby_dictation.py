@@ -2,7 +2,6 @@
 
 import asyncio
 import shutil
-from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -13,9 +12,9 @@ from fastapi import HTTPException, Request
 from sqlalchemy import select
 from starlette.requests import ClientDisconnect
 
-from app.ai_governance import ai_request_context
 from app.domains.baby import budget, dictation, dictation_media, media, provider
-from app.domains.baby.models import BabyAIAdmission
+from app.domains.baby.dictation_cache import RetryState
+from app.domains.baby.models import BabyAIAdmission, BabyMembership
 from tests import test_baby_integration as integration
 
 baby_api = integration.baby_api
@@ -49,7 +48,8 @@ def test_chunk_boundaries_and_order():
     assert max(chunk.seconds for chunk in longest) == 81
     assert len(longest) == 96
     assert budget.upper_bound(budget.DICTATION_CAPABILITY, "gpt-transcribe",
-                              dictation_chunks=tuple(chunk.seconds + 0.2 for chunk in longest) * 2) == 1_728_000
+                              dictation_chunks=tuple(chunk.seconds + 0.2 for chunk in longest)
+                              * budget.DICTATION_ATTEMPTS_PER_CHUNK) == 2_592_000
     with pytest.raises(budget.BudgetError, match="model_unpriced"):
         budget.upper_bound(budget.DICTATION_CAPABILITY, "whisper-1", dictation_chunks=(60,))
 
@@ -122,6 +122,12 @@ async def test_streamed_size_and_cleanup(tmp_path, monkeypatch):
 @pytest.mark.parametrize(("text", "languages", "expected"), [
     ("", [], ""), ("[silence]", [{"code": "en"}], ""), ("Thank you for watching.", [{"code": "en"}], ""),
     (provider.DICTATION_PROMPT, [{"code": "en"}], ""), ("Feeding, diaper, pumping.", [], ""),
+    (provider.DICTATION_PROMPT + " Juniper drank 75 mL.", [{"code": "en"}], "Juniper drank 75 mL."),
+    (provider.DICTATION_PROMPT + " .5 mL for Juniper.", [{"code": "en"}], ".5 mL for Juniper."),
+    ("Vocabulary: " + ", ".join(provider.DICTATION_WORDS) + ". Juniper drank 2.5 ounces.",
+     [{"code": "en"}], "Juniper drank 2.5 ounces."),
+    ("Verbatim speech with punctuation. Juniper's timer said 7:15.", [{"code": "en"}], "Juniper's timer said 7:15."),
+    ("Juniper said feeding, diaper, pumping.", [{"code": "en"}], "Juniper said feeding, diaper, pumping."),
     ("Juniper.", [{"code": "en"}], "Juniper."),
 ])
 async def test_provider_validates_text_before_invocation_audit(tmp_path, monkeypatch, text, languages, expected):
@@ -143,6 +149,56 @@ async def test_provider_validates_text_before_invocation_audit(tmp_path, monkeyp
     monkeypatch.setattr(provider.httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(
         lambda _: httpx.Response(200, json={"text": text, "languages": languages})))
     assert await provider.BabyProvider().dictate(path, on_text=received.append) == expected
+
+
+@pytest.mark.parametrize(("outcomes", "expected", "dispatches"), [
+    *[([status], None, 1) for status in (400, 401, 403, 404, 413, 422, 501)],
+    ([429, "Juniper."], "Juniper.", 2),
+    ([httpx.ReadError, "Juniper."], "Juniper.", 2),
+    ([httpx.ConnectError, "Juniper."], "Juniper.", 1),
+    ([503, "", ""], "", 3),
+    (["", 503, "Juniper."], "Juniper.", 3),
+    (["", 503, 503], None, 3),
+    (["", 401], None, 2),
+])
+async def test_only_transient_errors_retry_and_empty_needs_two_successes(tmp_path, outcomes, expected, dispatches):
+    path = tmp_path / "recording.m4a"
+    path.write_bytes(M4A)
+    replies = iter(outcomes)
+    hints = []
+
+    async def openai(request):
+        hints.append(b"keywords[]" in await request.aread())
+        reply = next(replies)
+        if isinstance(reply, type):
+            raise reply("Synthetic transport failure", request=request)
+        if isinstance(reply, int):
+            return httpx.Response(reply)
+        return httpx.Response(200, json={"text": reply})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(openai)) as client:
+        async def dictate(path, *, use_hint, on_text, on_dispatch):
+            text = await provider.request_dictation(
+                client, path, key="synthetic", model="gpt-transcribe", use_hint=use_hint, on_dispatch=on_dispatch,
+            )
+            on_text(text)
+            return text
+
+        charged = []
+        state = RetryState()
+        transcription = dictation.transcribe(
+            SimpleNamespace(dictate=dictate), path, [dictation_media.Chunk(0, 15, False)],
+            {0: 15}, state, charged, original=True,
+        )
+        if expected is None:
+            with pytest.raises(provider.ProviderUnavailable):
+                await transcription
+            assert state.chunks == {}
+        else:
+            assert await transcription == expected
+            assert state.chunks == {0: expected}
+        assert hints == [True] + [False] * (len(outcomes) - 1)
+        assert charged == [15] * dispatches
 
 
 @pytest.fixture
@@ -186,14 +242,24 @@ async def api(baby_api, tmp_path, monkeypatch):
         clear_retry_cache("other")
 
 
-async def consent(api, owner="owner", allowed=True):
-    assert (await api.api.client.patch(API + "/profile", headers={**integration.GEN, "X-Test-Owner": owner},
+async def consent(api, owner="owner", allowed=True, generation=1):
+    assert (await api.api.client.patch(API + "/profile", headers={"X-Baby-Generation": str(generation),
+                                                                 "X-Test-Owner": owner},
                                       json={"ai_consent": allowed})).status_code == 200
 
 
 async def post(api, request_id=None, audio=M4A, **kwargs):
     return await api.api.client.post(API + "/dictation", data={"request_id": str(request_id or uuid4())},
                                      files={"file": ("synthetic.m4a", audio, "audio/mp4")}, **kwargs)
+
+
+async def charges(api):
+    async with api.api.sessions() as db:
+        return (await db.scalars(select(BabyAIAdmission.reserved_microusd).order_by(BabyAIAdmission.created_at))).all()
+
+
+def dispatched_cost(paths):
+    return sum(4500 if name == "chunk-2.m4a" else 9000 for name in paths)
 
 
 @integration.pytestmark
@@ -260,7 +326,8 @@ async def test_partial_failure_retries_once_and_cancellation_cleans_chunks(api, 
     failing = True
     first_done = asyncio.Event()
 
-    async def partial(self, path, *, use_hint, on_text=None):
+    async def partial(self, path, *, use_hint, on_text=None, on_dispatch=None):
+        on_dispatch()
         attempts.append(path.name)
         if path.name == "chunk-0.m4a":
             first_done.set()
@@ -275,12 +342,18 @@ async def test_partial_failure_retries_once_and_cancellation_cleans_chunks(api, 
     assert result.status_code == 503 and "Juniper" not in result.text
     assert attempts.count("chunk-1.m4a") == 2
     assert list(api.root.iterdir()) == []
+    assert await charges(api) == [dispatched_cost(attempts)]
     failing = False
     assert (await post(api, request_id)).status_code == 200
     assert attempts.count("chunk-0.m4a") == 1
     assert attempts.count("chunk-1.m4a") == 3
 
-    async def wait(self, path, *, use_hint, on_text=None):
+    prior = await charges(api)
+    cancelled = []
+
+    async def wait(self, path, *, use_hint, on_text=None, on_dispatch=None):
+        on_dispatch()
+        cancelled.append(path.name)
         entered.set()
         await asyncio.Future()
 
@@ -293,6 +366,7 @@ async def test_partial_failure_retries_once_and_cancellation_cleans_chunks(api, 
     with pytest.raises(asyncio.CancelledError):
         await pending
     assert list(api.root.iterdir()) == []
+    assert await charges(api) == [*prior, dispatched_cost(cancelled)]
 
 
 @integration.pytestmark
@@ -304,7 +378,8 @@ async def test_retry_after_client_disconnect_reuses_completed_chunks(api, monkey
     attempts = []
     request_id = uuid4()
 
-    async def provider_call(self, path, *, use_hint, on_text=None):
+    async def provider_call(self, path, *, use_hint, on_text=None, on_dispatch=None):
+        on_dispatch()
         attempts.append(path.name)
         if path.name == "chunk-0.m4a":
             first_done.set()
@@ -341,6 +416,7 @@ async def test_retry_after_client_disconnect_reuses_completed_chunks(api, monkey
             disconnect.set()
             assert (await job).status_code == 499
     assert list(api.root.iterdir()) == []
+    assert await charges(api) == [dispatched_cost(attempts)]
     assert (await post(api, request_id)).status_code == 200
     assert attempts.count("chunk-0.m4a") == 1
     assert attempts.count("chunk-1.m4a") == 2
@@ -353,7 +429,8 @@ async def test_lost_response_replays_the_result_without_a_new_charge(api, monkey
     identifier = uuid4()
     audio = M4A + b"short"
 
-    async def provider_call(self, path, *, use_hint, on_text=None):
+    async def provider_call(self, path, *, use_hint, on_text=None, on_dispatch=None):
+        on_dispatch()
         calls.append(path.name)
         return "Juniper found the blue kite."
 
@@ -390,7 +467,8 @@ async def test_other_parent_can_dictate_during_slow_upload_and_long_transcriptio
     api.duration = 600
     calls = []
 
-    async def provider_call(self, path, *, use_hint, on_text=None):
+    async def provider_call(self, path, *, use_hint, on_text=None, on_dispatch=None):
+        on_dispatch()
         calls.append(path.name)
         if path.name == "chunk-0.m4a":
             long_waiting.set()
@@ -437,7 +515,8 @@ async def test_revoking_consent_discards_cached_result(api, monkeypatch):
     await consent(api)
     calls = []
 
-    async def provider_call(self, path, *, use_hint, on_text=None):
+    async def provider_call(self, path, *, use_hint, on_text=None, on_dispatch=None):
+        on_dispatch()
         calls.append(path.name)
         return "Juniper."
 
@@ -454,7 +533,8 @@ async def test_revoking_consent_discards_cached_result(api, monkeypatch):
     assert len(calls) == 2
 
 
-async def test_noisy_pause_can_return_successfully_without_speech(tmp_path, monkeypatch):
+@pytest.mark.parametrize("recovered", ["", "Juniper found the kite."])
+async def test_noisy_pause_is_checked_without_the_hint(tmp_path, monkeypatch, recovered):
     source = tmp_path / "recording.m4a"
     chunks = [dictation_media.Chunk(0, 74, False), dictation_media.Chunk(68, 148, True),
               dictation_media.Chunk(142, 220, True)]
@@ -463,33 +543,107 @@ async def test_noisy_pause_can_return_successfully_without_speech(tmp_path, monk
     async def split(_source, _chunk, output):
         output.write_bytes(M4A)
 
-    async def openai(path, *, use_hint, on_text=None):
+    async def openai(path, *, use_hint, on_text=None, on_dispatch=None):
+        on_dispatch()
         calls.append((path.name, use_hint))
-        return {"chunk-0.m4a": "Juniper.", "chunk-1.m4a": "", "chunk-2.m4a": "The kite."}[path.name]
+        text = {"chunk-0.m4a": "The door opened.", "chunk-1.m4a": "" if use_hint else recovered,
+                "chunk-2.m4a": "The door opened."}[path.name]
+        on_text(text)
+        return text
 
     monkeypatch.setattr(dictation_media, "write_chunk", split)
     fake = SimpleNamespace(dictate=openai)
-    from app.domains.baby.dictation_cache import RetryState
-
+    state = RetryState()
     pending = {i: chunk.seconds for i, chunk in enumerate(chunks)}
-    assert await dictation.transcribe(fake, source, chunks, pending, RetryState(), [], original=False) == (
-        "Juniper. The kite."
+    assert await dictation.transcribe(fake, source, chunks, pending, state, [], original=False) == " ".join(
+        text for text in ("The door opened.", recovered, "The door opened.") if text
     )
-    assert sorted(calls) == [(f"chunk-{i}.m4a", True) for i in range(3)]
+    assert calls.count(("chunk-1.m4a", True)) == calls.count(("chunk-1.m4a", False)) == 1
+    assert len(calls) == 4 and state.chunks[1] == recovered
 
 
-async def test_reservation_refuses_a_stale_consent_fence(monkeypatch):
-    @asynccontextmanager
-    async def sessions():
-        yield object()
+def test_seam_alignment_skips_empty_chunks_only_when_the_audio_still_overlaps():
+    chunks = [dictation_media.Chunk(0, 74, False), dictation_media.Chunk(68, 72, True),
+              dictation_media.Chunk(70, 148, True)]
+    assert dictation_media.join_transcripts(chunks, [
+        "Juniper went through the door.", "", "through the door and down the hall.",
+    ]) == "Juniper went through the door and down the hall."
 
-    async def current_membership(*args, **kwargs):
-        return SimpleNamespace(generation=1, consent_epoch=3, profile={"ai_consent": True})
 
-    monkeypatch.setattr(budget, "membership_for", current_membership)
-    with ai_request_context(user_id="owner"), pytest.raises(budget.BudgetError, match="budget_unavailable"):
-        await budget.reserve(budget.DICTATION_CAPABILITY, "gpt-transcribe", dictation_chunks=(70, 70),
-                             sessions=sessions, consent_fence=(1, 1))
+@integration.pytestmark
+@pytest.mark.parametrize("erase", [False, True], ids=["withdraw-restore", "erase-re-enrol"])
+async def test_reservation_refuses_a_stale_consent_fence(api, monkeypatch, erase):
+    await consent(api)
+    reserve = budget.reserve
+    calls = []
+    interleaved = False
+
+    async def race(*args, consent_fence, **kwargs):
+        nonlocal interleaved
+        if not interleaved:
+            interleaved = True
+            generation = 2 if erase else 1
+            client = api.api.client
+            if erase:
+                assert (await client.delete(API + "/data?generation=1", headers=integration.GEN)).status_code == 200
+                assert (await client.post(API + "/enroll", headers={"X-Baby-Generation": "2"})).status_code == 200
+            else:
+                await consent(api, allowed=False)
+            await consent(api, generation=generation)
+            async with api.api.sessions() as db:
+                member = await db.get(BabyMembership, "owner")
+                assert member.generation == generation and member.profile["ai_consent"]
+                if not erase:
+                    assert member.consent_epoch > consent_fence[1]
+            with pytest.raises(budget.BudgetError, match="budget_unavailable") as denied:
+                await reserve(*args, consent_fence=consent_fence, **kwargs)
+            raise denied.value
+        return await reserve(*args, consent_fence=consent_fence, **kwargs)
+
+    async def openai(request):
+        calls.append(request)
+        return httpx.Response(200, json={"text": "Juniper."})
+
+    monkeypatch.setattr(budget, "reserve", race)
+    monkeypatch.setattr(provider.httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(openai))
+    audio = M4A + b"short"
+    identifier = uuid4()
+    refused = await post(api, identifier, audio=audio)
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "ai_consent_required"
+    assert calls == [] and await charges(api) == []
+    assert (await post(api, identifier, audio=audio)).status_code == 200
+    assert len(calls) == 1 and await charges(api) == [4500]
+
+
+@integration.pytestmark
+async def test_cancellation_as_reservation_commits_releases_the_entire_hold(api, monkeypatch):
+    await consent(api)
+    reserve = budget.reserve
+    held, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed_return(*args, **kwargs):
+        reservation = await reserve(*args, **kwargs)
+        held.set()
+        await release.wait()
+        return reservation
+
+    async def forbidden_call(*args, **kwargs):
+        pytest.fail("The cancelled request reached the provider")
+
+    monkeypatch.setattr(budget, "reserve", delayed_return)
+    monkeypatch.setattr(provider.BabyProvider, "dictate", forbidden_call)
+    job = asyncio.create_task(post(api, audio=M4A + b"short"))
+    try:
+        await asyncio.wait_for(held.wait(), 5)
+        assert await charges(api) == [13_500]
+    finally:
+        job.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await job
+    assert await charges(api) == []
+    assert list(api.root.iterdir()) == []
 
 
 async def test_retry_cache_expiry_and_session_scoped_clear(monkeypatch):

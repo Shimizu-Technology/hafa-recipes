@@ -8,7 +8,7 @@ from decimal import ROUND_CEILING, Decimal
 from typing import NamedTuple
 from uuid import uuid4
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.ai_governance import current_ai_context, extract_token_usage
@@ -38,6 +38,7 @@ DICTATION_CAPABILITY = "baby_dictation"
 DICTATION_MAX_SECONDS = 7200
 DICTATION_MAX_BYTES = 36 * 1024 * 1024
 DICTATION_CHUNK_SECONDS = 82  # 75 seconds, overlap on both sides, and AAC encoder padding.
+DICTATION_ATTEMPTS_PER_CHUNK = 3  # A speech check, a hint-free confirmation, and one transient retry.
 # https://developers.openai.com/api/docs/models/gpt-transcribe
 DICTATION_AUDIO_PRICES = {"gpt-transcribe": Decimal("0.0045")}
 
@@ -153,7 +154,7 @@ def upper_bound(capability, model, *, images=False, duration=None, max_output_to
     if capability == DICTATION_CAPABILITY:
         if model not in DICTATION_AUDIO_PRICES:
             raise BudgetError("workouts_ai_model_unpriced")
-        if (not 1 <= len(dictation_chunks) <= 244
+        if (not 1 <= len(dictation_chunks) <= 122 * DICTATION_ATTEMPTS_PER_CHUNK
                 or any(type(seconds) not in {int, float} or not 0 < seconds <= DICTATION_CHUNK_SECONDS
                        for seconds in dictation_chunks)):
             raise BudgetError("workouts_ai_envelope_unsupported")
@@ -310,18 +311,22 @@ def overran(reservation, amount):
 async def record_settlement(reservation, amount, *, sessions=None):
     """Write a call's settled amount in place of its reservation. A failed write keeps the whole reservation.
 
-    The same global lock serializes settlement with admissions.
+    The same global lock serializes settlement with admissions. A dictation with no dispatch releases its entire hold.
     """
     try:
         async with (sessions or AsyncSessionLocal)() as db:
             # A held lock fails the settlement (and keeps the reservation) instead of stalling the request behind it.
             await db.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": SETTLE_LOCK_TIMEOUT})
             await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK_ID})
-            await db.execute(update(BabyAIAdmission).where(
+            held = (
                 BabyAIAdmission.id == reservation.id,
                 BabyAIAdmission.app_user_id == reservation.owner,
                 BabyAIAdmission.reserved_microusd == reservation.amount,
-            ).values(reserved_microusd=amount))
+            )
+            if amount == 0:
+                await db.execute(delete(BabyAIAdmission).where(*held, BabyAIAdmission.capability == DICTATION_CAPABILITY))
+            else:
+                await db.execute(update(BabyAIAdmission).where(*held).values(reserved_microusd=amount))
             await db.commit()
     except (SQLAlchemyError, OSError, TimeoutError):
         pass  # The original reservation remains; keep the completed result.
@@ -352,6 +357,8 @@ async def reserve(capability, model, *, images=False, duration=None, max_output_
                          input_bytes=input_bytes, image_count=image_count, dictation_chunks=dictation_chunks)
     reservation = Reservation(uuid4(), context.user_id, amount, model)
     async with (sessions or AsyncSessionLocal)() as db:
+        if capability == DICTATION_CAPABILITY:
+            await db.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": SETTLE_LOCK_TIMEOUT})
         member = await membership_for(db, context.user_id, write=True)
         if not member.profile.get("ai_consent"):
             raise BudgetError("workouts_ai_budget_unavailable")

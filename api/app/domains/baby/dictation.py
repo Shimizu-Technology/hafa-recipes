@@ -4,6 +4,7 @@ import asyncio
 import logging
 import tempfile
 import threading
+from contextlib import nullcontext
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
@@ -175,36 +176,45 @@ async def transcribe(provider, source, chunks, pending, state, attempted, *, ori
     indexes = iter(pending)
     copy_lock = asyncio.Lock()
 
-    async def dispatch(path, index, attempt):
-        async with _provider_slots:
+    async def dispatch(path, index, use_hint, confirming):
+        def remember(text):
+            if text or confirming:
+                state.remember_chunk(index, text)
+
+        long_slot = _long_provider_slots if len(chunks) > 1 else nullcontext()
+        async with long_slot, _provider_slots:
             if state.retired:
                 raise failure(403, "ai_consent_required")
             async with asyncio.timeout(38):
-                attempted.append(pending[index])
                 return await provider.dictate(
-                    path, use_hint=not attempt, on_text=lambda text: state.remember_chunk(index, text),
+                    path, use_hint=use_hint, on_text=remember,
+                    on_dispatch=lambda: attempted.append(pending[index]),
                 )
 
     async def one(index):
         path = source if original else source.with_name(f"chunk-{index}.m4a")
-        copied = original
         try:
-            for attempt in range(2):
+            if not original:
+                async with copy_lock:
+                    await dictation_media.write_chunk(source, chunks[index], path)
+                    if path.stat().st_size > PROVIDER_FILE_BYTES:
+                        raise failure(413, "dictation_too_long")
+            confirming = False
+            retry_available = True
+            for attempt in range(budget.DICTATION_ATTEMPTS_PER_CHUNK):
                 try:
-                    if not copied:
-                        async with copy_lock:
-                            path.unlink(missing_ok=True)
-                            await dictation_media.write_chunk(source, chunks[index], path)
-                            if path.stat().st_size > PROVIDER_FILE_BYTES:
-                                raise failure(413, "dictation_too_long")
-                        copied = True
-                    if len(chunks) == 1:
-                        return await dispatch(path, index, attempt)
-                    async with _long_provider_slots:
-                        return await dispatch(path, index, attempt)
-                except (ProviderBusy, TimeoutError, OSError, ValueError):
-                    if attempt:
+                    transcript = await dispatch(path, index, not attempt, confirming)
+                except (ProviderBusy, TimeoutError):
+                    if index in state.chunks:
+                        return state.chunks[index]
+                    if not retry_available:
                         raise
+                    retry_available = False
+                    continue
+                if transcript or confirming:
+                    return transcript
+                confirming = True
+            raise ProviderUnavailable()
         finally:
             if not original:
                 path.unlink(missing_ok=True)
@@ -264,12 +274,21 @@ async def process(path, provider, request_id, state, fence, gate):
         attempted = []
         reservation = None
         model = provider.dictation_model
-        if pending:
+
+        async def reserve_pending():
+            nonlocal reservation
             reservation = await budget.reserve(
-                budget.DICTATION_CAPABILITY, model, dictation_chunks=tuple(pending.values()) * 2,
+                budget.DICTATION_CAPABILITY, model,
+                dictation_chunks=tuple(pending.values()) * budget.DICTATION_ATTEMPTS_PER_CHUNK,
                 consent_fence=fence,
             )
+
         try:
+            if pending:
+                # A cancelled client can disconnect just as the database commits the hold.
+                await finish_uncancelled(reserve_pending())
+                if reservation is None:
+                    raise ProviderUnavailable()
             limit = max(55, 45 + 0.62 * chunks[-1].end) if chunks else 55
             async with asyncio.timeout(limit):
                 async with provider.dictation_transport():
@@ -277,9 +296,8 @@ async def process(path, provider, request_id, state, fence, gate):
         finally:
             if reservation:
                 # A dispatched attempt may have been billed even if its response was lost.
-                # The ledger requires a positive amount, including for a pre-dispatch cancellation.
                 spent = (budget.upper_bound(budget.DICTATION_CAPABILITY, model, dictation_chunks=attempted)
-                         if attempted else 1)
+                         if attempted else 0)
                 if spent < reservation.amount:
                     await finish_uncancelled(budget.record_settlement(reservation, spent))
         await gate(force=True)

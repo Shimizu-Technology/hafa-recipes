@@ -70,11 +70,36 @@ NO_SPEECH_TEXT = {
     "silence", "no speech", "no audio", "inaudible", "background noise", "music",
     "thank you for watching", "thanks for watching", "subtitles by the amara org community",
 }
+DICTATION_ECHO_WORDS = re.compile(r"\w+")
+DICTATION_ECHO_DELIMITER = re.compile(r"^[.,!?;:…\]}]+(?=\D|$)")
+DICTATION_ECHOES = tuple(
+    DICTATION_ECHO_WORDS.findall(phrase.casefold()) for phrase in (
+        DICTATION_PROMPT,
+        DICTATION_PROMPT.split(". ", 1)[0],
+        "Vocabulary: " + " ".join(DICTATION_WORDS),
+        "Keywords: " + " ".join(DICTATION_WORDS),
+        " ".join(DICTATION_WORDS),
+    )
+)
 
 
-async def request_dictation(client, path, *, key, model, use_hint):
+def strip_dictation_echo(transcript):
+    tokens = list(DICTATION_ECHO_WORDS.finditer(transcript))
+    words = [token[0].casefold() for token in tokens]
+    start = 0
+    while echo := next((echo for echo in DICTATION_ECHOES if words[start:start + len(echo)] == echo), None):
+        start += len(echo)
+    if start:
+        transcript = DICTATION_ECHO_DELIMITER.sub("", transcript[tokens[start - 1].end():]).lstrip()
+    if start == len(words) or " ".join(words[start:]) in NO_SPEECH_TEXT:
+        return ""
+    return transcript
+
+
+async def request_dictation(client, path, *, key, model, use_hint, on_dispatch=None):
     audio = await anyio.Path(path).read_bytes()
-    response = await client.post(
+    request = client.build_request(
+        "POST",
         "https://api.openai.com/v1/audio/transcriptions",
         headers={"Authorization": f"Bearer {key}"},
         data={"model": model, "response_format": "json", "chunking_strategy": "auto",
@@ -82,16 +107,29 @@ async def request_dictation(client, path, *, key, model, use_hint):
                                      if use_hint else {})},
         files={"file": ("dictation.m4a", audio, "audio/mp4")},
     )
-    response.raise_for_status()
-    data = response.json()
-    transcript = data["text"].strip()
-    words = " ".join(re.findall(r"\w+", transcript.casefold()))
-    prompt = " ".join(re.findall(r"\w+", DICTATION_PROMPT.casefold()))
-    vocabulary = " ".join(re.findall(r"\w+", " ".join(DICTATION_WORDS).casefold()))
-    if (not words or data.get("languages") == [] or words in NO_SPEECH_TEXT
-            or words.startswith("verbatim speech with punctuation") or prompt in words or vocabulary in words):
-        return ""
-    return transcript
+    may_have_dispatched = True
+    try:
+        response = await client.send(request)
+        response.raise_for_status()
+        data = response.json()
+        return "" if data.get("languages") == [] else strip_dictation_echo(data["text"].strip())
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code in {408, 429, 500, 502, 503, 504}:
+            raise ProviderBusy() from None
+        raise ProviderUnavailable() from None
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        may_have_dispatched = False
+        raise ProviderBusy() from None
+    except (httpx.LocalProtocolError, httpx.UnsupportedProtocol):
+        may_have_dispatched = False
+        raise ProviderUnavailable() from None
+    except (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError):
+        raise ProviderBusy() from None
+    except (httpx.RequestError, ValueError, KeyError, TypeError, AttributeError):
+        raise ProviderUnavailable() from None
+    finally:
+        if may_have_dispatched and on_dispatch:
+            on_dispatch()
 
 
 DAILY_LIMIT_CODE = "baby_ai_daily_limit"
@@ -782,7 +820,7 @@ class BabyProvider:
             finally:
                 self._dictation_http = None
 
-    async def dictate(self, path, *, use_hint=True, on_text=None):
+    async def dictate(self, path, *, use_hint=True, on_text=None, on_dispatch=None):
         settings = get_settings()
         await self.admitted(DICTATION_CAPABILITY)
         model = settings.baby_dictation_model
@@ -795,6 +833,7 @@ class BabyProvider:
                 async with transport:
                     transcript = await request_dictation(
                         self._dictation_http, path, key=self._key(settings), model=model, use_hint=use_hint,
+                        on_dispatch=on_dispatch,
                     )
                 if on_text:
                     on_text(transcript)
@@ -806,12 +845,9 @@ class BabyProvider:
             except asyncio.CancelledError:
                 invocation.fail("cancelled")
                 raise
-            except httpx.HTTPStatusError as error:
+            except (ProviderUnavailable, OSError):
                 invocation.fail("dictation_unavailable")
-                raise provider_failure(error) from None
-            except (httpx.RequestError, ValueError, KeyError, TypeError, AttributeError):
-                invocation.fail("dictation_unavailable")
-                raise ProviderBusy() from None
+                raise
 
     async def transcribe(self, path):
         await self.admitted("baby_transcription")

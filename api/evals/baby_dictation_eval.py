@@ -64,18 +64,16 @@ async def evaluate(pairs, key):
     os.environ.setdefault("DATABASE_URL", "postgresql://localhost/hafa_dictation_eval_unused")
     from app.domains.baby.dictation import PROVIDER_FILE_BYTES, prepare, transcribe
     from app.domains.baby.dictation_cache import RetryState
-    from app.domains.baby.provider import ProviderBusy, provider_failure, request_dictation
+    from app.domains.baby.provider import request_dictation
 
     async with httpx.AsyncClient(timeout=34, trust_env=False) as client:
         class Adapter:
-            async def dictate(self, path, *, use_hint, on_text=None):
+            async def dictate(self, path, *, use_hint, on_text=None, on_dispatch=None):
                 start = time.perf_counter()
                 try:
-                    return await request_dictation(client, path, key=key, model="gpt-transcribe", use_hint=use_hint)
-                except httpx.HTTPStatusError as error:
-                    raise provider_failure(error) from None
-                except httpx.RequestError:
-                    raise ProviderBusy() from None
+                    return await request_dictation(
+                        client, path, key=key, model="gpt-transcribe", use_hint=use_hint, on_dispatch=on_dispatch,
+                    )
                 finally:
                     provider_times.append(time.perf_counter() - start)
 
