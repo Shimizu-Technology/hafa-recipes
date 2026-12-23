@@ -214,6 +214,13 @@ app/
 
 ## API Endpoints
 
+Baby bootstrap advertises `ask.max_question_chars` (60,000). Ask accepts the
+full question, up to 120,000 bytes after JSON escaping for the provider. The
+conversation stores the original question. Follow-ups send whole recent trusted
+turns within a shared question and history budget. When a long message needs
+web research, Ask uses its last short explicit question with the existing
+privacy filters.
+
 ### Extraction
 | Method | Endpoint | Description |
 |--------|----------|-------------|

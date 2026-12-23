@@ -5,6 +5,7 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 from app.config import get_settings
 from app.domains.baby.budget import MAX_SEARCHES_PER_CALL
+from app.domains.baby.schemas import ASK_SHORT_QUESTION_CHARS
 from app.domains.workouts.budget import BudgetError
 
 # Agent-reviewed 2026-11-07 for private family use (packet H1/H2); no clinician approval. Subdomains are included, and
@@ -18,7 +19,7 @@ TRUSTED_HEALTH_DOMAINS = (
 )
 MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
 STRIPPED = (
-    re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),  # email
+    re.compile(r"(?<![\w.+-])[\w.+-]++@[\w-]++\.[\w.-]+\b"),  # email
     re.compile(r"\bhttps?://\S+|\bwww\.\S+", re.I),
     re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I),
     re.compile(r"\+?\d[\d\s().-]{7,}\d"),  # phone
@@ -247,6 +248,11 @@ def strings_in(value):
 
 def clean_query(query, *, names=()):
     """The only text that leaves: her question without names or identifiers. None if too little is left."""
+    if len(query) > ASK_SHORT_QUESTION_CHARS:
+        # Search the last explicit question from a long recording. Run the same privacy scrub
+        # and saved-text overlap check as a short question. A long narrative must never become a query.
+        query = next((part for part in reversed(re.split(r"(?<=[.!?])\s+|[\r\n]+", query.strip()))
+                      if part.endswith("?") and len(part) <= 2 * QUERY_CHARS), "")
     text = query
     for pattern in STRIPPED:
         text = pattern.sub(" ", text)

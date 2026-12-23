@@ -51,7 +51,7 @@ from app.domains.baby.queries import (
     records_query,
     row_scope,
 )
-from app.domains.baby.schemas import DomainModel
+from app.domains.baby.schemas import DomainModel, ask_json_size
 from app.domains.baby.stats import (
     care_stats,
     custom_days,
@@ -64,7 +64,7 @@ NOT_AVAILABLE = "not_available_for_this_question"
 NOT_THIS_CHILD = "only_the_chosen_child"
 MAX_CALLS_PER_ROUND = 8
 RESULT_CHARS = 30_000
-QUESTION_CHARS = 120_000  # Keeps every later request well inside its admission bound.
+QUESTION_TOOL_BYTES = 120_000
 BRIEF_EXCERPT, FULL_EXCERPT = 1500, 7000
 LIST_LIMIT, DAY_LIMIT, EVENT_LIMIT = 12, 60, 60
 QUERY_INPUT_CHARS = 600
@@ -327,11 +327,13 @@ class AskTools:
         self.permissions.update(general_reads(question, self.child_names, self.permissions))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
         self.feeding_details = {}
-        self.read_chars = 0
+        self.read_bytes = 0
         self.provider = provider
         self.read_texts, self.names = [], set()
         self.web_sources, self.research_failed = [], False
         self.history, self.searched = list(history), None
+        # Leave room under the ledger's short-context bound for schemas, instructions, and other framing.
+        self.tool_bytes = min(QUESTION_TOOL_BYTES, 215_000 - ask_json_size({"q": question, "h": self.history}))
         self.search_query, self.search_frozen = None, False
         self.found_by_log_search = set()  # What search_logs returned: all a question about notes may open of a log.
         self.forced_tools = ["research_trusted"] if must_research_first(question) else []
@@ -386,7 +388,7 @@ class AskTools:
 
         outputs = []
         for index, call in enumerate(calls):
-            if index >= MAX_CALLS_PER_ROUND or self.read_chars >= QUESTION_CHARS:
+            if index >= MAX_CALLS_PER_ROUND or self.read_bytes >= self.tool_bytes:
                 outputs.append(self.output(call, unavailable("too_many_tool_calls")))
                 continue
             # A fresh look for each read: what was allowed a moment ago may not be now.
@@ -436,7 +438,7 @@ class AskTools:
         text = json.dumps({"untrusted_data": result}, ensure_ascii=False, default=str)
         if len(text) > RESULT_CHARS:
             text = json.dumps({"error": "result_too_large"})
-        self.read_chars += len(text)
+        self.read_bytes += len(json.dumps(text, ensure_ascii=False).encode("utf-8"))
         return {"type": "function_call_output", "call_id": call["call_id"], "output": text}
 
 

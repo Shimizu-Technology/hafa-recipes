@@ -37,6 +37,7 @@ from app.domains.baby.budget import (
     leaves_room,
 )
 from app.domains.baby.provider import AnswerOutput
+from app.domains.baby.schemas import ASK_SHORT_QUESTION_CHARS
 from app.domains.workouts.budget import BudgetError
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,7 @@ def without_nulls(proposal):
 NOT_HER_WORDS = ("source", "collection")  # What someone else said, saved. Quoting it would make it look like her record.
 # With both safety checks, inside the three-minute answer lease, so a stale answer can never overlap its own retry.
 QUESTION_SECONDS = 130
+LONG_QUESTION_SECONDS = 200
 PROMPT_VERSION = "baby-ask-v2-11-research-refs-only"
 RICH_ANSWER_FORMAT = "rich-v1"
 RICH_INSTRUCTIONS = (
@@ -463,6 +465,7 @@ async def question_reply(provider, question, *, model=None, effort=None):
         DIAGNOSIS_REFUSAL,
         DOSE_REFUSAL,
         MESSAGES,
+        boundary,
         cant_answer,
     )
 
@@ -474,6 +477,8 @@ async def question_reply(provider, question, *, model=None, effort=None):
         return fixed_answer(MESSAGES[verdict.urgent], verdict.urgent, verdict=verdict.model_dump())
     if verdict.asks_dose or verdict.asks_diagnosis:
         return fixed_answer(cant_answer(DOSE_REFUSAL if verdict.asks_dose else DIAGNOSIS_REFUSAL), CANT_ANSWER, verdict=verdict.model_dump())
+    if len(question) > ASK_SHORT_QUESTION_CHARS and (limit := boundary(question)):
+        return fixed_answer(cant_answer(limit), CANT_ANSWER, verdict=verdict.model_dump())
     return None
 
 
@@ -589,7 +594,7 @@ async def old_path_reply(provider, question):
     from app.domains.baby.ask_research import settled_links
     from app.domains.baby.ask_safety import CANT_ANSWER, boundary, cant_answer
 
-    if limit := boundary(question):
+    if len(question) <= ASK_SHORT_QUESTION_CHARS and (limit := boundary(question)):
         return fixed_answer(settled_links(cant_answer(limit), ()), CANT_ANSWER)
     reply = await question_reply(provider, question)
     return {**reply, "message": settled_links(reply["message"], ())} if reply else None
@@ -872,7 +877,8 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         return replace(retry, ref_fallback=first.published)
 
     try:
-        async with asyncio.timeout(QUESTION_SECONDS) as limit:
+        seconds = LONG_QUESTION_SECONDS if len(message) > ASK_SHORT_QUESTION_CHARS else QUESTION_SECONDS
+        async with asyncio.timeout(seconds) as limit:
             if checked is None or getattr(checked, "keep", None) is None:
                 return await rounds()
             # A round let start beside the check: its calls keep the check's room until the check decides.

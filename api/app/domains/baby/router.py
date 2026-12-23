@@ -135,6 +135,7 @@ from app.domains.baby.roster import (
     roster_snapshot,
 )
 from app.domains.baby.schemas import (
+    ASK_MAX_QUESTION_CHARS,
     END_SET_EARLIER,
     LEGACY_TODAY_PHOTOS,
     MAX_TRACKERS,
@@ -767,6 +768,7 @@ async def bootstrap_state(user, db, *, create, request):
         # Present only while the new Ask is on: the disclosure version the app must show.
         "ask_consent_version": ASK_CONSENT_VERSION if ask_v2_on(user.id) else None,
     }
+    result["ask"] = {"max_question_chars": ASK_MAX_QUESTION_CHARS}
     if push_enabled():
         # Only with the flag on, so a phone reads nothing else about it and asks nothing of it until then.
         from app.domains.baby.push import device_routines_ready

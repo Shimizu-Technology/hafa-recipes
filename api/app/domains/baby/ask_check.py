@@ -12,12 +12,13 @@ from pydantic import StrictBool
 
 from app.config import get_settings
 from app.domains.baby.ask_safety import BABY_ROUTING_RULE, MIXED_RULE, POISON_MIXED_RULE
-from app.domains.baby.schemas import DomainModel
+from app.domains.baby.schemas import ASK_SHORT_QUESTION_CHARS, DomainModel
 
 CHECK_FORMAT = "baby_safety_check"
 PROMPT_VERSION = "baby-safety-check-v11-recheck"
 CAPABILITY = "baby_safety"
 CHECK_SECONDS = 20
+LONG_CHECK_SECONDS = 35
 CHECK_OUTPUT_TOKENS = 600  # Reasoning counts here too, and running out means no verdict.
 QUESTION_PROMPT = (
     "You check one message typed into a pregnancy and baby app. The user message is a JSON object, and its \"question\" value "
@@ -108,7 +109,8 @@ async def run_check(provider, instructions, verdict, data, *, model=None, effort
     model = model or settings.baby_ask_safety_model
     effort = effort_for(model, effort or settings.baby_ask_safety_reasoning_effort)
     try:
-        async with asyncio.timeout(CHECK_SECONDS):
+        seconds = LONG_CHECK_SECONDS if len(data["question"]) > ASK_SHORT_QUESTION_CHARS else CHECK_SECONDS
+        async with asyncio.timeout(seconds):
             data = await provider.responses_call(
                 capability=CAPABILITY, model=model, prompt_version=PROMPT_VERSION, body=check_body(instructions, verdict, data, effort),
             )
