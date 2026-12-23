@@ -65,6 +65,8 @@ import { useOpenJournal } from "../lib/use-open-journal";
 import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
 import { openSelection } from "../lib/photo-selection";
 import { preparedTogether, roomOnPhone, splitPhotoDraft } from "../lib/photo-batch";
+import { chooseVideo, offersVideo } from "../lib/video-upload";
+import { VideoUploadStatus, videoQuality } from "../components/video-upload-status";
 import { screensToLeave, useDeleteEntry } from "../components/delete-entry";
 import { matchesTest, testDraft, testTarget, testTimeProblem, testWords } from "../lib/test-log";
 import { chosenEnd, contractionEndProblem, endFollowsStops, endSettable, secondsWords, startLocked, timedStartProblem, timerSetTimes, withTimerEnd } from "../lib/contractions";
@@ -616,7 +618,7 @@ export default function Edit() {
    * `first` is the picker opening by itself, for photos only. A limit of one hands back the first tap, so a journal photo
    * is a tap from Save.
    */
-  async function choose(type: "photo" | "camera" | "document", first?: { limit: number }) {
+  async function choose(type: "photo" | "camera" | "document" | "video" | "original-video", first?: { limit: number }) {
     const photoMode = entryMode === "photo", room = photoMode || logAlbum(latest.current) ? photoRoom(latest.current!) : Infinity;
     // Edits and single milestones still have to fit one entry.
     if (room <= 0) {
@@ -626,9 +628,14 @@ export default function Edit() {
     await run(async () => {
       const files: EditorDraft["files"] = [];
       let twice = 0;
-      if (type === "document") {
+      if (type === "video" || type === "original-video") {
+        if (!offersVideo(b.api, b.online)) return;
+        const file = await chooseVideo(b.owner, type === "original-video");
+        if (!file) return;
+        files.push(file);
+      } else if (type === "document") {
         const result = await DocumentPicker.getDocumentAsync({
-          type: ["image/*", "application/pdf", "video/*", "audio/*"],
+          type: ["image/*", "application/pdf", "audio/*", ...(latest.current?.kind === "journal" ? [] : ["video/*"])],
           multiple: true,
           copyToCacheDirectory: true,
         });
@@ -654,8 +661,7 @@ export default function Edit() {
           const result = selection ?? (type === "camera"
               ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
               : await ImagePicker.launchImageLibraryAsync({
-                  // A diaper, a milestone or a Photo takes photos only; anything else keeps videos too.
-                  mediaTypes: first || photoMode || logAlbum(latest.current) || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
+                  mediaTypes: first || photoMode || logAlbum(latest.current) || latest.current?.kind === "milestone" || latest.current?.kind === "journal" ? ["images"] : ["images", "videos"],
                   allowsMultipleSelection: first?.limit !== 1,
                   quality: 0.8,
                   ...(largeLibrary ? { orderedSelection: true } : {}),
@@ -1331,6 +1337,7 @@ export default function Edit() {
             : b.online ? "Saved · on Today" : "Saved · on Today once it’s synced";
           else if (split) confirmation = `${split} Their photos upload while Håfa Baby is open.`;
         }
+        if (d.files.some(file => file.video_upload_id)) confirmation += " · Video still uploading";
         toast(confirmation,
           entryMode === "note" ? { label: "See in Journal", onPress: () => openJournal("journal") }
           : { label: "Undo", ...(batchUntil ? { held: true, until: batchUntil } : {}), onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } },
@@ -1347,6 +1354,7 @@ export default function Edit() {
       toast(
         shouldProcess
           ? "Source saved. Processing can continue in the background."
+          : d.files.some(file => file.video_upload_id) ? "Saved · Video still uploading"
           : onToday ? "Saved · on Today"
           : full && full !== todayFull ? `Saved. ${full}` : full ?? (b.online
             ? "Saved. Your changes are syncing."
@@ -1989,6 +1997,8 @@ export default function Edit() {
               <Button secondary title={milestoneForm ? "Take photo" : "Camera"} icon="camera-outline" onPress={() => void choose("camera")} />
             </>}
             {!logAlbum(draft) && draft.kind !== "milestone" && <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />}
+            {draft.kind === "milestone" && offersVideo(b.api, b.online) && draft.files.length + (draft.data.attachment_ids?.length ?? 0) < photoLimit &&
+              <Button secondary title="Choose video" icon="videocam-outline" disabled={busy} onPress={() => videoQuality(original => void choose(original ? "original-video" : "video"))} />}
           </View>
           {/* Who sees a diaper's or a bottle's photos, before they're saved: a family's parents, never its caregivers, or only her. */}
           {logAlbum(draft) && <Copy kind="small" tone="muted">{notBottle ? "Only a bottle keeps photos. Remove them to save this as another feed."
@@ -2004,6 +2014,7 @@ export default function Edit() {
                 </PhotoPreview>
               )}
               <Copy>{f.name}</Copy>
+              {!!f.video_upload_id && <VideoUploadStatus file={f} />}
               <Button variant="ghost" title="Remove attachment" onPress={() => removeFile(f.id)} />
             </Card>
           ))}

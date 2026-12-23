@@ -17,9 +17,10 @@ import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
 import { DateField } from "./date-field";
 import { SavedThumb } from "./saved-thumb";
+import { offersVideo } from "../lib/video-upload";
 import { Button, Copy, Icon, Loading, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, tap, typeScale, useColors, type IconName } from "./ui";
 
-export type AttachKind = "photo" | "camera" | "document";
+export type AttachKind = "photo" | "camera" | "document" | "video" | "original-video";
 const pageInk = { fontSize: 18, lineHeight: 27, fontFamily: fonts.regular };
 /** A title at the largest text would fill the page before she'd written a word. */
 const titleTextLimit = 1.6;
@@ -215,8 +216,9 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     sheetTimer.current = setTimeout(sheetGone, Platform.OS === "ios" ? 400 : 0);
   }
   function attach() {
-    // A Photo takes photos only, so there's no file to choose.
     const kinds: { kind: AttachKind; text: string }[] = [{ kind: "photo", text: "Photo library" }, { kind: "camera", text: "Take a photo" }, ...(photo ? [] : [{ kind: "document" as const, text: "Choose a file" }])];
+    if (offersVideo(b.api, b.online) && count < photoMax) kinds.push(
+      { kind: "video", text: "Choose video (up to 1080p)" }, { kind: "original-video", text: "Choose video (original quality)" });
     if (Platform.OS === "ios") ActionSheetIOS.showActionSheetWithOptions(
       { options: ["Cancel", ...kinds.map((k) => k.text)], cancelButtonIndex: 0, userInterfaceStyle: scheme === "dark" ? "dark" : "light" },
       (index) => { if (index > 0) onAttach(kinds[index - 1].kind); });
@@ -233,11 +235,11 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
           <Image cachePolicy="none" source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
         </PhotoPreview>
         : <View style={{ flex: 1, padding: 8, gap: 4, alignItems: "center", justifyContent: "center" }}>
-          <Icon name="document-outline" color={c.muted} />
+          <Icon name={file.video_upload_id ? "videocam-outline" : "document-outline"} color={c.muted} />
           <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{file.name}</Text>
         </View>}
     </Tile>;
-  const addTile = count < photoMax ? <PressTarget accessibilityRole="button" accessibilityLabel="Add photos" onPress={() => onAttach("photo")}
+  const addTile = count < photoMax ? <PressTarget accessibilityRole="button" accessibilityLabel={offersVideo(b.api, b.online) ? "Add photos or videos" : "Add photos"} onPress={offersVideo(b.api, b.online) ? attach : () => onAttach("photo")}
             style={{ width: 96, height: 96, borderRadius: radii.thumb, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: c.soft }}>
             <Icon name="add" size={26} />
             <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>

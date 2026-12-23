@@ -27,14 +27,14 @@ const maxFileBytes = 25 * 1024 * 1024;
 /** `temporary`: a copy made for this, such as a smaller photo, moved in rather than copied. */
 export async function preserveFile(
   owner: string,
-  file: { uri: string; name?: string; mimeType?: string; size?: number; temporary?: boolean }
+  file: { uri: string; name?: string; mimeType?: string; size?: number; temporary?: boolean; multipartVideo?: boolean }
 ): Promise<LocalFile> {
   try {
     const mime = supportedFileMime(file.mimeType, file.name ?? file.uri);
     if (!mime)
       throw Object.assign(Error("Choose an image, PDF, audio, or video file."), { code: "unsupported_file" });
     const size = Platform.OS === "web" ? file.size : new File(file.uri).size;
-    if (size != null && size > maxFileBytes)
+    if (size != null && size > maxFileBytes && !file.multipartVideo)
       throw Object.assign(Error("Choose a file smaller than 25 MB."), { code: "file_too_large" });
     const id = Crypto.randomUUID(),
       name = (file.name ?? "attachment").replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -50,7 +50,7 @@ export async function preserveFile(
         throw error;
       }
     });
-    return { id, uri, name, mime_type: mime, size };
+    return { id, uri, name, mime_type: mime, size, ...(file.multipartVideo ? { video_upload_id: id } : {}) };
   } catch (error) {
     // A copy made for this that isn't kept is let go too.
     await dropTemporary(file);

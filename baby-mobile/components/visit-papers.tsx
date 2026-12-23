@@ -15,6 +15,8 @@ import { canChangeBaby } from "../lib/spaces";
 import { ActionSheet } from "./detail-chrome";
 import { PrivateAttachment } from "./private-attachment";
 import { Button, Card, Copy, Notice, tap, useToast } from "./ui";
+import { chooseVideo, offersVideo } from "../lib/video-upload";
+import { VideoUploadStatus, videoQuality } from "./video-upload-status";
 
 type PaperKind = "camera" | "photo" | "document";
 const cameraOff = "Camera access is off. You can turn it on in Settings, or choose a photo you already took.";
@@ -125,6 +127,11 @@ export function useVisitPapers(event: BabyRecord, on: PaperHolder = "visit") {
     if (!files.length) none?.();
     return files.length ? { add: files } : undefined;
   }, () => online.current ? "Saved." : `Added to ${words.the}. It will sync when a connection is available.`, true);
+  const addVideo = () => videoQuality(original => void change(async () => {
+    if (!offersVideo(b.api, online.current)) return;
+    const video = await chooseVideo(b.owner, original);
+    return video ? { add: [video] } : undefined;
+  }, "Video added. Still uploading.", true));
   /** A waiting paper comes out of every queued save of the visit, so the visit's other changes go on without it. Saved while she was deciding, it's taken off the visit. */
   const dropWaiting = (id: string) => void b.commit((state) => takeOffWaiting(state, event.id, id, Crypto.randomUUID()))
     .then(() => { toast(`Removed from ${words.the}.`); void b.sync(); }, (e) => setError(messageFor(e)));
@@ -133,7 +140,7 @@ export function useVisitPapers(event: BabyRecord, on: PaperHolder = "visit") {
     { text: "Remove", style: "destructive", onPress: go },
   ]);
   const remove = (id: string) => confirm(() => void change(async () => ({ remove: id }), `Removed from ${words.the}.`, false));
-  return { add, remove, dropWaiting, confirm, busy, error, family, caregiver };
+  return { add, addVideo, remove, dropWaiting, confirm, busy, error, family, caregiver };
 }
 
 /**
@@ -141,13 +148,15 @@ export function useVisitPapers(event: BabyRecord, on: PaperHolder = "visit") {
  * event that's no longer an appointment, the ones it has still show, to keep or take off.
  */
 export function VisitPapers({ event, adding = true, on = "visit" }: { event: BabyRecord; adding?: boolean; on?: PaperHolder }) {
-  const b = useBaby(), [sheet, setSheet] = useState(false), { add, remove, dropWaiting, confirm, busy, error, family, caregiver } = useVisitPapers(event, on), words = holders[on],
+  const b = useBaby(), [sheet, setSheet] = useState(false), { add, addVideo, remove, dropWaiting, confirm, busy, error, family, caregiver } = useVisitPapers(event, on), words = holders[on],
     { saved, waiting } = visitPapers(b.state, event), problems = paperProblems(b.state, event.id);
+  const videos = on === "visit" && offersVideo(b.api, b.online);
   if (caregiver || !adding && !saved.length && !waiting.length) return null;
   return <View style={{ gap: 10 }}>
     <Copy kind="heading">Papers & photos</Copy>
     <Copy kind="small" tone="muted">{`${words.about}${family ? " Both parents see them." : ""}`}</Copy>
     {adding && <Button secondary size="lg" icon="camera-outline" title="Add a paper or photo" busy={busy} onPress={() => setSheet(true)} />}
+    {adding && videos && <Button secondary size="lg" icon="videocam-outline" title="Choose video" disabled={busy} onPress={addVideo} />}
     {/* Under the button, so it never moves when a message shows or goes. */}
     {!!error && <Notice error>{error}</Notice>}
     {saved.map((id) => <View key={id} style={{ gap: 4 }}>
@@ -159,7 +168,7 @@ export function VisitPapers({ event, adding = true, on = "visit" }: { event: Bab
           <Image source={{ uri: file.uri }} accessibilityLabel={file.name} cachePolicy="none" contentFit="contain" style={{ width: "100%", aspectRatio: 4 / 3, borderRadius: 14 }} />
         </PhotoPreview>}
       <Copy kind="small">{file.name}</Copy>
-      {problems[file.id] ? <Notice error>{`Couldn’t save this paper. ${problems[file.id]}`}</Notice>
+      {file.video_upload_id ? <VideoUploadStatus file={file} /> : problems[file.id] ? <Notice error>{`Couldn’t save this paper. ${problems[file.id]}`}</Notice>
         : <Copy kind="small" tone="muted">Saved on this phone. Waiting to sync.</Copy>}
       <Button variant="ghost" title={`Remove from ${words.the}`} onPress={() => problems[file.id] ? dropWaiting(file.id) : confirm(() => dropWaiting(file.id))} />
     </Card>)}

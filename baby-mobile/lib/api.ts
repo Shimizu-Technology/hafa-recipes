@@ -52,6 +52,9 @@ export const sendsCareDetails = true;
 const askAnswerHeaders = { "X-Baby-Answer-Format": "rich-v1" };
 /** What a write is fenced by: a generation, and the space it's for. A bare generation is the personal space's. */
 export type Fence = number | { generation: number; space_id?: string | null };
+type VideoState = Attachment & { state: "uploading" | "ready"; part_size: number; part_count: number; received: number[] };
+type SignedPart = { number: number; size: number; url: string };
+const videoPath = "/attachments/videos";
 /**
  * Only what a screen is changing, never the whole cached profile. A phone may have read it a while ago, so sending all of
  * it could undo another phone's newer change, withdrawn AI permission included. The two keys below make a spread not compile.
@@ -199,7 +202,7 @@ export function createBabyApi(
 ) {
   let epoch = 0,
     knownGeneration: number | undefined,
-    laborLinksAvailable = false;
+    laborLinksAvailable = false, videoUploadEpoch = -1;
   const canReadLaborLinks = (held: ReturnType<typeof known>) =>
     laborLinksAvailable && spacesLive(held) && held?.labor_links_available !== false;
   /**
@@ -432,7 +435,9 @@ export function createBabyApi(
             assertLease(captured);
             if (path === "/attachments" && error?.detail?.code === "baby_storage_full")
               throw new ApiError("Baby file storage is full. Free up space, then retry this upload.", 429, false, undefined, "baby_storage_full");
-            if (path === "/attachments" && error?.detail === "Daily file allowance reached")
+            if (path === videoPath && error?.detail?.code === "baby_video_storage_full")
+              throw new ApiError("Video storage is full. To free space now, permanently delete a clip from Recently Deleted, then retry.", 429, false, undefined, "baby_video_storage_full");
+            if ((path === "/attachments" || path === videoPath) && error?.detail === "Daily file allowance reached")
               throw new ApiError("Daily upload limit reached. Photos will retry later.", 429, false, undefined, "baby_daily_files");
             // Earlier servers used one response for both daily and total limits.
             if (path === "/attachments" && error?.detail === "Private file allowance reached; remove unused attachments")
@@ -462,6 +467,8 @@ export function createBabyApi(
             throw new ApiError("A feed is running for this baby. Your earlier feed is saved on this phone. Check the times before retrying.", 409, false, undefined, detail.code);
           if (detail.code === "recovery_unavailable")
             throw new ApiError("Recently Deleted is unavailable. This entry wasn’t deleted. Try again later.", 409, false, undefined, detail.code);
+          if (detail.code === "baby_video_incomplete")
+            throw new ApiError("Some video parts are still missing.", 409, false, undefined, detail.code);
           if (detail.code === "not_born") throw new NotBornYet();
           if (detail.code === "contacts_changed") throw new ContactsChanged(detail as unknown as ConstructorParameters<typeof ContactsChanged>[0]);
           // A new family baby checked against a list that changed, or sent without one: she reviews the family again.
@@ -538,6 +545,8 @@ export function createBabyApi(
         }
         knownGeneration = generation;
         if (ended) epoch++;
+        videoUploadEpoch = path === "/bootstrap" && "video_uploads_available" in answer &&
+          answer.video_uploads_available === true && answer.active !== false ? epoch : -1;
         laborWrites = path === "/bootstrap" && laborLinksAvailable && answer.labor_writes_available === true &&
           sent === bootstrapsSent && sent > fencedThrough
           ? {
@@ -779,6 +788,31 @@ export function createBabyApi(
     retryJob: (id: string, g: Fence) => request<ImportJob>(`/imports/${id}/retry`, "POST", {}, g),
     cancelJob: (id: string, g: Fence) => request<ImportJob>(`/imports/${id}/cancel`, "POST", {}, g),
     upload: (body: FormData, g: Fence, id: string) => request<Attachment>("/attachments", "POST", body, g, id),
+    canUploadVideo: () => current() && videoUploadEpoch === epoch,
+    startVideo: (body: Pick<Attachment, "id" | "name" | "size" | "mime_type">, fence: Fence) =>
+      request<VideoState>(videoPath, "POST", body, fence),
+    videoStatus: (id: string) => request<VideoState>(videoPath + "/" + id),
+    finishVideo: (id: string, fence: Fence) => request<VideoState>(videoPath + "/" + id + "/complete", "POST", {}, fence),
+    async videoParts(id: string, numbers: number[], fence: Fence) {
+      const lease = epoch;
+      const { parts } = await request<{ parts: SignedPart[] }>(videoPath + "/" + id + "/parts", "POST", { numbers }, fence);
+      if (parts.every(part => !part.url.startsWith("/"))) return parts as (SignedPart & { headers?: Record<string, string> })[];
+      const endpoint = new URL(base);
+      const token = await getToken();
+      assertLease(lease);
+      if (!token) throw new ApiError("Sign in again to upload this video.", 401);
+      return parts.map((part): SignedPart & { headers?: Record<string, string> } => {
+        if (!part.url.startsWith("/")) return part;
+        if (!["localhost", "127.0.0.1"].includes(endpoint.hostname) || part.url !== `/api/v1/baby${videoPath}/${id}/parts/${part.number}`)
+          throw Error("Video storage returned an invalid local upload address.");
+        const generation = typeof fence === "object" ? fence.generation : fence;
+        const space = typeof fence === "object" ? fence.space_id : undefined;
+        const live = spacesLive(known());
+        return { ...part, url: endpoint.origin + part.url, headers: { Authorization: `Bearer ${token}`,
+          "X-Baby-Client": String(live ? familyClient : babyClient), "X-Baby-Generation": String(generation),
+          ...(live && (space || known()?.personal_space_id) ? { "X-Baby-Space": (space || known()?.personal_space_id)! } : {}) } };
+      });
+    },
     attachment: (id: string) => request<Attachment>(`/attachments/${encodeURIComponent(id)}/metadata`),
     releaseAttachment: (id: string, g: Fence) =>
       request<void>(`/attachments/${encodeURIComponent(id)}/release`, "POST", {}, g),

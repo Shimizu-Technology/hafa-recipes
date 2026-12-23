@@ -113,6 +113,7 @@ import { keepTakenOff } from "./visit-papers";
 import { revokeShareSession } from "./share-session-state";
 import { clearPendingShares } from "../modules/hafa-baby-share/src";
 import { clearFiles, removeLocal, uploadFile } from "./files";
+import { advanceVideo, cancelQueuedVideos, cancelVideoParts, multipartVideo } from "./video-upload";
 import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
@@ -454,6 +455,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       // What was shared under no account isn't this account's, so its space being cleared doesn't take it. Sign-out and erase here still do.
       if (!familySpaces(bootstrap).length) clearPendingShares(true, ownerRef.current);
       await clearReminders(ownerRef.current);
+      await cancelQueuedVideos(ref.current, staying);
       await clearFiles(ownerRef.current, () => localFileUris(fencedState(ref.current, bootstrap)), () => {
         const keep = localFileUris(fencedState(ref.current, bootstrap));
         return new Set([...localFileUris(ref.current)].filter((uri) => !keep.has(uri)));
@@ -1104,6 +1106,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               ...f,
               uploaded_id: f.uploaded_id ?? ref.current.fileUploads?.[f.id],
             }));
+            let videoWaiting = false;
             // Two go up at once, so one is sent while the API makes the last one ready. Each is kept as it lands, in the
             // save's own order, so one that failed, or a sync that stopped, sends only what hadn't gone.
             await inTurns(files.filter((file) => !file.uploaded_id), async (file) => {
@@ -1115,14 +1118,25 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 yielded = true;
                 return;
               }
-              let uploaded: Awaited<ReturnType<typeof uploadFile>>;
+              let uploaded: Awaited<ReturnType<typeof uploadFile>> | undefined;
               try {
-                uploaded = await uploadFile(api, file, fenceOf(next));
+                uploaded = multipartVideo(file)
+                  ? await advanceVideo(api, file, fenceOf(next), () => current() && holds(ref.current))
+                  : await uploadFile(api, file, fenceOf(next));
               } catch (failure) {
                 // Taken off while it failed: its failure isn't the save's, which goes on with the others.
                 if (!holds(ref.current)) return;
+                if (multipartVideo(file) && failure instanceof ApiError && !failure.local && failure.status === 410) {
+                  await cancelVideoParts(file.video_upload_id, true);
+                  const id = Crypto.randomUUID();
+                  await commit(s => ({ ...s, outbox: s.outbox.map(m => !("files" in m) ? m : {
+                    ...m, files: m.files.map(f => f.id === file.id ? { ...f, video_upload_id: id } : f),
+                  }) }));
+                  throw Error("This video upload expired. Retry to start it again from this phone.");
+                }
                 throw failure;
               }
+              if (!uploaded) { videoWaiting ||= holds(ref.current); return; }
               // Its type is known now, so a concern's new photo still reads as a photo once it's saved.
               if (keeps()) rememberAttachmentType(uploaded.id, file.mime_type);
               // And its hash and library name, so picking it again for the entry it's saved on is caught (#1054). Memory only, cleared with the photos.
@@ -1137,7 +1151,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
                   : { ...after, fileReleases: [...new Set([...(after.fileReleases ?? []), uploaded.id])],
                     ...(next.space_id && next.space_id !== s.bootstrap?.personal_space_id ? { fileReleaseFences: { ...after.fileReleaseFences, [uploaded.id]: { generation: next.generation, space_id: next.space_id } } } : {}) };
               });
-            }, { busy: (failure) => failure instanceof ApiError && !failure.local && failure.status === 429 && failure.code !== "baby_storage_full" && failure.code !== "baby_daily_files" });
+            }, { busy: (failure) => failure instanceof ApiError && !failure.local && failure.status === 429 && failure.code !== "baby_storage_full" && failure.code !== "baby_video_storage_full" && failure.code !== "baby_daily_files" });
+            if (videoWaiting) continue;
             // Check again after the last pair, before starting the album request.
             const waiting = !quick && careWaiting();
             if (yielded || waiting) {
@@ -1273,8 +1288,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 : s.records,
             outbox: s.outbox.filter((m) => m.id !== next.id).map((m) => (result ? advancePending(m, next, result) : m)),
           }); });
-          // Uploaded originals stay in this private device container until explicit device cleanup.
-          // A reopened offline draft may still reference them while its ancestor is syncing.
+          // A reopened draft may still reference a file. Free the large video copy once the last local edit lets it go.
+          for (const file of sentFiles.filter(multipartVideo)) {
+            if (!localFileUris(ref.current).has(file.uri)) await removeLocal(ownerRef.current, file.uri).catch(() => undefined);
+          }
         } catch (e) {
           if (!current() || reauthenticating.current) return;
           // The phone can lock during a send or the vault write after it. Stop this pass
@@ -1351,7 +1368,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           }
           // Large photo selections can span the daily file allowance. Keep the
           // same file IDs and resume on a later pass, without blocking care.
-          if (status === 429 && !(e instanceof ApiError && e.code === "baby_storage_full") && next.type === "save" && next.record.kind === "journal" && next.record.data.moment && next.files.length) {
+          if (status === 429 && !(e instanceof ApiError && (e.code === "baby_storage_full" || e.code === "baby_video_storage_full")) && next.type === "save" && next.record.kind === "journal" && next.record.data.moment && next.files.length) {
             const now = Date.now();
             if (e instanceof ApiError && e.code === "baby_daily_files")
               dailyPhotoRetry.current = { api, until: Date.parse(retryLater(next, now).hold_until!) };
@@ -1417,6 +1434,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       for (const id of ref.current.fileReleases ?? []) {
         if (uploadedReferences(ref.current).has(id)) continue;
+        await cancelVideoParts(id);
         const fence = ref.current.fileReleaseFences?.[id];
         // A family she's left, or one begun again, isn't hers to tidy any more: asking would only be refused, every sync.
         if (!fence || generationOf(latest, fence.space_id) === fence.generation) try {
@@ -1753,6 +1771,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     // After her decision about unsent work, which counts widget taps too (careTapCount).
     await care.current.clear();
     await clearReminders(ownerRef.current);
+    await cancelQueuedVideos(ref.current);
     await clearFiles(ownerRef.current);
     await vault.current?.clear();
     await identityVault.clear();
@@ -1912,6 +1931,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
             // The widgets show none of the erased data, and their token goes with it.
             await care.current.erase();
             await clearReminders(ownerRef.current);
+            await cancelQueuedVideos(ref.current);
             await clearFiles(ownerRef.current);
             await commit(() => emptyState());
             cleaned = true;

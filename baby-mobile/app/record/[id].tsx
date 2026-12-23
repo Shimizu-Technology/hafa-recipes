@@ -24,6 +24,7 @@ import { keyDate, recordDay } from "@/lib/tracker";
 import { inheritedFiles, mutationRecordId } from "@/lib/outbox";
 import { readRecord } from "../../lib/record-read";
 import { PrivateAttachment } from "@/components/private-attachment";
+import { VideoUploadStatus } from "../../components/video-upload-status";
 import { Button, Card, Chips, Choice, Copy, Grouped, Loading, Notice, Row, Screen, Section, useToast } from "@/components/ui";
 import { RecordRow } from "@/components/record-row";
 import { SourceHero } from "@/components/saved-post-row";
@@ -368,7 +369,10 @@ export default function RecordDetail() {
               )}
               <Copy kind="small">{file.name}</Copy>
               {/* A refused photo says why, and comes off here, so it can't hold up every later change to this entry (#988). */}
-              {stuck[file.id] ? <>
+              {file.video_upload_id ? <>
+                <VideoUploadStatus file={file} />
+                <Button variant="ghost" title="Remove this video" onPress={() => void b.commit((state) => withoutWaitingPaper(state, record.id, file.id)).then(() => b.sync()).catch((e) => fail(messageFor(e)))} />
+              </> : stuck[file.id] ? <>
                 <Notice error>{`Couldn’t save this photo. ${stuck[file.id]}`}</Notice>
                 <Button variant="ghost" title="Remove this photo" onPress={() => void b.commit((state) => withoutWaitingPaper(state, record.id, file.id)).then(() => b.sync()).catch((e) => fail(messageFor(e)))} />
               </> : <Copy kind="small" tone="muted">

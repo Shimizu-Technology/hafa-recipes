@@ -787,7 +787,7 @@ export function uploadedReferences(state: DeviceState) {
       ...heldFiles(state),
       ...state.outbox.flatMap((mutation) => ("files" in mutation ? mutation.files : [])),
     ]
-      .map((file) => file.uploaded_id ?? state.fileUploads?.[file.id])
+      .map((file) => file.uploaded_id ?? state.fileUploads?.[file.id] ?? file.video_upload_id)
       .filter((id): id is string => !!id)
   );
 }
@@ -811,7 +811,7 @@ export function queueRemovedUploads(before: DeviceState, after: DeviceState): De
   for (const { space_id, generation, files } of holders)
     if (space_id && space_id !== before.bootstrap?.personal_space_id && generation !== undefined)
       for (const file of files) {
-        const id = file.uploaded_id ?? before.fileUploads?.[file.id];
+        const id = file.uploaded_id ?? before.fileUploads?.[file.id] ?? file.video_upload_id;
         if (id && removed.includes(id)) fences[id] = { generation, space_id };
       }
   return {
