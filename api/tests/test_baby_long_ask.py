@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from app.domains.baby import ask_format, ask_safety, budget, chat, provider
+from app.domains.baby import ask_format, ask_safety, ask_v2, budget, chat, provider
 from app.domains.baby.ask_research import clean_query
 from app.domains.baby.ask_tools import AskTools, wire_bytes
 from app.domains.baby.ask_v2 import answer_question, fit_tool_context, published_answer
@@ -205,6 +205,102 @@ def test_tool_context_counts_encrypted_items_and_clips_outputs(question, snippet
     charged_bytes = wire_bytes(provider.responses_request_body("gpt-6-luna", body))
     assert charged_bytes + budget.FRAMING_TOKENS <= budget.LONG_CONTEXT_TOKENS
     assert budget.ask_upper_bound(budget.AskCall("gpt-6-luna", charged_bytes, 2400))
+
+
+@pytest.mark.parametrize(("field", "flag"), [
+    ("entries", "all_shown"),
+    ("entries", "all_entries_shown"),
+    ("events", "all_events_shown"),
+    ("appointments", "all_shown"),
+    ("milestones", "all_shown"),
+    ("measurements", "all_shown"),
+    ("shots", "all_shown"),
+    ("lists", "all_shown"),
+])
+def test_structured_tool_list_still_fits_with_only_a_small_budget_left(field, flag):
+    tools = AskTools(user_id="owner", client="3", personal_space_id=None, family=False, generation=1,
+                     zone=None, tracked={})
+    row = {"id": "first", "title": 'Juniper’s note "🌱"' * 10}
+    rows = [row, {**row, "id": "next"}, {**row, "id": "last"}]
+    if field == "lists":
+        rows = [{**item, "items": [{"label": "Pack a hat"}], "all_items_shown": True, "done": 0, "total": 1}
+                for item in rows]
+    tools.citable.update((item["id"], item) for item in rows)
+    tools.output({"call_id": "prior"}, {"excerpt": "Earlier result." * 100})
+
+    remaining = 550
+    tools.tool_bytes = tools.read_bytes + remaining
+    output = tools.output({"call_id": "next"}, {field: rows, flag: True}, cited_before={"last"})
+    assert wire_bytes(output) <= remaining
+    result = json.loads(output["output"])["untrusted_data"]
+    assert [item["id"] for item in result[field]] == ["first"]
+    assert result[flag] is False
+    assert set(tools.citable) == {"first", "last"}
+    if field == "lists":
+        assert result[field][0]["items"] == [] and result[field][0]["all_items_shown"] is False
+        assert result[field][0]["total"] == 1
+
+
+def test_tight_care_stats_budget_keeps_totals_and_marks_details_omitted():
+    tools = AskTools(user_id="owner", client="3", personal_space_id=None, family=False, generation=1,
+                     zone=None, tracked={})
+    tools.tool_bytes = 400
+    source = {"record_id": "juniper-feed", "summary": "Juniper’s saved feeding entry. " * 30}
+    tools.citable[source["record_id"]] = source
+    result = {
+        "feeding": {"count": 6},
+        "complete": True,
+        "days": [{"date": "2026-12-01", "feeds": 6}] * 10,
+        "daily_detail": "compact",
+        "sources": {"records": [source], "all_shown": True},
+    }
+    output = tools.output({"call_id": "stats"}, result, cited_before=set())
+    assert wire_bytes(output) <= tools.tool_bytes
+    shown = json.loads(output["output"])["untrusted_data"]
+    assert shown["feeding"] == {"count": 6} and shown["complete"] is True
+    assert shown["days"] == [] and shown["daily_detail"] == "omitted"
+    assert shown["sources"] == {"records": [], "all_shown": False}
+    assert tools.citable == {}
+
+
+def test_tool_context_keeps_structured_timeline_when_reasoning_consumes_its_room(monkeypatch):
+    tools = AskTools(user_id="owner", client="3", personal_space_id=None, family=False, generation=1,
+                     zone=None, tracked={})
+    call = {"type": "function_call", "call_id": "birth", "name": "birth_day", "arguments": "{}"}
+    rows = [{"id": str(n), "title": "Juniper’s timeline", "excerpt": "🌱" * 100} for n in range(15)]
+    output = tools.output(call, {"entries": rows, "all_shown": True})
+    reasoning = {"type": "reasoning", "encrypted_content": "r" * 2600}
+    parameters = {"max_output_tokens": 2400, "instructions": "Answer from the birth timeline."}
+    fields = {**parameters, "input": [reasoning, call, {**output, "output": ""}]}
+    baseline = wire_bytes(provider.responses_request_body("gpt-6-luna", fields))
+    monkeypatch.setattr(ask_v2, "LONG_CONTEXT_TOKENS", baseline + budget.FRAMING_TOKENS + 750)
+    body = fit_tool_context("gpt-6-luna", parameters, [], [[reasoning, call, output]])
+
+    assert body["input"][:2] == [reasoning, call]
+    result = json.loads(body["input"][2]["output"])["untrusted_data"]
+    assert result["entries"] == rows[:1]
+    assert result["all_shown"] is False
+    assert wire_bytes(provider.responses_request_body("gpt-6-luna", body)) + budget.FRAMING_TOKENS <= ask_v2.LONG_CONTEXT_TOKENS
+
+
+def test_log_search_trimming_keeps_word_boundaries_or_says_what_is_missing():
+    tools = AskTools(user_id="owner", client="3", personal_space_id=None, family=False, generation=1,
+                     zone=None, tracked={})
+    rows = [{"id": identifier, "matched_words": [word], "excerpt": "Juniper's feeding note. " * 7}
+            for identifier, word in (("first", "bottle"), ("second", "bottle"), ("third", "formula"))]
+    tools.tool_bytes = 660
+    first = tools.output({"name": "search_logs", "call_id": "find"},
+                         {"entries": rows, "status": "matched", "order": "oldest_first", "all_shown": True})
+    result = json.loads(first["output"])["untrusted_data"]
+    assert [row["id"] for row in result["entries"]] == ["first", "third"]
+    assert "boundary_missing" not in result and result["all_shown"] is False
+    assert tools.found_by_log_search == {"first", "third"}
+
+    tools.tool_bytes = tools.read_bytes + 470
+    second = tools.output({"name": "search_logs", "call_id": "narrow"},
+                          {"entries": rows, "status": "matched", "order": "oldest_first", "all_shown": True})
+    result = json.loads(second["output"])["untrusted_data"]
+    assert result["entries"] == rows[:1] and result["boundary_missing"] == ["formula"]
 
 
 async def test_v1_preserves_utf8_in_the_nested_provider_json(monkeypatch):
