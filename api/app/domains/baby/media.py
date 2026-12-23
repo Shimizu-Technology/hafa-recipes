@@ -54,7 +54,7 @@ def is_video(head, mime, size):
             and head[8:12] in VIDEO_BRANDS.get(mime, ()))
 
 
-async def command(program, args, *, timeout=20):
+async def command(program, args, *, timeout=20, max_output_bytes=65536):
     process = None
     try:
         process = await asyncio.create_subprocess_exec(
@@ -65,14 +65,17 @@ async def command(program, args, *, timeout=20):
             start_new_session=os.name == "posix",
         )
         output, _ = await asyncio.wait_for(process.communicate(), timeout)
-        if process.returncode or len(output) > 65536:
+        if process.returncode or len(output) > max_output_bytes:
             raise ValueError("Media tool failed")
         return output
     finally:
         await _terminate_process(process)
 
 
-async def probe(path, *, mime=None):
+MOV_INPUT = ["-f", "mov", "-enable_drefs", "0"]
+
+
+async def probe(path, *, mime=None, mono_aac=False):
     result = json.loads(
         await command(
             "ffprobe",
@@ -81,8 +84,9 @@ async def probe(path, *, mime=None):
                 "error",
                 "-protocol_whitelist",
                 "file,pipe",
+                *(MOV_INPUT if mono_aac else []),
                 "-show_entries",
-                "format=duration:stream=codec_type",
+                "format=duration:stream=codec_type,codec_name,channels,duration",
                 "-of",
                 "json",
                 str(path),
@@ -91,7 +95,16 @@ async def probe(path, *, mime=None):
         )
     )
     duration = float(result["format"]["duration"])
-    if not math.isfinite(duration) or not 0 < duration <= 1800:
+    if mono_aac:
+        tracks = result.get("streams", [])
+        if (len(tracks) != 1 or tracks[0].get("codec_name") != "aac"
+                or tracks[0].get("channels") != 1):
+            raise ValueError("Expected one mono AAC track")
+        track_duration = float(tracks[0]["duration"])
+        if not math.isfinite(track_duration) or track_duration <= 0:
+            raise ValueError("Unsupported track duration")
+        duration = max(duration, track_duration)
+    if not math.isfinite(duration) or not 0 < duration or (not mono_aac and duration > 1800):
         raise ValueError("Unsupported media duration")
     streams = {stream.get("codec_type") for stream in result.get("streams", [])}
     if mime and (

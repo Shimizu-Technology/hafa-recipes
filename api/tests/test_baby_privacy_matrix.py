@@ -144,6 +144,9 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
     rows, child, asset = sample["rows"], sample["child"], sample["asset"]
     for method, path in (("GET", "/bootstrap"), ("POST", "/bootstrap")):
         await call(method, API + path, 200)
+    # Dictation is account-owned and the default-off route accepts no family context or upload.
+    refused = await call("POST", API + "/dictation", 503)
+    assert refused.json()["detail"]["code"] == "dictation_unavailable"
     await call("POST", API + "/enroll", 200 if member else hidden)
     await call("POST", API + "/visit-defaults/read", 200 if member else hidden)
     await call("PATCH", API + "/profile", 200 if member else hidden, json={"ai_consent": True})

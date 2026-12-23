@@ -1,6 +1,7 @@
 """Content-free durable paid admission; no provider retry can evade the ceiling."""
 
 import logging
+import math
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal
@@ -33,6 +34,12 @@ MAX_ATTEMPTS = 100
 LOCK_ID = 7340052
 SETTLE_LOCK_TIMEOUT = "5s"  # Settle's SET LOCAL lock_timeout: how long it waits for LOCK_ID.
 LEGACY_MAX_OUTPUT = 2400
+DICTATION_CAPABILITY = "baby_dictation"
+DICTATION_MAX_SECONDS = 7200
+DICTATION_MAX_BYTES = 36 * 1024 * 1024
+DICTATION_CHUNK_SECONDS = 82  # 75 seconds, overlap on both sides, and AAC encoder padding.
+# https://developers.openai.com/api/docs/models/gpt-transcribe
+DICTATION_AUDIO_PRICES = {"gpt-transcribe": Decimal("0.0045")}
 
 
 class ModelPrice(NamedTuple):
@@ -142,7 +149,18 @@ class QuestionBudget:
 
 
 def upper_bound(capability, model, *, images=False, duration=None, max_output_tokens=LEGACY_MAX_OUTPUT,
-                input_bytes=None, image_count=0):
+                input_bytes=None, image_count=0, dictation_chunks=()):
+    if capability == DICTATION_CAPABILITY:
+        if model not in DICTATION_AUDIO_PRICES:
+            raise BudgetError("workouts_ai_model_unpriced")
+        if (not 1 <= len(dictation_chunks) <= 244
+                or any(type(seconds) not in {int, float} or not 0 < seconds <= DICTATION_CHUNK_SECONDS
+                       for seconds in dictation_chunks)):
+            raise BudgetError("workouts_ai_envelope_unsupported")
+        configured = get_settings().ai_model_pricing.get(model, {}).get("audio_per_minute", 0)
+        rate = max(DICTATION_AUDIO_PRICES[model], Decimal(str(configured)))
+        minutes = sum(math.ceil(seconds / 60) for seconds in dictation_chunks)
+        return int((minutes * rate * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
     if capability != "baby_transcription" and input_bytes is not None:
         if model not in STANDARD_TOKEN_PRICES:
             raise BudgetError("workouts_ai_model_unpriced")
@@ -325,13 +343,13 @@ async def settle(reservation, response, *, extra_cost=0, sessions=None):
 
 
 async def reserve(capability, model, *, images=False, duration=None, max_output_tokens=LEGACY_MAX_OUTPUT,
-                  input_bytes=None, image_count=0, sessions=None):
+                  input_bytes=None, image_count=0, sessions=None, reservation_id=None, dictation_chunks=()):
     context = current_ai_context()
     if not context.user_id:
         raise BudgetError("workouts_ai_budget_unavailable")
     amount = upper_bound(capability, model, images=images, duration=duration, max_output_tokens=max_output_tokens,
-                         input_bytes=input_bytes, image_count=image_count)
-    reservation = Reservation(uuid4(), context.user_id, amount, model)
+                         input_bytes=input_bytes, image_count=image_count, dictation_chunks=dictation_chunks)
+    reservation = Reservation(reservation_id or uuid4(), context.user_id, amount, model)
     async with (sessions or AsyncSessionLocal)() as db:
         member = await membership_for(db, context.user_id, write=True)
         if not member.profile.get("ai_consent"):
@@ -339,6 +357,8 @@ async def reserve(capability, model, *, images=False, duration=None, max_output_
         # Account-first ordering matches every private mutation/deletion. This
         # global lock serializes budget reservations across server replicas.
         await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK_ID})
+        if reservation_id is not None and await db.get(BabyAIAdmission, reservation_id) is not None:
+            raise BudgetError("workouts_ai_attempt_reused")
         total, owner_total, owner_count = await spent(db, context.user_id, BabyAIAdmission.capability.not_in(ASK_CAPABILITIES))
         if (
             total + amount > GLOBAL_DAILY_CAP

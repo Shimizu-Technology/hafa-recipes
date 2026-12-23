@@ -87,6 +87,7 @@ class Settings(BaseSettings):
     ai_model_pricing: dict[str, dict[str, float]] = Field(
         default_factory=lambda: {
             "whisper-1": {"audio_per_minute": 0.006},
+            "gpt-transcribe": {"audio_per_minute": 0.0045},
             "gpt-5.6-luna": {
                 "input_per_million": 0.20,
                 "cached_input_per_million": 0.02,
@@ -287,6 +288,8 @@ class Settings(BaseSettings):
     baby_worker_enabled: bool = False
     baby_ai_enabled: bool = False
     baby_ai_model: str = ""
+    baby_dictation_enabled: bool = False
+    baby_dictation_model: str = "gpt-transcribe"
     baby_ask_v2_enabled: bool = False
     # Off: with more than one child, Ask reads no child's records. It never widens what Ask may read.
     baby_ask_child_reads_enabled: bool = True

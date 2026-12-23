@@ -313,6 +313,28 @@ source text for editing and diagnostics.
 | POST | `/api/meal-plans/to-grocery` | Add plan to grocery |
 | POST | `/api/meal-plans/copy-week` | Copy week |
 
+### Baby Ask dictation
+
+`POST /api/v1/baby/dictation` accepts one multipart recording (`file`, mono
+AAC in M4A) and a UUID `request_id`. It returns that UUID and the full editable
+text. Active Baby membership and AI consent are required. Bootstrap advertises
+`dictation.available`, `dictation.max_seconds` (7200), and
+`dictation.max_bytes` (37748736). The duration and byte values are upload
+safety ceilings. `BABY_DICTATION_ENABLED` defaults off and
+`BABY_DICTATION_MODEL` defaults to `gpt-transcribe`.
+
+| Data | Use and retention |
+| --- | --- |
+| Recording and temporary chunks | Streamed to request-local temporary files. Only the audio chunks go to OpenAI for transcription. The API removes the files when the request ends, including cancellation and disconnect. |
+| Transcript | Returned privately to the caller as a draft. Dictation writes no Baby records, Ask history, object storage, exports, logs or telemetry content. Sending the draft to Ask uses the normal Ask safety and retention rules. |
+| Admission and invocation | Standard content-free Baby accounting. The admission key is derived from the authenticated account and request UUID. Before admission, the same UUID can retry. After admission, it cannot start another paid attempt or replay text. A new UUID starts a new reservation. |
+
+The ledger holds a conservative estimate for every eligible chunk and its one
+retry, even on upstream failure or disconnect. In-flight recordings share one
+media job per API instance, with one single-threaded FFmpeg process and up to
+two concurrent transcription requests. Check the deployed client and proxy
+deadlines before enabling long recordings.
+
 ## Admin Setup
 
 Admins can re-extract any recipe and read bounded operational diagnostics. Set

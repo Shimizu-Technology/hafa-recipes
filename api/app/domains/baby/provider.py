@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -39,6 +40,8 @@ from app.domains.baby.ask_safety import (
     REDUCED_MOVEMENT_RULE,
 )
 from app.domains.baby.budget import (
+    DICTATION_AUDIO_PRICES,
+    DICTATION_CAPABILITY,
     SEARCH_CALL_MICROUSD,
     AskCall,
     NoRoomBeside,
@@ -58,6 +61,15 @@ IMAGE_READING_DISCLOSURE = "AI read the images; text may be missed or condensed.
 logger = logging.getLogger(__name__)
 
 RESPONSES_URL = "https://api.openai.com/v1/responses"
+DICTATION_PROMPT = "Verbatim speech with punctuation. Preserve spoken numbers, units, and medicine names."
+DICTATION_WORDS = (
+    "feeding", "diaper", "pumping", "breast milk", "milliliters", "medicine",
+    "acetaminophen", "Guam", "CHamoru", "Håfa Adai",
+)
+NO_SPEECH_TEXT = {
+    "silence", "no speech", "no audio", "inaudible", "background noise", "music",
+    "thank you for watching", "thanks for watching", "subtitles by the amara org community",
+}
 DAILY_LIMIT_CODE = "baby_ai_daily_limit"
 DAILY_LIMIT_MESSAGE = (
     "Daily AI limit reached. Your originals and available text are saved. Try again later."
@@ -333,10 +345,26 @@ class BabyProvider:
         )
 
     async def admitted(self, capability):
-        if not self.enabled or not get_settings().is_ai_capability_enabled(capability):
+        if (not self.enabled or not get_settings().is_ai_capability_enabled(capability)
+                or (capability == DICTATION_CAPABILITY and not self.dictation_available)):
             raise ProviderUnavailable("AI processing is unavailable")
         if self.gate:
             await self.gate()
+
+    @property
+    def dictation_available(self):
+        settings = get_settings()
+        return (
+            bool(getattr(settings, "baby_dictation_enabled", False))
+            and self.enabled
+            and settings.baby_dictation_model in DICTATION_AUDIO_PRICES
+            and settings.is_ai_capability_enabled("transcription")
+            and settings.is_ai_capability_enabled(DICTATION_CAPABILITY)
+        )
+
+    @property
+    def dictation_model(self):
+        return get_settings().baby_dictation_model
 
     async def _reserve(self, capability, model, **kwargs):
         try:
@@ -717,6 +745,47 @@ class BabyProvider:
             ),
             output_model=AnswerOutput,
         )
+
+    async def dictate(self, path):
+        settings = get_settings()
+        await self.admitted(DICTATION_CAPABILITY)
+        model = settings.baby_dictation_model
+        audio = await anyio.Path(path).read_bytes()
+        async with _RecordedEvenIfCancelled(AIInvocationTracker(
+            capability=DICTATION_CAPABILITY, primary_model=model, prompt_version="baby-dictation-v1",
+            allow_canary=False, rollout_variant="primary",
+        )) as invocation:
+            try:
+                async with httpx.AsyncClient(
+                    timeout=34, transport=httpx.AsyncHTTPTransport(retries=0, trust_env=False),
+                    trust_env=False,
+                ) as client:
+                    response = await client.post(
+                        "https://api.openai.com/v1/audio/transcriptions",
+                        headers={"Authorization": f"Bearer {self._key(settings)}"},
+                        data={"model": model, "response_format": "json", "chunking_strategy": "auto",
+                              "temperature": "0", "prompt": DICTATION_PROMPT, "keywords[]": DICTATION_WORDS},
+                        files={"file": ("dictation.m4a", audio, "audio/mp4")},
+                    )
+                response.raise_for_status()
+                data = response.json()
+                transcript = data["text"].strip()
+                words = " ".join(re.findall(r"\w+", transcript.casefold()))
+                prompt = " ".join(re.findall(r"\w+", DICTATION_PROMPT.casefold()))
+                vocabulary = " ".join(re.findall(r"\w+", " ".join(DICTATION_WORDS).casefold()))
+                if (not words or data.get("languages") == [] or words in NO_SPEECH_TEXT
+                        or words.startswith("verbatim speech with punctuation")
+                        or prompt in words or vocabulary in words):
+                    invocation.fail("dictation_no_speech")
+                    return ""
+                invocation.succeed()
+                return transcript
+            except asyncio.CancelledError:
+                invocation.fail("cancelled")
+                raise
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+                invocation.fail("dictation_unavailable")
+                raise ProviderUnavailable() from None
 
     async def transcribe(self, path):
         await self.admitted("baby_transcription")
