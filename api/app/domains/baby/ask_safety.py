@@ -2456,10 +2456,8 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), che
     """The fixed line to use instead of this text, or None if the checks pass it."""
     text = normalized(message)
     facts, readings = prepared or output_safety(question, child_names, feeding_evidence)
-    movement = (facts.movement or FETAL_MOVEMENT_TOPIC.search(text)) if len(facts.source) > ASK_SHORT_QUESTION_CHARS else (
-        FETAL_MOVEMENT_TOPIC.search(facts.text + " " + text)
-    )
-    if movement:
+    # The only cross-boundary pattern starts with "baby" or "babies" and spans at most 35 other characters.
+    if facts.movement or FETAL_MOVEMENT_TOPIC.search(facts.text + " " + text, max(0, len(facts.text) - 64)):
         clause_items = [
             (clause.strip(), sentence)
             for sentence in sentences(text)

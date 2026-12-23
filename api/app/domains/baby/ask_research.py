@@ -19,7 +19,7 @@ TRUSTED_HEALTH_DOMAINS = (
 )
 MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
 STRIPPED = (
-    re.compile(r"(?<![\w.+-])[\w.+-]++@[\w-]++\.[\w.-]+\b"),  # email
+    re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),  # email
     re.compile(r"\bhttps?://\S+|\bwww\.\S+", re.I),
     re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I),
     re.compile(r"\+?\d[\d\s().-]{7,}\d"),  # phone

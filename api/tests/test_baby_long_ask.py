@@ -202,6 +202,19 @@ def test_distant_medicine_does_not_turn_a_general_amount_into_a_dose():
     assert ask_safety.boundary(introduction + "What dose should I give?") == ask_safety.DOSE_REFUSAL
 
 
+@pytest.mark.parametrize(("lookup", "refusal"), [
+    ("What did I log yesterday? Can I have my Tylenol\nlog?", None),
+    ("What did I log yesterday? Can I give her 4 oz of milk?", None),
+    ("What did I log yesterday? Can I give more Tylenol?", ask_safety.DOSE_REFUSAL),
+    ("Did I accidentally log Tylenol twice?", None),
+    ("What did the article say about too much iron?", None),
+])
+def test_long_question_preserves_the_main_lookup_reading(lookup, refusal):
+    question = question_with_tail(lookup)
+    assert ask_safety.classify(question, ("Juniper",)) == ask_safety.classify(lookup, ("Juniper",))
+    assert ask_safety.boundary(lookup) == ask_safety.boundary(question) == refusal
+
+
 def test_ordinary_sentence_starters_are_not_children_but_real_names_still_count():
     question = "Night routines can be tiring. " + "We organized the nursery today. " * 200
     education = "Hiccups are normal in newborns, especially at night after feeds."
