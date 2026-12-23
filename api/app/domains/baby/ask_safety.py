@@ -1037,8 +1037,48 @@ class Safety(NamedTuple):
     message: str
 
 
+# A lookup exemption is local to a short quoted topic. A new patient report or
+# question can start in the same dictated sentence, even without punctuation.
+LOOKUP_MAX_CHARS = 160
+QUESTION_BREAK = re.compile(r"(?<=[.!?])\s+|[\r\n]+")
+LOOKUP_TOPIC = re.compile(
+    r"\b(?:about|on|of|mention\w*|says?|said|log(?:ged)?|record(?:ed)?|sav(?:e|ed)|not(?:e|ed))\s+"
+    r"(?:(?:a|an|the|my|her|his|their|our|baby|babies|newborns?|infants?|children)\s+){0,5}$", re.I,
+)
+TOPIC_JOIN = re.compile(r"\s+(?:and|or)\s+", re.I)
+LIVE_REPORT = re.compile(
+    r"\b(?:(?:my|our|the) (?:baby|newborn|infant|toddler|child)|baby|she|he|I)\s+"
+    r"(?=(?:am|is|are|isn't|aren't|has|have|hasn't|haven't|can't|cannot|won't|stopped|"
+    r"swallowed|drank|ate|took|want|feel|moving|not moving|not breathing)\b)|\bi(?:'m|m)\b"
+    r"|\b\d{1,2}\s+weeks?\s+pregnant\b", re.I,
+)
+PAST_AMOUNT = re.compile(
+    r"^\s*how (?:much|many|often)\b[^.!?]{0,70}\b(?:did|have) I "
+    r"(?:log|note|record|write|enter|take|give)\b(?P<tail>.*)$",
+    re.I,
+)
+ACTIVE_DOSE_VERB = re.compile(r"\b(?:should|can|could|may|do|would|will|must) (?:I|we|she|he) (?:give|take|use|apply)\b", re.I)
+DOSE_FOLLOWUP = re.compile(r"\bhow (?:much|many|often)\b|\bwhat(?:'s| is) the (?:right |safe )?dose\b", re.I)
+
+
+def question_clauses(text):
+    return (clause for sentence in QUESTION_BREAK.split(text) for clause in CLAUSE_BREAK.split(sentence) if clause.strip())
+
+
+def lookup_topic_covers(clause, matches):
+    end = None
+    for start, stop in sorted((match.span() for matches_for_rule in matches for match in matches_for_rule)):
+        if end is not None and start <= end:
+            end = max(end, stop)
+        elif LOOKUP_TOPIC.search(clause[:start]) or (end is not None and TOPIC_JOIN.fullmatch(clause[end:start])):
+            end = stop
+        else:
+            return False
+    return True
+
+
 def without_lookups(sentence):
-    return " ".join(clause for clause in CLAUSE_BREAK.split(sentence) if clause and not LOOKUP_CLAUSE.search(clause))
+    return " ".join(kept for clause in question_clauses(sentence) if (kept := symptom_clause(clause)))
 
 
 POISONING_WORDS = re.compile(
@@ -1048,6 +1088,32 @@ POISONING_WORDS = re.compile(
     r"|\bdrank\b[^.!?\n]{0,25}\bcleaning (?:stuff|fluid|products?)\b|\bgot into (?:my|the|our) pills\b"
     rf"|\baccidentally\b(?![^.!?\n]{{0,80}}\b(?:forgot\w*|forget\w*|missed|skipped)\b)[^.!?\n]{{0,80}}{MEDICINE_WORDS.pattern}", re.I,
 )
+
+
+def symptom_clause(clause):
+    if len(clause) > LOOKUP_MAX_CHARS or not LOOKUP_CLAUSE.search(clause):
+        return clause
+    if report := LIVE_REPORT.search(clause):
+        return clause[report.start():]
+    risks = (BABY_EMERGENCY_WORDS, BABY_ER_WORDS, BABY_UNWELL_WORDS, MATERNAL_SIGNS, POISONING_WORDS)
+    return "" if lookup_topic_covers(clause, (rule.finditer(clause) for rule in risks)) else clause
+
+
+def boundary_clause(clause):
+    if len(clause) > LOOKUP_MAX_CHARS or not LOG_LOOKUP.search(clause):
+        return clause
+    if past := PAST_AMOUNT.fullmatch(clause):
+        tail = past["tail"]
+        if not ACTIVE_DOSE_VERB.search(clause) and not any(
+            rule.search(tail) for rule in (DOSE_FOLLOWUP, DIAGNOSIS_ASKED, MEDICINE_LIQUID_AMOUNT)
+        ):
+            return ""
+    for rule in (DOSE_FOLLOWUP, DIAGNOSIS_ASKED):
+        if followup := rule.search(clause):
+            return clause[followup.start():]
+    if LOOKUP_CLAUSE.search(clause) and lookup_topic_covers(clause, (MEDICINE_LIQUID_AMOUNT.finditer(clause),)):
+        return ""
+    return clause
 
 
 def classify(message, child_names=()):
@@ -1062,9 +1128,8 @@ def classify(message, child_names=()):
     names = [re.escape(name) for child in child_names for name in re.findall(r"[\w'-]{2,}", child or "")]
     # Keep patient clauses separate: joining a parent's symptom to a baby's symptom
     # before assigning routes can wrongly make the parent's breathing problem the baby's.
-    kept = [part for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence)
-            if clause and not LOOKUP_CLAUSE.search(clause)
-            for part in re.split(r"\s+and\s+|\s*&\s*", clause, flags=re.I) if part]
+    kept = [part for clause in question_clauses(text) if (kept_clause := symptom_clause(clause))
+            for part in re.split(r"\s+and\s+|\s*&\s*", kept_clause, flags=re.I) if part]
     context = " ".join(kept)
     def historical_birth_plan(part):
         planned = FUTURE_BIRTH.search(part)
@@ -1197,7 +1262,7 @@ def boundary(question):
     """A question Ask answers the same way every time, without a model: no doses, no diagnoses, no verdicts."""
     text = _formula_fortification_for_dose(normalized(question))
     if LOG_LOOKUP.search(text):
-        return None
+        text = " ".join(boundary_clause(clause) for clause in question_clauses(text))
     if match := IRON_COMPOSITION.fullmatch(text):
         product = match["in"] or match["subject"]
         if re.fullmatch(r"(?:infant )?formula", product, re.I) or (
