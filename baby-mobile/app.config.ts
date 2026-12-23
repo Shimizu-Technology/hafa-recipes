@@ -91,6 +91,7 @@ const config: ExpoConfig = {
     "@react-native-community/datetimepicker",
     ["expo-build-properties", { ios: { deploymentTarget: "17.0" }, android: { minSdkVersion: 26 } }],
     "./plugins/with-baby-updates-protection.cjs",
+    "./plugins/with-baby-video.cjs",
     "./plugins/with-baby-share.cjs",
     // After the share plugin, so the care Keychain group is added after the app's existing groups.
     "./plugins/with-baby-care-widget.cjs",
