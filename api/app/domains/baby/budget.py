@@ -37,6 +37,7 @@ LEGACY_MAX_OUTPUT = 2400
 DICTATION_CAPABILITY = "baby_dictation"
 DICTATION_SESSION_SECONDS = 7200
 DICTATION_MAX_SECONDS = 600
+DICTATION_MAX_PADDING_SECONDS = 0.55
 DICTATION_MAX_BYTES = 8 * 1024 * 1024
 DICTATION_MAX_ATTEMPTS = 200  # Per owner per rolling day, including paid retries of a recording.
 DICTATION_PROVIDER_ATTEMPTS = 3  # A speech check, a hint-free confirmation, and one transient retry.
@@ -155,7 +156,7 @@ def upper_bound(capability, model, *, images=False, duration=None, max_output_to
     if capability == DICTATION_CAPABILITY:
         if model not in DICTATION_AUDIO_PRICES:
             raise BudgetError("workouts_ai_model_unpriced")
-        if (type(duration) not in {int, float} or not 0 < duration <= DICTATION_MAX_SECONDS
+        if (type(duration) not in {int, float} or not 0 < duration <= DICTATION_MAX_SECONDS + DICTATION_MAX_PADDING_SECONDS
                 or type(dictation_attempts) is not int or not 1 <= dictation_attempts <= DICTATION_PROVIDER_ATTEMPTS):
             raise BudgetError("workouts_ai_envelope_unsupported")
         configured = get_settings().ai_model_pricing.get(model, {}).get("audio_per_minute", 0)

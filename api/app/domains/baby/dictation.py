@@ -3,6 +3,7 @@
 import asyncio
 import fcntl
 import logging
+import math
 import os
 import re
 import shutil
@@ -34,6 +35,7 @@ from app.domains.baby.dictation_cache import (
 )
 from app.domains.baby.models import BabyMembership
 from app.domains.baby.provider import (
+    BOOKKEEPING_SECONDS,
     DAILY_LIMIT_CODE,
     BabyProvider,
     ProviderBusy,
@@ -50,6 +52,8 @@ UPLOAD_SECONDS = 120
 UPLOAD_IDLE_SECONDS = 5
 REQUEST_SECONDS = 240
 FALLBACK_GATE_SECONDS = 2
+SETTLEMENT_SECONDS = 12
+CLEANUP_SECONDS = 2
 TEMP_PREFIX = "baby-dictation-"
 TEMP_MARKER = ".hafa-baby-dictation"
 MAX_RECORDINGS = 6  # Includes uploads, bounding temp storage across users.
@@ -285,7 +289,7 @@ async def prepare(path, cleaned):
         async with asyncio.timeout(MEDIA_QUEUE_SECONDS):
             await _media_slot.acquire()
     except TimeoutError:
-        raise failure(429, "RATE_LIMITED", retry_after=2) from None
+        raise failure(429, "RATE_LIMITED", retry_after=max(1, math.ceil(MEDIA_QUEUE_SECONDS))) from None
     try:
         declared, rate = await media.probe(path, mime="audio/mp4", mono_aac=True)
         padding = dictation_media.duration_tolerance(rate)
@@ -300,7 +304,8 @@ async def prepare(path, cleaned):
         if clean_declared > MAX_SECONDS + padding:
             raise failure(413, "dictation_too_long")
         decoded, silent = await dictation_media.inspect_audio(cleaned, clean_rate)
-        if decoded > MAX_SECONDS:
+        duration = max(decoded, clean_declared)
+        if duration > MAX_SECONDS + padding:
             raise failure(413, "dictation_too_long")
         if max(abs(decoded - declared), abs(decoded - clean_declared)) > padding:
             raise failure(422, "dictation_unreadable")
@@ -309,10 +314,10 @@ async def prepare(path, cleaned):
     finally:
         _media_slot.release()
     await anyio.Path(path).unlink()
-    return decoded, silent
+    return duration, silent
 
 
-async def process(path, provider, owner, request_id, state, fence, gate):
+async def process(path, provider, owner, request_id, state, fence, gate, *, deadline):
     await gate()
     transcript = state.result
     if transcript is None:
@@ -355,7 +360,9 @@ async def process(path, provider, owner, request_id, state, fence, gate):
                     if not await budget.record_settlement(reservation, spent):
                         await budget.record_settlement(reservation, spent)
 
-                await finish_uncancelled(settle_part(), seconds=12)
+                available = deadline - asyncio.get_running_loop().time() - CLEANUP_SECONDS - FALLBACK_GATE_SECONDS
+                if available > 0:
+                    await finish_uncancelled(settle_part(), seconds=min(SETTLEMENT_SECONDS, available))
         await gate()
     if not transcript:
         raise failure(422, "dictation_no_speech")
@@ -369,29 +376,125 @@ async def end_dictation_session(user: User):
     return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
 
 
-@router.post("/dictation", response_model=Transcript, openapi_extra=FORM)
-async def dictate(request: Request, user: User, db: Database):
+def require_valid_session(invalidated):
+    if invalidated.is_set():
+        raise failure(403, "ai_consent_required")
+
+
+async def remove_recording(temporary, fd, deadline):
+    once = threading.Lock()
+
+    def remove():
+        # A pool that can't start a thread may still have queued this, and a second close could hit another file's fd.
+        if not once.acquire(blocking=False):
+            return
+        try:
+            temporary.cleanup()
+        except Exception:
+            logger.warning("baby_dictation_cleanup_failed")
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    loop = asyncio.get_running_loop()
+    # The removal owns the lock even if cancellation or the deadline stops the
+    # route from waiting. The periodic sweep cannot remove files ahead of it.
+    try:
+        removal = loop.run_in_executor(None, remove)
+    except RuntimeError:
+        # No thread to be had. Private audio still goes before the response does.
+        remove()
+        return
+    await asyncio.wait({removal}, timeout=min(CLEANUP_SECONDS, max(0, deadline - loop.time())))
+
+
+async def dictate_part(request, user, db, invalidated, deadline, provider):
     from app.db.database import AsyncSessionLocal
 
-    provider = BabyProvider()
-    if not provider.dictation_available:
-        raise failure(503, "dictation_unavailable")
-    member = await db.get(BabyMembership, user.id)
-    if member is None or member.status != "active" or not member.profile.get("ai_consent"):
-        raise failure(403, "ai_consent_required")
-    fence = member.generation, member.consent_epoch
-    await db.rollback()
+    fence = None
 
     async def gate():
+        require_valid_session(invalidated)
         if not provider.dictation_available:
             raise failure(503, "dictation_unavailable")
         async with AsyncSessionLocal() as check:
             member = await check.get(BabyMembership, user.id)
-        if (invalidated.is_set() or member is None or member.status != "active" or not member.profile.get("ai_consent")
+        require_valid_session(invalidated)
+        if (member is None or member.status != "active" or not member.profile.get("ai_consent")
                 or (member.generation, member.consent_epoch) != fence):
             raise failure(403, "ai_consent_required")
 
     provider.gate = gate
+    # Leave room to join cancelled provider bookkeeping, settle the hold, remove
+    # the recording and check consent again within the route's absolute deadline.
+    work_deadline = deadline - (BOOKKEEPING_SECONDS + SETTLEMENT_SECONDS + CLEANUP_SECONDS + FALLBACK_GATE_SECONDS)
+    temporary, fd = None, None
+    try:
+        try:
+            async with asyncio.timeout_at(work_deadline):
+                require_valid_session(invalidated)
+                member = await db.get(BabyMembership, user.id)
+                require_valid_session(invalidated)
+                if member is None or member.status != "active" or not member.profile.get("ai_consent"):
+                    raise failure(403, "ai_consent_required")
+                fence = member.generation, member.consent_epoch
+                await db.rollback()
+
+                temporary = tempfile.TemporaryDirectory(prefix=TEMP_PREFIX)
+                directory = Path(temporary.name)
+                fd = lock_recording(directory)
+                await anyio.Path(directory, TEMP_MARKER).touch()
+                path = directory / "recording.m4a"
+                try:
+                    async with asyncio.timeout(UPLOAD_SECONDS):
+                        request_id, digest = await upload(request, path, invalidated=invalidated)
+                except (FormParserError, ValueError):
+                    raise failure(422, "dictation_unreadable") from None
+                key = (user.id, user.clerk_session_id, fence, request_id, digest)
+                try:
+                    state = retry_state(key, invalidated)
+                except RequestIDConflict:
+                    await gate()
+                    raise failure(409, "dictation_request_conflict") from None
+                with ai_request_context(user_id=user.id, route="/api/v1/baby/dictation"):
+                    result = await fail_on_disconnect(
+                        request, process(path, provider, user.id, request_id, state, fence, gate, deadline=deadline),
+                    )
+        finally:
+            if temporary is not None:
+                await remove_recording(temporary, fd, deadline)
+        require_valid_session(invalidated)
+        return result
+    except HTTPException:
+        # "Busy, try again" is the wrong answer once she has signed out or withdrawn permission.
+        require_valid_session(invalidated)
+        raise
+    except ClientDisconnect:
+        raise HTTPException(499, "Client disconnected") from None
+    except (BudgetError, SQLAlchemyError, ProviderUnavailable, TimeoutError) as error:
+        require_valid_session(invalidated)
+        if fence is not None:
+            # Only assert an exhausted daily budget if consent could be confirmed.
+            try:
+                async with asyncio.timeout(FALLBACK_GATE_SECONDS):
+                    await gate()
+            except (OSError, SQLAlchemyError, TimeoutError):
+                require_valid_session(invalidated)
+                raise failure(503, "dictation_unavailable") from None
+            if isinstance(error, BudgetError) and error.status_code == 429:
+                raise failure(429, DAILY_LIMIT_CODE, retry_after=86400) from None
+        raise failure(503, "dictation_unavailable") from None
+    except (OSError, ValueError):
+        require_valid_session(invalidated)
+        raise failure(503, "dictation_unavailable") from None
+
+
+@router.post("/dictation", response_model=Transcript, openapi_extra=FORM)
+async def dictate(request: Request, user: User, db: Database):
+    deadline = asyncio.get_running_loop().time() + REQUEST_SECONDS
+    provider = BabyProvider()
+    if not provider.dictation_available:
+        raise failure(503, "dictation_unavailable")
     with _ingress:
         if user.id in _owners or len(_owners) >= MAX_RECORDINGS:
             raise failure(429, "RATE_LIMITED", retry_after=2)
@@ -399,51 +502,10 @@ async def dictate(request: Request, user: User, db: Database):
     try:
         with request_session(user.id, user.clerk_session_id) as invalidated:
             try:
-                if invalidated.is_set():
-                    raise failure(403, "ai_consent_required")
-                async with asyncio.timeout(REQUEST_SECONDS):
-                    temporary = tempfile.TemporaryDirectory(prefix=TEMP_PREFIX)
-                    fd = None
-                    try:
-                        directory = Path(temporary.name)
-                        fd = lock_recording(directory)
-                        await anyio.Path(directory, TEMP_MARKER).touch()
-                        path = directory / "recording.m4a"
-                        try:
-                            async with asyncio.timeout(UPLOAD_SECONDS):
-                                request_id, digest = await upload(request, path, invalidated=invalidated)
-                        except (FormParserError, ValueError):
-                            raise failure(422, "dictation_unreadable") from None
-                        key = (user.id, user.clerk_session_id, fence, request_id, digest)
-                        try:
-                            state = retry_state(key, invalidated)
-                        except RequestIDConflict:
-                            await gate()
-                            raise failure(409, "dictation_request_conflict") from None
-                        with ai_request_context(user_id=user.id, route="/api/v1/baby/dictation"):
-                            return await fail_on_disconnect(
-                                request, process(path, provider, user.id, request_id, state, fence, gate),
-                            )
-                    finally:
-                        try:
-                            with anyio.CancelScope(shield=True):
-                                await anyio.to_thread.run_sync(temporary.cleanup)
-                        finally:
-                            if fd is not None:
-                                os.close(fd)
-            except ClientDisconnect:
-                raise HTTPException(499, "Client disconnected") from None
-            except (BudgetError, SQLAlchemyError, ProviderUnavailable, TimeoutError) as error:
-                # A lock/commit timeout can mask an erase and re-enrol.
-                try:
-                    async with asyncio.timeout(FALLBACK_GATE_SECONDS):
-                        await gate()
-                except (OSError, SQLAlchemyError, TimeoutError):
-                    pass
-                if isinstance(error, BudgetError) and error.status_code == 429:
-                    raise failure(429, DAILY_LIMIT_CODE, retry_after=86400) from None
-                raise failure(503, "dictation_unavailable") from None
-            except (OSError, ValueError):
+                async with asyncio.timeout_at(deadline):
+                    return await dictate_part(request, user, db, invalidated, deadline, provider)
+            except TimeoutError:
+                require_valid_session(invalidated)
                 raise failure(503, "dictation_unavailable") from None
     finally:
         with _ingress:

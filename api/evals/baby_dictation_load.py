@@ -78,15 +78,31 @@ async def benchmark():
             await asyncio.sleep(2)
             return httpx.Response(200, json={"text": "Juniper."})
 
+    class MeasuredMediaSlot(asyncio.Semaphore):
+        def __init__(self):
+            super().__init__(1)
+            self.holds = []
+
+        async def acquire(self):
+            await super().acquire()
+            self.started = asyncio.get_running_loop().time()
+            return True
+
+        def release(self):
+            self.holds.append(asyncio.get_running_loop().time() - self.started)
+            super().release()
+
+    media_slot = MeasuredMediaSlot()
+    refusals = Counter()
     app.dependency_overrides.update({get_db: dependency, require_baby_user: identity,
                                      get_optional_user: lambda: None})
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://fixture") as client:
-        async def traffic():
+        async def traffic(done=None):
             loop = asyncio.get_running_loop()
             start = loop.time()
             samples = []
-            for index in range(20 * 20):
-                scheduled = start + index / 20
+            while len(samples) < 20 * 20 or (done is not None and not done.is_set()):
+                scheduled = start + len(samples) / 20
                 await asyncio.sleep(max(0, scheduled - loop.time()))
                 (await client.get("/api/recipes/discover/count")).raise_for_status()
                 samples.append((loop.time() - scheduled) * 1000)
@@ -104,14 +120,18 @@ async def benchmark():
                     )
                 statuses.append(response.status_code)
                 if response.status_code != 429:
-                    response.raise_for_status()
                     return statuses
-                await asyncio.sleep(2)
-            raise RuntimeError(f"Part {index} did not finish: {statuses}")
+                # The fixture uses distinct owners and bypasses budget admission.
+                # The media queue is the only source of a 429 in this run.
+                retry_after = int(response.headers["Retry-After"])
+                refusals[retry_after] += 1
+                await asyncio.sleep(max(1, min(30, retry_after)))
+            return statuses
 
         with (
             TemporaryDirectory(prefix="hafa-dictation-load-") as directory,
             patch.object(database, "AsyncSessionLocal", check),
+            patch.object(dictation, "_media_slot", media_slot),
             patch.object(budget, "reserve", AsyncMock(return_value=True)),
             patch.object(budget, "record_settlement", AsyncMock(return_value=True)),
             patch.object(provider.httpx, "AsyncHTTPTransport", lambda **_: TranscriptionTransport()),
@@ -132,11 +152,26 @@ async def benchmark():
 
             baseline = await traffic()
             print(f"Recipes baseline p50 {baseline[0]:.2f} ms, p95 {baseline[1]:.2f} ms", flush=True)
-            loaded, *parts = await asyncio.gather(traffic(), *(part(clip, i) for i in range(6)))
+            done = asyncio.Event()
+
+            async def load():
+                try:
+                    return await asyncio.gather(*(part(clip, i) for i in range(6)))
+                finally:
+                    done.set()
+
+            loaded, parts = await asyncio.gather(traffic(done), load())
             print(f"Recipes with dictation p50 {loaded[0]:.2f} ms, p95 {loaded[1]:.2f} ms")
             print(f"Dictation status counts: {dict(Counter(status for trace in parts for status in trace))}")
+            print(f"Media queue refusals: {sum(refusals.values())} (by Retry-After seconds: {dict(refusals)})")
+            holds = sorted(media_slot.holds)
+            if holds:
+                p95 = holds[math.ceil(0.95 * len(holds)) - 1]
+                print(f"Media slot hold ({len(holds)}): p50 {median(holds):.2f}s, p95 {p95:.2f}s, max {holds[-1]:.2f}s")
             peak = int(peak_file.read_text())
             print(f"Container peak including fixture generation: {peak / 2**20:.1f} MiB")
+            if any(trace[-1] != 200 for trace in parts):
+                raise RuntimeError("At least one dictation part did not return 200")
 
 
 if __name__ == "__main__":

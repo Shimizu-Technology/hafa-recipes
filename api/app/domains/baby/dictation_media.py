@@ -5,7 +5,7 @@ import math
 import re
 
 from app.domains.baby import media
-from app.domains.baby.budget import DICTATION_MAX_BYTES
+from app.domains.baby.budget import DICTATION_MAX_BYTES, DICTATION_MAX_PADDING_SECONDS
 
 _STATS = re.compile(rb"^\[Parsed_astats_\d+ @ 0x[\da-f]+\] (Peak level dB|Number of samples): ([^\r\n]+)$", re.M)
 
@@ -14,7 +14,7 @@ def duration_tolerance(sample_rate):
     """Allow Apple AAC priming and frame padding, in seconds."""
     if sample_rate not in media.MONO_AAC_SAMPLE_RATES:
         raise ValueError("Unsupported AAC sample rate")
-    return min(0.55, max(0.25, 4096 / sample_rate))
+    return min(DICTATION_MAX_PADDING_SECONDS, max(0.25, 4096 / sample_rate))
 
 
 def audio_stats(output, sample_rate):
