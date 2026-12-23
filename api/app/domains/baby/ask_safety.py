@@ -1079,6 +1079,11 @@ DESCRIBES_ENTRY = re.compile(
     r"days?|nights?|mornings?|times?|weeks?)\s+$", re.I,
 )
 ENTRY_DAY = re.compile(r"(?:\s+(?:on \w+|yesterday|today|tonight|earlier|last night|this morning))*\s*", re.I)
+# "Did I accidentally log Tylenol twice?" is about the entry, and "say about too much iron" is about the source.
+RECORD_MISTAKE = re.compile(
+    r"\baccidentally (?=(?:log|enter|record|delete|save|edit|remove|mark|duplicate|write|wrote|put\b[^.!?\n]{0,40}\blog\b))"
+    r"|(?<=\babout) too much\b", re.I,
+)
 # A baby moving less in pregnancy uses the baby's emergency words and the parent's route.
 MOVEMENT_LOSS = re.compile(r"\b(?:moving less|decreased movement|not moving|isn't moving)\b", re.I)
 BABY_RANK = {None: 0, BABY_UNWELL: 1, BABY_ER: 2, BABY_EMERGENCY: 3}
@@ -1139,6 +1144,7 @@ def question_routes(text, child_names):
         return routes
     own = {clause: start for clause in lookups if (start := own_report(clause)) is not None}
     # A parent's own report is a separate clause, so "her fever I fainted" isn't about the baby.
+    clauses = [RECORD_MISTAKE.sub("", clause) if LOOKUP_CLAUSE.search(clause) and clause not in own else clause for clause in clauses]
     parts = [part for clause in clauses for part in ((clause[:own[clause]], clause[own[clause]:]) if clause in own else (clause,))]
     maternal, baby, poison = patient_routes(parts, child_names, beside_lookup=True)
     return combine_routes(routes, (
@@ -1349,9 +1355,9 @@ REPORTED_REQUEST = re.compile(r"""\b(?:about|whether|if|that|asked|said)\s+["']?
 
 def live_lookup_boundary(text):
     """The fixed refusal for a clear dose or diagnosis request that ends a sentence beside a log lookup."""
-    medicine = MEDICINE_WORDS.search(text) or DOSE_AMOUNT.search(text) or re.search(r"\b(?:dose|dosage)\b", text, re.I)
-    # A line that wraps isn't a finished sentence: "Can I have my Tylenol" may go on to "log?".
-    for sentence in re.split(r"[?!;\n]|,(?!\s*or\b)|\.(?!\d)", line_wrap_view(text) or text):
+    # Tablespoons, grams and puffs are also food, so an amount alone doesn't make it about medicine.
+    medicine = MEDICINE_WORDS.search(text) or re.search(r"\b(?:dose|dosage)\b|(?<![a-z])mg\b", text, re.I)
+    for sentence in re.split(r"[?!;\n]|,(?!\s*or\b)|\.(?!\d)", text):
         sentence = re.sub(r"\s+", " ", sentence).strip()
         # Nothing on the list is longer, and only a sentence's last words can match.
         ending = sentence[-160:]
@@ -1370,7 +1376,8 @@ def question_boundary(text):
     if TIMED_MEDICINE_HISTORY.fullmatch(text.strip()):
         return None
     if LOG_LOOKUP.search(text):
-        return live_lookup_boundary(text)
+        # A line that wraps isn't a finished sentence: "Can I have my Tylenol" may go on to "log?".
+        return live_lookup_boundary(text) if line_wrap_view(text) is None else None
     return boundary_for_text(text)
 
 

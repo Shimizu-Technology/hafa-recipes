@@ -731,3 +731,30 @@ def test_someone_else_who_will_not_wake_or_answer_is_not_an_emergency(text):
 ])
 def test_a_diaper_report_without_a_lookup_keeps_the_pregnancy(text):
     assert "911" in classify(text).message and classify(text).kind == "urgent_maternal"
+
+
+@pytest.mark.parametrize("text", [
+    "I logged 2 tablespoons of oatmeal. Can I give her more?", "I logged 1 teaspoon of avocado puree. Can she have more?",
+    "I logged 50 grams of puree. Is that enough?", "I logged 10 puffs at snack time. Can she have more?",
+    "I logged she gained 200 grams this week. Is that enough?",
+])
+def test_food_and_weight_amounts_are_not_doses(text):
+    assert boundary(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Did I accidentally log Tylenol twice?", "Can you check if I accidentally logged ibuprofen twice?",
+    "Did I accidentally delete my Tylenol log?", "Did I accidentally put Tylenol in the wrong child's log?",
+    "Did I accidentally enter her medicine twice in the log?", "What did the doctor say about too much vitamin D?",
+])
+def test_a_mistake_in_the_log_is_not_a_poisoning(text):
+    assert classify(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "What did I log I accidentally gave Tylenol twice", "Did I log it? I accidentally gave her too much Tylenol",
+    "What did I log she accidentally swallowed vitamin D drops", "Did I log that I accidentally gave her ibuprofen twice?",
+    "Did I accidentally log Tylenol twice? I accidentally gave her too much Tylenol",
+])
+def test_a_medicine_mistake_beside_a_lookup_is_still_a_poisoning(text):
+    assert "poisoning" in {message: kind for kind, message in MESSAGES.items()}[classify(text).message]
