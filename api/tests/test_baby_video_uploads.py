@@ -97,6 +97,33 @@ async def run_cleanups():
 
 
 @needs_database
+async def test_bootstrap_advertises_videos_only_when_start_can_use_storage(baby_api, family, monkeypatch, tmp_path):
+    c, headers = baby_api.client, records.headers(family)
+    monkeypatch.setattr(storage, "local_root", lambda: tmp_path)
+
+    async def available():
+        response = await c.get(API + "/bootstrap", headers=headers)
+        assert response.status_code == 200
+        return response.json()["video_uploads_available"]
+
+    assert await available() is False
+    baby_api.settings.baby_video_uploads_enabled = True
+    assert await available() is False
+    async with baby_api.engine.begin() as db:
+        for ddl in migration.DDL:
+            await db.execute(text(ddl))
+    assert await available() is True
+    with monkeypatch.context() as unavailable:
+        unavailable.setattr(storage, "available", lambda: False)
+        assert await available() is False
+    async with baby_api.sessions() as db:
+        member = await db.get(BabyMembership, "owner")
+        member.status = "deleted"
+        await db.commit()
+    assert await available() is False
+
+
+@needs_database
 async def test_a_clip_survives_an_interruption_and_goes_on_a_milestone(baby_api, family, videos_on):
     c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
     video = await start(c, mine)

@@ -14,6 +14,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.orm import aliased
 
+from app.domains.baby import storage
 from app.domains.baby.access import (
     CAREGIVER_KINDS,
     HIDDEN_PHOTO_KINDS,
@@ -200,6 +201,7 @@ from app.domains.baby.trash import router as trash_router
 from app.domains.baby.videos import fill_sizes
 from app.domains.baby.videos import local_router as videos_local_router
 from app.domains.baby.videos import router as videos_router
+from app.domains.baby.videos import uploads_enabled as video_uploads_enabled
 from app.domains.baby.viewer_revisions import before as before_change
 from app.domains.baby.viewer_revisions import check as check_revision
 from app.domains.baby.viewer_revisions import hidden_removal_viewers, record_change, translated
@@ -748,6 +750,7 @@ async def bootstrap_state(user, db, *, create, request):
         # there, so an older API turns its save down instead of dropping part of it.
         "care_contacts": contacts.body(),
         "visit_import_available": True,
+        "video_uploads_available": member.status == "active" and await video_uploads_enabled(db) and storage.available(),
         "children": [child_response(row, access, today) for row in children],
         "generation": member.generation,
         "active": member.status == "active",
