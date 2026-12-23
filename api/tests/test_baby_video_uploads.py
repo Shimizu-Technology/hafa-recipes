@@ -113,7 +113,13 @@ async def test_bootstrap_advertises_videos_only_when_start_can_use_storage(baby_
         for ddl in migration.DDL:
             await db.execute(text(ddl))
     assert await available() is True
-    monkeypatch.setattr(storage, "available", lambda: False)
+    with monkeypatch.context() as unavailable:
+        unavailable.setattr(storage, "available", lambda: False)
+        assert await available() is False
+    async with baby_api.sessions() as db:
+        member = await db.get(BabyMembership, "owner")
+        member.status = "deleted"
+        await db.commit()
     assert await available() is False
 
 
