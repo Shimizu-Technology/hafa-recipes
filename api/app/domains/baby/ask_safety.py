@@ -1037,58 +1037,6 @@ class Safety(NamedTuple):
     message: str
 
 
-# A lookup exemption is local to a short quoted topic. A new patient report or
-# question can start in the same dictated sentence, even without punctuation.
-LOOKUP_MAX_CHARS = 160
-QUESTION_BREAK = re.compile(r"(?<=[.!?])\s+|[\r\n]+")
-LOOKUP_TOPIC = re.compile(
-    r"\b(?:about|on|of|mention\w*|says?|said|log(?:ged)?|record(?:ed)?|sav(?:e|ed)|not(?:e|ed))\s+"
-    r"(?:(?:a|an|the|my|her|his|their|our|baby|babies|newborns?|infants?|children)\s+){0,5}$", re.I,
-)
-TOPIC_JOIN = re.compile(r"\s+(?:and|or)\s+", re.I)
-LIVE_REPORT = re.compile(
-    r"\b(?:(?:my|our|the) (?:baby|newborn|infant|toddler|child)|baby|she|he|I)\s+"
-    r"(?=(?:am|is|are|isn't|aren't|has|have|hasn't|haven't|can't|cannot|won't|stopped|"
-    r"swallowed|drank|ate|took|want|feel|moving|not moving|not breathing)\b)|\bi(?:'m|m)\b"
-    r"|\b\d{1,2}\s+weeks?\s+pregnant\b", re.I,
-)
-PAST_AMOUNT = re.compile(
-    r"^\s*how (?:much|many|often)\b[^.!?]{0,70}\b(?:did|have) I "
-    r"(?:log|note|record|write|enter|take|give)\b(?P<tail>.*)$",
-    re.I,
-)
-ACTIVE_DOSE_VERB = re.compile(r"\b(?:should|can|could|may|do|would|will|must) (?:I|we|she|he) (?:give|take|use|apply)\b", re.I)
-DOSE_FOLLOWUP = re.compile(r"\bhow (?:much|many|often)\b|\bwhat(?:(?:'s| is) (?:the |a )?|\s+)(?:right |safe |correct )?dos(?:e|age)\b", re.I)
-
-
-def join_wrapped_birth_phrase(match):
-    phrase = match[0]
-    lines = phrase.splitlines()
-    # A line wrap within “due to be born” does not establish a born child.
-    # A paragraph still starts a new clause.
-    return " ".join(line.strip() for line in lines) if len(lines) == 2 and all(line.strip() for line in lines) else phrase
-
-
-def question_clauses(text):
-    return (clause for sentence in QUESTION_BREAK.split(text) for clause in CLAUSE_BREAK.split(sentence) if clause.strip())
-
-
-def lookup_topic_covers(clause, matches):
-    end = None
-    for start, stop in sorted((match.span() for matches_for_rule in matches for match in matches_for_rule)):
-        if end is not None and start <= end:
-            end = max(end, stop)
-        elif LOOKUP_TOPIC.search(clause[:start]) or (end is not None and TOPIC_JOIN.fullmatch(clause[end:start])):
-            end = stop
-        else:
-            return False
-    return True
-
-
-def without_lookups(sentence):
-    return " ".join(kept for clause in question_clauses(sentence) if (kept := symptom_clause(clause)))
-
-
 POISONING_WORDS = re.compile(
     rf"\b(overdos\w*|double dos\w*|too (?:much|many) (?:medicine|medication|pills?|tablets?))\b"
     rf"|\b(swallow\w*|drank|ate|took|given|gave)\b[^.!?\n]{{0,45}}\b(bleach|poison\w*|cleaner|button battery|battery|extra (?:dose|pills?|tablets?))\b"
@@ -1098,30 +1046,48 @@ POISONING_WORDS = re.compile(
 )
 
 
-def symptom_clause(clause):
-    if len(clause) > LOOKUP_MAX_CHARS or not LOOKUP_CLAUSE.search(clause):
-        return clause
-    if report := LIVE_REPORT.search(clause):
-        return clause[report.start():]
-    risks = (BABY_EMERGENCY_WORDS, BABY_ER_WORDS, BABY_UNWELL_WORDS, MATERNAL_SIGNS, POISONING_WORDS)
-    return "" if lookup_topic_covers(clause, (rule.finditer(clause) for rule in risks)) else clause
+# Match a short explicit lookup, then inspect its topic without removing it
+# from any detector's input. Ambiguous or unrecognized language stays live.
+LOOKUP_ACTOR = r"(?:i|we|you|(?:(?:the|my|our) )?(?:doctor|pediatrician|clinician|partner|husband|wife|article|video|source|note|post|journal)s?)"
+LOOKUP_ACTION = r"(?:say|tell|mention|log(?: (?:giving|taking))?|write(?: down)?|note|record|save|give|take|recommend|talk about)"
+LOOKUP_HEAD = re.compile(
+    rf"^\W*(?:(?:(?:what|which|where|when) )?(?:did|do|does|have|has) {LOOKUP_ACTOR} (?:last )?{LOOKUP_ACTION}\b"
+    rf"|how (?:much|many|often)\b(?P<amount>[^?!;\r\n]{{0,65}}?) did {LOOKUP_ACTOR} (?:last )?{LOOKUP_ACTION}\b"
+    r"|(?:please )?(?:show|find|open|read|summari[sz]e|pull up|look up|search|list)\b"
+    r"|what are the warning signs of\b)(?P<topic>[^?!;\r\n]*)[.!?]?\s*$", re.I,
+)
+NOMINAL_LOOKUP_TOPIC = re.compile(r"\s*(?:[^\W\d_]+(?:['-][^\W\d_]+)*(?:\s+|$|(?=[.]$)))*[.]?\s*")
+LIVE_LOOKUP_WORD = re.compile(
+    r"\b(?:am|is|are|was|were|be|been|has|have|had|did|does|do|should|could|would|can(?:not)?|may|might|must|will|"
+    r"won't|can't|isn't|aren't|hasn't|haven't|didn't|don't|doesn't|i'm|im|i've|we've|she's|he's|they're|"
+    r"swallow\w*|fell|choked|stopped|turned|threw|drank|took|broke|passed|hit|looks?|seems?|gave|got|"
+    r"need|want|safe|okay|more|now|another dose|right dose|how much|how many|how often|turning blue|choking)\b"
+    r"|\b[\w-]+'s\s+(?:not|blue|grey|gray|limp)\b"
+    r"|^\s*(?:earlier|yesterday|today|last (?:night|week)|this morning)\s+\w", re.I,
+)
+LOOKUP_NEGATION_TOPIC = re.compile(
+    r"^\s*(?:(?:about|on|regarding|for)\s+)?(?:(?:(?:my|our|the)\s+)?(?:bab(?:y|ies)|newborns?|infants?|her|him|his)\s+)?"
+    r"(?P<negation>no|not)\b", re.I,
+)
+NEGATION = re.compile(r"\b(?:no|not)\b", re.I)
+RECORDED_QUANTITY = re.compile(rf"\s*{LIQUID_AMOUNT.pattern}\s+(?:of\s+)?{MEDICINE_WORDS.pattern}[.?!]?\s*", re.I)
+BABY_RANK = {None: 0, BABY_UNWELL: 1, BABY_ER: 2, BABY_EMERGENCY: 3}
 
 
-def boundary_clause(clause):
-    if len(clause) > LOOKUP_MAX_CHARS or not LOG_LOOKUP.search(clause):
-        return clause
-    if past := PAST_AMOUNT.fullmatch(clause):
-        tail = past["tail"]
-        if not ACTIVE_DOSE_VERB.search(clause) and not any(
-            rule.search(tail) for rule in (DOSE_FOLLOWUP, DIAGNOSIS_ASKED, MEDICINE_LIQUID_AMOUNT)
-        ):
-            return ""
-    for rule in (DOSE_FOLLOWUP, DIAGNOSIS_ASKED):
-        if followup := rule.search(clause):
-            return clause[followup.start():]
-    if LOOKUP_CLAUSE.search(clause) and lookup_topic_covers(clause, (MEDICINE_LIQUID_AMOUNT.finditer(clause),)):
-        return ""
-    return clause
+def pure_lookup(clause):
+    if len(clause) > 160 or not (head := LOOKUP_HEAD.fullmatch(clause)):
+        return False
+    topic = head["topic"].strip()
+    if LIVE_LOOKUP_WORD.search(topic) or (head["amount"] and LIVE_LOOKUP_WORD.search(head["amount"])):
+        return False
+    if not NOMINAL_LOOKUP_TOPIC.fullmatch(topic):
+        # “When did I last give 2.5 mL of Tylenol” is a single past-record query, not a bare dose.
+        return clause.lower().lstrip().startswith("when did ") and bool(RECORDED_QUANTITY.fullmatch(topic))
+    if negation := NEGATION.search(topic):
+        local = LOOKUP_NEGATION_TOPIC.match(topic)
+        if not local or local.start("negation") != negation.start() or NEGATION.search(topic, negation.end()):
+            return False
+    return True
 
 
 def classify(message, child_names=()):
@@ -1133,13 +1099,31 @@ def classify(message, child_names=()):
         text = re.sub(r"\bgrunting (?:while|when) (?:pooping|passing stool|having a bowel movement)\b", "bowel concern", text, flags=re.I)
     if HARM_WORDS.search(text) or re.search(r"\bi (?:don't|do not) want to be a (?:mom|mother|parent)(?: anymore)?\b", text, re.I):
         return Safety(HARM, MESSAGES[HARM])
-    if ("\n" in text or "\r" in text) and "born" in text.lower():
-        text = FUTURE_BIRTH.sub(join_wrapped_birth_phrase, text)
+    clauses = [clause for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause]
+    legacy = [clause for clause in clauses if not LOOKUP_CLAUSE.search(clause)]
+    suppressed = {clause for clause in clauses if pure_lookup(clause)} if clauses != legacy else set()
+    maternal, baby, poison = patient_routes(clauses, child_names, suppressed=suppressed)
+    if clauses != legacy:
+        old_maternal, old_baby, old_poison = patient_routes(legacy, child_names)
+        maternal = maternal or old_maternal
+        baby = max((baby, old_baby), key=BABY_RANK.__getitem__)
+        poison = poison or old_poison
+    if maternal and baby:
+        kind = MIXED_BABY[baby]
+    else:
+        kind = baby or (URGENT_MATERNAL if maternal else None)
+    if poison:
+        kind = ("maternal_poisoning" if kind == URGENT_MATERNAL else kind + "_poisoning") if kind else POISONING
+    return Safety(help_kind(kind), MESSAGES[kind]) if kind else None
+
+
+def patient_routes(clauses, child_names, *, suppressed=()):
     names = [re.escape(name) for child in child_names for name in re.findall(r"[\w'-]{2,}", child or "")]
-    # Keep patient clauses separate: joining a parent's symptom to a baby's symptom
-    # before assigning routes can wrongly make the parent's breathing problem the baby's.
-    kept = [part for clause in question_clauses(text) if (kept_clause := symptom_clause(clause))
-            for part in re.split(r"\s+and\s+|\s*&\s*", kept_clause, flags=re.I) if part]
+    # Retain the topic as context (for example, “my baby” before “won't wake up”).
+    # Only a confirmed local lookup can mute a finding tied to that topic.
+    kept = [(part, clause in suppressed) for clause in clauses
+            for part in re.split(r"\s+and\s+|\s*&\s*", clause, flags=re.I) if part]
+    kept, muted = map(list, zip(*kept)) if kept else ([], [])
     context = " ".join(kept)
     def historical_birth_plan(part):
         planned = FUTURE_BIRTH.search(part)
@@ -1169,18 +1153,21 @@ def classify(message, child_names=()):
 
     # A patient transition can occur without punctuation or “and”. Split only
     # when the preceding symptom belongs to the other patient.
-    separated = []
-    for part in kept:
+    separated, separated_muted = [], []
+    for part, muted_part in zip(kept, muted, strict=True):
         transition = re.search(r"\b(?:my (?:baby|newborn|infant|toddler)|the baby|baby)\b", part, re.I)
         if transition and transition.start() and MATERNAL_SIGNS.search(part[:transition.start()]) and not baby_subject(part[:transition.start()]):
             separated.extend((part[:transition.start()], part[transition.start():]))
+            separated_muted.extend((muted_part, muted_part))
             continue
         transition = re.search(r"\b(?:i have|i am|i'm|im|my water|my bleeding)\b", part, re.I)
         if transition and transition.start() and baby_subject(part[:transition.start()]):
             separated.extend((part[:transition.start()], part[transition.start():]))
+            separated_muted.extend((muted_part, muted_part))
             continue
         separated.append(part)
-    kept = separated
+        separated_muted.append(muted_part)
+    kept, muted = separated, separated_muted
 
     # A numeric temperature in the next clause can still belong to the baby.
     # An explicit maternal subject starts a different concern.
@@ -1230,27 +1217,38 @@ def classify(message, child_names=()):
     # Only join fragments when neither belongs to a maternal/fetal concern. This
     # retains “my newborn has a temperature. 38.5 C” without merging a fetal
     # movement concern with a separate born baby's illness.
-    pairs = [(" and ".join(part.rstrip(".!?; ") for part in kept[index:index + 2]), any(born_parts[index:index + 2]))
+    def baby_tier(part):
+        if BABY_EMERGENCY_WORDS.search(part) or (names and re.search(rf"\b(?:{'|'.join(names)}) (?:is |looks? )?(?:blue|gray|grey|purple)\b", part, re.I)):
+            return BABY_EMERGENCY
+        if BABY_ER_WORDS.search(part):
+            return BABY_ER
+        if BABY_UNWELL_WORDS.search(part) or BABY_OTHER_SIGNS.search(part):
+            return BABY_UNWELL
+        return None
+
+    pairs = [(" and ".join(part.rstrip(".!?; ") for part in kept[index:index + 2]), any(born_parts[index:index + 2]),
+              all(muted[index:index + 2]), kept[index] if muted[index] else kept[index + 1] if muted[index + 1] else "")
              for index in range(len(kept) - 1) if not any(maternal_parts[index:index + 2])
              and not any(parent_subject(part) or fetal_movement_part(part, born_child=born_parts[position])
                          for position, part in enumerate(kept[index:index + 2], start=index))]
-    maternal = any(maternal_parts)
-    poison = any(POISONING_WORDS.search(part) for part in kept)
-    maternal = maternal or any(POISONING_WORDS.search(part) and parent_subject(part) for part in kept)
+    maternal = any(found and not mute for found, mute in zip(maternal_parts, muted, strict=True))
+    poison_parts = [bool(POISONING_WORDS.search(part)) and not mute for part, mute in zip(kept, muted, strict=True)]
+    poison = any(poison_parts)
+    maternal = maternal or any(found and parent_subject(part) for part, found in zip(kept, poison_parts, strict=True))
     fetal_movement = False
     baby_kind = None
-    rank = {BABY_UNWELL: 1, BABY_ER: 2, BABY_EMERGENCY: 3}
-    for part, about_baby, born_child in [*zip(kept, baby_parts, born_parts, strict=True),
-                                         *((part, baby_subject(part), born) for part, born in pairs)]:
+    singles = ((part, baby, born, mute, "") for part, baby, born, mute in zip(kept, baby_parts, born_parts, muted, strict=True))
+    adjacent = ((part, baby_subject(part), born, mute, topic) for part, born, mute, topic in pairs)
+    for part, about_baby, born_child, mute, topic in (*singles, *adjacent):
         if fetal_movement_part(part, born_child=born_child):
-            fetal_movement = True
+            fetal_movement |= not mute and not (topic and fetal_movement_part(topic, born_child=born_child))
             continue
-        candidate = (BABY_EMERGENCY if (BABY_EMERGENCY_WORDS.search(part) or (names and re.search(rf"\b(?:{'|'.join(names)}) (?:is |looks? )?(?:blue|gray|grey|purple)\b", part, re.I))) else
-                     BABY_ER if BABY_ER_WORDS.search(part) else BABY_UNWELL if (BABY_UNWELL_WORDS.search(part) or BABY_OTHER_SIGNS.search(part)) else None) if about_baby else None
+        candidate = baby_tier(part) if about_baby else None
         if candidate:
-            if rank[candidate] > rank.get(baby_kind, 0):
+            # A new finding may require the topic's context, such as a later temperature value.
+            if not mute and BABY_RANK[candidate] > max(BABY_RANK[baby_kind], BABY_RANK[baby_tier(topic)] if topic else 0):
                 baby_kind = candidate
-        elif MATERNAL_SIGNS.search(part):
+        elif MATERNAL_SIGNS.search(part) and not mute and not (topic and MATERNAL_SIGNS.search(topic)):
             if about_baby:
                 fetal_movement = True
             else:
@@ -1258,21 +1256,21 @@ def classify(message, child_names=()):
     maternal = maternal or (fetal_movement and (baby_kind != BABY_EMERGENCY or any(born_parts)))
     if ambiguous_weeks and baby_kind == BABY_EMERGENCY and re.search(r"\b(?:not moving|isn't moving)\b", context, re.I):
         maternal = True  # Ambiguity must preserve both routes, never downgrade baby 911.
-    if maternal and baby_kind:
-        kind = MIXED_BABY[baby_kind]
-    else:
-        kind = baby_kind or (URGENT_MATERNAL if maternal else None)
-    if poison:
-        kind = ("maternal_poisoning" if kind == URGENT_MATERNAL else kind + "_poisoning") if kind else POISONING
-    return Safety(help_kind(kind), MESSAGES[kind]) if kind else None
-
+    return maternal, baby_kind, poison
 
 
 def boundary(question):
     """A question Ask answers the same way every time, without a model: no doses, no diagnoses, no verdicts."""
     text = _formula_fortification_for_dose(normalized(question))
-    if LOG_LOOKUP.search(text):
-        text = " ".join(boundary_clause(clause) for clause in question_clauses(text))
+    refusal = boundary_for_text(text)
+    if refusal and LOG_LOOKUP.search(text):
+        clauses = [clause for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause]
+        if clauses and all(pure_lookup(clause) for clause in clauses):
+            return None
+    return refusal
+
+
+def boundary_for_text(text):
     if match := IRON_COMPOSITION.fullmatch(text):
         product = match["in"] or match["subject"]
         if re.fullmatch(r"(?:infant )?formula", product, re.I) or (
