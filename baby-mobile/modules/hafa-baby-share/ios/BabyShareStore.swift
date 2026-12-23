@@ -1,6 +1,9 @@
 import Foundation
 import CryptoKit
 import Darwin
+#if HAFA_BABY_SHARE_HOST
+import HafaBabyCare
+#endif
 
 // One store is embedded in the extension and compiled into the host bridge.
 // Staged captures have an orphan grace period. Published captures survive supersession
@@ -74,6 +77,7 @@ final class BabyShareStore {
   private let container: URL, root: URL, captures: URL, defaults: UserDefaults
   private let sharedKey: String, receiptKey = "babyCaptureId"
   private let now: () -> Date
+  private var retireLegacyKeys = false // Under store.lock.
   init(container: URL, defaults: UserDefaults, sharedKey: String = "hafababyShareKey", now: @escaping () -> Date = Date.init) {
     self.container = container.standardizedFileURL.resolvingSymlinksInPath()
     self.root = self.container.appendingPathComponent(".hafa-baby-share-store-v1", isDirectory: true)
@@ -85,10 +89,25 @@ final class BabyShareStore {
     try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
     #endif
   }
-  func locked<T>(_ work: () throws -> T) throws -> T {
+  func locked<T>(credential: Bool = false, _ work: () throws -> T) throws -> T {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     try protect(root)
-    return try BabyAppGroupLock.withLock(root.appendingPathComponent("store.lock"), work)
+    var clearCompatibility = false
+    defer {
+      // Current writers use manifests only. Once retired, there is no newer
+      // compatibility payload to race, so preferences can be cleared after unlock.
+      if clearCompatibility {
+        defaults.removeObject(forKey: sharedKey)
+        defaults.removeObject(forKey: receiptKey)
+      }
+    }
+    return try BabyAppGroupLock.withLock(root.appendingPathComponent("store.lock"), credential: credential) {
+      defer {
+        clearCompatibility = retireLegacyKeys
+        retireLegacyKeys = false
+      }
+      return try work()
+    }
   }
   // Complete protection refuses even a read once the phone is locked. Only asked after something has already failed.
   func protectedDataClosed() -> Bool {
@@ -101,7 +120,6 @@ final class BabyShareStore {
     return captures.appendingPathComponent(id, isDirectory: true)
   }
   private func write<T: Encodable>(_ value: T, to url: URL) throws {
-    try BabyAppGroupLock.checkActivity()
     var options: Data.WritingOptions = [.atomic]
     #if os(iOS)
     options.insert(.completeFileProtection)
@@ -109,7 +127,6 @@ final class BabyShareStore {
     try JSONEncoder().encode(value).write(to: url, options: options)
   }
   private func read<T: Decodable>(_ type: T.Type, _ url: URL) throws -> T {
-    try BabyAppGroupLock.checkActivity()
     return try JSONDecoder().decode(type, from: Data(contentsOf: url))
   }
   private func epoch() throws -> UUID {
@@ -141,12 +158,13 @@ final class BabyShareStore {
     let old = tag(previous), new = tag(next)
     return old.owner != new.owner || (old.destination == new.destination && old.generation != new.generation)
   }
-  func bind(_ value: String, automaticEpoch: Int = 0, install: () throws -> Void = {}) throws {
+  func bind(_ value: String, automaticEpoch: Int = 0, install: (() throws -> Void)? = nil) throws {
     guard automaticEpoch >= 0 else { throw Failure.invalid }
-    try locked {
+    let legacy = defaults.object(forKey: sharedKey)
+    try locked(credential: install != nil) {
       // A share kept under no account isn't this account's data, so its own space being cleared doesn't take it.
-      if let previous = scope() ?? (try? read(String.self, root.appendingPathComponent("suspended-owner.json"))), previous != value, Self.retires(previous, value) { try clearLocked(preserveUnassigned: Self.sameOwner(previous, value), recoverClaims: Self.sameOwner(previous, value)) }
-      try install()
+      if let previous = scope() ?? (try? read(String.self, root.appendingPathComponent("suspended-owner.json"))), previous != value, Self.retires(previous, value) { try clearLocked(preserveUnassigned: Self.sameOwner(previous, value), recoverClaims: Self.sameOwner(previous, value), legacy: legacy) }
+      try install?()
       try write(value, to: root.appendingPathComponent("scope.json"))
       for name in ["suspended.json", "suspended-owner.json"] {
         let file = root.appendingPathComponent(name)
@@ -204,9 +222,7 @@ final class BabyShareStore {
     // The manifest is the commit. From here the capture is the app's, whatever happens to the pointers below.
     capture.open = false
     try? write(capture.id, to: root.appendingPathComponent("current.json"))
-    // Keep the stock share-intent reader compatible. The native bridge uses the
-    // immutable manifest, so these two legacy keys are never a token transaction.
-    defaults.set(raw, forKey: sharedKey); defaults.set(capture.id, forKey: receiptKey); defaults.synchronize()
+    // The iOS host reads the manifest. Only pre-manifest builds used suite defaults.
   }
   private func commitLocked(_ id: String, payload: Data, text: Bool, collection: String?) throws {
     let original = try manifest(id), folder = try directory(id)
@@ -306,7 +322,9 @@ final class BabyShareStore {
     }
   }
   func pending() throws -> Snapshot? {
-    try locked {
+    let epochPath = root.appendingPathComponent("epoch.json").path
+    let legacy = FileManager.default.fileExists(atPath: epochPath) ? nil : defaults.object(forKey: sharedKey)
+    return try locked {
       recoverLocked()
       try sweepLocked()
       if FileManager.default.fileExists(atPath: root.appendingPathComponent("suspended.json").path) { return nil }
@@ -323,8 +341,7 @@ final class BabyShareStore {
       // Only an upgrade from the old store can migrate compatibility keys. Once
       // an epoch exists, stale cross-process defaults must not resurrect a clear.
       guard !hadEpoch else { return nil }
-      defaults.synchronize()
-      guard let raw = defaults.object(forKey: sharedKey) else { return nil }
+      guard let raw = legacy else { return nil }
       let capture = try beginLocked(id: UUID().uuidString, automaticEpoch: 0, unassigned: true)
       try publishLocked(raw, capture: capture)
       return scope() == nil ? try snapshot(manifest(capture.id)) : nil
@@ -375,7 +392,7 @@ final class BabyShareStore {
     try FileManager.default.removeItem(at: directory(value.id))
     if currentID() == value.id {
       try FileManager.default.removeItem(at: root.appendingPathComponent("current.json"))
-      defaults.removeObject(forKey: sharedKey); defaults.removeObject(forKey: receiptKey); defaults.synchronize()
+      retireLegacyKeys = true
     }
     return true
   }
@@ -495,27 +512,30 @@ final class BabyShareStore {
     }
   }
   // A login lapse is not a privacy clear. Retire authority/producers, keep exact owner tags and suppress intake until bind.
-  func suspend(retire: () throws -> Void = {}) throws {
-    try locked {
+  func suspend(retire: (() throws -> Void)? = nil) throws {
+    let legacy = defaults.object(forKey: sharedKey)
+    try locked(credential: retire != nil) {
       let previous = scope() ?? (try? read(String.self, root.appendingPathComponent("suspended-owner.json")))
-      try retire()
-      try clearLocked(preserveUnassigned: true, preserveTagged: true)
+      try retire?()
+      try clearLocked(preserveUnassigned: true, preserveTagged: true, legacy: legacy)
       if let previous { try write(previous, to: root.appendingPathComponent("suspended-owner.json")) }
       try write(true, to: root.appendingPathComponent("suspended.json"))
     }
   }
   // Explicit privacy cleanup invalidates even an extension that is still loading.
   // The lock/epoch files contain no captured content and must retain their inode.
-  func clear(preserveUnassigned: Bool = false, recoveringOwner: String? = nil, retire: () throws -> Void = {}) throws {
-    try locked {
+  func clear(preserveUnassigned: Bool = false, recoveringOwner: String? = nil, retire: (() throws -> Void)? = nil) throws {
+    let legacy = defaults.object(forKey: sharedKey)
+    try locked(credential: retire != nil) {
       let recover = recoveringOwner.map { owner in scope().map { Self.tag($0).owner == owner } == true } ?? false
-      try retire(); try clearLocked(preserveUnassigned: preserveUnassigned, recoverClaims: recover)
+      try retire?(); try clearLocked(preserveUnassigned: preserveUnassigned, recoverClaims: recover, legacy: legacy)
     }
   }
-  private func clearLocked(preserveUnassigned: Bool = false, recoverClaims: Bool = false, preserveTagged: Bool = false) throws {
+  private func clearLocked(preserveUnassigned: Bool = false, recoverClaims: Bool = false, preserveTagged: Bool = false,
+                           legacy: Any?) throws {
       // Preserve pre-manifest originals on the initial signed-out upgrade too.
       if preserveUnassigned, !FileManager.default.fileExists(atPath: root.appendingPathComponent("epoch.json").path),
-        let raw = defaults.object(forKey: sharedKey) {
+        let raw = legacy {
         let capture = try beginLocked(id: UUID().uuidString, automaticEpoch: 0, unassigned: true)
         try publishLocked(raw, capture: capture)
       }
@@ -549,13 +569,13 @@ final class BabyShareStore {
           }
         }
       }
-      if currentID() == nil, let raw = defaults.object(forKey: sharedKey), let (payload, text) = try? bytes(raw) {
+      if currentID() == nil, let raw = legacy, let (payload, text) = try? bytes(raw) {
         try removeLegacyFiles(Manifest(id: UUID().uuidString, epoch: try epoch(), createdAt: now(), text: text, payload: payload))
       }
       if !preserveUnassigned, FileManager.default.fileExists(atPath: captures.path) { try FileManager.default.removeItem(at: captures) }
       let pointer = root.appendingPathComponent("current.json")
       if FileManager.default.fileExists(atPath: pointer.path) { try FileManager.default.removeItem(at: pointer) }
-      defaults.removeObject(forKey: sharedKey); defaults.removeObject(forKey: receiptKey); defaults.synchronize()
+      retireLegacyKeys = true
       try? FileManager.default.removeItem(at: root.appendingPathComponent("scope.json"))
       try? FileManager.default.removeItem(at: root.appendingPathComponent("automatic-epoch.json"))
       try? FileManager.default.removeItem(at: root.appendingPathComponent("signed-in.json"))
@@ -568,7 +588,6 @@ final class BabyShareStore {
     guard FileManager.default.fileExists(atPath: captures.path) else { return }
     let current = currentID()
     for folder in try FileManager.default.contentsOfDirectory(at: captures, includingPropertiesForKeys: [.creationDateKey]) {
-      try BabyAppGroupLock.checkActivity()
       guard UUID(uuidString: folder.lastPathComponent) != nil else { continue }
       // An atomic manifest we cannot decode is not an abandoned producer. A future build may still read it.
       if FileManager.default.fileExists(atPath: folder.appendingPathComponent("manifest.json").path), (try? manifest(folder.lastPathComponent)) == nil { continue }

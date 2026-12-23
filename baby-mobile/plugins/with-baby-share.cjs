@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const plist = require("@expo/plist").default;
 const { createHash } = require("node:crypto");
-const lockSource = fs.readFileSync(path.join(__dirname, "../modules/hafa-baby-share/ios/BabyAppGroupLock.swift"), "utf8").trim();
+const lockSource = fs.readFileSync(path.join(__dirname, "../modules/hafa-baby-care/ios/BabyAppGroupLock.swift"), "utf8").trim();
 const storeSource = fs
   .readFileSync(path.join(__dirname, "../modules/hafa-baby-share/ios/BabyShareStore.swift"), "utf8")
   .trim();

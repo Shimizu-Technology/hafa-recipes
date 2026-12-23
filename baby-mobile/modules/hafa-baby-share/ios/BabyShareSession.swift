@@ -15,7 +15,6 @@ enum BabyShareSession {
     var query = try query(); query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: CFTypeRef?
-    try BabyAppGroupLock.checkActivity()
     let status = SecItemCopyMatching(query as CFDictionary, &result)
     if status == errSecItemNotFound { return nil }
     guard status == errSecSuccess, let data = result as? Data,
@@ -31,18 +30,24 @@ enum BabyShareSession {
     return SecItemCopyMatching(query as CFDictionary, nil) == errSecInteractionNotAllowed
   }
   static func write(_ value: [String: Any]?) throws {
-    var query = try query()
-    try BabyAppGroupLock.checkActivity()
-    let status = SecItemDelete(query as CFDictionary)
-    guard status == errSecSuccess || status == errSecItemNotFound else { throw BabyShareStore.Failure.unavailable }
-    // Her category names go with the credential, whenever it goes.
+    try replace(try query(), with: value)
     if value == nil { try writeCategories(nil) }
-    if let value {
-      query[kSecValueData as String] = try JSONSerialization.data(withJSONObject: value)
-      query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-      try BabyAppGroupLock.checkActivity()
-      guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw BabyShareStore.Failure.unavailable }
+  }
+
+  private static func replace(_ query: [String: Any], with value: [String: Any]?) throws {
+    guard let value else {
+      let status = SecItemDelete(query as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else { throw BabyShareStore.Failure.unavailable }
+      return
     }
+    let attributes: [String: Any] = [
+      kSecValueData as String: try JSONSerialization.data(withJSONObject: value),
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    ]
+    let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+    if status == errSecSuccess { return }
+    guard status == errSecItemNotFound,
+      SecItemAdd(query.merging(attributes) { $1 } as CFDictionary, nil) == errSecSuccess else { throw BabyShareStore.Failure.unavailable }
   }
   // The categories the app last listed for this credential's space, so the share sheet can offer them. Names and ids,
   // nothing in them. Kept beside the credential, under the same lock and protection, and only read for the same tag.
@@ -50,22 +55,15 @@ enum BabyShareSession {
     var query = try query(); query[kSecAttrAccount as String] = "categories"; return query
   }
   private static func writeCategories(_ value: [String: Any]?) throws {
-    var query = try categoryQuery()
-    try BabyAppGroupLock.checkActivity()
-    let status = SecItemDelete(query as CFDictionary)
-    guard status == errSecSuccess || status == errSecItemNotFound else { throw BabyShareStore.Failure.unavailable }
-    guard let value else { return }
-    query[kSecValueData as String] = try JSONSerialization.data(withJSONObject: value)
-    query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-    try BabyAppGroupLock.checkActivity()
-    guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw BabyShareStore.Failure.unavailable }
+    try replace(try categoryQuery(), with: value)
   }
   // Only for the credential that's here now: a list fetched for another space or account is dropped, not kept for later.
   static func publishCategories(storage: BabyShareStore, _ items: [[String: String]], owner: String, generation: Int, destination: String?) throws {
     let scope = destination.map { "\(owner):\(generation):\($0)" } ?? "\(owner):\(generation)"
     let rows = BabyShareCategories.clean(items)
-    try storage.locked {
-      guard try read()?["scope"] as? String == scope else { throw BabyShareStore.Failure.stale }
+    guard try read()?["scope"] as? String == scope else { throw BabyShareStore.Failure.stale }
+    try storage.locked(credential: true) {
+      guard storage.scope() == scope else { throw BabyShareStore.Failure.stale }
       try writeCategories(["scope": scope, "items": rows])
     }
   }
@@ -101,10 +99,11 @@ enum BabyShareSession {
     else { throw BabyShareStore.Failure.invalid }
     let scope = destination.map { "\(owner):\(generation):\($0)" } ?? "\(owner):\(generation)"
     try storage.bind(scope, automaticEpoch: automaticEpoch) {
+      let destinationChanged = storage.scope() != scope
       try write(["token": token, "base": base, "expires": expiry.timeIntervalSince1970,
         "scope": scope, "generation": generation, "auto_process_epoch": automaticEpoch])
       // Another destination's names go with its credential, even before the app lists the new one's.
-      if !BabyShareCategories.survives(readCategories(), binding: scope) { try writeCategories(nil) }
+      if destinationChanged { try writeCategories(nil) }
     }
   }
   static func disable(storage: BabyShareStore, preserveUnassigned: Bool = false, recoveringOwner: String? = nil) throws -> [String: Any]? {

@@ -41,7 +41,7 @@ const bridge = requireOptionalNativeModule<{
   flushPending(owner: string): Promise<CareFlushResult>;
   reconcileFeedActivities(desired: string): Promise<boolean>;
   registerFeedCards?(): void;
-  feedChanges?(owner: string): FeedChange[];
+  feedChanges?(owner: string, wait?: boolean): FeedChange[];
   feedTaps(): { record_id: string; action: string; queued: boolean }[];
   evictForeign(owner: string): { evicted: boolean; token?: string; failed?: boolean };
   purgeSpace(spaceId: string, keepGeneration: number | null, owner: string): number;
@@ -173,6 +173,7 @@ export interface FeedChange {
   record_id: string; space_id: string; child_id: string; generation: number;
   id: string; at: string; action: "switch" | "pause" | "resume"; side?: "left" | "right";
 }
-export function feedChanges(owner: string): FeedChange[] {
-  try { return bridge?.feedChanges?.(owner) ?? []; } catch { return []; }
+export function feedChanges(owner: string, wait = true): FeedChange[] | null {
+  if (!bridge) return [];
+  try { return bridge.feedChanges?.(owner, wait) ?? null; } catch { return null; }
 }

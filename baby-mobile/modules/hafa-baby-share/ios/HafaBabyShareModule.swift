@@ -52,7 +52,7 @@ public final class HafaBabyShareModule: Module {
       try await BabyShareSession.clear(storage: self.store(), preserveUnassigned: preserveUnassigned ?? false)
     }
     AsyncFunction("sessionOwner") { () throws -> String? in
-      try self.store().locked { try BabyShareSession.read()?["scope"] as? String }
+      try BabyShareSession.read()?["scope"] as? String
     }
     AsyncFunction("removalShareCount") { () throws -> Int in try self.safely { try self.store().removalCount() } }
     AsyncFunction("waitingShareCount") { () throws -> Int in try self.safely { try self.store().unassignedCount() } }
@@ -74,7 +74,7 @@ public final class HafaBabyShareModule: Module {
     }
     AsyncFunction("discardShare") { (token: String) throws -> Bool in try self.safely { try self.store().discard(token) } }
     AsyncFunction("installationId") { () throws -> String in
-      try self.store().locked {
+      try self.storageLock.withLock {
         guard let defaults = UserDefaults(suiteName: self.group) else { throw BabyShareStore.Failure.unavailable }
         let key = "baby.share.installation.v1"
         let id = defaults.string(forKey: key) ?? UUID().uuidString

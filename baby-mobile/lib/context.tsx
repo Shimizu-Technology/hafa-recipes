@@ -285,7 +285,6 @@ export function BabyProvider({ children }: PropsWithChildren) {
   // The care widgets' token and snapshot (care-widget.ts). The token is asked for as this account, for the widget's space.
   const careWidget = useMemo(() => createCareWidget({
     secret, account: binding, apiBase: configuration.apiBase, uuid: Crypto.randomUUID,
-    active: () => AppState.currentState === "active",
     issue: (installation, to) => api.request("/care/credentials", "POST", { installation_id: installation, child_id: to.child_id }, { generation: to.generation, space_id: to.space_id }),
     revoke: (installation) => api.request(`/care/credentials/${encodeURIComponent(installation)}`, "DELETE"),
   }), [binding, api]),
@@ -506,7 +505,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   function widgetsInactive() {
     if (storageReady.current && !reauthenticating.current)
       void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
-        () => current() && !closing.current && !deleting.current, new Date(), true);
+        () => current() && !closing.current && !deleting.current, new Date());
   }
   function noteFailure(e: unknown) {
     if (!current() || reauthenticating.current) return;
@@ -864,7 +863,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       offlineRef.current ||
       !current() ||
       !onlineRef.current ||
-      (AppState.currentState !== "active" && !leavingNow)
+      (AppState.currentState === "background" && !leavingNow)
     )
       return;
     if (!ref.current.bootstrap) {
@@ -1508,9 +1507,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       // Whatever this pass merged, a family lost or a generation moved on included, the widgets follow it. A pass whose
       // bootstrap failed publishes nothing from the cache, and the widget's snapshot ages out instead.
-      if (confirmedAt && current() && !closing.current && !deleting.current && !reauthenticating.current && storageReady.current)
-        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
-          () => current() && !closing.current && !deleting.current, confirmedAt);
+      const canPublishCare = () => current() && !closing.current && !deleting.current && !reauthenticating.current && storageReady.current;
+      if (confirmedAt && canPublishCare()) {
+        const publish = () => care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current, canPublishCare, confirmedAt);
+        if (leavingNow || AppState.currentState !== "active") {
+          // Retire provisional Starts before push registration, while leave-sync still has background time.
+          await care.current.activities(ref.current, pendingRecords(ref.current), ownerRef.current);
+          if (canPublishCare()) await publish();
+        } else void publish();
+      }
       busy.current = false;
       if (alive.current) setSyncing(false);
       // Come back for anything still inside its Undo window, not only on the next 15-second pass. Only while the app is in
@@ -1756,7 +1761,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!ready || !owner || closing.current || deleting.current || !storageReady.current) return;
     void care.current.activities(state, pendingRecords(state), owner);
-  }, [state, owner, ready, foreground]);
+  }, [state, owner, ready]);
   const offlineNow = !online || (unreachable && !!error);
   useEffect(() => {
     // Off, with nothing kept, is a phone that has never heard of any of this: it doesn't even look.

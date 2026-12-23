@@ -2456,6 +2456,34 @@ describe("feed actions in the sync loop", () => {
   const queued = () => baby.state.outbox.map((m) => m.id);
   const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); });
 
+  it("publishes an accepted feed Start before ending the leave assertion when locked during its POST", async () => {
+    await mount(); await flush();
+    const app = AppState as { currentState: string };
+    onTestFinished(() => { app.currentState = "active"; });
+    const startNow = { ...start, at: new Date().toISOString() };
+    const record = { ...write, occurred_at: startNow.at, data: { ...write.data, actions: [startNow] } };
+    let accept!: (row: BabyRecord) => void;
+    mock.api.save.mockImplementationOnce(() => new Promise(resolve => { accept = resolve; }));
+    await act(async () => { await baby.commit(s => addMutation(s, { ...create, record })); });
+    expect(care.activities.mock.calls.at(-1)?.[1]).toContainEqual(expect.objectContaining({ id: record.id, revision: 0 }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); await settle(); });
+
+    care.activities.mockClear();
+    care.publish.mockClear();
+    care.endLeaveBackgroundTask.mockClear();
+    app.currentState = "background";
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    expect(accept).toBeTypeOf("function");
+    expect(care.publish).not.toHaveBeenCalled();
+    await act(async () => { accept({ ...optimisticRecord(record), revision: 1 }); await settle(); });
+    await flush();
+    const accepted = care.activities.mock.calls.findIndex(([, rows]) => rows.some(row => row.id === record.id && row.revision === 1));
+    expect(accepted).toBeGreaterThanOrEqual(0);
+    expect(care.publish.mock.calls[0]?.[1]).toContainEqual(expect.objectContaining({ id: record.id, revision: 1 }));
+    expect(care.activities.mock.invocationCallOrder[accepted]).toBeLessThan(care.publish.mock.invocationCallOrder[0]);
+    expect(care.publish.mock.invocationCallOrder[0]).toBeLessThan(care.endLeaveBackgroundTask.mock.invocationCallOrder[0]);
+  });
+
   it("keeps Juniper's Stop off the wire when Undo is writing as the app backgrounds", async () => {
     mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })] };
     await mount(); await flush();

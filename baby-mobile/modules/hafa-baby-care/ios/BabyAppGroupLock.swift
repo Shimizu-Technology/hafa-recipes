@@ -1,86 +1,135 @@
 import Darwin
 import Foundation
 
-/// App Group transactions in the host and extensions use the same suspension protection.
-/// The caller and the activity callback never dispatch synchronously to the main queue.
-final class BabyLockActivity: @unchecked Sendable {
-  private let mutex = NSLock()
-  private let started = DispatchSemaphore(value: 0)
-  private let finished = DispatchSemaphore(value: 0)
-  private var granted = false
-  private var expired = false
-
-  func signal(expired: Bool) {
-    mutex.withLock {
-      if expired { self.expired = true }
-      else { granted = true }
-    }
-    started.signal()
-  }
-
-  func run(expired: Bool) {
-    signal(expired: expired)
-    // Foundation holds the assertion while this callback runs. The synchronous caller
-    // retains its own thread/executor and signals only after the descriptor is closed.
-    // Expiry asks that caller to unwind. Releasing from the callback would let
-    // another process in while the first transaction was still reading or writing.
-    if !expired { finished.wait() }
-  }
-
-  func waitForGrant() throws {
-    guard started.wait(timeout: .now() + .milliseconds(250)) == .success,
-      mutex.withLock({ granted && !expired }) else { throw POSIXError(.ECANCELED) }
-  }
-
-  func whileValid<T>(_ work: () throws -> T) throws -> T {
-    try mutex.withLock {
-      if expired { throw POSIXError(.ECANCELED) }
-      return try work()
-    }
-  }
-
-  func end() { finished.signal() }
-}
-
-enum BabyAppGroupLock {
-  typealias StartActivity = (BabyLockActivity) -> Void
-  @TaskLocal private static var currentActivity: BabyLockActivity?
-
-  /// Check between synchronous filesystem or Keychain calls so expiry unwinds through unlock.
-  static func checkActivity() throws { try currentActivity?.whileValid {} }
-
-  static func startActivity(_ activity: BabyLockActivity) {
+/// An assertion is advisory. The same transactions run if iOS refuses it, delivers it late or expires it.
+final class BabyLockProtection: @unchecked Sendable {
+  typealias Release = @Sendable () -> Void
+  typealias Start = @Sendable (@escaping @Sendable (Release?) -> Void, @escaping @Sendable () -> Void) -> Void
+  static let shared = BabyLockProtection(start: { granted, expired in
     #if os(iOS)
-    ProcessInfo.processInfo.performExpiringActivity(withReason: "Håfa Baby App Group transaction") { expired in
-      activity.run(expired: expired)
+    // Extensions cannot call UIKit's background task API. The activity lives until the pool releases it.
+    ProcessInfo.processInfo.performExpiringActivity(withReason: "Håfa Baby App Group transactions") { isExpired in
+      if isExpired { expired(); return }
+      let finished = DispatchGroup()
+      finished.enter()
+      granted { finished.leave() }
+      finished.wait()
     }
     #else
-    activity.signal(expired: false)
+    granted(nil)
     #endif
+  })
+
+  private final class Activity: @unchecked Sendable {
+    var release: Release?
+    var expired = false
+  }
+  private let mutex = NSLock()
+  private let transactions = DispatchGroup()
+  private var start: Start
+  private var foreground = false
+  private var users = 0
+  private var activity: Activity?
+  private var idleGeneration = 0
+
+  init(start: @escaping Start) { self.start = start }
+
+  func installAppProvider(_ start: @escaping Start) {
+    mutex.withLock { self.start = start }
   }
 
-  static func withLock<T>(_ url: URL, startActivity: StartActivity = startActivity,
-                          _ operation: () throws -> T) throws -> T {
+  /// UIKit calls this synchronously on willResignActive, before suspension is possible.
+  /// Foreground transactions already count, so work crossing the transition gets the same assertion.
+  func setForeground(_ foreground: Bool) {
+    let request = mutex.withLock {
+      self.foreground = foreground
+      return reserveActivity(needed: !foreground && users > 0)
+    }
+    request?()
+  }
+
+  func enter(credential: Bool = false) {
+    let request = mutex.withLock {
+      users += 1
+      transactions.enter()
+      return reserveActivity(needed: !foreground || credential)
+    }
+    request?()
+  }
+
+  func leave() {
+    mutex.withLock {
+      users -= 1
+      transactions.leave()
+      guard users == 0, let activity else { return }
+      idleGeneration += 1
+      let generation = idleGeneration
+      DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(350)) {
+        let release = self.mutex.withLock { () -> Release? in
+          guard self.users == 0, self.idleGeneration == generation, self.activity === activity else { return nil }
+          self.activity = nil
+          let end = activity.release
+          activity.release = nil
+          return end
+        }
+        release?()
+      }
+    }
+  }
+
+  // Called with mutex held. Reserving before starting prevents concurrent requests.
+  private func reserveActivity(needed: Bool) -> (() -> Void)? {
+    guard needed, activity == nil else { return nil }
+    let ticket = Activity()
+    activity = ticket
+    let start = self.start
+    return {
+      start({ release in
+        let accepted = self.mutex.withLock {
+          guard self.activity === ticket, !ticket.expired else { return false }
+          ticket.release = release
+          return true
+        }
+        if !accepted { release?() }
+      }, {
+        let granted = self.mutex.withLock {
+          ticket.expired = true
+          return self.activity === ticket && ticket.release != nil
+        }
+        // Expiration is a second callback. Give current holders a bounded grace to
+        // unlock and close before returning it, without unlocking from this thread.
+        if granted { _ = self.transactions.wait(timeout: .now() + .milliseconds(250)) }
+        let release = self.mutex.withLock {
+          let end = ticket.release
+          ticket.release = nil
+          return end
+        }
+        release?()
+      })
+    }
+  }
+}
+
+public enum BabyAppGroupLock {
+  public static func withLock<T>(_ url: URL, credential: Bool = false, wait: Bool = true,
+                                _ operation: () throws -> T) throws -> T {
+    try withLock(url, protection: .shared, credential: credential, wait: wait, operation)
+  }
+
+  static func withLock<T>(_ url: URL, protection: BabyLockProtection, credential: Bool = false,
+                          wait: Bool = true, _ operation: () throws -> T) throws -> T {
     let descriptor = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
-    guard descriptor >= 0 else { throw POSIXError(.EIO) }
-    let activity = BabyLockActivity()
-    defer { activity.end() }
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    protection.enter(credential: credential)
+    defer { protection.leave() }
     defer { close(descriptor) }
-    startActivity(activity)
-    try activity.waitForGrant()
-    let deadline = DispatchTime.now() + .milliseconds(250)
-    while true {
-      let error = try activity.whileValid { flock(descriptor, LOCK_EX | LOCK_NB) == 0 ? 0 : errno }
-      if error == 0 { break }
-      guard error == EWOULDBLOCK || error == EINTR else { throw POSIXError(.EIO) }
-      guard DispatchTime.now() < deadline else { throw POSIXError(.ETIMEDOUT) }
-      Thread.sleep(forTimeInterval: 0.005)
+    // Required transactions keep the kernel wait used by main. Only display-only
+    // reads may elect to use cached data when another process is writing.
+    while flock(descriptor, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0 {
+      let error = errno
+      if error != EINTR { throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO) }
     }
     defer { flock(descriptor, LOCK_UN) }
-    // Expiry can race flock. In that case release it immediately without entering the transaction.
-    return try $currentActivity.withValue(activity) {
-      try checkActivity()
-      return try operation()
-    }
+    return try operation()
   }
 }

@@ -101,8 +101,8 @@ public final class HafaBabyCareModule: Module {
     // The signed-in session's feed taps from the widget and Lock Screen: queued, or sent in the last few minutes. The
     // app's Done and Switch check them, so a feed stopped from the Lock Screen isn't finished twice.
     // A queue that can't be read throws, so the app never takes "couldn't check" for "no Stop".
-    Function("feedChanges") { (owner: String) -> [[String: Any]] in
-      try BabyCareStore.shared.feedChanges(owner: owner)
+    Function("feedChanges") { (owner: String, wait: Bool?) -> [[String: Any]] in
+      try BabyCareStore.shared.feedChanges(owner: owner, wait: wait ?? true)
     }
     Function("feedTaps") { () -> [[String: Any]] in
       try BabyCareStore.shared.feedTaps().map { ["record_id": $0.recordId, "action": $0.action, "queued": $0.queued] }
@@ -158,6 +158,33 @@ private enum LeaveBackgroundTask {
 }
 
 public final class BabyTimerBackgroundSubscriber: ExpoAppDelegateSubscriber {
+  @MainActor
+  @objc
+  public func application(_ application: UIApplication,
+                          didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+    let protection = BabyLockProtection.shared
+    protection.installAppProvider { granted, expired in
+      // UIKit documents that begin/end may be called off main. Expiration itself arrives on main.
+      let id = application.beginBackgroundTask(withName: "Håfa Baby App Group transactions") { expired() }
+      if id == .invalid { granted(nil) }
+      else { granted { application.endBackgroundTask(id) } }
+    }
+    protection.setForeground(application.applicationState == .active)
+    return true
+  }
+
+  @MainActor
+  @objc
+  public func applicationWillResignActive(_ application: UIApplication) {
+    BabyLockProtection.shared.setForeground(false)
+  }
+
+  @MainActor
+  @objc
+  public func applicationDidBecomeActive(_ application: UIApplication) {
+    BabyLockProtection.shared.setForeground(true)
+  }
+
   @MainActor
   @objc
   public func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,

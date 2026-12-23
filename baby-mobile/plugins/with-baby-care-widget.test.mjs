@@ -58,13 +58,13 @@ describe("Håfa Baby care widget target", () => {
     for (const area of ["modules", "widget", "plugins"]) {
       const root = fileURLToPath(new URL(`../${area}/`, import.meta.url));
       for (const file of readdirSync(root, { recursive: true })) {
-        if (!/\.(?:swift|cjs)$/.test(file) || file.includes("__tests__/")) continue;
+        if (!/\.(?:swift|m|mm|c|cc|cpp|h|hpp|js|cjs|mjs|ts)$/.test(file) || /(?:^|\/)__tests__\//.test(file) || /\.test\./.test(file)) continue;
         const path = join(root, file);
         if (realpathSync(path) === helper) continue;
-        expect(readFileSync(path, "utf8"), file).not.toMatch(/\b(?:flock|lockf)\s*\(|\bF_SETLK(?:W)?\b/);
+        expect(readFileSync(path, "utf8"), file).not.toMatch(/\b(?:flock|lockf|sqlite3_open(?:_v2|16)?)\s*\(|\b(?:O_(?:EX|SH)LOCK|F_(?:OFD_)?SETLK[A-Z_]*|NSFileCoordinator|NSDistributedLock|NSPersistent(?:Store\w*|CloudKitContainer|Container)|ModelContainer)\b/);
       }
     }
-    expect(readFileSync(sourcePath("BabyAppGroupLock.swift"), "utf8")).toContain("LOCK_EX | LOCK_NB");
+    expect(readFileSync(sourcePath("BabyAppGroupLock.swift"), "utf8")).toContain("LOCK_EX | (wait ? 0 : LOCK_NB)");
   });
   it("uses Baby's own bundle ID, App Group and Keychain group", () => {
     expect(TARGET_NAME).toBe("HafaBabyCareWidget");

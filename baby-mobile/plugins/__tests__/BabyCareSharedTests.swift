@@ -29,6 +29,21 @@ final class ObservedTokens: BabyCareTokenStore {
   func delete() throws { try base.delete() }
 }
 
+final class LockCallback: @unchecked Sendable {
+  private let lock = NSLock()
+  private var action: (@Sendable () -> Void)?
+  private var requests = 0
+  let expiring = DispatchSemaphore(value: 0)
+  let expired = DispatchSemaphore(value: 0)
+  let released = DispatchSemaphore(value: 0)
+
+  var count: Int { lock.withLock { requests } }
+  func install(_ action: @escaping @Sendable () -> Void) {
+    lock.withLock { self.action = action; requests += 1 }
+  }
+  func expire() { lock.withLock { action }?() }
+}
+
 func lockIsFree(_ url: URL) -> Bool {
   let descriptor = open(url.path, O_RDWR)
   guard descriptor >= 0 else { return false }
@@ -118,65 +133,71 @@ struct BabyCareSharedTests {
       guard try condition() else { print("FAILED: " + label); throw NSError(domain: label, code: count) }
       count += 1
     }
-    // The assertion starts before flock and survives until after close, including when work throws.
     let lock = folder.appendingPathComponent("test.lock")
-    for throwsInBody in [false, true] {
-      let ended = DispatchSemaphore(value: 0)
-      let start: BabyAppGroupLock.StartActivity = { activity in
-        precondition(lockIsFree(lock), "lock must be free before the assertion")
-        DispatchQueue.global().async {
-          activity.run(expired: false)
-          precondition(lockIsFree(lock), "the assertion must outlive flock")
-          ended.signal()
-        }
+    for refuseImmediately in [true, false] {
+      let unavailable = BabyLockProtection { grant, expire in
+        if refuseImmediately { expire() }
+        else { DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(20)) { grant(nil) } }
       }
-      try await MainActor.run {
-        do {
-          try BabyAppGroupLock.withLock(lock, startActivity: start) {
-            precondition(!lockIsFree(lock), "body must hold flock")
-            if throwsInBody { throw POSIXError(.EIO) }
-          }
-          precondition(!throwsInBody, "body error must propagate")
-        } catch let error as POSIXError {
-          precondition(throwsInBody && error.code == .EIO, "body error must be preserved")
-        }
-      }
-      try check(ended.wait(timeout: .now() + .seconds(2)) == .success, "activity ended after unlock")
-    }
-    for grantFirst in [false, true] {
-      do {
-        try BabyAppGroupLock.withLock(lock, startActivity: {
-          if grantFirst { $0.signal(expired: false) }
-          $0.signal(expired: true)
-        }) { fatalError("refused or expired activity entered the transaction") }
-        fatalError("refused or expired activity succeeded")
-      } catch let error as POSIXError {
-        try check(error.code == .ECANCELED && lockIsFree(lock), "refusal or expiry leaves the lock free")
-      }
+      try check(try BabyAppGroupLock.withLock(lock, protection: unavailable) { !lockIsFree(lock) },
+                "denied or late protection still executes the transaction")
     }
     do {
-      var granted: BabyLockActivity?
-      try BabyAppGroupLock.withLock(lock, startActivity: {
-        granted = $0
-        $0.signal(expired: false)
-      }) {
-        granted?.signal(expired: true)
-        try BabyAppGroupLock.checkActivity()
-        fatalError("transaction continued after an expiry checkpoint")
+      let callback = LockCallback()
+      let protection = BabyLockProtection { grant, expire in
+        callback.install(expire)
+        grant {
+          precondition(lockIsFree(lock), "assertion released before unlock")
+          callback.released.signal()
+        }
       }
-    } catch let error as POSIXError {
-      try check(error.code == .ECANCELED && lockIsFree(lock), "expiry during a transaction unwinds through unlock")
+      protection.setForeground(true)
+      try await MainActor.run {
+        try BabyAppGroupLock.withLock(lock, protection: protection) {
+          precondition(callback.count == 0, "foreground lock asks for no assertion")
+          protection.setForeground(false)
+          precondition(callback.count == 1, "transition protects the in-flight holder")
+          protection.enter()
+          protection.leave()
+          precondition(callback.count == 1, "concurrent transactions share one assertion")
+          DispatchQueue.global().async {
+            callback.expiring.signal()
+            callback.expire()
+            callback.expired.signal()
+          }
+          precondition(callback.expiring.wait(timeout: .now() + .seconds(2)) == .success)
+          precondition(callback.expired.wait(timeout: .now() + .milliseconds(15)) == .timedOut,
+                       "expiry returned while the descriptor was locked")
+        }
+      }
+      try check(callback.expired.wait(timeout: .now() + .seconds(2)) == .success && lockIsFree(lock),
+                "expiry finishes after unlock")
+      try check(callback.released.wait(timeout: .now() + .seconds(2)) == .success, "expiry releases the assertion")
+      do {
+        try BabyAppGroupLock.withLock(lock, protection: protection) { () throws -> Void in
+          throw POSIXError(.EIO)
+        }
+      } catch let error as POSIXError {
+        try check(error.code == .EIO && lockIsFree(lock), "the pool preserves genuine errors")
+      }
     }
     do {
       let descriptor = open(lock.path, O_RDWR)
       guard descriptor >= 0, flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { fatalError("test lock unavailable") }
-      defer { close(descriptor) }
       do {
-        try BabyAppGroupLock.withLock(lock) { fatalError("entered while another descriptor had the lock") }
-        fatalError("contention returned success")
+        try BabyAppGroupLock.withLock(lock, wait: false) { () -> Void in fatalError("display read took a busy lock") }
       } catch let error as POSIXError {
-        try check(error.code == .ETIMEDOUT, "contention fails after a bounded wait")
+        try check(error.code == .EWOULDBLOCK, "a display-only read can defer on contention")
       }
+      let ready = DispatchSemaphore(value: 0), acquired = DispatchSemaphore(value: 0)
+      DispatchQueue.global().async {
+        ready.signal()
+        try! BabyAppGroupLock.withLock(lock) { acquired.signal() }
+      }
+      try check(ready.wait(timeout: .now() + .seconds(2)) == .success, "durable writer began")
+      try check(acquired.wait(timeout: .now() + .milliseconds(300)) == .timedOut, "durable writer waits past the old cutoff")
+      close(descriptor)
+      try check(acquired.wait(timeout: .now() + .seconds(2)) == .success, "durable writer acquires after contention clears")
     }
 
     do {
@@ -200,6 +221,25 @@ struct BabyCareSharedTests {
       observing.afterRead = { _ = try! writer.clearSession() }
       let (state, authorized) = try store.status()
       try check(state.session == nil && !authorized, "a read overtaken by sign-out drops the old token")
+      observing.afterRead = { precondition(lockIsFree(lock), "routine unconfigured eviction probes outside flock") }
+      try check(try !store.evictForeign(owner: "fixture-owner"), "unconfigured eviction leaves an empty account alone")
+
+      let denied = BabyLockProtection { _, expire in expire() }
+      let unprotected = BabyCareStore(directory: root, tokens: backing, protection: denied)
+      try unprotected.configure(token: first, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
+      let tap = try unprotected.enqueue(kind: .log, recordId: nil, body: .object([:]))
+      try check(try unprotected.timelineInput().pending.map(\.id) == [tap.id], "refusal preserves the new tap and widget timeline")
+      if case .tap(let claimed, _, _) = try unprotected.claimNext(claim: "fixture-claim", now: .now()) {
+        try check(claimed.id == tap.id, "refusal preserves delivery's claim")
+      } else { fatalError("delivery did not claim the saved tap") }
+      try unprotected.complete(tap.id)
+      try check(try unprotected.pending().isEmpty, "refusal preserves the delivery completion")
+      try check(try unprotected.clearSession() == first, "refusal preserves sign-out and exact revocation")
+      try Data("invalid state".utf8).write(to: root.appendingPathComponent(BabyCareShared.stateFile))
+      for read in [{ _ = try unprotected.status() }, { _ = try unprotected.feedChanges(owner: "fixture-owner") }] {
+        do { try read(); fatalError("unreadable care state was reported as empty") }
+        catch is DecodingError { count += 1 }
+      }
     }
 
     func fixture(_ name: String, configured: Bool = true) throws -> (URL, BabyCareStore) {
