@@ -247,11 +247,13 @@ export interface CareWidgetEnvironment {
   transport?: (input: string, init?: RequestInit) => Promise<Response>;
   uuid: () => string;
   now?: () => Date;
+  active?: () => boolean;
 }
 
 export function createCareWidget(env: CareWidgetEnvironment) {
   const native = env.native ?? Native, key = storageKey("care:" + env.account), nameKey = storageKey("care-name:" + env.account),
     clock = () => env.now?.() ?? new Date();
+  const active = () => env.active?.() ?? true;
   let chain: Promise<unknown> = Promise.resolve(), retired = false, published = { content: "", at: 0 },
     // The feed activities last sent, so an unchanged list isn't sent again on every state change.
     activitiesSent = "",
@@ -293,11 +295,13 @@ export function createCareWidget(env: CareWidgetEnvironment) {
   async function purgeLost(bootstrap: Bootstrap, owner: string, live: () => boolean) {
     const saved = await readSaved();
     // Another account configured, or erase or sign-out happened, while that was read: none of theirs is purged here.
-    if (!live()) return;
-    const state = native.careSessionState(), session = state?.owner === owner ? state : null, taps = native.pendingCareTaps(owner),
+    if (!live()) return false;
+    const state = native.careSessionState();
+    if (!state) return false;
+    const session = state.owner === owner ? state : null, taps = native.pendingCareTaps(owner),
       held = new Map<string, number[]>(), children = new Set(bootstrap.children.map((child) => child.id));
     // The queue couldn't be read: nothing is purged this time, rather than purging on a guess.
-    if (taps === null) return;
+    if (taps === null) return true;
     const hold = (space?: string, generation?: number) => {
       if (space && generation !== undefined) held.set(space, [...(held.get(space) ?? []), generation]);
     };
@@ -316,12 +320,13 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     if (session?.child_id && careSpaceLive(bootstrap, session.space_id!, session.generation!) && !children.has(session.child_id))
       native.dropCareSession(owner);
     if (saved.token && (!careSpaceLive(bootstrap, saved.token.space_id, saved.token.generation) || !children.has(saved.token.child_id))) {
-      if (!live()) return;
+      if (!live()) return false;
       // The API revoked it already when the membership ended, the generation moved or the baby went. Saying so again
       // costs nothing.
       await env.revoke(await installation()).catch(() => undefined);
       await writeSaved({});
     }
+    return true;
   }
 
   /**
@@ -371,8 +376,8 @@ export function createCareWidget(env: CareWidgetEnvironment) {
    * isn't set up for yet waits; the publish queues another call once it has set the session up.
    */
   function queueActivities(state: ActivityState, rows: BabyRecord[], owner: string) {
-    if (!native.nativeCareAvailable || retired || !owner) return Promise.resolve();
-    const at = epoch, live = () => !retired && epoch === at;
+    if (!native.nativeCareAvailable || retired || !owner || !active()) return Promise.resolve();
+    const at = epoch, live = () => !retired && epoch === at && active();
     const next = activityChain.catch(() => undefined).then(async () => {
       if (!live()) return;
       const showChildName = (await env.secret.getItemAsync(nameKey)) === "on";
@@ -415,8 +420,9 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     return next.catch(() => undefined);
   }
 
-  async function reconcile(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null, started: number) {
-    const live = () => !retired && epoch === started && alive();
+  async function reconcile(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null, started: number, allowAway: boolean) {
+    const current = () => !retired && epoch === started && alive();
+    const live = () => current() && (allowAway || active());
     // Before any early return: nothing of another account's survives a sync by this one, however that sync ends. Until it
     // has all gone, nothing of this account's is set up over it.
     if (!live()) return;
@@ -424,17 +430,17 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     const bootstrap = state.bootstrap;
     // Unknown is never loss: with no confirmed spaces (#923's rule), nothing is purged, issued or published.
     if (!native.nativeCareAvailable || retired || !bootstrap || !owner || !accessConfirmed(bootstrap)) return;
-    await purgeLost(bootstrap, owner, live);
-    if (!live()) return;
+    if (!await purgeLost(bootstrap, owner, live) || !live()) return;
     // The API answered: a feed card's push token it hasn't taken yet goes again (each card waits its own turn natively),
     // whether or not the card has changed since the last list. After the purge, so a lost family's cards have ended first.
     native.registerFeedCards();
     const binding = careBinding(state);
     if (!binding || !live()) return;
     let session = native.careSessionState();
+    if (!session) return;
     // Another baby, in this space or another she still holds: the first one's taps go first, under the token they were
     // queued with. While they can't go, the widget waits rather than stranding them behind another baby's token.
-    const previous = session?.has_token && session.owner === owner && session.space_id && session.child_id && session.generation !== undefined
+    const previous = session.has_token && session.owner === owner && session.space_id && session.child_id && session.generation !== undefined
       ? { space_id: session.space_id, child_id: session.child_id, generation: session.generation } : null;
     if (previous && !sameBinding(previous, binding) && careSpaceLive(bootstrap, previous.space_id, previous.generation)
       && bootstrap.children.some((child) => child.id === previous.child_id)) {
@@ -478,8 +484,9 @@ export function createCareWidget(env: CareWidgetEnvironment) {
         else await failing();
         return;
       }
-      // Signed out, erased, or the account changed while the request was out: nothing is written for it.
-      if (!live() || !sameBinding(issued, binding)) return;
+      // An issued token may already have rotated the old one on the server. Install it
+      // even if the app just left the foreground, provided this is still the same account.
+      if (!current() || !sameBinding(issued, binding)) return;
       try {
         native.configureCareSession(issued.token, env.apiBase, snapshot, owner, phone);
       } catch {
@@ -502,6 +509,7 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     };
     // Read again just before deciding: the flush above may have changed it.
     session = native.careSessionState();
+    if (!session) return;
     if (renewalDue(saved.token, binding, session, now, { owner, installation: phone })) {
       // Due though this baby's token is current: the one on this phone isn't usable (another account's, a stranger, refused).
       const unhealthy = !!saved.token && sameBinding(saved.token, binding) && Date.parse(saved.token.expires_at) - now.getTime() > renewalWindow;
@@ -580,10 +588,10 @@ export function createCareWidget(env: CareWidgetEnvironment) {
      * the snapshot. One at a time. A sync that couldn't reach the API passes null and changes nothing: not knowing isn't
      * a loss, and a cached state isn't proof of access, so the snapshot ages until the widget says "Open Håfa Baby".
      */
-    publish(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null) {
+    publish(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null, allowAway = false) {
       // Taken now, not when its turn comes: a publish queued before an erase writes nothing after it.
       const at = epoch;
-      const next = chain.catch(() => undefined).then(() => reconcile(state, rows, owner, alive, confirmedAt, at));
+      const next = chain.catch(() => undefined).then(() => reconcile(state, rows, owner, alive, confirmedAt, at, allowAway));
       chain = next;
       return next.catch(() => undefined);
     },

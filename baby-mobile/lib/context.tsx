@@ -285,6 +285,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   // The care widgets' token and snapshot (care-widget.ts). The token is asked for as this account, for the widget's space.
   const careWidget = useMemo(() => createCareWidget({
     secret, account: binding, apiBase: configuration.apiBase, uuid: Crypto.randomUUID,
+    active: () => AppState.currentState === "active",
     issue: (installation, to) => api.request("/care/credentials", "POST", { installation_id: installation, child_id: to.child_id }, { generation: to.generation, space_id: to.space_id }),
     revoke: (installation) => api.request(`/care/credentials/${encodeURIComponent(installation)}`, "DELETE"),
   }), [binding, api]),
@@ -505,7 +506,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   function widgetsInactive() {
     if (storageReady.current && !reauthenticating.current)
       void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
-        () => current() && !closing.current && !deleting.current, new Date());
+        () => current() && !closing.current && !deleting.current, new Date(), true);
   }
   function noteFailure(e: unknown) {
     if (!current() || reauthenticating.current) return;
@@ -863,7 +864,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       offlineRef.current ||
       !current() ||
       !onlineRef.current ||
-      (AppState.currentState === "background" && !leavingNow)
+      (AppState.currentState !== "active" && !leavingNow)
     )
       return;
     if (!ref.current.bootstrap) {
@@ -1755,7 +1756,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!ready || !owner || closing.current || deleting.current || !storageReady.current) return;
     void care.current.activities(state, pendingRecords(state), owner);
-  }, [state, owner, ready]);
+  }, [state, owner, ready, foreground]);
   const offlineNow = !online || (unreachable && !!error);
   useEffect(() => {
     // Off, with nothing kept, is a phone that has never heard of any of this: it doesn't even look.

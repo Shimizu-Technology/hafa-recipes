@@ -365,6 +365,7 @@ describe("generated Safari preprocessing", () => {
           "swiftc",
           [
             fileURLToPath(new URL("../modules/hafa-baby-share/ios/BabyShareStore.swift", import.meta.url)),
+            fileURLToPath(new URL("../modules/hafa-baby-share/ios/BabyAppGroupLock.swift", import.meta.url)),
             fileURLToPath(new URL("../modules/hafa-baby-share/ios/BabySharePayload.swift", import.meta.url)),
             fileURLToPath(new URL("./__tests__/BabyShareStoreTests.swift", import.meta.url)),
             "-o",
@@ -419,6 +420,7 @@ describe("generated Safari preprocessing", () => {
           "swiftc",
           [
             fileURLToPath(new URL("../modules/hafa-baby-share/ios/BabyShareStore.swift", import.meta.url)),
+            fileURLToPath(new URL("../modules/hafa-baby-share/ios/BabyAppGroupLock.swift", import.meta.url)),
             lifecycleTest,
             "-o",
             executable,

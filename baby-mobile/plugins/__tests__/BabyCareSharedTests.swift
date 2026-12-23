@@ -13,6 +13,29 @@ final class FileTokens: BabyCareTokenStore {
   func delete() throws { if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) } }
 }
 
+/// Lets a test rotate or retire the token while a read has its old value.
+final class ObservedTokens: BabyCareTokenStore {
+  let base: FileTokens
+  var afterRead: (() -> Void)?
+  init(_ base: FileTokens) { self.base = base }
+  func read() -> String? {
+    let token = base.read()
+    let check = afterRead
+    afterRead = nil
+    check?()
+    return token
+  }
+  func write(_ token: String) throws { try base.write(token) }
+  func delete() throws { try base.delete() }
+}
+
+func lockIsFree(_ url: URL) -> Bool {
+  let descriptor = open(url.path, O_RDWR)
+  guard descriptor >= 0 else { return false }
+  defer { close(descriptor) }
+  return flock(descriptor, LOCK_EX | LOCK_NB) == 0
+}
+
 /// A server that logs every request it gets, across processes, and answers with `status`. It's idempotent by the body's
 /// `id` as the API is, so the effects are the distinct IDs it has logged.
 func fakeServer(_ root: URL, status: Int = 200, delay: useconds_t = 0, strictFeeds: Bool = false) -> BabyCareSyncClient.Transport {
@@ -95,6 +118,90 @@ struct BabyCareSharedTests {
       guard try condition() else { print("FAILED: " + label); throw NSError(domain: label, code: count) }
       count += 1
     }
+    // The assertion starts before flock and survives until after close, including when work throws.
+    let lock = folder.appendingPathComponent("test.lock")
+    for throwsInBody in [false, true] {
+      let ended = DispatchSemaphore(value: 0)
+      let start: BabyAppGroupLock.StartActivity = { activity in
+        precondition(lockIsFree(lock), "lock must be free before the assertion")
+        DispatchQueue.global().async {
+          activity.run(expired: false)
+          precondition(lockIsFree(lock), "the assertion must outlive flock")
+          ended.signal()
+        }
+      }
+      try await MainActor.run {
+        do {
+          try BabyAppGroupLock.withLock(lock, startActivity: start) {
+            precondition(!lockIsFree(lock), "body must hold flock")
+            if throwsInBody { throw POSIXError(.EIO) }
+          }
+          precondition(!throwsInBody, "body error must propagate")
+        } catch let error as POSIXError {
+          precondition(throwsInBody && error.code == .EIO, "body error must be preserved")
+        }
+      }
+      try check(ended.wait(timeout: .now() + .seconds(2)) == .success, "activity ended after unlock")
+    }
+    for grantFirst in [false, true] {
+      do {
+        try BabyAppGroupLock.withLock(lock, startActivity: {
+          if grantFirst { $0.signal(expired: false) }
+          $0.signal(expired: true)
+        }) { fatalError("refused or expired activity entered the transaction") }
+        fatalError("refused or expired activity succeeded")
+      } catch let error as POSIXError {
+        try check(error.code == .ECANCELED && lockIsFree(lock), "refusal or expiry leaves the lock free")
+      }
+    }
+    do {
+      var granted: BabyLockActivity?
+      try BabyAppGroupLock.withLock(lock, startActivity: {
+        granted = $0
+        $0.signal(expired: false)
+      }) {
+        granted?.signal(expired: true)
+        try BabyAppGroupLock.checkActivity()
+        fatalError("transaction continued after an expiry checkpoint")
+      }
+    } catch let error as POSIXError {
+      try check(error.code == .ECANCELED && lockIsFree(lock), "expiry during a transaction unwinds through unlock")
+    }
+    do {
+      let descriptor = open(lock.path, O_RDWR)
+      guard descriptor >= 0, flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { fatalError("test lock unavailable") }
+      defer { close(descriptor) }
+      do {
+        try BabyAppGroupLock.withLock(lock) { fatalError("entered while another descriptor had the lock") }
+        fatalError("contention returned success")
+      } catch let error as POSIXError {
+        try check(error.code == .ETIMEDOUT, "contention fails after a bounded wait")
+      }
+    }
+
+    do {
+      let root = folder.appendingPathComponent("token-race")
+      let backing = FileTokens(root), observing = ObservedTokens(backing)
+      let store = BabyCareStore(directory: root, tokens: observing)
+      let writer = BabyCareStore(directory: root, tokens: backing)
+      let first = "hfbc_v1.fixture.first", second = "hfbc_v1.fixture.second"
+      let snapshot = Data("""
+        {"as_of":"2026-01-01T00:00:00Z","signed_in":true,"space_id":"fixture-space","child_id":"fixture-child",
+         "generation":1,"time_zone":"UTC","today_start":"2026-01-01T00:00:00Z","next_midnight":"2026-01-02T00:00:00Z",
+         "today":{"feeds":0,"total":0,"wet":0,"dirty":0,"diapers":[]},"running":[],"show_child_name":false,"child_label":""}
+        """.utf8)
+      try writer.configure(token: first, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
+      let lock = root.appendingPathComponent(BabyCareShared.lockFile)
+      observing.afterRead = {
+        precondition(lockIsFree(lock), "Keychain read must run outside flock")
+        try! writer.configure(token: second, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
+      }
+      try check(try store.currentSession()?.1 == second, "a rotation between token read and flock returns the new pair")
+      observing.afterRead = { _ = try! writer.clearSession() }
+      let (state, authorized) = try store.status()
+      try check(state.session == nil && !authorized, "a read overtaken by sign-out drops the old token")
+    }
+
     func fixture(_ name: String, configured: Bool = true) throws -> (URL, BabyCareStore) {
       let root = folder.appendingPathComponent(name)
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

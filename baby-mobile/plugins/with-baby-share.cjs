@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const plist = require("@expo/plist").default;
 const { createHash } = require("node:crypto");
+const lockSource = fs.readFileSync(path.join(__dirname, "../modules/hafa-baby-share/ios/BabyAppGroupLock.swift"), "utf8").trim();
 const storeSource = fs
   .readFileSync(path.join(__dirname, "../modules/hafa-baby-share/ios/BabyShareStore.swift"), "utf8")
   .trim();
@@ -341,7 +342,7 @@ function patchShareController(text) {
     if (
       parts.length !== 2 ||
       parts[1].trim() !== createHash("sha256").update(parts[0]).digest("hex") ||
-      !parts[0].includes(storeSource)
+      !parts[0].includes(storeSource) || !parts[0].includes(lockSource)
     )
       throw Error("Håfa Baby shared store changed; refusing partial generation.");
     if (!parts[0].includes(presentedLifecycle))
@@ -483,7 +484,7 @@ function patchShareController(text) {
   // What people share is private. Nothing here writes it, or a path to it, to the system log.
   text = text.replace(/^[ \t]*NSLog\(.*\)[ \t]*\n/gm, "");
   if (text.includes("NSLog(")) throw Error("Håfa Baby share logging changed; refusing unsafe generation.");
-  text = text.trimEnd() + "\n\n" + storeSource + "\n" + payloadSource + "\n" + sessionSource + "\n" + sheetSource + "\n";
+  text = text.trimEnd() + "\n\n" + lockSource + "\n" + storeSource + "\n" + payloadSource + "\n" + sessionSource + "\n" + sheetSource + "\n";
   return text + storeMarker + createHash("sha256").update(text).digest("hex") + "\n";
 }
 const shareMark = path.join(__dirname, "HafaMark.png");

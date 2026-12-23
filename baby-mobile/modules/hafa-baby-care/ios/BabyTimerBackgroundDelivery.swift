@@ -83,7 +83,13 @@ final class BabyTimerBackgroundDelivery: NSObject, URLSessionTaskDelegate {
     let captured = (try? store.activeUploads()) ?? []
     let tasks = await session.allTasks
     defer { try? store.sweepUploadBodies() }
-    guard let pending = try? store.activeUploads() else {
+    let pending: [BabyCarePendingTap]
+    do {
+      pending = try store.activeUploads()
+    } catch let error as POSIXError where error.code == .ECANCELED || error.code == .ETIMEDOUT {
+      // The next pass can reconcile. A refused assertion or a busy lock says nothing about a task's authority.
+      return
+    } catch {
       for task in tasks { task.cancel() }
       for task in uploads.values { task.cancel() }
       return

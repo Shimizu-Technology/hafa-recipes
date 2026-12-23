@@ -24,9 +24,8 @@ public final class HafaBabyCareModule: Module {
       WidgetCenter.shared.reloadAllTimelines()
       return true
     }
-    Function("sessionState") { () -> [String: Any] in
-      // One read under one lock. A token only counts when it's the one this session was configured with.
-      let (state, hasToken) = (try? BabyCareStore.shared.status()) ?? (BabyCareState(), false)
+    Function("sessionState") { () throws -> [String: Any] in
+      let (state, hasToken) = try BabyCareStore.shared.status()
       var result: [String: Any] = [
         "has_token": hasToken,
         "requires_reconnect": state.requiresReconnect,

@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -53,6 +53,19 @@ ${sections.map((name) => `/* Begin ${name} section */\n/* End ${name} section */
 `;
 
 describe("Håfa Baby care widget target", () => {
+  it("keeps App Group file locks in the suspension-protected transaction helper", () => {
+    const helper = realpathSync(sourcePath("BabyAppGroupLock.swift"));
+    for (const area of ["modules", "widget", "plugins"]) {
+      const root = fileURLToPath(new URL(`../${area}/`, import.meta.url));
+      for (const file of readdirSync(root, { recursive: true })) {
+        if (!/\.(?:swift|cjs)$/.test(file) || file.includes("__tests__/")) continue;
+        const path = join(root, file);
+        if (realpathSync(path) === helper) continue;
+        expect(readFileSync(path, "utf8"), file).not.toMatch(/\b(?:flock|lockf)\s*\(|\bF_SETLK(?:W)?\b/);
+      }
+    }
+    expect(readFileSync(sourcePath("BabyAppGroupLock.swift"), "utf8")).toContain("LOCK_EX | LOCK_NB");
+  });
   it("uses Baby's own bundle ID, App Group and Keychain group", () => {
     expect(TARGET_NAME).toBe("HafaBabyCareWidget");
     expect(`com.shimizutechnology.hafababy${BUNDLE_SUFFIX}`).toBe("com.shimizutechnology.hafababy.care");
@@ -388,7 +401,7 @@ describe("Håfa Baby care widget target", () => {
     expect(section(module, "public final class BabyTimerBackgroundSubscriber", "\n}")).toMatch(/@objc\s+(?:@MainActor\s+)?public func application/);
   });
   it("sets the extension-only condition on the widget target and copies every shared source", () => {
-    expect(SHARED_SOURCES).toEqual(["BabyCareShared.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"]);
+    expect(SHARED_SOURCES).toEqual(["BabyCareShared.swift", "BabyAppGroupLock.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"]);
     for (const file of SHARED_SOURCES) expect(SOURCE_FILES).toContain(file);
     const intents = readFileSync(sourcePath("TimerIntents.swift"), "utf8");
     // perform() does nothing in the extension; ActivityKit's app-only calls live in the module only.
@@ -402,7 +415,7 @@ describe("Håfa Baby care widget target", () => {
       const directory = mkdtempSync(join(tmpdir(), "Håfa timer ")), executable = join(directory, "timer-tests");
       try {
         execFileSync("xcrun", ["swiftc", "-D", "HAFA_BABY_CARE_TESTS", "-parse-as-library", "-module-cache-path", directory,
-          sourcePath("BabyCareShared.swift"), sourcePath("BabyTimerAttributes.swift"), sourcePath("TimerIntents.swift"), sourcePath("BabyTimerWords.swift"), sourcePath("BabyCareGlance.swift"),
+          sourcePath("BabyCareShared.swift"), sourcePath("BabyAppGroupLock.swift"), sourcePath("BabyTimerAttributes.swift"), sourcePath("TimerIntents.swift"), sourcePath("BabyTimerWords.swift"), sourcePath("BabyCareGlance.swift"),
           fileURLToPath(new URL("./__tests__/BabyTimerTests.swift", import.meta.url)), "-o", executable],
         { timeout: 110_000, stdio: "pipe" });
         expect(execFileSync(executable, ["--juniper-intent"], { encoding: "utf8", timeout: 60_000 })).toContain("Juniper intent cases passed");
@@ -466,7 +479,7 @@ describe("Håfa Baby care widget target", () => {
       const directory = mkdtempSync(join(tmpdir(), "Håfa push ")), executable = join(directory, "push-tests");
       try {
         execFileSync("xcrun", ["swiftc", "-D", "HAFA_BABY_CARE_TESTS", "-parse-as-library", "-module-cache-path", directory,
-          sourcePath("BabyCareShared.swift"), sourcePath("BabyTimerAttributes.swift"), pushSource, sourcePath("BabyTimerWords.swift"),
+          sourcePath("BabyCareShared.swift"), sourcePath("BabyAppGroupLock.swift"), sourcePath("BabyTimerAttributes.swift"), pushSource, sourcePath("BabyTimerWords.swift"),
           fileURLToPath(new URL("./__tests__/BabyLiveActivityPushTests.swift", import.meta.url)), "-o", executable],
         { timeout: 110_000, stdio: "pipe" });
         expect(execFileSync(executable, [fileURLToPath(new URL("./__tests__/fixtures/live_activity", import.meta.url))], { encoding: "utf8", timeout: 60_000 })).toContain("live activity push cases passed");
@@ -482,7 +495,7 @@ describe("Håfa Baby care widget target", () => {
       const directory = mkdtempSync(join(tmpdir(), "Håfa care glance ")), executable = join(directory, "care-glance-tests");
       try {
         execFileSync("xcrun", ["swiftc", "-D", "HAFA_BABY_CARE_TESTS", "-parse-as-library", "-module-cache-path", directory,
-          sourcePath("BabyCareShared.swift"), sourcePath("BabyTimerAttributes.swift"), sourcePath("BabyCareGlance.swift"), sourcePath("LogDiaperIntent.swift"),
+          sourcePath("BabyCareShared.swift"), sourcePath("BabyAppGroupLock.swift"), sourcePath("BabyTimerAttributes.swift"), sourcePath("BabyCareGlance.swift"), sourcePath("LogDiaperIntent.swift"),
           fileURLToPath(new URL("./__tests__/BabyCareGlanceTests.swift", import.meta.url)), "-o", executable],
         { timeout: 110_000, stdio: "pipe" });
         expect(execFileSync(executable, { encoding: "utf8", timeout: 60_000 })).toContain("care widget timeline cases passed");
@@ -498,7 +511,7 @@ describe("Håfa Baby care widget target", () => {
       const directory = mkdtempSync(join(tmpdir(), "Håfa care store ")), executable = join(directory, "care-store-tests");
       try {
         execFileSync("xcrun", ["swiftc", "-D", "HAFA_BABY_CARE_TESTS", "-parse-as-library", "-module-cache-path", directory,
-          sourcePath("BabyCareShared.swift"), sourcePath("BabyTimerAttributes.swift"), fileURLToPath(new URL("./__tests__/BabyCareSharedTests.swift", import.meta.url)), "-o", executable],
+          sourcePath("BabyCareShared.swift"), sourcePath("BabyAppGroupLock.swift"), sourcePath("BabyTimerAttributes.swift"), fileURLToPath(new URL("./__tests__/BabyCareSharedTests.swift", import.meta.url)), "-o", executable],
         { timeout: 110_000, stdio: "pipe" });
         expect(execFileSync(executable, { encoding: "utf8", timeout: 60_000 })).toContain("native care store cases passed");
       } finally {

@@ -3,8 +3,8 @@ import CryptoKit
 import Darwin
 
 // One store is embedded in the extension and compiled into the host bridge.
-// Immutable captures survive supersession. OS file leases protect a live producer
-// or host read, including when that read exceeds the 24-hour orphan grace period.
+// Staged captures have an orphan grace period. Published captures survive supersession
+// until exact acknowledgement or retention cleanup. Neither holds an OS lock between calls.
 final class BabyShareStore {
   static let expiry: TimeInterval = 24 * 60 * 60
   // How long a share kept under no account waits for someone to say it's theirs.
@@ -14,18 +14,6 @@ final class BabyShareStore {
   static let unassignedDeleteAfter: TimeInterval = 24 * 60 * 60
   enum Claim: String { case claimed, expired, refused }
   enum Failure: Error { case unavailable, invalid, stale }
-  private final class Lease {
-    let descriptor: Int32
-    init(_ url: URL, exclusive: Bool, nonblocking: Bool = false) throws {
-      descriptor = Darwin.open(url.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
-      guard descriptor >= 0 else { throw Failure.unavailable }
-      if flock(descriptor, (exclusive ? LOCK_EX : LOCK_SH) | (nonblocking ? LOCK_NB : 0)) != 0 {
-        Darwin.close(descriptor)
-        throw Failure.unavailable
-      }
-    }
-    deinit { flock(descriptor, LOCK_UN); Darwin.close(descriptor) }
-  }
   final class Capture {
     let id: String
     let directory: URL
@@ -35,9 +23,9 @@ final class BabyShareStore {
     fileprivate let epoch: UUID
     fileprivate let createdAt: Date
     fileprivate let automaticEpoch: Int
-    fileprivate var lease: AnyObject?
-    fileprivate init(id: String, directory: URL, scope: String?, signedIn: Bool, epoch: UUID, createdAt: Date, automaticEpoch: Int, lease: AnyObject) {
-      self.id = id; self.directory = directory; self.scope = scope; self.signedIn = signedIn; self.epoch = epoch; self.createdAt = createdAt; self.automaticEpoch = automaticEpoch; self.lease = lease
+    fileprivate var open = true
+    fileprivate init(id: String, directory: URL, scope: String?, signedIn: Bool, epoch: UUID, createdAt: Date, automaticEpoch: Int) {
+      self.id = id; self.directory = directory; self.scope = scope; self.signedIn = signedIn; self.epoch = epoch; self.createdAt = createdAt; self.automaticEpoch = automaticEpoch
     }
   }
   struct Snapshot {
@@ -86,7 +74,6 @@ final class BabyShareStore {
   private let container: URL, root: URL, captures: URL, defaults: UserDefaults
   private let sharedKey: String, receiptKey = "babyCaptureId"
   private let now: () -> Date
-  private var consumers: [String: Lease] = [:]
   init(container: URL, defaults: UserDefaults, sharedKey: String = "hafababyShareKey", now: @escaping () -> Date = Date.init) {
     self.container = container.standardizedFileURL.resolvingSymlinksInPath()
     self.root = self.container.appendingPathComponent(".hafa-baby-share-store-v1", isDirectory: true)
@@ -101,8 +88,7 @@ final class BabyShareStore {
   func locked<T>(_ work: () throws -> T) throws -> T {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     try protect(root)
-    let lock = try Lease(root.appendingPathComponent("store.lock"), exclusive: true)
-    return try withExtendedLifetime(lock) { try work() }
+    return try BabyAppGroupLock.withLock(root.appendingPathComponent("store.lock"), work)
   }
   // Complete protection refuses even a read once the phone is locked. Only asked after something has already failed.
   func protectedDataClosed() -> Bool {
@@ -115,6 +101,7 @@ final class BabyShareStore {
     return captures.appendingPathComponent(id, isDirectory: true)
   }
   private func write<T: Encodable>(_ value: T, to url: URL) throws {
+    try BabyAppGroupLock.checkActivity()
     var options: Data.WritingOptions = [.atomic]
     #if os(iOS)
     options.insert(.completeFileProtection)
@@ -122,7 +109,8 @@ final class BabyShareStore {
     try JSONEncoder().encode(value).write(to: url, options: options)
   }
   private func read<T: Decodable>(_ type: T.Type, _ url: URL) throws -> T {
-    try JSONDecoder().decode(type, from: Data(contentsOf: url))
+    try BabyAppGroupLock.checkActivity()
+    return try JSONDecoder().decode(type, from: Data(contentsOf: url))
   }
   private func epoch() throws -> UUID {
     let url = root.appendingPathComponent("epoch.json")
@@ -184,12 +172,11 @@ final class BabyShareStore {
     guard !FileManager.default.fileExists(atPath: folder.path) else { throw Failure.invalid }
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try protect(folder)
-    let lease = try Lease(folder.appendingPathComponent("lease.lock"), exclusive: false)
     let generation = try epoch(), date = now()
     let automaticEpoch = automaticEpoch ?? (try? read(Int.self, root.appendingPathComponent("automatic-epoch.json"))) ?? 0
     let owner = unassigned ? nil : scope(), signedIn = (try? read(Bool.self, root.appendingPathComponent("signed-in.json"))) ?? false
     try write(Manifest(id: id, epoch: generation, createdAt: date, text: false, payload: nil, scope: owner, sequence: try nextSequence(), automaticEpoch: automaticEpoch), to: folder.appendingPathComponent("manifest.json"))
-    return Capture(id: id, directory: folder, scope: owner, signedIn: signedIn, epoch: generation, createdAt: date, automaticEpoch: automaticEpoch, lease: lease)
+    return Capture(id: id, directory: folder, scope: owner, signedIn: signedIn, epoch: generation, createdAt: date, automaticEpoch: automaticEpoch)
   }
   func begin(id: String = UUID().uuidString) throws -> Capture {
     try locked { try sweepLocked(); return try beginLocked(id: id) }
@@ -206,16 +193,16 @@ final class BabyShareStore {
     // Publication is immutable, so anything else is refused.
     if let existing = (try? manifest(capture.id))?.payload, capture.epoch == (try epoch()) {
       guard existing == payload else { throw Failure.stale }
-      capture.lease = nil
+      capture.open = false
       return
     }
-    guard capture.epoch == (try epoch()), capture.lease != nil else { throw Failure.stale }
+    guard capture.epoch == (try epoch()), capture.open, FileManager.default.fileExists(atPath: capture.directory.path),
+      try manifest(capture.id).epoch == capture.epoch else { throw Failure.stale }
     // Only a capture with an owner can be filed: no one's category fits one shared under no account.
     guard collection == nil || (UUID(uuidString: collection!) != nil && capture.scope != nil) else { throw Failure.invalid }
     try commitLocked(capture.id, payload: payload, text: text, collection: collection?.lowercased())
-    // The manifest is the commit. From here the capture is the app's, whatever happens to the pointers below. Retire the
-    // producer lease before the host can acknowledge; only host read leases may now protect this capture.
-    capture.lease = nil
+    // The manifest is the commit. From here the capture is the app's, whatever happens to the pointers below.
+    capture.open = false
     try? write(capture.id, to: root.appendingPathComponent("current.json"))
     // Keep the stock share-intent reader compatible. The native bridge uses the
     // immutable manifest, so these two legacy keys are never a token transaction.
@@ -239,7 +226,8 @@ final class BabyShareStore {
   static let intentFile = "save-intent.json"
   func intendPublish(_ raw: Any, capture: Capture, collection: String? = nil) throws {
     try locked {
-      guard capture.epoch == (try epoch()), capture.lease != nil else { throw Failure.stale }
+      guard capture.epoch == (try epoch()), capture.open, FileManager.default.fileExists(atPath: capture.directory.path),
+        try manifest(capture.id).epoch == capture.epoch else { throw Failure.stale }
       guard collection == nil || (UUID(uuidString: collection!) != nil && capture.scope != nil) else { throw Failure.invalid }
       let (payload, text) = try bytes(raw)
       try write(Intent(payload: payload, text: text, collection: collection?.lowercased()), to: capture.directory.appendingPathComponent(Self.intentFile))
@@ -278,30 +266,27 @@ final class BabyShareStore {
       let cleared = capture.epoch != (try? read(UUID.self, root.appendingPathComponent("epoch.json")))
       guard let value = try? manifest(capture.id) else { return cleared ? .gone : .alreadySaved }
       if value.payload != nil { return .alreadySaved }
-      guard !cleared, capture.lease != nil else { return .gone }
+      guard !cleared, capture.open else { return .gone }
       // Unmark first. Once the Save intent is gone nothing can recover it, so a removal that fails part way can't leave a
       // half-deleted share for the app to finish. Anything left unmarked is swept like an abandoned capture.
       let marker = capture.directory.appendingPathComponent(Self.intentFile)
       if FileManager.default.fileExists(atPath: marker.path) { try FileManager.default.removeItem(at: marker) }
       try? FileManager.default.removeItem(at: capture.directory)
-      capture.lease = nil
+      capture.open = false
       return .discarded
     }
   }
   func abort(_ capture: Capture) throws {
     try locked {
       // Never a published capture, whatever the pointers say: that one is already the app's.
-      guard capture.lease != nil, currentID() != capture.id, (try? manifest(capture.id))?.payload == nil else { return }
+      guard capture.open, currentID() != capture.id, (try? manifest(capture.id))?.payload == nil else { return }
       try? FileManager.default.removeItem(at: capture.directory)
-      capture.lease = nil
+      capture.open = false
     }
   }
   private func snapshot(_ value: Manifest) throws -> Snapshot {
     guard let payload = value.payload, let token = value.token else { throw Failure.invalid }
     let raw: Any = value.text ? ((try? JSONDecoder().decode([String].self, from: payload)) as Any? ?? payload) : payload
-    if consumers[token] == nil {
-      consumers[token] = try Lease(directory(value.id).appendingPathComponent("lease.lock"), exclusive: false)
-    }
     return Snapshot(token: token, raw: raw, scope: value.scope, occurredAt: value.createdAt, automaticEpoch: value.automaticEpoch ?? 0,
       receipt: try? read([String: String].self, directory(value.id).appendingPathComponent("receipt.json")), claimed: value.claimed == true, recordID: value.recordID, collection: value.collection)
   }
@@ -312,7 +297,6 @@ final class BabyShareStore {
       return try snapshot(value)
     }
   }
-  func release(_ token: String) throws { _ = try locked { consumers.removeValue(forKey: token) } }
   func accept(_ token: String, receipt: [String: String]) throws -> Bool {
     try locked {
       guard let id = token.split(separator: ":").first.map(String.init),
@@ -381,23 +365,19 @@ final class BabyShareStore {
     try locked {
       guard let id = token.split(separator: ":").first.map(String.init), UUID(uuidString: id) != nil,
         let value = try? manifest(id), value.token == token else { return false }
-      consumers.removeValue(forKey: token)
       return try removeLocked(value)
     }
   }
-  // No producer or another live reader may be using this capture's files.
+  // Called for an exact manifest under store.lock. Host intake acknowledges only after
+  // copying attachments to its own storage. The extension's direct intake only sends text.
   private func removeLocked(_ value: Manifest) throws -> Bool {
-    guard let lease = try? Lease(directory(value.id).appendingPathComponent("lease.lock"), exclusive: true, nonblocking: true)
-    else { return false }
-    return try withExtendedLifetime(lease) {
-      try removeLegacyFiles(value)
-      try FileManager.default.removeItem(at: directory(value.id))
-      if currentID() == value.id {
-        try FileManager.default.removeItem(at: root.appendingPathComponent("current.json"))
-        defaults.removeObject(forKey: sharedKey); defaults.removeObject(forKey: receiptKey); defaults.synchronize()
-      }
-      return true
+    try removeLegacyFiles(value)
+    try FileManager.default.removeItem(at: directory(value.id))
+    if currentID() == value.id {
+      try FileManager.default.removeItem(at: root.appendingPathComponent("current.json"))
+      defaults.removeObject(forKey: sharedKey); defaults.removeObject(forKey: receiptKey); defaults.synchronize()
     }
+    return true
   }
   private func expired(_ value: Manifest) -> Bool {
     // A share time ahead of the clock is one the clock got wrong, and the sweep gives it a new start rather than a guess.
@@ -447,7 +427,6 @@ final class BabyShareStore {
         UUID(uuidString: id) != nil, var value = try? manifest(id), value.token == token, value.scope != nil,
         value.epoch == (try epoch()), Self.sameOwner(value.scope, scope()) else { return false }
       value.blocked = reason
-      consumers.removeValue(forKey: token)
       try write(value, to: directory(id).appendingPathComponent("manifest.json"))
       return true
     }
@@ -456,7 +435,7 @@ final class BabyShareStore {
     try locked {
       guard let generation = try? read(UUID.self, root.appendingPathComponent("epoch.json")) else { return [] }
       let folders = (try? FileManager.default.contentsOfDirectory(at: captures, includingPropertiesForKeys: nil)) ?? []
-      return try folders.compactMap { try? manifest($0.lastPathComponent) }
+      return folders.compactMap { try? manifest($0.lastPathComponent) }
         .filter { $0.blocked != nil && ($0.lapsed != true || !expired($0)) && $0.epoch == generation && $0.scope.map { Self.tag($0).owner == owner } == true }
         .sorted { $0.createdAt < $1.createdAt }
         .compactMap { value in
@@ -471,7 +450,6 @@ final class BabyShareStore {
       guard let id = token.split(separator: ":").first.map(String.init), UUID(uuidString: id) != nil,
         let value = try? manifest(id), value.token == token, value.blocked != nil,
         value.scope.map({ Self.tag($0).owner == owner }) == true else { return false }
-      consumers.removeValue(forKey: token)
       return try removeLocked(value)
     }
   }
@@ -504,7 +482,6 @@ final class BabyShareStore {
       value.scope = nil; value.claimed = nil; value.automaticEpoch = 0; value.blocked = nil; value.collection = nil
       value.recordID = UUID().uuidString
       try? FileManager.default.removeItem(at: directory(id).appendingPathComponent("receipt.json"))
-      consumers.removeValue(forKey: token)
       try write(value, to: directory(id).appendingPathComponent("manifest.json"))
       return true
     }
@@ -514,7 +491,6 @@ final class BabyShareStore {
     try locked {
       guard let id = token.split(separator: ":").first.map(String.init), UUID(uuidString: id) != nil,
         let value = try? manifest(id), value.token == token, value.scope == nil else { return false }
-      consumers.removeValue(forKey: token)
       return try removeLocked(value)
     }
   }
@@ -545,7 +521,6 @@ final class BabyShareStore {
       }
       let generation = UUID()
       try write(generation, to: root.appendingPathComponent("epoch.json"))
-      consumers.removeAll()
       if let folders = try? FileManager.default.contentsOfDirectory(at: captures, includingPropertiesForKeys: nil) {
         for folder in folders {
           if var value = try? manifest(folder.lastPathComponent) {
@@ -593,6 +568,7 @@ final class BabyShareStore {
     guard FileManager.default.fileExists(atPath: captures.path) else { return }
     let current = currentID()
     for folder in try FileManager.default.contentsOfDirectory(at: captures, includingPropertiesForKeys: [.creationDateKey]) {
+      try BabyAppGroupLock.checkActivity()
       guard UUID(uuidString: folder.lastPathComponent) != nil else { continue }
       // An atomic manifest we cannot decode is not an abandoned producer. A future build may still read it.
       if FileManager.default.fileExists(atPath: folder.appendingPathComponent("manifest.json").path), (try? manifest(folder.lastPathComponent)) == nil { continue }
@@ -605,14 +581,10 @@ final class BabyShareStore {
       let created = (try? manifest(folder.lastPathComponent).createdAt) ?? (try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate)
       // A Save the app hasn't finished yet keeps the same 30 days as any share waiting on the phone.
       let marked = FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.intentFile).path)
-      guard let created, now().timeIntervalSince(created) >= (marked ? Self.unassignedExpiry : Self.expiry),
-        let lease = try? Lease(folder.appendingPathComponent("lease.lock"), exclusive: true, nonblocking: true)
-      else { continue }
+      guard let created, now().timeIntervalSince(created) >= (marked ? Self.unassignedExpiry : Self.expiry) else { continue }
       do {
-        try withExtendedLifetime(lease) {
-          if let value = try? manifest(folder.lastPathComponent) { try removeLegacyFiles(value) }
-          try FileManager.default.removeItem(at: folder)
-        }
+        if let value = try? manifest(folder.lastPathComponent) { try removeLegacyFiles(value) }
+        try FileManager.default.removeItem(at: folder)
       } catch { /* Keep the manifest for a later cleanup attempt; never log private paths. */ }
     }
   }
@@ -624,7 +596,6 @@ final class BabyShareStore {
     if expired(value) {
       if let noticed = value.expiryNoticed, noticed <= moment {
         guard moment.timeIntervalSince(noticed) >= Self.unassignedDeleteAfter else { return }
-        if let token = value.token { consumers.removeValue(forKey: token) }
         _ = try? removeLocked(value)
         return
       }

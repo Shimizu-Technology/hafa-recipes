@@ -15,6 +15,7 @@ enum BabyShareSession {
     var query = try query(); query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: CFTypeRef?
+    try BabyAppGroupLock.checkActivity()
     let status = SecItemCopyMatching(query as CFDictionary, &result)
     if status == errSecItemNotFound { return nil }
     guard status == errSecSuccess, let data = result as? Data,
@@ -31,6 +32,7 @@ enum BabyShareSession {
   }
   static func write(_ value: [String: Any]?) throws {
     var query = try query()
+    try BabyAppGroupLock.checkActivity()
     let status = SecItemDelete(query as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else { throw BabyShareStore.Failure.unavailable }
     // Her category names go with the credential, whenever it goes.
@@ -38,6 +40,7 @@ enum BabyShareSession {
     if let value {
       query[kSecValueData as String] = try JSONSerialization.data(withJSONObject: value)
       query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      try BabyAppGroupLock.checkActivity()
       guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw BabyShareStore.Failure.unavailable }
     }
   }
@@ -48,11 +51,13 @@ enum BabyShareSession {
   }
   private static func writeCategories(_ value: [String: Any]?) throws {
     var query = try categoryQuery()
+    try BabyAppGroupLock.checkActivity()
     let status = SecItemDelete(query as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else { throw BabyShareStore.Failure.unavailable }
     guard let value else { return }
     query[kSecValueData as String] = try JSONSerialization.data(withJSONObject: value)
     query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    try BabyAppGroupLock.checkActivity()
     guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw BabyShareStore.Failure.unavailable }
   }
   // Only for the credential that's here now: a list fetched for another space or account is dropped, not kept for later.
@@ -120,13 +125,13 @@ enum BabyShareSession {
   }
   static func enqueue(_ id: String, storage: BabyShareStore, completion: @escaping (_ status: String?, _ filed: Bool) -> Void) {
     do {
-      let state = try storage.locked { try read() }
+      let state = try read()
       guard let state, let saved = try storage.published(id), saved.scope == state["scope"] as? String else { completion(nil, false); return }
       let capture = try BabySharePayload.decode(saved)
       guard let expiry = state["expires"] as? Double, expiry > Date().timeIntervalSince1970,
         let token = state["token"] as? String, let base = state["base"] as? String, let url = baseURL(base),
         (capture["files"] as? [[String: Any]] ?? []).isEmpty else {
-        try? storage.release(saved.token); completion(nil, false); return
+        completion(nil, false); return
       }
       var request = URLRequest(url: url.appendingPathComponent("api/v1/baby/share/captures"))
       request.httpMethod = "POST"; request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -134,7 +139,7 @@ enum BabyShareSession {
       request.httpBody = try BabySharePayload.requestBody(capture)
       let network = network()
       network.dataTask(with: request) { data, response, _ in
-        defer { try? storage.release(saved.token); network.finishTasksAndInvalidate() }
+        defer { network.finishTasksAndInvalidate() }
         guard (response as? HTTPURLResponse)?.statusCode == 202, let data,
           let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           receipt["capture_id"] as? String == capture["capture_id"] as? String,
