@@ -126,7 +126,7 @@ describe("one part's upload", () => {
 
 describe("the ports", () => {
   it("exist only where the module does: anywhere else there's no mic", () => {
-    const given = { transcribe: vi.fn(), online: () => true, current: () => true };
+    const given = { transcribe: vi.fn(), online: () => true, current: () => true, consented: () => true };
     expect(nativePorts(given)).not.toBeNull();
     native.present.on = false;
     expect(nativePorts(given)).toBeNull();

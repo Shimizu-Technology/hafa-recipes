@@ -62,6 +62,7 @@ beforeEach(async () => {
     sweep: async (keep) => { for (const name of [...recorder.files]) if (!keep.includes(name)) recorder.files.delete(name); },
     remove: async (names) => { names.forEach((name) => recorder.files.delete(name)); },
     wipe: async () => recorder.files.clear(),
+    list: async () => [],
   } satisfies DictationAudioFiles;
 });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });

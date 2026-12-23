@@ -1,8 +1,12 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { File } from "expo-file-system";
-import { wipeDictation } from "./dictation-fs";
-/** Every voice recording on this phone (lib/dictation-files.ts), for the sign-out and erase paths that start with it. */
-export { wipeDictation };
+import { forgetDictationFor, wipeDictation } from "./dictation-fs";
+import { forgetWords as forgetDictationWords } from "./dictation";
+/**
+ * Every voice recording on this phone (lib/dictation-files.ts), for the sign-out and erase paths that start with it; one
+ * account's, when the server says its AI permission is off; and the words in memory, when the app's account goes away.
+ */
+export { forgetDictationFor, forgetDictationWords, wipeDictation };
 import * as Crypto from "expo-crypto";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as Print from "expo-print";

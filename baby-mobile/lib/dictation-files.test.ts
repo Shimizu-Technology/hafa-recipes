@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { holdFile, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe, wipeCount, type DictationAudioFiles, type DictationFs } from "./dictation-files";
+import { holdFile, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe, wipeCount, type DictationAudioFiles, type DictationFs, type PartFile } from "./dictation-files";
 import { KEEP_MS, type Binding, type SavedSession } from "./dictation";
 
 const root = "file:///cache/";
@@ -22,13 +22,14 @@ function memoryFs(initial: Record<string, string> = {}) {
 }
 /** The module's audio folder, as names. */
 function audioFolder(...names: string[]) {
-  const files = new Set(names), wiped = { count: 0 };
+  const files = new Set(names), wiped = { count: 0 }, info = new Map<string, Partial<PartFile>>();
   const audio: DictationAudioFiles = {
     sweep: async (keep) => { for (const name of [...files]) if (!keep.includes(name)) files.delete(name); },
     remove: async (names) => { names.forEach((name) => files.delete(name)); },
     wipe: async () => { wiped.count++; files.clear(); },
+    list: async () => [...files].map((name) => ({ name, size: 40_000, modified: now, complete: true, ...info.get(name) })),
   };
-  return { audio, files, wiped };
+  return { audio, files, wiped, info };
 }
 const part = (letter: string) => `part-${letter.repeat(8)}-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
 const take = (letter: string, index: number) => ({ requestId: `r-${letter}`, name: part(letter), seconds: 180, index, continues: index > 0 });

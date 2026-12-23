@@ -163,7 +163,7 @@ export type DictationSender = (url: string, name: string, form: { headers: Recor
   progress: (sent: number, total: number) => void, signal: AbortSignal, timeoutMs: number) => Promise<{ status: number; body: string; headers?: Record<string, string> }>;
 /** The dictation route's own codes (docs/hafa-baby/ROADMAP.md, "Voice typing in Ask"). Anything else is read by status. */
 const dictationCodes = new Set(["ai_consent_required", "dictation_unavailable", "dictation_too_long", "dictation_no_speech",
-  "dictation_unreadable", "baby_ai_daily_limit", "RATE_LIMITED"]);
+  "dictation_unreadable", "dictation_request_conflict", "baby_ai_daily_limit", "RATE_LIMITED"]);
 /** A busy server's `Retry-After`, in seconds, held to 1–30 (5 when it doesn't say). */
 export function retryAfterSeconds(headers: Record<string, string> | undefined) {
   const said = Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === "retry-after")?.[1], seconds = Number(said);

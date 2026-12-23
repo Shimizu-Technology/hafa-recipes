@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
-  BUSY_RETRIES, DictationController, GAP, SILENCE_SECONDS, appendDictation, assemble, dictationConfig, dictationTimeoutMs, failureCopy, failureOf,
+  BUSY_RETRIES, DictationController, GAP, MIN_REQUEST_SECONDS, SILENCE_SECONDS, appendDictation, assemble, dictationConfig, dictationTimeoutMs, failureCopy, failureOf,
   END_SESSION_MS, endDictationSession, formatElapsed, joinTakes, levelFromDb, nearLimitCopy, noticeCopy, noticeText, resetDictationLine, sessionCeiling, retryable, spokenElapsed, type Binding, type Phase, type SavedSession,
 } from "./dictation";
-import { apiError, busy, fakePorts, missing, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
+import { apiError, busy, fakePorts, gate, missing, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
 import { overLimitLine, questionBytes, questionLimit, questionLimitLine } from "./ask-limit";
 import type { Bootstrap } from "./models";
 
@@ -58,9 +58,15 @@ describe("the words", () => {
     expect(levelFromDb(0)).toBe(1);
   });
   it("gives one part's request time for a slow upload, within sensible bounds", () => {
-    expect(dictationTimeoutMs(10)).toBe(120000);
-    expect(dictationTimeoutMs(330)).toBeGreaterThan(dictationTimeoutMs(60));
+    expect(dictationTimeoutMs(10)).toBe(270000);
+    expect(dictationTimeoutMs(1800)).toBeGreaterThan(dictationTimeoutMs(330));
     expect(dictationTimeoutMs(7200)).toBe(600000);
+  });
+  it("never gives up on a part while the server may still be working on it (its limit is 240 s a request, #1364)", () => {
+    // A full 5:30 part, which the formula alone gives 208.5 s.
+    expect(dictationTimeoutMs(330)).toBe(270000);
+    for (const seconds of [0, 1, 60, 180, 330, 600]) expect(dictationTimeoutMs(seconds)).toBeGreaterThanOrEqual(270000);
+    expect(MIN_REQUEST_SECONDS * 1000).toBeGreaterThan(240000);
   });
 });
 
@@ -939,18 +945,21 @@ describe("a stretch the phone couldn't save (the module's lost)", () => {
     expect(back.controller.state).toMatchObject({ phase: "ready", partial: true, sendAfter: false, text: `words of ${kept.name} ${GAP}` });
   });
 
-  it("before anything was kept: Continue's words come after the mark", async () => {
+  it("before anything was kept: she's told nothing could be saved, and the next recording starts clean", async () => {
     const r = rig();
     await recording(r, 200);
     r.recorder.breakNextClose = true;
     r.recorder.roll(); await settle();
-    expect(r.controller.state).toMatchObject({ phase: "stopped", notice: "dropped", takes: [] });
+    expect(r.controller.state).toMatchObject({ phase: "stopped", notice: "unsaved", lostSeconds: 200, takes: [] });
+    expect(r.said.filter((line) => line.includes("couldn’t be saved"))).toHaveLength(1);
+    // Nothing of that one is kept, so this is a new recording: no mark, no loss, and Send now sends.
     await r.controller.start();
     r.recorder.talk(20);
     await r.controller.finish(true);
     const [take] = r.controller.state.takes;
-    expect(take.gapBefore).toBe(true);
-    expect(r.controller.state).toMatchObject({ phase: "ready", partial: true, sendAfter: false, text: `${GAP} words of ${take.name}` });
+    expect(take.gapBefore).toBeUndefined();
+    expect(r.controller.state).toMatchObject({ phase: "ready", sendAfter: true, text: `words of ${take.name}` });
+    expect(r.controller.state.lostSeconds).toBeUndefined();
   });
 
   it("as Done writes out the last part, with no stop after it: marked before her words are put together, said with its length, and Send now waits", async () => {
@@ -966,7 +975,9 @@ describe("a stretch the phone couldn't save (the module's lost)", () => {
     expect(noticeText("dropped", 40)).toMatch(/^About 40 seconds of what you said couldn’t be saved/);
     await r.controller.delivered();
     expect(r.controller.state).toMatchObject({ phase: "idle", notice: "dropped", lostSeconds: 40 });
-    expect(r.said.at(-1)).toMatch(/About 40 seconds.*send it yourself/);
+    // The loss was said as it happened: once, not again with her words.
+    expect(r.said.at(-1)).toBe("Added to your question. Check it, then send it yourself.");
+    expect(r.said.filter((line) => line.includes("couldn’t be saved"))).toHaveLength(1);
   });
 
   it("as her own Pause writes out the part: she's told how much while paused, the rest is kept, and Resume carries on after the mark", async () => {
@@ -1014,6 +1025,214 @@ describe("a stretch the phone couldn't save (the module's lost)", () => {
   it("marks a gap once for a run of what's missing", () => {
     expect(assemble([{ text: "one.", gapAfter: true }, { unusable: "unreadable" }, { text: "two.", gapBefore: true }])).toBe(`one. ${GAP} two.`);
     expect(assemble([{ text: "", gapAfter: true }])).toBe("");
+  });
+});
+
+describe("Neon's re-review at 3e311237: each fails before its fix", () => {
+  it("HIGH-1: with AI permission off when she acts, nothing goes early, nothing is used, sent now or retried, and nothing kept is offered", async () => {
+    const r = rig();
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    expect(r.server.requests).toHaveLength(1);
+    r.world.consent = false;
+    r.recorder.talk(180); r.recorder.roll(); await settle();
+    expect(r.server.requests).toHaveLength(1);
+    await r.controller.finish(true);
+    expect(r.server.requests).toHaveLength(1);
+    expect(r.controller.state).toMatchObject({ phase: "failed", failure: "consent" });
+    r.controller.retry(); await settle();
+    expect(r.server.requests).toHaveLength(1);
+    expect(r.controller.state.takes).toHaveLength(2);
+    // Kept from before, with permission off here now: never offered.
+    r.world.consent = true;
+    await r.controller.dispose("keep");
+    const [saved] = [...r.saved.values()], next = rig(r.recorder);
+    next.world.consent = false;
+    expect(next.controller.adopt(saved, (name) => name)).toBe(false);
+    expect(next.controller.state.phase).toBe("idle");
+  });
+
+  it("HIGH-1: permission turned off while a part is waiting in line: it isn't sent when its turn comes", async () => {
+    const r = rig();
+    await recording(r, 180);
+    r.server.hold();
+    r.recorder.roll(); await settle();
+    r.recorder.talk(180); r.recorder.roll(); await settle();
+    expect(r.server.requests).toHaveLength(1);
+    r.world.consent = false;
+    r.server.release(); await settle();
+    expect(r.server.requests).toHaveLength(1);
+  });
+
+  it("HIGH-2: the only part lost on Done says the phone couldn't save it, never 'No words came through', and the next recording is clean", async () => {
+    const r = rig();
+    await recording(r, 40);
+    r.recorder.breakNextClose = true;
+    await r.controller.finish(false);
+    expect(r.controller.state.notice).not.toBe("no_speech");
+    expect(r.said.join(" ")).not.toContain(noticeCopy.no_speech);
+    expect(r.said.at(-1)).toMatch(/About 40 seconds .*couldn’t be saved/);
+    await r.controller.start();
+    r.recorder.talk(10);
+    await r.controller.finish(true);
+    expect(r.controller.state).toMatchObject({ phase: "ready", sendAfter: true });
+    expect(r.controller.state.partial).toBeFalsy();
+    expect(r.controller.state.text).not.toContain(GAP);
+    expect(r.controller.state.takes[0].gapBefore).toBeFalsy();
+  });
+
+  it("HIGH-3a: a recording that came near the ceiling leaves nothing for the next one, which is warned again near its own end", async () => {
+    const fake = fakePorts(), r = { ...fake, controller: new DictationController(fake.ports, here, 600) };
+    await r.controller.start();
+    r.recorder.talk(500); await settle();
+    expect(r.controller.state.nearLimit).toBe(true);
+    await r.controller.finish(false);
+    await r.controller.delivered();
+    await r.controller.start();
+    r.recorder.talk(5); await settle();
+    expect(r.controller.state.nearLimit).toBeFalsy();
+    r.recorder.talk(495); await settle();
+    expect(r.said.filter((line) => line === nearLimitCopy)).toHaveLength(2);
+  });
+
+  it("HIGH-3b: a loss in one recording is never said for the next, clean one", async () => {
+    const r = rig();
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(40); r.recorder.breakNextClose = true;
+    await r.controller.finish(false);
+    await r.controller.delivered();
+    await r.controller.start();
+    r.recorder.talk(10);
+    await r.controller.finish(false);
+    expect(r.controller.state.lostSeconds).toBeUndefined();
+    await r.controller.delivered();
+    expect(r.controller.state).toEqual({ phase: "idle", takes: [], sendAfter: false });
+    expect(r.said.at(-1)).toBe("Added to your question. Edit it, then send.");
+  });
+
+  it("HIGH-3c: Discard leaves no notice from the recording she threw away", async () => {
+    const fake = fakePorts(), r = { ...fake, controller: new DictationController(fake.ports, here, 60) };
+    await r.controller.start();
+    r.recorder.talk(61); await settle();
+    await r.controller.start();
+    expect(r.controller.state.notice).toBe("full");
+    await r.controller.discard();
+    expect(r.controller.state).toEqual({ phase: "idle", takes: [], sendAfter: false });
+  });
+
+  it("HIGH-3d: after delivery or a discarding close, none of her words stay in the state", async () => {
+    const r = rig();
+    await recording(r, 10);
+    await r.controller.finish(false);
+    expect(r.controller.state.text).toBeDefined();
+    await r.controller.delivered();
+    expect(r.controller.state.text).toBeUndefined();
+    await recording(r, 10);
+    await r.controller.finish(false);
+    await r.controller.dispose("discard");
+    expect(r.controller.state).toEqual({ phase: "idle", takes: [], sendAfter: false });
+  });
+
+  it("MEDIUM-1: leaving while the mic starts, then the start failing, frees the mic for every other screen", async () => {
+    const r = rig(), held = r.recorder.hold("start");
+    r.recorder.failures.start = "start_failed";
+    const starting = r.controller.start();
+    await settle();
+    r.controller.leave();
+    held.open();
+    await starting; await settle();
+    const other = rig(r.recorder);
+    await other.controller.start();
+    expect(other.controller.state.phase).toBe("recording");
+  });
+
+  it("MEDIUM-2a: a kept recording's old index goes only once the new one is on disk", async () => {
+    const first = rig();
+    await recording(first, 30);
+    await first.controller.dispose("keep");
+    const [saved] = [...first.saved.values()], next = rig(first.recorder);
+    next.saved.set(saved.id, saved);
+    next.world.saveFails = true;
+    expect(next.controller.adopt(saved, (name) => name)).toBe(true);
+    await settle();
+    expect(next.saved.has(saved.id)).toBe(true);
+  });
+
+  it("MEDIUM-2b: a delivered recording is never written back by a save still on its way", async () => {
+    const first = rig();
+    await recording(first, 180);
+    first.recorder.roll(); await settle();
+    await first.controller.dispose("keep");
+    const [saved] = [...first.saved.values()], next = rig(first.recorder);
+    next.world.slowSave = gate();
+    expect(next.controller.adopt(saved, (name) => name)).toBe(true);
+    expect(next.controller.state.phase).toBe("ready");
+    await next.controller.delivered();
+    next.world.slowSave.open(); next.world.slowSave = null;
+    await settle();
+    expect([...next.saved.keys()]).not.toContain(next.controller.id);
+  });
+
+  it("MEDIUM-3: a Resume that fails after Done has begun never turns the send back into a stop", async () => {
+    const r = rig();
+    await recording(r, 20);
+    await r.controller.pause();
+    const held = r.recorder.hold("resume");
+    r.recorder.failures.resume = "start_failed";
+    const resuming = r.controller.resume(), finishing = r.controller.finish(false);
+    held.open();
+    await resuming; await finishing; await settle();
+    expect(r.controller.state.phase).toBe("ready");
+    expect(r.phases.slice(r.phases.indexOf("closing"))).not.toContain("stopped");
+    expect(r.controller.state.notice).toBeUndefined();
+  });
+});
+
+describe("a request ID the API says was used for other audio (409 dictation_request_conflict, #1364)", () => {
+  const conflict = () => apiError(409, "dictation_request_conflict");
+  /** The first `times` requests are refused as conflicts (or with `error`), then words. */
+  const conflicts = (r: ReturnType<typeof rig>, times: number, error = conflict) => {
+    let calls = 0;
+    r.server.fallback = (take) => calls++ < times ? error() : `words of ${take.name}`;
+  };
+  it("keeps the audio, sends once more with a new ID, and that answer counts", async () => {
+    const r = rig();
+    await recording(r, 30);
+    conflicts(r, 1);
+    await r.controller.finish(false); await settle();
+    const name = r.controller.state.takes[0].name;
+    const sent = r.server.requests.filter((request) => request.name === name);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].requestId).not.toBe(sent[0].requestId);
+    expect(r.controller.state).toMatchObject({ phase: "ready", text: `words of ${name}` });
+    expect(r.controller.state.takes[0].requestId).toBe(sent[1].requestId);
+  });
+  it("a second conflict is shown like any server failure: the audio stays, and Try again sends it", async () => {
+    const r = rig();
+    await recording(r, 30);
+    conflicts(r, 2);
+    await r.controller.finish(false); await settle();
+    const name = r.controller.state.takes[0].name;
+    expect(r.server.requests.filter((request) => request.name === name)).toHaveLength(2);
+    expect(r.controller.state).toMatchObject({ phase: "failed", failure: "server" });
+    expect(retryable("server")).toBe(true);
+    expect(r.recorder.files.has(name)).toBe(true);
+    // The renewed ID is the one kept on disk, and Try again sends with it (no third ID).
+    const kept = r.controller.state.takes[0].requestId;
+    expect(r.saved.get(r.controller.id)?.takes[0].requestId).toBe(kept);
+    r.controller.retry(); await settle();
+    expect(r.server.requests.at(-1)?.requestId).toBe(kept);
+    expect(r.controller.state).toMatchObject({ phase: "ready", text: `words of ${name}` });
+  });
+  it("a 409 without that code is not renewed", async () => {
+    const r = rig();
+    await recording(r, 30);
+    conflicts(r, 1, () => apiError(409));
+    await r.controller.finish(false); await settle();
+    const name = r.controller.state.takes[0].name;
+    expect(r.server.requests.filter((request) => request.name === name)).toHaveLength(1);
+    expect(r.controller.state).toMatchObject({ phase: "failed", failure: "server" });
   });
 });
 

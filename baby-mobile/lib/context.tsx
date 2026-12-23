@@ -113,7 +113,7 @@ import {
 import { keepTakenOff } from "./visit-papers";
 import { revokeShareSession } from "./share-session-state";
 import { clearPendingShares } from "../modules/hafa-baby-share/src";
-import { clearFiles, removeLocal, uploadFile, wipeDictation } from "./files";
+import { clearFiles, forgetDictationFor, forgetDictationWords, removeLocal, uploadFile, wipeDictation } from "./files";
 import { endDictationSession } from "./dictation";
 import { advanceVideo, cancelVideoParts, clearVideoParts, multipartVideo, removedVideoIds } from "./video-upload";
 import { inTurns } from "./upload-turns";
@@ -502,6 +502,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
     }, lease);
     if (older || !current() || closing.current || deleting.current) return false;
     setReady(true);
+    // The server has just said AI permission is off for her, here or on another phone while this app was closed: the
+    // voice recordings she kept on this phone go. Only an answer that was merged says so; a failed or cached one never does.
+    if (bootstrap.active !== false && bootstrap.profile?.ai_consent === false) {
+      try { void forgetDictationFor(ownerRef.current)?.catch?.(() => undefined); } catch { /* Never in the way of the merge. */ }
+    }
     return true;
   }
   /** Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot. */
@@ -1555,7 +1560,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
   useLayoutEffect(() => {
     alive.current = true;
     // Another account, or none: no picture, file type or token read as this one is kept for the next.
-    return () => { alive.current = false; clearPhotoCaches(); clearSearches(); clearStatsChoice(); };
+    // Nor are the words of a voice recording, which live only in memory.
+    return () => { alive.current = false; clearPhotoCaches(); clearSearches(); clearStatsChoice(); try { forgetDictationWords(); } catch { /* Not in every build. */ } };
   }, [binding]);
   // What she typed in Journal's search goes with a baby or family this account no longer sees, open or not (#1206).
   useEffect(() => { pruneSearches(api, owner, state.bootstrap, state.changes?.access); }, [api, owner, state.bootstrap, state.changes?.access]);

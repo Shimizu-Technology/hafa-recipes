@@ -67,12 +67,12 @@ export function nativeSender(native: DictationModule): DictationSender {
 }
 
 /** Every port the controller needs, for one screen. `transcribe` is the account's `api.dictate`. */
-export function nativePorts({ transcribe, online, current }: Pick<DictationPorts, "transcribe" | "online" | "current">): DictationPorts | null {
+export function nativePorts({ transcribe, online, current, consented }: Pick<DictationPorts, "transcribe" | "online" | "current" | "consented">): DictationPorts | null {
   const native = dictationModule, fs = cacheFs();
   if (!native) return null;
   return {
-    recorder: nativeRecorder(native), transcribe, online, current,
-    save: async (session) => { if (fs) await saveSession(fs, session); },
+    recorder: nativeRecorder(native), transcribe, online, current, consented,
+    save: async (session) => { if (!fs) return false; await saveSession(fs, session); return true; },
     forget: async (id) => { if (fs) await forgetSession(fs, id); },
     hold: holdFile,
     release: releaseFile,

@@ -45,6 +45,8 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
       transcribe: (take, progress, signal, timeoutMs) => api.dictate(take, send, { progress, signal, timeoutMs }).then((reply) => reply.text),
       online: () => live.current.b.online !== false,
       current: () => account.current() && keeps(),
+      // Read as each request goes, from the live account: never this render's.
+      consented: () => !!live.current.b.state.bootstrap?.profile.ai_consent,
     });
     if (!ports) return;
     // The whole recording's ceiling (bootstrap `max_seconds`); `max_bytes` is one part's, which parts stay well inside.
@@ -68,14 +70,16 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
   const recovered = useRef<DictationController | null>(null);
   useEffect(() => {
     const next = made, fs = cacheFs(), audio = nativeAudio();
-    if (!next || !shown || !resolved || recovered.current === next || !fs || !audio) return;
+    // Nothing kept is offered without AI permission: on at the moment it's offered, not only when this chat opened.
+    if (!next || !shown || !resolved || !consent || recovered.current === next || !fs || !audio) return;
     recovered.current = next;
-    void settling.then(() => controller.current === next ? recover(fs, audio, next.binding) : undefined).then((found) => {
-      if (!found || controller.current !== next) return;
+    const allowed = () => controller.current === next && !!live.current.b.state.bootstrap?.profile.ai_consent && keeps();
+    void settling.then(() => allowed() ? recover(fs, audio, next.binding) : undefined).then((found) => {
+      if (!found || !allowed()) return;
       if (found.offer) next.adopt(found.offer, partUri);
       if (found.lost) next.notify("lost");
     }).catch(() => undefined);
-  }, [made, shown, resolved]);
+  }, [made, shown, resolved, consent]);
   // Permission withdrawn, here or on another phone: what's held here goes, and so does everything kept on the phone.
   const hadConsent = useRef(consent);
   useEffect(() => {

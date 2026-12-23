@@ -250,11 +250,17 @@ export class FakeServer {
 let ids = 0;
 export function fakePorts(recorder = new FakeRecorder(), server = new FakeServer(recorder.files)) {
   const saved = new Map<string, SavedSession>(), held = new Map<string, number>(), said: string[] = [], haptics: string[] = [],
-    world = { online: true, current: true };
+    /** `consent`: AI permission as this phone knows it now. `saveFails`: the disk refuses a write. `slowSave`: writes wait here. */
+    world = { online: true, current: true, consent: true, saveFails: false, slowSave: null as Gate | null };
   const ports: DictationPorts = {
     recorder,
     transcribe: (...args) => server.transcribe(...args),
-    save: async (session) => { saved.set(session.id, structuredClone(session)); },
+    save: async (session) => {
+      const copy = structuredClone(session);
+      if (world.slowSave) await world.slowSave.promise;
+      if (world.saveFails) throw new Error("ENOSPC");
+      saved.set(copy.id, copy);
+    },
     forget: async (id) => { saved.delete(id); },
     hold: (name) => { held.set(name, (held.get(name) ?? 0) + 1); },
     release: (name) => { const count = (held.get(name) ?? 0) - 1; if (count > 0) held.set(name, count); else held.delete(name); },
@@ -264,6 +270,7 @@ export function fakePorts(recorder = new FakeRecorder(), server = new FakeServer
     now: () => Date.now(),
     uuid: () => `id-${++ids}`,
     current: () => world.current,
+    consented: () => world.consent,
   };
   return { ports, recorder, server, saved, held, said, haptics, world };
 }
