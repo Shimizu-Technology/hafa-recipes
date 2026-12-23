@@ -1366,8 +1366,14 @@ LIVE_DOSE_TARGET = re.compile(
     re.I,
 )
 RECORD_NOUN = r"(?:logs?|records?|entry|entries|notes?|history|summary|list|report)"
-# "Can I have my Tylenol log?" asks for the record, not the medicine.
-RECORD_WANTED = re.compile(rf"[^.?!;,\n]*\b{RECORD_NOUN}\b", re.I)
+# "Can I have my Tylenol log?" asks for the record itself, and "could I have logged it twice?" asks about the past.
+# "Can she have more based on the log?" asks for medicine: a joining word before the record keeps it a live request.
+RECORD_WANTED = re.compile(
+    r"(?:can|could|may) (?:i|we) have[ \t]+(?:my|our|her|his|the|a|an|all)[ \t]+"
+    r"(?:(?!(?:more|dose|and|or|based|per|from|after|before|according|check|with|if|since|because|on|in|for|to)\b)[\w'-]{1,32}[ \t]+){0,4}"
+    rf"{RECORD_NOUN}\b"
+    r"|(?:can|could|should|may) (?:i|we|she|he) have[ \t]+(?:already[ \t]+)?(?:logged|recorded|entered|written|saved|noted)\b", re.I,
+)
 LIVE_DIAGNOSIS_REQUEST = re.compile(
     rf"\b(?:what(?:'s| is) wrong(?! with (?:[\w'-]{{1,32}} ){{1,4}}{RECORD_NOUN}\b)"
     rf"|could (?:this|that|it) be (?:an? )?{CONDITIONS})\b", re.I,
@@ -1383,7 +1389,7 @@ def live_lookup_boundary(text):
             continue
         if request["administer"] and not LIVE_DOSE_TARGET.match(text[request.end():request.end() + 96]):
             continue
-        if request["administer"] and request[0].casefold().endswith("have") and RECORD_WANTED.match(text, request.end()):
+        if request["administer"] and RECORD_WANTED.match(text, request.start()):
             continue
         if MEDICINE_WORDS.search(text) or DOSE_AMOUNT.search(text) or re.search(r"\b(?:dose|dosage)\b", text, re.I):
             return DOSE_REFUSAL

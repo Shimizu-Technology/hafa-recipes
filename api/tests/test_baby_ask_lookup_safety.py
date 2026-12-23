@@ -493,6 +493,8 @@ def test_timed_history_exempts_only_the_exact_standalone_question(tail):
     "Can I have my prenatal vitamin log?",
     "Can I have our medication records?",
     "Can I have a summary of Tylenol I logged?",
+    "Could I have logged Tylenol twice?",
+    "Should I have logged vitamin D earlier?",
 ])
 def test_comparing_or_checking_records_reaches_ask(text):
     assert classify(text) is None
@@ -503,6 +505,14 @@ def test_comparing_or_checking_records_reaches_ask(text):
     ("I logged Tylenol at 2am, how much more can she have?", DOSE_REFUSAL),
     ("I logged Tylenol at 2am, how much more Tylenol should we give?", DOSE_REFUSAL),
     ("Can I have more Tylenol? Check my log", DOSE_REFUSAL),
+    ("Can she have more based on the Tylenol log?", DOSE_REFUSAL),
+    ("Can she have more Tylenol according to her Tylenol log?", DOSE_REFUSAL),
+    ("Can she have more Tylenol and check my Tylenol log?", DOSE_REFUSAL),
+    ("Can I have more Tylenol based on the log?", DOSE_REFUSAL),
+    ("Can I have the Tylenol based on the log?", DOSE_REFUSAL),
+    ("Can I have a Tylenol per the log?", DOSE_REFUSAL),
+    ("Can she have 5 ml of Tylenol based on the log?", DOSE_REFUSAL),
+    ("Could I have logged Tylenol twice, and can I give more?", DOSE_REFUSAL),
     ("Can I give Tylenol, I logged some at 2am", DOSE_REFUSAL),
     ("How much more Tylenol did I log than Monday, and can I give more?", DOSE_REFUSAL),
     ("I logged Tylenol at 2am, is it safe?", DOSE_REFUSAL),
