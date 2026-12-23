@@ -50,6 +50,7 @@ import {
   draftsBeforeFamily,
   fencedState,
   localFileUris,
+  localFiles,
   retiredSpaces,
   rejoined,
   promotedInFamily,
@@ -113,7 +114,7 @@ import { keepTakenOff } from "./visit-papers";
 import { revokeShareSession } from "./share-session-state";
 import { clearPendingShares } from "../modules/hafa-baby-share/src";
 import { clearFiles, removeLocal, uploadFile } from "./files";
-import { advanceVideo, cancelQueuedVideos, cancelVideoParts, multipartVideo } from "./video-upload";
+import { advanceVideo, cancelVideoParts, clearVideoParts, multipartVideo, removedVideoIds } from "./video-upload";
 import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
@@ -310,6 +311,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     leavingSend = useRef<Promise<unknown> | null>(null),
     leaveGeneration = useRef(0),
     removing = useRef(new Set<string>()),
+    removingVideos = useRef(new Set<string>()),
     dailyPhotoRetry = useRef<{ api: BabyApi; until: number } | null>(null),
     busy = useRef(false),
     pushRegistered = useRef(false),
@@ -360,6 +362,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         // Persist any displaced URIs first so failed deletes survive crashes and are retried on later commits/launches.
         const staying = localFileUris(value);
         const purged = new Set([...localFileUris(candidate)].filter((uri) => !staying.has(uri)));
+        for (const file of localFiles(before).filter(multipartVideo)) if (!staying.has(file.uri)) purged.add(file.uri);
         if (before.bootstrap && before.bootstrap.spaces !== value.bootstrap?.spaces) {
           const previousAccess = sanitizeFamilyAccess({
             ...before,
@@ -377,7 +380,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
         const kept = new Set(persisted.outbox.map(m => m.id));
         const removed = before.outbox.filter(m => m.type === "feed_action" && !kept.has(m.id));
         for (const m of removed) removing.current.add(m.id);
+        const videos = removedVideoIds(before, persisted);
+        for (const id of videos) removingVideos.current.add(id);
         try {
+          // Fence in-flight preparation before asking iOS to cancel, including when the phone is offline.
+          if (videos.length) await Promise.all(videos.map(id => cancelVideoParts(id, true)));
           await vault.current.write(persisted);
           api.assertLease(lease);
           if (!current() || closing.current) return;
@@ -390,6 +397,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           setState(persisted);
         } finally {
           for (const m of removed) removing.current.delete(m.id);
+          for (const id of videos) removingVideos.current.delete(id);
         }
         if (pendingDeletes.length) {
           const results = await Promise.allSettled(pendingDeletes.map((uri) => removeLocal(ownerRef.current, uri)));
@@ -455,7 +463,6 @@ export function BabyProvider({ children }: PropsWithChildren) {
       // What was shared under no account isn't this account's, so its space being cleared doesn't take it. Sign-out and erase here still do.
       if (!familySpaces(bootstrap).length) clearPendingShares(true, ownerRef.current);
       await clearReminders(ownerRef.current);
-      await cancelQueuedVideos(ref.current, staying);
       await clearFiles(ownerRef.current, () => localFileUris(fencedState(ref.current, bootstrap)), () => {
         const keep = localFileUris(fencedState(ref.current, bootstrap));
         return new Set([...localFileUris(ref.current)].filter((uri) => !keep.has(uri)));
@@ -1121,7 +1128,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               let uploaded: Awaited<ReturnType<typeof uploadFile>> | undefined;
               try {
                 uploaded = multipartVideo(file)
-                  ? await withLeaveBackgroundTask(() => advanceVideo(api, file, fenceOf(next), () => current() && holds(ref.current)))
+                  ? await withLeaveBackgroundTask(() => advanceVideo(api, file, fenceOf(next), () => current() && holds(ref.current) && !removingVideos.current.has(file.video_upload_id)))
                   : await uploadFile(api, file, fenceOf(next));
               } catch (failure) {
                 // Taken off while it failed: its failure isn't the save's, which goes on with the others.
@@ -1569,6 +1576,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           clearPendingShares();
           await care.current.clear();
           await clearReminders(cleaning);
+          await clearVideoParts();
           await clearFiles(cleaning);
           await createDeviceVault(secret, "data:" + cleaning + ":" + binding, Crypto.randomUUID).clear();
           await identityVault.clear();
@@ -1771,7 +1779,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     // After her decision about unsent work, which counts widget taps too (careTapCount).
     await care.current.clear();
     await clearReminders(ownerRef.current);
-    await cancelQueuedVideos(ref.current);
+    await clearVideoParts();
     await clearFiles(ownerRef.current);
     await vault.current?.clear();
     await identityVault.clear();
@@ -1931,7 +1939,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
             // The widgets show none of the erased data, and their token goes with it.
             await care.current.erase();
             await clearReminders(ownerRef.current);
-            await cancelQueuedVideos(ref.current);
+            await clearVideoParts();
             await clearFiles(ownerRef.current);
             await commit(() => emptyState());
             cleaned = true;

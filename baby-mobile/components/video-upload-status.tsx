@@ -1,4 +1,4 @@
-import { ActionSheetIOS } from "react-native";
+import { ActionSheetIOS, Appearance } from "react-native";
 import { useBaby } from "@/lib/context";
 import type { LocalFile } from "../lib/models";
 import { retryMutation } from "../lib/outbox";
@@ -8,6 +8,7 @@ import { Button, Copy, Notice, useToast } from "./ui";
 export function videoQuality(choose: (original: boolean) => void) {
   ActionSheetIOS.showActionSheetWithOptions({
     title: "Video quality", options: ["Cancel", "Up to 1080p", "Original quality"], cancelButtonIndex: 0,
+    userInterfaceStyle: Appearance.getColorScheme() === "dark" ? "dark" : "light",
   }, index => { if (index > 0) choose(index === 2); });
 }
 
@@ -22,6 +23,6 @@ export function VideoUploadStatus({ file }: { file: LocalFile }) {
       ...s, outbox: s.outbox.map(m => m.id === holding.id ? retryMutation(m) : m),
     })).then(() => b.sync()).catch(() => toast("Couldn’t retry this upload. Try again."))} />}
   </> : <Copy kind="small" tone="muted">
-    {percent === undefined ? "Still uploading" : `Still uploading · ${percent}%`}
+    {!b.online ? "Waiting for a connection" : percent === undefined ? "Still uploading" : `Still uploading · ${percent}%`}
   </Copy>;
 }

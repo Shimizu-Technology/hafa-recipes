@@ -94,7 +94,7 @@ function DockButton({ icon, label, badge, disabled, onPress }: { icon: IconName;
  * can have waits in the dock, which rides on the keyboard with Save, or behind it in the details sheet. `details` is what
  * the sheet holds, and it's what every other kind has on its form, so the rules for each stay in one place.
  */
-export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, photoMax = photoLimit, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, deleting, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
+export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, photoMax = photoLimit, sharing, caregivers, titleHidden, saved, error, busy, preparingVideo, status, details, canDiscard, deleting, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
   draft: EditorDraft;
   /**
    * Photo: the photos in a strip on top, one line under them, then `rows`, with no page to write on. Note: `rows` above the
@@ -121,6 +121,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   saved: boolean;
   error: string;
   busy: boolean;
+  preparingVideo?: boolean;
   /** Who can see this, and for which baby, when there's a choice. A privacy choice mustn't need opening anything to read. */
   status?: string;
   details: React.ReactNode;
@@ -239,10 +240,11 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
           <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{file.name}</Text>
         </View>}
     </Tile>;
-  const addTile = count < photoMax ? <PressTarget accessibilityRole="button" accessibilityLabel={offersVideo(b.api, b.online) ? "Add photos or videos" : "Add photos"} onPress={offersVideo(b.api, b.online) ? attach : () => onAttach("photo")}
+  const videos = offersVideo(b.api, b.online), addLabel = videos ? "Add photos or videos" : "Add photos";
+  const addTile = count < photoMax ? <PressTarget accessibilityRole="button" accessibilityLabel={addLabel} onPress={videos ? attach : () => onAttach("photo")}
             style={{ width: 96, height: 96, borderRadius: radii.thumb, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: c.soft }}>
             <Icon name="add" size={26} />
-            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
+            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{addLabel}</Text>
           </PressTarget> : null;
   const tiles = () => <>
     {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}>
@@ -277,6 +279,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
           {tiles()}
           {addTile}
         </ScrollView>}
+        {preparingVideo && <Copy kind="small" tone="muted">Preparing video…</Copy>}
         {mode === "note" && <View style={{ paddingBottom: 12 }}>{rows}</View>}
         {/* Above the writing, so a line that wraps or a photo that arrives never moves it. */}
         {!!sharing && <View style={{ paddingBottom: 8 }}>{sharing}</View>}

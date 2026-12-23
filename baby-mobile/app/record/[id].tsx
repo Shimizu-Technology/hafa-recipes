@@ -6,7 +6,7 @@ import { FeedEnded } from "../../components/feed-ended";
 import { sourceTitle } from "@/lib/source-title";
 import { writtenTitle } from "../../lib/journal-title";
 import { useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 import { Image } from "expo-image";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
@@ -371,7 +371,10 @@ export default function RecordDetail() {
               {/* A refused photo says why, and comes off here, so it can't hold up every later change to this entry (#988). */}
               {file.video_upload_id ? <>
                 <VideoUploadStatus file={file} />
-                <Button variant="ghost" title="Remove this video" onPress={() => void b.commit((state) => withoutWaitingPaper(state, record.id, file.id)).then(() => b.sync()).catch((e) => fail(messageFor(e)))} />
+                <Button variant="ghost" title="Remove this video" onPress={() => Alert.alert("Remove this video?", undefined, [
+                  { text: "Keep video", style: "cancel" },
+                  { text: "Remove video", style: "destructive", onPress: () => void b.commit((state) => withoutWaitingPaper(state, record.id, file.id)).then(() => b.sync()).catch((e) => fail(messageFor(e))) },
+                ])} />
               </> : stuck[file.id] ? <>
                 <Notice error>{`Couldn’t save this photo. ${stuck[file.id]}`}</Notice>
                 <Button variant="ghost" title="Remove this photo" onPress={() => void b.commit((state) => withoutWaitingPaper(state, record.id, file.id)).then(() => b.sync()).catch((e) => fail(messageFor(e)))} />

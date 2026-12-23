@@ -438,7 +438,7 @@ export function createBabyApi(
             if (path === videoPath && error?.detail?.code === "baby_video_storage_full")
               throw new ApiError("Video storage is full. To free space now, permanently delete a clip from Recently Deleted, then retry.", 429, false, undefined, "baby_video_storage_full");
             if ((path === "/attachments" || path === videoPath) && error?.detail === "Daily file allowance reached")
-              throw new ApiError("Daily upload limit reached. Photos will retry later.", 429, false, undefined, "baby_daily_files");
+              throw new ApiError(path === videoPath ? "Daily upload limit reached. Try sending this video tomorrow." : "Daily upload limit reached. Photos will retry later.", 429, false, undefined, "baby_daily_files");
             // Earlier servers used one response for both daily and total limits.
             if (path === "/attachments" && error?.detail === "Private file allowance reached; remove unused attachments")
               throw new ApiError("Upload limit reached. Check available storage or retry tomorrow.", 429, false, undefined, "baby_storage_full");
@@ -796,6 +796,8 @@ export function createBabyApi(
     async videoParts(id: string, numbers: number[], fence: Fence) {
       const lease = epoch;
       const { parts } = await request<{ parts: SignedPart[] }>(videoPath + "/" + id + "/parts", "POST", { numbers }, fence);
+      if (parts.some(part => !part.url.startsWith("/") && new URL(part.url).protocol !== "https:"))
+        throw Error("Video storage returned an invalid upload address.");
       if (parts.every(part => !part.url.startsWith("/"))) return parts as (SignedPart & { headers?: Record<string, string> })[];
       const endpoint = new URL(base);
       const token = await getToken();

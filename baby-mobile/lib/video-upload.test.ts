@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { ApiError, createBabyApi, type BabyApi } from "./api";
-import { advanceVideo } from "./video-upload";
+import { emptyState } from "./models";
+import { advanceVideo, cancelVideoParts, removedVideoIds } from "./video-upload";
 
 const native = vi.hoisted(() => ({ parts: vi.fn(), enqueue: vi.fn(), cancel: vi.fn() }));
 vi.mock("./video-native", () => ({ nativeVideo: () => native }));
@@ -65,4 +66,45 @@ it("offers videos only on a live bootstrap grant and clears it when the field go
   expect(client.canUploadVideo()).toBe(true);
   await client.bootstrap();
   expect(client.canUploadVideo()).toBe(false);
+});
+
+it("caps each batch and keeps working while another part is in flight", async () => {
+  const client = api(), many = { ...file, id: "many-parts", video_upload_id: "many-parts", size: 200 };
+  client.videoStatus.mockResolvedValue({ ...uploading, received: [], part_count: 10 });
+  native.parts.mockResolvedValue([{ number: 2, sent: 8 }]);
+  for (let i = 0; i < 4; i++) await advanceVideo(client, many, 7, () => true);
+  expect(client.videoParts).toHaveBeenNthCalledWith(1, many.id, [1, 3, 4, 5, 6, 7, 8], 7);
+  expect(client.videoParts).toHaveBeenNthCalledWith(4, many.id, [9, 10], 7);
+});
+
+it("offers manual retry only once exhausted parts have no transfers left to wait for", async () => {
+  const client = api(), failing = { ...file, id: "failing-part", video_upload_id: "failing-part" };
+  client.videoStatus.mockResolvedValue({ ...uploading, received: [1] });
+  native.parts.mockResolvedValue([{ number: 2, sent: 8 }]);
+  for (let i = 0; i < 4; i++) await expect(advanceVideo(client, failing, 7, () => true)).resolves.toBeUndefined();
+  expect(native.enqueue).toHaveBeenCalledTimes(3);
+  native.parts.mockResolvedValue([]);
+  client.videoStatus.mockResolvedValue({ ...uploading, received: [1, 2] });
+  await expect(advanceVideo(client, failing, 7, () => true)).rejects.toThrow(/Retry to send/);
+  await advanceVideo(client, failing, 7, () => true);
+  expect(native.enqueue).toHaveBeenCalledTimes(4);
+});
+
+it("keeps Retry available when storage returns a conflict after restarting", async () => {
+  const client = api(), reservation = { ...file, id: "reservation", video_upload_id: "reservation" };
+  client.videoParts.mockReset().mockRejectedValue(new ApiError("Start this upload again", 409));
+  await expect(advanceVideo(client, reservation, 7, () => true)).rejects.toMatchObject({
+    message: "The video upload couldn’t restart. Try again.",
+  });
+  expect(client.startVideo).toHaveBeenCalledOnce();
+});
+
+it("can cancel an offline draft removal from the saved ID after a relaunch", async () => {
+  const clean = emptyState(), restored = { ...clean, drafts: { journal: {
+    id: "draft", kind: "journal" as const, title: "", body: "", child_id: null, occurred_at: "", data: {},
+    files: [{ ...file, video_upload_id: "restored-id" }],
+  } } };
+  expect(removedVideoIds(restored, restored)).toEqual([]);
+  await Promise.all(removedVideoIds(restored, clean).map(id => cancelVideoParts(id, true)));
+  expect(native.cancel).toHaveBeenCalledWith("restored-id");
 });
