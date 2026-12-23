@@ -13,7 +13,13 @@ from app import baby_video_cleanup
 from app.deletion_cleanup import DurableDeletionCleanupWorker
 from app.domains.baby import storage, videos
 from app.domains.baby.lifecycle import now
-from app.domains.baby.models import BabyAttachment, BabyMembership, BabyRecord, BabySpace, BabySpaceMember
+from app.domains.baby.models import (
+    BabyAttachment,
+    BabyMembership,
+    BabyRecord,
+    BabySpace,
+    BabySpaceMember,
+)
 from app.models.deletion import DeletionCleanupJob
 from app.models.identity import AppUser
 from tests import test_baby_access as foundation
