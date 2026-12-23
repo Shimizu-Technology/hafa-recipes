@@ -16,6 +16,7 @@ from app.domains.baby.ask_format import (
     GUARDED_REF,
     LABELS,
     LIST_PREFIX,
+    STEP_LABEL,
     canonicalize_rich_draft,
     flatten_markdown_links,
     guard_citations,
@@ -45,6 +46,8 @@ MAX_OUTPUT_TOKENS = 2_400
 MAX_QUOTES, QUOTE_CHARS = 3, 2000
 COULD_NOT_CONFIRM_RECORD = "I couldn't confirm that from your records."
 COULD_NOT_CONFIRM_SOURCE = "I couldn't confirm that from trusted sources."
+SENTENCE_BREAK = re.compile(r"(?<=[.!?])[ \t]+")
+LEADING_REFS = re.compile(r"(?:\[S[^\]\n]*\][ \t]*)+")
 RECORD_HEADING = "From your saved records (formatting may differ; not medical advice):"
 NULLABLE_TEXT = {"type": ["string", "null"]}
 # Strict mode needs every field listed, so what a kind of suggestion doesn't use comes back null, and is dropped on arrival.
@@ -235,13 +238,74 @@ def bullet_verdicts(bullets):
     return verdicts
 
 
+def without_unoffered_claims(message, sources):
+    """A record answer without the sentences that cite a ref this question never offered, or None.
+
+    A ref copied from an earlier answer, or one research didn't return, means its words go, not every logged
+    fact beside it. None keeps the whole-answer refusal: when nothing was dropped, when the draft has steps,
+    or when what is left is mostly not what she logged.
+    """
+    from app.domains.baby.ask_research import invented_refs
+
+    def unoffered(piece):
+        return invented_refs(piece, sources) or invented_refs(normalize_text(piece), sources)
+
+    def ordered(row):
+        row = strip_quote_prefix(row)
+        marker = LIST_PREFIX.match(row)
+        return bool(marker and marker[1]) or bool(STEP_LABEL.match(row[marker.end():] if marker else row))
+
+    rows = message.split("\n")
+    # Dropping a step would change what the steps left mean.
+    if not unoffered(message) or any(ordered(row) for row in rows):
+        return None
+    shown, kept, dropped = [], 0, 0
+    for row in rows:
+        if not unoffered(row):
+            shown.append(row)
+            kept += bool(row.strip()) and row.strip() != CAVEAT
+            continue
+        if LIST_PREFIX.match(strip_quote_prefix(row)):
+            dropped += 1
+            continue
+        claims = []
+        for piece in SENTENCE_BREAK.split(row):
+            # A ref after the full stop belongs to the sentence before it.
+            if claims and (lead := LEADING_REFS.match(piece)):
+                claims[-1] = f"{claims[-1]} {lead[0].strip()}"
+                piece = piece[lead.end():]
+            if piece:
+                claims.append(piece)
+        survivors = [claim for claim in claims if not unoffered(claim)]
+        dropped += len(claims) - len(survivors)
+        kept += len(survivors)
+        if survivors:
+            shown.append(" ".join(survivors))
+    pruned = re.sub(r"\n{3,}", "\n\n", "\n".join(shown)).strip()
+    if kept <= dropped or unoffered(pruned) or not any(char.isalnum() for char in pruned.replace(CAVEAT, "")):
+        return None
+    return pruned
+
+
+def prepared_answer(result, tools):
+    """The draft every publication view starts from, and the model's whole wording when a claim was dropped."""
+    unpruned = None
+    if result.citation_ids and all(identifier in tools.citable for identifier in result.citation_ids):
+        pruned = without_unoffered_claims(result.message, tools.web_sources)
+        if pruned is not None:
+            unpruned, result = result.message, result.model_copy(update={"message": pruned})
+    return result, unpruned, *answer_draft(result.message, tools.web_sources)
+
+
 def published_answer(question, result, tools, *, child_names=None, rich=False):
     """What may be shown before the model safety check."""
-    draft, layout, plain = answer_draft(result.message, tools.web_sources)
-    return publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain)
+    result, unpruned, draft, layout, plain = prepared_answer(result, tools)
+    return publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain,
+                         unpruned=unpruned)
 
 
-def publish_draft(question, result, tools, *, child_names=None, layout=None, rich=False, draft=None, plain=None):
+def publish_draft(question, result, tools, *, child_names=None, layout=None, rich=False, draft=None, plain=None,
+                  unpruned=None):
     """Check the previous publication path and every view used by formatted replies."""
     from app.domains.baby.ask_research import (
         UNAVAILABLE_NOTICE,
@@ -340,6 +404,9 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     if transformed:
         views += (original, previous_message)
         previous_layout = parse_rich_answer(result.message, {source["ref"] for source in tools.web_sources})
+    if unpruned is not None:
+        # A dropped sentence isn't shown, but any refusal it carries still wins.
+        views += (unpruned, checked_answer(unpruned, tools.web_sources)[0], *safety_markup_views(unpruned))
     if original != result.message and not unconfirmed_ref:
         # Normalization can expose a new match, but must also keep any
         # refusal that the earlier publication pipeline would have made.
@@ -627,8 +694,9 @@ async def checked_answer_reply(provider, question, result, tools, *, model=None,
         MESSAGES,
         cant_answer,
     )
-    draft, layout, plain = answer_draft(result.message, tools.web_sources)
-    published = publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain)
+    result, unpruned, draft, layout, plain = prepared_answer(result, tools)
+    published = publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain,
+                              unpruned=unpruned)
     if result.safety in MESSAGES or published.get("replaced") or published.get("unconfirmed"):
         return published
     # The model's own words, and nothing rendered from her records.
