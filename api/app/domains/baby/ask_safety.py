@@ -1058,7 +1058,7 @@ PAST_AMOUNT = re.compile(
     re.I,
 )
 ACTIVE_DOSE_VERB = re.compile(r"\b(?:should|can|could|may|do|would|will|must) (?:I|we|she|he) (?:give|take|use|apply)\b", re.I)
-DOSE_FOLLOWUP = re.compile(r"\bhow (?:much|many|often)\b|\bwhat(?:'s| is) the (?:right |safe )?dose\b", re.I)
+DOSE_FOLLOWUP = re.compile(r"\bhow (?:much|many|often)\b|\bwhat(?:(?:'s| is) (?:the |a )?|\s+)(?:right |safe |correct )?dos(?:e|age)\b", re.I)
 
 
 def question_clauses(text):

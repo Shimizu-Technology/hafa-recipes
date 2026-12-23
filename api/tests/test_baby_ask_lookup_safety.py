@@ -64,6 +64,7 @@ def test_local_lookup_still_goes_to_ask(phrase):
     ("What did the article say about sleep", "my baby is not breathing"),
     ("What did the article say about sleep", "no kicks today"),
     ("What did I log yesterday", "how much ibuprofen should I give"),
+    ("What did I log yesterday", "what dose of ibuprofen should I give"),
     ("What did I log yesterday", "could this be eczema"),
     ("I wrote down my questions", "how much ibuprofen should I give"),
 ])
