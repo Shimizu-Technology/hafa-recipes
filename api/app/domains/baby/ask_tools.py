@@ -487,7 +487,8 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
         row = visit_for_reader(row, owner, links)
         if total is not None and total <= 0:
             break
-        excerpt = excerpt_for(row, list(terms), limit=limit if total is None else min(limit, total), zone=tools.zone)
+        excerpt = excerpt_for(row, list(terms), limit=limit if total is None else min(limit, total), zone=tools.zone,
+                              raw_texts=getattr(tools, "read_texts", None))
         if total is not None:
             total -= len(excerpt)
         item = {

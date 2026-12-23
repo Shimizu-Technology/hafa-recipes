@@ -31,7 +31,7 @@ SAVED = {
 
 def live(text):
     """Whether the answer pipeline would read an [S#] ref in text, before or after its cleanup."""
-    return invented_refs(text, ()) or invented_refs(strip_assistant_control_markers(normalize_text(text)), ())
+    return any(invented_refs(view, ()) for view in (text, normalize_text(text), strip_assistant_control_markers(normalize_text(text))))
 
 
 def tools_for(question="What's been going on with Juniper?"):
@@ -93,8 +93,14 @@ def test_research_keeps_the_refs_it_offers():
     ("Back sleeping [S\uffa01].", "Back sleeping."),
     ("Back sleeping [S\x001].", "Back sleeping."),
     ("Back sleeping [S\ue200cite\ue202turn0\ue2011].", "Back sleeping."),
-    # Between words, a space keeps them apart.
+    # Cleanup removes a provider control marker whole, ref and all, but the text as written still holds it.
+    ("\ue200cite\ue202[S1]\ue201", "\ue200cite\ue202\ue201"),
+    ("x\ue200cite\ue202[S1]\ue201y", "x\ue200cite\ue202\ue201y"),
+    # Between words, a space keeps them apart, judged by what's left once invisible characters go.
     ("sleep[S1]safe", "sleep safe"),
+    ("sleep[S1]\u200bsafe", "sleep \u200bsafe"),
+    ("sleep\u200b[S1]safe", "sleep\u200b safe"),
+    ("[x[S1]y]", "[xy]"),
 ])
 def test_every_spelling_the_pipeline_reads_as_a_ref_is_removed(saved, read):
     assert live(saved) and without_live_refs(saved) == read and not live(read)
@@ -113,7 +119,8 @@ def test_brackets_the_pipeline_does_not_read_as_a_ref_stay(saved):
 
 def test_nothing_the_pipeline_reads_as_a_ref_survives():
     pieces = ["[", "]", "S", "s", "1", "2", "\uff11", "\u0661", "\u200b", "\u00ad", "\u3164", "\u115f", "\u1160",
-              "\uffa0", "\x00", "\t", " ", "-", "\r\n", "\ue200cite\ue202t\ue201", "word", "."]
+              "\uffa0", "\x00", "\t", " ", "-", "\r\n", "\ue200cite\ue202t\ue201", "\ue200cite\ue202", "\ue201", "\ue200",
+              "word", "."]
     shuffled = random.Random(1349)
     for _ in range(20_000):
         text = "".join(shuffled.choice(pieces) for _ in range(shuffled.randint(1, 12)))
@@ -135,6 +142,20 @@ def test_a_log_field_is_cleaned_before_serializing_escapes_it(control):
     record = SimpleNamespace(kind="diaper", title="Diaper", body="Wet", data={"note": f"Rash cream [S{control}1]", "type": "wet"})
     excerpt = excerpt_for(record, [])
     assert '"note": "Rash cream"' in excerpt and "\\u00" not in excerpt
+
+
+def test_the_private_words_check_reads_the_saved_excerpt_and_the_cleaned_one():
+    record = SimpleNamespace(kind="diaper", title="Diaper", body="Wet", data={"note": "Rash cream [S\x001]", "type": "wet"})
+    read_texts = []
+    excerpt = excerpt_for(record, [], raw_texts=read_texts)
+    assert "\\u0000" not in excerpt and len(read_texts) == 1 and "\\u0000" in read_texts[0]
+    tools = tools_for()
+    model_reads(tools, "open_entry", {"id": "fixture-log", "title": "Diaper", "excerpt": excerpt})
+    assert excerpt in tools.read_texts
+    # Nothing to clean, nothing added.
+    unchanged = []
+    excerpt_for(SimpleNamespace(kind="diaper", title="Diaper", body="Wet", data={"type": "wet"}), [], raw_texts=unchanged)
+    assert unchanged == []
 
 
 def test_a_saved_child_name_reaches_the_model_without_a_tag():

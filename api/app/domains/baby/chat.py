@@ -283,11 +283,17 @@ def local_data(data, zone):
     return shifted
 
 
-def excerpt_for(record, terms, *, limit=7000, zone=None):
+def excerpt_for(record, terms, *, limit=7000, zone=None, raw_texts=None):
+    """The model's excerpt. raw_texts, when given, also gets the excerpt as saved if cleaning changed it."""
     text = record_text(record)
     if record.kind not in {"source", "journal", "question", "collection"}:
+        data = local_data(record.data, zone)
         # Before serializing: an escaped control character would hide a tag from the model-facing cleanup.
-        text += "\n" + json.dumps(without_live_refs_in(local_data(record.data, zone)), ensure_ascii=False)
+        cleaned = without_live_refs_in(data)
+        if raw_texts is not None and cleaned != data:
+            # The private-words check reads both, so it stays at least as strict as either alone.
+            raw_texts.append(bounded(f"{text}\n{json.dumps(data, ensure_ascii=False)}", terms, limit))
+        text += "\n" + json.dumps(cleaned, ensure_ascii=False)
     elif is_labor_record(record) and (details := labor_details(record)):
         text += "\n" + details
     return bounded(text, terms, limit)

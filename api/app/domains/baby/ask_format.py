@@ -76,8 +76,12 @@ CONTROL_MARKER = re.compile(r"\ue200cite(?:\ue202[^\s\ue200-\ue2ff]*)+\ue201?")
 PRIVATE_MARKER = re.compile(r"[\ue200-\ue2ff]")
 
 
-def normalized_with_origins(text):
-    """What normalize_text and the reply's control-marker cleanup make of text, each kept character with its index."""
+def normalized_views(text):
+    """Each view the answer pipeline reads refs in, as (character, original index) pairs.
+
+    The text as written, after normalize_text, and after the reply's control-marker cleanup too. A ref can show
+    in only one of them: inside a provider control marker, cleanup removes it with the marker.
+    """
     chars = [(char, index) for index, char in enumerate(text)]
 
     def replaced(pattern, replacement):
@@ -89,36 +93,67 @@ def normalized_with_origins(text):
             last = match.end()
         return kept + chars[last:]
 
+    raw = chars
     chars = replaced(LINE_SEPARATOR, "\n")
     chars = replaced(HORIZONTAL_SPACE, " ")
     chars = replaced(IGNORABLE, "")
     chars = [(char, index) for char, index in chars if char == "\n" or unicodedata.category(char) not in ("Cf", "Cc")]
+    normalized = chars
     chars = replaced(CONTROL_MARKER, "")
-    return replaced(PRIVATE_MARKER, "")
+    return raw, normalized, replaced(PRIVATE_MARKER, "")
+
+
+def merged(spans):
+    joined = []
+    for start, end in sorted(spans):
+        if joined and start <= joined[-1][1]:
+            joined[-1] = (joined[-1][0], max(joined[-1][1], end))
+        else:
+            joined.append((start, end))
+    return joined
 
 
 def without_live_refs(text):
     """Text without any span the answer pipeline would read as an [S#] ref, however it is spelled underneath.
 
-    Removing one can assemble another, as in [S[S2]1], so this runs until nothing changes. Only spans that
-    normalize to a live ref go: [S-1], [s1] and full-width brackets stay as written.
+    Removing one can assemble another, as in [S[S2]1], so this runs until no view holds one. Only spans that
+    read as a live ref go: [S-1], [s1] and full-width brackets stay as written.
     """
     while True:
-        chars = normalized_with_origins(text)
-        joined = "".join(char for char, _ in chars)
-        spans = [(chars[match.start()][1], chars[match.end() - 1][1] + 1) for match in LIVE_REF.finditer(joined)]
+        views = normalized_views(text)
+        spans = []
+        for view in views:
+            joined = "".join(char for char, _ in view)
+            spans += [(view[match.start()][1], view[match.end() - 1][1] + 1) for match in LIVE_REF.finditer(joined)]
         if not spans:
             return text
+        # Neighbours as the pipeline reads them: invisible characters between a tag and a word don't count.
+        shown = {index: char for char, index in views[2]}
+
+        def neighbour(position, step, removed):
+            while 0 <= position < len(text):
+                if position in shown and not any(start <= position < end for start, end in removed):
+                    return shown[position], position
+                position += step
+            return "", None
+
+        spans = merged(spans)
+        widened = []
+        for start, end in spans:
+            (left, at), (right, upto) = neighbour(start - 1, -1, spans), neighbour(end, 1, spans)
+            # [[S1]]: the outer brackets held only the ref.
+            widened.append((at, upto + 1) if left == "[" and right == "]" else (start, end))
+        spans = merged(widened)
         kept, last = [], 0
         for start, end in spans:
             before = text[last:start]
-            if before[-1:] == "[" and text[end:end + 1] == "]":
-                # [[S1]]: the outer brackets held only the ref.
-                before, end = before[:-1], end + 1
-            left, after = "".join(kept) + before, text[end:end + 1]
-            if re.match(r"\w", left[-1:]) and re.match(r"\w", after) and left.rfind("[") <= left.rfind("]"):
+            left, right = neighbour(start - 1, -1, spans)[0], neighbour(end, 1, spans)[0]
+            sofar = "".join(kept) + before
+            # A tag inside a control marker vanishes with it, and never stood between the words.
+            visible = any(index in shown for index in range(start, end))
+            if visible and re.match(r"\w", left) and re.match(r"\w", right) and sofar.rfind("[") <= sofar.rfind("]"):
                 before += " "  # sleep[S1]safe: keep the words apart, unless the tag sat inside another bracket.
-            elif not re.match(r"\w", after):
+            elif not re.match(r"\w", right):
                 before = before.rstrip(" \t")
             kept.append(before)
             last = end

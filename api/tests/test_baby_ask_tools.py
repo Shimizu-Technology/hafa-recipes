@@ -100,6 +100,8 @@ async def test_saved_text_never_shows_the_model_a_source_tag(baby_api):
     assert "Rash cream per the tip" in next(item["excerpt"] for item in notes["entries"] if item["id"] == log)
     assert opened["title"] == "Ask about back sleeping" and "backs for every sleep." in opened["excerpt"]
     assert tools.citable[question]["title"] == "Ask about back sleeping [S1]"
+    # The private-words check still reads what she saved.
+    assert any("Rash cream per the tip [S1]" in text for text in tools.read_texts)
 
 
 async def test_a_search_finding_nothing_says_so_and_shows_what_is_recent(baby_api):
