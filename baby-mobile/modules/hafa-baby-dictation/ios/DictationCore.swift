@@ -452,6 +452,80 @@ final class DictationFolder {
   }
 
   var uploads: URL { root.appendingPathComponent("uploads", isDirectory: true) }
+  /**
+   The saved sessions' index (lib/dictation-files.ts): one small JSON per recording, naming its chat and parts, never
+   words. It lives here, not in the app's cache, because the app's default protection is NSFileProtectionComplete, which
+   a locked phone can neither read nor write. Every file here is written readable after the first unlock, like the
+   parts, set on each file and on the folder, never left to inheritance.
+   */
+  var index: URL { root.appendingPathComponent("sessions", isDirectory: true) }
+  /// What the index answers when it can't be read or written (before the first unlock, say): never "nothing there".
+  enum IndexError: Error, Equatable { case unavailable, invalidName }
+  /// Only names the app gives the index: a session id and ".json". Never a path.
+  static func isIndexName(_ name: String) -> Bool {
+    name.range(of: "^[A-Za-z0-9_-]{1,80}\\.json$", options: .regularExpression) != nil
+  }
+  /// A file or folder that isn't there, as opposed to one that can't be read.
+  static func isMissing(_ error: Error) -> Bool {
+    let error = error as NSError
+    if error.domain == NSCocoaErrorDomain && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) { return true }
+    if error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) { return true }
+    if let underlying = error.userInfo[NSUnderlyingErrorKey] as? Error { return isMissing(underlying) }
+    return false
+  }
+  /// The index's file names. No folder yet means no sessions; any other failure throws, so nothing is taken as gone.
+  func listIndex() throws -> [String] {
+    try locked {
+      do { return try FileManager.default.contentsOfDirectory(atPath: index.path).filter(Self.isIndexName).sorted() } catch {
+        if Self.isMissing(error) { return [] }
+        throw IndexError.unavailable
+      }
+    }
+  }
+  /// One session's JSON, or nil if it isn't there. One that's there but can't be read throws.
+  func readIndex(_ name: String) throws -> String? {
+    guard Self.isIndexName(name) else { throw IndexError.invalidName }
+    return try locked {
+      do { return String(decoding: try Data(contentsOf: index.appendingPathComponent(name)), as: UTF8.self) } catch {
+        if Self.isMissing(error) { return nil }
+        throw IndexError.unavailable
+      }
+    }
+  }
+  /// Written whole (a reader sees the old file or the new one), readable after the first unlock.
+  func writeIndex(_ name: String, _ text: String) throws {
+    guard Self.isIndexName(name) else { throw IndexError.invalidName }
+    try locked {
+      let files = FileManager.default, url = index.appendingPathComponent(name)
+      do {
+        try files.createDirectory(at: index, withIntermediateDirectories: true)
+        #if os(iOS)
+        try files.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: index.path)
+        try Data(text.utf8).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try files.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+        #else
+        try Data(text.utf8).write(to: url, options: [.atomic])
+        #endif
+      } catch {
+        throw IndexError.unavailable
+      }
+    }
+  }
+  /// Gone already is fine. Deleting works on a locked phone.
+  func removeIndex(_ name: String) throws {
+    guard Self.isIndexName(name) else { throw IndexError.invalidName }
+    try remove(at: index.appendingPathComponent(name))
+  }
+  /// Every session's index, unread: sign-out, erase and AI permission off need nothing read to do this.
+  func clearIndex() throws { try remove(at: index) }
+  private func remove(at url: URL) throws {
+    try locked {
+      do { try FileManager.default.removeItem(at: url) } catch {
+        if Self.isMissing(error) { return }
+        throw IndexError.unavailable
+      }
+    }
+  }
 
   func prepare() throws {
     let files = FileManager.default
@@ -509,7 +583,7 @@ final class DictationFolder {
   func sweep(keep: Set<String>) {
     locked {
       let files = FileManager.default, keep = keep.union(reserved.keys)
-      for url in (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where url.lastPathComponent != "uploads" {
+      for url in (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where !["uploads", "sessions"].contains(url.lastPathComponent) {
         if !keep.contains(url.lastPathComponent) { try? files.removeItem(at: url) }
       }
       for url in (try? files.contentsOfDirectory(at: uploads, includingPropertiesForKeys: nil)) ?? [] {
@@ -518,7 +592,7 @@ final class DictationFolder {
     }
   }
 
-  /// Sign-out: everything, reserved or not. The caller has cancelled every upload first.
+  /// Sign-out: everything, the index included, reserved or not. The caller has cancelled every upload first.
   func wipe() { locked { try? FileManager.default.removeItem(at: root) } }
 }
 
@@ -561,7 +635,7 @@ enum DictationMultipart {
 
 enum DictationUploadError: Error, Equatable {
   case cancelled, timedOut, unreadable
-  /// Not HTTPS (or plain HTTP to a development host), or the same upload twice at once.
+  /// Not HTTPS (or plain HTTP to a development host), or an upload id used before (each attempt has its own).
   case refused
   case network(String)
 }
@@ -666,19 +740,21 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
     return scheme == "https" || (development && scheme == "http" && isLocalDevelopmentHost(host))
   }
 
-  /// localhost, `name.local`, or a private IPv4 address written as exactly four numbers from 0 to 255.
+  /// localhost, `name.local`, or a private IPv4 address written as exactly four numbers from 0 to 255, none with a leading zero.
   static func isLocalDevelopmentHost(_ host: String) -> Bool {
     let host = host.lowercased()
     if ["localhost", "127.0.0.1", "::1"].contains(host) { return true }
     if host.hasSuffix(".local") {
       let name = host.dropLast(".local".count)
-      return !name.isEmpty && !name.hasPrefix(".") && !name.hasSuffix(".")
+      return !name.isEmpty && !name.hasPrefix(".") && !name.hasSuffix(".") && !name.contains("..")
     }
     let labels = host.split(separator: ".", omittingEmptySubsequences: false)
     guard labels.count == 4 else { return false }
     var octets: [Int] = []
     for label in labels {
-      guard (1...3).contains(label.count), label.allSatisfy({ ("0"..."9").contains($0) }), let value = UInt8(label) else { return false }
+      // "010" is refused: some resolvers read a leading zero as octal, so it may not be the machine it looks like.
+      guard (1...3).contains(label.count), label.allSatisfy({ ("0"..."9").contains($0) }), label == "0" || !label.hasPrefix("0"),
+            let value = UInt8(label) else { return false }
       octets.append(Int(value))
     }
     return octets[0] == 10 || (octets[0] == 192 && octets[1] == 168) || (octets[0] == 172 && (16...31).contains(octets[1]))
@@ -717,8 +793,10 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
               attempt race: DictationUploadRace = DictationUploadRace(), development: Bool = developmentBuild,
               onProgress: @escaping (Int64, Int64) -> Void) async throws -> DictationReply {
     guard Self.allowed(url, development: development) else { throw DictationUploadError.refused }
+    // An id is one attempt, once: one on its way or recently over is refused, so a Cancel meant for one attempt can never
+    // reach another, and a Cancel dropped as "too late" was right to be. JavaScript makes a new UUID for every attempt.
     try lock.withLock {
-      guard active[id] == nil else { throw DictationUploadError.refused }
+      guard active[id] == nil, !finished.contains(id) else { throw DictationUploadError.refused }
       active[id] = race
     }
     defer {
