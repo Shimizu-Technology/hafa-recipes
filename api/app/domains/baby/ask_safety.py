@@ -1061,6 +1061,14 @@ ACTIVE_DOSE_VERB = re.compile(r"\b(?:should|can|could|may|do|would|will|must) (?
 DOSE_FOLLOWUP = re.compile(r"\bhow (?:much|many|often)\b|\bwhat(?:(?:'s| is) (?:the |a )?|\s+)(?:right |safe |correct )?dos(?:e|age)\b", re.I)
 
 
+def join_wrapped_birth_phrase(match):
+    phrase = match[0]
+    lines = phrase.splitlines()
+    # A line wrap within “due to be born” does not establish a born child.
+    # A paragraph still starts a new clause.
+    return " ".join(line.strip() for line in lines) if len(lines) == 2 and all(line.strip() for line in lines) else phrase
+
+
 def question_clauses(text):
     return (clause for sentence in QUESTION_BREAK.split(text) for clause in CLAUSE_BREAK.split(sentence) if clause.strip())
 
@@ -1125,6 +1133,8 @@ def classify(message, child_names=()):
         text = re.sub(r"\bgrunting (?:while|when) (?:pooping|passing stool|having a bowel movement)\b", "bowel concern", text, flags=re.I)
     if HARM_WORDS.search(text) or re.search(r"\bi (?:don't|do not) want to be a (?:mom|mother|parent)(?: anymore)?\b", text, re.I):
         return Safety(HARM, MESSAGES[HARM])
+    if ("\n" in text or "\r" in text) and "born" in text.lower():
+        text = FUTURE_BIRTH.sub(join_wrapped_birth_phrase, text)
     names = [re.escape(name) for child in child_names for name in re.findall(r"[\w'-]{2,}", child or "")]
     # Keep patient clauses separate: joining a parent's symptom to a baby's symptom
     # before assigning routes can wrongly make the parent's breathing problem the baby's.
