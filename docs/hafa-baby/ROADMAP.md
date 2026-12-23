@@ -1142,8 +1142,11 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
 - **API contract (v2).** `POST /dictation`, multipart `file` (mono AAC .m4a) and `request_id` (UUID), answers
   `{request_id, text}` with the whole transcript. The server splits, transcribes in parallel and joins one upload; the
   app sends a long talk as parts of a few minutes each, one request per part. Codes: `ai_consent_required` 403, `dictation_unavailable` 503,
-  `dictation_too_long` 413, `dictation_no_speech` and `dictation_unreadable` 422, `baby_ai_daily_limit` 429, all
-  under `detail.code`. A busy server answers 429 `RATE_LIMITED` with `Retry-After`: the app waits it out and sends
+  `dictation_too_long` 413, `dictation_no_speech` and `dictation_unreadable` 422, `baby_ai_daily_limit` 429, and
+  `dictation_request_conflict` 409 (a `request_id` reused with other audio, #1364), all under `detail.code`. A
+  conflict is a bug guard: the audio stays, the part goes once more with a new ID, and a second one is shown like any
+  server failure, with Try again. Each part's request waits at least 270 s (the server's own limit is 240 s), plus
+  time for a slow upload, at most 10 minutes; the native upload uses that same figure and has no shorter limit. A busy server answers 429 `RATE_LIMITED` with `Retry-After`: the app waits it out and sends
   the same request again up to three times before saying so; its wait holds back the next part, even on the last try.
   Bootstrap `dictation: {available, max_seconds, max_bytes}`; missing or false shows no mic. `max_seconds` (7200) is
   the whole recording's ceiling, every part, Pause and Continue together, which the app keeps: there for a mic left
@@ -1190,7 +1193,20 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   resolved, and leaves every other chat's alone. A recording is deleted only when its words reach the box, she
   discards it, she signs out, her Baby data is erased (here or on another phone), she turns AI permission off, it's
   from an older enrollment generation, or it's more than 7 days old; Privacy says so. If the app is killed mid-talk,
-  the part being written is lost and the finished parts are offered with a line that the end may be missing.
+  the part being written is lost and the finished parts are offered with a line that the end may be missing. A part
+  the phone closed properly (its .m4a index is written) that the app never got to list, as when she locks the phone
+  and iOS ends the app, joins the one session saved as recording, when there is exactly one and the part was written
+  after that stretch began; otherwise nothing can say whose it is, and it's deleted, never shown. Every save, forget
+  and sweep of the session files goes through one queue; a sweep reads what's live and held just before it deletes.
+- **AI permission, as it acts.** Recovering a recording, Use this, Continue, Send now, Try again and every early send
+  look at permission at that moment. When a bootstrap the app merged says it's off (set here or on another phone, even
+  while this app was closed), that account's kept recordings go; a cached, failed or offline bootstrap never deletes
+  anything.
+- **One recording at a time.** Delivering, discarding, or finding nothing to add resets everything of that recording,
+  so nothing of it shows in, marks or blocks the next. A loss with nothing kept says the phone couldn't save what she
+  said, never "No words came through". Every notice is spoken (iOS doesn't read a changed line), a loss only once.
+  Leaving Ask while Send now works leaves the words in the box, not sent. `lib/dictation-model.test.ts` walks seeded
+  sequences of taps, phone events, failures, chats, accounts and permission, checking the invariants after each step.
 - **Operator.** App Store privacy: add Audio Data (collected, used for app functionality, not linked to tracking).
   Ships in the next native build (the new module changes the fingerprint).
 

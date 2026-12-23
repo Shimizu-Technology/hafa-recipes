@@ -170,7 +170,7 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
     const paused = state.phase === "paused";
     return <View style={frame}>
       <LiveMeter meter={dictation.meter} paused={paused} reduced={reduced} />
-      {paused && <Line>{state.notice === "dropped" ? `Paused. ${noticeText("dropped", state.lostSeconds)}`
+      {paused && <Line>{state.notice === "dropped" || state.notice === "unsaved" ? `Paused. ${noticeText(state.notice, state.lostSeconds)}`
         : state.pauseReason === "silence" ? "Still there? It was quiet for a while, so recording paused. Everything is kept." : "Paused. Everything so far is kept."}</Line>}
       {state.offlineStart && <Line tone="muted">You’re offline. Your words will come once you’re connected.</Line>}
       {state.nearLimit && !paused && <Line tone="muted">{nearLimitCopy}</Line>}
@@ -223,7 +223,7 @@ function NoticeBar({ state, dictation }: { state: DictationState; dictation: Dic
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, justifyContent: "flex-end" }}>
       <Round icon="close" label="Close" onPress={dictation.dismiss} />
       {notice === "denied" && <Pill title="Open Settings" onPress={dictation.openSettings} />}
-      {(notice === "no_speech" || notice === "start_failed") && <Pill title="Record again" onPress={() => void dictation.start()} />}
+      {(notice === "no_speech" || notice === "start_failed" || notice === "unsaved") && <Pill title="Record again" onPress={() => void dictation.start()} />}
       {/* Nothing was recorded: AI permission didn't save, so this tries that again. */}
       {notice === "consent_failed" && <Pill title="Try again" onPress={() => void dictation.start()} />}
     </View>

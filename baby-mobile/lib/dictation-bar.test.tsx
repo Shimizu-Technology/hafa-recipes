@@ -198,6 +198,12 @@ describe("the recording bar", () => {
       expect(words()).toContain(line);
       expect(buttons()).toContain(button);
     });
+  it("the phone couldn't save any of it: says how much, never \"No words came through\", and offers to record again", async () => {
+    await show(fake({ notice: "unsaved", lostSeconds: 40 }));
+    expect(words()).toContain("About 40 seconds of what you said couldn’t be saved on the phone, so there’s nothing to add.");
+    expect(words()).not.toContain("No words came through");
+    expect(buttons()).toContain("Record again");
+  });
   it("a part left out says so, and the notice is the only live region", async () => {
     await show(fake({ notice: "partial" }));
     expect(words()).toContain("Part of your recording couldn’t be read");
