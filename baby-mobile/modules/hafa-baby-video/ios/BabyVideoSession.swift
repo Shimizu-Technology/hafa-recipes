@@ -12,7 +12,7 @@ public enum BabyVideoBackgroundEvents {
 final class BabyVideoSession: NSObject, URLSessionTaskDelegate {
   static let shared = BabyVideoSession()
   static let identifier = (Bundle.main.bundleIdentifier ?? "hafa.baby") + ".video-parts"
-  private let files = FileManager.default
+  private var files: FileManager { .default }
   private let staging = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("BabyVideoParts", isDirectory: true)
   private let lock = NSLock()

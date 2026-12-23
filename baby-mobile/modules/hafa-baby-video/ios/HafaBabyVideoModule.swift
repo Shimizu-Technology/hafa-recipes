@@ -47,12 +47,15 @@ public final class HafaBabyVideoModule: Module {
     }
     let (size, frameRate) = try await track.load(.naturalSize, .nominalFrameRate)
     let dimensions = [abs(size.width), abs(size.height)].sorted()
-    // Keep small clips at their original resolution and frame rate.
-    guard dimensions[0] > 1080 || dimensions[1] > 1920 else { return nil }
-    guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHEVC1920x1080),
+    let oversize = dimensions[0] > 1080 || dimensions[1] > 1920
+    guard oversize || frameRate > 30 else { return nil }
+    // For a small high-frame-rate video, preserve its dimensions and only cap the frame rate.
+    let preset = oversize ? AVAssetExportPresetHEVC1920x1080 : AVAssetExportPresetHEVCHighestQuality
+    guard let exporter = AVAssetExportSession(asset: asset, presetName: preset),
       exporter.supportedFileTypes.contains(.mp4) else { throw BabyVideoError.exportFailed }
     if frameRate > 30 {
-      let composition = try await AVMutableVideoComposition(propertiesOf: asset)
+      let composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
+      composition.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid
       composition.frameDuration = CMTime(value: 1, timescale: 30)
       exporter.videoComposition = composition
     }
