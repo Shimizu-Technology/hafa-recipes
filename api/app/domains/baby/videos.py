@@ -131,6 +131,10 @@ async def table_exists(db):
     return bool(await db.scalar(text("SELECT to_regclass('public.baby_video_uploads') IS NOT NULL")))
 
 
+async def uploads_enabled(db):
+    return getattr(security.get_settings(), "baby_video_uploads_enabled", False) and await table_exists(db)
+
+
 def allowance():
     return getattr(security.get_settings(), "baby_video_allowance_gb", 100) * 1024 * MIB
 
@@ -216,7 +220,7 @@ def view(row, video, access, *, received=(), expires_at=None):
 async def start_video(body: VideoStart, user: User, db: Database, generation: Generation, access: Access = None):
     """Reserve room and open the upload. Sent again with the same id, it's the same upload."""
     access.check_generation(generation)
-    if not getattr(security.get_settings(), "baby_video_uploads_enabled", False) or not await table_exists(db):
+    if not await uploads_enabled(db):
         raise HTTPException(404, "Not found")
     if not storage.available():
         raise HTTPException(503, "Private file storage is temporarily unavailable")
