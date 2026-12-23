@@ -14,13 +14,15 @@ export interface DictationPartInfo {
 /** Why the phone stopped a recording by itself. Every part so far is complete; nothing restarts on its own. */
 export type DictationStopReason = "interrupted" | "background" | "route" | "reset" | "stalled" | "error" | "disk";
 /** The `code` on a rejected call. */
-export type DictationErrorCode = "busy" | "disk_full" | "start_failed" | "cancelled" | "timeout" | "unreadable" | "network";
+export type DictationErrorCode = "busy" | "disk_full" | "start_failed" | "cancelled" | "timeout" | "unreadable" | "network" | "refused";
 export interface DictationReply { status: number; body: string; headers: Record<string, string> }
 
 interface Events {
   rolled(event: { part: DictationPartInfo }): void;
   level(event: { db: number; seconds: number }): void;
   stopped(event: { reason: DictationStopReason; parts: DictationPartInfo[] }): void;
+  /** A part with sound in it couldn't be written out: this much of what she said is gone. A stop follows. */
+  lost(event: { seconds: number }): void;
   progress(event: { id: string; sent: number; total: number }): void;
 }
 export interface DictationModule {
@@ -49,6 +51,6 @@ export const dictationModule: DictationModule | null =
 /** A rejected call's code, or null for anything else. */
 export function dictationErrorCode(error: unknown): DictationErrorCode | null {
   const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && ["busy", "disk_full", "start_failed", "cancelled", "timeout", "unreadable", "network"].includes(code)
+  return typeof code === "string" && ["busy", "disk_full", "start_failed", "cancelled", "timeout", "unreadable", "network", "refused"].includes(code)
     ? code as DictationErrorCode : null;
 }

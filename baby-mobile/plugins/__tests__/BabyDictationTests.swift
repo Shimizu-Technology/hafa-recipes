@@ -45,12 +45,14 @@ final class FakeFile: DictationPartFile {
     if fails { throw TestFailure("write failed") }
     frames += buffer.frames
   }
-  func close() -> Bool { closed = true; return completes }
+  /// Like the real file: it opens afterwards if it finalised and something was written, whatever failed on the way.
+  func close() -> Bool { closed = true; return completes && frames > 0 }
 }
 
 final class Heard: DictationRecorderEvents {
-  var rolls: [DictationPart] = [], stops: [(DictationStopReason, [DictationPart])] = [], levels = 0
+  var rolls: [DictationPart] = [], stops: [(DictationStopReason, [DictationPart])] = [], levels = 0, lost: [Double] = []
   func rolled(_ part: DictationPart) { rolls.append(part) }
+  func lost(seconds: Double) { lost.append(seconds) }
   func level(db: Float, seconds: Double) { levels += 1 }
   func stopped(_ reason: DictationStopReason, parts: [DictationPart]) { stops.append((reason, parts)) }
 }
@@ -363,6 +365,43 @@ func cases() async throws {
     rig.files[0].completes = false
     let parts = rig.recorder.stop()
     try require(parts.isEmpty && rig.onDisk.isEmpty, "A part that didn't finalise was returned or kept")
+    try require(rig.heard.lost.count == 1 && abs(rig.heard.lost[0] - 2) < 0.01, "The lost seconds weren't reported")
+  }
+  // A part that won't finalise at a roll: she's told how much is gone, the recording stops there, and no part is
+  // reported twice. First the only part, then the second after a good roll.
+  do {
+    let rig = try Rig()
+    try rig.recorder.start()
+    rig.talk(5, speech)
+    rig.files[0].completes = false
+    rig.talk(RollPlanner.force, speech)
+    try require(rig.heard.lost.count == 1 && rig.heard.lost[0] >= RollPlanner.after, "A lost first part wasn't reported")
+    try require(rig.heard.stops.count == 1 && rig.heard.stops[0].0 == .error && rig.heard.stops[0].1.isEmpty, "A lost part didn't stop the recording")
+    try require(rig.heard.rolls.isEmpty && rig.files.count == 1 && rig.onDisk.isEmpty, "Carried on past a lost part, or kept it")
+    try require(rig.recorder.state == .idle, "Still recording after a lost part")
+  }
+  do {
+    let rig = try Rig()
+    try rig.recorder.start()
+    rig.talk(RollPlanner.after + 20, speech)
+    try require(rig.heard.rolls.count == 1 && rig.files.count == 2, "Expected one good roll first")
+    rig.files[1].completes = false
+    rig.talk(RollPlanner.force + 5, speech)
+    try require(rig.heard.rolls.count == 1, "The part before a lost one was reported again")
+    try require(rig.heard.lost.count == 1 && rig.heard.stops.first?.0 == .error, "A lost second part didn't stop and say so")
+    try require(rig.heard.stops[0].1.map(\.name) == [rig.heard.rolls[0].name], "The stop didn't hand back exactly the part kept")
+    try require(rig.onDisk == [rig.heard.rolls[0].name], "The lost part's file stayed, or the kept one went")
+  }
+  // Disk full at a roll whose part won't finalise: the stop says disk.
+  do {
+    let rig = try Rig()
+    try rig.recorder.start()
+    rig.talk(5, speech)
+    rig.files[0].completes = false
+    rig.talk(RollPlanner.after - 5, speech)
+    rig.free = DictationFolder.continueFree + 1
+    rig.talk(RollPlanner.force, speech)
+    try require(rig.heard.lost.count == 1 && rig.heard.stops.first.map { [.disk, .error].contains($0.0) } == true, "A lost part on a filling phone wasn't reported")
   }
   // The first part of a recording never continues another, even after an empty first stretch.
   do {
@@ -399,7 +438,12 @@ func cases() async throws {
     // Expired before begin had returned: still ended.
     let eager = DictationBackgroundTasks(begin: { _, expired in expired(); return 7 }, end: { ended.append($0) })
     _ = eager.begin("eager")
-    try require(ended.last == 7 && eager.running == 0, "An expiry during begin left the task running")
+    try require(ended.last == 7 && eager.running == 0 && eager.remembered == 0, "An expiry during begin left the task running")
+    // An end for a task that's over, or never was, leaves nothing behind.
+    tasks.end(upload)
+    tasks.end(closing)
+    tasks.end(999)
+    try require(tasks.remembered == 0, "Ended ids were kept")
   }
 
   // Media services reset and backgrounding stop and keep.
@@ -420,6 +464,8 @@ func cases() async throws {
     rig.free = 1
     rig.talk(0.1)
     try require(rig.heard.stops.first?.0 == .disk && rig.files[0].closed, "A full phone didn't stop and keep")
+    try require(rig.heard.stops[0].1.count == 1 && abs(rig.heard.stops[0].1[0].seconds - 2) < 0.01, "The part written before the failure wasn't handed back")
+    try require(rig.onDisk == [rig.heard.stops[0].1[0].name] && rig.heard.lost.isEmpty, "The kept part went, or was called lost")
   }
 
   // A microphone that won't start leaves no file, and an almost full phone doesn't start at all.
@@ -526,15 +572,20 @@ func cases() async throws {
     StubServer.hold = false
     try require(((try? FileManager.default.contentsOfDirectory(atPath: rig.folder.uploads.path)) ?? []).isEmpty, "A cancelled upload left its body")
 
-    // Time running out in the background: the request is cancelled, the part stays, and the same upload goes again later.
+    // Time running out in the background cancels that attempt: the part stays, and the same upload goes again later.
+    // An expiry or a Cancel that comes after an attempt is over touches nothing: the next one with the same id goes.
     StubServer.hold = true
-    let expiring = Task { try await uploader.upload(id: "u6", to: URL(string: "https://api.example/x")!, part: part, fields: [("request_id", "r-6")], headers: [:], timeout: 30) { _, _ in } }
+    let attempt = DictationUploadRace()
+    let expiring = Task { try await uploader.upload(id: "u6", to: URL(string: "https://api.example/x")!, part: part, fields: [("request_id", "r-6")], headers: [:], timeout: 30, attempt: attempt) { _, _ in } }
     let seenBefore = StubServer.seen.count
     for _ in 0..<100 where StubServer.seen.count == seenBefore { try await Task.sleep(nanoseconds: 20_000_000) }
-    uploader.cancel("u6")
+    attempt.cancel()
     do { _ = try await expiring.value; throw TestFailure("The expired upload went on") } catch DictationUploadError.cancelled {}
     StubServer.hold = false
     try require(FileManager.default.fileExists(atPath: part.path), "The expired upload took its part")
+    attempt.cancel()
+    uploader.cancel("u6")
+    try require(uploader.held == 0, "A Cancel after the end was held for the next attempt")
     let again = try await uploader.upload(id: "u6", to: URL(string: "https://api.example/x")!, part: part, fields: [("request_id", "r-6")], headers: [:], timeout: 30) { _, _ in }
     try require(again.status == 200, "The same upload couldn't go again")
 
@@ -625,18 +676,29 @@ func cases() async throws {
 
   // HTTPS only (plain HTTP to a development machine), and never a redirect: a 307 sends neither body nor token on.
   do {
-    for good in ["https://api.example/x", "http://localhost:8000/x", "http://192.168.1.20:8000/x", "http://mac.local/x"] {
-      try require(DictationUploader.allowed(URL(string: good)!), "Refused \(good)")
+    let development = ["http://localhost:8000/x", "http://127.0.0.1:8000/x", "http://192.168.1.20:8000/x", "http://10.0.0.5/x",
+                       "http://172.16.0.9/x", "http://mac.local/x"]
+    for good in ["https://api.example/x"] + development {
+      try require(DictationUploader.allowed(URL(string: good)!, development: true), "Refused \(good)")
     }
-    for bad in ["http://api.example/x", "ftp://api.example/x", "https://user:pass@api.example/x", "http://8.8.8.8/x", "file:///etc/passwd"] {
-      try require(!DictationUploader.allowed(URL(string: bad)!), "Allowed \(bad)")
+    for bad in ["http://api.example/x", "ftp://api.example/x", "https://user:pass@api.example/x", "http://8.8.8.8/x", "file:///etc/passwd",
+                "http://10.1.2.3.evil.com/x", "http://192.168.1.20.evil.com/x", "http://10.1.2/x", "http://10.1.2.3.4/x",
+                "http://10.1.2.256/x", "http://10.1.2.-3/x", "http://10..2.3/x", "http://10.1.2.3./x", "http://.local/x",
+                "http://172.32.0.1/x", "http://192.169.0.1/x"] {
+      try require(!DictationUploader.allowed(URL(string: bad)!, development: true), "Allowed \(bad)")
     }
+    try require(!DictationUploader.isLocalDevelopmentHost(".local") && !DictationUploader.isLocalDevelopmentHost("+10.1.2.3"), "A bare .local or a signed number passed")
+    // A release build sends over HTTPS only, to anywhere.
+    for local in development {
+      try require(!DictationUploader.allowed(URL(string: local)!, development: false), "A release build allowed \(local)")
+    }
+    try require(DictationUploader.allowed(URL(string: "https://api.example/x")!, development: false), "A release build refused HTTPS")
     let rig = try Rig()
     let part = rig.folder.newPart()
     try Data("audio".utf8).write(to: part)
     let uploader = DictationUploader(folder: rig.folder, protocols: [StubServer.self])
     do {
-      _ = try await uploader.upload(id: "h1", to: URL(string: "http://api.example/x")!, part: part, fields: [], headers: ["Authorization": "Bearer t"], timeout: 30) { _, _ in }
+      _ = try await uploader.upload(id: "h1", to: URL(string: "http://api.example/x")!, part: part, fields: [], headers: ["Authorization": "Bearer t"], timeout: 30, development: true) { _, _ in }
       throw TestFailure("Sent over plain HTTP")
     } catch DictationUploadError.refused {}
     StubServer.lock.withLock { StubServer.seen = [] }
@@ -675,7 +737,7 @@ func cases() async throws {
     uploader.cancel("t3")
     do { _ = try await timed.value; throw TestFailure("The timer didn't end it") } catch DictationUploadError.timedOut {}
     StubServer.hold = false
-    try require(uploader.running == 0, "An upload was left running")
+    try require(uploader.running == 0 && uploader.reporting == 0 && uploader.held == 0, "An upload, its progress or a Cancel was left behind")
   }
 }
 
