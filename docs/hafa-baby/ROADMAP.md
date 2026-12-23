@@ -1194,19 +1194,25 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   resolved, and leaves every other chat's alone. A recording is deleted only when its words reach the box, she
   discards it, she signs out, her Baby data is erased (here or on another phone), she turns AI permission off, it's
   from an older enrollment generation, or it's more than 7 days old; Privacy says so. If the app is killed mid-talk,
-  the part being written is lost and the finished parts are offered with a line that the end may be missing. A part
-  the phone closed properly (its .m4a index is written) that the app never got to list, as when she locks the phone
-  and iOS ends the app, joins the one session saved as recording, when there is exactly one and the part was written
-  after that stretch began; otherwise nothing can say whose it is, and it's deleted, never shown. Every save, forget
-  and sweep of the session files goes through one queue; a sweep reads what's live and held just before it deletes.
+  the part being written is lost and the finished parts are offered with a line that the end may be missing. The
+  module names every part for its recording (`part-<session>-<part>.m4a`, the session id passed to `start`), so a
+  part the phone closed properly that the app never got to list, as when she locks the phone and iOS ends the app,
+  joins only the session its name says, when that session is saved, isn't open now and nobody holds the part;
+  otherwise it's deleted, never shown. A stopped session none of whose parts is left goes. A delete the phone
+  refuses is remembered for the rest of that run: nothing it was taking is offered again, and the next pass deletes
+  it. Every save, forget and sweep of the session files goes through one queue; a sweep reads what's live and held
+  just before it deletes.
 - **A locked phone, and before first unlock.** Missing means none; read but invalid means broken. Any other read or
   list failure, of the index or of a part's details or bytes, means unknown: that pass deletes nothing, offers
-  nothing, and the next one tries again. The sweep runs at launch and each time the app is really in front. While
-  the microphone is on, a pass that would tie a stray part to the recording cut off before waits. A screen closed
-  while its save can't be written keeps holding its parts and owes the save: it's written when the app is next in
-  front, or handed straight to the next screen for that chat. AI permission off while the index can't be read is
-  owed too, and it spares what she recorded after saying yes again. Sign-out and erase read nothing: the module
-  deletes its folder, index and audio together. On a binary without the module, the app deletes the folders by
+  nothing, and the next one tries again. The sweep runs at launch and each time the app is really in front. A screen
+  closed while its save can't be written keeps holding its parts and owes the save. It stays owed until it's
+  written or the next screen for that chat takes it over, and that screen deletes the closed one's index once its
+  own is written. Every sweep and recovery writes owed saves first, and never calls an owed recording cut off. AI
+  permission off while the index can't be read is owed too, and it spares what she recorded after saying yes again.
+  Sign-out and erase read nothing: the module deletes its folder, index and audio together. A wipe the phone
+  refuses is owed and done first by the next pass. It takes everything from before it, but not what was saved or
+  held after it. Erased and started again on another phone (a new enrollment generation, still active), the app
+  wipes dictation too. On a binary without the module, the app deletes the folders by
   path. Not covered: a recording made while the index can't be written, followed by iOS ending the app before it
   can be written. Once the phone has been unlocked after it started, locking it no longer stops the index from
   being written.
@@ -1218,9 +1224,11 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   so nothing of it shows in, marks or blocks the next. A loss with nothing kept says the phone couldn't save what she
   said, never "No words came through". Every notice is spoken (iOS doesn't read a changed line), a loss only once.
   Leaving Ask while Send now works leaves the words in the box, not sent. `lib/dictation-model.test.ts` walks seeded
-  sequences of taps, phone events, failures, chats, accounts, permission, the phone locking, launch sweeps and iOS
-  ending the app, over the real files layer, checking the invariants after each step. 41 seeds of 60 steps and three
-  of 100 steps run each time; 1000 seeds of 100 steps passed on Dec 24.
+  sequences of taps, phone events, failures, chats, accounts, permission, the phone locking, refused deletes, a sweep
+  listing mid-recording, a new enrollment, launch sweeps and iOS ending the app, over the real files layer, in the
+  app's own order (the next screen is made while the last lets go, and sync and sweep run side by side). It checks
+  the invariants after each step, false "cut off" notices included. 41 seeds of 60 steps and eight of 100 steps run
+  each time; 1000 seeds of 100 steps passed on Dec 24, after the fixes for seeds 54, 189, 353, 443 and 897.
 - **Operator.** App Store privacy: add Audio Data (collected, used for app functionality, not linked to tracking).
   Ships in the next native build (the new module changes the fingerprint).
 
