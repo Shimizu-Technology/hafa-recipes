@@ -322,7 +322,9 @@ required. Bootstrap advertises `dictation.available`, `dictation.max_seconds`
 (7200 for the whole session, enforced by the app), and `dictation.max_bytes`
 (8388608 per part). The API accepts supported AAC rates from 8 to 48 kHz
 and caps each part at 600 seconds and 8 MiB. It checks both container durations
-and reserves budget against the fully decoded clean copy.
+and fully decodes the clean copy. The same bounded AAC padding applies to the
+container and decoded durations. Reservations cover the full outgoing duration,
+including any padding, rounded up to whole minutes.
 `BABY_DICTATION_ENABLED` defaults off and `BABY_DICTATION_MODEL` defaults to
 `gpt-transcribe`.
 
@@ -336,7 +338,8 @@ An empty answer on non-silent audio gets one confirmation without the vocabulary
 hint. A retryable HTTP response or a connection failure before dispatch can
 retry once in the same hint mode. A slow call with an unknown outcome is
 charged conservatively and does not retry automatically. Each attempt has a
-duration-based timeout within the 240-second request deadline. A short reported
+duration-based timeout within the 240-second request deadline. The deadline
+includes time for settlement, cleanup, and the final consent recheck. A short reported
 provider duration emits a content-free event and leaves the text unchanged.
 The ledger holds
 the cost of at most three calls for the one part. It releases unused amounts

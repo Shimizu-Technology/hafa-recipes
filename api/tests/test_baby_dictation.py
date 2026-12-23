@@ -5,8 +5,9 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -151,7 +152,7 @@ async def test_gates_and_bounds(api, monkeypatch):
     await consent(api)
     assert (await post(api, request_id="invalid")).json()["detail"]["code"] == "dictation_unreadable"
     assert (await post(api, audio=b"invalid")).json()["detail"]["code"] == "dictation_unreadable"
-    api.duration = 600.01
+    api.duration = 600.26
     assert (await post(api)).json()["detail"]["code"] == "dictation_too_long"
     api.duration, api.silent = 330, True
     assert (await post(api)).json()["detail"]["code"] == "dictation_no_speech"
@@ -587,17 +588,18 @@ async def test_whole_part_preserves_text_that_would_have_collided_at_a_seam(tmp_
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="Requires ffmpeg")
-@pytest.mark.parametrize("sample", ((330, False), (2, True), (600, False), (601, False)))
+@pytest.mark.parametrize("sample", ((330, False), (2, True), (600, False), (600.064, False), (601, False)))
 async def test_real_audio_duration_silence_and_metadata(tmp_path, sample):
     seconds, silent = sample
     source, cleaned = tmp_path / "recording.m4a", tmp_path / "clean.m4a"
     signal = "anullsrc=r=16000:cl=mono" if silent else "sine=frequency=500:sample_rate=16000"
     await media.command("ffmpeg", [
         "-v", "error", "-f", "lavfi", "-i", signal, "-t", str(seconds), "-c:a", "aac", "-b:a", "32k",
+        *(["-use_editlist", "0"] if seconds == 600.064 else []),
         "-metadata", "artist=PRIVATE_TAG_JUNIPER", "-metadata:s:a", "handler_name=PRIVATE_STREAM_TAG", str(source),
     ])
     assert b"PRIVATE_TAG_JUNIPER" in source.read_bytes()
-    if seconds > 600:
+    if seconds == 601:
         with pytest.raises(HTTPException) as denied:
             await dictation.prepare(source, cleaned)
         assert denied.value.status_code == 413 and not cleaned.exists()
@@ -858,7 +860,7 @@ async def test_media_queue_limit_returns_retry_after_before_probing(tmp_path, mo
     async with slot:
         with pytest.raises(HTTPException) as busy:
             await dictation.prepare(path, tmp_path / "clean.m4a")
-        assert busy.value.status_code == 429 and busy.value.headers["Retry-After"] == "2"
+        assert busy.value.status_code == 429 and busy.value.headers["Retry-After"] == "1"
         probe.assert_not_awaited()
 
 
@@ -1068,3 +1070,151 @@ async def test_expired_result_cannot_conflict_before_its_timer_runs(monkeypatch)
             clock.setattr(loop, "time", lambda: timer.when() + 1)
             assert cache.retry_state(different, invalidated).result is None
         assert key not in cache._entries
+
+
+@integration.pytestmark
+@pytest.mark.parametrize("invalidation", ("before", "during", None))
+async def test_uncertain_fallback_never_reports_an_exhausted_daily_limit(api, monkeypatch, invalidation):
+    await consent(api)
+    submitted = {"X-Test-Session": "session-a"}
+
+    async def exhausted(*args, **kwargs):
+        if invalidation == "before":
+            cache.end_session("owner", submitted["X-Test-Session"])
+        raise budget.BudgetError("workouts_ai_budget_exceeded")
+
+    original_session = api.api.sessions
+    gate_calls = 0
+
+    @asynccontextmanager
+    async def stalled_session():
+        if invalidation == "during":
+            cache.clear_retry_cache("owner")  # Same invalidation as a consent withdrawal.
+        await asyncio.Future()
+        yield
+
+    def session():
+        nonlocal gate_calls
+        gate_calls += 1
+        return stalled_session() if gate_calls == 3 else original_session()
+
+    monkeypatch.setattr(budget, "reserve", exhausted)
+    monkeypatch.setattr("app.db.database.AsyncSessionLocal", session)
+    monkeypatch.setattr(dictation, "FALLBACK_GATE_SECONDS", 0.02)
+    response = await post(api, headers=submitted)
+    expected = (403, "ai_consent_required") if invalidation else (503, "dictation_unavailable")
+    assert (response.status_code, response.json()["detail"]["code"]) == expected
+    assert gate_calls == (2 if invalidation == "before" else 3)
+
+
+@integration.pytestmark
+async def test_padded_ten_minute_part_reserves_and_settles_eleven_minutes(api, monkeypatch):
+    await consent(api)
+    api.duration = 600.06
+
+    async def upstream(request):
+        assert await charges(api) == [148_500]
+        return httpx.Response(200, json={"text": "Juniper."})
+
+    monkeypatch.setattr(provider.httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(upstream))
+    assert (await post(api)).status_code == 200
+    assert await charges(api) == [49_500]
+    with pytest.raises(budget.BudgetError, match="workouts_ai_envelope_unsupported"):
+        budget.upper_bound(budget.DICTATION_CAPABILITY, "gpt-transcribe", duration=600.56)
+
+
+async def test_route_deadline_includes_settlement_and_final_gate(monkeypatch):
+    membership = SimpleNamespace(status="active", profile={"ai_consent": True}, generation=1, consent_epoch=1)
+    db = SimpleNamespace(get=AsyncMock(return_value=membership), rollback=AsyncMock())
+    gate_count = 0
+    settling = asyncio.Event()
+    settlement_cancelled = asyncio.Event()
+
+    @asynccontextmanager
+    async def check():
+        nonlocal gate_count
+        gate_count += 1
+        if gate_count == 3:
+            await asyncio.Future()
+        yield db
+
+    async def settle(*args, **kwargs):
+        settling.set()
+        try:
+            await asyncio.Future()
+        finally:
+            settlement_cancelled.set()
+
+    async def stalled_provider(*args, on_dispatch, **kwargs):
+        on_dispatch()
+        await asyncio.Future()
+
+    async def upload(*args, **kwargs):
+        return uuid4(), b"fixture"
+
+    async def receive():
+        await asyncio.Future()
+
+    fake = SimpleNamespace(dictation_available=True, dictation_model="gpt-transcribe",
+                           dictation_transport=lambda _: nullcontext(), dictate=stalled_provider)
+    monkeypatch.setattr(dictation, "BabyProvider", lambda: fake)
+    monkeypatch.setattr("app.db.database.AsyncSessionLocal", check)
+    monkeypatch.setattr(dictation, "upload", upload)
+    monkeypatch.setattr(dictation, "prepare", AsyncMock(return_value=(330, False)))
+    monkeypatch.setattr(budget, "reserve", AsyncMock(return_value=True))
+    monkeypatch.setattr(budget, "record_settlement", settle)
+    monkeypatch.setattr(dictation, "REQUEST_SECONDS", 0.24)
+    monkeypatch.setattr(dictation, "BOOKKEEPING_SECONDS", 0.02, raising=False)
+    monkeypatch.setattr(dictation, "SETTLEMENT_SECONDS", 0.08, raising=False)
+    monkeypatch.setattr(dictation, "CLEANUP_SECONDS", 0.02, raising=False)
+    monkeypatch.setattr(dictation, "FALLBACK_GATE_SECONDS", 0.04)
+    request = Request({"type": "http"}, receive)
+    user = SimpleNamespace(id="synthetic-deadline", clerk_session_id=None)
+    started = asyncio.get_running_loop().time()
+    with pytest.raises(HTTPException) as response:
+        await asyncio.wait_for(dictation.dictate(request, user, db), timeout=0.45)
+    assert asyncio.get_running_loop().time() - started < 0.32
+    assert response.value.status_code == 503 and gate_count == 3
+    assert settling.is_set() and settlement_cancelled.is_set()
+    assert user.id not in dictation._owners
+
+
+@integration.pytestmark
+async def test_raw_cancellation_during_cleanup_keeps_the_recording_locked(api, monkeypatch):
+    await consent(api)
+    upstream = AsyncMock(return_value=httpx.Response(200, json={"text": "Juniper."}))
+    monkeypatch.setattr(provider.httpx, "AsyncHTTPTransport", lambda **_: httpx.MockTransport(upstream))
+    loop = asyncio.get_running_loop()
+    started, finished = asyncio.Event(), asyncio.Event()
+    release = threading.Event()
+    cleanup = tempfile.TemporaryDirectory.cleanup
+
+    def blocked_cleanup(directory):
+        if Path(directory.name).parent != api.root:
+            return cleanup(directory)
+        loop.call_soon_threadsafe(started.set)
+        try:
+            if release.wait(3):
+                cleanup(directory)
+        finally:
+            loop.call_soon_threadsafe(finished.set)
+
+    monkeypatch.setattr(tempfile.TemporaryDirectory, "cleanup", blocked_cleanup)
+    pending = asyncio.create_task(post(api))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        recording = next(api.root.iterdir())
+        with pytest.raises(BlockingIOError):
+            fd = dictation.lock_recording(recording)
+            os.close(fd)
+    finally:
+        release.set()
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        if started.is_set():
+            await asyncio.wait_for(finished.wait(), 2)
+    assert list(api.root.iterdir()) == []

@@ -102,10 +102,14 @@ def score_tail(reference, observed, tail):
     start = tail_start(reference, tail)
     alignment = SequenceMatcher(None, reference, observed, autojunk=False)
     observed_start = len(observed)
-    for kind, left, right, observed_left, _ in alignment.get_opcodes():
+    for kind, left, right, observed_left, observed_right in alignment.get_opcodes():
         if left <= start < right or left == right == start:
-            # Include insertions at the tail boundary and at the end.
-            observed_start = observed_left + (start - left if kind == "equal" else 0)
+            offset = start - left if kind == "equal" else 0
+            if kind == "replace":
+                # Exclude the prefix replacements, keeping at least the tail's
+                # share when the lengths differ and the split is ambiguous.
+                offset = min(start - left, max(0, observed_right - observed_left - (right - start)))
+            observed_start = observed_left + offset
             break
     tail_observed = observed[observed_start:]
     matches = SequenceMatcher(None, tail, tail_observed, autojunk=False).get_matching_blocks()

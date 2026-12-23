@@ -72,6 +72,14 @@ def test_timed_tail_counts_only_tail_changes_and_rejects_empty_reference():
         score_tail(reference, reference, [])
 
 
+def test_replacement_crossing_tail_boundary_only_counts_tail_words():
+    reference = words("Alpha beta gamma. Give 5 mL at seven.")
+    tail = words("Give 5 mL at seven.")
+    assert score_tail(reference, words("One two three. Take 5 mL at seven."), tail) == (1, 1)
+    edits, missing = score_tail(reference, words("One two three. Take mL at seven."), tail)
+    assert edits >= 2 and missing >= 2
+
+
 async def test_eval_previews_both_costs_before_sending_and_reports_tail(tmp_path, monkeypatch, capsys):
     from app.domains.baby import dictation, provider
 
