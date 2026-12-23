@@ -120,6 +120,8 @@ protocol DictationRecorderEvents: AnyObject {
   func level(db: Float, seconds: Double)
   /// The system stopped her recording. Every part so far is complete on disk.
   func stopped(_ reason: DictationStopReason, parts: [DictationPart])
+  /// A part with sound in it couldn't be written out, so this much of what she said is gone. Said before the stop.
+  func lost(seconds: Double)
 }
 
 /**
@@ -220,17 +222,24 @@ final class DictationRecorder {
     continuing = true
   }
 
-  /// Closes the open part. One with no sound in it, or one that didn't finalise, is deleted rather than kept.
-  private func closePart() {
-    guard let part = open else { return }
+  /**
+   Closes the open part and answers it if it was kept. One with no sound in it is deleted quietly. One with sound that
+   didn't finalise is deleted too, and `lost` says how much: she's told, rather than finding a stretch missing.
+   */
+  @discardableResult
+  private func closePart() -> DictationPart? {
+    guard let part = open else { return nil }
     open = nil
     let complete = part.file.close()
     if complete && part.seconds > 0 {
       Self.sequence += 1
-      parts.append(DictationPart(name: part.name, sequence: Self.sequence, seconds: part.seconds, continues: part.continues && !parts.isEmpty))
-    } else {
-      folder.remove([part.name])
+      let kept = DictationPart(name: part.name, sequence: Self.sequence, seconds: part.seconds, continues: part.continues && !parts.isEmpty)
+      parts.append(kept)
+      return kept
     }
+    folder.remove([part.name])
+    if part.seconds > 0 { events?.lost(seconds: part.seconds) }
+    return nil
   }
 
   private func scrapOpen() {
@@ -267,9 +276,14 @@ final class DictationRecorder {
   private func roll() {
     // Not enough room for another part: stop now, while this one can still be written out in full.
     guard folder.canContinue() else { return systemStop(.disk) }
-    closePart()
+    let spoken = (open?.seconds ?? 0) > 0
     planner.reset()
-    if let part = parts.last { events?.rolled(part) }
+    if let closed = closePart() {
+      events?.rolled(closed)
+    } else if spoken {
+      // It couldn't be written out, and `lost` said so: the recording stops here rather than carry on past a hole.
+      return systemStop(folder.canContinue() ? .error : .disk)
+    }
     do { try openPart() } catch { systemStop(folder.canContinue() ? .error : .disk) }
   }
 
@@ -363,6 +377,8 @@ final class DictationBackgroundTasks: @unchecked Sendable {
   private let beginSystem: Begin
   private let endSystem: (Int) -> Void
   private var active: [Int: Int] = [:]
+  /// Inside `begin`: an expiry then is held for `begin` to act on. Any other unknown id is already over, and ignored.
+  private var beginning: Set<Int> = []
   private var ended: Set<Int> = []
   private var next = 0
 
@@ -373,13 +389,17 @@ final class DictationBackgroundTasks: @unchecked Sendable {
 
   /// `onExpire` runs first when time runs out (cancel the work there); the task is ended right after, either way.
   func begin(_ name: String, onExpire: (() -> Void)? = nil) -> Int {
-    let id = lock.withLock { () -> Int in next += 1; return next }
+    let id = lock.withLock { () -> Int in next += 1; beginning.insert(next); return next }
     let system = beginSystem(name) { [weak self] in
       onExpire?()
       self?.end(id)
     }
-    guard let system else { return id }
+    guard let system else {
+      lock.withLock { beginning.remove(id); ended.remove(id) }
+      return id
+    }
     let early = lock.withLock { () -> Bool in
+      beginning.remove(id)
       if ended.remove(id) != nil { return true }
       active[id] = system
       return false
@@ -390,13 +410,18 @@ final class DictationBackgroundTasks: @unchecked Sendable {
 
   func end(_ id: Int) {
     let system = lock.withLock { () -> Int? in
-      guard let system = active.removeValue(forKey: id) else { ended.insert(id); return nil }
+      guard let system = active.removeValue(forKey: id) else {
+        if beginning.contains(id) { ended.insert(id) }
+        return nil
+      }
       return system
     }
     if let system { endSystem(system) }
   }
 
   var running: Int { lock.withLock { active.count } }
+  /// For the host tests: nothing is left behind for an id that's over.
+  var remembered: Int { lock.withLock { ended.count + beginning.count } }
 }
 
 // MARK: - Files
@@ -602,6 +627,9 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
   private var progress: [Int: (Int64, Int64) -> Void] = [:]
   /// Cancelled before its upload had begun here.
   private var early: Set<String> = []
+  /// Ids whose upload is over, most recent last: a Cancel that arrives after the end is for nothing, and is dropped.
+  private var finished: [String] = []
+  private static let finishedKept = 64
   private lazy var session: URLSession = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
   private let configuration: URLSessionConfiguration
   private let timer: Timer
@@ -626,44 +654,82 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
     }
   }
 
-  /// HTTPS, or plain HTTP to this Mac or its network for a development build: the same rule as the care module's.
-  static func allowed(_ url: URL) -> Bool {
+  #if DEBUG
+  static let developmentBuild = true
+  #else
+  static let developmentBuild = false
+  #endif
+
+  /// HTTPS. Plain HTTP only from a development build, and only to this Mac or a machine on its local network.
+  static func allowed(_ url: URL, development: Bool = developmentBuild) -> Bool {
     guard let scheme = url.scheme?.lowercased(), let host = url.host, url.user == nil, url.password == nil else { return false }
-    return scheme == "https" || (scheme == "http" && isLocalDevelopmentHost(host))
+    return scheme == "https" || (development && scheme == "http" && isLocalDevelopmentHost(host))
   }
 
+  /// localhost, `name.local`, or a private IPv4 address written as exactly four numbers from 0 to 255.
   static func isLocalDevelopmentHost(_ host: String) -> Bool {
     let host = host.lowercased()
-    if ["localhost", "127.0.0.1", "::1"].contains(host) || host.hasSuffix(".local") { return true }
-    let parts = host.split(separator: ".").compactMap { Int($0) }
-    guard parts.count == 4 else { return false }
-    return parts[0] == 10 || (parts[0] == 192 && parts[1] == 168) || (parts[0] == 172 && (16...31).contains(parts[1]))
+    if ["localhost", "127.0.0.1", "::1"].contains(host) { return true }
+    if host.hasSuffix(".local") {
+      let name = host.dropLast(".local".count)
+      return !name.isEmpty && !name.hasPrefix(".") && !name.hasSuffix(".")
+    }
+    let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+    guard labels.count == 4 else { return false }
+    var octets: [Int] = []
+    for label in labels {
+      guard (1...3).contains(label.count), label.allSatisfy({ ("0"..."9").contains($0) }), let value = UInt8(label) else { return false }
+      octets.append(Int(value))
+    }
+    return octets[0] == 10 || (octets[0] == 192 && octets[1] == 168) || (octets[0] == 172 && (16...31).contains(octets[1]))
   }
 
   var running: Int { lock.withLock { active.count } }
+  /// For the host tests: progress handlers still held.
+  var reporting: Int { lock.withLock { progress.count } }
 
+  /**
+   JavaScript's Cancel, by the id of the one call it made. Before that call has reached here it's held for it; after
+   the call is over it's dropped, so it can never cancel a later request. Background time that runs out cancels its own
+   attempt instead (`upload`'s `attempt`), never an id.
+   */
   func cancel(_ id: String) {
     let race = lock.withLock { () -> DictationUploadRace? in
-      guard let race = active[id] else { early.insert(id); return nil }
-      return race
+      if let race = active[id] { return race }
+      if !finished.contains(id) { early.insert(id) }
+      return nil
     }
     race?.cancel()
   }
 
   /// Every upload, the ones still writing their body included.
   func cancelAll() {
-    lock.withLock { Array(active.values) }.forEach { $0.cancel() }
+    lock.withLock { () -> [DictationUploadRace] in
+      early.removeAll()
+      return Array(active.values)
+    }.forEach { $0.cancel() }
   }
 
+  /// For the host tests: Cancels held for a call that hasn't arrived.
+  var held: Int { lock.withLock { early.count } }
+
   func upload(id: String, to url: URL, part: URL, fields: [(String, String)], headers: [String: String], timeout: TimeInterval,
+              attempt race: DictationUploadRace = DictationUploadRace(), development: Bool = developmentBuild,
               onProgress: @escaping (Int64, Int64) -> Void) async throws -> DictationReply {
-    guard Self.allowed(url) else { throw DictationUploadError.refused }
-    let race = DictationUploadRace()
+    guard Self.allowed(url, development: development) else { throw DictationUploadError.refused }
     try lock.withLock {
       guard active[id] == nil else { throw DictationUploadError.refused }
       active[id] = race
     }
-    defer { lock.withLock { if active[id] === race { active[id] = nil } } }
+    defer {
+      lock.withLock {
+        if active[id] === race { active[id] = nil }
+        early.remove(id)
+        finished.removeAll { $0 == id }
+        finished.append(id)
+        if finished.count > Self.finishedKept { finished.removeFirst(finished.count - Self.finishedKept) }
+      }
+    }
     if lock.withLock({ early.remove(id) != nil }) { race.cancel() }
 
     let boundary = "HafaBaby-\(UUID().uuidString)", bodyName = "\(UUID().uuidString).body"
@@ -696,11 +762,12 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
     request.httpMethod = "POST"
     for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
     request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+    var handler: Int?
+    defer { if let handler { _ = lock.withLock { progress.removeValue(forKey: handler) } } }
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<DictationReply, Error>) in
-        let task = session.uploadTask(with: request, fromFile: body) { [weak self] data, response, error in
+        let task = session.uploadTask(with: request, fromFile: body) { data, response, error in
           let outcome = race.claim(.completed)
-          if let self, let identifier = race.identifier { _ = self.lock.withLock { self.progress.removeValue(forKey: identifier) } }
           switch outcome {
           case .timedOut: return continuation.resume(throwing: DictationUploadError.timedOut)
           case .cancelled: return continuation.resume(throwing: DictationUploadError.cancelled)
@@ -719,15 +786,17 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
           for (key, value) in response.allHeaderFields { headers["\(key)"] = "\(value)" }
           continuation.resume(returning: DictationReply(status: response.statusCode, body: String(decoding: data ?? Data(), as: UTF8.self), headers: headers))
         }
+        // Its progress is in place before anything can end it, and taken away once this call is over, whatever ended it.
+        handler = task.taskIdentifier
+        lock.withLock { progress[task.taskIdentifier] = onProgress }
         let stop = timer(timeout) { [weak task] in
           if race.claim(.timedOut) == .timedOut { task?.cancel() }
         }
         // Cancelled while the body was being written: the request never starts, and its completion reports the cancel.
         guard race.attach(task, stopTimer: stop) else { return task.cancel() }
-        lock.withLock { progress[task.taskIdentifier] = onProgress }
         task.resume()
       }
-    } onCancel: { [weak self] in self?.cancel(id) }
+    } onCancel: { race.cancel() }
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,

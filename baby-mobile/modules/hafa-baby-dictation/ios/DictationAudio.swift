@@ -15,7 +15,6 @@ enum DictationFormat {
 final class AACPartFile: DictationPartFile {
   private var file: AVAudioFile?
   private let url: URL
-  private var failed = false
 
   init(_ url: URL) throws {
     self.url = url
@@ -26,16 +25,19 @@ final class AACPartFile: DictationPartFile {
 
   func write(_ buffer: DictationBuffer) throws {
     guard let file, let pcm = buffer.payload as? AVAudioPCMBuffer else { return }
-    do { try file.write(from: pcm) } catch { failed = true; throw error }
+    try file.write(from: pcm)
   }
 
-  /// Written out, then read back: only a part that opens and has sound in it counts as complete.
+  /**
+   Written out, then read back: only a part that opens and has sound in it counts as complete. A write that failed
+   earlier doesn't decide it: what was written before it still opens, and is kept.
+   */
   func close() -> Bool {
     guard file != nil else { return false }
     if #available(iOS 18.0, *) { file?.close() }
     // On iOS 17 the index is written as the last reference goes.
     file = nil
-    guard !failed, let check = try? AVAudioFile(forReading: url) else { return false }
+    guard let check = try? AVAudioFile(forReading: url) else { return false }
     return check.length > 0
   }
 }
@@ -56,7 +58,7 @@ final class EngineInput: DictationInput {
   private var previous: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
   private var observer: NSObjectProtocol?
   private var deliver: ((DictationBuffer) -> Void)?
-  /// The engine stopped itself because the hardware changed (a new microphone, a new sample rate).
+  /// On the queue: the engine in use stopped itself because the hardware changed (a new microphone, a new sample rate).
   var changed: (() -> Void)?
 
   private let lock = NSLock()
@@ -95,15 +97,22 @@ final class EngineInput: DictationInput {
     let engine = AVAudioEngine()
     self.engine = engine
     let node = engine.inputNode
-    let format = node.inputFormat(forBus: 0)
-    guard format.sampleRate > 0, format.channelCount > 0 else { throw DictationFailure.startFailed }
+    // Both sides of the input node: a route that's changing can leave either one empty, and a tap on it would fail.
+    let format = node.inputFormat(forBus: 0), output = node.outputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0, output.sampleRate > 0, output.channelCount > 0 else {
+      throw DictationFailure.startFailed
+    }
     lock.withLock { live = true }
     // nil: the tap takes the node's own format at install time, so a format that changed meanwhile can't throw here.
     // The converter follows each buffer's real format.
     node.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in self?.captured(buffer) }
     tapped = true
-    observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
-      self?.changed?()
+    // Only for the engine still in use: a late one from an engine already replaced (restart) or gone (stop) is ignored.
+    observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self, weak engine] _ in
+      self?.queue.async {
+        guard let self, let engine, self.engine === engine else { return }
+        self.changed?()
+      }
     }
     engine.prepare()
     try engine.start()
@@ -234,7 +243,7 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
 
   private lazy var input: EngineInput = {
     let input = EngineInput(queue: queue)
-    input.changed = { [weak self] in self?.queue.async { self?.handle(.configurationChanged) } }
+    input.changed = { [weak self] in self?.handle(.configurationChanged) }
     return input
   }()
   private lazy var recorder = DictationRecorder(input: input, folder: folder, events: self, clock: { ProcessInfo.processInfo.systemUptime }) {
@@ -401,6 +410,7 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
 
   func rolled(_ part: DictationPart) { emit("rolled", ["part": describe(part)]) }
   func level(db: Float, seconds: Double) { emit("level", ["db": Double(db), "seconds": seconds]) }
+  func lost(seconds: Double) { emit("lost", ["seconds": seconds]) }
   func stopped(_ reason: DictationStopReason, parts: [DictationPart]) {
     // The snapshot moves before JavaScript hears, so a state() it asks on hearing this is already idle.
     stateLock.withLock { snapshot = recorder.state }
@@ -416,11 +426,13 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
 
   /**
    Under background time that, if it runs out, cancels this request and is ended there and then: the part stays on disk,
-   and JavaScript sends it again with the same request ID when she's back.
+   and JavaScript sends it again with the same request ID when she's back. The expiry cancels this attempt only, so an
+   expiry that comes late can't touch the next one.
    */
   func upload(id: String, to url: URL, name: String, fields: [(String, String)], headers: [String: String], timeout: TimeInterval) async throws -> DictationReply {
     guard let part = folder.url(named: name) else { throw DictationUploadError.unreadable }
-    let task = tasks.begin("Håfa Baby voice typing") { [weak self] in self?.uploader.cancel(id) }
+    let attempt = DictationUploadRace()
+    let task = tasks.begin("Håfa Baby voice typing") { attempt.cancel() }
     DispatchQueue.main.async {
       self.uploads += 1
       self.awake()
@@ -432,7 +444,7 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
         self.awake()
       }
     }
-    return try await uploader.upload(id: id, to: url, part: part, fields: fields, headers: headers, timeout: timeout) { [weak self] sent, total in
+    return try await uploader.upload(id: id, to: url, part: part, fields: fields, headers: headers, timeout: timeout, attempt: attempt) { [weak self] sent, total in
       self?.emit("progress", ["id": id, "sent": Double(sent), "total": Double(total)])
     }
   }

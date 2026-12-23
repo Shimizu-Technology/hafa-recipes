@@ -2,11 +2,11 @@ import ExpoModulesCore
 import Foundation
 
 /// The JavaScript side of DictationAudio. Errors carry a code JavaScript can act on: busy, disk_full, start_failed,
-/// cancelled, timeout, unreadable, network.
+/// cancelled, timeout, unreadable, network, refused (an address this build won't send to: trying again can't help).
 public final class HafaBabyDictationModule: Module {
   public func definition() -> ModuleDefinition {
     Name("HafaBabyDictation")
-    Events("rolled", "level", "stopped", "progress")
+    Events("rolled", "level", "stopped", "lost", "progress")
 
     OnStartObserving { DictationAudio.shared.listen { [weak self] name, body in self?.sendEvent(name, body) } }
     OnStopObserving { DictationAudio.shared.listen(nil) }
@@ -52,7 +52,8 @@ public final class HafaBabyDictationModule: Module {
     case DictationUploadError.cancelled: code = "cancelled"
     case DictationUploadError.timedOut: code = "timeout"
     case DictationUploadError.unreadable: code = "unreadable"
-    case DictationUploadError.network, DictationUploadError.refused: code = "network"
+    case DictationUploadError.network: code = "network"
+    case DictationUploadError.refused: code = "refused"
     default: code = "start_failed"
     }
     return Exception(name: "DictationError", description: code, code: code)
