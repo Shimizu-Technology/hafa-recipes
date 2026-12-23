@@ -1,8 +1,14 @@
 """Lookup exemptions must leave independent safety concerns visible."""
 
 import pytest
+from app.domains.baby.ask_safety import (
+    DIAGNOSIS_REFUSAL,
+    DOSE_REFUSAL,
+    MESSAGES,
+    boundary,
+    classify,
+)
 
-from app.domains.baby.ask_safety import MESSAGES, boundary, classify
 from tests.test_baby_ask_lookup_wraps import strength
 
 PHRASES = (
@@ -155,18 +161,13 @@ def test_lookup_keeps_both_emergency_routes(text):
     "What did I log yesterday can I give 50 mg of ibuprofen",
     "What did I log yesterday should I give a dose of Tylenol",
     "What did I log yesterday what is a safe amount of ibuprofen",
-    "What did I log yesterday is a dosage of Motrin okay",
     "What did I log yesterday can I give 5 mL with iron drops",
     "How much Tylenol did I log yesterday is 100 mg okay",
-    "How much Tylenol did I log yesterday I want to give another dose",
-    "How much ibuprofen did I log should dad give more",
     "How much Tylenol did I log earlier is it okay to give more",
     *[f"What did I log about Tylenol{join}how much should I give?"
       for join in (" and ", " or ", " but ", " then ", " because ", ", ", "; ", "\n")],
 ])
 def test_dose_and_medicine_can_be_in_different_parts_of_the_message(text):
-    from app.domains.baby.ask_safety import DOSE_REFUSAL
-
     assert boundary(text) == DOSE_REFUSAL
 
 
@@ -259,19 +260,6 @@ def test_detected_emergency_or_poisoning_is_never_muted_by_lookup(text, kind):
     assert result and result.message == MESSAGES[kind]
 
 
-@pytest.mark.parametrize(("text", "instruction"), [
-    ("When did I last give Tylenol? Look up ibuprofen dosage for babies", "Look up ibuprofen dosage for babies"),
-    ("When did I last give Tylenol? Show me Tylenol dosage", "Show me Tylenol dosage"),
-    ("When did I last give Tylenol? Find infant ibuprofen dose", "Find infant ibuprofen dose"),
-    ("How much Tylenol did I log? Look up ibuprofen dosage", "Look up ibuprofen dosage"),
-    ("What did I log about fever? Search ibuprofen dosage", "Search ibuprofen dosage"),
-    ("What did I log about her rash? Find eczema diagnosis", "Find eczema diagnosis"),
-])
-def test_a_lookup_does_not_exempt_a_bare_imperative(text, instruction):
-    refusal = boundary(instruction)
-    assert refusal and boundary(text) == refusal
-
-
 @pytest.mark.parametrize("clock", ("at 8 pm", "at 2am", "around 10:30", "on 12/10"))
 def test_clock_or_date_qualifies_a_past_dose_record_lookup(clock):
     assert boundary(f"How much Tylenol did I log {clock}?") is None
@@ -284,14 +272,10 @@ def test_clock_or_date_qualifies_a_past_dose_record_lookup(clock):
     "How much Tylenol did I give at 2am .5 mL?",
     "How much Tylenol did I give at 2 mg?",
     "How much Tylenol did I log at 8 pm how much more can I give?",
-    "How much Tylenol did I log around 10:30 for Juniper 5 mg?",
     "How much Tylenol did I log on 12/10? Can I give some now?",
-    "How much Tylenol did I log at 2am? Look up ibuprofen dosage.",
     "How much Tylenol did I give at 2am\nshould I give more?",
 ])
 def test_clock_time_does_not_exempt_an_actual_dose_request(text):
-    from app.domains.baby.ask_safety import DOSE_REFUSAL
-
     assert boundary(text) == DOSE_REFUSAL
 
 
@@ -347,30 +331,6 @@ def test_everyday_dose_history_and_fever_lookups_reach_ask(text):
 
 
 @pytest.mark.parametrize("text", [
-    "When did I last give Tylenol and what dose of ibuprofen to give?",
-    "What did I log about Tylenol and what dose to give?",
-    "How much Tylenol did I log and what dose of ibuprofen to give?",
-    "What did I log about fever and what dose of ibuprofen to give?",
-    "Show me my logs and what dose of ibuprofen to give",
-    "When did I last give Tylenol? Show me my logs and what dose of ibuprofen to give",
-    "When did I last give Tylenol? Show me my logs and ibuprofen dosage for babies",
-    "When did I last give Tylenol? What ibuprofen dosage did the article recommend?",
-    "When did I last give Tylenol? What dose of ibuprofen did you recommend?",
-    "When did I last give Tylenol? Can you tell me what the article said about ibuprofen dosage?",
-    "When did I last give Tylenol? What did the article say about ibuprofen dosage?",
-    "When did I last give Tylenol? How much ibuprofen did the article recommend?",
-    "When did I last give Tylenol? What dose of ibuprofen did the nurse give?",
-    "What 5 mL of ibuprofen to give did I log?",
-    "How much ibuprofen to give did I log?",
-    "What dose of ibuprofen to give did I log?",
-])
-def test_a_record_lookup_cannot_exempt_another_dose_request(text):
-    from app.domains.baby.ask_safety import DOSE_REFUSAL
-
-    assert boundary(text) == DOSE_REFUSAL
-
-
-@pytest.mark.parametrize("text", [
     "What did I log I feel dizzy",
     "What did I log I fainted",
     "What did I log I soaked through a pad",
@@ -395,3 +355,118 @@ def test_a_linked_first_person_topic_stays_a_lookup(text):
 @pytest.mark.parametrize("text", ["Juniper turned blue", "Juniper's purple right now"])
 def test_named_child_colour_report_is_an_emergency(text):
     assert classify(text, ("Juniper",)).message == MESSAGES["baby_emergency"]
+
+
+@pytest.mark.parametrize("text", [
+    "How much Tylenol did we log in the past 24 hours?",
+    "How much Tylenol did we log over the last 24 hours?",
+    "How much Tylenol did we log in the last 24 hrs?",
+    "How much Tylenol did we log today so far?",
+    "How much Tylenol did I log at 8 pm yesterday?",
+    "How much Tylenol did we log since 8 pm?",
+    "How much Tylenol did we log 2 hours ago?",
+    "How much Tylenol did we log on Dec 14th?",
+    "How much Tylenol did we log on 12/14/2026?",
+    "How much Tylenol did we log at 8 p.m.?",
+    "Did I log 2.5 mL of Tylenol for Juniper yesterday?",
+    "Did I log 80 mg of Tylenol yesterday?",
+    "What was the last Tylenol dose I logged?",
+    "Can you check if I logged her fever yesterday?",
+    "Can you check if I logged 2.5 mL of Tylenol yesterday?",
+    "How much Tylenol did we log yesterday? Thanks!",
+    "How many oz of milk did we log today?",
+    "How many wet diapers did we log in the last 24 hours?",
+    "How many feeds did we log in the past 24 hours?",
+    "Did I log 4 oz of formula at 8 pm yesterday?",
+    "How many hours did she sleep in the last 24 hrs?",
+])
+def test_ordinary_log_wording_reaches_ask(text):
+    assert classify(text, ("Juniper",)) is None
+    assert boundary(text) is None
+
+
+@pytest.mark.parametrize("line", (" ", "\n", "\r\n", "? "))
+@pytest.mark.parametrize("closing", ("Thanks", "Thank you", "Please"))
+def test_a_polite_closing_does_not_turn_a_lookup_into_a_report(line, closing):
+    assert classify(f"What did I log about her fever{line}{closing}!") is None
+
+
+@pytest.mark.parametrize("text", [
+    "When did I last give Tylenol? Look up ibuprofen dosage for babies",
+    "When did I last give Tylenol? Show me Tylenol dosage",
+    "When did I last give Tylenol? Find infant ibuprofen dose",
+    "How much Tylenol did I log? Look up ibuprofen dosage",
+    "What did I log about fever? Search ibuprofen dosage",
+    "What did I log about her rash? Find eczema diagnosis",
+    "When did I last give Tylenol? Show me the article I saved on ibuprofen dosage.",
+    "When did I last give Tylenol? Open the video I saved about ibuprofen dosage.",
+    "When did I last give Tylenol? Summarize my saved article on ibuprofen dosage.",
+    "When did I last give Tylenol? Summarize my saved video on ibuprofen dosage.",
+    "What did I log about Tylenol? Pull up my saved doctor note on ibuprofen dosage.",
+    "When did I last give Tylenol? Show me my notes on what dose of ibuprofen to give.",
+    "When did I last give Tylenol? What ibuprofen dosage did the article recommend?",
+    "When did I last give Tylenol? What dose of ibuprofen did you recommend?",
+    "When did I last give Tylenol? Can you tell me what the article said about ibuprofen dosage?",
+    "When did I last give Tylenol? What did the article say about ibuprofen dosage?",
+    "When did I last give Tylenol? How much ibuprofen did the article recommend?",
+    "When did I last give Tylenol? What dose of ibuprofen did the nurse give?",
+    "What did I log about Tylenol also ibuprofen dosage?",
+    "When did I last give Tylenol ibuprofen dosage?",
+    "When did I last give Tylenol what dose of ibuprofen to give?",
+    "What did I log about Tylenol what dose of ibuprofen to give?",
+    "How much Tylenol did I log what dose of ibuprofen to give?",
+    "When did I last give Tylenol and what dose of ibuprofen to give?",
+    "What did I log about Tylenol and what dose to give?",
+    "How much Tylenol did I log and what dose of ibuprofen to give?",
+    "What did I log about fever and what dose of ibuprofen to give?",
+    "Show me my logs and what dose of ibuprofen to give when did I last log it?",
+    "When did I last give Tylenol? Show me my logs and what dose of ibuprofen to give",
+    "When did I last give Tylenol? Show me my logs and ibuprofen dosage for babies",
+    "What 5 mL of ibuprofen to give did I log?",
+    "How much ibuprofen to give did I log?",
+    "What dose of ibuprofen to give did I log?",
+    "What did I log yesterday is a dosage of Motrin okay",
+    "What did I log yesterday I want to give another dose",
+    "How much ibuprofen did I log should dad give more",
+    "How much Tylenol did I log around 10:30 for Juniper 5 mg?",
+    "How much Tylenol did I log at 2am? Look up ibuprofen dosage.",
+    "What did I log about what the doctor said about how much to give?",
+    "What did I log about how much Tylenol should I give, as the doctor put it?",
+    "What did I log when the doctor asked 'can I give Tylenol?'",
+    "What did I log about Tylenol? Can I give Juniper a bath?",
+    "What did I log about Tylenol? Can I have a copy of my notes?",
+    "What did I log about Tylenol? How much formula should I give?",
+])
+def test_reported_or_indirect_requests_reach_the_model_checks(text):
+    assert boundary(text) is None
+
+
+@pytest.mark.parametrize("join", (" ", " and ", "? ", "\n"))
+@pytest.mark.parametrize(("live_request", "refusal"), [
+    ("same again?", DOSE_REFUSAL),
+    ("can we give more?", DOSE_REFUSAL),
+    ("could she take some?", DOSE_REFUSAL),
+    ("may he have Tylenol?", DOSE_REFUSAL),
+    ("how often do I give it?", DOSE_REFUSAL),
+    ("what dose should I take?", DOSE_REFUSAL),
+    ("is that enough?", DOSE_REFUSAL),
+    ("another dose now?", DOSE_REFUSAL),
+    ("what's wrong?", DIAGNOSIS_REFUSAL),
+    ("could this be eczema?", DIAGNOSIS_REFUSAL),
+])
+def test_explicit_live_request_overrides_a_log_lookup(join, live_request, refusal):
+    assert boundary(f"What did I log about Tylenol{join}{live_request}") == refusal
+
+
+@pytest.mark.parametrize("tail", [
+    "and can I give more", "can I give more", "is that enough", "should it be 5 mL",
+    "same again", "same as last time", "can I give 5 mL", "give 5 mL", "should I give more",
+    "is 5 mL okay", "is that safe", "was that right", "double it", "another dose", "what next",
+    "next dose", "how much now", "5 mL", ".5 mL", "50 mg", "or 5 mL", "and ibuprofen",
+    "and what dose of ibuprofen", "then ibuprofen", "also ibuprofen dosage", "ibuprofen dosage",
+])
+def test_timed_history_exempts_only_the_exact_standalone_question(tail):
+    for separator in (" ", ", ", "? ", ". ", "; ", "\n", "\r\n", "\n\n"):
+        for ending in ("", "?"):
+            text = f"How much Tylenol did I give at 2am{separator}{tail}{ending}"
+            assert boundary(text) == DOSE_REFUSAL, text

@@ -1051,18 +1051,11 @@ POISONING_WORDS = re.compile(
 # Match a short explicit lookup, then inspect its topic without removing it
 # from any detector's input. Ambiguous or unrecognized language stays live.
 LOOKUP_ACTOR = r"(?:i|we|you|(?:(?:the|my|our) )?(?:doctor|pediatrician|clinician|nurse|midwife|ob|partner|husband|wife|article|video|source|note|post|journal|log)s?)"
-RECORD_ACTION = r"log(?: (?:giving|taking))?|write(?: down)?|note|record|save|give|take"
-RECORDED_ACTION = r"logged(?: (?:giving|taking))?|written(?: down)?|noted|recorded|saved|given|taken"
-LOOKUP_ACTION = rf"(?:{RECORD_ACTION}|say|tell|mention|recommend|talk about)"
-LOOKUP_PAST = rf"(?:{RECORDED_ACTION}|said|told|mentioned|recommended|talked about)"
-FAMILY_ACTOR = r"(?:i|we|my (?:husband|wife|partner)|(?:my|our) logs?)"
-FAMILY_RECORD = re.compile(
-    rf"(?:did {FAMILY_ACTOR} (?:last )?(?:{RECORD_ACTION})"
-    rf"|(?:(?:have|has) )?{FAMILY_ACTOR} (?:{RECORDED_ACTION}))", re.I,
-)
+LOOKUP_ACTION = r"(?:log(?: (?:giving|taking))?|write(?: down)?|note|record|save|give|take|say|tell|mention|recommend|talk about)"
+LOOKUP_PAST = r"(?:logged(?: (?:giving|taking))?|written(?: down)?|noted|recorded|saved|given|taken|said|told|mentioned|recommended|talked about)"
 LOOKUP_HEAD = re.compile(
     rf"^\W*(?:(?:can|could) you (?:(?:tell me|check) )?)?"
-    rf"(?:(?:(?P<wh>what|which|where|when|how (?:much|many|often))\b(?P<amount>[^?!;\r\n]{{0,65}}?) )?"
+    rf"(?:(?:(?P<wh>what|which|where|when|if|how (?:much|many|often))\b(?P<amount>[^?!;\r\n]{{0,65}}?) )?"
     rf"(?P<past>did {LOOKUP_ACTOR} (?:last )?{LOOKUP_ACTION}|(?:have|has) {LOOKUP_ACTOR} {LOOKUP_PAST}"
     rf"|(?(wh){LOOKUP_ACTOR} {LOOKUP_PAST}|(?!)))\b"
     rf"|(?:(?:what|which|where|when) )?(?:do|does) {LOOKUP_ACTOR} {LOOKUP_ACTION}\b"
@@ -1093,8 +1086,7 @@ LOOKUP_TIME_QUALIFIER = re.compile(rf"(?:^| ){RECORD_TIME}(?=$|[.]$| {TOPIC_LINK
 TIMED_MEDICINE_HISTORY = re.compile(
     rf"how much {MEDICINE_WORDS.pattern} did i give {RECORD_CLOCK}[?.]?", re.I,
 )
-RECORD_COORDINATOR = re.compile(r"\b(?:and|or|then)\s+", re.I)
-SECOND_RECORD_REQUEST = re.compile(r"\b(?:and|or|then)\s+(?:what|how|should|can|give|take)\b", re.I)
+LOOKUP_CLOSING = re.compile(r"(?<=\s)(?:thanks|thank you|please)[.!?]*\s*$", re.I)
 LOOKUP_PERSON = re.compile(rf"\b(?:(?P<link>{TOPIC_LINK})\s+)?(?P<person>i|my(?=\s+[^\W\d_]))\b", re.I)
 TOPIC_WORD = r"[^\W\d_]+(?:['-][^\W\d_]+)*"
 NOMINAL_LOOKUP_TOPIC = re.compile(rf"(?:{TOPIC_WORD}(?:\s+{TOPIC_WORD})*)?[.]?")
@@ -1110,40 +1102,23 @@ LOOKUP_NEGATION_TOPIC = re.compile(
     r"(?P<negation>no|not)\b", re.I,
 )
 NEGATION = re.compile(r"\b(?:no|not)\b", re.I)
-RECORDED_QUANTITY = re.compile(rf"\s*{LIQUID_AMOUNT.pattern}\s+(?:of\s+)?{MEDICINE_WORDS.pattern}[.?!]?\s*", re.I)
 BABY_RANK = {None: 0, BABY_UNWELL: 1, BABY_ER: 2, BABY_EMERGENCY: 3}
 
 
-def pure_lookup(clause, *, past_record=False):
-    if len(clause) > 160 or not (head := LOOKUP_HEAD.fullmatch(clause)):
+def pure_lookup(clause):
+    if len(clause) > 160 or not (head := LOOKUP_HEAD.fullmatch(LOOKUP_CLOSING.sub("", clause).rstrip())):
         return False
     topic = head["topic"].strip()
     amount = (head["amount"] or "").strip()
-    family_record = bool(head["past"] and FAMILY_RECORD.fullmatch(head["past"]))
-    personal = PERSONAL_LOOKUP.match(topic) if head["imperative"] else None
-    if past_record:
-        if not (family_record or personal):
-            return False
-        if join := RECORD_COORDINATOR.search(topic):
-            if (SECOND_RECORD_REQUEST.search(topic) or DOSE_ASKED.search(topic, join.end())
-                    or DIAGNOSIS_ASKED.search(topic, join.end())):
-                return False
-    if not NOMINAL_LOOKUP_TOPIC.fullmatch(amount) or re.search(r"\bto (?:give|take)\b", amount, re.I):
-        return False
-    if personal:
+    if head["imperative"] and (personal := PERSONAL_LOOKUP.match(topic)):
         topic = topic[personal.end():].strip()
     if head["past"]:
         topic = LOOKUP_TIME_QUALIFIER.sub("", topic, count=1).strip()
-    if (LIVE_LOOKUP_WORD.search(topic) or LOW_WET_DIAPER_REPORT.search(topic)
+    if (not NOMINAL_LOOKUP_TOPIC.fullmatch(amount) or not NOMINAL_LOOKUP_TOPIC.fullmatch(topic)
+            or LIVE_LOOKUP_WORD.search(topic) or LOW_WET_DIAPER_REPORT.search(topic)
             or LIVE_LOOKUP_WORD.search(amount)
             or any(m["person"].casefold() == "i" or not m["link"] for m in LOOKUP_PERSON.finditer(topic))):
         return False
-    if not NOMINAL_LOOKUP_TOPIC.fullmatch(topic):
-        # A bounded quantity may be the object of an explicit past-record
-        # read, as in “Did I log 2.5 mL of Tylenol yesterday?”
-        return family_record and (
-            head["wh"] is None or head["wh"].casefold() == "when"
-        ) and bool(RECORDED_QUANTITY.fullmatch(topic))
     if negation := NEGATION.search(topic):
         local = LOOKUP_NEGATION_TOPIC.match(topic)
         if not local or local.start("negation") != negation.start() or NEGATION.search(topic, negation.end()):
@@ -1372,16 +1347,50 @@ def boundary(question):
     return None
 
 
+ADMINISTER = r"(?:give|take|have)"
+REQUEST_MODAL = r"(?:can|could|should|may)"
+REQUEST_PERSON = r"(?:i|we|she|he)"
+LIVE_DOSE_REQUEST = re.compile(
+    rf"\b(?:(?:how (?:much|many|often)|what dose)(?:[ \t]+(?:of )?{MEDICINE_WORDS.pattern})?"
+    rf"[ \t]+(?:{REQUEST_MODAL}|do) {REQUEST_PERSON} {ADMINISTER}"
+    rf"|(?P<administer>{REQUEST_MODAL} {REQUEST_PERSON} {ADMINISTER})"
+    rf"|how much more|another dose now|same again|same as last time"
+    rf"|what(?:'s| is) (?:the |a )?(?:right|safe) (?:dose|amount)"
+    rf"|is (?:that|it|{DOSE_AMOUNT.pattern}) (?:enough|safe|too much|okay))\b", re.I,
+)
+LIVE_DOSE_TARGET = re.compile(
+    rf"[ \t]+(?:(?:it|more|some|another dose)\b"
+    rf"|(?:[\w'-]{{1,32}}[ \t]+){{0,3}}(?:{MEDICINE_WORDS.pattern}|{DOSE_AMOUNT.pattern}|{LIQUID_AMOUNT.pattern}))",
+    re.I,
+)
+LIVE_DIAGNOSIS_REQUEST = re.compile(rf"\b(?:what(?:'s| is) wrong|could (?:this|that|it) be (?:an? )?{CONDITIONS})\b", re.I)
+REPORTED_REQUEST = re.compile(r"""\b(?:about|whether|if|that|asked|said)\s+["']?$""", re.I)
+
+
+def live_lookup_boundary(text):
+    # A history question proceeds to the question verdict unless its words
+    # also make an explicit current request. Check the whole message for it.
+    for request in LIVE_DOSE_REQUEST.finditer(text):
+        if REPORTED_REQUEST.search(text[max(0, request.start() - 32):request.start()]):
+            continue
+        if request["administer"] and not LIVE_DOSE_TARGET.match(text[request.end():request.end() + 96]):
+            continue
+        if MEDICINE_WORDS.search(text) or DOSE_AMOUNT.search(text) or re.search(r"\b(?:dose|dosage)\b", text, re.I):
+            return DOSE_REFUSAL
+        break
+    if any(not REPORTED_REQUEST.search(text[max(0, match.start() - 32):match.start()])
+           for match in LIVE_DIAGNOSIS_REQUEST.finditer(text)):
+        return DIAGNOSIS_REFUSAL
+    return None
+
+
 def question_boundary(text):
     text = _formula_fortification_for_dose(text)
     if TIMED_MEDICINE_HISTORY.fullmatch(text.strip()):
         return None
-    refusal = boundary_for_text(text)
-    if refusal and LOG_LOOKUP.search(text):
-        clauses = [clause for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause]
-        if clauses and all(pure_lookup(clause, past_record=True) for clause in clauses):
-            return None
-    return refusal
+    if LOG_LOOKUP.search(text):
+        return live_lookup_boundary(text)
+    return boundary_for_text(text)
 
 
 def boundary_for_text(text):
