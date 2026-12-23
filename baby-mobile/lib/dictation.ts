@@ -385,8 +385,33 @@ const words = new Map<string, string>();
 export function forgetWords() { words.clear(); }
 /** One account’s words go (its parts are being deleted). */
 export function forgetWordsOf(requestIds: readonly string[]) { requestIds.forEach((id) => words.delete(id)); }
-/** For tests: forget the line, the wait, the owner and the words. */
-export function resetDictationLine() { line = Promise.resolve(); notBefore = 0; owner = null; released = null; handover = Promise.resolve(); words.clear(); }
+/**
+ * Screens that closed keeping a recording whose index couldn't be written (the phone's storage refused it): they keep
+ * holding its parts, so no sweep takes them, and the save is tried again each time the app is in front.
+ */
+const owed = new Set<DictationController>();
+/** Back in front: every recording a closed screen still owes the disk is written now, if it can be. */
+export async function settleOwedSaves() { await Promise.all([...owed].map((screen) => screen.settleOwed())); }
+/** AI permission off for an account (or, with none named, sign-out and erase): its owed recordings go, unsaved. */
+export function forgetOwed(account?: string) {
+  for (const screen of [...owed]) if (account === undefined || screen.binding.owner === account) {
+    owed.delete(screen);
+    screen.dropHeld();
+  }
+}
+/**
+ * A new screen for the same chat takes an owed recording straight from memory (it isn't on disk yet): its session, and
+ * `done`, to call once the new screen has adopted it, which lets the closed screen's hold on the parts go.
+ */
+export function claimOwed(binding: Binding) {
+  for (const screen of owed) if (sameBinding(screen.binding, binding)) {
+    owed.delete(screen);
+    return { session: screen.saved(), done: () => screen.state.takes.forEach((take) => screen.releaseHeld(take.name)) };
+  }
+  return null;
+}
+/** For tests: forget the line, the wait, the owner, the words and what's owed. */
+export function resetDictationLine() { line = Promise.resolve(); notBefore = 0; owner = null; released = null; handover = Promise.resolve(); words.clear(); owed.clear(); }
 
 const noSpeech = (error: unknown) => error instanceof ApiError && error.code === "dictation_no_speech";
 /** The API used this request ID for other audio (#1364: 409 `dictation_request_conflict`). */
@@ -500,14 +525,9 @@ export class DictationController {
     return this.queued(async () => {
       // Delivered, discarded or started afresh since this was asked: nothing of that recording is written back.
       if (recording !== this.recording || !this.ports.current()) return false;
-      const takes = this.state.takes.map(({ requestId, name, seconds, index, continues, gapBefore, gapAfter }) =>
-          ({ requestId, name, seconds, index, continues, ...(gapBefore ? { gapBefore } : {}), ...(gapAfter ? { gapAfter } : {}) })),
-        live = ["starting", "recording", "paused"].includes(this.state.phase);
-      if (!takes.length && !live) { await this.ports.forget(this.id); return true; }
-      return (await this.ports.save({
-        v: 3, id: this.id, binding: this.binding, started: this.started || this.ports.now(), takes,
-        ...(live ? { recording: true, since: this.since } : {}),
-      })) !== false;
+      const session = this.saved();
+      if (!session.takes.length && !session.recording) { await this.ports.forget(this.id); return true; }
+      return (await this.ports.save(session)) !== false;
     }).catch(() => false).then((kept) => {
       // Only a save of this recording that didn't happen is owed; one skipped because it's over isn't.
       if (recording === this.recording) this.unsaved = !kept && this.ports.current();
@@ -926,6 +946,28 @@ export class DictationController {
     if (takes.length) await this.ports.recorder.remove(takes.map((take) => take.name)).catch(() => undefined);
     await forgetting;
   }
+  /** What's kept now, as it's saved: never words. */
+  saved(): SavedSession {
+    const takes = this.state.takes.map(({ requestId, name, seconds, index, continues, gapBefore, gapAfter }) =>
+        ({ requestId, name, seconds, index, continues, ...(gapBefore ? { gapBefore } : {}), ...(gapAfter ? { gapAfter } : {}) })),
+      live = ["starting", "recording", "paused"].includes(this.state.phase);
+    return { v: 3, id: this.id, binding: this.binding, started: this.started || this.ports.now(), takes, ...(live ? { recording: true, since: this.since } : {}) };
+  }
+  releaseHeld(name: string) { this.ports.release(name); }
+  /** An owed recording that won't be kept after all: its words, its holds and its files go. */
+  dropHeld() {
+    const takes = this.state.takes;
+    takes.forEach((take) => { this.ports.release(take.name); words.delete(take.requestId); });
+    if (takes.length) void this.ports.recorder.remove(takes.map((take) => take.name)).catch(() => undefined);
+  }
+  /** A closed screen's owed save, again. Done once it's written, or once this account is gone (a wipe took it all). */
+  async settleOwed() {
+    if (!owed.has(this)) return;
+    if (!this.ports.current() || await this.persist()) {
+      owed.delete(this);
+      this.state.takes.forEach((take) => this.ports.release(take.name));
+    }
+  }
   dismissNotice() { if (this.state.notice) this.set({ notice: undefined }); }
   /** A notice shown and said (VoiceOver doesn't read a changed line by itself on iOS). */
   notify(notice: Notice) {
@@ -1010,8 +1052,9 @@ export class DictationController {
         else if (closing) this.addParts(await closing);
         this.letGo();
         if (["starting", "recording", "paused", "closing", "sending"].includes(this.state.phase)) this.set({ phase: this.state.takes.length ? "stopped" : "idle", sending: undefined });
-        await this.persist();
-        this.state.takes.forEach((take) => this.ports.release(take.name));
+        // Kept for this chat only once it's on disk. Until then its parts stay held and the save is owed.
+        if (await this.persist() || !this.state.takes.length || !this.ports.current()) this.state.takes.forEach((take) => this.ports.release(take.name));
+        else owed.add(this);
       }
       this.letGo();
       if (released === this) released = null;

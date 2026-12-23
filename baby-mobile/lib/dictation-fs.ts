@@ -12,7 +12,8 @@ import { closedM4a, forgetOwner, sweep, wipe, type DictationAudioFiles, type Dic
  */
 export function indexFs(): DictationFs | null {
   const native = dictationModule;
-  if (!native) return null;
+  // A module from before the index moved into it has nowhere safe for the index: nothing is kept between launches.
+  if (!native || typeof native.indexList !== "function") return null;
   const root = "hafa-dictation:", folder = `${root}dictation/`;
   const name = (uri: string) => {
     if (!uri.startsWith(folder) || uri.length === folder.length) throw new Error("Not a dictation index file.");
@@ -20,20 +21,22 @@ export function indexFs(): DictationFs | null {
   };
   return {
     root,
-    read: (uri) => native.indexRead(name(uri)),
-    write: (uri, text) => native.indexWrite(name(uri), text),
+    // Every call is async, so a refused path rejects like any other failure and never throws past a `.catch`.
+    read: async (uri) => native.indexRead(name(uri)),
+    write: async (uri, text) => native.indexWrite(name(uri), text),
     list: async (uri) => {
       if (uri !== folder) throw new Error("Not the dictation index.");
       return native.indexList();
     },
-    remove: (uri) => uri === folder ? native.indexClear() : native.indexRemove(name(uri)),
+    remove: async (uri) => uri === folder ? native.indexClear() : native.indexRemove(name(uri)),
   };
 }
 /** The module's audio folder, on a phone that has it. */
 export function nativeAudio(): DictationAudioFiles | null {
   const native = dictationModule;
   if (!native) return null;
-  return { sweep: (keep) => native.sweep(keep), remove: (names) => native.remove(names), wipe: () => native.wipe(), list: listParts };
+  return { sweep: async (keep) => native.sweep(keep), remove: async (names) => native.remove(names), wipe: async () => native.wipe(), list: listParts,
+    recording: () => native.state() !== "idle" };
 }
 /** Bytes of a file, through base64. */
 async function bytes(uri: string, position: number, length: number) {
@@ -75,7 +78,15 @@ export async function sweepDictation() {
 export async function forgetDictationFor(owner: string) {
   await forgetOwner(indexFs(), nativeAudio(), owner).catch(() => undefined);
 }
-/** Sign-out and erase: nothing is read, so it works on a locked phone. */
+/**
+ * Sign-out and erase: nothing is read, so it works on a locked phone. The module's wipe takes its whole folder, the
+ * index with the audio. Without the module (an older binary given this JavaScript over the air) its folder goes from
+ * here, and so does the cache's `dictation/`, where the index was before it moved into the module.
+ */
 export async function wipeDictation() {
+  const cache = FileSystem.cacheDirectory;
   await wipe(indexFs(), nativeAudio()).catch(() => undefined);
+  if (!cache) return;
+  const folders = dictationModule ? ["dictation/"] : ["dictation/", "HafaBabyDictation/"];
+  await Promise.all(folders.map((folder) => FileSystem.deleteAsync(cache + folder, { idempotent: true }).catch(() => undefined)));
 }

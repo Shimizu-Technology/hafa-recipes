@@ -27,7 +27,7 @@ function memoryFs(initial: Record<string, string> = {}) {
 }
 /** The module's audio folder, as names. */
 function audioFolder(...names: string[]) {
-  const files = new Set(names), wiped = { count: 0 }, info = new Map<string, Partial<PartFile>>(), state = { listFails: false };
+  const files = new Set(names), wiped = { count: 0 }, info = new Map<string, Partial<PartFile>>(), state = { listFails: false, recording: false };
   const audio: DictationAudioFiles = {
     sweep: async (keep) => { for (const name of [...files]) if (!keep.includes(name)) files.delete(name); },
     remove: async (names) => { names.forEach((name) => files.delete(name)); },
@@ -36,6 +36,7 @@ function audioFolder(...names: string[]) {
       if (state.listFails) throw new Error("A part's details couldn't be read.");
       return [...files].map((name) => ({ name, size: 40_000, modified: now, complete: true, ...info.get(name) }));
     },
+    recording: () => state.recording,
   };
   return { audio, files, wiped, info, state };
 }
@@ -292,6 +293,8 @@ describe("Neon's re-review at 3e311237: files", () => {
     const unsized = file(box("ftyp", 24), [0, 0, 0, 0, ...[..."mdat"].map((c) => c.charCodeAt(0)), 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(await closedM4a(reader(unsized), unsized.length)).toBe(false);
     expect(await closedM4a(async () => null, 100)).toBe(false);
+    // Can't be read now (the phone locked, say): unknown, so the listing that asked rejects and nothing goes this time.
+    await expect(closedM4a(async (position) => { if (position > 0) throw new Error("locked"); return closed.slice(0, 16); }, closed.length)).rejects.toThrow("locked");
   });
 });
 
@@ -361,6 +364,22 @@ describe("a phone that can't read its index (launched in the background before i
     expect((await recover(m.fs, a.audio, juniper, now)).offer?.takes.map((item) => item.name)).toEqual([part("A"), part("B")]);
   });
 
+  it("a part the microphone just closed, while she records again, is never given to the recording cut off before", async () => {
+    // The app is back in front (from Control Center, say) while she records: B is the new recording's part, closed a
+    // moment ago and not yet handed to the app, so it looks like a part the cut-off recording never listed.
+    const m = memoryFs({ "dictation/old.json": session("old", [take("A", 0)], { recording: true, since }) }), a = audioFolder(part("A"), part("B"));
+    a.info.set(part("B"), { modified: since + 60_000 });
+    a.state.recording = true;
+    await sweep(m.fs, a.audio, now);
+    // Nothing is decided while the microphone is on: the old one stays under way, and nothing goes.
+    expect(m.read("old")).toMatchObject({ recording: true, since, takes: [{ name: part("A") }] });
+    expect(a.files.size).toBe(2);
+    // Once it's off, the next pass decides as usual.
+    a.state.recording = false;
+    await sweep(m.fs, a.audio, now);
+    expect(m.read("old")).toMatchObject({ lost: true });
+  });
+
   it("she talked with the phone locked and the index couldn't be written: after unlock, every part is still hers", async () => {
     // The session was written as she started; the parts closed under lock never reached it, and the app was ended.
     const m = memoryFs({ "dictation/s1.json": session("s1", [take("A", 0)], { recording: true, since }) });
@@ -398,6 +417,25 @@ describe("a phone that can't read its index (launched in the background before i
     await sweep(m.fs, a.audio, now);
     expect(m.sessions()).toEqual(["dictation/other.json"]);
     expect([...a.files]).toEqual([part("B")]);
+  });
+
+  it("seed 273: a forget owed from while it was locked never takes what she recorded after saying yes again", async () => {
+    const m = memoryFs({ "dictation/s1.json": session("s1", [take("A", 0)]) }), a = audioFolder(part("A"), part("C"));
+    m.state.locked = true;
+    await forgetOwner(m.fs, a.audio, "owner-a");
+    // Unlocked, she turns AI permission back on and records in another chat; that save comes before the next pass.
+    m.state.locked = false;
+    await saveSession(m.fs, { v: 3, id: "s2", binding: { ...juniper, place: "chat:entry" }, started: now, takes: [take("C", 0)] });
+    await sweep(m.fs, a.audio, now);
+    expect(m.sessions()).toEqual(["dictation/s2.json"]);
+    expect([...a.files]).toEqual([part("C")]);
+    // Turned off again while it can't be read: what was written since the first time is withdrawn too.
+    m.state.locked = true;
+    await forgetOwner(m.fs, a.audio, "owner-a");
+    m.state.locked = false;
+    await sweep(m.fs, a.audio, now);
+    expect(m.sessions()).toEqual([]);
+    expect(a.files.size).toBe(0);
   });
 
   it("a wipe whose remove was refused is owed: the next pass does it first, and offers nothing", async () => {

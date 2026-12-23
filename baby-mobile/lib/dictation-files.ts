@@ -1,7 +1,8 @@
 /**
  * Where dictation audio lives, and when it goes. The audio is in the module's own folder, Library/Caches/HafaBabyDictation
  * (never the App Group), and every call names a part by its file name, never a path. A small JSON per session in the
- * cache's `dictation/` lists its parts and the chat they belong to (request IDs, names, lengths, order; never words).
+ * module's index (lib/dictation-fs.ts) lists its parts and the chat they belong to (request IDs, names, lengths, order;
+ * never words).
  * Nothing here is logged.
  *
  * A recording belongs to one chat (`Binding`: the account, its enrollment, the child and the chat). It is offered only
@@ -19,7 +20,7 @@
  * Every read and write of the saved sessions goes through one queue, in the order asked, so a sweep never deletes a part
  * a save is about to name and a forget is never undone by a save still on its way.
  */
-import { BYTES_PER_SECOND, KEEP_MS, forgetWords, forgetWordsOf, sameBinding, type Binding, type SavedSession } from "./dictation";
+import { BYTES_PER_SECOND, KEEP_MS, forgetOwed, forgetWords, forgetWordsOf, sameBinding, type Binding, type SavedSession } from "./dictation";
 
 /**
  * Where the session files are (lib/dictation-fs.ts `indexFs`: the module's own folder, readable after the first unlock).
@@ -51,6 +52,11 @@ export interface DictationAudioFiles {
   list(): Promise<PartFile[]>;
   remove(names: string[]): Promise<void>;
   wipe(): Promise<void>;
+  /**
+   * Whether the microphone is recording or paused now: it may then hold a part it has closed but not yet handed to the
+   * app, which looks just like a part an ended recording never listed.
+   */
+  recording(): boolean;
 }
 const sessionsDir = "dictation/";
 /** Sessions held by a screen in this run of the app. A sweep or another screen never touches them. */
@@ -81,12 +87,13 @@ export function resetDictationFiles() { disk = Promise.resolve(); liveFiles.clea
 
 /**
  * Whether an .m4a's index (`moov`) is written, walking its top-level boxes. The phone writes it as it closes a part;
- * one being written when the app was killed has none, and can't be read. `read` answers up to `length` bytes at `position`.
+ * one being written when the app was killed has none, and can't be read. `read` answers up to `length` bytes at `position`
+ * (null if the file is gone). A read that fails rejects: a part that can't be looked at now is unknown, never unfinished.
  */
 export async function closedM4a(read: (position: number, length: number) => Promise<Uint8Array | null>, size: number) {
   let position = 0;
   for (let boxes = 0; boxes < 64 && position + 8 <= size; boxes++) {
-    const head = await read(position, 16).catch(() => null);
+    const head = await read(position, 16);
     if (!head || head.length < 8) return false;
     const type = String.fromCharCode(head[4], head[5], head[6], head[7]);
     if (type === "moov") return true;
@@ -133,8 +140,11 @@ async function sessions(fs: DictationFs): Promise<{ name: string; session: Saved
 }
 /** Wipes that couldn't finish (a remove refused), done first by the next pass, before anything is read or offered. */
 let pendingWipe: { fs: DictationFs | null; audio: DictationAudioFiles | null } | null = null;
-/** Accounts the server said have AI permission off while their sessions couldn't be read: forgotten when they can be. */
-const pendingForget = new Set<string>();
+/**
+ * Accounts the server said have AI permission off while their sessions couldn't be read: forgotten when they can be.
+ * Each one carries the sessions written since it was asked, which are spared: she said yes again and recorded those.
+ */
+const pendingForget = new Map<string, Set<string>>();
 
 /** Writes a session, unless a wipe happened since `startedWipes` (then it's taken back). */
 export function saveSession(fs: DictationFs, session: SavedSession, startedWipes = wipes) {
@@ -152,6 +162,8 @@ async function save(fs: DictationFs, session: SavedSession, startedWipes: number
   }));
   // Signed out while that write was on its way: take it back.
   if (startedWipes !== wipes) await forget(fs, session.id);
+  // Written after a forget that's still owed: what's in it now was recorded with permission on again.
+  else pendingForget.get(owner)?.add(session.id);
 }
 export function forgetSession(fs: DictationFs, id: string) { return serial(() => forget(fs, id)); }
 async function forget(fs: DictationFs, id: string) {
@@ -170,11 +182,15 @@ async function settleWipe() {
   await wipeNow(fs, audio);
   return !pendingWipe;
 }
-/** An account's kept sessions go, live ones aside. False if any is still there. */
-async function forgetFound(fs: DictationFs, audio: DictationAudioFiles | null, owner: string, found: { name: string; session: SavedSession | null }[]) {
+/** An account's kept sessions go, live ones and those in `spared` aside. False if any is still there. */
+function forgotten(session: SavedSession | null, owner: string, spared: ReadonlySet<string>): session is SavedSession {
+  return !!session && session.binding.owner === owner && !liveSessions.has(session.id) && !spared.has(session.id);
+}
+async function forgetFound(fs: DictationFs, audio: DictationAudioFiles | null, owner: string, found: { name: string; session: SavedSession | null }[],
+  spared: ReadonlySet<string> = new Set()) {
   let done = true;
   for (const { name, session } of found) {
-    if (!session || session.binding.owner !== owner || liveSessions.has(session.id)) continue;
+    if (!forgotten(session, owner, spared)) continue;
     forgetWordsOf(session.takes.map((take) => take.requestId));
     if (!(await drop(fs, audio, name, session))) done = false;
   }
@@ -197,9 +213,9 @@ async function sweepNow(fs: DictationFs, audio: DictationAudioFiles, now: number
   const startedWipes = wipes;
   let found = await sessions(fs);
   if (!found) return false;
-  for (const owner of [...pendingForget]) {
-    if (await forgetFound(fs, audio, owner, found)) pendingForget.delete(owner);
-    found = found.filter(({ session }) => !session || session.binding.owner !== owner || liveSessions.has(session.id));
+  for (const [owner, spared] of [...pendingForget]) {
+    if (await forgetFound(fs, audio, owner, found, spared)) pendingForget.delete(owner);
+    found = found.filter(({ session }) => !forgotten(session, owner, spared));
   }
   const named = new Set<string>(), cut: { name: string; session: SavedSession }[] = [], gone: string[] = [];
   // A part any session names is that session's, even one going now: never an orphan for another.
@@ -213,9 +229,11 @@ async function sweepNow(fs: DictationFs, audio: DictationAudioFiles, now: number
   }
   // The one recording that was under way when the app ended gets the parts the phone closed for it but the app never
   // listed. Two of them, or none, and no part can be tied to anyone: it goes. Parts that can't be looked at now stop
-  // the pass, before anything is marked: the recording stays "under way" for the next one.
+  // the pass, before anything is marked: the recording stays "under way" for the next one. So does a pass while the
+  // microphone is on (the app back in front from Control Center, say): a part it just closed isn't the old recording's.
   let files: PartFile[] = [];
   if (cut.length === 1 && typeof cut[0].session.since === "number") {
+    if (audio.recording()) return false;
     try { files = await audio.list(); } catch { return false; }
   }
   for (const { name, session } of cut) {
@@ -283,6 +301,7 @@ export async function wipe(fs: DictationFs | null, audio: DictationAudioFiles | 
   // Not in the queue, so sign-out never waits on a slow write: every write in it looks at `wipes` and keeps nothing.
   // Nothing is read, so it works on a locked phone; one that's refused anyway is owed, and done before anything else.
   wipes++;
+  forgetOwed();
   liveFiles.clear();
   forgetWords();
   pendingForget.clear();
@@ -299,12 +318,16 @@ async function wipeNow(fs: DictationFs | null, audio: DictationAudioFiles | null
  * memory, whichever chat or enrollment it was for. A screen holding one now lets go of its own (lib/use-dictation.ts).
  */
 export function forgetOwner(fs: DictationFs | null, audio: DictationAudioFiles | null, owner: string) {
-  if (!fs || !owner) return Promise.resolve();
+  if (!owner) return Promise.resolve();
+  // Recordings a closed screen still owes the disk are hers too: they go now, unread.
+  forgetOwed(owner);
+  if (!fs) return Promise.resolve();
   return serial(async () => {
     // Which ones are hers can't be told without reading: until they can be read, every pass tries again first (the
     // app's next sweep, at the latest when it's next in front), and nothing is offered meanwhile without permission.
     const found = await sessions(fs);
-    if (!found || !(await forgetFound(fs, audio, owner, found))) pendingForget.add(owner);
+    // Asked again: what was written since the last time is withdrawn too.
+    if (!found || !(await forgetFound(fs, audio, owner, found))) pendingForget.set(owner, new Set());
     else pendingForget.delete(owner);
   });
 }

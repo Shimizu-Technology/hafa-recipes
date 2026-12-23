@@ -3,7 +3,7 @@ import { AppState, Linking } from "react-native";
 import { useBaby } from "./context";
 import { ensureDictationConsent } from "./ai-consent";
 import { nativePorts, nativeSender } from "./dictation-native";
-import { DictationController, dictationConfig, idleState, sameBinding, type Binding, type DictationState } from "./dictation";
+import { DictationController, claimOwed, dictationConfig, idleState, sameBinding, settleOwedSaves, type Binding, type DictationState } from "./dictation";
 import { liveSessions, recover } from "./dictation-files";
 import { indexFs, nativeAudio, partUri, wipeDictation } from "./dictation-fs";
 import { dictationModule } from "../modules/hafa-baby-dictation/src";
@@ -76,6 +76,11 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
     if (!next || !shown || !resolved || !consent || recovered.current === next || !fs || !audio) return;
     recovered.current = next;
     const allowed = () => controller.current === next && !!live.current.b.state.bootstrap?.profile.ai_consent && keeps();
+    // Kept by this chat's last screen but not on disk yet (the phone refused the write): taken over from memory.
+    void settling.then(() => {
+      const owed = allowed() ? claimOwed(next.binding) : null;
+      if (owed) { next.adopt(owed.session, partUri); owed.done(); }
+    });
     void settling.then(() => allowed() ? recover(fs, audio, next.binding) : undefined).then((found) => {
       if (!found || !allowed()) return;
       // The phone couldn't read its index (before its first unlock, say): nothing is offered, or deleted, until it can.
@@ -97,6 +102,7 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
     const subscription = AppState.addEventListener("change", (next) => {
       if (next !== "active") return;
       void controller.current?.sync();
+      void settleOwedSaves();
       setFront((count) => count + 1);
     });
     return () => subscription.remove();

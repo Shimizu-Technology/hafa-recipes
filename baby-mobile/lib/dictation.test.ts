@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
   BUSY_RETRIES, DictationController, GAP, MIN_REQUEST_SECONDS, SILENCE_SECONDS, appendDictation, assemble, dictationConfig, dictationTimeoutMs, failureCopy, failureOf,
-  END_SESSION_MS, endDictationSession, formatElapsed, joinTakes, levelFromDb, nearLimitCopy, noticeCopy, noticeText, resetDictationLine, sessionCeiling, retryable, spokenElapsed, type Binding, type Phase, type SavedSession,
+  END_SESSION_MS, endDictationSession, formatElapsed, joinTakes, levelFromDb, nearLimitCopy, noticeCopy, noticeText, resetDictationLine, sessionCeiling, retryable, spokenElapsed, claimOwed, forgetOwed, settleOwedSaves, type Binding, type Phase, type SavedSession,
 } from "./dictation";
 import { apiError, busy, fakePorts, gate, missing, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
 import { overLimitLine, questionBytes, questionLimit, questionLimitLine } from "./ask-limit";
@@ -1240,6 +1240,58 @@ describe("a phone that can't write the index while locked", () => {
     expect(r.saved.get(r.controller.id)?.takes.map((take) => take.name)).toEqual(r.controller.state.takes.map((take) => take.name));
     await r.controller.finish(false); await settle();
     expect(r.controller.state).toMatchObject({ phase: "ready", partial: false });
+  });
+});
+
+describe("a screen closed while its save can't be written (the phone locked): the save is owed", () => {
+  /** She records, the index can't be written, and she goes to another chat: the screen closes keeping it. */
+  async function closedUnsaved() {
+    const r = rig();
+    await recording(r, 30);
+    r.world.saveFails = true;
+    await r.controller.dispose("keep"); await settle();
+    const names = r.controller.state.takes.map((take) => take.name);
+    expect(names).toHaveLength(1);
+    // Only what the start wrote is on disk: no part.
+    expect(r.saved.get(r.controller.id)?.takes ?? []).toEqual([]);
+    return { r, names };
+  }
+  it("holds its parts, so no sweep takes them, until the save is written once the app is in front", async () => {
+    const { r, names } = await closedUnsaved();
+    expect([...r.held.keys()]).toEqual(names);
+    // Still locked: still owed, still held.
+    await settleOwedSaves();
+    expect([...r.held.keys()]).toEqual(names);
+    r.world.saveFails = false;
+    await settleOwedSaves();
+    expect(r.saved.get(r.controller.id)?.takes.map((take) => take.name)).toEqual(names);
+    expect(r.held.size).toBe(0);
+    // Written once: nothing is owed now.
+    expect(claimOwed(here)).toBeNull();
+  });
+  it("is handed to the next screen for that chat straight from memory, and never to another chat", async () => {
+    const { r, names } = await closedUnsaved();
+    expect(claimOwed({ ...here, place: "chat:entry" })).toBeNull();
+    const next = new DictationController(r.ports, here), owed = claimOwed(here)!;
+    expect(next.adopt(owed.session, (name) => `file:///${name}`)).toBe(true);
+    owed.done();
+    expect(next.state).toMatchObject({ phase: "stopped", stopReason: "recovered" });
+    expect(next.state.takes.map((take) => take.name)).toEqual(names);
+    // The new screen holds them now, once; the closed one has let go.
+    expect([...r.held.entries()]).toEqual(names.map((name) => [name, 1]));
+    expect(claimOwed(here)).toBeNull();
+  });
+  it.each([["AI permission off for her account", "owner-a"], ["sign-out or erase", undefined]])("goes, unsaved, with %s", async (_what, account) => {
+    const { r, names } = await closedUnsaved();
+    forgetOwed("owner-b");
+    expect([...r.held.keys()]).toEqual(names);
+    forgetOwed(account); await settle();
+    expect(r.held.size).toBe(0);
+    expect(names.every((name) => !r.recorder.files.has(name))).toBe(true);
+    r.world.saveFails = false;
+    await settleOwedSaves();
+    expect(r.saved.get(r.controller.id)?.takes ?? []).toEqual([]);
+    expect(claimOwed(here)).toBeNull();
   });
 });
 
