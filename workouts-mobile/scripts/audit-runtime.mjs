@@ -10,6 +10,13 @@ const reviewed = new Set([
   "css-what:1252497",
   "css-what:1252498",
   "css-what:1252499",
+  // Same path: css-select 5.2.2 -> domutils 3.2.2, only behind the unused `react-native-svg/css` entry.
+  "domutils:1254456",
+  "domutils:1254457",
+  "domutils:1254458",
+  "domutils:1254459",
+  "domutils:1254460",
+  "domutils:1254538",
   "decode-uri-component:1147955",
   "decode-uri-component:1243857",
   "glob:1244013",

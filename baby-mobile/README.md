@@ -66,6 +66,10 @@ Three moderate css-what advisories published 2026-12-10: [raw structural delimit
 
 css-select is used only by react-native-svg's separate `react-native-svg/css` entry (`SvgCss`, `SvgCssUri`). The main `react-native-svg` entry doesn't import it, and no app code imports the CSS entry or `SvgXml`/`SvgUri`, so css-what never parses anything at runtime and isn't in the native bundle. Accepted under the existing 2027-01-15 deadline with no lock change; the reviewed lock SHA-256 is unchanged. Remove when react-native-svg moves to css-select 7.
 
+## domutils:1254456, 1254457, 1254458, 1254459, 1254460, 1254538 (2026-12-23)
+
+Six domutils advisories (two high, four moderate) affect domutils up to 4.0.2. They cover CPU, quadratic-time and call-stack exhaustion on deeply nested or wide documents, and getFeed() media duplication: [GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf), [GHSA-qx47-vpjg-465w](https://github.com/advisories/GHSA-qx47-vpjg-465w), [GHSA-f3vc-4w2g-4762](https://github.com/advisories/GHSA-f3vc-4w2g-4762), [GHSA-5pwf-qwq7-cwxj](https://github.com/advisories/GHSA-5pwf-qwq7-cwxj), [GHSA-pvqx-4ghw-x6gp](https://github.com/advisories/GHSA-pvqx-4ghw-x6gp) and [GHSA-67qx-9g9r-35qr](https://github.com/advisories/GHSA-67qx-9g9r-35qr). Our only copy is 3.2.2. It is reached by the same path as css-what above: react-native-svg 15.15.4, then css-select 5.2.2 (`domutils ^3.0.1`), so a 4.x override would break css-select. No app code imports `react-native-svg/css`, `SvgXml` or `SvgUri`, so domutils never parses anything at runtime and isn't in the native bundle. Accepted under the existing 2027-01-15 deadline with no lock change. The reviewed lock SHA-256 is unchanged. Remove this exception when react-native-svg moves to css-select 7.
+
 ## Dependency review renewal — 2026-11-06
 
 Re-checked each advisory from `origin/main` at `ff862204` with a fresh audit and the registry. Fixes first, then a renewal to
