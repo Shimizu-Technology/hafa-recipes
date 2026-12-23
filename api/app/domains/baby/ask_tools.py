@@ -375,8 +375,7 @@ def fit_result_list(item, result, field, allowance):
 def trim_tool_output(item, allowance):
     if wire_bytes(item) <= allowance:
         return item
-    text = item["output"]
-    result = json.loads(text).get("untrusted_data")
+    result = json.loads(item["output"]).get("untrusted_data")
     if isinstance(result, dict):
         packed = packed_output(item, result)
         if wire_bytes(packed) <= allowance:
@@ -396,17 +395,7 @@ def trim_tool_output(item, allowance):
                 clipped = packed_output(item, stats)
                 if wire_bytes(clipped) <= allowance:
                     return clipped
-    low, high = 1, min(len(text), max(0, allowance))
-    best = json.dumps({"error": "tool_output_budget"})
-    while low <= high:
-        end = (low + high) // 2
-        clipped = json.dumps({"untrusted_data": {"excerpt": text[:end], "truncated": True}}, ensure_ascii=False)
-        if wire_bytes({**item, "output": clipped}) <= allowance:
-            best = clipped
-            low = end + 1
-        else:
-            high = end - 1
-    return {**item, "output": best}
+    return {**item, "output": json.dumps({"error": "tool_output_budget"})}
 
 
 def list_record_ids(result):
@@ -421,7 +410,8 @@ class AskTools:
     """One question's reads. ``tracked`` and ``citable`` are what the final recheck and citations use."""
 
     def __init__(self, *, user_id, client, personal_space_id, family, generation, zone, tracked, child_id=None,
-                 check=None, provider=None, question="", focus_id=None, history=(), child_names=(), focus=UNSCOPED):
+                 check=None, provider=None, question="", focus_id=None, history=(), child_names=(), focus=UNSCOPED,
+                 permissions=None):
         self.user_id, self.client, self.personal_space_id = user_id, client, personal_space_id
         # Settled from her request before the first round. Nothing the model or a stored entry says can change it.
         self.focus = focus
@@ -429,7 +419,7 @@ class AskTools:
         self.child_id, self.check = child_id, check
         self.question, self.focus_id = question, focus_id
         self.child_names = tuple(child_names)
-        self.permissions = permissions_for(question)
+        self.permissions = permissions_for(question) if permissions is None else set(permissions)
         self.permissions.update(general_reads(question, self.child_names, self.permissions))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
         self.feeding_details = {}

@@ -1328,7 +1328,10 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     # no feeds. The old path has no tools, so it keeps its care, less the logs no child was given in a family.
     from app.domains.baby.ask_tools import permissions_for
 
-    care = not use_v2 or bool(focus_day) or "logs" in permissions_for(body.message)
+    permissions = await asyncio.to_thread(permissions_for, body.message) if use_v2 and long else None
+    care = not use_v2 or bool(focus_day) or "logs" in (
+        permissions if permissions is not None else permissions_for(body.message)
+    )
     pack = await context_pack(db, readable, generation, body, zone, focus=child_focus, care=care,
                               family=access.enabled, **({"tracked": tracked} if tracked is not None else {}))
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
@@ -1415,7 +1418,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                     child_id=body.child_id, check=checked_access, provider=provider, question=body.message,
                     focus_id=body.record_id,
                     history=[item["message"] for item in history if item["message"] != body.message],
-                    child_names=pack_child_names, focus=child_focus,
+                    child_names=pack_child_names, focus=child_focus, permissions=permissions,
                 )
                 focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (
                     {"kind": "day", "date": focus_day} if focus_day else None

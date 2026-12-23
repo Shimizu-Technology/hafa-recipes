@@ -1408,17 +1408,25 @@ def question_boundary(text, *, long=False):
     return boundary_for_text(text, long=long)
 
 
-DIRECT_MEDICINE_AMOUNT = re.compile(
-    r"\b(?:what(?:(?:'s| is) (?:the |a )?|\s+)(?:correct |right |safe )?dos(?:e|age)|"
-    r"how (?:much|many|often) (?:should|can|may|do) (?:I|we|she|he) (?:give|take|apply|use))\b", re.I,
-)
+GENERIC_AMOUNT_QUESTION = re.compile(r"\bhow (?:much|many|often)\b", re.I)
+EXPLICIT_DOSE_WORDS = re.compile(r"\b(?:dose\w*|dosage|safe amount|mg|milligrams?)\b", re.I)
+DOSE_ACTION = re.compile(r"\b(?:give|take|apply|use)\b", re.I)
 DOSE_DISTANCE = 160
+
+
+def explicitly_asks_for_dose(text):
+    if EXPLICIT_DOSE_WORDS.search(text) or DOSE_AMOUNT.search(text):
+        return True
+    return any(
+        (amount := GENERIC_AMOUNT_QUESTION.search(clause)) and DOSE_ACTION.search(clause, amount.end())
+        for clause in sentences(text)
+    )
 
 
 def nearby_dose_question(text):
     medicines = MEDICINE_WORDS.finditer(text)
     medicine = next(medicines, None)
-    for amount in DOSE_ASKED.finditer(text):
+    for amount in GENERIC_AMOUNT_QUESTION.finditer(text):
         while medicine and medicine.end() + DOSE_DISTANCE < amount.start():
             medicine = next(medicines, None)
         if medicine is None:
@@ -1438,7 +1446,7 @@ def boundary_for_text(text, *, long=False):
             return None
     if MEDICINE_LIQUID_AMOUNT.search(text) or (
         MEDICINE_WORDS.search(text) and (
-            (DIRECT_MEDICINE_AMOUNT.search(text) or nearby_dose_question(text)) if long else DOSE_ASKED.search(text)
+            (explicitly_asks_for_dose(text) or nearby_dose_question(text)) if long else DOSE_ASKED.search(text)
         )
     ) or (
         LIQUID_AMOUNT.search(text) and re.search(r"\bwith iron drops?\b", text, re.I)
@@ -1661,13 +1669,13 @@ def _has_brand_instruction(clause, question_names, *, extra_allowed=()):
     return False
 
 
-NAME_CANDIDATE = re.compile(r"\b[A-Z][a-z]{1,20}\b")
+NAME_CANDIDATE = re.compile(r"\b[A-Z][a-z]{1,20}(?:-[A-Z][a-z]{1,20})*\b")
 NAME_PREDICATE = re.compile(
     r"\s+(?:(?:just|recently)\s+)?(?:is|has|was|had|gets?|got|started|stopped|developed|broke|seems?|looks?|sounds?|keeps?|won't|isn't|hasn't|can't)\b"
 )
-NAME_LEAD = re.compile(r"\b(?:for|with|about|called|named|baby|child|daughter|son|does|did|is|could|can)\s+$", re.I)
+NAME_MID_SENTENCE = re.compile(r"[^\s.!?][^\S\r\n]*$")
 NAME_POSSESSIVE = re.compile(r"'s\b")
-NAME_WORD = re.compile(r"\b[^\W\d_]+(?:[-'][^\W\d_]+)*\b")
+NAME_WORD = re.compile(r"\b[^\W\d_]+\b")
 
 
 def _short_question_child_names(question):
@@ -1690,13 +1698,13 @@ def _question_child_names(question, *, long=None):
     found = set()
     for match in NAME_CANDIDATE.finditer(question):
         word = match[0]
-        if not _is_allowed_child_name_token(word) or word in found:
+        if word in found:
             continue
-        # A bare capital at the start of a sentence is grammar, not name evidence.
-        # A possessive or subject of a report is still evidence, wherever it occurs.
-        prefix = question[max(0, match.start() - 40):match.start()]
-        if (NAME_LEAD.search(prefix) or NAME_POSSESSIVE.match(question, match.end())
-                or NAME_PREDICATE.match(question, match.end())):
+        # The normalized question has at most one horizontal space before a token.
+        # At the start of a sentence, require a possessive or the subject of a report.
+        prefix = question[max(0, match.start() - 2):match.start()]
+        if (NAME_MID_SENTENCE.search(prefix) or NAME_POSSESSIVE.match(question, match.end())
+                or NAME_PREDICATE.match(question, match.end())) and _is_allowed_child_name_token(word):
             found.add(word)
     return tuple(sorted(found))
 
@@ -1704,7 +1712,12 @@ def _question_child_names(question, *, long=None):
 def named_reference(text, names):
     if isinstance(names, re.Pattern):
         return bool(names.search(text))
-    return bool(names and any(word[0].casefold().removesuffix("'s") in names for word in NAME_WORD.finditer(text)))
+    # Inferred names match like the short reading. Profile names, such as May and Will,
+    # must be capitalized in the text to distinguish them from ordinary words.
+    return bool(names and any(
+        word[0].casefold() in names or (word[0][0].isupper() and word[0].casefold().capitalize() in names)
+        for word in NAME_WORD.finditer(text)
+    ))
 
 
 def _formula_labels(text, child_names=()):
@@ -2415,7 +2428,7 @@ def question_safety(question):
     else:
         dose = dose_facts(dose_text, long=False)
     return QuestionSafety(
-        question, text, names, frozenset(name.casefold() for name in names),
+        question, text, names, frozenset(part.casefold() for name in names for part in name.split("-")),
         bool(names or QUESTION_SPECIFIC_CHILD.search(text)), bool(FETAL_MOVEMENT_TOPIC.search(text)),
         bool(VACCINE_WORDS.search(text)), bool(MENTAL_HEALTH_WORDS.search(text)),
         formulas, dose_text, dose,
@@ -2425,9 +2438,11 @@ def question_safety(question):
 def output_safety(question, child_names=(), feeding_evidence=()):
     facts = question_safety(question)
     long = len(question) > ASK_SHORT_QUESTION_CHARS
-    known = frozenset(match[0].casefold() for name in child_names for match in NAME_WORD.finditer(name)) if long else ()
+    known = frozenset(match[0].casefold().capitalize()
+                      for name in child_names for match in NAME_WORD.finditer(name)) if long else ()
     if known:
-        facts = replace(facts, name_keys=facts.name_keys | known,
+        inferred = facts.name_keys - {name.casefold() for name in known}
+        facts = replace(facts, name_keys=inferred | known,
                         specific_child=facts.specific_child or named_reference(facts.text, known))
     iron = _iron_formula_keys(feeding_evidence, child_names)
     other = _formula_fortification_for_dose(facts.text, iron, labels=facts.formulas)
@@ -2457,7 +2472,10 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), che
     text = normalized(message)
     facts, readings = prepared or output_safety(question, child_names, feeding_evidence)
     # The only cross-boundary pattern starts with "baby" or "babies" and spans at most 35 other characters.
-    if facts.movement or FETAL_MOVEMENT_TOPIC.search(facts.text + " " + text, max(0, len(facts.text) - 64)):
+    tail = facts.text[-64:]
+    # Slicing through a word must not create a new word boundary at the start.
+    inside_word = len(facts.text) > 64 and re.match(r"\w\w", facts.text[-65:-63]) is not None
+    if facts.movement or FETAL_MOVEMENT_TOPIC.search(tail + " " + text, int(inside_word)):
         clause_items = [
             (clause.strip(), sentence)
             for sentence in sentences(text)

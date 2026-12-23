@@ -32,6 +32,7 @@ STRIPPED = (
 )
 PRIVATE_RUN = 4  # This many words in a row that also appear in what Ask read are that text, not a question.
 QUERY_CHARS = 300
+LONG_QUERY_BREAK = re.compile(r"(?<=[.!?])\s+|[\r\n]+")
 UNSAFE_IN_URL = re.compile(r"[\\\s\x00-\x1f\x7f]")
 PLAIN_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.I)
 RAW_HOST_CHARS = re.compile(r"^[a-z0-9.-]+$", re.I)
@@ -249,10 +250,14 @@ def strings_in(value):
 def clean_query(query, *, names=()):
     """The only text that leaves: her question without names or identifiers. None if too little is left."""
     if len(query) > ASK_SHORT_QUESTION_CHARS:
-        # Search the last explicit question from a long recording. Run the same privacy scrub
-        # and saved-text overlap check as a short question. A long narrative must never become a query.
-        query = next((part for part in reversed(re.split(r"(?<=[.!?])\s+|[\r\n]+", query.strip()))
-                      if part.endswith("?") and len(part) <= 2 * QUERY_CHARS), "")
+        # Drop any partial sentence at the start of the window. The first break may
+        # span the cutoff if the final question begins exactly at the window edge.
+        start = len(query) - 2 * QUERY_CHARS
+        while start and query[start - 1].isspace():
+            start -= 1
+        first_break = LONG_QUERY_BREAK.search(query, start)
+        tail = query[first_break.end():].rstrip() if first_break else ""
+        query = next((part.strip() for part in reversed(LONG_QUERY_BREAK.split(tail)) if part.endswith("?")), "")
     text = query
     for pattern in STRIPPED:
         text = pattern.sub(" ", text)

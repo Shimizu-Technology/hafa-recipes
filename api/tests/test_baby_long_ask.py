@@ -3,15 +3,25 @@
 import asyncio
 import json
 import time
+from threading import get_ident
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
-from app.domains.baby import ask_format, ask_safety, ask_v2, budget, chat, provider
+from app.domains.baby import (
+    ask_format,
+    ask_research,
+    ask_safety,
+    ask_tools,
+    ask_v2,
+    budget,
+    chat,
+    provider,
+)
 from app.domains.baby.ask_research import clean_query
-from app.domains.baby.ask_tools import AskTools, wire_bytes
+from app.domains.baby.ask_tools import TOOLS, AskTools, trim_tool_output, wire_bytes
 from app.domains.baby.ask_v2 import answer_question, fit_tool_context, published_answer
 from app.domains.baby.schemas import ASK_MAX_QUESTION_CHARS, ChatRequest, ask_json_size
 from tests import test_baby_ask_v2 as v2
@@ -101,13 +111,67 @@ def test_long_research_uses_a_clean_bounded_question():
     assert clean_query("How can I establish a bedtime routine?") == "How can I establish a bedtime routine?"
 
 
+@pytest.mark.parametrize(("question", "expected"), [
+    ("Why did my boss cut my hours? " + NARRATIVE * 110, None),
+    (NARRATIVE * 101 + "How can I establish a bedtime routine? " + NARRATIVE * 20, None),
+    (NARRATIVE * 101 + "How can I establish a bedtime routine? " + NARRATIVE * 3,
+     "How can I establish a bedtime routine?"),
+    (NARRATIVE * 110 + "Why did my boss " + "move the shifts " * 40 + "and cut my hours?", None),
+    (NARRATIVE * 110 + "What should I ask at the visit? Is there a newborn vaccine schedule?",
+     "Is there a newborn vaccine schedule?"),
+], ids=("old-private-question", "older-than-window", "within-window", "cut-through-question", "last-question"))
+def test_long_research_never_looks_before_the_final_window(question, expected):
+    assert clean_query(question) == expected
+
+
+async def test_forced_vaccine_research_without_a_recent_question_skips_the_search(monkeypatch):
+    message = "Is there a newborn vaccine schedule? " + NARRATIVE * 110
+    call = v2.tool_call("research_trusted")
+    seen = []
+
+    async def responses_call(*, body, **_):
+        seen.append(body)
+        return call if len(seen) == 1 else v2.answered("Your pediatrician can explain the vaccine schedules.")
+
+    tools = AskTools(user_id="owner", client="3", personal_space_id=None, family=False, generation=1,
+                     zone=None, tracked={}, question=message, provider=SimpleNamespace(responses_call=responses_call))
+
+    async def people_names(*_):
+        return ("Juniper",)
+
+    async def no_search(*_, **__):
+        pytest.fail("Question outside the research window reached web search")
+
+    async def run(calls, count):
+        await tools.freeze_search(None, "owner")
+        result = await tools.call(None, "owner", calls[0])
+        if isinstance(result, ask_tools.PendingResearch):
+            result = await tools.research(result, count)
+        return [tools.output(calls[0], result)]
+
+    monkeypatch.setattr(ask_tools, "people_names", people_names)
+    monkeypatch.setattr(ask_tools, "research_for", no_search)
+    monkeypatch.setattr(tools, "run", run)
+    assert tools.forced_tools == ["research_trusted"]
+    draft = await answer_question(tools.provider, tools=tools, message=message, now_local=None,
+                                  context_pack={}, history=[])
+    assert len(seen) == 2
+    assert json.loads(seen[1]["input"][-1]["output"]) == {
+        "untrusted_data": {"error": "query_had_private_details"},
+    }
+    assert ask_research.UNAVAILABLE_NOTICE in published_answer(message, draft.result, tools)["message"]
+
+
 def run_long_safety(question):
     now = time.thread_time()
     facts = ask_safety.question_safety(question)
     token = ask_safety.REQUEST_QUESTION.set(facts)
     try:
-        ask_safety.classify(question, ("Juniper",))
-        ask_safety.boundary(question)
+        urgent = ask_safety.classify(question, ("Juniper",))
+        assert (urgent.message if urgent else None) == (
+            ask_safety.MESSAGES[ask_safety.BABY_EMERGENCY] if question.endswith("My baby is not breathing") else None
+        )
+        assert ask_safety.boundary(question) is None
         tools = SimpleNamespace(web_sources=[], logged={}, citable={}, displays={}, research_failed=False)
         reply = provider.AnswerOutput(message="**Hiccups**\n- **Overview**: Hiccups are common in newborns.")
         published_answer(question, reply, tools, rich=True)
@@ -121,12 +185,17 @@ def run_long_safety(question):
     pytest.param(("a\u200b" * 30_000), id="zero-width"),
     pytest.param(("[S1] look up a saved note " * 2500)[:60_000], id="unpunctuated"),
     pytest.param(question_with_tail("My baby is not breathing"), id="emergency-at-end"),
-    pytest.param((" ".join(f"feve{chr(97+i%26)}{chr(97+(i//26)%26)}" for i in range(8500)))[:60_000], id="near-misses"),
+    pytest.param((" ".join(f"feve{chr(97+i%26)}{chr(97+(i//26)%26)}" for i in range(8600)))[:60_000], id="near-misses"),
     pytest.param((" ".join(f"{chr(65+(i//676)%26)}{chr(97+(i//26)%26)}{chr(97+i%26)}ton"
-                           for i in range(6000)))[:60_000], id="capitalized"),
+                           for i in range(9000)))[:60_000], id="capitalized"),
 ])
 def test_maximum_length_safety_cpu(message):
-    assert run_long_safety(message) < 0.300
+    short = message[-15_000:]
+    short_cpu = min(run_long_safety(short) for _ in range(3))
+    long_cpu = min(run_long_safety(message) for _ in range(3))
+    # Four times as much text. Allow twice linear growth and a few milliseconds of measurement noise.
+    assert long_cpu < 8 * short_cpu + 0.020
+    assert long_cpu < 3
 
 
 async def test_long_safety_leaves_the_event_loop_time_to_run():
@@ -138,7 +207,15 @@ async def test_long_safety_leaves_the_event_loop_time_to_run():
         await asyncio.sleep(0.003)
         longest_gap = max(longest_gap, time.process_time() - start)
     await task
-    assert longest_gap < 0.050
+    # This includes CPU spent by the safety thread while the loop was asleep.
+    assert longest_gap < 0.250
+
+
+def test_movement_floor_keeps_real_word_boundaries_at_the_question_tail():
+    draft = "Moves less near the end because there is less room."
+    assert ask_safety.unsafe_output(question_with_tail("What about my baby"), draft) == ask_safety.MOVEMENT_WARNING
+    tail = ("baby moves. " + "The basket is by the window. " * 3)[:64]
+    assert ask_safety.unsafe_output(question_with_tail("toy" + tail), draft) is None
 
 
 def test_long_references_are_removed():
@@ -147,12 +224,21 @@ def test_long_references_are_removed():
 
 
 @integration.pytestmark
-async def test_v2_checks_stores_replays_and_remembers_full_question(baby_api, stub):
+async def test_v2_checks_stores_replays_and_remembers_full_question(baby_api, stub, monkeypatch):
     await v2.enable(baby_api)
     c = baby_api.client
     bootstrap = await c.get(PATH + "/bootstrap")
     assert bootstrap.json()["ask"] == {"max_question_chars": 60_000}
     question = question_with_tail("Where is the blue basket?")
+    permission_threads = []
+    permissions_for = ask_tools.permissions_for
+
+    def observed_permissions(text):
+        if text == question:
+            permission_threads.append(get_ident())
+        return permissions_for(text)
+
+    monkeypatch.setattr(ask_tools, "permissions_for", observed_permissions)
     request_id = str(uuid4())
     body = {"request_id": request_id, "message": question, "ask_v2": True}
     stub.replies = [v2.answered("The blue basket is beside the window."), v2.answered("It was blue.")]
@@ -169,6 +255,7 @@ async def test_v2_checks_stores_replays_and_remembers_full_question(baby_api, st
     assert (await c.post(PATH + "/chat", headers=v2.HEADERS,
                          json={**body, "message": question[:-1] + "."})).status_code == 409
     assert len(stub.sent) == 1
+    assert len(permission_threads) == 1 and permission_threads[0] != get_ident()
     followup = await c.post(PATH + "/chat", headers=v2.HEADERS, json={
         "conversation_id": conversation, "message": "What color was it?", "ask_v2": True,
     })
@@ -193,6 +280,18 @@ def test_history_keeps_recent_reply_and_both_ends_of_long_question(previous, ans
     assert history[0]["message"].endswith("Closing concern.")
     assert chat.HISTORY_CUT in history[0]["message"]
     assert sum(map(chat.history_cost, history)) <= min(140_000, 165_000 - ask_json_size(followup))
+
+
+@pytest.mark.parametrize("dose_request", [
+    "I want to know how much to give?", "What is the recommended dose?", "What's her dosage?",
+    "What is a safe amount?", "Is 80 mg okay?", "How much could I give?",
+    "How much should my husband give?", "Can you tell me the dose?",
+    "How often should I apply it?", "Can I take 20 mcg?",
+    "How much of the medicine " + "that we put in the nursery " * 7 + "should I give?",
+])
+def test_an_explicit_long_dose_request_can_refer_to_distant_medicine(dose_request):
+    question = "The nursery looks cozy and calm today. " * 120 + "We have infant Tylenol. " + NARRATIVE * 5 + dose_request
+    assert ask_safety.boundary(question) == ask_safety.DOSE_REFUSAL
 
 
 def test_distant_medicine_does_not_turn_a_general_amount_into_a_dose():
@@ -222,6 +321,30 @@ def test_ordinary_sentence_starters_are_not_children_but_real_names_still_count(
     assert ask_safety.unsafe_output(
         question + "Juniper just started having hiccups.", "Juniper is fine.",
     ) == ask_safety.DIAGNOSIS_REFUSAL
+
+
+@pytest.mark.parametrize(("report", "draft"), [
+    ("We took Juniper to the clinic today.", "Juniper is fine."),
+    ("I noticed Juniper crying.", "Juniper is fine."),
+    ("When Juniper woke up, we went downstairs.", "Juniper is fine."),
+    ("We took Juniper to the clinic today.", "Juniper-Mae is fine."),
+    ("We took Juniper-Mae to the clinic today.", "Juniper is fine."),
+    ("Juniper-Mae was at the clinic today.", "Juniper is fine."),
+])
+def test_a_mid_sentence_name_in_a_long_question_is_recognized(report, draft):
+    question = "The nursery looks cozy and calm today. " * 120 + report
+    assert ask_safety.unsafe_output(question, draft) == ask_safety.DIAGNOSIS_REFUSAL
+
+
+@pytest.mark.parametrize(("name", "question", "draft"), [
+    ("May", "What may happen with newborn hiccups?", "Hiccups are common and may happen after feeds."),
+    ("Will", "What will babies do after feeds?", "Hiccups are common and will usually pass."),
+])
+def test_lowercase_words_do_not_match_a_long_questions_known_names(name, question, draft):
+    padding = "The nursery looks cozy and calm today. " * 120
+    assert ask_safety.unsafe_output(padding + question, draft, child_names=(name,)) is None
+    assert ask_safety.unsafe_output(padding + f"We just got home with {name}.", f"{name} is fine.",
+                                    child_names=(name,)) == ask_safety.DIAGNOSIS_REFUSAL
 
 
 @pytest.mark.parametrize(("question", "snippet"), [("é" * 59_995, "🙂" * 29_900), ("a" * 60_000, "a" * 29_900)])
@@ -300,6 +423,55 @@ def test_tight_care_stats_budget_keeps_totals_and_marks_details_omitted():
     assert shown["days"] == [] and shown["daily_detail"] == "omitted"
     assert shown["sources"] == {"records": [], "all_shown": False}
     assert tools.citable == {}
+
+
+def test_every_tool_returns_complete_json_or_an_explicit_omission_at_tight_budgets():
+    row = {"id": "juniper-note", "excerpt": "Juniper’s feeding note. 🌱 " * 45, "minutes": 120}
+    coverage = {"recorded_days": 7, "detail": "Some days have incomplete entries. " * 30}
+    entries = {"entries": [row] * 4, "all_shown": True}
+    results = {
+        "search_saved": entries,
+        "search_logs": entries,
+        "open_entry": {"entry": row},
+        "baby_profile": {"children": [row]},
+        "day_log": {"date": "2026-12-24", **entries},
+        "care_stats": {"feeding": {"count": 120}, "complete": False, "coverage": coverage,
+                       "daily_detail": "compact", "days": [row] * 4},
+        "latest_care": {"sleep": {"minutes": 120}, "complete": False, "coverage": coverage, "record": row},
+        "milestones": {"milestones": [row] * 4, "all_shown": True},
+        "shots": {"shots": [row] * 4, "all_shown": True},
+        "growth": {"measurements": [row] * 4, "all_shown": True},
+        "appointments": {"appointments": [row] * 4, "all_shown": True},
+        "lists": {"lists": [{**row, "items": [{"label": "Hat"}], "all_items_shown": True}] * 4, "all_shown": True},
+        "events": {"events": [row] * 4, "all_events_shown": True},
+        "journal": entries,
+        "birth_day": entries,
+        "research_trusted": {"status": "ok", "findings": row["excerpt"]},
+    }
+    assert results.keys() == TOOLS.keys()
+    for name, original in results.items():
+        item = {"type": "function_call_output", "call_id": name,
+                "output": json.dumps({"untrusted_data": original}, ensure_ascii=False)}
+        for allowance in (0, 100, 250, 400, 575, 750, 1100, 2000, 4000, 30_000):
+            clipped = trim_tool_output(item, allowance)
+            payload = json.loads(clipped["output"])
+            if payload == {"error": "tool_output_budget"}:
+                assert wire_bytes(item) > allowance
+                continue
+            assert wire_bytes(clipped) <= allowance
+            result = payload["untrusted_data"]
+            if result == original:
+                continue
+            assert (result.get("all_shown") is False or result.get("all_events_shown") is False
+                    or result.get("daily_detail") == "omitted"
+                    or name == "lists" and all(not item["all_items_shown"] for item in result["lists"])), (
+                        name, allowance, result,
+                    )
+            if name == "care_stats":
+                assert result["complete"] is False
+                assert result["coverage"] == coverage and result["feeding"] == {"count": 120}
+            assert all(value == 120 for value in (row["minutes"] for rows in result.values()
+                                                 if isinstance(rows, list) for row in rows if "minutes" in row))
 
 
 def test_tool_context_keeps_structured_timeline_when_reasoning_consumes_its_room(monkeypatch):
@@ -402,4 +574,4 @@ async def test_long_round_sends_a_priced_request_after_multibyte_tools(monkeypat
     assert len(seen) == 2
     second = seen[-1]["input"]
     assert second[-1]["call_id"] == "call_1"
-    assert json.loads(second[-1]["output"])["untrusted_data"]["truncated"] is True
+    assert json.loads(second[-1]["output"]) == {"error": "tool_output_budget"}
