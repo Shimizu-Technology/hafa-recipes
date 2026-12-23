@@ -672,6 +672,8 @@ def effort_for(model, configured):
 
 
 def question_input(*, message, now_local, context_pack, history, focus=None):
+    from app.domains.baby.ask_format import without_live_refs_in
+
     return [
         {
             "role": "user",
@@ -680,7 +682,8 @@ def question_input(*, message, now_local, context_pack, history, focus=None):
                     "question": message,
                     "now_local": now_local,
                     "focus": focus,
-                    "context_pack": context_pack,
+                    # A saved child name or profile answer can hold a tag only research may offer.
+                    "context_pack": without_live_refs_in(context_pack),
                     "recent_conversation": history,
                 },
                 ensure_ascii=False,

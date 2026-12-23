@@ -81,6 +81,29 @@ async def test_search_finds_saved_posts_and_never_journal_or_care(baby_api):
     assert saved in tools.citable and tools.displays[saved]
 
 
+async def test_saved_text_never_shows_the_model_a_source_tag(baby_api):
+    # A doctor question saved from an Ask suggestion, a note pasted from a copied answer, and a log note.
+    question = await add(baby_api, HEADERS, kind="question", title="Ask about back sleeping [S1]",
+                         body="Babies sleep on their backs for every sleep [S1].")
+    pasted = await add(baby_api, HEADERS, kind="source", title="Sleep tips",
+                       data={"source_text": "Room-share for the first months [S2]. Use a firm, flat surface [S3]."})
+    # With family spaces on, a log no child was given isn't read, so this one is Juniper's.
+    child = await add_child(baby_api, HEADERS, name="Juniper")
+    log = await add(baby_api, HEADERS, kind="diaper", title="Diaper", body="Rash cream per the tip [S1]", data={"type": "wet"},
+                    child_id=child)
+    tools = make_tools(question="What's been going on with Juniper?")
+    found = await run(baby_api, tools, "search_saved", query="sleep")
+    notes = await run(baby_api, tools, "search_logs", query="rash", order="newest_first")
+    opened = await run(baby_api, tools, "open_entry", record_id=question)
+    assert {item["id"] for item in found["entries"]} >= {question, pasted} and log in {item["id"] for item in notes["entries"]}
+    assert "[S" not in json.dumps([found, notes, opened], ensure_ascii=False)
+    assert "Rash cream per the tip" in next(item["excerpt"] for item in notes["entries"] if item["id"] == log)
+    assert opened["title"] == "Ask about back sleeping" and "backs for every sleep." in opened["excerpt"]
+    assert tools.citable[question]["title"] == "Ask about back sleeping [S1]"
+    # The private-words check still reads what she saved.
+    assert any("Rash cream per the tip [S1]" in text for text in tools.read_texts)
+
+
 async def test_a_search_finding_nothing_says_so_and_shows_what_is_recent(baby_api):
     saved = await add(baby_api, HEADERS, kind="source", title="Latch tips", data={"source_text": "positions"})
     result = await run(baby_api, make_tools(), "search_saved", query="zzzz")

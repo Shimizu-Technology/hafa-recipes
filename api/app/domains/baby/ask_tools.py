@@ -23,6 +23,7 @@ from app.domains.baby.ask_child import (
     scoped_records,
     unassigned_log,
 )
+from app.domains.baby.ask_format import without_live_refs_in
 from app.domains.baby.ask_labor import (
     BIRTH_DAY_RULE,
     ask_readable,
@@ -426,12 +427,26 @@ class AskTools:
 
     def output(self, call, result):
         if call.get("name") != "research_trusted":
+            # The private-words check reads what was saved and what the model reads, which can differ.
             self.read_texts.extend(strings_in(result))
+            cleaned = without_saved_refs(result)
+            if cleaned != result:
+                self.read_texts.extend(strings_in(cleaned))
+            result = cleaned
         text = json.dumps({"untrusted_data": result}, ensure_ascii=False, default=str)
         if len(text) > RESULT_CHARS:
             text = json.dumps({"error": "result_too_large"})
         self.read_chars += len(text)
         return {"type": "function_call_output", "call_id": call["call_id"], "output": text}
+
+
+def without_saved_refs(value):
+    """Tool results without the [S#] tags saved text can hold, such as a copied answer or a saved suggestion.
+
+    Only research_trusted offers refs. One read from her records looks like a source this question has, so the
+    model may cite it, and an answer citing a ref nobody offered isn't shown.
+    """
+    return without_live_refs_in(value)
 
 
 def search_terms(text):
@@ -476,7 +491,8 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
         row = visit_for_reader(row, owner, links)
         if total is not None and total <= 0:
             break
-        excerpt = excerpt_for(row, list(terms), limit=limit if total is None else min(limit, total), zone=tools.zone)
+        excerpt = excerpt_for(row, list(terms), limit=limit if total is None else min(limit, total), zone=tools.zone,
+                              raw_texts=getattr(tools, "read_texts", None))
         if total is not None:
             total -= len(excerpt)
         item = {
