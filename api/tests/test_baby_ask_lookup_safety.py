@@ -470,3 +470,27 @@ def test_timed_history_exempts_only_the_exact_standalone_question(tail):
         for ending in ("", "?"):
             text = f"How much Tylenol did I give at 2am{separator}{tail}{ending}"
             assert boundary(text) == DOSE_REFUSAL, text
+
+
+@pytest.mark.parametrize("text", [
+    "How much more Tylenol did I log yesterday than Monday?",
+    "How much more did we log this week of Tylenol?",
+    "How much more Tylenol have we given this week? Check the log",
+    "Is it safe to say I logged Tylenol twice yesterday?",
+    "What's wrong with my Tylenol log?",
+])
+def test_comparing_or_checking_records_reaches_ask(text):
+    assert classify(text) is None
+    assert boundary(text) is None
+
+
+@pytest.mark.parametrize(("text", "refusal"), [
+    ("I logged Tylenol at 2am, how much more can she have?", DOSE_REFUSAL),
+    ("How much more Tylenol? I logged some at 2am", DOSE_REFUSAL),
+    ("How much more Tylenol did I log than Monday, and can I give more?", DOSE_REFUSAL),
+    ("I logged Tylenol at 2am, is it safe?", DOSE_REFUSAL),
+    ("I logged Tylenol. What's wrong with her?", DIAGNOSIS_REFUSAL),
+    ("What did I log about her rash? What's wrong with my baby?", DIAGNOSIS_REFUSAL),
+])
+def test_a_live_request_beside_a_comparison_is_refused(text, refusal):
+    assert boundary(text) == refusal

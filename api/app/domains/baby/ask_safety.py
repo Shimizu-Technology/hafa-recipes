@@ -1354,16 +1354,21 @@ LIVE_DOSE_REQUEST = re.compile(
     rf"\b(?:(?:how (?:much|many|often)|what dose)(?:[ \t]+(?:of )?{MEDICINE_WORDS.pattern})?"
     rf"[ \t]+(?:{REQUEST_MODAL}|do) {REQUEST_PERSON} {ADMINISTER}"
     rf"|(?P<administer>{REQUEST_MODAL} {REQUEST_PERSON} {ADMINISTER})"
-    rf"|how much more|another dose now|same again|same as last time"
+    # "How much more did we log" compares two records. It asks for nothing now.
+    rf"|how much more(?!(?:[ \t]+(?:of )?{MEDICINE_WORDS.pattern})?[ \t]+(?:did|have|has|had) (?:i|we|she|he)\b)"
+    rf"|another dose now|same again|same as last time"
     rf"|what(?:'s| is) (?:the |a )?(?:right|safe) (?:dose|amount)"
-    rf"|is (?:that|it|{DOSE_AMOUNT.pattern}) (?:enough|safe|too much|okay))\b", re.I,
+    rf"|is (?:that|it|{DOSE_AMOUNT.pattern}) (?:enough|safe(?! to (?:say|assume)\b)|too much|okay))\b", re.I,
 )
 LIVE_DOSE_TARGET = re.compile(
     rf"[ \t]+(?:(?:it|more|some|another dose)\b"
     rf"|(?:[\w'-]{{1,32}}[ \t]+){{0,3}}(?:{MEDICINE_WORDS.pattern}|{DOSE_AMOUNT.pattern}|{LIQUID_AMOUNT.pattern}))",
     re.I,
 )
-LIVE_DIAGNOSIS_REQUEST = re.compile(rf"\b(?:what(?:'s| is) wrong|could (?:this|that|it) be (?:an? )?{CONDITIONS})\b", re.I)
+LIVE_DIAGNOSIS_REQUEST = re.compile(
+    r"\b(?:what(?:'s| is) wrong(?! with (?:my|our|the|this) (?:[\w'-]+ ){0,2}(?:logs?|records?|entry|entries|notes?)\b)"
+    rf"|could (?:this|that|it) be (?:an? )?{CONDITIONS})\b", re.I,
+)
 REPORTED_REQUEST = re.compile(r"""\b(?:about|whether|if|that|asked|said)\s+["']?$""", re.I)
 
 
