@@ -3,11 +3,17 @@
  *
  * The module runs every call and every system event on one serial queue, in the order they arrive, so a Done called
  * while a pause is still writing waits for it. A call resolves once its work is done; an event (rolled, stopped)
- * reaches JavaScript on its own, a moment later, so it can land before or after the call that caused it. Pausing,
+ * reaches JavaScript on its own, so it can land before or after the call that caused it: `eventsFirst` delivers events
+ * at once, ahead of the call's answer, and `after` runs a system event between a call's work and its answer. Pausing,
  * stopping or a system stop closes the open part, and only a part with sound in it is kept. Nothing restarts the
  * microphone but `start` or `resume`. Any call can be held part way, and the hardware can stop with no event at all
  * (the app was suspended), so every transition can be raced.
+ *
+ * Like the module, `sequence` starts again at every launch of the app: `launch()` is the next run, on the same disk.
+ * The server can't read a part whose file is gone, as the module's upload can't. The clock is `Date.now()`, so tests
+ * that wait use fake timers (`settle` advances them) and every wait is exact.
  */
+import { vi } from "vitest";
 import { ApiError } from "./api";
 import type { DictationPorts, NativeStop, PartInfo, RecorderEvents, RecorderPort, SavedSession, Take } from "./dictation";
 
@@ -17,17 +23,28 @@ export function gate(): Gate {
   const promise = new Promise<void>((resolve) => { open = resolve; });
   return { promise, open };
 }
-/** Let every queued call, event and answer run. */
+/** Let every queued call, event and answer run (with fake timers, without moving the clock). */
 export async function settle(rounds = 6) {
-  for (let index = 0; index < rounds; index++) await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let index = 0; index < rounds; index++)
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0); else await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 type Call = "start" | "resume" | "pause" | "stop" | "discard";
-let sequence = 0;
+/** File names are unique on the disk across launches, as the module's UUID names are. */
+let names = 0;
 
 export class FakeRecorder implements RecorderPort {
-  /** Files in the module's folder, by name. */
-  readonly files = new Set<string>();
+  /** This run's own count: the first part after a launch is 1 again. */
+  private sequence = 0;
+  /** Deliver events at once, before the answer of the call that caused them. */
+  eventsFirst = false;
+  private afters: Partial<Record<Call, () => void>> = {};
+  /** Files in the module's folder, by name: the disk, shared with the next launch. */
+  constructor(readonly files = new Set<string>()) {}
+  /** The app closed and opened again: a new module on the same disk, its sequence back at the start. */
+  launch() { return new FakeRecorder(this.files); }
+  /** Runs right after the next call of this kind does its work, before that call answers. */
+  after(call: Call, work: () => void) { this.afters[call] = work; }
   /** What the hardware is doing: the truth `state()` reports. */
   mic: "idle" | "recording" | "paused" = "idle";
   readonly calls: string[] = [];
@@ -56,23 +73,27 @@ export class FakeRecorder implements RecorderPort {
 
   private run<T>(call: Call, work: () => T): Promise<T> {
     this.calls.push(call);
-    const held = this.holds[call], failure = this.failures[call];
-    delete this.holds[call]; delete this.failures[call];
+    const held = this.holds[call], failure = this.failures[call], after = this.afters[call];
+    delete this.holds[call]; delete this.failures[call]; delete this.afters[call];
     const result = this.queue.then(async () => {
       if (held) await held.promise;
       if (failure) throw Object.assign(new Error(failure), { code: failure });
-      return work();
+      const value = work();
+      after?.();
+      return value;
     });
     this.queue = result.catch(() => undefined);
     return result;
   }
   private later(deliver: (events: RecorderEvents) => void) {
-    setTimeout(() => { for (const events of [...this.listeners]) deliver(events); }, 0);
+    const send = () => { for (const events of [...this.listeners]) deliver(events); };
+    if (this.eventsFirst) send(); else setTimeout(send, 0);
   }
   private openPart() {
-    const name = `part-${++sequence}.m4a`;
+    // The module's own shape (part-<UUID>.m4a), so saved sessions naming these parts read back.
+    const name = `part-${String(++names).padStart(8, "0")}-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
     this.files.add(name);
-    this.open = { name, uri: `file:///cache/HafaBabyDictation/${name}`, sequence, seconds: 0, continues: this.continuing };
+    this.open = { name, uri: `file:///cache/HafaBabyDictation/${name}`, sequence: ++this.sequence, seconds: 0, continues: this.continuing };
     this.continuing = true;
   }
   /** The open part written out. One with no sound is deleted, never reported. */
@@ -146,16 +167,18 @@ export class FakeRecorder implements RecorderPort {
     });
   }
   /** A call, Siri, a route change, a reset, a stall, locking: queued behind any call on its way, as the module does. */
-  systemStop(reason: NativeStop) {
-    void this.queue.then(() => {
-      // Paused means the mic is already off and every part written: the module leaves it paused.
-      if (this.mic !== "recording") return;
-      this.closePart();
-      this.mic = "idle";
-      const parts = [...this.parts];
-      this.later((events) => events.stopped(reason, parts));
-    });
+  systemStop(reason: NativeStop) { void this.queue.then(() => this.stopNow(reason)); }
+  /** The same, right now: for `after`, between a call's work and its answer. */
+  stopNow(reason: NativeStop) {
+    // Paused means the mic is already off and every part written: the module leaves it paused.
+    if (this.mic !== "recording") return;
+    this.closePart();
+    this.mic = "idle";
+    const parts = [...this.parts];
+    this.later((events) => events.stopped(reason, parts));
   }
+  /** iOS cleared a part from the cache. */
+  purge(name: string) { this.files.delete(name); }
   /** The phone stopped while the app was suspended: the parts are written, but no event reached JavaScript. */
   stopUnheard() {
     if (this.mic !== "recording") return;
@@ -168,9 +191,15 @@ export class FakeRecorder implements RecorderPort {
 export type Reply = string | Error | ((take: Take) => string | Error);
 export const busy = (retryAfter: number) => new ApiError("busy", 429, false, undefined, "RATE_LIMITED", { retryAfter });
 export const apiError = (status: number, code?: string) => new ApiError("x", status, false, undefined, code);
+/** What the native upload's `unreadable` becomes (lib/dictation-native.ts `nativeSender`): the part is gone from the phone. */
+export const missing = () => new ApiError("This part of the recording is missing from the phone.", 422, true, undefined, "dictation_unreadable");
 
-/** The API's dictation endpoint: words per part, one request at a time is checked, and a cancel really cancels. */
+/**
+ * The API's dictation endpoint: words per part, one request at a time is checked, and a cancel really cancels. A part
+ * whose file is no longer on `disk` can't be sent at all.
+ */
 export class FakeServer {
+  constructor(private disk?: Set<string>) {}
   readonly requests: { name: string; requestId: string; at: number }[] = [];
   /** The answer for a part with nothing queued: its words, unless a test says otherwise. */
   fallback: Reply = (take) => `words of ${take.name}`;
@@ -186,6 +215,7 @@ export class FakeServer {
 
   transcribe: DictationPorts["transcribe"] = async (take, progress, signal) => {
     if (signal.aborted) throw new DOMException("aborted", "AbortError");
+    if (this.disk && !this.disk.has(take.name)) throw missing();
     this.requests.push({ name: take.name, requestId: take.requestId, at: Date.now() });
     this.active++;
     this.most = Math.max(this.most, this.active);
@@ -203,10 +233,11 @@ export class FakeServer {
 }
 
 /** Every port, in memory: what's saved, held, said and buzzed is all there to check. */
-export function fakePorts(recorder = new FakeRecorder(), server = new FakeServer()) {
-  let ids = 0;
+/** Unique across every rig, as real UUIDs are. */
+let ids = 0;
+export function fakePorts(recorder = new FakeRecorder(), server = new FakeServer(recorder.files)) {
   const saved = new Map<string, SavedSession>(), held = new Map<string, number>(), said: string[] = [], haptics: string[] = [],
-    world = { online: true, current: true, now: 1_000_000 };
+    world = { online: true, current: true };
   const ports: DictationPorts = {
     recorder,
     transcribe: (...args) => server.transcribe(...args),
@@ -217,7 +248,7 @@ export function fakePorts(recorder = new FakeRecorder(), server = new FakeServer
     haptic: (kind) => { haptics.push(kind); },
     announce: (text) => { said.push(text); },
     online: () => world.online,
-    now: () => world.now,
+    now: () => Date.now(),
     uuid: () => `id-${++ids}`,
     current: () => world.current,
   };

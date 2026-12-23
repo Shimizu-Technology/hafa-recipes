@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const scope = vi.hoisted(() => ({ reduced: false, fontScale: 1, alert: vi.fn(), focus: vi.fn() }));
 vi.mock("react-native", () => ({
-  AccessibilityInfo: { setAccessibilityFocus: scope.focus }, Alert: { alert: scope.alert },
+  AccessibilityInfo: { setAccessibilityFocus: scope.focus, announceForAccessibility: vi.fn(), addEventListener: () => ({ remove: () => undefined }) }, Alert: { alert: scope.alert },
   Animated: { Value: class { interpolate() { return 0; } }, View: "AnimatedView", loop: () => ({ start() {}, stop() {} }), timing: () => ({}) },
   Easing: { inOut: () => undefined, ease: undefined }, Platform: { OS: "ios" }, Text: "Text", View: "View",
   findNodeHandle: () => 1, useWindowDimensions: () => ({ fontScale: scope.fontScale, width: 375, height: 667 }),
@@ -15,8 +15,9 @@ vi.mock("../components/ui", () => ({
   useColors: () => ({ surface: "surface", outline: "outline", action: "cocoa", onAction: "sand", soft: "soft", accent: "clay", accentText: "deep", muted: "muted", text: "text", error: "error", tile: "tile" }),
 }));
 import { DictationBar, Levels, MicButton } from "../components/dictation-bar";
-import { MeterStore, idleState, type DictationState, type Take } from "./dictation";
+import { MeterStore, failureCopy, idleState, type DictationState, type Take } from "./dictation";
 import type { Dictation } from "./use-dictation";
+import { announce } from "./speech";
 
 let renderer: ReactTestRenderer | undefined;
 const fake = (state: Partial<DictationState>, seconds = 0) => {
@@ -27,7 +28,7 @@ const fake = (state: Partial<DictationState>, seconds = 0) => {
     start: vi.fn(async () => undefined), pause: vi.fn(), resume: vi.fn(), finish: vi.fn(), retry: vi.fn(), cancel: vi.fn(), discard: vi.fn(), dismiss: vi.fn(), openSettings: vi.fn(),
   } as unknown as Dictation & Record<string, ReturnType<typeof vi.fn>> & { meter: MeterStore };
 };
-const take: Take = { requestId: "r", name: "part-1.m4a", uri: "file:///part-1.m4a", sequence: 1, seconds: 754, continues: false };
+const take: Take = { requestId: "r", name: "part-1.m4a", uri: "file:///part-1.m4a", index: 0, seconds: 754, continues: false };
 async function show(dictation: Dictation) { await act(async () => { renderer = create(<DictationBar dictation={dictation} />, { createNodeMock: () => ({}) }); }); }
 const buttons = () => renderer!.root.findAll((n) => (n.type as unknown) === "PressTarget").map((n) => n.props.accessibilityLabel as string);
 const press = (label: string) => act(() => { renderer!.root.findAll((n) => (n.type as unknown) === "PressTarget" && n.props.accessibilityLabel === label)[0].props.onPress(); });
@@ -142,15 +143,29 @@ describe("the recording bar", () => {
     act(() => renderer!.unmount());
     await show(fake({ phase: "failed", failure: "unreadable", takes: [take] }));
     expect(buttons()).toEqual(["Discard recording"]);
-    act(() => { vi.advanceTimersByTime(400); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
     expect(scope.focus).toHaveBeenCalled();
+  });
+  it("moves VoiceOver's focus only once what it's saying is over, never cutting it off", async () => {
+    vi.useFakeTimers();
+    announce(failureCopy.network);
+    await show(fake({ phase: "failed", failure: "network", takes: [take] }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(scope.focus).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(scope.focus).toHaveBeenCalledOnce();
+  });
+  it("a stop before anything was kept offers Continue and Discard, nothing to use or send", async () => {
+    await show(fake({ phase: "stopped", stopReason: "interrupted", takes: [] }));
+    expect(words()).toContain("Nothing was recorded yet.");
+    expect(buttons()).toEqual(["Discard recording", "Continue recording"]);
   });
   it("leaving before VoiceOver's focus lands cancels the move", async () => {
     vi.useFakeTimers();
     await show(fake({ phase: "recording" }, 3));
     act(() => renderer!.unmount());
     renderer = undefined;
-    act(() => { vi.advanceTimersByTime(400); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
     expect(scope.focus).not.toHaveBeenCalled();
   });
   it("denied microphone access leads to Settings", async () => {
@@ -159,11 +174,11 @@ describe("the recording bar", () => {
     expect(words()).toContain("Turn it on in Settings");
     await press("Open Settings"); expect(d.openSettings).toHaveBeenCalled();
   });
-  it.each([["no_speech", "No words came through."], ["consent_failed", "Couldn’t turn on AI just now."], ["start_failed", "The microphone didn’t start."]] as const)(
-    "%s gets its own line with Record again", async (notice, line) => {
+  it.each([["no_speech", "No words came through.", "Record again"], ["consent_failed", "Couldn’t turn on AI just now.", "Try again"], ["start_failed", "The microphone didn’t start.", "Record again"]] as const)(
+    "%s gets its own line with %s", async (notice, line, button) => {
       await show(fake({ notice }));
       expect(words()).toContain(line);
-      expect(buttons()).toContain("Record again");
+      expect(buttons()).toContain(button);
     });
   it("a part left out says so, and the notice is the only live region", async () => {
     await show(fake({ notice: "partial" }));

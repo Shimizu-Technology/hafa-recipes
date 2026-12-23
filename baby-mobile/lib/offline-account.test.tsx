@@ -52,7 +52,7 @@ vi.mock("expo-secure-store", () => ({
 }));
 vi.mock("expo-crypto", async () => ({ randomUUID: (await import("node:crypto")).randomUUID }));
 vi.mock("./device-vault", async () => ({ createDeviceVault: (await import("./vault")).createVault }));
-vi.mock("./files", () => ({ clearFiles: mobile.clearFiles }));
+vi.mock("./files", () => ({ wipeDictation: vi.fn(async () => undefined), clearFiles: mobile.clearFiles }));
 vi.mock("./reminders", () => ({
   clearReminders: mobile.clearReminders, reconcileReminders: async () => {}, reconcileCopies: async () => {},
 }));

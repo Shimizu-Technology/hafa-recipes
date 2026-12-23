@@ -113,7 +113,7 @@ import {
 import { keepTakenOff } from "./visit-papers";
 import { revokeShareSession } from "./share-session-state";
 import { clearPendingShares } from "../modules/hafa-baby-share/src";
-import { clearFiles, removeLocal, uploadFile } from "./files";
+import { clearFiles, removeLocal, uploadFile, wipeDictation } from "./files";
 import { advanceVideo, cancelVideoParts, clearVideoParts, multipartVideo, removedVideoIds } from "./video-upload";
 import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
@@ -459,6 +459,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     const staying = fencedState(ref.current, bootstrap);
     if (bootstrap.active === false || staying !== ref.current) {
       setReady(false);
+      // Erased on another phone: every voice recording here goes first, whatever the cleanup below does.
+      if (bootstrap.active === false) await wipeDictation();
       // Only what's retiring goes. With a family this account is still in, captures and its files can still go there.
       // What was shared under no account isn't this account's, so its space being cleared doesn't take it. Sign-out and erase here still do.
       if (!familySpaces(bootstrap).length) clearPendingShares(true, ownerRef.current);
@@ -1571,6 +1573,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           setReady(false);
           // A sign-out that didn't finish: nothing it read stays to show, whatever the rest of the cleanup does.
           clearPhotoCaches(); clearSearches(); clearStatsChoice();
+          await wipeDictation();
           await pushDevice.end();
           await revokeShareSession();
           clearPendingShares();
@@ -1790,9 +1793,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
     closing.current = true;
     puller.current?.stop();
     setReady(false);
-    // Before anything that can fail: no picture, file type or token read as this person outlives her leaving.
+    // Before anything that can fail: no picture, file type, token or voice recording of this person outlives her leaving.
     clearPhotoCaches();
     clearSearches(); clearStatsChoice();
+    await wipeDictation();
     const key = storageKey(binding) + ".cleanup";
     try {
       await secret.setItemAsync(key, ownerRef.current || unknownOwner);
@@ -1933,8 +1937,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await revokeShareSession();
             await api.erase(g);
             removed = true;
-            // Her photos are gone from the API: none stays in memory to show, whatever the cleanup below does.
+            // Her photos are gone from the API: none stays in memory to show, whatever the cleanup below does. Nor any recording.
             clearPhotoCaches(); clearSearches(); clearStatsChoice();
+            await wipeDictation();
             clearPendingShares();
             // The widgets show none of the erased data, and their token goes with it.
             await care.current.erase();

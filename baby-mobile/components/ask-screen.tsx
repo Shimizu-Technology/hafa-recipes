@@ -1,6 +1,7 @@
 import { HealthNote } from "./health-note";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, ActivityIndicator, Linking, Text, TextInput, View, findNodeHandle, useWindowDimensions } from "react-native";
+import { afterSpeech } from "../lib/speech";
 import { Stack, router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { friendlyDate } from "@/lib/care-format";
 import { useBaby } from "@/lib/context";
@@ -11,7 +12,7 @@ import { AnswerText, WebSources } from "./ask-answer";
 import { AskHistory } from "./ask-history";
 import { AnswerActions, AskWorking, useAnswerAnnouncement } from "./ask-working";
 import { kindIcon } from "@/components/record-row";
-import { useAskSession } from "@/lib/use-ask-session";
+import { askDraftKey, useAskSession } from "@/lib/use-ask-session";
 import { useDictation } from "../lib/use-dictation";
 import { appendDictation, holdsAudio } from "../lib/dictation";
 import { questionLimit, questionLimitLine } from "../lib/ask-limit";
@@ -144,15 +145,20 @@ function AskChat({ back }: { back: boolean }) {
     needsHelp = !showHistory && (!!latestAnswer?.help || !!error);
   const input = useRef<TextInput>(null),
     limit = questionLimit(b.state.bootstrap), limitLine = turn ? "" : questionLimitLine(question, limit), over = !!limitLine,
-    // Her words go after what's typed; a question that wasn't answered is already put aside, as typing would.
-    // The box is the chat's context, not its id: an id that arrives a moment late mustn't end a recording under her.
-    dictation = useDictation({ target: JSON.stringify(chat.context), child: chat.context.child_id ?? null, active: screenFocused, canDeliver: !busy && !chat.resolving,
+    // A recording belongs to the chat it began in: its context, not its id, so an id that arrives a moment late
+    // doesn't end it. Its words go after what's typed there now; a question that wasn't answered is put aside, as typing would.
+    dictation = useDictation({ place: askDraftKey(chat.context), child: chat.context.child_id ?? null, active: screenFocused,
+      resolved: !chat.resolving, canDeliver: !busy && !chat.resolving,
+      here: () => { const now = chat.live(); return now.resolving ? null : askDraftKey(now.context); },
       deliver: (text, sendAfter) => {
-        const next = appendDictation(turn ? "" : question, text);
+        const next = appendDictation(turn ? "" : chat.live().question, text);
         chat.setQuestion(next);
         if (sendAfter && !questionLimitLine(next, limit)) return void send();
-        const node = input.current && findNodeHandle(input.current);
-        if (node) setTimeout(() => AccessibilityInfo.setAccessibilityFocus(node), 350);
+        // After what VoiceOver is saying (a part left out, say), not over it.
+        void afterSpeech().then(() => {
+          const node = input.current && findNodeHandle(input.current);
+          if (node) AccessibilityInfo.setAccessibilityFocus(node);
+        });
       } }),
     // A recording on its way locks the chat it's for: no new chat, History or switch until it lands or goes.
     dictating = holdsAudio(dictation.state) || dictation.state.phase === "ready",
@@ -200,7 +206,7 @@ function AskChat({ back }: { back: boolean }) {
         {!available && !urgentReply && !(needsHelp && large) && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
         {available && !urgentReply && !(needsHelp && large) && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
         {/* Capped at 1.5× so, at the largest text sizes, the switch stays one short row above the question box. */}
-        {!!home && !showHistory && <View pointerEvents={dictating ? "none" : "auto"} accessibilityState={{ disabled: dictating }} style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
+        {!!home && !showHistory && <View style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap disabled={dictating} maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
           onChange={(value) => chat.switchFocus(value === "entry" ? "entry" : "all")}
           options={[{ label: homeLabel, value: "entry", icon: home.focus_date ? "calendar-outline" : homeKind === "collection" ? "folder-outline" : "bookmark-outline" },
             { label: "Everything", value: "all", icon: "albums-outline" }]} /></View>}
@@ -249,7 +255,7 @@ function AskChat({ back }: { back: boolean }) {
         <>
           <Notice>{focusedDay ? "Questions start with this day’s log." : focusedCategory ? "Questions start with the posts in this category." : "Questions use this saved entry and its own child profile, including general entries."}</Notice>
           {/* A focused chat opened from History has no switch below, so it keeps its own way out. */}
-          {!home && <Button secondary title={focusedDay ? "Ask about everything" : "Ask without a specific entry"} onPress={() => chat.selectScope("all")} />}
+          {!home && <Button secondary disabled={dictating} title={focusedDay ? "Ask about everything" : "Ask without a specific entry"} onPress={() => chat.selectScope("all")} />}
         </>
       )}
       {/* Off its entry: say so plainly, beside the switch's way back. */}

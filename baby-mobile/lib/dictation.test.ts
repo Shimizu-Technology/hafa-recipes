@@ -1,16 +1,18 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
-  BUSY_RETRIES, DictationController, SILENCE_SECONDS, appendDictation, dictationConfig, dictationTimeoutMs, failureCopy, failureOf,
-  formatElapsed, joinTakes, levelFromDb, resetDictationLine, retryable, spokenElapsed, type Phase, type SavedSession,
+  BUSY_RETRIES, DictationController, GAP, SILENCE_SECONDS, appendDictation, assemble, dictationConfig, dictationTimeoutMs, failureCopy, failureOf,
+  formatElapsed, joinTakes, levelFromDb, resetDictationLine, retryable, spokenElapsed, type Binding, type Phase, type SavedSession,
 } from "./dictation";
-import { apiError, busy, fakePorts, settle, FakeRecorder } from "./dictation-fixtures";
+import { apiError, busy, fakePorts, missing, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
 import { overLimitLine, questionBytes, questionLimit, questionLimitLine } from "./ask-limit";
 import type { Bootstrap } from "./models";
 
+/** Juniper's general chat, on account A's first enrollment. */
+const here: Binding = { owner: "owner-a", generation: 1, child: "juniper", place: "chat:juniper" };
 /** A screen's controller over a recorder that behaves like the module and a server that behaves like the API. */
-function rig(recorder = new FakeRecorder()) {
-  const fake = fakePorts(recorder), controller = new DictationController(fake.ports, "owner-a", "juniper"), phases: Phase[] = [];
+function rig(recorder = new FakeRecorder(), binding = here, server?: FakeServer) {
+  const fake = fakePorts(recorder, server), controller = new DictationController(fake.ports, binding), phases: Phase[] = [];
   controller.subscribe((state) => { if (phases.at(-1) !== state.phase) phases.push(state.phase); });
   return { ...fake, controller, phases };
 }
@@ -22,6 +24,9 @@ async function recording(r: ReturnType<typeof rig>, seconds = 5) {
 const count = (calls: string[], call: string) => calls.filter((item) => item === call).length;
 
 beforeEach(() => resetDictationLine());
+afterEach(() => { vi.useRealTimers(); });
+/** Exact waits: the clock and every timer move only when a test says so. */
+const clock = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
 
 describe("the words", () => {
   it("adds to the end of what's typed with one space, keeps a line break she left, and never replaces it", () => {
@@ -33,6 +38,11 @@ describe("the words", () => {
   });
   it("joins parts in the order she spoke them, skipping one with no speech", () => {
     expect(joinTakes(["one.", "", undefined, " two. "])).toBe("one. two.");
+  });
+  it("marks a part that couldn't be read where it was, once for a run of them, and has nothing without words", () => {
+    expect(assemble([{ text: "one." }, { unusable: "unreadable" }, { unusable: "too_long" }, { text: "" }, { text: "two." }])).toBe(`one. ${GAP} two.`);
+    expect(assemble([{ unusable: "unreadable" }, { text: "two." }])).toBe(`${GAP} two.`);
+    expect(assemble([{ unusable: "unreadable" }, { text: "" }])).toBe("");
   });
   it("shows h:mm:ss past an hour, and says it in words for VoiceOver", () => {
     expect(formatElapsed(5)).toBe("0:05");
@@ -127,7 +137,7 @@ describe("recording and transcribing", () => {
     expect(r.controller.meter.get().levels).toHaveLength(1);
 
     await r.controller.finish(false);
-    expect(r.controller.state).toMatchObject({ phase: "ready", text: expect.stringMatching(/^words of part-\d+\.m4a$/), sendAfter: false });
+    expect(r.controller.state).toMatchObject({ phase: "ready", text: expect.stringMatching(/^words of part-[0-9A-F-]+\.m4a$/), sendAfter: false });
     expect(r.recorder.mic).toBe("idle");
     await r.controller.delivered();
     await r.controller.delivered();
@@ -249,7 +259,7 @@ describe("recording and transcribing", () => {
     r.recorder.talk(30);
     await r.controller.finish(false);
     const last = r.controller.state.takes[1];
-    expect(r.controller.state).toMatchObject({ phase: "ready", text: `words of ${last.name}`, partial: true });
+    expect(r.controller.state).toMatchObject({ phase: "ready", text: `${GAP} words of ${last.name}`, partial: true });
     await r.controller.delivered();
     expect(r.controller.state.notice).toBe("partial");
   });
@@ -279,15 +289,21 @@ describe("recording and transcribing", () => {
 
 describe("a busy server", () => {
   it("is waited out as it asks, with the same request, before anything is shown as an error", async () => {
+    clock();
     const r = rig(), stages: string[] = [];
     let answers = 0;
-    r.server.fallback = () => answers++ === 0 ? busy(0.03) : "after the wait";
+    r.server.fallback = () => answers++ === 0 ? busy(30) : "after the wait";
     r.controller.subscribe((state) => { if (state.sending && stages.at(-1) !== state.sending.stage) stages.push(state.sending.stage); });
     await recording(r);
-    await r.controller.finish(false);
+    const finishing = r.controller.finish(false);
+    await settle();
     expect(stages).toContain("waiting");
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(r.server.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await finishing;
     expect(r.server.requests).toHaveLength(2);
-    expect(r.server.requests[1].at - r.server.requests[0].at).toBeGreaterThanOrEqual(25);
+    expect(r.server.requests[1].at - r.server.requests[0].at).toBe(30_000);
     expect(new Set(r.server.requests.map((request) => request.requestId)).size).toBe(1);
     expect(r.controller.state).toMatchObject({ phase: "ready", text: "after the wait" });
   });
@@ -302,20 +318,24 @@ describe("a busy server", () => {
     expect(r.recorder.files.size).toBe(1);
   });
 
-  it("the wait it asks for holds back the next part too", async () => {
+  it("the wait it asks for holds back the next part too, even the wait on its last try", async () => {
+    clock();
     const r = rig();
     await recording(r, 180);
-    r.server.fallback = busy(0.06);
-    r.recorder.roll();
-    // The first part's early send gives up after its waits, and is left for Done.
-    for (let index = 0; index < 80 && r.server.requests.length < BUSY_RETRIES + 1; index++) await settle(1);
-    await settle();
+    r.server.fallback = busy(60);
+    r.recorder.roll(); await settle();
+    // The first part's early send waits out each answer, then gives up and is left for Done.
+    for (let wait = 0; wait < BUSY_RETRIES; wait++) await vi.advanceTimersByTimeAsync(60_000);
+    expect(r.server.requests).toHaveLength(BUSY_RETRIES + 1);
     r.server.fallback = (take) => `words of ${take.name}`;
-    r.recorder.talk(180); r.recorder.roll();
-    for (let index = 0; index < 80 && r.server.requests.length < BUSY_RETRIES + 2; index++) await settle(1);
+    r.recorder.talk(180); r.recorder.roll(); await settle();
+    // Neon's M3: the last answer's Retry-After still holds.
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(r.server.requests).toHaveLength(BUSY_RETRIES + 1);
+    await vi.advanceTimersByTimeAsync(1); await settle();
     const [lastBusy, next] = r.server.requests.slice(-2);
     expect(next.name).not.toBe(lastBusy.name);
-    expect(next.at - lastBusy.at).toBeGreaterThanOrEqual(50);
+    expect(next.at - lastBusy.at).toBe(60_000);
   });
 
   it("Cancel during the wait stops it and keeps the recording", async () => {
@@ -556,11 +576,11 @@ describe("what the phone does by itself", () => {
   it("a forgotten mic pauses after minutes of quiet and asks if she's still there; speech resets the clock", async () => {
     const r = rig();
     await r.controller.start();
-    for (let second = 0; second < SILENCE_SECONDS - 10; second++) { r.world.now += 1000; r.recorder.talk(1, -60); }
-    r.world.now += 1000; r.recorder.talk(1, -20);
+    for (let second = 0; second < SILENCE_SECONDS - 10; second++) r.recorder.talk(1, -60);
+    r.recorder.talk(1, -20);
     await settle();
     expect(r.controller.state.phase).toBe("recording");
-    for (let second = 0; second <= SILENCE_SECONDS; second++) { r.world.now += 1000; r.recorder.talk(1, -60); }
+    for (let second = 0; second <= SILENCE_SECONDS; second++) r.recorder.talk(1, -60);
     await settle();
     expect(r.controller.state).toMatchObject({ phase: "paused", pauseReason: "silence" });
     expect(r.recorder.mic).toBe("paused");
@@ -570,7 +590,7 @@ describe("what the phone does by itself", () => {
 });
 
 describe("leaving the account or the screen", () => {
-  it("another account or child mid-recording: every part is deleted and nothing is saved for later", async () => {
+  it("signed out, erased or AI permission withdrawn mid-recording: every part is deleted and nothing is saved", async () => {
     const r = rig();
     await recording(r, 180);
     r.recorder.roll(); await settle();
@@ -603,7 +623,7 @@ describe("leaving the account or the screen", () => {
     await recording(r, 180);
     r.recorder.roll(); await settle();
     const [session] = [...r.saved.values()];
-    expect(session).toMatchObject({ v: 2, owner: "owner-a", child: "juniper", recording: true });
+    expect(session).toMatchObject({ v: 3, binding: here, recording: true });
     expect(session.takes).toHaveLength(1);
     expect(JSON.stringify(session)).not.toMatch(/words of/);
   });
@@ -616,7 +636,7 @@ describe("leaving the account or the screen", () => {
     await r.controller.dispose("keep");
     const [session] = [...r.saved.values()];
     expect(session.takes).toHaveLength(2);
-    expect(session.takes[0].sequence).toBeLessThan(session.takes[1].sequence);
+    expect(session.takes.map((take) => take.index)).toEqual([0, 1]);
     expect(session.recording).toBeUndefined();
     expect(r.recorder.files.size).toBe(2);
     expect(r.recorder.mic).toBe("idle");
@@ -625,9 +645,10 @@ describe("leaving the account or the screen", () => {
 
   it("a kept recording comes back stopped, ready to continue, use or discard, and says the end may be missing", async () => {
     const r = rig(), saved: SavedSession = {
-      v: 2, id: "earlier", owner: "owner-a", child: "juniper", recording: true,
-      takes: [{ requestId: "r2", name: "part-b.m4a", seconds: 60, sequence: 2, continues: true }, { requestId: "r1", name: "part-a.m4a", seconds: 180, sequence: 1, continues: false }],
+      v: 3, id: "earlier", binding: here, started: Date.now(), recording: true,
+      takes: [{ requestId: "r2", name: "part-b.m4a", seconds: 60, index: 1, continues: true }, { requestId: "r1", name: "part-a.m4a", seconds: 180, index: 0, continues: false }],
     };
+    r.recorder.files.add("part-a.m4a"); r.recorder.files.add("part-b.m4a");
     r.saved.set("earlier", saved);
     expect(r.controller.adopt(saved, (name) => `file:///${name}`)).toBe(true);
     await settle();
@@ -652,6 +673,190 @@ describe("leaving the account or the screen", () => {
     expect(r.recorder.files.size).toBe(0);
     expect(r.saved.size).toBe(0);
     expect(r.said.at(-1)).toBe("Recording discarded.");
+  });
+});
+
+describe("Neon's reproductions, and the rules that remove them", () => {
+  it("H2: a recovered recording continued after a relaunch keeps its order, though the phone's count starts again", async () => {
+    const first = rig();
+    await recording(first, 180);
+    first.recorder.roll(); await settle();
+    first.recorder.talk(180); first.recorder.roll(); await settle();
+    first.recorder.talk(30);
+    await first.controller.dispose("keep");
+    const [saved] = [...first.saved.values()], earlier = saved.takes.map((take) => take.name);
+    expect(earlier).toHaveLength(3);
+    // The app closes and opens: same disk, the module's sequence back at 1.
+    resetDictationLine();
+    const next = rig(first.recorder.launch());
+    expect(next.controller.adopt(saved, (name) => `file:///${name}`)).toBe(true);
+    await next.controller.start();
+    next.recorder.talk(20);
+    await next.controller.finish(false);
+    const takes = next.controller.state.takes;
+    expect(takes.slice(0, 3).map((take) => take.name)).toEqual(earlier);
+    expect(takes.map((take) => take.index)).toEqual([0, 1, 2, 3]);
+    expect(next.controller.state.text).toBe(takes.map((take) => `words of ${take.name}`).join(" "));
+  });
+
+  it("H5: a call whose event arrives before the start has answered stops it, and nothing claims to record", async () => {
+    const r = rig();
+    r.recorder.eventsFirst = true;
+    r.recorder.after("start", () => { r.recorder.talk(2); r.recorder.stopNow("interrupted"); });
+    await r.controller.start();
+    await settle();
+    expect(r.controller.state).toMatchObject({ phase: "stopped", stopReason: "interrupted" });
+    expect(r.phases).not.toContain("recording");
+    expect(r.controller.state.takes).toHaveLength(1);
+  });
+
+  it("H5: a stop with no event at all while starting is read from the phone itself", async () => {
+    const r = rig();
+    r.recorder.after("start", () => { r.recorder.talk(2); r.recorder.stopUnheard(); });
+    await r.controller.start();
+    await settle();
+    expect(r.controller.state.phase).toBe("stopped");
+    expect(r.phases).not.toContain("recording");
+    expect(r.controller.state.takes).toHaveLength(1);
+  });
+
+  it("L3: a stop landing before Resume answers leaves it stopped, with no Recording said or buzzed", async () => {
+    const r = rig();
+    await recording(r);
+    await r.controller.pause();
+    r.recorder.eventsFirst = true;
+    r.recorder.after("resume", () => { r.recorder.talk(1); r.recorder.stopNow("route"); });
+    const said = r.said.length, buzzed = r.haptics.length;
+    await r.controller.resume();
+    expect(r.controller.state).toMatchObject({ phase: "stopped", stopReason: "route" });
+    expect(r.said.slice(said)).not.toContain("Recording.");
+    expect(r.haptics.slice(buzzed)).not.toContain("start");
+  });
+
+  it("L3: Resume on a full phone says so", async () => {
+    const r = rig();
+    await recording(r);
+    await r.controller.pause();
+    r.recorder.failures.resume = "disk_full";
+    await r.controller.resume();
+    expect(r.controller.state).toMatchObject({ phase: "stopped", notice: "disk_full" });
+    expect(r.recorder.mic).toBe("idle");
+  });
+
+  it("M1: a part iOS cleared from the phone is marked missing, and the good parts still land", async () => {
+    const r = rig();
+    r.world.online = false;
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(180); r.recorder.roll(); await settle();
+    r.recorder.talk(30);
+    await r.controller.stop("left");
+    const [a, b, c] = r.controller.state.takes;
+    r.recorder.purge(b.name);
+    r.world.online = true;
+    await r.controller.finish(false);
+    expect(r.controller.state).toMatchObject({ phase: "ready", partial: true, text: `words of ${a.name} ${GAP} words of ${c.name}` });
+    expect(failureOf(missing())).toBe("unreadable");
+  });
+
+  it("M2: a screen closing while its mic starts lets go before it's done, so the next screen starts", async () => {
+    const recorder = new FakeRecorder(), a = rig(recorder), starting = recorder.hold("start");
+    void a.controller.start();
+    await settle();
+    const closing = a.controller.dispose("keep");
+    const b = rig(recorder), next = b.controller.start();
+    starting.open();
+    await closing; await next;
+    expect(b.controller.state.phase).toBe("recording");
+    expect(b.controller.state.notice).toBeUndefined();
+    expect(recorder.calls.filter((call) => call === "start" || call === "discard")).toEqual(["start", "discard", "start"]);
+  });
+
+  it("H3: Send now with a part missing puts the words in the box to read, and doesn't send them", async () => {
+    const r = rig();
+    await recording(r, 180);
+    r.server.hold();
+    r.recorder.roll(); await settle();
+    r.server.answer(r.controller.state.takes[0].name, apiError(422, "dictation_unreadable"));
+    r.server.release();
+    r.recorder.talk(30);
+    await r.controller.finish(true);
+    expect(r.controller.state).toMatchObject({ phase: "ready", partial: true, sendAfter: false });
+    expect(r.controller.state.text?.startsWith(GAP)).toBe(true);
+  });
+
+  it("M4: after a consent, limit or sign-in failure, nothing more goes early until she taps Done", async () => {
+    const r = rig();
+    r.server.fallback = apiError(429, "baby_ai_daily_limit");
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(180); r.recorder.roll(); await settle();
+    r.recorder.talk(180); r.recorder.roll(); await settle();
+    expect(r.server.requests).toHaveLength(1);
+    r.server.fallback = (take) => `words of ${take.name}`;
+    r.recorder.talk(10);
+    await r.controller.finish(false);
+    expect(r.controller.state.phase).toBe("ready");
+    expect(r.server.requests).toHaveLength(5);
+  });
+
+  it("M4: Done waiting on an early send shows its wait, and doesn't send it again the moment it gives up", async () => {
+    clock();
+    const r = rig(), stages: string[] = [];
+    r.controller.subscribe((state) => { if (state.sending && stages.at(-1) !== state.sending.stage) stages.push(state.sending.stage); });
+    await recording(r, 180);
+    r.server.fallback = busy(10);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(5);
+    const finishing = r.controller.finish(false);
+    await settle();
+    expect(stages).toContain("waiting");
+    for (let wait = 0; wait < BUSY_RETRIES; wait++) await vi.advanceTimersByTimeAsync(10_000);
+    await finishing;
+    expect(r.controller.state).toMatchObject({ phase: "failed", failure: "busy" });
+    // The early send's own tries only: Done didn't start them all again.
+    expect(r.server.requests).toHaveLength(BUSY_RETRIES + 1);
+  });
+
+  it("H1: words ready for a chat that isn't on screen wait there, and never send themselves", async () => {
+    const r = rig();
+    await recording(r);
+    await r.controller.finish(true);
+    expect(r.controller.state).toMatchObject({ phase: "ready", sendAfter: true });
+    r.controller.hold();
+    expect(r.controller.state).toMatchObject({ phase: "ready", sendAfter: false });
+    // That screen closes: the recording is kept for its chat, and the words come straight back there.
+    await r.controller.dispose("keep");
+    const [saved] = [...r.saved.values()];
+    expect(saved.binding).toEqual(here);
+    const back = rig(r.recorder);
+    expect(back.controller.adopt(saved, (name) => name)).toBe(true);
+    expect(back.controller.state).toMatchObject({ phase: "ready", sendAfter: false, text: r.controller.state.text });
+    expect(back.server.requests).toHaveLength(0);
+  });
+
+  it("bootstrap's max_seconds is the whole recording's ceiling: stopped and kept there, and Continue says it's full", async () => {
+    const fake = fakePorts(), r = { ...fake, controller: new DictationController(fake.ports, here, 400) };
+    await r.controller.start();
+    r.recorder.talk(180); r.recorder.roll(); await settle();
+    r.recorder.talk(180); r.recorder.roll(); await settle();
+    r.recorder.talk(30); await settle();
+    expect(r.controller.state.phase).toBe("recording");
+    r.recorder.talk(10); await settle();
+    expect(r.controller.state).toMatchObject({ phase: "stopped", stopReason: "limit" });
+    expect(r.controller.state.takes).toHaveLength(3);
+    await r.controller.start();
+    expect(r.controller.state).toMatchObject({ phase: "stopped", notice: "full" });
+    expect(count(r.recorder.calls, "start")).toBe(1);
+  });
+
+  it("a chat never takes another child's, entry's or enrollment's recording", async () => {
+    const r = rig();
+    await recording(r);
+    await r.controller.dispose("keep");
+    const [saved] = [...r.saved.values()];
+    for (const other of [{ ...here, child: "kai" }, { ...here, place: "chat:entry" }, { ...here, generation: 2 }, { ...here, owner: "owner-b" }])
+      expect(rig(r.recorder, other).controller.adopt(saved, (name) => name)).toBe(false);
   });
 });
 

@@ -14,6 +14,7 @@ import {
   type DictationState, type MeterStore, type StopReason,
 } from "../lib/dictation";
 import type { Dictation } from "../lib/use-dictation";
+import { afterSpeech } from "../lib/speech";
 
 const control = 46;
 /** The mic, beside Send. */
@@ -92,6 +93,7 @@ const stopped: Record<StopReason, string> = {
   cancelled: "Not sent.",
   recovered: "A recording from earlier, kept on this phone.",
   error: "The microphone stopped.",
+  limit: "Stopped at the longest one recording can be.",
 };
 /** A clock that moves on its own while the server works, so a long transcription never looks frozen. */
 function useNow(running: boolean) {
@@ -111,7 +113,7 @@ function LiveMeter({ meter, paused, reduced }: { meter: MeterStore | null; pause
   const c = useColors(), { fontScale } = useWindowDimensions(), store = meter ?? noMeter,
     { levels, seconds } = useSyncExternalStore(store.subscribe, store.get), stacked = fontScale >= 1.6;
   // VoiceOver reads the time to the minute, so the label doesn't change under it every second.
-  return <View accessible accessibilityRole="timer" accessibilityLabel={`${paused ? "Paused" : "Recording"}, ${spokenElapsed(Math.floor(seconds / 60) * 60 || seconds)}`}
+  return <View accessible accessibilityRole="timer" accessibilityLabel={`${paused ? "Paused" : "Recording"}, ${seconds < 60 ? "under a minute" : spokenElapsed(Math.floor(seconds / 60) * 60)}`}
     style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "stretch" : "center", gap: 12, minHeight: 28 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: stacked ? undefined : 1 }}>
       <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: paused ? c.muted : c.accent }} />
@@ -123,19 +125,21 @@ function LiveMeter({ meter, paused, reduced }: { meter: MeterStore | null; pause
 
 /** Everything between tapping the mic and the words landing in the box. Nothing at all while idle. */
 export function DictationBar({ dictation }: { dictation: Dictation }) {
-  const c = useColors(), reduced = useReducedMotion() ?? true, { state } = dictation, done = useRef<View>(null), discard = useRef<View>(null),
+  const c = useColors(), reduced = useReducedMotion() ?? true, { state } = dictation, done = useRef<View>(null), discard = useRef<View>(null), again = useRef<View>(null),
     now = useNow(state.phase === "sending"),
     waited = state.sending ? Math.max(0, (now - state.sending.started) / 1000) : 0,
     failure = state.failure ?? "server", canRetry = retryable(failure);
-  // VoiceOver lands on the next step: Done as recording starts, Use this after a stop, Try again (or Discard) after a failure.
+  // VoiceOver lands on the next step once it has said what happened, never over it: Done as recording starts, Use
+  // this after a stop (Continue when nothing was kept), Try again (or Discard) after a failure.
   useEffect(() => {
     if (!["recording", "stopped", "failed"].includes(state.phase)) return;
-    const target = state.phase === "failed" && !canRetry ? discard : done;
-    const timer = setTimeout(() => {
-      const node = target.current && findNodeHandle(target.current);
+    const target = state.phase === "failed" && !canRetry ? discard : state.phase === "stopped" && !state.takes.length ? again : done;
+    let showing = true;
+    void afterSpeech().then(() => {
+      const node = showing && target.current && findNodeHandle(target.current);
       if (node) AccessibilityInfo.setAccessibilityFocus(node);
-    }, 350);
-    return () => clearTimeout(timer);
+    });
+    return () => { showing = false; };
   }, [state.phase]);
   if (state.phase === "idle" || state.phase === "ready") return state.notice ? <NoticeBar state={state} dictation={dictation} /> : null;
   const kept = totalSeconds(state), time = formatElapsed(kept);
@@ -174,15 +178,16 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
       </>)}
     </View>;
   }
+  // Nothing kept yet (a call the moment it started): nothing to use or send, only Continue or Discard.
   if (state.phase === "stopped") return <View style={frame}>
-    <Line>{`${stopped[state.stopReason ?? "interrupted"]} ${time} kept.`}</Line>
+    <Line>{`${stopped[state.stopReason ?? "interrupted"]} ${state.takes.length ? `${time} kept.` : "Nothing was recorded yet."}`}</Line>
     {state.cut && <Line tone="muted">The app closed while you were talking, so the last bit may be missing.</Line>}
     {!!state.notice && <Line tone="muted">{noticeCopy[state.notice]}</Line>}
     {actions(<>
       <Round icon="trash-outline" label="Discard recording" onPress={confirmCancel} />
-      <Round icon="mic" label="Continue recording" onPress={() => void dictation.start()} />
+      {state.stopReason !== "limit" && <Round refTo={again} icon="mic" label="Continue recording" onPress={() => void dictation.start()} />}
       {state.notice === "denied" && <Pill title="Open Settings" onPress={dictation.openSettings} />}
-    </>)}
+    </>, state.takes.length > 0)}
   </View>;
   if (state.phase === "sending") {
     const sending = state.sending, waiting = sending?.stage === "waiting", uploading = sending?.stage === "uploading" || !sending,
@@ -216,7 +221,9 @@ function NoticeBar({ state, dictation }: { state: DictationState; dictation: Dic
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, justifyContent: "flex-end" }}>
       <Round icon="close" label="Close" onPress={dictation.dismiss} />
       {notice === "denied" && <Pill title="Open Settings" onPress={dictation.openSettings} />}
-      {(notice === "no_speech" || notice === "start_failed" || notice === "consent_failed") && <Pill title="Record again" onPress={() => void dictation.start()} />}
+      {(notice === "no_speech" || notice === "start_failed") && <Pill title="Record again" onPress={() => void dictation.start()} />}
+      {/* Nothing was recorded: AI permission didn't save, so this tries that again. */}
+      {notice === "consent_failed" && <Pill title="Try again" onPress={() => void dictation.start()} />}
     </View>
   </View>;
 }

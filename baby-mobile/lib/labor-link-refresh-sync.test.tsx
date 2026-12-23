@@ -86,7 +86,7 @@ vi.mock("./care-widget", () => ({
     visibleFeeds: (_state: unknown, rows: unknown) => rows, stopped: vi.fn(() => false),
   }),
 }));
-vi.mock("./files", () => ({ clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));
+vi.mock("./files", () => ({ wipeDictation: vi.fn(async () => undefined), clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));
 vi.mock("./reminders", () => ({
   clearReminders: vi.fn(async () => {}),
   reconcileReminders: vi.fn(async () => {}),

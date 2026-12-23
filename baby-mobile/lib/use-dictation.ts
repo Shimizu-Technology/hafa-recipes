@@ -3,74 +3,86 @@ import { AppState, Linking } from "react-native";
 import { useBaby } from "./context";
 import { ensureDictationConsent } from "./ai-consent";
 import { nativePorts, nativeSender } from "./dictation-native";
-import { DictationController, dictationConfig, idleState, type DictationState } from "./dictation";
+import { DictationController, dictationConfig, idleState, sameBinding, type Binding, type DictationState } from "./dictation";
 import { liveSessions, recover } from "./dictation-files";
-import { cacheFs, nativeAudio, partUri } from "./dictation-fs";
+import { cacheFs, nativeAudio, partUri, wipeDictation } from "./dictation-fs";
 import { dictationModule } from "../modules/hafa-baby-dictation/src";
 
 /** The last screen's dispose, so the next one offers a kept recording only once it's written out. */
 let settling: Promise<unknown> = Promise.resolve();
 
 /**
- * Voice typing for one text box, reusable by any composer (Ask today). iOS only: anywhere else `available` is false.
+ * Voice typing for one chat's text box, reusable by any composer (Ask today). iOS only: anywhere else `available` is false.
  *
- * - `target` names the box: words recorded for one box only ever land in that one. It must not change while a chat
- *   settles its own id, or a live recording would be finalised under her.
- * - `child` is the child the box is about (Ask's chat context), not whichever child is selected elsewhere.
- * - Another account or child, signing out, or AI permission withdrawn: what's held is discarded. A late answer never lands.
- * - The same account and child, another box or this screen closing: finalised and kept, and offered again.
- * - `deliver` gets the joined words once `canDeliver` is true (the box takes input), and only then is the audio deleted.
+ * - `place` and `child` name the chat. A recording made here belongs here (lib/dictation.ts `Binding`): its words go
+ *   into this chat's box only, and only while `here()` (read from the live chat when the words are ready, never from
+ *   this render) still says it's on screen. Otherwise they wait for her there, and never send themselves.
+ * - Another chat or child, or this screen closing: finalised and kept on the phone for that chat.
+ * - Signed out, erased or AI permission withdrawn: every recording on the phone goes. A late answer never lands.
+ * - Nothing kept from before is offered until this chat has been shown and has `resolved` (an entry's own child is
+ *   known), and then only its own.
  */
-export function useDictation({ target, child, active, canDeliver, deliver }: {
-  target: string; child: string | null; active: boolean; canDeliver: boolean; deliver: (text: string, sendAfter: boolean) => void;
+export function useDictation({ place, child, active, resolved, canDeliver, here, deliver }: {
+  place: string; child: string | null; active: boolean; resolved: boolean; canDeliver: boolean;
+  here: () => string | null; deliver: (text: string, sendAfter: boolean) => void;
 }) {
   const b = useBaby(), on = dictationConfig(b.state.bootstrap, !!dictationModule),
-    owner = b.owner, consent = !!b.state.bootstrap?.profile.ai_consent,
-    person = JSON.stringify([owner, child]),
+    owner = b.owner, consent = !!b.state.bootstrap?.profile.ai_consent, generation = b.state.bootstrap?.generation ?? null,
+    binding: Binding = { owner, generation, child, place },
+    key = JSON.stringify(binding),
     [state, setState] = useState<DictationState>(idleState),
     [made, setMade] = useState<DictationController | null>(null),
+    [shown, setShown] = useState(active),
     controller = useRef<DictationController | null>(null),
-    live = useRef({ b, person, deliver, active });
-  live.current = { b, person, deliver, active };
+    live = useRef({ b, deliver, active, here });
+  live.current = { b, deliver, active, here };
+  /** Still this account, not leaving, and AI permission still on. */
+  const keeps = (account = live.current.b) => account.keeps() && account.owner === owner && !!account.state.bootstrap?.profile.ai_consent;
   useEffect(() => {
     const native = dictationModule;
     if (!on || !owner || !native) return;
     const account = b, api = b.api, send = nativeSender(native), ports = nativePorts({
       transcribe: (take, progress, signal, timeoutMs) => api.dictate(take, send, { progress, signal, timeoutMs }).then((reply) => reply.text),
       online: () => live.current.b.online !== false,
-      current: () => account.current() && live.current.b.owner === owner,
+      current: () => account.current() && keeps(),
     });
     if (!ports) return;
-    const next = new DictationController(ports, owner, child);
-    let gone = false;
+    const max = b.state.bootstrap?.dictation?.max_seconds,
+      next = new DictationController(ports, binding, typeof max === "number" && max > 0 ? max : undefined);
     controller.current = next;
     setMade(next);
     liveSessions.add(next.id);
     const unsubscribe = next.subscribe(setState);
     setState(next.state);
-    const fs = cacheFs(), audio = nativeAudio();
-    if (fs && audio) void settling.then(() => gone ? undefined : recover(fs, audio, owner, child)).then((found) => {
-      if (gone || !found) return;
-      if (found.offer) {
-        next.adopt(found.offer, partUri);
-        // Kept from before AI permission was withdrawn: not hers to send now.
-        if (!live.current.b.state.bootstrap?.profile.ai_consent) void next.discard();
-      }
-      if (found.lost) next.notify("lost");
-    }).catch(() => undefined);
     return () => {
-      gone = true;
       unsubscribe();
       if (controller.current === next) controller.current = null;
       setMade(null);
       setState(idleState);
-      // Same person, still signed in: kept for the next box or screen. Another account or child, or signed out: gone.
-      const keep = live.current.person === person && account.current() && live.current.b.owner === owner;
-      settling = next.dispose(keep ? "keep" : "discard").catch(() => undefined).finally(() => liveSessions.delete(next.id));
+      // Another chat or this screen closing keeps it for this chat. Signed out, erased or withdrawn: it goes.
+      settling = next.dispose(account.current() && keeps() ? "keep" : "discard").catch(() => undefined).finally(() => liveSessions.delete(next.id));
     };
-  }, [person, target, on]);
-  // Permission withdrawn, here or on another phone.
-  useEffect(() => { if (!consent) void controller.current?.discard(); }, [consent]);
+  }, [key, on]);
+  // A tab mounted behind another (Ask is) does nothing with the phone's kept recordings until she first opens it.
+  useEffect(() => { if (active) setShown(true); }, [active]);
+  const recovered = useRef<DictationController | null>(null);
+  useEffect(() => {
+    const next = made, fs = cacheFs(), audio = nativeAudio();
+    if (!next || !shown || !resolved || recovered.current === next || !fs || !audio) return;
+    recovered.current = next;
+    void settling.then(() => controller.current === next ? recover(fs, audio, next.binding) : undefined).then((found) => {
+      if (!found || controller.current !== next) return;
+      if (found.offer) next.adopt(found.offer, partUri);
+      if (found.lost) next.notify("lost");
+    }).catch(() => undefined);
+  }, [made, shown, resolved]);
+  // Permission withdrawn, here or on another phone: what's held here goes, and so does everything kept on the phone.
+  const hadConsent = useRef(consent);
+  useEffect(() => {
+    if (!consent) void controller.current?.discard();
+    if (hadConsent.current && !consent) void wipeDictation();
+    hadConsent.current = consent;
+  }, [consent]);
   useEffect(() => { if (!active) controller.current?.leave(); }, [active]);
   // The phone stops a recording itself when the app leaves the foreground; this picks up what it kept on return.
   useEffect(() => {
@@ -80,6 +92,12 @@ export function useDictation({ target, child, active, canDeliver, deliver }: {
   useEffect(() => {
     const current = controller.current;
     if (state.phase !== "ready" || !canDeliver || !active || !current || state.text === undefined) return;
+    // The chat on screen right now, from the live session: in the commit where she comes back to another child's
+    // chat, this render still names the old one.
+    const account = live.current.b, there: Binding = {
+      owner: account.owner, generation: account.state.bootstrap?.generation ?? null, child: current.binding.child, place: live.current.here() ?? "",
+    };
+    if (!sameBinding(current.binding, there) || !keeps(account)) return current.hold();
     live.current.deliver(state.text, state.sendAfter);
     void current.delivered();
   }, [state.phase, canDeliver, active]);
@@ -92,14 +110,17 @@ export function useDictation({ target, child, active, canDeliver, deliver }: {
       if (!current || starting.current || (current.state.phase !== "idle" && current.state.phase !== "stopped")) return;
       starting.current = true;
       try {
+        const had = !!live.current.b.state.bootstrap?.profile.ai_consent;
         let allowed: boolean;
         try { allowed = await ensureDictationConsent(live.current.b); } catch {
           // Saying yes to AI needs the server, and that didn't go through: nothing about the microphone.
           if (controller.current === current) current.notify("consent_failed");
           return;
         }
-        // Only the same screen, still showing, still for the same person, starts after the question.
+        // Only the same screen, still showing, still for the same person, starts after the question; and not if
+        // permission was withdrawn on another phone while the note was open.
         if (!allowed || controller.current !== current || !live.current.active) return;
+        if (had && !live.current.b.state.bootstrap?.profile.ai_consent) return;
         await current.start();
       } finally { starting.current = false; }
     },

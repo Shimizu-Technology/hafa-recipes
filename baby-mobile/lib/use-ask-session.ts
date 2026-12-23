@@ -483,5 +483,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     ask: (text: string) => { setQuestion(text); return send(); }, openHistory, load, review, startNew, selectScope, renameConversation, deleteConversation,
     /** The entry or day this screen was opened for, once resolved; null on a general Ask. */
     focusContext: focus.current?.context ?? null, onFocus: sameFocus(session.context, focus.current?.context), switchFocus,
-    retryFocus: () => setAttempt((value) => value + 1), setQuestion };
+    retryFocus: () => setAttempt((value) => value + 1), setQuestion,
+    /** The chat as it is right now, not as this render saw it: what's on screen once this commit's effects have run. */
+    live: () => current.current };
 }

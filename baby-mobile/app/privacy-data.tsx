@@ -8,7 +8,7 @@ import { useBaby } from "@/lib/context";
 import { ASK_CONSENT_BODY, DICTATION_LINE, micOffered, withMic } from "@/lib/ai-consent";
 import { messageFor } from "@/lib/models";
 import { confirmAccountDeletion } from "@/lib/account-deletion";
-import { exportFile } from "@/lib/files";
+import { exportFile, wipeDictation } from "@/lib/files";
 import { Button, Card, Choice, Copy, Row, Screen, Section, useToast } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings-group";
 
@@ -38,7 +38,9 @@ export default function PrivacyData() {
       const version = b.state.bootstrap!.ask_consent_version;
       const result = await b.api.profile({ ai_consent: value,
         ...(!value ? { auto_process_shares: false } : version ? { acknowledge_ai_consent_version: version } : {}) }, b.state.bootstrap!.generation);
-      await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
+      // Withdrawn: every voice recording kept on this phone goes, whether or not saving the change here works.
+      try { await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } })); }
+      finally { if (!value) await wipeDictation(); }
       toast(value ? "AI processing enabled." : "AI permission removed.");
     });
   }

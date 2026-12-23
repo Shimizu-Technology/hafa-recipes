@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ exportFile: vi.fn(), exported: vi.fn(async () => ({})), latest: () => ({}), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInUnreachable: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn() }));
+const f = vi.hoisted(() => ({ exportFile: vi.fn(), wipeDictation: vi.fn(async () => undefined), exported: vi.fn(async () => ({})), latest: () => ({}), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInUnreachable: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn() }));
 vi.mock("@/lib/waiting-shares", () => ({ removedWarning: (n: number) => n < 0 ? "Any shares waiting on this phone will be removed." : `${n} shares waiting here will be removed.`, waitingShareCount: async () => f.waiting, useWaitingShareCount: () => Math.max(0, f.waiting) }));
 vi.mock("react-native", () => ({ Alert: { alert: f.alert }, Linking: { openSettings: f.openSettings }, ScrollView: "ScrollView", View: "View" }));
 vi.mock("expo-router", () => ({ Redirect: "Redirect", router: { push: f.push }, useLocalSearchParams: () => ({ section: f.section }) }));
@@ -9,7 +9,7 @@ vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("@/lib/app-update", () => ({ runningUpdateLabel: () => "Built-in" }));
 vi.mock("@/lib/share-session-state", () => ({ revokeShareSession() {} }));
 vi.mock("@/lib/account-deletion", () => ({ confirmAccountDeletion: f.confirmDelete }));
-vi.mock("@/lib/files", () => ({ exportFile: f.exportFile }));
+vi.mock("@/lib/files", () => ({ exportFile: f.exportFile, wipeDictation: f.wipeDictation }));
 vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "NEW ASK WORDS", DICTATION_LINE: "MIC WORDS",
   micOffered: (bootstrap?: { dictation?: { available?: boolean } }) => bootstrap?.dictation?.available === true,
   withMic: (body: string, bootstrap?: { dictation?: { available?: boolean } }) => bootstrap?.dictation?.available === true ? `${body} MIC WORDS` : body,
@@ -211,14 +211,19 @@ describe("a permission change sends only itself", () => {
   it("withdrawing", async () => {
     f.consent = true; f.auto = true;
     await open(<PrivacyData />);
+    f.wipeDictation.mockClear();
     await choose(/^Allow my selected/);
     expect(f.save).toHaveBeenCalledWith({ ai_consent: false, auto_process_shares: false }, 1);
+    // Every voice recording kept on the phone goes with it.
+    expect(f.wipeDictation).toHaveBeenCalledOnce();
   });
   it("allowing, with the version she read", async () => {
     f.ask = 2;
     await open(<PrivacyData />);
+    f.wipeDictation.mockClear();
     await choose(/^Allow my selected/);
     await allow();
+    expect(f.wipeDictation).not.toHaveBeenCalled();
     expect(f.save).toHaveBeenCalledWith({ ai_consent: true, acknowledge_ai_consent_version: 2 }, 1);
   });
   it.each([[false, true], [true, false]])("automatic posts from %s", async (auto, enabled) => {

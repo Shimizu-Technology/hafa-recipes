@@ -22,7 +22,10 @@ export const ASK_CONSENT_BODY =
   "Recipes and Workouts data are not included. You can turn this off at any time in Settings.";
 export const ASK_UPDATE_TITLE = "Ask can now do more";
 
-/** Only where the mic is offered: an iPhone, with dictation on. Everywhere else consent reads as before. */
+/**
+ * Only where the mic is offered: an iPhone, with dictation on. Everywhere else consent reads as before. Every iPhone
+ * build running this code has the recorder: updates reach only binaries with the same native fingerprint.
+ */
 export const micOffered = (bootstrap: Bootstrap | null | undefined) =>
   Platform.OS === "ios" && !!bootstrap?.ai_available && bootstrap.dictation?.available === true;
 /** A consent body, with the mic's sentence before the closing lines when the mic is offered. */

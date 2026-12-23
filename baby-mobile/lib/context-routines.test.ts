@@ -98,7 +98,7 @@ const care = vi.hoisted(() => ({ order: [] as string[], publish: vi.fn<(state: D
   adopt: vi.fn(async (_owner: string) => {}), activities: vi.fn(async (_state: DeviceState, _rows: BabyRecord[], _owner: string) => {}),
   visibleFeeds: (_state: unknown, rows: unknown) => rows, stopped: vi.fn((_recordId: string) => false) }));
 vi.mock("./care-widget", () => ({ createCareWidget: () => care }));
-vi.mock("./files", () => ({ clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));
+vi.mock("./files", () => ({ wipeDictation: vi.fn(async () => undefined), clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));
 vi.mock("./reminders", () => ({
   clearReminders: (...args: unknown[]) => mock.clear(...args),
   reconcileReminders: (...args: unknown[]) => mock.reconcile(...args),

@@ -1,9 +1,9 @@
 import { Button, Card, Copy, Screen, Section } from "@/components/ui";
 import { router } from "expo-router";
 import { useBabyIfSignedIn } from "@/lib/context";
-import { ASK_CONSENT_BODY } from "@/lib/ai-consent";
+import { ASK_CONSENT_BODY, micOffered } from "@/lib/ai-consent";
 export default function Privacy() {
-  const askV2 = !!useBabyIfSignedIn()?.state.bootstrap?.ask_consent_version;
+  const bootstrap = useBabyIfSignedIn()?.state.bootstrap, askV2 = !!bootstrap?.ask_consent_version, mic = micOffered(bootstrap);
   return (
     <Screen title="Privacy" subtitle="Privacy & processing in Håfa Baby" back>
       <Section title="Your information">
@@ -21,13 +21,15 @@ export default function Privacy() {
           recent conversation context. Turn permission off in Settings to stop new AI requests.
         </Copy>
         {askV2 && <Copy>{ASK_CONSENT_BODY}</Copy>}
-        <Copy>
+        {/* 7 days is lib/dictation.ts KEEP_DAYS. */}
+        {mic && <Copy>
           Voice typing (iPhone): when you tap the mic in Ask, your recording is saved in parts every few minutes and each
           part is sent to OpenAI while you talk, only to turn it into text. Cancel stops what hasn’t gone yet, but it
           can’t call back parts already sent. Håfa Baby doesn’t keep the recording. It’s deleted from your phone once the
-          words are in your question box or you discard it. If the app closes first, the finished parts wait on your
-          phone for you to use or discard, and signing out deletes them.
-        </Copy>
+          words are in your question box or you discard it. If the app closes or you leave that chat first, the finished
+          parts wait on your phone, for that chat only, for up to 7 days. Signing out, erasing your Baby data or
+          turning AI permission off deletes them at once.
+        </Copy>}
         <Copy>
           Saved summaries and conversations remain until you delete them. AI may miss details or make mistakes. Original
           sources remain available, and proposed records are reviewed before saving. Imported advice does not activate

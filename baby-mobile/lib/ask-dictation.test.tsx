@@ -4,10 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
 const scope = vi.hoisted(() => ({
-  fontScale: 1, dictation: undefined as unknown as Record<string, unknown>, hook: undefined as unknown as { deliver: (text: string, sendAfter: boolean) => void; canDeliver: boolean; target: string; child: string | null },
+  fontScale: 1, dictation: undefined as unknown as Record<string, unknown>, hook: undefined as unknown as { deliver: (text: string, sendAfter: boolean) => void; canDeliver: boolean; place: string; child: string | null; resolved: boolean; here: () => string | null },
   baby: { state: { bootstrap: { ai_available: true, children: [], profile: { ai_consent: true }, dictation: { available: true, max_seconds: 7200 }, ask: { max_question_chars: 50 } } }, records: [], commit: vi.fn(async () => undefined), sync: vi.fn() },
   chat: { question: "", messages: [] as { role: string; content: string }[], context: { scope: "all", record_id: null, child_id: "juniper" } as Record<string, unknown>, conversation: undefined as string | undefined, history: [], showHistory: false, busy: false, resolving: false, error: "",
-    setQuestion: vi.fn(), send: vi.fn(async () => undefined), ask: vi.fn(), startNew: vi.fn(), openHistory: vi.fn(), turn: null as unknown },
+    setQuestion: vi.fn(), send: vi.fn(async () => undefined), ask: vi.fn(), startNew: vi.fn(), openHistory: vi.fn(), turn: null as unknown,
+    selectScope: vi.fn(), switchFocus: vi.fn(), focusContext: null as unknown, live: () => scope.chat },
 }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: { setAccessibilityFocus: vi.fn() }, findNodeHandle: () => null,
@@ -24,7 +25,7 @@ vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn
 vi.mock("@/lib/chat-citations", () => ({ citationExcerpt: () => "", readableCitations: (text: string) => text }));
 vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 vi.mock("@/lib/models", () => ({ kindName: {} }));
-vi.mock("@/lib/use-ask-session", () => ({ useAskSession: () => scope.chat }));
+vi.mock("@/lib/use-ask-session", () => ({ useAskSession: () => scope.chat, askDraftKey: (context: Record<string, unknown>) => `chat:${JSON.stringify(context)}` }));
 vi.mock("./use-dictation", () => ({ useDictation: (args: typeof scope.hook) => { scope.hook = args; return scope.dictation; } }));
 vi.mock("../components/dictation-bar", () => ({ DictationBar: "DictationBar", MicButton: "MicButton" }));
 vi.mock("../components/tab-stack", () => ({ HeaderIconButton: "HeaderIconButton", HeaderPill: "HeaderPill", HelpButton: "HelpButton", TabActions: ({ action }: { action: React.ReactNode }) => action, headerActions: (node: React.ReactNode) => ({ node }) }));
@@ -115,11 +116,47 @@ it("keeps the box for words to land in while the answer for a stopped recording 
 it("records for the chat's own child and its context, so an id that arrives late never ends a recording", async () => {
   await show();
   expect(scope.hook.child).toBe("juniper");
-  const before = scope.hook.target;
+  const before = scope.hook.place;
   scope.chat.conversation = "conversation-1";
   await act(async () => { renderer!.update(<AskScreen />); });
-  expect(scope.hook.target).toBe(before);
+  expect(scope.hook.place).toBe(before);
   scope.chat.conversation = undefined;
+});
+it("says which chat is on screen from the live session, not this render, and nothing while an entry resolves", async () => {
+  await show();
+  expect(scope.hook.here()).toBe(scope.hook.place);
+  const shown = scope.chat.context;
+  // Another child's chat became live after this render (H1).
+  scope.chat.context = { ...shown, child_id: "kai" };
+  expect(scope.hook.here()).not.toBe(scope.hook.place);
+  scope.chat.resolving = true;
+  expect(scope.hook.here()).toBeNull();
+  scope.chat.context = shown;
+});
+it("adds dictated words to the live question, not the one this render saw", async () => {
+  scope.chat.question = "Old";
+  await show();
+  scope.chat.question = "Typed since";
+  act(() => scope.hook.deliver("spoken.", false));
+  expect(scope.chat.setQuestion).toHaveBeenCalledWith("Typed since spoken.");
+});
+it("nothing kept is offered until the chat has resolved", async () => {
+  scope.chat.resolving = true;
+  await show();
+  expect(scope.hook.resolved).toBe(false);
+});
+it("while dictating, the entry switch and Ask without a specific entry are off for VoiceOver too", async () => {
+  Object.assign(scope.chat, { context: { scope: "all", record_id: "rec-1", child_id: "juniper" }, focusContext: null });
+  scope.dictation = { state: { ...idle, phase: "recording", takes: [part(10)] }, available: true };
+  try {
+    await show();
+    const way = find("Button").find((n) => n.props.title === "Ask without a specific entry")!;
+    expect(way.props.disabled).toBe(true);
+    act(() => renderer!.unmount());
+    Object.assign(scope.chat, { focusContext: { scope: "all", record_id: "rec-1", child_id: "juniper" } });
+    await show();
+    expect(find("FilterChips")[0].props.disabled).toBe(true);
+  } finally { Object.assign(scope.chat, { context: { scope: "all", record_id: null, child_id: "juniper" }, focusContext: null }); }
 });
 it("folds only a sent question longer than 4,000 characters, with Show more, and VoiceOver still reads all of it", async () => {
   scope.chat.messages = [{ role: "user", content: "Words ".repeat(600).trim() }];

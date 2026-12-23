@@ -1144,9 +1144,11 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   app sends a long talk as parts of a few minutes each, one request per part. Codes: `ai_consent_required` 403, `dictation_unavailable` 503,
   `dictation_too_long` 413, `dictation_no_speech` and `dictation_unreadable` 422, `baby_ai_daily_limit` 429, all
   under `detail.code`. A busy server answers 429 `RATE_LIMITED` with `Retry-After`: the app waits it out and sends
-  the same request again up to three times before saying so. Bootstrap `dictation: {available, max_seconds, max_bytes}`
-  (7200 and 37748736); missing or false shows no mic. `max_seconds` is only a ceiling for a forgotten mic and is
-  never shown as a limit. Bootstrap `ask.max_question_chars` (60000; missing means 4000) and Ask's 120000-byte
+  the same request again up to three times before saying so; its wait holds back the next part, even on the last try.
+  Bootstrap `dictation: {available, max_seconds, max_bytes}`; missing or false shows no mic. `max_seconds` (7200) is
+  the whole recording's ceiling, every part together, which the app keeps: there for a mic left on, never shown until
+  it's reached, when the recording stops and is kept. `max_bytes` is the server's cap on one part's request (with 10
+  minutes); parts roll by 5:30, about 1.3 MB, and one over it comes back `dictation_too_long`. Bootstrap `ask.max_question_chars` (60000; missing means 4000) and Ask's 120000-byte
   request guard, which dense emoji can reach first, are read only in `lib/ask-limit.ts`; over either, the words stay
   and Send waits. Uploads are mono AAC in .m4a, sent as `audio/mp4`.
 - **The recorder (iOS only).** A first-party module, `modules/hafa-baby-dictation`, owns the microphone, the audio
@@ -1165,12 +1167,23 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   Done sends only what's left, and the words are joined in the order spoken. Cancel stops the parts not yet sent and
   drops every word, but can't call back parts already sent; the first-tap notice and Privacy say so.
 - **Never lost to a failure.** Network, server, timeout, rate and consent failures keep the audio and offer Try again
-  with the same request IDs; only parts without words are resent. A part the server can't read is left out and said;
-  the rest still lands. Cancel while transcribing keeps the recording. No speech has its own line.
-- **Files.** A small session file per recording lists its parts (request IDs, names, lengths, order; never words) in
-  `lib/dictation-files.ts`. Finished, unsent parts are offered once to the same account and the same chat's child;
-  any other account or child deletes them. If the app is killed mid-talk, the part being written is lost and the
-  finished parts are offered with a line that the end may be missing. Sign-out and erase delete everything.
+  with the same request IDs; only parts without words are resent. A part the server can't read, or one iOS cleared
+  from the phone, is left out, marked `[part missing]` where it was, and said; the rest still lands. Send now only
+  sends a complete transcript: with a part missing, the words go in the box for her to check. After a consent, daily
+  limit or sign-in failure nothing more is sent while she talks; Done waiting on a part already on its way shows its
+  progress and waits, and doesn't send it again the moment it gives up. Cancel while transcribing keeps the recording.
+- **One recording, one chat.** A recording is bound when it starts to the account, its enrollment generation, the
+  child and the chat (`Binding`), and that's saved with its parts. Its words go into that chat's box only, checked
+  against the live session at the moment they land; anywhere else they wait for her there and never send themselves.
+  After every wait on the phone the controller asks the module what it's really doing, and a `stopped` event is never
+  dropped. Parts are ordered by the app's own saved index (the module's sequence restarts every launch), so recovered
+  parts come first and Continue adds after them. A closing screen lets go of the mic before the next one starts.
+- **Files.** A small session file per recording lists its binding and parts (request IDs, names, lengths, order; never
+  words) in `lib/dictation-files.ts`. A chat offers only its own recording, once it has been shown and its context has
+  resolved, and leaves every other chat's alone. A recording is deleted only when its words reach the box, she
+  discards it, she signs out, her Baby data is erased (here or on another phone), she turns AI permission off, it's
+  from an older enrollment generation, or it's more than 7 days old; Privacy says so. If the app is killed mid-talk,
+  the part being written is lost and the finished parts are offered with a line that the end may be missing.
 - **Operator.** App Store privacy: add Audio Data (collected, used for app functionality, not linked to tracking).
   Ships in the next native build (the new module changes the fingerprint).
 

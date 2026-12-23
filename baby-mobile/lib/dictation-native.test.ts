@@ -23,7 +23,7 @@ const native = vi.hoisted(() => {
     upload: vi.spyOn(module, "upload"),
   };
 });
-vi.mock("react-native", () => ({ AccessibilityInfo: { announceForAccessibility: vi.fn() }, Platform: { OS: "ios" } }));
+vi.mock("react-native", () => ({ AccessibilityInfo: { announceForAccessibility: vi.fn(), addEventListener: () => ({ remove: () => undefined }) }, Platform: { OS: "ios" } }));
 vi.mock("expo-haptics", () => ({}));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
 vi.mock("./dictation-fs", () => ({ cacheFs: () => null }));
@@ -32,6 +32,7 @@ vi.mock("../modules/hafa-baby-dictation/src", () => ({
   dictationErrorCode: (error: { code?: string } | null) => error?.code ?? null,
 }));
 import { nativePorts, nativeRecorder, nativeSender } from "./dictation-native";
+import { failureOf } from "./dictation";
 import type { DictationModule } from "../modules/hafa-baby-dictation/src";
 
 const module = native.module as unknown as DictationModule;
@@ -87,6 +88,13 @@ describe("one part's upload", () => {
     const sending = nativeSender(module)("u", "part-1.m4a", form, vi.fn(), new AbortController().signal, 1000);
     native.fail(Object.assign(new Error("timeout"), { code: "timeout" }));
     await expect(sending).rejects.toMatchObject({ name: "TimeoutError" });
+  });
+  it("a part gone from the phone is a missing part, left out with the rest still used, not a network error", async () => {
+    const sending = nativeSender(module)("u", "part-1.m4a", form, vi.fn(), new AbortController().signal, 1000);
+    native.fail(Object.assign(new Error("unreadable"), { code: "unreadable" }));
+    const failure = await sending.catch((error: unknown) => error);
+    expect(failure).toMatchObject({ status: 422, code: "dictation_unreadable" });
+    expect(failureOf(failure)).toBe("unreadable");
   });
   it("gives each upload its own id, so cancelling one leaves another alone", async () => {
     const send = nativeSender(module);

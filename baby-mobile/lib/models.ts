@@ -188,7 +188,7 @@ export interface Bootstrap {
   /** The personal space's. */
   generation: number;
   ai_available: boolean;
-  /** Voice typing in Ask (`POST /dictation`). Missing or `available: false` shows no mic at all. `max_seconds` and `max_bytes` bound one take. */
+  /** Voice typing in Ask (`POST /dictation`). Missing or `available: false` shows no mic at all. `max_seconds` caps a whole recording (every part, kept by the app); `max_bytes` caps one part's request. */
   dictation?: { available?: boolean; max_seconds?: number; max_bytes?: number };
   /** Ask's own limits. Missing `max_question_chars` means 4000 (lib/ask-limit.ts is the one place that reads it). */
   ask?: { max_question_chars?: number };

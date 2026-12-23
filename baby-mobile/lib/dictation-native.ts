@@ -2,14 +2,15 @@
  * The native side of dictation: modules/hafa-baby-dictation for the microphone, its parts and their upload.
  * lib/dictation.ts holds every decision; this only does what it says.
  */
-import { AccessibilityInfo, Platform } from "react-native";
+import { Platform } from "react-native";
 import * as Haptics from "expo-haptics";
 import * as Crypto from "expo-crypto";
 import { dictationErrorCode, dictationModule, type DictationModule } from "../modules/hafa-baby-dictation/src";
-import type { DictationSender } from "./api";
+import { ApiError, type DictationSender } from "./api";
 import type { DictationPorts, RecorderPort } from "./dictation";
-import { forgetSession, holdFile, releaseFile, saveSession, wipeCount } from "./dictation-files";
+import { forgetSession, holdFile, releaseFile, saveSession } from "./dictation-files";
 import { cacheFs } from "./dictation-fs";
+import { announce } from "./speech";
 
 /** The recorder port over the module: one for the app, so every screen shares it. */
 export function nativeRecorder(native: DictationModule): RecorderPort {
@@ -49,7 +50,10 @@ export function nativeSender(native: DictationModule): DictationSender {
     try {
       return await native.upload(id, url, name, form.parameters, form.headers, timeoutMs);
     } catch (failure) {
-      if (dictationErrorCode(failure) === "timeout") throw new TimeoutError("timed out");
+      const code = dictationErrorCode(failure);
+      if (code === "timeout") throw new TimeoutError("timed out");
+      // The part's file is gone from the phone (iOS can clear its cache): that part is missing, and the rest still count.
+      if (code === "unreadable") throw new ApiError("This part of the recording is missing from the phone.", 422, true, undefined, "dictation_unreadable");
       throw failure;
     } finally {
       signal.removeEventListener("abort", cancel);
@@ -60,11 +64,11 @@ export function nativeSender(native: DictationModule): DictationSender {
 
 /** Every port the controller needs, for one screen. `transcribe` is the account's `api.dictate`. */
 export function nativePorts({ transcribe, online, current }: Pick<DictationPorts, "transcribe" | "online" | "current">): DictationPorts | null {
-  const native = dictationModule, fs = cacheFs(), wipesAtStart = wipeCount();
+  const native = dictationModule, fs = cacheFs();
   if (!native) return null;
   return {
     recorder: nativeRecorder(native), transcribe, online, current,
-    save: async (session) => { if (fs) await saveSession(fs, session, wipesAtStart); },
+    save: async (session) => { if (fs) await saveSession(fs, session); },
     forget: async (id) => { if (fs) await forgetSession(fs, id); },
     hold: holdFile,
     release: releaseFile,
@@ -74,7 +78,7 @@ export function nativePorts({ transcribe, online, current }: Pick<DictationPorts
         : kind === "added" ? Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
         : Haptics.selectionAsync()).catch(() => undefined);
     },
-    announce: (text) => AccessibilityInfo.announceForAccessibility(text),
+    announce,
     now: () => Date.now(),
     uuid: () => Crypto.randomUUID(),
   };

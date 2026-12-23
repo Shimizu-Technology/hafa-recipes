@@ -1,6 +1,8 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { File } from "expo-file-system";
 import { wipeDictation } from "./dictation-fs";
+/** Every voice recording on this phone (lib/dictation-files.ts), for the sign-out and erase paths that start with it. */
+export { wipeDictation };
 import * as Crypto from "expo-crypto";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as Print from "expo-print";
