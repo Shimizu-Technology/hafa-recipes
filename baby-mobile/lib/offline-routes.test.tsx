@@ -13,6 +13,7 @@ const f = vi.hoisted(() => ({
   segments: ["(tabs)", "(today)"], editing: false, saved: [] as string[], save: async () => {},
   toast: vi.fn(), banners: [] as boolean[], fading: null as null | ((result: { finished: boolean }) => void), holdFade: false,
 }));
+vi.mock("./dictation-fs", () => ({ sweepDictation: vi.fn(async () => undefined) }));
 vi.mock("@clerk/expo", () => ({
   ClerkProvider: ({ children }: { children: React.ReactNode }) => {
     React.useRef(f.instance ?? (f.loads++, f.instance = {}));

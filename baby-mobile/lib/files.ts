@@ -1,5 +1,6 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { File } from "expo-file-system";
+import { wipeDictation } from "./dictation-fs";
 import * as Crypto from "expo-crypto";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as Print from "expo-print";
@@ -159,6 +160,8 @@ export function clearFiles(owner: string, staying?: () => ReadonlySet<string>, r
     justMade.clear();
     // Signed out or erased: any smaller photo made but never kept goes too.
     if (!staying) await FileSystem.deleteAsync(madeSmaller(), { idempotent: true }).catch(() => undefined);
+    // Signed out or erased: every voice recording on this phone, whoever's, with its saved session (lib/dictation-files.ts).
+    if (!staying) await wipeDictation();
     for (const root of [directory(owner), nativeVideo()?.videoDirectory?.(storageKey(owner))]) {
       if (!root) continue;
       if (!keep.size) await FileSystem.deleteAsync(root, { idempotent: true });

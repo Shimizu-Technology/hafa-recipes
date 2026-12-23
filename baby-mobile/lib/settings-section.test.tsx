@@ -10,7 +10,7 @@ vi.mock("@/lib/app-update", () => ({ runningUpdateLabel: () => "Built-in" }));
 vi.mock("@/lib/share-session-state", () => ({ revokeShareSession() {} }));
 vi.mock("@/lib/account-deletion", () => ({ confirmAccountDeletion: f.confirmDelete }));
 vi.mock("@/lib/files", () => ({ exportFile: f.exportFile }));
-vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "NEW ASK WORDS", ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
+vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "NEW ASK WORDS", DICTATION_LINE: "MIC WORDS", ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: true, needsSignIn: f.needsSignIn, signInUnreachable: f.signInUnreachable, signInAgain: f.signInAgain, signOut: f.signOut, sync: f.sync, owner: "me", latest: f.latest, api: { profile: f.save, export: f.exported }, commit: async () => undefined, state: { outbox: f.outbox, heldDrafts: f.held, bootstrap: { generation: 1, ask_consent_version: f.ask, profile: { display_name: f.name, timezone: "Pacific/Guam", ai_consent: f.consent, auto_process_shares: f.auto }, children: [], reminders: f.reminders, ...f.bootstrap } } }) }));
 vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Choice: "Choice", Chips: "Chips", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", sectionHeadingLimit: 2.2, useColors: () => ({}), useToast: () => () => {},
@@ -189,6 +189,8 @@ it.each([[null, false], [1, true]])("with the new Ask at version %s, Privacy & d
   const words = view.root.findAll((n) => (n.type as unknown) === "Copy").map((n) => [n.props.children].flat().join(" ")).join(" ");
   expect(words.includes("NEW ASK WORDS")).toBe(shown);
   expect(words.includes("relevant authorized Baby records")).toBe(!shown);
+  // The mic is in either version's words: the new Ask's carry it in their own body.
+  expect(words.includes("MIC WORDS")).toBe(!shown);
 });
 describe("a permission change sends only itself", () => {
   const choose = async (label: RegExp) => act(async () => { view.root.findAll((n) => String(n.type) === "Choice").find((n) => label.test(n.props.label))!.props.onPress(); });

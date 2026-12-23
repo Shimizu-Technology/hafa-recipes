@@ -3,15 +3,20 @@ import type { useBaby } from "./context";
 import type { Bootstrap } from "./models";
 
 export const AI_CONSENT_TITLE = "Allow optional AI processing?";
+/** The one sentence about the mic, said the same way in consent, Privacy and at the first mic tap. */
+export const DICTATION_LINE =
+  "When you use the mic in Ask, your recording is sent to OpenAI to turn it into text, and Håfa Baby doesn't keep the recording. ";
 export const AI_CONSENT_BODY =
   "When you process a post, OpenAI receives its text, images, audio or sampled video frames. " +
   "When you use Ask, OpenAI receives your question, relevant Baby records and recent conversation. " +
+  DICTATION_LINE +
   "Recipes and Workouts data are not included. You can turn this off at any time in Settings.";
 
 /** While the new Ask is on. Everyone reads this before their questions go to it. */
 export const ASK_CONSENT_BODY =
   "When you process a post, OpenAI receives its text, images, audio or sampled video frames. " +
   "When you use Ask, OpenAI receives your question, the Baby records Ask looks up to answer it, and recent conversation. " +
+  DICTATION_LINE +
   "When Ask searches the web, a search query made only from your question is sent to OpenAI's web search. " +
   "Personal or sensitive details in your question may remain in that query, even after filtering. " +
   "If you share a family space, every parent's Ask can use what's shared there. Your private journal goes only to your own Ask. " +
@@ -63,5 +68,31 @@ export async function ensureAiConsent(b: ReturnType<typeof useBaby>) {
 export async function acknowledgeAsk(b: ReturnType<typeof useBaby>) {
   if (!(await confirmAiConsent(ASK_CONSENT_BODY, ASK_UPDATE_TITLE))) return false;
   await enableAiConsent(b);
+  return true;
+}
+
+export const DICTATION_NOTICE_TITLE = "Talk instead of typing";
+export const DICTATION_NOTICE_BODY =
+  "Your recording is sent to OpenAI to turn it into text. Håfa Baby doesn't keep the recording: it's deleted from this phone " +
+  "once your words are in the question box. You can read and change them before you send.";
+/** Resolves true on Continue. Shown once per phone to someone who agreed to AI before the mic existed. */
+export function confirmDictation(): Promise<boolean> {
+  return new Promise((resolve) =>
+    Alert.alert(DICTATION_NOTICE_TITLE, DICTATION_NOTICE_BODY, [
+      { text: "Not now", style: "cancel", onPress: () => resolve(false) },
+      { text: "Continue", onPress: () => resolve(true) },
+    ], { onDismiss: () => resolve(false) }));
+}
+/**
+ * Before the first recording: permission to use AI if she hasn't given it (whose words now include the mic), or else,
+ * once, what happens to a recording. True when she may record.
+ */
+export async function ensureDictationConsent(b: ReturnType<typeof useBaby>) {
+  if (!b.state.bootstrap?.profile.ai_consent) {
+    if (!(await ensureAiConsent(b))) return false;
+  } else if (!b.state.dictationNoticeSeen) {
+    if (!(await confirmDictation())) return false;
+  } else return true;
+  await b.commit((state) => ({ ...state, dictationNoticeSeen: true })).catch(() => undefined);
   return true;
 }

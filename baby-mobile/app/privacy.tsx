@@ -22,6 +22,12 @@ export default function Privacy() {
         </Copy>
         {askV2 && <Copy>{ASK_CONSENT_BODY}</Copy>}
         <Copy>
+          Voice typing: when you tap the mic in Ask, your recording is sent to OpenAI only to turn it into text. Håfa Baby
+          doesn’t keep the recording. It’s deleted from your phone once the words are in your question box or you discard
+          it. If the app closes first, a finished recording waits on your phone for you to use or discard, and signing out
+          deletes it.
+        </Copy>
+        <Copy>
           Saved summaries and conversations remain until you delete them. AI may miss details or make mistakes. Original
           sources remain available, and proposed records are reviewed before saving. Imported advice does not activate
           reminders.

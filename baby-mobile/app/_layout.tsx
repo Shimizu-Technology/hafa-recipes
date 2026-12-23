@@ -29,6 +29,7 @@ import { ShareCapture } from "@/components/share-capture";
 import { OrganizeRunner } from "../components/organize-waiting";
 import { Button, Copy, Loading, Notice, Screen, ToastProvider, NativeHeaderContext, fonts, palettes, useColors, useToast } from "@/components/ui";
 import { fontFiles } from "@/lib/fonts";
+import { sweepDictation } from "../lib/dictation-fs";
 
 // The sand splash stays up until Newsreader and DM Sans are ready, so the first frame is already in Soft.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -219,6 +220,8 @@ export default function Root() {
     pace = useRef(createReconnectPace()).current;
   useEffect(() => { if (attempt.reloading) setAttempt((now) => ({ ...now, reloading: false })); }, [attempt.reloading]);
   useEffect(() => { if (ready) void SplashScreen.hideAsync().catch(() => undefined); }, [ready]);
+  // Once a launch: unfinished and stray voice recordings go; finished ones wait for their own account (lib/dictation-files.ts).
+  useEffect(() => { void sweepDictation(); }, []);
   const error = checkAuthConfiguration(
     configuration.clerkKey,
     configuration.clerkEnvironment,

@@ -1,0 +1,205 @@
+/**
+ * The mic and the recording bar that takes the composer's place while she talks.
+ *
+ * Done is the filled pill at the far right, exactly where Send sits in the composer, so the thumb that always sends
+ * lands on the safe choice: her words go into the box to read before they're sent. A misheard dose or name is caught
+ * there, not after Ask has answered it. Send now is the outlined arrow beside it, one tap for when she can't look.
+ */
+import { useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Alert, Animated, Easing, Platform, Text, View, findNodeHandle, useWindowDimensions } from "react-native";
+import { useReducedMotion } from "./motion";
+import { Icon, PressTarget, fonts, useColors, type IconName } from "./ui";
+import {
+  failureCopy, formatElapsed, noticeCopy, retryable, speechLength, spokenElapsed, totalSeconds,
+  type DictationState, type StopReason,
+} from "../lib/dictation";
+import type { Dictation } from "../lib/use-dictation";
+
+const control = 46;
+/** The mic, beside Send. */
+export function MicButton({ onPress, disabled }: { onPress: () => void; disabled: boolean }) {
+  const c = useColors();
+  return <PressTarget accessibilityRole="button" accessibilityLabel="Talk instead of typing"
+    accessibilityHint="Records what you say and adds it to your question" accessibilityState={{ disabled }}
+    disabled={disabled} onPress={onPress} hitSlop={4}
+    style={{ width: control, height: control, alignSelf: "flex-end", borderRadius: control / 2, alignItems: "center", justifyContent: "center",
+      backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline }}>
+    <Icon name="mic-outline" size={23} color={c.action} />
+  </PressTarget>;
+}
+
+function Round({ icon, label, onPress, filled = false, outlined = false, refTo }: {
+  icon: IconName; label: string; onPress: () => void; filled?: boolean; outlined?: boolean; refTo?: React.Ref<View>;
+}) {
+  const c = useColors();
+  return <PressTarget ref={refTo} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={4}
+    style={{ width: control, height: control, borderRadius: control / 2, alignItems: "center", justifyContent: "center",
+      backgroundColor: filled ? c.action : outlined ? "transparent" : c.soft, ...(outlined ? { borderWidth: 1.5, borderColor: c.action } : {}) }}>
+    <Icon name={icon} size={22} color={filled ? c.onAction : c.action} />
+  </PressTarget>;
+}
+function Pill({ title, label, onPress, refTo }: { title: string; label?: string; onPress: () => void; refTo?: React.Ref<View> }) {
+  const c = useColors(), { fontScale } = useWindowDimensions();
+  return <PressTarget ref={refTo} accessibilityRole="button" accessibilityLabel={label ?? title} onPress={onPress} hitSlop={4}
+    style={{ minHeight: control, minWidth: 88, paddingHorizontal: 20, paddingVertical: 10, borderRadius: control / 2, alignItems: "center", justifyContent: "center",
+      backgroundColor: c.action, flexGrow: fontScale >= 1.5 ? 1 : 0 }}>
+    <Text key={fontScale} style={{ fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22, color: c.onAction, textAlign: "center" }}>{title}</Text>
+  </PressTarget>;
+}
+function Line({ children, tone, live = false }: { children: React.ReactNode; tone?: "muted" | "error"; live?: boolean }) {
+  const c = useColors(), { fontScale } = useWindowDimensions();
+  return <Text key={fontScale} accessibilityLiveRegion={live ? "polite" : undefined}
+    style={{ fontFamily: fonts.regular, fontSize: 15, lineHeight: 20, flexShrink: 1, color: tone === "error" ? c.error : tone === "muted" ? c.muted : c.text }}>{children}</Text>;
+}
+
+/** Bars drawn from the real microphone level, newest on the right. Reduce Motion: one calm meter that fills and settles. */
+export function Levels({ levels, paused, reduced }: { levels: number[]; paused: boolean; reduced: boolean }) {
+  const c = useColors(), [width, setWidth] = useState(0), color = paused ? c.muted : c.accentText;
+  const last = levels.length ? levels.slice(-4).reduce((sum, level) => sum + level, 0) / Math.min(4, levels.length) : 0;
+  if (reduced) return <View accessible={false} style={{ flex: 1, height: 8, borderRadius: 4, backgroundColor: c.soft, overflow: "hidden" }}>
+    <View style={{ width: `${Math.round((paused ? 0 : last) * 100)}%`, height: 8, borderRadius: 4, backgroundColor: color }} />
+  </View>;
+  const count = Math.max(8, Math.floor(width / 5)), shown = levels.slice(-count), padded = [...Array(Math.max(0, count - shown.length)).fill(0), ...shown];
+  return <View accessible={false} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+    style={{ flex: 1, height: 28, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2, overflow: "hidden" }}>
+    {width > 0 && padded.map((level, index) => <View key={index} style={{ width: 3, borderRadius: 1.5, height: 3 + Math.round(level * 25), backgroundColor: color, opacity: paused ? 0.6 : 1 }} />)}
+  </View>;
+}
+/** Sending: real bytes. Transcribing: the server gives no count, so a slow sweep shows it's alive (still under Reduce Motion). */
+function Progress({ fraction, reduced }: { fraction: number | null; reduced: boolean }) {
+  const c = useColors(), sweep = useRef(new Animated.Value(0)).current, [width, setWidth] = useState(300);
+  useEffect(() => {
+    if (fraction !== null || reduced) return;
+    const loop = Animated.loop(Animated.timing(sweep, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.ease), useNativeDriver: Platform.OS !== "web" }));
+    loop.start();
+    return () => loop.stop();
+  }, [fraction === null, reduced]);
+  return <View accessible={false} onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ height: 6, borderRadius: 3, backgroundColor: c.soft, overflow: "hidden" }}>
+    {fraction !== null ? <View style={{ width: `${Math.max(2, Math.round(fraction * 100))}%`, height: 6, borderRadius: 3, backgroundColor: c.accentText }} />
+      : reduced ? <View style={{ width: "100%", height: 6, borderRadius: 3, backgroundColor: c.accentText, opacity: 0.45 }} />
+      : <Animated.View style={{ width: "35%", height: 6, borderRadius: 3, backgroundColor: c.accentText,
+        transform: [{ translateX: sweep.interpolate({ inputRange: [0, 1], outputRange: [-width * 0.35, width] }) }] }} />}
+  </View>;
+}
+
+const stopped: Record<StopReason, string> = {
+  interrupted: "Stopped for a call, Siri or a change of microphone.",
+  background: "Stopped when you left the app.",
+  left: "Stopped when you left Ask.",
+  ceiling: "Stopped at the longest one part can be.",
+  cancelled: "Not sent.",
+  recovered: "A recording from earlier, kept on this phone.",
+  error: "The microphone stopped.",
+};
+/** A clock that moves on its own while the server works, so a long transcription never looks frozen. */
+function useNow(running: boolean) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return now;
+}
+
+/** Everything between tapping the mic and the words landing in the box. Nothing at all while idle. */
+export function DictationBar({ dictation }: { dictation: Dictation }) {
+  const c = useColors(), reduced = useReducedMotion() ?? true, { state } = dictation, done = useRef<View>(null),
+    { fontScale } = useWindowDimensions(), now = useNow(state.phase === "sending"),
+    waited = state.sending ? Math.max(0, (now - state.sending.started) / 1000) : 0;
+  // VoiceOver lands on Done as recording starts, and on the next step after a stop.
+  useEffect(() => {
+    if (!["recording", "stopped", "failed"].includes(state.phase)) return;
+    const node = done.current && findNodeHandle(done.current);
+    if (node) setTimeout(() => AccessibilityInfo.setAccessibilityFocus(node), 350);
+  }, [state.phase]);
+  if (state.phase === "idle" || state.phase === "ready") return state.notice ? <NoticeBar state={state} dictation={dictation} /> : null;
+  const total = totalSeconds(state), time = formatElapsed(total);
+  function confirmCancel() {
+    // A long talk isn't lost to one stray tap.
+    if (total < 30) return dictation.discard();
+    Alert.alert("Discard this recording?", `${spokenElapsed(total)} of recording will be deleted.`, [
+      { text: "Keep", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: dictation.discard },
+    ]);
+  }
+  const frame = { gap: 10, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 24, backgroundColor: c.surface } as const,
+    row = { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 } as const;
+  const actions = (left: React.ReactNode, finish = true) => <View style={row}>
+    {left}
+    <View style={{ flex: 1, minWidth: 0 }} />
+    {finish && <Round icon="arrow-up" outlined label="Send now" onPress={() => dictation.finish(true)} />}
+    {finish && <Pill refTo={done} title={state.phase === "stopped" ? "Use this" : "Done"}
+      label={state.phase === "stopped" ? "Use this recording" : "Done, add to my question"} onPress={() => dictation.finish(false)} />}
+  </View>;
+
+  if (state.phase === "starting") return <View style={frame}>
+    <Line tone="muted" live>Starting the microphone…</Line>
+    {actions(<Round icon="close" label="Cancel" onPress={dictation.discard} />, false)}
+  </View>;
+  if (state.phase === "recording" || state.phase === "paused") {
+    const paused = state.phase === "paused";
+    return <View style={frame}>
+      <View accessible accessibilityRole="timer" accessibilityLabel={`${paused ? "Paused" : "Recording"}, ${spokenElapsed(total)}`}
+        style={{ flexDirection: fontScale >= 1.6 ? "column" : "row", alignItems: fontScale >= 1.6 ? "stretch" : "center", gap: 12, minHeight: 28 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: fontScale >= 1.6 ? undefined : 1 }}>
+          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: paused ? c.muted : c.accent }} />
+          <Levels levels={state.levels} paused={paused} reduced={reduced} />
+        </View>
+        <Text key={fontScale} style={{ fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22, color: c.text, fontVariant: ["tabular-nums"] }}>{time}</Text>
+      </View>
+      {paused && <Line live>{state.pauseReason === "silence" ? "Still there? It was quiet for a while, so recording paused. Everything is kept." : "Paused. Everything so far is kept."}</Line>}
+      {state.nearCeiling && !paused && <Line tone="muted" live>{`This part stops at ${spokenElapsed(dictation.ceiling)}. You can carry on in a new part.`}</Line>}
+      {state.offlineStart && <Line tone="muted">You’re offline. Your words will come once you’re connected.</Line>}
+      {actions(<>
+        <Round icon="close" label={paused ? "Discard recording" : "Cancel recording"} onPress={confirmCancel} />
+        {paused ? <Round icon="mic" label="Resume recording" onPress={dictation.resume} /> : <Round icon="pause" label="Pause recording" onPress={dictation.pause} />}
+      </>)}
+    </View>;
+  }
+  if (state.phase === "stopped") return <View style={frame}>
+    <Line live>{`${stopped[state.stopReason ?? "interrupted"]} ${time} kept.`}</Line>
+    {!!state.notice && <Line tone="muted">{noticeCopy[state.notice]}</Line>}
+    {actions(<>
+      <Round icon="trash-outline" label="Discard recording" onPress={confirmCancel} />
+      <Round icon="mic" label="Continue recording" onPress={() => void dictation.start()} />
+    </>)}
+  </View>;
+  if (state.phase === "sending") {
+    const sending = state.sending, waiting = sending?.stage === "waiting", uploading = sending?.stage === "uploading" || !sending,
+      fraction = uploading && sending?.total ? Math.min(1, sending.sent / sending.total) : null,
+      part = sending && sending.parts > 1 ? ` Part ${sending.part} of ${sending.parts}.` : "";
+    const again = Math.max(1, Math.ceil(((sending?.until ?? now) - now) / 1000));
+    return <View style={frame} accessible accessibilityLabel={waiting ? "Håfa Baby is busy. Trying again shortly. Your recording is kept."
+      : uploading ? `Sending your recording.${part}` : `Turning ${speechLength(sending?.seconds ?? total)} into text.${part}`}>
+      <Line live>{waiting ? `Håfa Baby is busy. Trying again in ${again} s… Your recording is kept.`
+        : uploading ? `Sending your recording${fraction !== null ? ` · ${Math.round(fraction * 100)}%` : "…"}`
+        : `Turning ${speechLength(sending?.seconds ?? total)} into text… ${formatElapsed(waited)}`}{part}</Line>
+      <Progress fraction={fraction} reduced={reduced} />
+      {actions(<Round icon="close" label="Stop. Keep the recording" onPress={dictation.cancel} />, false)}
+    </View>;
+  }
+  // failed
+  const failure = state.failure ?? "server";
+  return <View style={frame}>
+    <Line tone="error" live>{failureCopy[failure]}</Line>
+    <View style={row}>
+      <Round icon="trash-outline" label="Discard recording" onPress={confirmCancel} />
+      <View style={{ flex: 1, minWidth: 0 }} />
+      {retryable(failure) && <Pill refTo={done} title="Try again" onPress={dictation.retry} />}
+    </View>
+  </View>;
+}
+
+function NoticeBar({ state, dictation }: { state: DictationState; dictation: Dictation }) {
+  const c = useColors(), notice = state.notice!;
+  return <View style={{ gap: 10, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 24, backgroundColor: c.tile }}>
+    <Line live>{noticeCopy[notice]}</Line>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, justifyContent: "flex-end" }}>
+      <Round icon="close" label="Close" onPress={dictation.dismiss} />
+      {notice === "denied" && <Pill title="Open Settings" onPress={dictation.openSettings} />}
+      {(notice === "no_speech" || notice === "start_failed") && <Pill title="Record again" onPress={() => void dictation.start()} />}
+    </View>
+  </View>;
+}

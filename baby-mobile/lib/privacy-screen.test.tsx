@@ -26,3 +26,10 @@ it.each([[null, false], [1, true]])("with the new Ask at version %s, its words s
   await act(async () => { renderer = create(<Privacy />); });
   expect(words().includes("NEW ASK WORDS")).toBe(shown);
 });
+
+it("says what happens to a mic recording, signed in or out", async () => {
+  account.current = null;
+  await act(async () => { renderer = create(<Privacy />); });
+  expect(words()).toMatch(/when you tap the mic in Ask, your recording is sent to OpenAI only to turn it into text/);
+  expect(words()).toMatch(/doesn’t keep the recording/);
+});

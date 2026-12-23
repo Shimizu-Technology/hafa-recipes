@@ -364,7 +364,9 @@ describe("clearing what's retired", () => {
   it("takes the whole directory when nothing is staying", async () => {
     await clearFiles("owner");
     // Signed out or erased: a smaller photo made but never kept goes too.
-    expect(native.remove.mock.calls).toEqual([["file:///cache/ImageManipulator", { idempotent: true }], [directory("owner"), { idempotent: true }]]);
+    // And every voice recording, with its saved sessions (lib/dictation-files.ts).
+    expect(native.remove.mock.calls).toEqual([["file:///cache/ImageManipulator", { idempotent: true }],
+      ...["dictation/", "ExpoAudio/", "Audio/"].map((dir) => ["file:///cache/" + dir, { idempotent: true }]), [directory("owner"), { idempotent: true }]]);
     native.remove.mockClear();
     // Only what's retired goes while she stays signed in, so a photo she's adding now isn't taken.
     await clearFiles("owner", () => new Set());
@@ -452,8 +454,12 @@ describe("nothing here can relaunch the app", () => {
       }
     };
     ["app", "components", "lib"].forEach(walk);
-    expect(found).toEqual(["lib/files.ts"]);
-    expect(readFileSync(root + "lib/files.ts", "utf8").match(/sessionType: FileSystem\.FileSystemSessionType\.FOREGROUND/g)).toHaveLength(1);
+    expect(found).toEqual(["lib/dictation-native.ts", "lib/files.ts"]);
+    for (const path of found) {
+      const source = readFileSync(root + path, "utf8");
+      expect(source.match(/sessionType: FileSystem\.FileSystemSessionType\.FOREGROUND/g)).toHaveLength(1);
+      expect(source).not.toMatch(/FileSystemSessionType\.BACKGROUND/);
+    }
   });
 });
 

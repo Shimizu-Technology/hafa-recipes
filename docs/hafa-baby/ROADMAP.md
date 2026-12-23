@@ -1131,6 +1131,39 @@ To roll back, turn the flag off: none can start, and any under way can still fin
 stay stored but list at size 0 and don't open, and only the lifecycle rule clears unfinished parts. Leave 078 in place; its
 revert refuses while any video exists.
 
+## Voice typing in Ask (plan, Dec 23)
+
+Tap the mic in Ask, talk for as long as needed, and the words land at the end of what's typed, to read and change
+before sending (Done), or sent in the same tap (Send now). Done is the prominent one, in Send's place, because a
+misheard dose or name is caught in the box rather than after Ask answers it. Recording and transcription live in
+`lib/dictation.ts` (decisions, no native code), `lib/use-dictation.ts` (one text box's hook, reusable for journal
+notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
+
+- **API contract (v2).** `POST /dictation`, multipart `file` (mono AAC .m4a) and `request_id` (UUID), answers
+  `{request_id, text}` with the whole transcript. The server splits, transcribes in parallel and joins one continuous
+  recording; the app never segments. Codes: `ai_consent_required` 403, `dictation_unavailable` 503,
+  `dictation_too_long` 413, `dictation_no_speech` and `dictation_unreadable` 422, `baby_ai_daily_limit` 429, all
+  under `detail.code`. A busy server answers 429 `RATE_LIMITED` with `Retry-After`: the app waits it out and sends
+  the same request again up to three times before saying so. Bootstrap `dictation: {available, max_seconds, max_bytes}`
+  (7200 and 37748736); missing or false shows no mic. `max_seconds` is only a ceiling for a forgotten mic and is
+  never shown as a limit. Bootstrap `ask.max_question_chars` (60000; missing means 4000) and Ask's 120000-byte
+  request guard, which dense emoji can reach first, are read only in `lib/ask-limit.ts`; over either, the words stay
+  and Send waits. Uploads are mono AAC in .m4a, sent as `audio/mp4`.
+- **Takes.** A call, Siri, a microphone change, the lock button, leaving the app or Ask, or the ceiling finalises the
+  take and keeps it; Continue starts another, each with its own `request_id`, and their words are joined in order.
+  Pause keeps the same take. Four minutes of quiet pauses and asks if she's still there. No background audio mode.
+- **Never lost to a failure.** Network, server, timeout, rate and consent failures keep the audio and offer Try again
+  with the same request IDs; only takes without words are resent. Cancel while transcribing keeps the recording.
+  No speech has its own line. Over the question limit, every word stays in the box and Send waits.
+- **Files.** The recorder's files in the app's cache directory (never the App Group), and a small session file with
+  request IDs, paths and lengths, never words (`lib/dictation-files.ts`). A finished, unsent take is offered once to
+  the same account and child on the next Ask screen; any other account or child deletes it. A take still recording
+  when the app was killed can't be read (an .m4a's index is written on stop), so it's deleted and that account is
+  told once. Sign-out and erase delete everything. Upload is a foreground transfer under a short iOS background task,
+  with a timeout that grows with length; the screen stays awake while recording and transcribing.
+- **Operator.** App Store privacy: add Audio Data (collected, used for app functionality, not linked to tracking).
+  Ships in the next native build (expo-audio changes the fingerprint).
+
 ## Older children
 
 A school-age child should have a place for old memories and new milestones,

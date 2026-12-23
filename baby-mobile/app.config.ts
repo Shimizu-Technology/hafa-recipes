@@ -12,6 +12,7 @@ const projectId = "12a0a2fa-0a4e-404e-b0d5-62e737eb859d";
 // Icons and splash come from assets/brand/*.svg.
 const sand = "#F8F3EE";
 const darkGround = "#14110F";
+const microphoneUse = "Håfa Baby uses the microphone only while you’re talking to it in Ask, to turn what you say into text.";
 const config: ExpoConfig = {
   name: "Håfa Baby",
   icon: "./assets/icon.png",
@@ -74,9 +75,12 @@ const config: ExpoConfig = {
       {
         photosPermission: "Choose a photo or video for your private library or journal.",
         cameraPermission: "Capture a photo for your private journal or saved source.",
-        microphonePermission: false,
+        // The picker never records sound; this is the same words as expo-audio's below, so whichever plugin runs last agrees.
+        microphonePermission: microphoneUse,
       },
     ],
+    // Voice typing in Ask. No background modes: a recording stops and is kept when she leaves the app (lib/dictation.ts).
+    ["expo-audio", { microphonePermission: microphoneUse, enableBackgroundPlayback: false, enableBackgroundRecording: false }],
     "expo-document-picker",
     "expo-sharing",
     "expo-notifications",

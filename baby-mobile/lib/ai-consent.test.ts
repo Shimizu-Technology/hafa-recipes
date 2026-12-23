@@ -8,7 +8,7 @@ vi.mock("react-native", () => ({
   } },
 }));
 
-import { AI_CONSENT_BODY, ASK_CONSENT_BODY, acknowledgeAsk, consentCopy, ensureAiConsent, needsAskAcknowledgment } from "./ai-consent";
+import { AI_CONSENT_BODY, ASK_CONSENT_BODY, DICTATION_NOTICE_BODY, acknowledgeAsk, consentCopy, ensureAiConsent, ensureDictationConsent, needsAskAcknowledgment } from "./ai-consent";
 
 function baby(consent: boolean, profileSave = vi.fn(async (value: { ai_consent: boolean }) => ({ ...value }))) {
   const state = { bootstrap: { generation: 3, profile: { ai_consent: consent, display_name: "Kai" } } };
@@ -116,4 +116,36 @@ it("turning AI on while the new Ask is on counts as seeing its words, and not be
   press("Allow processing");
   await plain;
   expect(off.api.profile).toHaveBeenCalledWith(expect.not.objectContaining({ acknowledge_ai_consent_version: expect.anything() }), 3);
+});
+
+it("says plainly in both consents that a mic recording goes to OpenAI to become text and isn't kept", () => {
+  for (const body of [AI_CONSENT_BODY, ASK_CONSENT_BODY, DICTATION_NOTICE_BODY]) {
+    expect(body).toMatch(/recording is sent to OpenAI to turn it into text/);
+    expect(body).toMatch(/doesn't keep the recording/);
+  }
+});
+it("the first mic tap without AI permission asks for it, with the mic in its words, and needs no second note", async () => {
+  const b = baby(false);
+  const result = ensureDictationConsent(b);
+  expect(alert.calls).toHaveLength(1);
+  press("Allow processing");
+  await expect(result).resolves.toBe(true);
+  expect((b.state as { dictationNoticeSeen?: boolean }).dictationNoticeSeen).toBe(true);
+});
+it("someone who agreed before the mic existed sees what happens to a recording once, at the first tap", async () => {
+  const b = baby(true);
+  const first = ensureDictationConsent(b);
+  expect(alert.calls).toHaveLength(1);
+  press("Continue");
+  await expect(first).resolves.toBe(true);
+  expect(b.api.profile).not.toHaveBeenCalled();
+  await expect(ensureDictationConsent(b)).resolves.toBe(true);
+  expect(alert.calls).toHaveLength(1);
+});
+it("Not now records nothing and doesn't start", async () => {
+  const b = baby(true);
+  const result = ensureDictationConsent(b);
+  press("Not now");
+  await expect(result).resolves.toBe(false);
+  expect(b.commit).not.toHaveBeenCalled();
 });

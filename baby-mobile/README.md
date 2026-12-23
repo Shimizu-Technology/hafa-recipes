@@ -384,3 +384,9 @@ The reviewed lockfile SHA-256 is `805e3af41126bea5c4a12065f3c48aed85fdfb19a04c17
 Baby video playback uses Expo Video and needs a new native build. Expo Video adds no transitive dependencies, and the audit finding set matches the previous lock. The native bundle check verifies the SVG CSS path stays out of the app. The existing exceptions expire on January 15, 2027.
 
 The reviewed lockfile SHA-256 is `a7a55fca2d2a66333aea2654e787c13a0a849319fe61bf565c8426cae5ec72bf`.
+
+## expo-audio 57.0.5, expo-keep-awake and expo-asset (2026-12-23)
+
+Voice typing in Ask records with Expo Audio (MIT, the SDK 57 release) and keeps the screen awake while it records or transcribes with Expo Keep Awake, which Expo already shipped as a dependency and is now named directly. expo-asset, also already in the tree under Expo, is named directly because Expo Audio declares it as a peer. Expo Audio has no dependencies of its own and ships no privacy manifest; the microphone isn't a required-reason API. Its config plugin is set with `enableBackgroundPlayback: false` and `enableBackgroundRecording: false`, so the app gains no `UIBackgroundModes` and Android gains no foreground service; the only new permissions are the microphone (`NSMicrophoneUsageDescription`, Android `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS`). It's a native module, so it ships in a new build. A fresh `npm audit --omit=dev` reports the same reviewed advisories and nothing new, zero critical.
+
+The reviewed lockfile SHA-256 is `b3792560a8a0ffe1921399074f178db306497ec44503fb759ffa22602fd9e630`.

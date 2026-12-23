@@ -1,0 +1,138 @@
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
+
+const scope = vi.hoisted(() => ({
+  fontScale: 1, dictation: undefined as unknown as Record<string, unknown>, hook: undefined as unknown as { deliver: (text: string, sendAfter: boolean) => void; canDeliver: boolean; target: string },
+  baby: { state: { bootstrap: { ai_available: true, children: [], profile: { ai_consent: true }, dictation: { available: true, max_seconds: 7200 }, ask: { max_question_chars: 50 } } }, records: [], commit: vi.fn(async () => undefined), sync: vi.fn() },
+  chat: { question: "", messages: [] as { role: string; content: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "",
+    setQuestion: vi.fn(), send: vi.fn(async () => undefined), ask: vi.fn(), startNew: vi.fn(), openHistory: vi.fn(), turn: null as unknown },
+}));
+vi.mock("react-native", () => ({
+  AccessibilityInfo: { setAccessibilityFocus: vi.fn() }, findNodeHandle: () => null,
+  ActivityIndicator: "ActivityIndicator", Linking: { openURL: vi.fn() }, Text: "Text", TextInput: "TextInput", View: "View",
+  useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 800 }),
+}));
+vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: vi.fn() }, useFocusEffect: () => undefined, useLocalSearchParams: () => ({}) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => scope.baby }));
+vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSources: "WebSources" }));
+vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
+vi.mock("../components/ask-working", () => ({ AnswerActions: "AnswerActions", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));
+vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
+vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
+vi.mock("@/lib/chat-citations", () => ({ citationExcerpt: () => "", readableCitations: (text: string) => text }));
+vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
+vi.mock("@/lib/models", () => ({ kindName: {} }));
+vi.mock("@/lib/use-ask-session", () => ({ useAskSession: () => scope.chat }));
+vi.mock("./use-dictation", () => ({ useDictation: (args: typeof scope.hook) => { scope.hook = args; return scope.dictation; } }));
+vi.mock("../components/dictation-bar", () => ({ DictationBar: "DictationBar", MicButton: "MicButton" }));
+vi.mock("../components/tab-stack", () => ({ HeaderIconButton: "HeaderIconButton", HeaderPill: "HeaderPill", HelpButton: "HelpButton", TabActions: ({ action }: { action: React.ReactNode }) => action, headerActions: (node: React.ReactNode) => ({ node }) }));
+vi.mock("@/components/ui", () => ({
+  Button: "Button", Card: "Card", FilterChips: "FilterChips", Copy: "Copy", Grouped: "Grouped",
+  Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Section: "Section",
+  Screen: ({ children, footer, ...props }: { children?: React.ReactNode; footer?: React.ReactNode; [key: string]: unknown }) => React.createElement("Screen", props, children, footer),
+  useToast: () => vi.fn(), fonts: { semibold: "semibold", regular: "regular" }, radii: { notice: 20, bubble: 22 },
+  useColors: () => ({ tile: "tile", accentText: "clay", muted: "muted", surface: "surface", text: "text", action: "cocoa", onAction: "sand" }),
+}));
+import AskScreen from "../components/ask-screen";
+
+let renderer: ReactTestRenderer | undefined;
+const idle = { phase: "idle", takes: [], current: 0, levels: [], nearCeiling: false, sendAfter: false };
+const find = (type: string) => renderer!.root.findAll((n) => (n.type as unknown) === type);
+const send = () => renderer!.root.findAll((n) => n.props.accessibilityLabel === "Send question")[0];
+async function show() { await act(async () => { renderer = create(<AskScreen />); }); }
+beforeEach(() => {
+  vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  scope.dictation = { state: idle, available: true, start: vi.fn() };
+  Object.assign(scope.chat, { question: "", messages: [], busy: false, resolving: false, turn: null, error: "" });
+  scope.chat.setQuestion.mockClear(); scope.chat.send.mockClear();
+});
+afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+
+it("puts the mic beside Send only when bootstrap offers dictation", async () => {
+  await show();
+  expect(find("MicButton")).toHaveLength(1);
+  act(() => renderer!.unmount());
+  scope.dictation = { state: idle, available: false };
+  await show();
+  expect(find("MicButton")).toHaveLength(0);
+  expect(find("TextInput")).toHaveLength(1);
+});
+it("turns the mic off while Ask is answering", async () => {
+  Object.assign(scope.chat, { busy: true, turn: { text: "q", state: "working", started: 0 } });
+  await show();
+  expect(find("MicButton")[0].props.disabled).toBe(true);
+});
+it("adds dictated words after what she typed, and leaves Send to her after Done", async () => {
+  scope.chat.question = "Is this normal?";
+  await show();
+  act(() => scope.hook.deliver("She slept four hours.", false));
+  expect(scope.chat.setQuestion).toHaveBeenCalledWith("Is this normal? She slept four hours.");
+  expect(scope.chat.send).not.toHaveBeenCalled();
+});
+it("Send now sends the joined question in the same tap", async () => {
+  await show();
+  act(() => scope.hook.deliver("When did she last feed?", true));
+  expect(scope.chat.setQuestion).toHaveBeenCalledWith("When did she last feed?");
+  expect(scope.chat.send).toHaveBeenCalledOnce();
+});
+it("over the limit: every word stays, typing isn't capped, Send waits, and the line says by how much", async () => {
+  await show();
+  expect(find("TextInput")[0].props.maxLength).toBe(50);
+  act(() => scope.hook.deliver("x".repeat(80), true));
+  expect(scope.chat.send).not.toHaveBeenCalled();
+  act(() => renderer!.unmount());
+  scope.chat.question = "x".repeat(80);
+  await show();
+  expect(find("TextInput")[0].props.maxLength).toBeUndefined();
+  expect(find("TextInput")[0].props.value).toHaveLength(80);
+  expect(send().props.disabled).toBe(true);
+  expect(find("Copy").map((n) => n.props.children)).toContain("Your question is 80 characters. Ask takes up to 50, so shorten it by 30 to send it. Nothing has been cut.");
+});
+it("a failed question put aside isn't glued to new words", async () => {
+  Object.assign(scope.chat, { question: "old unanswered", turn: { text: "old unanswered", state: "failed", started: 0 } });
+  await show();
+  act(() => scope.hook.deliver("New words.", false));
+  expect(scope.chat.setQuestion).toHaveBeenCalledWith("New words.");
+});
+it("swaps the question row for the recording bar, and locks the chat while a recording is held", async () => {
+  scope.dictation = { state: { ...idle, phase: "recording", takes: [{ requestId: "r", uri: "u", seconds: 0, finalized: false }] }, available: true };
+  await show();
+  expect(find("DictationBar")).toHaveLength(1);
+  expect(find("TextInput")).toHaveLength(0);
+  expect(find("HeaderPill").every((n) => n.props.disabled)).toBe(true);
+  for (const starter of renderer!.root.findAll((n) => typeof n.props.accessibilityLabel === "string" && n.props.accessibilityLabel.startsWith("Ask: ")))
+    expect(starter.props.disabled).toBe(true);
+});
+it("keeps the box for words to land in while the answer for a stopped recording is held", async () => {
+  scope.dictation = { state: { ...idle, phase: "stopped", takes: [{ requestId: "r", uri: "u", seconds: 9, finalized: true }] }, available: true };
+  await show();
+  expect(find("HeaderPill").every((n) => n.props.disabled)).toBe(true);
+  expect(scope.hook.canDeliver).toBe(true);
+});
+it("folds a very long sent question with Show more, and VoiceOver still reads all of it", async () => {
+  const long = "Words ".repeat(200).trim();
+  scope.chat.messages = [{ role: "user", content: long }];
+  await show();
+  const bubble = renderer!.root.findAll((n) => n.props.accessibilityLabel === `You asked: ${long}`);
+  expect(bubble).toHaveLength(1);
+  const text = () => find("Text").find((n) => n.props.children === long)!;
+  expect(text().props.numberOfLines).toBe(10);
+  const more = renderer!.root.findAll((n) => n.props.accessibilityLabel === "Show all of your question")[0];
+  act(() => more.props.onPress());
+  expect(text().props.numberOfLines).toBeUndefined();
+  act(() => renderer!.unmount());
+  scope.chat.messages = [{ role: "user", content: "Short one." }];
+  await show();
+  expect(renderer!.root.findAll((n) => n.props.accessibilityLabel === "Show all of your question")).toHaveLength(0);
+});
+it("Send now holds a question that's over Ask's byte guard, and keeps every emoji", async () => {
+  scope.baby.state.bootstrap.ask.max_question_chars = 60000;
+  try {
+    await show();
+    act(() => scope.hook.deliver("👶".repeat(40000), true));
+    expect(scope.chat.setQuestion).toHaveBeenCalledWith("👶".repeat(40000));
+    expect(scope.chat.send).not.toHaveBeenCalled();
+  } finally { scope.baby.state.bootstrap.ask.max_question_chars = 50; }
+});
