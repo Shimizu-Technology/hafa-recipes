@@ -9,6 +9,8 @@ struct TestFailure: LocalizedError {
 func require(_ condition: Bool, _ message: String) throws {
   if !condition { throw TestFailure(message) }
 }
+/// The app's id for a recording, as JavaScript passes it to `start` (lower case, as `randomUUID` makes it).
+let testSession = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
 /// The microphone: hands out its deliver closure, remembers every start, restart and stop, and holds back `tail` (sound
 /// captured but not yet delivered, as the tap's queue and the converter hold it) until it's stopped.
@@ -144,7 +146,7 @@ func cases() async throws {
   // Rolls at a pause, between buffers: every frame in, one file each, nothing lost or doubled.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(RollPlanner.after + 20, speech)
     try require(rig.heard.rolls.count == 1, "Expected one roll, got \(rig.heard.rolls.count)")
     let fed = Int((RollPlanner.after + 20) * 10) * 2205
@@ -158,13 +160,17 @@ func cases() async throws {
     try require(speech(at) == -44, "Rolled mid-word at \(at)")
     let parts = rig.recorder.stop()
     try require(parts.count == 2 && parts[1].continues && parts[0].sequence < parts[1].sequence, "Parts out of order")
+    // Both parts are named for the session that started them, in upper case, each with its own part id.
+    let prefix = "part-\(testSession.uppercased())-"
+    try require(parts.allSatisfy { $0.name.hasPrefix(prefix) && rig.folder.url(named: $0.name) != nil }, "A part isn't named for its session: \(parts.map(\.name))")
+    try require(parts[0].name != parts[1].name, "Two parts share a name")
     try require(abs(parts.reduce(0) { $0 + $1.seconds } - (RollPlanner.after + 20)) < 0.01, "The seconds don't add up")
   }
 
   // Steady noise, no pause: rolls at the forced point.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(RollPlanner.force - 1) { _ in -30 }
     try require(rig.heard.rolls.isEmpty, "Rolled in steady noise before the forced point")
     rig.talk(2) { _ in -30 }
@@ -174,7 +180,7 @@ func cases() async throws {
   // A call: finalised and kept. Its end never starts the microphone again.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(5)
     rig.recorder.handle(.interruptionBegan)
     try require(rig.recorder.state == .idle && rig.input.stops == 1, "A call didn't stop the microphone")
@@ -187,7 +193,7 @@ func cases() async throws {
   // Paused, a call and its end change nothing: paused stays paused.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(3)
     let paused = rig.recorder.pause()
     try require(paused.count == 1 && rig.files[0].closed && rig.input.stops == 1, "Pause didn't stop and write out the part")
@@ -205,7 +211,7 @@ func cases() async throws {
   // A pause with nothing new leaves no empty file behind.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(1)
     rig.recorder.pause()
     try rig.recorder.resume()
@@ -216,12 +222,12 @@ func cases() async throws {
   // Buffers from before a stop, or from an earlier start, never land.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     let first = rig.input.deliver
     rig.talk(1)
     rig.recorder.stop()
     first?(DictationBuffer(frames: 2205, sampleRate: 22050, db: -20, payload: nil))
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     first?(DictationBuffer(frames: 2205, sampleRate: 22050, db: -20, payload: nil))
     try require(rig.written == 10 * 2205, "A late buffer was written: \(rig.written)")
   }
@@ -229,7 +235,7 @@ func cases() async throws {
   // A microphone that stops sending sound at the hardware is stopped and kept.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(2)
     rig.now += 1.0
     rig.recorder.check()
@@ -242,7 +248,7 @@ func cases() async throws {
   // A route change: ignored while the start settles, stops and keeps after.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.recorder.handle(.routeChanged)
     try require(rig.recorder.state == .recording, "The start's own route change stopped it")
     rig.talk(2)
@@ -254,7 +260,7 @@ func cases() async throws {
   // said so far kept. Never twice, never after the first second, and never for a recording already paused or stopped.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(0.3)
     rig.recorder.handle(.configurationChanged)
     try require(rig.recorder.state == .recording && rig.input.restarts == 1 && rig.input.starts == 1, "The Bluetooth start wasn't rebuilt once")
@@ -269,14 +275,14 @@ func cases() async throws {
   }
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.recorder.handle(.configurationChanged)
     rig.recorder.handle(.configurationChanged)
     try require(rig.input.restarts == 1 && rig.heard.stops.first?.0 == .route, "A second change in the first second was rebuilt again")
   }
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(0.2)
     rig.input.restartFails = true
     rig.recorder.handle(.configurationChanged)
@@ -284,7 +290,7 @@ func cases() async throws {
   }
   for first in [DictationSystemEvent.interruptionBegan, .background] {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(0.2)
     rig.recorder.handle(first)
     rig.recorder.handle(.configurationChanged)
@@ -292,14 +298,14 @@ func cases() async throws {
   }
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(0.2)
     rig.recorder.pause()
     rig.recorder.handle(.configurationChanged)
     try require(rig.input.restarts == 0 && rig.recorder.state == .paused, "Pause didn't beat the rebuild")
     _ = rig.recorder.stop()
     rig.recorder.handle(.configurationChanged)
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.recorder.discard()
     rig.recorder.handle(.configurationChanged)
     try require(rig.input.restarts == 0 && rig.recorder.state == .idle, "Stop or discard didn't beat the rebuild")
@@ -308,7 +314,7 @@ func cases() async throws {
   // The last word: sound already captured when she taps Pause or Done goes into the part. Discard drops it.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(2)
     let word = DictationBuffer(frames: 6615, sampleRate: 22050, db: -20, payload: nil)
     rig.input.tail = [word]
@@ -319,7 +325,7 @@ func cases() async throws {
     rig.input.tail = [word, word]
     let parts = rig.recorder.stop()
     try require(abs(parts[1].seconds - 1.6) < 0.001, "Done cut off the last word")
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(1)
     let before = rig.written
     rig.input.tail = [word]
@@ -329,7 +335,7 @@ func cases() async throws {
   // A call or locking the phone keeps the last word too.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(1)
     rig.input.tail = [DictationBuffer(frames: 2205, sampleRate: 22050, db: -20, payload: nil)]
     rig.recorder.handle(.interruptionBegan)
@@ -340,7 +346,7 @@ func cases() async throws {
   // has while there's still room to write it out.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(3)
     rig.free = DictationFolder.continueFree - 1
     rig.recorder.check()
@@ -351,7 +357,7 @@ func cases() async throws {
   }
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(RollPlanner.after - 1, speech)
     rig.free = DictationFolder.continueFree - 1
     rig.talk(10, speech)
@@ -360,7 +366,7 @@ func cases() async throws {
   // A part that didn't finalise is never handed back as good, and its file goes.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(2)
     rig.files[0].completes = false
     let parts = rig.recorder.stop()
@@ -371,7 +377,7 @@ func cases() async throws {
   // reported twice. First the only part, then the second after a good roll.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(5, speech)
     rig.files[0].completes = false
     rig.talk(RollPlanner.force, speech)
@@ -382,7 +388,7 @@ func cases() async throws {
   }
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(RollPlanner.after + 20, speech)
     try require(rig.heard.rolls.count == 1 && rig.files.count == 2, "Expected one good roll first")
     rig.files[1].completes = false
@@ -395,7 +401,7 @@ func cases() async throws {
   // Disk full at a roll whose part won't finalise: the stop says disk.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(5, speech)
     rig.files[0].completes = false
     rig.talk(RollPlanner.after - 5, speech)
@@ -406,7 +412,7 @@ func cases() async throws {
   // The first part of a recording never continues another, even after an empty first stretch.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.recorder.pause()
     try rig.recorder.resume()
     rig.talk(1)
@@ -449,7 +455,7 @@ func cases() async throws {
   // Media services reset and backgrounding stop and keep.
   for (event, reason) in [(DictationSystemEvent.mediaReset, DictationStopReason.reset), (.background, .background)] {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(2)
     rig.recorder.handle(event)
     try require(rig.heard.stops.first?.0 == reason && rig.files[0].closed, "\(event) didn't stop and keep")
@@ -458,7 +464,7 @@ func cases() async throws {
   // A write that fails stops and keeps what was written, with room left: an error, not a full phone.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(2)
     rig.files[0].fails = true
     rig.talk(0.1)
@@ -468,7 +474,7 @@ func cases() async throws {
   // The same failed write on a phone that's full says so: the write decides, before any look at free space.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(2)
     rig.files[0].fails = true
     rig.free = 1
@@ -483,26 +489,26 @@ func cases() async throws {
   do {
     let rig = try Rig()
     rig.input.fails = true
-    do { try rig.recorder.start(); throw TestFailure("Started without a microphone") } catch DictationFailure.startFailed {}
+    do { try rig.recorder.start(session: testSession); throw TestFailure("Started without a microphone") } catch DictationFailure.startFailed {}
     try require(rig.onDisk.isEmpty && rig.recorder.state == .idle, "A failed start left a file or a state")
     rig.input.fails = false
     rig.free = 1
-    do { try rig.recorder.start(); throw TestFailure("Started on a full phone") } catch DictationFailure.diskFull {}
+    do { try rig.recorder.start(session: testSession); throw TestFailure("Started on a full phone") } catch DictationFailure.diskFull {}
     try require(rig.onDisk.isEmpty, "A full phone got a file")
   }
 
   // A second start while recording is refused, not a second microphone.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
-    do { try rig.recorder.start(); throw TestFailure("Started twice") } catch DictationFailure.busy {}
+    try rig.recorder.start(session: testSession)
+    do { try rig.recorder.start(session: testSession); throw TestFailure("Started twice") } catch DictationFailure.busy {}
     try require(rig.input.starts == 1, "Two microphones")
   }
 
   // Discard deletes every file of the recording, the open one included.
   do {
     let rig = try Rig()
-    try rig.recorder.start()
+    try rig.recorder.start(session: testSession)
     rig.talk(RollPlanner.after + 5, speech)
     try require(rig.onDisk.count == 2, "Expected two parts on disk")
     rig.recorder.discard()
@@ -513,12 +519,19 @@ func cases() async throws {
   // MARK: files
   do {
     let rig = try Rig()
-    let good = rig.folder.newPart().lastPathComponent
+    let good = rig.folder.newPart(session: testSession).lastPathComponent
     try require(rig.folder.url(named: good) != nil, "Refused its own name")
-    for bad in ["../secrets", "part-x.m4a", "/etc/passwd", "part-\(UUID().uuidString).m4a/../../x"] {
-      try require(rig.folder.url(named: bad) == nil, "Accepted \(bad)")
+    for bad in ["../secrets", "part-x.m4a", "/etc/passwd", "part-\(UUID().uuidString).m4a/../../x", "part-\(UUID().uuidString).m4a",
+                good + "\n", "\n" + good, good.lowercased(), "part-\(UUID().uuidString)-\(UUID().uuidString)-\(UUID().uuidString).m4a"] {
+      try require(rig.folder.url(named: bad) == nil, "Accepted \(bad.debugDescription)")
     }
-    let keep = rig.folder.newPart(), stray = rig.folder.newPart(), uploading = rig.folder.newPart(),
+    // A session id that isn't a UUID never names a part, and a start with one is refused.
+    for bad in ["", "not-a-uuid", testSession + "\n", "../\(testSession)", String(testSession.dropLast())] {
+      try require(DictationFolder.sessionName(bad) == nil, "Took \(bad.debugDescription) for a session id")
+    }
+    do { try rig.recorder.start(session: "id-1"); throw TestFailure("Started with a session that isn't a UUID") } catch DictationFailure.invalidSession {}
+    try require(rig.recorder.state == .idle && rig.input.starts == 0, "A refused start touched the microphone")
+    let keep = rig.folder.newPart(session: testSession), stray = rig.folder.newPart(session: testSession), uploading = rig.folder.newPart(session: testSession),
       body = rig.folder.uploads.appendingPathComponent("a.body"), sending = rig.folder.uploads.appendingPathComponent("b.body")
     for url in [keep, stray, uploading, body, sending] { FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8)) }
     rig.folder.reserve([uploading.lastPathComponent, "b.body"])
@@ -546,12 +559,12 @@ func cases() async throws {
     try folder.writeIndex("s1.json", "{\"v\":3,\"id\":\"s1\"}")
     try require(try folder.listIndex() == ["s1.json", "s2.json"], "The index didn't list what was written")
     try require(try folder.readIndex("s1.json") == "{\"v\":3,\"id\":\"s1\"}", "A rewrite didn't replace the file whole")
-    for bad in ["../x.json", "s1", "s1.json/../../x.json", "", "a b.json", "/etc/passwd"] {
+    for bad in ["../x.json", "s1", "s1.json\n", "s1.json/../../x.json", "", "a b.json", "/etc/passwd"] {
       do { _ = try folder.readIndex(bad); throw TestFailure("Read \(bad)") } catch DictationFolder.IndexError.invalidName {}
       do { try folder.writeIndex(bad, "x"); throw TestFailure("Wrote \(bad)") } catch DictationFolder.IndexError.invalidName {}
     }
     // A sweep of the parts leaves the index alone; a remove of one, or of a file that's gone, is fine.
-    let part = folder.newPart()
+    let part = folder.newPart(session: testSession)
     FileManager.default.createFile(atPath: part.path, contents: Data("x".utf8))
     folder.sweep(keep: [])
     try require(try folder.listIndex().count == 2 && !FileManager.default.fileExists(atPath: part.path), "A sweep took the index, or kept a stray part")
@@ -584,7 +597,7 @@ func cases() async throws {
   // MARK: upload
   do {
     let rig = try Rig()
-    let part = rig.folder.newPart()
+    let part = rig.folder.newPart(session: testSession)
     let audio = Data((0..<(300 * 1024)).map { UInt8($0 % 251) })
     try audio.write(to: part)
     let body = rig.folder.uploads.appendingPathComponent("test.body")
@@ -686,7 +699,7 @@ func cases() async throws {
   // Cancel while the body is still being written (Cancel, sign-out): it stops there, nothing goes, nothing stays.
   do {
     let rig = try Rig()
-    let part = rig.folder.newPart()
+    let part = rig.folder.newPart(session: testSession)
     try Data(count: 1024 * 1024).write(to: part)
     let uploader = DictationUploader(folder: rig.folder, protocols: [StubServer.self])
     var chunks = 0
@@ -708,7 +721,7 @@ func cases() async throws {
   // and leaves nothing behind.
   do {
     let rig = try Rig()
-    let part = rig.folder.newPart()
+    let part = rig.folder.newPart(session: testSession)
     try Data("audio".utf8).write(to: part)
     rig.folder.reserve([part.lastPathComponent])
     rig.folder.wipe()
@@ -727,7 +740,7 @@ func cases() async throws {
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let folder = DictationFolder(root: root)
-    let part = folder.newPart()
+    let part = folder.newPart(session: testSession)
     try Data("audio".utf8).write(to: part)
     StubServer.reply = (200, "{}", [:])
     let reply = try await DictationUploader(folder: folder, protocols: [StubServer.self]).upload(
@@ -758,7 +771,7 @@ func cases() async throws {
     }
     try require(DictationUploader.allowed(URL(string: "https://api.example/x")!, development: false), "A release build refused HTTPS")
     let rig = try Rig()
-    let part = rig.folder.newPart()
+    let part = rig.folder.newPart(session: testSession)
     try Data("audio".utf8).write(to: part)
     let uploader = DictationUploader(folder: rig.folder, protocols: [StubServer.self])
     do {
@@ -777,7 +790,7 @@ func cases() async throws {
   // The time limit against an answer or a Cancel: whichever comes first wins, and the timer goes when the request ends.
   do {
     let rig = try Rig()
-    let part = rig.folder.newPart()
+    let part = rig.folder.newPart(session: testSession)
     try Data("audio".utf8).write(to: part)
     final class Timers: @unchecked Sendable { var fire: [@Sendable () -> Void] = []; var stopped = 0 }
     let timers = Timers()
