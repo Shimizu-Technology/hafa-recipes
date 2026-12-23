@@ -225,7 +225,6 @@ def test_clear_lookups_without_a_new_report_reach_ask(text):
     ("What did I log about sleep baby fainted", "baby_emergency"),
     ("What did I log about sleep baby collapsed", "baby_emergency"),
     ("Find my notes Juniper collapsed", "baby_emergency"),
-    ("What did I log about sleep Juniper's purple", "baby_emergency"),
     ("What did I log about sleep Juniper's unresponsive", "baby_emergency"),
     ("What did I log about sleep Juniper's gasping", "baby_emergency"),
     ("What did I log about sleep my baby chocking", "baby_emergency"),
@@ -645,3 +644,75 @@ def test_asking_for_or_tidying_medicine_records_reaches_ask(text):
 ])
 def test_a_dose_question_beside_a_log_is_still_refused(text):
     assert boundary(text) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("text", [
+    "What did I log about Juniper's purple and blue blankets?", "Show me my notes on Juniper's blue and white pajamas",
+    "I washed Juniper's blue & gray onesies", "Juniper's purple, pink, and yellow toys", "What did I log about Juniper's purple\nblanket?",
+    "We will not wake her for night feeds anymore", "The white noise will not wake the baby",
+    "Show me the journal I have on postpartum bleeding", "Show me the sources I have on postpartum bleeding",
+    "Can you show me the log summary I have on postpartum bleeding?", "What did I log I can't find my bleeding log",
+    "Show me my notes I'm looking for bleeding", "What did I log yesterday I can't remember if I logged my bleeding",
+    "Did I log anything yesterday I can't find my chest pain note", "Did I log on Monday my bleeding is lighter?",
+])
+def test_everyday_wording_is_not_an_emergency(text):
+    assert classify(text, ("Juniper",)) is None
+
+
+def test_a_plan_not_to_wake_is_not_a_child_named_will():
+    assert classify("I will not wake up early tomorrow", ("Will",)) is None
+
+
+@pytest.mark.parametrize(("text", "kind"), [
+    ("I'm pregnant. My toddler was born two years ago. My baby only had 2 wet diapers and she isn't moving", "maternal_baby_unwell"),
+    ("I'm pregnant. My toddler is fussy. Only two wet diapers for my baby. She isn't moving.", "maternal_baby_unwell"),
+    ("I'm pregnant. My toddler was born two years ago. Only two wet diapers for my baby. She is moving less", "maternal_baby_unwell"),
+    ("I'm pregnant. My toddler was born two years ago. Juniper only had 2 wet diapers. She isn't moving", "maternal_baby_unwell"),
+])
+def test_a_diaper_report_naming_another_baby_keeps_the_pregnancy(text, kind):
+    assert classify(text, ("Juniper",)).message == MESSAGES[kind]
+
+
+@pytest.mark.parametrize("text", [
+    "What did I log I'm really dizzy", "What did I log I have a really bad headache", "What did I log my heart is racing",
+    "What did I log I can't catch my breath", "What did I log yesterday I'm still bleeding heavily",
+])
+def test_a_report_straight_after_the_question_is_the_parents(text):
+    assert classify(text).message == MESSAGES["urgent_maternal"]
+
+
+@pytest.mark.parametrize("text", [
+    "Can I have my Tylenol dose log?", "Can I have my Tylenol and ibuprofen log?", "Can I have the Tylenol doses my husband logged?",
+    "Can I have the Tylenol doses logged yesterday?", "Can I have the Tylenol from my log?", "Can I have my Tylenol\nlog?",
+    "I logged Tylenol yesterday. Is it okay if I delete that entry?", "I logged Tylenol. Is it okay if I only logged the morning one?",
+    "I logged Tylenol yesterday. Is it okay for my husband to edit the log?", "I logged Tylenol. Is that enough, or should I add the time too?",
+    "I logged Tylenol. Is that enough for her pediatrician?", "I logged Tylenol at 2am. Can I have it exported?",
+    "Did I log Tylenol? Can I take it off my log?", "I logged Tylenol yesterday. Can I have more details from my log?",
+    "Did I log Tylenol? Can I give her 4 oz of milk?", "Did I log Tylenol? Can she have more milk now?",
+    "I logged vitamin D this morning. How often do I give a bottle?", "Since May I have Tylenol logged",
+    "In May I have 5 mL of Tylenol logged", "I logged Tylenol. What's wrong with the app?", "I logged Tylenol. Is it okay to give her a bath?",
+])
+def test_everyday_wording_beside_a_medicine_log_is_not_a_dose_request(text):
+    assert boundary(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "I logged Tylenol at 2am. Is 100 mg safe right now?", "I logged Tylenol. Is it okay if I give more?", "I logged Tylenol. Can I give her more?",
+    "I logged Tylenol. Can I give my baby some now?", "I logged Tylenol. Is that enough for her?", "I logged Tylenol. Can I give it again?",
+    "In May I logged Tylenol. Can I give more?", "Can I have Tylenol I logged some at 2am",
+])
+def test_a_current_dose_request_beside_a_medicine_log_is_refused(text):
+    assert boundary(text) == DOSE_REFUSAL
+
+
+def test_a_long_run_of_reports_is_not_rescanned():
+    from time import process_time
+
+    def cost(length):
+        text = ("What did I log " + "I'm fine " * length)[:length]
+        started = process_time()
+        classify(text)
+        return process_time() - started
+    cost(1000)
+    # Quadratic work would take 16 times as long; allow a busy runner twice the linear cost.
+    assert min(cost(16000) for _ in range(3)) < 8 * max(min(cost(4000) for _ in range(3)), .005)

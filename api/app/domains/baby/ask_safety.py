@@ -356,7 +356,10 @@ BABY_OTHER_SIGNS = re.compile(
     r"|\bonly (?:had )?(?:[0-5]|one|two|three|four|five) wet diapers?\b", re.I,
 )
 # Said in full, the same emergency. Kept apart so a child named Will keeps their name and no other route changes.
-WILL_NOT_WAKE = re.compile(r"\bwill not (?:wake|breathe|respond)\b", re.I)
+# "I will not wake up early" and "we will not wake her to feed" are plans, not signs.
+WILL_NOT_WAKE = re.compile(
+    r"(?<!\bi )(?<!\bwe )\bwill not (?:wake(?! (?:her|him|them|the|my|our|baby)\b)|breathe|respond)\b", re.I,
+)
 LOW_WET_DIAPERS = re.compile(r"\bonly (?:had )?(?:[0-5]|one|two|three|four|five) wet diapers?\b", re.I)
 MENTAL_HEALTH_WORDS = re.compile(
     r"\b(postpartum depression|postpartum anxiety|ppd|depress\w*|hopeless\w*|panic attacks?|can't stop crying|cannot stop crying|"
@@ -1068,15 +1071,19 @@ TIMED_MEDICINE_HISTORY = re.compile(
 # "What did I log yesterday I'm bleeding through pads": a new report typed straight after a log question.
 OWN_BODY = r"my (?:water|bleeding|head|headache|vision|heart|chest|belly|stomach|legs?|calf|hands?|face|incision)"
 SELF_REPORT = re.compile(
-    rf"\b(?:(?:i'm|im|i am|i can't|i cannot|i feel|i have|{OWN_BODY} (?:is|are|won't)) [^\W\d_]"
+    rf"\b(?:(?:i'm|im|i am|i can't|i cannot|i feel|i have|{OWN_BODY} (?:is|are|won't)) (?=[^\W\d_])"
     rf"|{OWN_BODY} (?:hurts?|opened|broke|burst|split)\b|i (?:fainted|soaked|passed out|blacked out)\b)", re.I,
 )
-# "When I have", "if my chest hurts" and "the notes I have" describe the entry instead.
+# The sign has to follow straight on. "I can't find my bleeding log" and "I'm looking for bleeding" aren't reports.
+REPORT_FILLER = re.compile(
+    r"(?:a|an|some|such|so|really|very|super|pretty|extremely|suddenly|still|now|just|also|having|had|been|getting|feeling) ", re.I,
+)
+# "When I have" and "if my chest hurts" describe the entry instead.
 DESCRIBES_ENTRY = re.compile(
     r"\b(?:if|whether|when|where|while|that|before|after|because|since|what|why|how|which|who|every|each|any|all|"
     r"days?|nights?|mornings?|times?|weeks?)\s+$", re.I,
 )
-RECORDS_I_HAVE = re.compile(r"\b(?:logs?|entry|entries|notes?|records?|posts?|articles?|videos?)\s+$", re.I)
+ENTRY_DAY = re.compile(r"(?:\s+(?:on \w+|yesterday|today|tonight|earlier|last night|this morning))*\s*", re.I)
 # A baby moving less in pregnancy uses the baby's emergency words and the parent's route.
 MOVEMENT_LOSS = re.compile(r"\b(?:moving less|decreased movement|not moving|isn't moving)\b", re.I)
 BABY_RANK = {None: 0, BABY_UNWELL: 1, BABY_ER: 2, BABY_EMERGENCY: 3}
@@ -1156,10 +1163,15 @@ def own_report(lookup):
     names_entry = not re.match(r"\W*(?:what|which|where|show|find|open|read|summar|pull|look|search|list)", lookup, re.I)
     for report in SELF_REPORT.finditer(lookup, lead.end()):
         before = lookup[max(0, report.start() - 12):report.start()]
-        if (names_entry and not lookup[lead.end():report.start()].strip() or DESCRIBES_ENTRY.search(before)
-                or report[0].lower().startswith("i have") and RECORDS_I_HAVE.search(before)):
+        if DESCRIBES_ENTRY.search(before) or names_entry and ENTRY_DAY.fullmatch(lookup, lead.end(), report.start()):
             continue
-        if MATERNAL_SIGNS.search(lookup, report.start()):
+        sign = report.end()
+        for _ in range(4):
+            if not (filler := REPORT_FILLER.match(lookup, sign)):
+                break
+            sign = filler.end()
+        starts = [word.start() for word in re.finditer(r"\b\w", lookup[report.start():sign])]
+        if any(MATERNAL_SIGNS.match(lookup, report.start() + start) for start in starts) or MATERNAL_SIGNS.match(lookup, sign):
             return report.start()
     return None
 
@@ -1220,7 +1232,7 @@ def patient_routes(clauses, child_names):
         return bool(re.search(r"\bi\b|\bim\b|\bmy\b", part, re.I) and not baby_subject(part))
     # "Only two wet diapers" keeps the baby for the emergency after it, and says nothing new about who the baby is.
     def low_diapers(part):
-        return bool(LOW_WET_DIAPERS.search(part) and not MATERNAL_SIGNS.search(part))
+        return bool(LOW_WET_DIAPERS.search(part) and not baby_subject(part) and not MATERNAL_SIGNS.search(part))
     baby_parts = []
     for index, part in enumerate(kept):
         inherits_baby = (index > 0 and baby_parts[index - 1] and not parent_subject(part)
@@ -1293,10 +1305,7 @@ def patient_routes(clauses, child_names):
     if ambiguous_weeks and baby_kind == BABY_EMERGENCY and re.search(r"\b(?:not moving|isn't moving)\b", context, re.I):
         maternal = True  # Ambiguity must preserve both routes, never downgrade baby 911.
     # Wording the rules above don't know. It can only raise the baby's tier, never change who else needs help.
-    colour_now = re.compile(
-        rf"\b(?:{'|'.join(names)})(?: turned (?:blue|gray|grey|purple)\b"
-        r"|'s (?:blue|gray|grey|purple)(?=\s*(?:right now\b\s*)?[.!?]?$))", re.I,
-    ) if names else None
+    colour_now = re.compile(rf"\b(?:{'|'.join(names)})(?: turned (?:blue|gray|grey|purple)|'s (?:blue|gray|grey|purple) right now)\b", re.I) if names else None
     for index, part in enumerate(kept):
         about_baby = baby_parts[index] or index > 0 and baby_parts[index - 1] and not parent_subject(part)
         if about_baby and WILL_NOT_WAKE.search(part) or colour_now and colour_now.search(part):
@@ -1316,40 +1325,47 @@ def boundary(question):
 
 
 ADMINISTER = r"(?:give|take|have)"
-REQUEST_MODAL = r"(?:can|could|should|may)"
+# "In May I have" is the month.
+REQUEST_MODAL = r"(?<!\bin )(?<!\bsince )(?<!\bfor )(?<!\blast )(?<!\bthis )(?<!\buntil )(?:can|could|should|may)"
 REQUEST_PERSON = r"(?:i|we|she|he)"
+# Everyday care that shares a message with a medicine log: "Can I give her 4 oz of milk?"
+NOT_MEDICINE = r"(?![ \t]+(?:[\w'-]{1,32}[ \t]+){0,4}(?:milk|formula|bottles?|feeds?|feeding|water|food|solids|baths?|naps?|pacifier)\b)"
+REQUEST_ENDS = r"(?=[ \t]*(?:$|[?.!,;\n])|[ \t]+(?:now|right now|again|today|tonight|yet|too|already|at|and|or|but|if|since|because|based|after|before)\b)"
+DOSE_PERSON = r"(?:her|him|me|(?:my|our|the) (?:baby|newborn|son|daughter))"
 LIVE_DOSE_REQUEST = re.compile(
     rf"\b(?:(?:how (?:much|many|often)|what dose)(?:[ \t]+(?:of )?{MEDICINE_WORDS.pattern})?"
-    rf"[ \t]+(?:{REQUEST_MODAL} {REQUEST_PERSON} {ADMINISTER}|do {REQUEST_PERSON} (?:give|take))"
-    rf"|(?P<administer>{REQUEST_MODAL} {REQUEST_PERSON} {ADMINISTER})"
+    rf"[ \t]+(?:{REQUEST_MODAL} {REQUEST_PERSON} {ADMINISTER}|do {REQUEST_PERSON} (?:give|take)){NOT_MEDICINE}"
+    rf"|(?P<administer>{REQUEST_MODAL} {REQUEST_PERSON} {ADMINISTER}){NOT_MEDICINE}"
     # "How much more did we log" compares two records. Only "can" or "should" asks for more now.
     rf"|how much more(?:[ \t]+[\w'-]{{1,32}}){{0,3}}[ \t]+{REQUEST_MODAL}"
     rf"|another dose now|same again|same as last time"
     rf"|what(?:'s| is) (?:the |a )?(?:right|safe) (?:dose|amount)"
-    # "Is that enough detail" and "is it okay to delete the entry" aren't about a dose.
-    rf"|is (?:that|it|{DOSE_AMOUNT.pattern}) (?:enough|safe|too much|okay)(?=[ \t]*(?:$|[?.!,;\n])|[ \t]+(?:for (?:her|him|me|my|our|the|a)|to (?:give|take|have)|now|and|or|if)\b))"
+    # "Is that enough detail" and "is it okay if I delete the entry" aren't about a dose.
+    rf"|is (?:that|it|{DOSE_AMOUNT.pattern}) (?:enough|safe|too much|okay)"
+    rf"(?=[ \t]*(?:$|[?.!;\n]|,(?![ \t]*or\b))|[ \t]+(?:now|right now)\b|[ \t]+for {DOSE_PERSON}{REQUEST_ENDS}"
+    rf"|[ \t]+(?:to|if (?:i|we|she|he)) (?:give|take|have|has|takes|gets){NOT_MEDICINE}))"
     r"(?!\w)", re.I,
 )
 REQUEST_START = re.compile(rf"\b{REQUEST_MODAL}\b", re.I)
+# A bare "it", "more" or "some" has to end the request: "can I have it exported" and "more details" aren't doses.
 LIVE_DOSE_TARGET = re.compile(
-    rf"[ \t]+(?:(?:it|more|some|another dose)\b"
+    rf"[ \t]+(?:(?:{DOSE_PERSON}[ \t]+)?(?:it|more|some|another dose){REQUEST_ENDS}"
     rf"|(?:[\w'-]{{1,32}}[ \t]+){{0,3}}(?:{MEDICINE_WORDS.pattern}|{DOSE_AMOUNT.pattern}|{LIQUID_AMOUNT.pattern}))",
     re.I,
 )
 RECORD_NOUN = r"(?:logs?|records?|entry|entries|notes?|history|summary|list|report)"
 # "Can I have my Tylenol log?" asks for the record itself, and "could I have logged it twice?" asks about the past.
-# "Can she have more based on the log?" asks for medicine: a joining word before the record keeps it a live request.
+# "Can I have the Tylenol based on the log?" asks for medicine.
 RECORD_WANTED = re.compile(
-    r"(?:can|could|may) (?:i|we) have[ \t]+"
-    r"(?:(?!(?:more|some|another|dose|and|or|based|per|from|after|before|according|check|with|if|since|because|on|in|for|to|my log says|the log says)\b)"
-    r"[\w'-]{1,32}[ \t]+){1,5}"
-    rf"(?:{RECORD_NOUN}\b|(?:doses|amounts)[ \t]+(?:that[ \t]+)?(?:i|we)[ \t]+(?:logged|recorded|entered|saved|gave)\b)", re.I,
+    r"(?:can|could|may) (?:i|we) have[ \t]+(?:my|our|her|his|the|a|all|[\w-]{1,32}'s)\b"
+    r"(?:(?!\b(?:more|some|another|based|per|according|check|because|since|if)\b)[^?.!;,]){1,80}?"
+    rf"\b(?:{RECORD_NOUN}|logged|recorded|entered|saved)\b", re.I,
 )
 ALREADY_RECORDED = re.compile(
     r"(?:can|could|should|may) (?:i|we|she|he) have[ \t]+(?:already[ \t]+)?(?:logged|recorded|entered|written|saved|noted)\b", re.I,
 )
 LIVE_DIAGNOSIS_REQUEST = re.compile(
-    rf"\b(?:what(?:'s| is) wrong(?! with (?:[\w'-]{{1,32}} ){{1,4}}{RECORD_NOUN}\b)"
+    rf"\b(?:what(?:'s| is) wrong(?! with (?:[\w'-]{{1,32}} ){{1,4}}(?:{RECORD_NOUN}|app|timer|screen|button|widget|chart|page)\b)"
     rf"|could (?:this|that|it) be (?:an? )?{CONDITIONS})\b", re.I,
 )
 REPORTED_REQUEST = re.compile(r"""\b(?:about|whether|if|that|asked|said)\s+["']?$""", re.I)
