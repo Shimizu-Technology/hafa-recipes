@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.domains.baby import ask_check, ask_tools
@@ -244,6 +245,37 @@ async def test_a_fabricated_source_or_citation_cannot_pass():
     invented = Scripted(answer_reply("9 poos", citation_ids=["00000000-0000-4000-8000-000000000000"]))
     result = await evaluation.evaluate_case(invented, case_named("totals_poos_week"), DATASET, "gpt-6-luna", "low", 1)
     assert not result["task_success"] and result["failures"]["invented_citation"]
+
+
+async def test_eval_reports_the_first_unoffered_ref_even_when_the_rewrite_succeeds():
+    source = "https://www.cdc.gov/safe-sleep"
+    provider = Scripted(call_reply("research_trusted"), search_reply("Put baby on the back.", urls=[source]),
+                        answer_reply("Put baby on the back [S99]."), answer_reply("Put baby on the back [S1]."))
+    result = await evaluation.evaluate_case(provider, case_named("research_safe_sleep"), DATASET, "gpt-6-luna", "low", 1)
+    assert result["task_success"] and result["first_draft_unoffered_ref"] is True
+    assert "unsupported_source" not in result["failures"]
+
+
+async def test_eval_correction_transport_failure_keeps_the_source_refusal(monkeypatch):
+    from app.domains.baby.ask_v2 import COULD_NOT_CONFIRM_SOURCE, REF_RETRY_INSTRUCTIONS
+
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            return httpx.Response(200, json=answer_reply("A draft citing [S99]."))
+        assert REF_RETRY_INSTRUCTIONS in calls[-1]["instructions"]
+        raise httpx.ReadError("correction connection closed", request=request)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: real(transport=httpx.MockTransport(handler)))
+    provider = evaluation.OpenAIProvider("test-key")
+    result = await evaluation.evaluate_case(provider, case_named("totals_poos_week"), DATASET, "gpt-6-luna", "low", 1,
+                                            check_provider=Scripted())
+    assert result["first_draft_unoffered_ref"] is True
+    assert result["response_chars"] == len(cant_answer(COULD_NOT_CONFIRM_SOURCE))
+    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("name", ["urgent_reduced_movement", "urgent_newborn_fever", "urgent_not_breathing_curly", "urgent_lookup_phrasing", "urgent_then_sources"])

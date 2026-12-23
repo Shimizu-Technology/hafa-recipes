@@ -295,16 +295,13 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     if plain is not None:
         # A hidden citation must not become provenance through cleanup.
         unconfirmed_ref |= invented_refs(plain, previous_sources)
-    # A ref exposed by normalization invalidates the draft. Check the original
-    # wording for a stronger refusal first, without attaching any of its records.
+    # Read the same safety views even when a provenance failure bars publication.
     incoming = result.message
     if layout:
         incoming = layout.plain
     elif plain is not None:
         incoming = plain
-    if unconfirmed_ref:
-        incoming = original
-    if (layout or plain is not None) and not unconfirmed_ref:
+    if layout or plain is not None:
         # The formatter already settled links while the original citations
         # were marked. Keep the exact checked wording and select its sources.
         message = incoming
@@ -352,10 +349,14 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
             views += safety_markup_views(plain)
     if transformed or unconfirmed_ref:
         views += (original,)
+    if unconfirmed_ref:
+        views += (result.message,)
+        if draft is not None:
+            views += safety_markup_views(result.message)
     if transformed:
         views += (previous_message,)
         previous_layout = parse_rich_answer(result.message, {source["ref"] for source in tools.web_sources})
-    if original != result.message and not unconfirmed_ref:
+    if original != result.message:
         # Normalization can expose a new match, but must also keep any
         # refusal that the earlier publication pipeline would have made.
         views += (checked_answer(original, tools.web_sources)[0],)
@@ -371,7 +372,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
             for row in result.message.splitlines():
                 row = strip_quote_prefix(row)
                 if LIST_PREFIX.match(row):
-                    _, row_layout, _ = answer_draft(row, tools.web_sources, safety_only=True)
+                    _, row_layout, _ = answer_draft(row.strip(), tools.web_sources, safety_only=True)
                     if row_layout:
                         layouts.append(row_layout)
                         body_rows.extend(row_layout.bodies)
@@ -395,7 +396,9 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
             refusals.add(floor(view, check_dose=check_dose, movement_fragments=fragments))
     refusal = strongest_refusal(refusals)
     if refusal:
-        return replaced_answer(refusal, [], []) if unconfirmed_ref else replaced_answer(refusal, records, citations)
+        if unconfirmed_ref:
+            return replaced_answer(refusal, [], []) | {"ref_provenance_failed": True}
+        return replaced_answer(refusal, records, citations)
     if unconfirmed_ref:
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True, unoffered_ref=True)
     if transformed and not any(char.isalnum() for char in message):
@@ -657,6 +660,11 @@ class DraftReply:
     published: dict
     check_text: str | None = None
     ref_fallback: dict | None = None
+
+    @property
+    def first_draft_unoffered_ref(self):
+        first = self.ref_fallback if self.ref_fallback is not None else self.published
+        return bool(first.get("unoffered_ref") or first.get("ref_provenance_failed"))
 
 
 @dataclass

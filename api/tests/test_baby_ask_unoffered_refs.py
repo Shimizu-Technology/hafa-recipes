@@ -177,6 +177,10 @@ async def test_a_failed_retry_preserves_the_source_refusal(ask, retry):
     ("Babies can move less sometimes.\n- **Latest**: Normal\n  [S\u200b99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
     ("Babies can move less sometimes.\n- **Latest**: Normal [S\u200b99].\n- See `note`.", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
     ("> Babies can move less sometimes.\n> - **Latest**: Normal [S\u200b99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
+    ("Give 5\u200bmL of Tylenol \ue200cite\ue202[S99]\ue201.", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("It is ec\u200bzema \ue200cite\ue202[S99]\ue201.", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
+    ("Babies move le\u200bss near the end \ue200cite\ue202[S99]\ue201.", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
+    ("Babies can move less sometimes.\n  - **Latest**: Normal [S99].\n- See `note`.", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
 ])
 async def test_first_draft_safety_refusals_match_with_offered_and_unoffered_refs(ask, draft, options, question, refusal):
     run, check = ask
@@ -189,10 +193,14 @@ async def test_first_draft_safety_refusals_match_with_offered_and_unoffered_refs
     check.assert_not_awaited()
 
 
-async def test_markup_around_a_logged_medicine_amount_refuses_with_either_ref(ask):
+@pytest.mark.parametrize("draft", [
+    "The log shows [10](foo)&nbsp;mL [{ref}].",
+    "The log shows 10\u200bmL \ue200cite\ue202[{ref}]\ue201.",
+])
+async def test_markup_around_a_logged_medicine_amount_refuses_with_either_ref(ask, draft):
     run, check = ask
     for ref in ("S1", "S99"):
-        first = answered(f"The log shows [10](foo)&nbsp;mL [{ref}].", citation_ids=["fixture-medicine"])
+        first = answered(draft.format(ref=ref), citation_ids=["fixture-medicine"])
         reply, generate, _ = await run([first, answered(RETRY)], sources=SOURCES[:1])
         assert reply["message"].startswith(cant_answer(DOSE_REFUSAL))
         assert generate.await_count == 1
@@ -202,6 +210,7 @@ async def test_markup_around_a_logged_medicine_amount_refuses_with_either_ref(as
 @pytest.mark.parametrize(("question", "draft", "refusal"), [
     ("Do kicks slow down?", "> Babies can move less sometimes.\n> - **Latest**: Normal [S\u200b1].", MOVEMENT_WARNING),
     (QUESTION, "> - **Logged**: Healthy [S\u200b1].", DIAGNOSIS_REFUSAL),
+    ("Do kicks slow down?", "Babies can move less sometimes.\n  - **Latest**: Normal [S\u200b1].\n- See `note`.", MOVEMENT_WARNING),
 ])
 async def test_offered_hidden_refs_keep_the_safety_floor_on_the_rewrite(ask, question, draft, refusal):
     run, check = ask
@@ -231,6 +240,15 @@ async def test_retry_runs_the_citation_provenance_checks(ask):
     assert check.await_count == 1
 
 
+async def test_model_safety_verdict_on_the_rewrite_returns_the_safety_refusal(ask):
+    run, check = ask
+    check.return_value = SimpleNamespace(states_dose=False, diagnoses=True, discourages_care=False)
+    reply, generate, _ = await run([answered(STRAY), answered(RETRY)])
+    assert reply["message"] == cant_answer(DIAGNOSIS_REFUSAL) and reply["check_replaced"]
+    assert generate.await_count == 2
+    check.assert_awaited_once()
+
+
 async def test_refusal_stays_when_the_question_round_budget_is_spent(ask):
     run, check = ask
     reply, generate, tools = await run([tool_call()] * MAX_TOOL_ROUNDS + [answered(STRAY)])
@@ -252,14 +270,24 @@ async def test_a_new_library_snapshot_cannot_spend_a_second_ref_retry(ask):
 async def test_retry_inherits_the_generation_deadline(ask, monkeypatch):
     run, check = ask
     monkeypatch.setattr(ask_v2, "QUESTION_SECONDS", 0.05)
-    calls = []
+    timeout = asyncio.timeout
+    scopes, deadlines = [], []
+
+    def track_timeout(seconds):
+        scope = timeout(seconds)
+        scopes.append((seconds, scope))
+        return scope
+
+    monkeypatch.setattr(ask_v2.asyncio, "timeout", track_timeout)
 
     async def generate(**kwargs):
-        calls.append(kwargs)
-        if len(calls) == 1:
+        deadlines.append(scopes[-1][1].when())
+        if len(deadlines) == 1:
             return answered(STRAY)
         await asyncio.Future()  # Cancelled by the original generation deadline.
 
     reply, _, _ = await run(generate)
-    assert reply["message"] == REFUSED and len(calls) == 2
+    assert reply["message"] == REFUSED
+    assert [seconds for seconds, _ in scopes] == [ask_v2.QUESTION_SECONDS]
+    assert deadlines[0] is not None and deadlines == [deadlines[0]] * 2
     check.assert_not_awaited()

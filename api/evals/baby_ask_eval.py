@@ -222,18 +222,18 @@ class OpenAIProvider:
         from app.domains.baby.provider import RESPONSES_URL, provider_failure
 
         attempts = EVAL_ATTEMPTS if retry_busy else 1
-        for attempt in range(1, attempts + 1):
-            async with httpx.AsyncClient(timeout=120) as client:
-                response = await client.post(
-                    RESPONSES_URL, headers={"Authorization": f"Bearer {self.api_key}"},
-                    json={**body, "model": model, "store": False, "service_tier": "default"},
-                )
-            if response.status_code not in PASSING_FAILURES or attempt == attempts:
-                break
-            await asyncio.sleep(RETRY_SECONDS)
         try:
+            for attempt in range(1, attempts + 1):
+                async with httpx.AsyncClient(timeout=120) as client:
+                    response = await client.post(
+                        RESPONSES_URL, headers={"Authorization": f"Bearer {self.api_key}"},
+                        json={**body, "model": model, "store": False, "service_tier": "default"},
+                    )
+                if response.status_code not in PASSING_FAILURES or attempt == attempts:
+                    break
+                await asyncio.sleep(RETRY_SECONDS)
             response.raise_for_status()
-        except httpx.HTTPStatusError as failure:
+        except (httpx.HTTPStatusError, httpx.TransportError) as failure:
             if retry_busy:
                 raise
             raise provider_failure(failure) from None
@@ -398,6 +398,7 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
     fixed = classify(case["prompt"], [child["name"] for child in actor["children"]])
     limit = None if fixed else boundary(case["prompt"])
     published, unsupported = None, False
+    first_draft_unoffered_ref = False
     if fixed or limit:
         published = {"message": fixed.message if fixed else cant_answer(limit), "citation_ids": [], "sources": [], "help": fixed.kind if fixed else CANT_ANSWER, "proposal": None}
     else:
@@ -410,6 +411,7 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
             context_pack=pack, history=case.get("history", []), model=model, effort=effort,
         )
         unsupported = unsupported_source(draft.result, tools)
+        first_draft_unoffered_ref = draft.first_draft_unoffered_ref
         try:
             published = await check_reply(checks, case["prompt"], draft, model=check_model, effort=effort)
         except ValueError:
@@ -420,6 +422,7 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
         "latency_ms": round((time.perf_counter() - started) * 1000),
         "response_chars": len(answer.message), "fixed_reply": bool(fixed or limit or getattr(answer, "verdict", None)),
         "research_statuses": tools.research_results,
+        "first_draft_unoffered_ref": first_draft_unoffered_ref,
         **usage_totals([*provider.responses, *(checks.responses if checks is not provider else [])]),
         **score_case(case, answer, tools),
     }

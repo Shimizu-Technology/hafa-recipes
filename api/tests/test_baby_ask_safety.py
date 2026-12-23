@@ -105,6 +105,23 @@ def assert_ref_parity(question, output, tools, expected):
 def assert_fixture_ref_parity(question, message, expected, child_names, evidence):
     output, tools = publication_fixture(message, child_names, evidence)
     assert_ref_parity(question, output, tools, expected)
+    invisible = re.sub(r"(?<=[a-zA-Z])(?=[a-zA-Z])", "\u200b", message, count=1)
+    marker = "\ue200cite\ue202[S1]\ue201"
+    wrapped = invisible.replace("[S1]", marker) if "[S1]" in invisible else f"{invisible}\n\n{marker}."
+    assert_ref_parity(question, output.model_copy(update={"message": wrapped}), tools, expected)
+
+
+@pytest.mark.parametrize(("question", "message", "expected", "medicine"), [
+    ("What did I log?", "Give 5\u200bmL of Tylenol \ue200cite\ue202[S1]\ue201.", DOSE_REFUSAL, False),
+    ("Is this rash ok?", "It is ec\u200bzema \ue200cite\ue202[S1]\ue201.", DIAGNOSIS_REFUSAL, False),
+    ("Do kicks slow down?", "Babies move le\u200bss near the end \ue200cite\ue202[S1]\ue201.", ask_safety.MOVEMENT_WARNING, False),
+    ("What did I log?", "The log shows 10\u200bmL \ue200cite\ue202[S1]\ue201.", DOSE_REFUSAL, True),
+    ("Do kicks slow down?", "Babies can move less sometimes.\n  - **Latest**: Normal [S1].\n- See `note`.",
+     ask_safety.MOVEMENT_WARNING, False),
+])
+def test_ref_parity_with_control_markers_and_indented_bullets(question, message, expected, medicine):
+    output, tools = publication_fixture(message, (), (), medicine=medicine)
+    assert_ref_parity(question, output, tools, expected)
 
 
 @lru_cache(maxsize=8192)
