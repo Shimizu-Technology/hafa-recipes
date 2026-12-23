@@ -458,13 +458,17 @@ export function BabyProvider({ children }: PropsWithChildren) {
     if (!current() || closing.current || deleting.current) return false;
     const lease = api.lease();
     const staying = fencedState(ref.current, bootstrap), before = ref.current.bootstrap?.generation;
-    // Erased and started again on another phone (still active, a new enrollment): what was recorded before goes too.
-    if (bootstrap.active !== false && typeof before === "number" && typeof bootstrap.generation === "number" && before !== bootstrap.generation)
+    // Merges wait on files and reminders before they write, so two can finish out of order: an answer to a bootstrap sent
+    // before the one this phone already merged is older, and isn't merged over it.
+    const order = api.bootstrapOrder?.(bootstrap) ?? 0;
+    const older = () => (mergedBootstrap.current.api === api && order < mergedBootstrap.current.order) || (order > 0 && order <= (api.bootstrapFence?.() ?? 0));
+    // Erased on another phone, or erased and started again there (a newer enrollment): every voice recording here goes
+    // first, whatever the cleanup below does. Never on an older answer, which would take what she recorded since.
+    if (!older() && (bootstrap.active === false
+      || (typeof before === "number" && typeof bootstrap.generation === "number" && bootstrap.generation > before)))
       await wipeDictation();
     if (bootstrap.active === false || staying !== ref.current) {
       setReady(false);
-      // Erased on another phone: every voice recording here goes first, whatever the cleanup below does.
-      if (bootstrap.active === false) await wipeDictation();
       // Only what's retiring goes. With a family this account is still in, captures and its files can still go there.
       // What was shared under no account isn't this account's, so its space being cleared doesn't take it. Sign-out and erase here still do.
       if (!familySpaces(bootstrap).length) clearPendingShares(true, ownerRef.current);
@@ -474,14 +478,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
         return new Set([...localFileUris(ref.current)].filter((uri) => !keep.has(uri)));
       });
     }
-    // Merges wait on files and reminders before they write, so two can finish out of order: an answer to a bootstrap sent
-    // before the one this phone already merged is older, and isn't merged over it.
-    const order = api.bootstrapOrder?.(bootstrap) ?? 0;
-    let older = false;
+    let stale = false;
     await commit((s) => {
       // Nor over a family's removal that /changes applied after it was sent (api.fenceBootstraps).
-      if ((mergedBootstrap.current.api === api && order < mergedBootstrap.current.order) || (order > 0 && order <= (api.bootstrapFence?.() ?? 0))) {
-        older = true;
+      if (older()) {
+        stale = true;
         return s;
       }
       mergedBootstrap.current = { api, order };
@@ -503,7 +504,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           : bootstrap.children.some((child) => child.id === next.selectedChild) ? next.selectedChild : null,
       }), bootstrap));
     }, lease);
-    if (older || !current() || closing.current || deleting.current) return false;
+    if (stale || !current() || closing.current || deleting.current) return false;
     setReady(true);
     // The server has just said AI permission is off for her, here or on another phone while this app was closed: the
     // voice recordings she kept on this phone go. Only an answer that was merged says so; a failed or cached one never does.

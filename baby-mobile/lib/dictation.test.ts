@@ -1310,6 +1310,23 @@ describe("a screen closed while its save can't be written (the phone locked): th
     expect(r.saved.has(r.controller.id)).toBe(false);
     expect(r.saved.has(next.id)).toBe(false);
   });
+  it("F4: a save settled twice while the next screen takes it over: held once, by that screen, and the closed one never written again", async () => {
+    const { r, names } = await closedUnsaved();
+    r.world.saveFails = false;
+    const slow = gate();
+    r.world.slowSave = slow;
+    // The app in front twice in quick succession: two passes each settle what's owed.
+    const first = settleOwedSaves(), second = settleOwedSaves();
+    await settle(2);
+    const next = new DictationController(r.ports, here);
+    expect(adoptOwed(next, (name) => `file:///${name}`)).toBe(true);
+    r.world.slowSave = null; slow.open();
+    await Promise.all([first, second]); await settle(10);
+    expect([...r.held.entries()]).toEqual(names.map((name) => [name, 1]));
+    // One recording, one index: a second copy would be offered, and sent, twice.
+    expect([...r.saved.keys()]).toEqual([next.id]);
+    expect(r.saved.get(next.id)?.takes.map((take) => take.name)).toEqual(names);
+  });
   it("HIGH-2: stays owed, and held, when the next screen can't take it because she's already recording there", async () => {
     const { r, names } = await closedUnsaved();
     const next = new DictationController(r.ports, here);

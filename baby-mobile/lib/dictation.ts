@@ -414,8 +414,22 @@ export function adoptOwed(next: DictationController, uri: (name: string) => stri
   }
   return false;
 }
+/** Moves on with every wipe. A recording begun before one is never kept: no part taken in, nothing written or owed. */
+let era = 0;
+/** Screens not yet closed (closing included): a wipe empties every one. */
+const screens = new Set<DictationController>();
+/**
+ * Sign-out and erase (lib/dictation-files.ts `wipe`): every word in memory, every save owed, and everything every
+ * screen holds go now. A screen still open records again as new, and that recording is kept as usual.
+ */
+export function wipeScreens() {
+  era++;
+  words.clear();
+  forgetOwed();
+  for (const screen of [...screens]) screen.wiped();
+}
 /** For tests: forget the line, the wait, the owner, the words and what's owed. */
-export function resetDictationLine() { line = Promise.resolve(); notBefore = 0; owner = null; released = null; handover = Promise.resolve(); words.clear(); owed.clear(); }
+export function resetDictationLine() { line = Promise.resolve(); notBefore = 0; owner = null; released = null; handover = Promise.resolve(); words.clear(); owed.clear(); screens.clear(); }
 
 const noSpeech = (error: unknown) => error instanceof ApiError && error.code === "dictation_no_speech";
 /** The API used this request ID for other audio (#1364: 409 `dictation_request_conflict`). */
@@ -471,6 +485,8 @@ export class DictationController {
   /** A stretch was lost before any part was kept: the next part kept is marked as coming after a gap. */
   private gapNext = false;
   private disk: Promise<unknown> = Promise.resolve();
+  /** The wipe count this recording began in (`era`); -1 once a wipe has emptied this screen, till it records again. */
+  private era = era;
   /**
    * Sessions this screen took over whose index is still on disk: each goes once this one's is written, or with it. Till
    * then a launch after iOS ends the app still has them, and the parts named for them, to go on.
@@ -482,6 +498,7 @@ export class DictationController {
   private maxSeconds: number;
 
   constructor(private ports: DictationPorts, readonly binding: Binding, maxSeconds?: number) {
+    screens.add(this);
     this.maxSeconds = sessionCeiling(maxSeconds);
     this.id = ports.uuid();
     this.unlisten = ports.recorder.listen({
@@ -506,7 +523,7 @@ export class DictationController {
    * marks and the clocks of the recording before are all gone; an answer or a save for it that comes later never lands.
    */
   private reset(extra: Partial<DictationState> = {}) {
-    this.epoch++; this.recording++;
+    this.epoch++; this.recording++; this.era = era;
     this.upload?.abort(); this.upload = undefined; this.dropEarly();
     this.inflight.clear(); this.reporters.clear(); this.reported.clear(); this.renewed.clear();
     this.halted = undefined; this.closing = null; this.gapNext = false;
@@ -532,6 +549,10 @@ export class DictationController {
     return this.queued(async () => {
       // Delivered, discarded or started afresh since this was asked: nothing of that recording is written back.
       if (recording !== this.recording || !this.ports.current()) return false;
+      // Begun before a wipe: nothing of it is written, and nothing is owed.
+      if (this.era !== era) return true;
+      // Closed, and no longer owing it (taken over, or dropped): another screen has it now, or nobody does.
+      if (this.disposed && !this.keeping && !owed.has(this)) return false;
       const session = this.saved();
       if (!session.takes.length && !session.recording) { await this.ports.forget(this.id); return true; }
       return (await this.ports.save(session)) !== false;
@@ -552,6 +573,8 @@ export class DictationController {
    * place. Answers the parts that weren't known yet.
    */
   private addParts(parts: PartInfo[]) {
+    // From a recording a wipe has taken: never hers again.
+    if (this.era !== era) return [];
     const known = new Set(this.state.takes.map((take) => take.name)), added: Take[] = [];
     for (const part of parts) {
       if (known.has(part.name)) continue;
@@ -967,6 +990,12 @@ export class DictationController {
     return { v: 3, id: this.id, binding: this.binding, started: this.started || this.ports.now(), takes, ...(live ? { recording: true } : {}) };
   }
   releaseHeld(name: string) { this.ports.release(name); }
+  /** A wipe: what this screen holds goes, words and all (the module has already let go of the phone and its files). */
+  wiped() {
+    if (owner === this) { this.letGo(); void this.ports.recorder.discard().catch(() => undefined); }
+    this.reset();
+    this.era = -1;
+  }
   /** An owed recording that won't be kept after all: its words, its holds and its files go. */
   dropHeld() {
     const takes = this.state.takes;
@@ -977,6 +1006,8 @@ export class DictationController {
   async settleOwed() {
     if (!owed.has(this)) return;
     if (!this.ports.current() || await this.persist()) {
+      // Taken over or dropped while that was written: whoever has it now holds its parts.
+      if (!owed.has(this)) return;
       owed.delete(this);
       this.state.takes.forEach((take) => this.ports.release(take.name));
     }
@@ -1079,6 +1110,7 @@ export class DictationController {
       this.letGo();
       if (released === this) released = null;
       this.keeping = false;
+      screens.delete(this);
       this.unlisten();
       this.listeners.clear();
     })();

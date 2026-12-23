@@ -22,6 +22,9 @@ const mobile = vi.hoisted(() => ({
   /** AI permission, as the API's bootstrap says; and how the bootstrap answers. */
   consent: false,
   generation: 1,
+  /** `active` in the bootstrap (erased on another phone when false), and a wait the next bootstrap answer is held on. */
+  active: true,
+  bootstrapHold: null as Promise<void> | null,
   bootstrapStatus: 200,
 }));
 vi.mock("@clerk/expo", () => ({
@@ -99,6 +102,8 @@ beforeEach(() => {
   mobile.dictationEnd = "ok";
   mobile.consent = false;
   mobile.generation = 1;
+  mobile.active = true;
+  mobile.bootstrapHold = null;
   mobile.bootstrapStatus = 200;
   mobile.getToken.mockImplementation(async () => mobile.user);
   vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
@@ -106,7 +111,13 @@ beforeEach(() => {
     requests(request.method, path, new URL(url).search);
     if (path === "/api/users/me/identity")
       return mobile.identityStatus === 200 ? Response.json({ id: `app-${user}` }) : new Response(null, { status: mobile.identityStatus });
-    if (path.endsWith("/bootstrap")) return mobile.bootstrapStatus === 200 ? Response.json(bootstrap(user)) : new Response(null, { status: mobile.bootstrapStatus });
+    if (path.endsWith("/bootstrap")) {
+      // Answered as things were when it was sent, however late it lands.
+      const answer = bootstrap(user), hold = mobile.bootstrapHold;
+      mobile.bootstrapHold = null;
+      if (hold) await hold;
+      return mobile.bootstrapStatus === 200 ? Response.json(answer) : new Response(null, { status: mobile.bootstrapStatus });
+    }
     if (path === "/api/v1/baby/dictation/session" && request.method === "DELETE") {
       if (mobile.dictationEnd === "hang") return new Promise<Response>((_, reject) => {
         request.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
@@ -133,7 +144,7 @@ afterEach(async () => {
 
 function bootstrap(user: string): Bootstrap {
   return {
-    generation: mobile.generation, ai_available: false, children: [], personal_space_id: `personal-${user}`,
+    generation: mobile.generation, ...(mobile.active ? {} : { active: false }), ai_available: false, children: [], personal_space_id: `personal-${user}`,
     profile: { display_name: "", timezone: "UTC", ai_consent: mobile.consent },
     spaces: [{ id: `personal-${user}`, kind: "personal", role: "parent", generation: 1, access_version: 1 }],
   };
@@ -453,6 +464,41 @@ describe("offline mode", () => {
     mobile.generation = 2;
     await render();
     await act(async () => { await vi.waitFor(() => expect(wipeDictation).toHaveBeenCalled()); });
+  });
+  it("F3: an older enrollment's answer (this phone already has a newer one) wipes nothing", async () => {
+    const { wipeDictation } = await import("./files");
+    mobile.generation = 2;
+    await signedInBefore();
+    mobile.generation = 1;
+    await render();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(wipeDictation).not.toHaveBeenCalled();
+  });
+  // lib/api.ts stops such an answer before it's merged; this holds whichever layer stops it.
+  it("F3: an answer sent before one already merged wipes nothing, even one saying erased", async () => {
+    const { wipeDictation } = await import("./files");
+    await render();
+    await act(async () => { await vi.waitFor(() => expect(account.ready).toBe(true)); await new Promise((resolve) => setTimeout(resolve, 50)); });
+    vi.mocked(wipeDictation).mockClear();
+    // Sent while erased on another phone, and slow to land; she started again there, and the next answer lands first.
+    let land = () => {};
+    mobile.bootstrapHold = new Promise<void>((resolve) => { land = resolve; });
+    mobile.active = false;
+    let late: Promise<unknown> = Promise.resolve();
+    await act(async () => { late = account.refresh(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    mobile.active = true;
+    await act(async () => { await account.refresh(); });
+    await act(async () => { land(); await late; await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(wipeDictation).not.toHaveBeenCalled();
+  });
+  it("F3: erased on another phone, as the newest answer says: every recording goes first, before the slower cleanup", async () => {
+    const { wipeDictation } = await import("./files");
+    await signedInBefore();
+    mobile.active = false;
+    await render();
+    await act(async () => { await vi.waitFor(() => expect(wipeDictation).toHaveBeenCalled()); await vi.waitFor(() => expect(mobile.clearFiles).toHaveBeenCalled()); });
+    expect(vi.mocked(wipeDictation).mock.invocationCallOrder[0]).toBeLessThan(mobile.clearReminders.mock.invocationCallOrder.at(-1)!);
+    expect(vi.mocked(wipeDictation).mock.invocationCallOrder[0]).toBeLessThan(mobile.clearFiles.mock.invocationCallOrder.at(-1)!);
   });
   it("AI permission off, as the server's answer says (set on another phone while this one was closed): her kept voice recordings go", async () => {
     await render();

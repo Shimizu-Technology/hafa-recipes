@@ -1,6 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakePorts, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
 import type { DictationAudioFiles, DictationFs } from "./dictation-files";
 
@@ -26,7 +26,7 @@ vi.mock("./dictation-native", () => ({ nativePorts: () => scope.ports(), nativeS
 vi.mock("./dictation-fs", () => ({ indexFs: () => scope.fs, nativeAudio: () => scope.audio, partUri: (name: string) => `file:///${name}`, wipeDictation: scope.wipe }));
 vi.mock("../modules/hafa-baby-dictation/src", () => ({ get dictationModule() { return scope.module; } }));
 import { useDictation, type Dictation } from "./use-dictation";
-import { forgetSession, liveSessions, saveSession, wipe } from "./dictation-files";
+import { forgetSession, holdFile, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe } from "./dictation-files";
 import { resetDictationLine, type Binding, type SavedSession } from "./dictation";
 
 /** Session files in memory. */
@@ -208,4 +208,75 @@ it("a launch that couldn't read the phone's index offers nothing and deletes not
   await act(async () => { for (const listener of [...scope.front]) listener("active"); await settle(); });
   await act(async () => { await settle(); });
   expect(d.state).toMatchObject({ phase: "stopped", stopReason: "recovered", takes: [{ requestId: "r-juniper" }] });
+});
+
+describe("B1: erased, or erased and started again, on another phone while Ask is open here with a recording", () => {
+  /** The real ports' order: the index is saved as the native ports save it, and parts are held in the files layer. */
+  function realHolds() {
+    scope.ports = () => ({ ...fakePorts(recorder, server).ports, save: (session: SavedSession) => saveSession(disk.fs, session),
+      forget: (id: string) => forgetSession(disk.fs, id), hold: holdFile, release: releaseFile });
+  }
+  /** She's recording, paused, or stopped by the phone (then with the first part's words already back). */
+  async function recordingIn(state: "recording" | "paused" | "stopped") {
+    realHolds();
+    await show({ ...juniper, active: true });
+    await act(async () => { await d.start(); });
+    recorder.talk(30); recorder.roll(); recorder.talk(20);
+    await act(async () => { await settle(20); });
+    if (state === "paused") await act(async () => { d.pause(); await settle(); });
+    if (state === "stopped") await act(async () => { recorder.systemStop("interrupted"); await settle(); });
+    expect(d.state.phase).toBe(state);
+    if (state !== "recording") expect(d.state.takes.some((take) => take.text !== undefined)).toBe(true);
+    expect(disk.sessions().length).toBe(1);
+  }
+  /** lib/context.tsx's wipe, first: refused by the phone (the index and the audio) when `refused`. */
+  async function wipeHere(refused: boolean) {
+    const { fs } = disk, audio = scope.audio as DictationAudioFiles, remove = fs.remove, audioWipe = audio.wipe;
+    if (refused) { fs.remove = async () => { throw new Error("busy"); }; audio.wipe = async () => { throw new Error("busy"); }; }
+    await act(async () => { await wipe(fs, audio); await settle(); });
+    fs.remove = remove; audio.wipe = audioWipe;
+  }
+  /** Nothing of it is left, or offered, once the next pass has run. */
+  async function nothingLeft() {
+    await act(async () => { await sweep(disk.fs, scope.audio as DictationAudioFiles); await settle(); });
+    expect(disk.sessions()).toEqual([]);
+    expect([...recorder.files]).toEqual([]);
+    expect(liveTakes().size).toBe(0);
+    for (const generation of [1, 2]) expect((await recover(disk.fs, scope.audio as DictationAudioFiles, { ...binding("juniper"), generation })).offer).toBeNull();
+    expect(deliver).not.toHaveBeenCalled();
+  }
+  const cases = (["recording", "paused", "stopped"] as const).flatMap((state) => [false, true].map((refused) => [state, refused] as const));
+
+  it.each(cases)("a new enrollment (generation 1 to 2): %s, wipe refused %s, nothing of it is written back, owed or spared", async (state, refused) => {
+    await recordingIn(state);
+    await wipeHere(refused);
+    // The wipe came first; then the new generation re-keys the hook, and its cleanup keeps (keeps() doesn't look at it).
+    (scope.baby.state as { bootstrap: { generation: number } }).bootstrap.generation = 2;
+    await show({ ...juniper, active: true });
+    expect(d.state).toMatchObject({ phase: "idle", takes: [] });
+    await nothingLeft();
+  });
+  it.each(cases)("erased on another phone (Ask unmounts, bootstrap still active): %s, wipe refused %s, nothing of it stays", async (state, refused) => {
+    await recordingIn(state);
+    await wipeHere(refused);
+    await act(async () => { renderer!.unmount(); await settle(); });
+    renderer = undefined;
+    await nothingLeft();
+  });
+  it("the same screen outliving a wipe drops what it held at once, and what she records after it is saved and spared", async () => {
+    await recordingIn("stopped");
+    await wipeHere(true);
+    // No word of it stays on screen, to be put in the box.
+    expect(d.state).toMatchObject({ phase: "idle", takes: [] });
+    expect(JSON.stringify(d.state)).not.toMatch(/words of/);
+    await act(async () => { await d.start(); });
+    recorder.talk(30);
+    await act(async () => { recorder.systemStop("interrupted"); await settle(); });
+    const after = d.state.takes.map((take) => take.name);
+    expect(after).toHaveLength(1);
+    // The pass that settles the owed wipe keeps it: saved after the wipe, and held now.
+    await act(async () => { await sweep(disk.fs, scope.audio as DictationAudioFiles); await settle(); });
+    expect(disk.sessions().map((session) => session.takes.map((take) => take.name))).toEqual([after]);
+    expect([...recorder.files]).toEqual(after);
+  });
 });

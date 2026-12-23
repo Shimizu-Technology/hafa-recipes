@@ -341,7 +341,7 @@ async function walk(seed: number, steps: number) {
     }],
     [2, "AI permission on", () => { world.consent = true; }],
     // Sign-out, as lib/context.tsx runs it: every recording on the phone goes, without reading anything, then the screen
-    // closes and lets go of its own.
+    // closes and lets go of its own (the hook discards: its account isn't current any more).
     [1, "another account", async () => {
       kept.clear(); damaged.clear();
       // Sometimes the phone won't delete the index or the audio now: the wipe is owed.
@@ -349,14 +349,25 @@ async function walk(seed: number, steps: number) {
       await wipe(index.fs, audio);
       await moveTo(owner === "owner-a" ? "owner-b" : "owner-a", pick(chats), "discard");
     }],
-    // The same account erased and started again on another phone: still active, a new enrollment.
+    // Erased on another phone, then (as soon as she enrolls again, or at once there) a new enrollment: the wipe first,
+    // then Ask closes or re-keys. The hook keeps on that close, as it does (its account is current, consent on): the
+    // screen's own rule is what keeps nothing from before the wipe.
     [1, "erased, and started again on another phone", async () => {
       kept.clear(); damaged.clear();
       generation++;
       // Sometimes the phone won't delete the index or the audio now: the wipe is owed.
       if (random() < 0.3) refusing.left = 1 + Math.floor(random() * 2);
       await wipe(index.fs, audio);
-      await moveTo(owner, place, "discard");
+      // Ask closes (erased), keeping as the hook does; she may be elsewhere for a while, and a pass may run meanwhile.
+      await close("keep");
+      if (random() < 0.5) await launchSweep();
+      if (!refusing.since && index.sessions().some((session) => session.binding.generation !== generation)) fail("a recording from before the erase written back after it");
+      if (!refusing.since && !index.state.locked && random() < 0.5) {
+        await launchSweep();
+        const named = new Set(index.sessions().flatMap((session) => session.takes.map((take) => take.name)));
+        for (const name of files) if (!named.has(name) && !liveTakes().has(name) && !heldByRecorder().has(name)) fail(`${name}, from before the erase, kept after it`);
+      }
+      await show(owner, place, Promise.resolve(), random() < 0.3);
     }],
   ];
   const total = actions.reduce((sum, [weight]) => sum + weight, 0);
@@ -404,7 +415,9 @@ afterEach(() => { vi.useRealTimers(); });
  *    the hand-over, refused deletes, a sweep listing mid-recording, a new enrollment), at 100 steps: 54, a screen that
  *    took over an owed recording left the closed screen's "under way" index behind once the phone unlocked, and a later
  *    pass called it cut off; 897 and 443, a refused delete bringing a recording she discarded or sent back to her chat;
- *    189 and 353, the same after iOS ended the app, when nothing remembered it was let go of (lib/dictation-files.test.ts).
+ *    189 and 353, the same after iOS ended the app, when nothing remembered it was let go of (lib/dictation-files.test.ts);
+ *  - once an erase on another phone closed Ask the way the hook does ("keep"), 189 again: a screen open through the wipe
+ *    wrote its recording back after it (lib/use-dictation.test.tsx, B1).
  * `DICTATION_SEEDS=1000 DICTATION_STEPS=100` walks seeds 1–1000 at 100 steps; `DICTATION_TRACE=1` prints each step and
  * `DICTATION_WATCH=<part name>` the step that deletes that part. A seed's part names depend on the walks run before it.
  */

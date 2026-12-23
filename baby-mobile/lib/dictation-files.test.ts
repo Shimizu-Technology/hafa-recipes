@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { closedM4a, forgetOwner, forgetSession, holdFile, resetDictationFiles, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe, wipeCount, type DictationAudioFiles, type DictationFs, type PartFile } from "./dictation-files";
 import { DictationController, KEEP_MS, owedSessions, resetDictationLine, type Binding, type SavedSession } from "./dictation";
-import { fakePorts, settle, FakeRecorder } from "./dictation-fixtures";
+import { fakePorts, gate, settle, FakeRecorder } from "./dictation-fixtures";
 
 const root = "file:///cache/";
 /** The cache directory's session files in memory: paths are files, folders are prefixes. */
@@ -359,6 +359,30 @@ describe("Neon's review at e3ad11774: owed saves, owed wipes, a new enrollment",
     expect(m.sessions()).toEqual(["dictation/after.json"]);
     expect([...a.files].sort()).toEqual([part("C"), part("D")]);
     releaseFile(part("D"));
+  });
+
+  it("B2: a second wipe refused while the first is being settled stays owed, and is done", async () => {
+    const m = memoryFs({ "dictation/before.json": session("before", [take("A", 0)]) }), a = audioFolder(part("A"));
+    const refuse = async () => { const remove = m.fs.remove, audioWipe = a.audio.wipe;
+      m.fs.remove = async () => { throw new Error("busy"); }; a.audio.wipe = async () => { throw new Error("busy"); };
+      await wipe(m.fs, a.audio); m.fs.remove = remove; a.audio.wipe = audioWipe; };
+    await refuse();
+    // Signed in as Kai's parent, a recording saved after the first wipe: spared by it.
+    const kai: Binding = { owner: "owner-b", generation: 1, child: "kai", place: "chat:kai" };
+    a.files.add(part("B", OTHER));
+    await saveSession(m.fs, { v: 3, id: OTHER, binding: kai, started: now, takes: [{ ...take("B", 0), name: part("B", OTHER) }] });
+    // The pass settling the first wipe waits on the audio; she signs out meanwhile, and that wipe is refused too.
+    const pass = gate(), sweepAudio = a.audio.sweep;
+    a.audio.sweep = async (keep) => { await pass.promise; return sweepAudio(keep); };
+    const first = sweep(m.fs, a.audio, now);
+    await settle(4);
+    await refuse();
+    a.audio.sweep = sweepAudio; pass.open();
+    await first;
+    await sweep(m.fs, a.audio, now);
+    expect(m.sessions()).toEqual([]);
+    expect([...a.files]).toEqual([]);
+    expect((await recover(m.fs, a.audio, kai, now)).offer).toBeNull();
   });
 
   it("MEDIUM-6: a recording from an older enrollment goes with its words in memory", async () => {

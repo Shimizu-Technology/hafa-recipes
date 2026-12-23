@@ -21,7 +21,7 @@
  * Every read and write of the saved sessions goes through one queue, in the order asked, so a sweep never deletes a part
  * a save is about to name and a forget is never undone by a save still on its way.
  */
-import { BYTES_PER_SECOND, KEEP_MS, forgetOwed, forgetWords, forgetWordsOf, owedSessions, sameBinding, settleOwedSaves, type Binding, type SavedSession } from "./dictation";
+import { BYTES_PER_SECOND, KEEP_MS, forgetOwed, forgetWordsOf, owedSessions, sameBinding, settleOwedSaves, wipeScreens, type Binding, type SavedSession } from "./dictation";
 
 /**
  * Where the session files are (lib/dictation-fs.ts `indexFs`: the module's own folder, readable after the first unlock).
@@ -189,8 +189,9 @@ async function drop(fs: DictationFs, audio: DictationAudioFiles | null, name: st
  * before it goes; sessions written since and parts held since (a recording under way now) stay.
  */
 async function settleWipe() {
-  if (!pendingWipe) return true;
-  const { fs, audio, spared } = pendingWipe;
+  const owed = pendingWipe;
+  if (!owed) return true;
+  const { fs, audio, spared } = owed;
   if (fs) {
     let names: string[];
     try { names = await fs.list(at(fs, sessionsDir)); } catch { return false; }
@@ -203,8 +204,9 @@ async function settleWipe() {
   if (!after) return false;
   const keep = new Set([...liveTakes(), ...after.flatMap(({ session }) => session?.takes.map((take) => take.name) ?? [])]);
   try { await audio?.sweep([...keep]); } catch { return false; }
-  pendingWipe = null;
-  return true;
+  // A newer wipe refused meanwhile is still owed, and this pass isn't settled while it is.
+  if (pendingWipe === owed) pendingWipe = null;
+  return !pendingWipe;
 }
 /** An account's kept sessions go, live ones and those in `spared` aside. False if any is still there. */
 function forgotten(session: SavedSession | null, owner: string, spared: ReadonlySet<string>): session is SavedSession {
@@ -328,9 +330,9 @@ export async function wipe(fs: DictationFs | null, audio: DictationAudioFiles | 
   // Not in the queue, so sign-out never waits on a slow write: every write in it looks at `wipes` and keeps nothing.
   // Nothing is read, so it works on a locked phone; one that's refused anyway is owed, and done before anything else.
   wipes++;
-  forgetOwed();
+  // Every screen's recording from before now, its words and what's owed: never written, kept or spared after this.
+  wipeScreens();
   liveFiles.clear();
-  forgetWords();
   pendingForget.clear();
   // Owed from the start, so a save that lands while this runs is spared; let go of only if it all went.
   const owed = pendingWipe = { fs, audio, spared: new Set<string>() };
