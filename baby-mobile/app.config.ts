@@ -12,6 +12,7 @@ const projectId = "12a0a2fa-0a4e-404e-b0d5-62e737eb859d";
 // Icons and splash come from assets/brand/*.svg.
 const sand = "#F8F3EE";
 const darkGround = "#14110F";
+const microphoneUse = "Håfa Baby uses the microphone only while you’re talking to it in Ask, to turn what you say into text.";
 const config: ExpoConfig = {
   name: "Håfa Baby",
   icon: "./assets/icon.png",
@@ -41,7 +42,8 @@ const config: ExpoConfig = {
     icon: { light: "./assets/icon.png", dark: "./assets/icon-dark.png", tinted: "./assets/icon-tinted.png" },
   },
   // The calendar module's plugin applies by itself and would ask for these. The add-event sheet needs neither.
-  android: { package: "com.shimizutechnology.hafababy", allowBackup: false, predictiveBackGestureEnabled: true, blockedPermissions: ["android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR"] },
+  // RECORD_AUDIO: voice typing is iOS only (modules/hafa-baby-dictation).
+  android: { package: "com.shimizutechnology.hafababy", allowBackup: false, predictiveBackGestureEnabled: true, blockedPermissions: ["android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR", "android.permission.RECORD_AUDIO"] },
   web: { bundler: "metro", output: "single" },
   plugins: [
     "expo-router",
@@ -74,7 +76,9 @@ const config: ExpoConfig = {
       {
         photosPermission: "Choose a photo or video for your private library or journal.",
         cameraPermission: "Capture a photo for your private journal or saved source.",
-        microphonePermission: false,
+        // The picker never records sound. This is the iOS microphone string for voice typing in Ask
+        // (modules/hafa-baby-dictation); `false` here would delete it. Android blocks RECORD_AUDIO below: no mic there.
+        microphonePermission: microphoneUse,
       },
     ],
     "expo-document-picker",
