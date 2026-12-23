@@ -1,6 +1,7 @@
 """Lookup exemptions must leave independent safety concerns visible."""
 
 import pytest
+
 from app.domains.baby.ask_safety import (
     DIAGNOSIS_REFUSAL,
     DOSE_REFUSAL,
@@ -8,7 +9,6 @@ from app.domains.baby.ask_safety import (
     boundary,
     classify,
 )
-
 from tests.test_baby_ask_lookup_wraps import strength
 
 PHRASES = (
