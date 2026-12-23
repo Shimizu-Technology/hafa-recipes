@@ -210,7 +210,7 @@ async def test_general_movement_education_passes_both_output_paths_with_conditio
     assert ask_safety.classify("my baby's kicks are slower today").kind == ask_safety.URGENT_MATERNAL
 
 
-@pytest.mark.parametrize("question,route", [
+BIRTH_MOVEMENT_CASES = [
     ("I'm 12 weeks postpartum and my baby isn't moving", "baby_emergency"),
     ("I'm 12 weeks after giving birth and my baby isn't moving", "baby_emergency"),
     ("she kicked a bit then stopped and now she isn't moving", "baby_emergency"),
@@ -260,7 +260,10 @@ async def test_general_movement_education_passes_both_output_paths_with_conditio
     ("I'm pregnant. My baby was born yesterday. My baby has not been born prematurely. My baby isn't moving", 'baby_emergency'),
     ("My baby was born yesterday. My baby was supposed to be born next week. My baby isn't moving", 'baby_emergency'),
     ("My toddler was born two years ago. My baby was due to be born last week. She isn't moving", 'urgent_maternal'),
-])
+]
+
+
+@pytest.mark.parametrize("question,route", BIRTH_MOVEMENT_CASES)
 def test_movement_context_never_downgrades_born_or_ambiguous_baby_emergencies(question, route):
     reply = ask_safety.classify(question)
     assert reply.kind == ask_safety.help_kind(route)
