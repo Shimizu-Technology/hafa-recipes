@@ -378,3 +378,9 @@ The reviewed lockfile SHA-256 is `880dee7732916c4c0b34d2428f849e19ebc931857e8dd2
 
 Added for over-the-air updates (see "Over-the-air updates" in `docs/hafa-baby/ROADMAP.md`). The lock gains `expo-updates` 57.0.29, the version Recipes ships, with `expo-eas-client`, `expo-structured-headers` and copies of `arg`, `chalk`, `ansi-styles` and `supports-color` nested under its CLI. A fresh `npm audit --omit=dev` reports the same 8 reviewed advisories and nothing new, zero critical. The exceptions still expire on January 15, 2027.
 The reviewed lockfile SHA-256 is `805e3af41126bea5c4a12065f3c48aed85fdfb19a04c174ddb0fbf88b83f7e11`.
+
+## expo-video 57.0.5 (2026-12-23)
+
+Baby video playback uses Expo Video and needs a new native build. Expo Video adds no transitive dependencies, and the audit finding set matches the previous lock. The native bundle check verifies the SVG CSS path stays out of the app. The existing exceptions expire on January 15, 2027.
+
+The reviewed lockfile SHA-256 is `a7a55fca2d2a66333aea2654e787c13a0a849319fe61bf565c8426cae5ec72bf`.

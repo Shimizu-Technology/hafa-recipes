@@ -43,6 +43,7 @@ vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => {
   return mock.deleted;
 } }));
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string }) => { mock.thumbs.push(props.id); return React.createElement("SavedThumb", props); } }));
+vi.mock("../components/video-tile", () => ({ VideoPlayback: "VideoPlayback", videoPlaybackSupported: () => true }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
   Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, radii: {}, FLOATING_HEIGHT: 52, FOOTER_TOP: 10, typeScale: { subhead: {}, headline: { lineHeight: 23 }, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }),
@@ -121,6 +122,7 @@ it("never asks for a caregiver's hidden files, even when a read lists them", asy
 });
 it("filters Photos, Papers and places, and opens an item with a way to its entry", async () => {
   setup("parent");
+  rememberAttachmentType("visit-file", "application/pdf");
   await mount();
   await act(async () => { all("FilterChips")[0].props.onChange("papers"); });
   expect(tiles()).toEqual(["visit-file", "birth-file"]);
@@ -420,15 +422,12 @@ describe("The album (Leon, Dec 9)", () => {
     await act(async () => { header().props.onPress(); });
     await act(async () => { tile("scan-x").props.onPress(); });
     expect(viewerButton("Remove photo")).toBeUndefined();
-    // The viewer reads it: a PDF stays without Remove.
+    // Read the type before choosing a viewer. A PDF opens on its own page.
     expect(mock.baby.api.attachment).toHaveBeenCalledWith("scan-x");
     await act(async () => { answer("application/pdf"); });
+    expect(mock.push).toHaveBeenCalledWith(expect.objectContaining({ pathname: "/photo" }));
     expect(viewerButton("Remove photo")).toBeUndefined();
-    // An image gets it once read.
-    await act(async () => { all("FlatList")[0].props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 0 } } }); });
-    await act(async () => { renderer!.update(<Photos />); });
-    const key = all("FlatList")[0].props.data.map((one: { key: string }) => one.key);
-    expect(key).toEqual(["pic-x"]);
+    await act(async () => { tile("pic-x").props.onPress(); });
     await act(async () => { answer("image/jpeg"); });
     expect(viewerButton("Remove photo")).toBeDefined();
   });
@@ -607,6 +606,34 @@ describe("The album (Leon, Dec 9)", () => {
     expect(sheet().props.visible).toBe(false);
     expect(all("FlatList")[0].props.data[all("FlatList")[0].props.initialScrollIndex].key).toBe("moment-file");
   });
+  it("keeps a visit video in Photos and opens the full-screen player from the tile or its poster", async () => {
+    parent();
+    rememberAttachmentType("visit-file", "video/quicktime");
+    await mount();
+    await act(async () => { all("FilterChips")[0].props.onChange("papers"); });
+    expect(inGrid()).not.toContain("visit-file");
+    await act(async () => { all("FilterChips")[0].props.onChange("photos"); });
+    expect(tile("visit-file").props.accessibilityLabel).toMatch(/^Video from /);
+    await act(async () => { tile("visit-file").props.onPress(); });
+    expect(all("VideoPlayback")[0].props.id).toBe("visit-file");
+    expect(all("FlatList")).toHaveLength(0);
+    expect(mock.push).not.toHaveBeenCalled();
+    await act(async () => { all("VideoPlayback")[0].props.onClose(); });
+    await hold("visit-file");
+    expect(sheet().findAllByType("SavedThumb" as any)[0].props.videoPoster).toBe(true);
+    await choose("Play this video");
+    expect(all("VideoPlayback")[0].props.id).toBe("visit-file");
+  });
+
+  it("waits for an unread tile's type before opening the right player", async () => {
+    parent("parent", [row("unread-video", "journal", { moment: true })], { typed: false });
+    mock.baby.api.attachment.mockResolvedValue({ mime_type: "video/mp4" });
+    await mount();
+    await act(async () => { tile("unread-video-file").props.onPress(); });
+    expect(all("VideoPlayback")[0].props.id).toBe("unread-video-file");
+    expect(all("FlatList")).toHaveLength(0);
+  });
+
   it("runs the peek's Show on Today, Share and Remove through the viewer's own code, with its rules", async () => {
     parent();
     await mount();

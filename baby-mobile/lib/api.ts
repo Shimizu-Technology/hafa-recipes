@@ -816,6 +816,23 @@ export function createBabyApi(
       });
     },
     attachment: (id: string) => request<Attachment>(`/attachments/${encodeURIComponent(id)}/metadata`),
+    async videoPlayback(id: string): Promise<{ uri: string; expiresAt: number; headers?: Record<string, string> }> {
+      const lease = epoch, path = `/attachments/${encodeURIComponent(id)}/playback`;
+      const { url, expires_in } = await request<{ url: string; expires_in: number }>(path);
+      const expiresAt = Date.now() + expires_in * 1000;
+      if (!url.startsWith("/")) {
+        if (new URL(url).protocol !== "https:") throw Error("The video address is unavailable.");
+        return { uri: url, expiresAt };
+      }
+      const endpoint = new URL(base);
+      if (!["127.0.0.1", "localhost"].includes(endpoint.hostname) || url !== "/api/v1/baby" + path + "/file")
+        throw Error("The video address is unavailable.");
+      const token = await getToken();
+      assertLease(lease);
+      if (!token) throw new ApiError("Sign in again to play this video.", 401);
+      return { uri: endpoint.origin + url, expiresAt, headers: { Authorization: `Bearer ${token}`,
+        "X-Baby-Client": String(spacesLive(known()) ? familyClient : babyClient) } };
+    },
     releaseAttachment: (id: string, g: Fence) =>
       request<void>(`/attachments/${encodeURIComponent(id)}/release`, "POST", {}, g),
     /** A file comes by its own download, not `request`, and the API needs the same client level to find a family's. */

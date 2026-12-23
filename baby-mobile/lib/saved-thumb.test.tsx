@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ baby: null as any }));
-vi.mock("react-native", () => ({ View: "View" }));
+vi.mock("react-native", () => ({ View: "View", Platform: { OS: "ios" } }));
 vi.mock("../components/photo-viewer", () => ({ PhotoViewer: "PhotoViewer" }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));

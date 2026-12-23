@@ -13,7 +13,13 @@ from app import baby_video_cleanup
 from app.deletion_cleanup import DurableDeletionCleanupWorker
 from app.domains.baby import storage, videos
 from app.domains.baby.lifecycle import now
-from app.domains.baby.models import BabyAttachment, BabyMembership, BabySpace, BabySpaceMember
+from app.domains.baby.models import (
+    BabyAttachment,
+    BabyMembership,
+    BabyRecord,
+    BabySpace,
+    BabySpaceMember,
+)
 from app.models.deletion import DeletionCleanupJob
 from app.models.identity import AppUser
 from tests import test_baby_access as foundation
@@ -510,3 +516,94 @@ async def test_cleanup_drops_unjoined_parts_only_once_videos_are_on(s3, monkeypa
     prefix = f"baby-private/{'a' * 64}/1/{uuid4()}/"
     await storage.delete_private_prefix(prefix)
     assert s3.calls == [("abort", "a")] * enabled + [("delete", prefix)]
+
+
+@needs_database
+async def test_playback_checks_access_and_reads_only_the_requested_range(baby_api, family, videos_on, monkeypatch):
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    video = await start(c, mine)
+    path = f"{API}/attachments/{video['id']}/playback"
+    assert (await c.get(path, headers=mine)).status_code == 404
+    await send(c, mine, video)
+    assert (await finish(c, mine, video)).status_code == 200
+    assert (await c.get(path, headers=theirs)).status_code == 404
+    milestone = shared.payload("milestone", title="First laugh", data={"attachment_ids": [video["id"]]})
+    assert (await c.post(API + "/records", headers=mine, json=milestone)).status_code == 200
+    playback = await c.get(path, headers=theirs)
+    assert playback.json() == {"url": path + "/file", "expires_in": 300}
+    assert playback.headers["cache-control"] == "private, no-store"
+    sample = await c.get(path + "/file", headers={**theirs, "Range": "bytes=100-109"})
+    assert sample.status_code == 206 and sample.content == CLIP[100:110]
+    assert sample.headers["content-range"] == f"bytes 100-109/{len(CLIP)}"
+    assert (await c.get(path + "/file")).status_code in {401, 404}
+
+    # Production returns a scoped signed GET. It doesn't call storage to read the clip itself.
+    monkeypatch.setattr(storage, "local_root", lambda: None)
+    monkeypatch.setattr(storage, "available", lambda: True)
+    row, _ = await stored(baby_api, video)
+    signed = "https://storage.example/clip"
+
+    def sign(key, seconds):
+        assert (key, seconds) == (row.object_key, 300)
+        return signed
+
+    monkeypatch.setattr(storage, "playback_url", sign)
+    response = await c.get(path, headers=theirs)
+    assert response.json() == {"url": signed, "expires_in": 300}
+    assert (await c.get(path + "/file", headers=theirs)).status_code == 404
+
+
+@needs_database
+async def test_playback_hides_labor_private_recovery_and_deleted_videos(baby_api, family, videos_on):
+    c, mine = baby_api.client, records.headers(family)
+    async with baby_api.sessions() as db:
+        db.add(AppUser(id="caregiver"))
+        await db.commit()
+    assert (await c.post(API + "/bootstrap", headers={"X-Test-Owner": "caregiver"})).status_code == 200
+    async with baby_api.sessions() as db:
+        db.add(BabySpaceMember(space_id=family, app_user_id="caregiver", role="caregiver"))
+        await db.commit()
+    caregiver = records.headers(family, "caregiver")
+
+    video = await uploaded(c, mine)
+    attachment = f"{API}/attachments/{video['id']}"
+    playback = attachment + "/playback"
+    assert (await c.get(playback, headers=caregiver)).status_code == 404
+    moment = shared.payload("journal", title="Juniper laughing", data={
+        "moment": True, "caregivers": True, "attachment_ids": [video["id"]],
+    })
+    saved = await c.post(API + "/records", headers=mine, json=moment)
+    assert saved.status_code == 200, saved.text
+    assert (await c.get(playback, headers=caregiver)).status_code == 200
+
+    # Simulate an existing birth journal link to the same clip. The shared Moment remains live.
+    async with baby_api.sessions() as db:
+        row = await db.get(BabyRecord, UUID(saved.json()["id"]))
+        labor = BabyRecord(app_user_id=row.app_user_id, generation=row.generation, space_id=row.space_id,
+                           kind="journal", title="Birth journal", occurred_at=row.occurred_at, creation_hash=row.creation_hash,
+                           data={"birth_step": "arrived", "attachment_ids": [video["id"]]})
+        db.add(labor)
+        await db.commit()
+        labor_id = labor.id
+    assert (await c.get(playback, headers=mine)).status_code == 200
+    assert (await c.get(playback, headers=caregiver)).status_code == 404
+    assert (await c.get(playback + "/file", headers=caregiver)).status_code == 404
+
+    async with baby_api.sessions() as db:
+        await db.delete(await db.get(BabyRecord, labor_id))
+        row = await db.get(BabyAttachment, UUID(video["id"]))
+        original = row.object_key
+        row.object_key = original.rsplit("/", 1)[0] + "/private-recovery"
+        await db.commit()
+    for actor in (mine, caregiver):
+        assert (await c.get(playback, headers=actor)).status_code == 404
+
+    async with baby_api.sessions() as db:
+        row = await db.get(BabyAttachment, UUID(video["id"]))
+        row.object_key = original
+        await db.commit()
+    deleted = await c.delete(attachment, headers=mine)
+    assert deleted.status_code == 204, deleted.text
+    for actor in (mine, caregiver):
+        assert (await c.get(playback, headers=actor)).status_code == 404
+        assert (await c.get(playback + "/file", headers=actor)).status_code == 404

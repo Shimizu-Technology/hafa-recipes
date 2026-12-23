@@ -5,7 +5,7 @@ import { useBaby } from "@/lib/context";
 import { friendlyDate } from "@/lib/care-format";
 import { messageFor } from "../lib/models";
 import { ApiError } from "../lib/api";
-import { knownNotPhoto, knownPhoto } from "../lib/concerns";
+import { knownNotPhoto, knownPhoto, knownVideo, playableVideo, knownPlayableVideo } from "../lib/concerns";
 import { attachmentInfo } from "../lib/photo-cache";
 import { recordDay } from "../lib/tracker";
 import { entryRoute, filterItems, isPaper, sourceWords, type GalleryItem, type GallerySource, type GalleryType } from "../lib/gallery";
@@ -23,6 +23,7 @@ import { SelectDrag } from "../components/select-drag";
 import { PhotoViewer, ViewerButton } from "../components/photo-viewer";
 import { ActionSheet, type MenuAction } from "../components/detail-chrome";
 import { deleteWithUndo } from "../components/record-menu";
+import { VideoPlayback, videoPlaybackSupported } from "../components/video-tile";
 import { SavedThumb } from "@/components/saved-thumb";
 import { Button, Copy, FilterChips, Grouped, HeaderAction, Loading, Notice, Row, Screen, tap, useToast } from "@/components/ui";
 import TodayPhotos from "./today-photos";
@@ -46,7 +47,7 @@ function Album({ childId }: { childId?: string }) {
   const b = useBaby(), toast = useToast(), add = useAddPhotos(), bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
     timeZone = bootstrap?.profile.timezone, { rows, failed, items, retry } = useGallery(childId),
     [type, setType] = useState<GalleryType>("all"), [chosen, setSource] = useState<GallerySource | "all">("all"), [shown, setShown] = useState(pageSize),
-    [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null), [peek, setPeek] = useState<{ id: string; open: boolean }>(),
+    [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null), [playing, setPlaying] = useState<string | null>(null), [peek, setPeek] = useState<{ id: string; open: boolean }>(),
     removed = useRef(new Set<string>()), confirmed = useRef(new Set<string>()), selectionSession = useRef(0), [retryToday, setRetryToday] = useState<{ session: number; adding: boolean; attempted: Set<string> }>(),
     [removeMenu, setRemoveMenu] = useState(false),
     [notice, setNotice] = useState<{ text: string; at: number }>(), [busy, setBusy] = useState(false), working = useRef(false),
@@ -69,15 +70,20 @@ function Album({ childId }: { childId?: string }) {
   for (const [id, one] of Object.entries(flips)) if (one.on) onToday.add(id); else onToday.delete(id);
   const own = ownUploads(b.state, rows), byId = new Map(items.map((item) => [item.id, item])),
     // Papers open on their own page; the viewer swipes through the photos.
-    photos = showing.filter((item) => !isPaper(item)),
+    photos = showing.filter((item) => !isPaper(item) && !knownVideo(item.id)),
     // Only those still here count, so one taken back while she's choosing drops out of the count and the actions.
     picked = (picking ?? []).flatMap((id) => byId.get(id) ?? []), showable = picked.filter(canShow),
     showableOnToday = showable.filter((item) => onToday.has(item.id)),
     showableOffToday = showable.filter((item) => !onToday.has(item.id)),
     removable = picked.filter((item) => canRemove(item, bootstrap, own));
+  const openRequest = useRef(0), visibleItems = useRef(byId);
+  visibleItems.current = byId;
+  useEffect(() => () => { openRequest.current++; }, []);
   // A photo taken back or moved to Just me while its menu is open is let go, so if it's shared again the menu doesn't open by itself.
   const gone = !!peek && !byId.has(peek.id);
   useEffect(() => { if (gone) setPeek(undefined); }, [gone]);
+  const playingGone = !!playing && !byId.has(playing);
+  useEffect(() => { if (playingGone || b.needsSignIn) setPlaying(null); }, [playingGone, b.needsSignIn]);
   useEffect(() => { if (!picking || (!showableOnToday.length && !removable.length)) setRemoveMenu(false); }, [picking, showableOnToday.length, removable.length]);
   useEffect(() => {
     const selected = new Set(picking);
@@ -276,6 +282,23 @@ function Album({ childId }: { childId?: string }) {
   /** A file's type is read: one that's not a photo moves to Papers, and one that is can now be removed. */
   const typeRead = (id: string) => knownNotPhoto(id) ? setKnown((n) => n + 1) : setTyped((n) => n + 1);
   const openPaper = (item: GalleryItem) => router.push({ pathname: "/photo", params: { id: item.id, record: item.record.id, kind: item.record.kind, source: item.source, child: child.id } });
+  const selectable = (item: GalleryItem) => !isPaper(item) && !knownVideo(item.id);
+  function openItem(item: GalleryItem) {
+    const { id } = item, request = ++openRequest.current;
+    const show = (video: boolean) => {
+      if (request !== openRequest.current || !visibleItems.current.has(id) || b.keeps?.() === false) return;
+      if (video) {
+        if (videoPlaybackSupported()) setPlaying(id);
+        else toast("Open Håfa Baby on your phone to play this video.");
+      } else if (isPaper(item) || knownVideo(id)) openPaper(item);
+      else { setNotice(undefined); setViewing(id); }
+    };
+    if (knownVideo(id) || knownPhoto(id) || knownNotPhoto(id)) {
+      show(knownPlayableVideo(id));
+      return;
+    }
+    void attachmentInfo(b, id).then(file => show(playableVideo(file.mime_type)), () => show(false));
+  }
   // Not one of `run`'s: Today's writes queue on their own (changeTodayPhotos), so a change shows at once and nothing greys.
   const toggleToday = (item: GalleryItem) => void (onToday.has(item.id) ? offToday(item) : showOnToday([item]));
   const share = (item: GalleryItem) => void run(() => openAttachment(b.api, item.id, b.getToken, b.owner, b.current));
@@ -284,6 +307,7 @@ function Album({ childId }: { childId?: string }) {
    * same rules. A paper only opens.
    */
   function actionsFor(item: GalleryItem): MenuAction[] {
+    if (knownPlayableVideo(item.id)) return [{ title: "Play video", icon: "play", onPress: () => openItem(item) }];
     if (isPaper(item)) return [{ title: "Open", icon: "document-text-outline", onPress: () => openPaper(item) }];
     const on = onToday.has(item.id);
     // While a Share or a Remove is still going they're greyed, and one that gets through anyway says so.
@@ -300,7 +324,7 @@ function Album({ childId }: { childId?: string }) {
   const pick = (id: string) => setPicking((now) => now && (now.includes(id) ? now.filter((one) => one !== id) : [...now, id]));
   // What a tile does, read as it's used, so a tile is drawn again only when what it shows changes.
   hands.current = {
-    tap: (id) => { const item = byId.get(id); if (!item) return; if (picking) return void (!isPaper(item) && pick(id)); if (isPaper(item)) return openPaper(item); setNotice(undefined); setViewing(id); },
+    tap: (id) => { const item = byId.get(id); if (!item) return; if (picking) return void (selectable(item) && pick(id)); openItem(item); },
     // Held, as in Photos: a large look and its actions, with a firmer tap than a choice.
     hold: (id) => { tap("hold"); setPeek({ id, open: true }); },
     action: (id, name) => { const item = byId.get(id); if (item) actionsFor(item).find((one) => one.title === name)?.onPress(); },
@@ -320,7 +344,7 @@ function Album({ childId }: { childId?: string }) {
       ...removable.length ? [{ title: `Remove ${removable.length} ${removable.length === 1 ? "photo" : "photos"}`, icon: "trash-outline" as const, destructive: true, disabled: busy,
         onPress: () => working.current ? toast("Still working on the last one. Try again in a moment.") : remove(removable) }] : [],
     ];
-  const label = (item: GalleryItem) => `${isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, timeZone))}${onToday.has(item.id) ? ", on Today" : ""}`;
+  const label = (item: GalleryItem) => `${knownVideo(item.id) ? "Video" : isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, timeZone))}${onToday.has(item.id) ? ", on Today" : ""}`;
   return <Screen title="Photos & papers" subtitle={child.name} back scrollRef={scroller} onScrollY={picking ? (y) => { scrolled.current = y; } : undefined} scrollEnabled={!picking || !holding}
     action={items.length ? <HeaderAction title={picking ? "Done" : "Select"} onPress={() => { selectionSession.current++; confirmed.current.clear(); removed.current.clear(); setRetryToday(undefined); setPicking(picking ? null : []); }} /> : undefined}
     footer={picking && <View ref={dock} style={{ gap: 8 }}>
@@ -358,10 +382,10 @@ function Album({ childId }: { childId?: string }) {
       : !showing.length ? <Copy tone="muted">{items.length ? "Nothing here with this choice." : "No photos or papers yet. Photos on moments, milestones, diapers, concerns and the journal show here, with visit and hospital papers."}</Copy>
       // In Select, a finger slid sideways across the grid picks what it passes, as in Photos; Show on Today and Remove check them as a tap's.
       : <SelectDrag testID="album" style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }} on={!!picking} ids={tiles.map((item) => item.id)}
-        picked={picking ?? []} choosable={(id) => { const item = byId.get(id); return !!item && !isPaper(item); }} onPick={setPicking} onHold={setHolding}
+        picked={picking ?? []} choosable={(id) => { const item = byId.get(id); return !!item && selectable(item); }} onPick={setPicking} onHold={setHolding}
         scroller={scroller} offset={scrolled} cover={dock}>
         {tiles.map((item) =>
-          <Tile key={item.id} id={item.id} label={label(item)} choosing={!!picking} paper={isPaper(item)} picked={chosenNow.has(item.id)} onToday={onToday.has(item.id)}
+          <Tile key={item.id} id={item.id} label={label(item)} choosing={!!picking} disabled={!selectable(item)} picked={chosenNow.has(item.id)} onToday={onToday.has(item.id)}
             actions={picking ? "" : actionsFor(item).map((one) => one.title).join("\n")} on={hands} />)}
       </SelectDrag>}
     {showing.length > shown && <Button secondary title="Show more" onPress={() => setShown((n) => n + pageSize)} />}
@@ -370,6 +394,7 @@ function Album({ childId }: { childId?: string }) {
       <Row title="Recently Deleted" detail={`Kept ${bootstrap.recently_deleted.days} days, then erased`} icon="trash-outline"
         onPress={() => router.push("/recently-deleted")} />
     </Grouped>}
+    {playing && !playingGone && <VideoPlayback id={playing} onClose={() => setPlaying(null)} />}
     {!!viewing && <PhotoViewer start={viewing} onClose={() => setViewing(null)} notice={notice}
       photos={photos.map((item) => ({ key: item.id, caption: captionFor(item.record, timeZone), detail: detailFor(item, timeZone), entry: () => router.push(entryRoute(item.record)) }))}
       actions={(photo) => {
@@ -385,8 +410,8 @@ function Album({ childId }: { childId?: string }) {
       }} />}
     {/* Its picture reads its type as it loads, so Remove can come once it's known to be a photo. */}
     <ActionSheet visible={!!peeking && peek.open} onClose={() => setPeek((now) => now && { ...now, open: false })} title={peeking && captionFor(peeking.record, timeZone)} actions={peeking ? actionsFor(peeking) : []}
-      preview={peeking && { label: `Open ${isPaper(peeking) ? "this paper" : "this photo"}`, onPress: () => isPaper(peeking) ? openPaper(peeking) : (setNotice(undefined), setViewing(peeking.id)),
-        content: <SavedThumb key={peeking.id} id={peeking.id} sharp onKnown={() => typeRead(peeking.id)} /> }} />
+      preview={peeking && { label: knownPlayableVideo(peeking.id) ? "Play this video" : isPaper(peeking) ? "Open this paper" : "Open this photo", onPress: () => openItem(peeking),
+        content: <SavedThumb key={peeking.id} id={peeking.id} sharp videoPoster onKnown={() => typeRead(peeking.id)} /> }} />
     <ActionSheet visible={removeMenu && !!picking && removeActions.length > 0} onClose={() => setRemoveMenu(false)} actions={removeActions} />
   </Screen>;
 }
@@ -412,11 +437,11 @@ interface Hands { tap: (id: string) => void; hold: (id: string) => void; action:
  * tile alone. While choosing, a paper stays where it is, dimmed: Today and Remove are for photos. VoiceOver has the same
  * actions as the long press (`actions`, one per line).
  */
-const Tile = memo(function Tile({ id, label, choosing, paper, picked, onToday, actions, on }: { id: string; label: string; choosing: boolean; paper: boolean;
+const Tile = memo(function Tile({ id, label, choosing, disabled, picked, onToday, actions, on }: { id: string; label: string; choosing: boolean; disabled: boolean;
   picked: boolean; onToday: boolean; actions: string; on: MutableRefObject<Hands> }) {
   const names = actions ? actions.split("\n") : [];
-  return <AlbumTile id={id} accessibilityRole={choosing ? "checkbox" : "button"} accessibilityLabel={label}
-    accessibilityState={choosing ? { checked: picked, disabled: paper } : undefined} picked={choosing && !paper ? picked : undefined} dim={choosing && paper}
+  return <AlbumTile id={id} videoPoster accessibilityRole={choosing ? "checkbox" : "button"} accessibilityLabel={label}
+    accessibilityState={choosing ? { checked: picked, disabled } : undefined} picked={choosing && !disabled ? picked : undefined} dim={choosing && disabled}
     onToday={onToday} onKnown={() => on.current.known(id)} onPress={() => on.current.tap(id)}
     // Sooner than a press's usual half second, as Photos' own peek comes.
     delayLongPress={350} onLongPress={choosing ? undefined : () => on.current.hold(id)}

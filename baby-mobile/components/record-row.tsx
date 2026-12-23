@@ -19,7 +19,7 @@ import { Image } from "expo-image";
 import { Row, fonts, useColors, type IconName } from "./ui";
 import { SavedThumb } from "./saved-thumb";
 import { SavedPostRow } from "./saved-post-row";
-import { entryLabel, isConcern, knownNotPhoto, photoWords, waitingFiles } from "../lib/concerns";
+import { entryLabel, isConcern, knownNotPhoto, knownPlayableVideo, photoWords, waitingFiles } from "../lib/concerns";
 import { spitUpFeedDetail } from "../lib/spit-up";
 import { isMoment } from "../lib/moments";
 export const kindIcon: Record<Kind, IconName> = {
@@ -93,7 +93,7 @@ export function RecordRow({ record, pending = false, now, onPress, wrap, underDa
     child = !underDay && children.length > 1 && record.child_id ? ((one) => one ? assignmentLabel(one, bootstrap!) : "Profile no longer available")(children.find((c) => c.id === record.child_id)) : undefined,
     preview = record.kind === "journal" ? journalPreview(record) : "",
     waiting = waitingFiles(baby.state, record),
-    savedPhoto = record.kind === "journal" ? record.data.attachment_ids?.find((id) => !knownNotPhoto(id)) : undefined,
+    savedPhoto = record.kind === "journal" ? record.data.attachment_ids?.find((id) => !knownNotPhoto(id) || knownPlayableVideo(id)) : undefined,
     waitingPhoto = record.kind === "journal" ? waiting.find((file) => file.mime_type.startsWith("image/")) : undefined;
   if (record.kind === "event") return <Row title={record.title} icon="calendar-outline" numericDetail
     detail={[eventKindName(record.data), keyDate(recordDay(record.occurred_at, record.data.timezone)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }), record.data.all_day ? "All day" : friendlyTime(record.occurred_at, now, record.data.timezone), pending ? "Saved on this device" : ""].filter(Boolean).join(" · ")}

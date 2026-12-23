@@ -19,12 +19,12 @@ export function Tick({ on }: { on: boolean }) {
  * One photo or paper in the album: a square, its picture filling it. `picked` shows the tick while choosing (undefined
  * when she isn't), `onToday` a small sun for one on Today, and `dim` one she can't choose right now.
  */
-export function AlbumTile({ id, picked, onToday = false, dim = false, onKnown, onError, children, ...press }: Omit<PressableProps, "children" | "style"> & {
-  id: string; picked?: boolean; onToday?: boolean; dim?: boolean; onKnown?: () => void; onError?: () => void; children?: ReactNode }) {
+export function AlbumTile({ id, picked, onToday = false, dim = false, videoPoster, onKnown, onError, children, ...press }: Omit<PressableProps, "children" | "style"> & {
+  id: string; picked?: boolean; onToday?: boolean; dim?: boolean; videoPoster?: boolean; onKnown?: () => void; onError?: () => void; children?: ReactNode }) {
   const c = useColors();
   return <View style={tileCell}>
     <PressTarget {...press} style={{ flex: 1, overflow: "hidden", backgroundColor: c.surface, opacity: dim ? 0.4 : 1 }}>
-      <SavedThumb id={id} onKnown={onKnown} onError={onError} />
+      <SavedThumb id={id} videoPoster={videoPoster} onKnown={onKnown} onError={onError} />
       {onToday && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
         style={{ position: "absolute", left: 6, bottom: 6, width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.45)" }}>
         <Icon name="sunny" size={13} color="#fff" />

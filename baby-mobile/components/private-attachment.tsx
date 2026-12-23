@@ -5,7 +5,8 @@ import { useBaby } from "@/lib/context";
 import { messageFor, type Attachment } from "@/lib/models";
 import { openAttachment } from "@/lib/files";
 import { savedPhotoSource } from "../lib/photo-cache";
-import { rememberAttachmentType } from "../lib/concerns";
+import { playableVideo, rememberAttachmentType } from "../lib/concerns";
+import { VideoTile, videoPlaybackSupported } from "./video-tile";
 import { Button, Card, Copy, Loading, Notice } from "./ui";
 
 /** Authorized images never enter a public URL or the shared image disk cache. */
@@ -54,6 +55,7 @@ function AttachmentCard({ id, viewOnly }: { id: string; viewOnly: boolean }) {
     finally { setBusy(false); }
   }
   const journalOnly = viewOnly || metadata?.private_recovery;
+  const video = !journalOnly && playableVideo(metadata?.mime_type) && videoPlaybackSupported();
   return <Card>
     {!metadata && !error && <Loading />}
     {metadata && <>
@@ -68,8 +70,9 @@ function AttachmentCard({ id, viewOnly }: { id: string; viewOnly: boolean }) {
           onError={() => setError("This photo could not load. Try opening it again.")}
         />
       </PhotoPreview>}
+      {video && <VideoTile id={id} name={metadata.name} />}
       <Copy kind="small">{metadata.name}</Copy>
-      {(metadata.mime_type === "application/pdf" || !journalOnly) && <Button secondary title={metadata.mime_type.startsWith("image/") ? "Open or share photo" : "Open " + metadata.name}
+      {!video && (metadata.mime_type === "application/pdf" || !journalOnly) && <Button secondary title={metadata.mime_type.startsWith("image/") ? "Open or share photo" : "Open " + metadata.name}
         icon="open-outline" busy={busy} onPress={() => void open()} />}
     </>}
     {!!error && <><Notice error>{error}</Notice><Button secondary title="Try again" onPress={() => setAttempt(a => a + 1)} /></>}
