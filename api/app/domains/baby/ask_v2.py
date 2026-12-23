@@ -833,6 +833,26 @@ def fit_tool_context(model, body, initial, exchanges):
     return body
 
 
+def delivered_tool_evidence(items, records, refs):
+    """Read citation evidence from the fitted tool outputs sent to the model."""
+    from app.domains.baby.ask_tools import tool_record_ids
+
+    calls = {}
+    for item in items:
+        if item.get("type") == "function_call":
+            calls[item["call_id"]] = item.get("name")
+        elif item.get("type") == "function_call_output":
+            try:
+                result = json.loads(item["output"]).get("untrusted_data")
+            except (json.JSONDecodeError, AttributeError):
+                continue
+            if calls.get(item["call_id"]) == "research_trusted":
+                if isinstance(result, dict):
+                    refs.update(source["ref"] for source in result.get("sources", ()) if "ref" in source)
+            else:
+                records.update(tool_record_ids(result))
+
+
 async def answer_question(provider, *, tools, message, now_local, context_pack, history, focus=None, model=None, effort=None,
                           checked=None, rich=False, ref_retry=None):
     """Prepare a reply within the round budget, including one source-ref correction if a round is left.
@@ -849,6 +869,8 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         message=message, now_local=now_local, context_pack=context_pack, history=history, focus=focus
     )
     exchanges = []
+    offered_records = set(tools.citable)
+    offered_refs = {source["ref"] for source in tools.web_sources}
     instructions = BASE_INSTRUCTIONS + (RICH_INSTRUCTIONS if rich else "")
     ref_retry = ref_retry if ref_retry is not None else RefRetry()
     ref_fallback = None
@@ -885,15 +907,19 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         else:
             body = fit_tool_context(model, body, initial, exchanges)
         with ask_timing.model_round():
-            return await provider.responses_call(
+            data = await provider.responses_call(
                 capability="baby_ask",
                 model=model,
                 prompt_version=f"{PROMPT_VERSION}-{RICH_ANSWER_FORMAT}" if rich else PROMPT_VERSION,
                 body=body,
                 **options,
             )
+        delivered_tool_evidence(body["input"], offered_records, offered_refs)
+        return data
 
     async def prepare(data):
+        tools.citable = {identifier: row for identifier, row in tools.citable.items() if identifier in offered_records}
+        tools.web_sources = [source for source in tools.web_sources if source["ref"] in offered_refs]
         answer = AnswerOutput.model_validate_json(response_text(data))
         answer = answer.model_copy(update={"proposal": without_nulls(answer.proposal)})
         if len(message) > ASK_SHORT_QUESTION_CHARS:

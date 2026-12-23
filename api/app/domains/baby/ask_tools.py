@@ -398,12 +398,17 @@ def trim_tool_output(item, allowance):
     return {**item, "output": json.dumps({"error": "tool_output_budget"})}
 
 
-def list_record_ids(result):
-    ids = {row.get("record_id") or row.get("event_id") or row.get("id")
-           for field in TOOL_LIST_FLAGS for row in result.get(field, ())}
-    if result.get("daily_detail"):
-        ids.update(row["record_id"] for row in result.get("sources", {}).get("records", ()))
-    return ids
+def tool_record_ids(value):
+    """Identifiers in structured tool data, including nested members and sources."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in {"id", "record_id", "event_id"} and isinstance(item, str):
+                yield item
+            elif isinstance(item, (dict, list)):
+                yield from tool_record_ids(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from tool_record_ids(item)
 
 
 class AskTools:
@@ -537,16 +542,14 @@ class AskTools:
         allowance = min(RESULT_BYTES, max(MIN_TOOL_BYTES, self.tool_bytes - self.read_bytes))
         trimmed = trim_tool_output(item, allowance)
         self.read_bytes += wire_bytes(trimmed)
-        if isinstance(result, dict):
-            shown = result
-            if trimmed is not item:
-                shown = json.loads(trimmed["output"]).get("untrusted_data", {})
-                if cited_before is not None:
-                    removed = list_record_ids(result) - list_record_ids(shown) - cited_before
-                    for identifier in removed:
-                        self.citable.pop(identifier, None)
-            if call.get("name") == "search_logs":
-                self.found_by_log_search.update(list_record_ids(shown))
+        shown = result if trimmed is item else json.loads(trimmed["output"]).get("untrusted_data")
+        if trimmed is not item and cited_before is not None:
+            # Keep the tool's citation list consistent even when called outside the answer loop.
+            removed = set(tool_record_ids(result)) - set(tool_record_ids(shown)) - cited_before
+            for identifier in removed:
+                self.citable.pop(identifier, None)
+        if call.get("name") == "search_logs":
+            self.found_by_log_search.update(tool_record_ids(shown))
         return trimmed
 
 

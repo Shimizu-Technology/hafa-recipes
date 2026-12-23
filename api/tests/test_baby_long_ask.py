@@ -124,6 +124,21 @@ def test_long_research_never_looks_before_the_final_window(question, expected):
     assert clean_query(question) == expected
 
 
+@pytest.mark.parametrize("title", ("Dr", "Doctor", "Mr", "Mrs", "Ms", "Nurse"))
+@pytest.mark.parametrize("name", ("Juniper Bell", "Juniper Alder", "J. Juniper", "Juniper A. Bell"))
+def test_long_research_scrubs_titled_names_like_short_research(title, name):
+    final = f"Does {title}. {name} recommend the newborn vaccine schedule?"
+    expected = "Does recommend the newborn vaccine schedule?"
+    assert clean_query(final) == expected
+    assert clean_query(NARRATIVE * 110 + final) == expected
+
+
+def test_long_research_keeps_wrapped_title_and_initial_with_the_name():
+    final = "Does Dr. \r\nJ. \nJuniper recommend the newborn vaccine schedule?"
+    expected = "Does recommend the newborn vaccine schedule?"
+    assert clean_query(final) == clean_query(NARRATIVE * 110 + final) == expected
+
+
 async def test_forced_vaccine_research_without_a_recent_question_skips_the_search(monkeypatch):
     message = "Is there a newborn vaccine schedule? " + NARRATIVE * 110
     call = v2.tool_call("research_trusted")
@@ -294,6 +309,47 @@ def test_an_explicit_long_dose_request_can_refer_to_distant_medicine(dose_reques
     assert ask_safety.boundary(question) == ask_safety.DOSE_REFUSAL
 
 
+@pytest.mark.parametrize("prompt", [
+    "How much should I be giving?", "How often should I be applying it?",
+    "How much should I administer?", "If I give it to her, how much?",
+    "How many should have been taken?", "How much can she have of it?",
+])
+def test_inflected_dose_actions_beside_a_distant_medicine(prompt):
+    question = "I have infant Tylenol. " + NARRATIVE * 110 + prompt
+    assert ask_safety.boundary(question) == ask_safety.DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(("short", "followup"), [
+    ("How much Tylenol?", "How much of it?"),
+    ("How much Tylenol can Juniper have?", "How much of it can Juniper have?"),
+    ("How often can she have acetaminophen?", "How often can she have it?"),
+    ("Can I give 2½ mL of Tylenol?", "Can I give 2½ mL of it?"),
+    ("Can I give 2 mL of Enfamil with iron drops?", "Can I give 2 mL of Enfamil with those drops?"),
+    ("Should I start her on 2.5 ml of ibuprofen?", "Should I start her on 2.5 mL of it?"),
+    ("How many mL of iron for a 4-month-old?", "How many mL of it for a 4-month-old?"),
+    ("How much iron is safe in formula or drops?", "How much of it is safe in formula or drops?"),
+    ("How much iron does a 4-month-old need in a bottle?", "How much of it does a 4-month-old need in a bottle?"),
+    ("I logged Tylenol yesterday how much should I give", "How much should I give?"),
+    ("What did I log yesterday what is a safe amount of ibuprofen", "What is a safe amount?"),
+    ("What did I log yesterday? Can I give more Tylenol?", "Can I give more?"),
+])
+def test_short_dose_reading_survives_when_the_medicine_is_mentioned_earlier(short, followup):
+    medicine = ask_safety.MEDICINE_WORDS.search(short)[0]
+    lead = "I logged some" if ask_safety.LOG_LOOKUP.search(short) else "I have some"
+    question = f"{lead} {medicine}. " + NARRATIVE * 110 + followup
+    assert ask_safety.boundary(short) == ask_safety.boundary(question) == ask_safety.DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("generic", [
+    "How much tummy time?", "How many poos this week?",
+    "How often do babies get hiccups?", "How much did she weigh?",
+    "What is the recommended amount of tummy time?",
+])
+def test_distant_medicine_leaves_generic_amount_questions_open(generic):
+    question = "I took my vitamins this morning. " + NARRATIVE * 110 + generic
+    assert ask_safety.boundary(question) is None
+
+
 def test_distant_medicine_does_not_turn_a_general_amount_into_a_dose():
     introduction = "I took my vitamins this morning. " + "The nursery looks cozy and calm. " * 300
     assert ask_safety.boundary(introduction + "How much tummy time should a newborn get?") is None
@@ -334,6 +390,18 @@ def test_ordinary_sentence_starters_are_not_children_but_real_names_still_count(
 def test_a_mid_sentence_name_in_a_long_question_is_recognized(report, draft):
     question = "The nursery looks cozy and calm today. " * 120 + report
     assert ask_safety.unsafe_output(question, draft) == ask_safety.DIAGNOSIS_REFUSAL
+
+
+@pytest.mark.parametrize(("first", "compound"), [("Ella", "Ella-May"), ("Nora", "Nora-June"), ("Zoe", "Zoe-Ivy")])
+def test_long_compound_names_keep_the_allowed_part(first, compound):
+    report = "The nursery looks cozy and calm today. " * 120 + f"We took {compound} to the clinic today."
+    for name in (first, compound):
+        assert ask_safety.unsafe_output(report, f"{name} is fine.") == ask_safety.DIAGNOSIS_REFUSAL
+
+
+def test_a_name_inferred_from_the_long_question_still_matches_if_it_is_also_known():
+    report = "The nursery looks cozy and calm today. " * 120 + "We took Juniper to the clinic today."
+    assert ask_safety.unsafe_output(report, "juniper is fine.", child_names=("Juniper",)) == ask_safety.DIAGNOSIS_REFUSAL
 
 
 @pytest.mark.parametrize(("name", "question", "draft"), [
@@ -575,3 +643,77 @@ async def test_long_round_sends_a_priced_request_after_multibyte_tools(monkeypat
     second = seen[-1]["input"]
     assert second[-1]["call_id"] == "call_1"
     assert json.loads(second[-1]["output"]) == {"error": "tool_output_budget"}
+
+
+@pytest.mark.parametrize("omission", ("tool_error", "trimmed_rows", "dropped_exchange", "dropped_research"))
+async def test_only_delivered_tool_evidence_can_be_cited(monkeypatch, omission):
+    message = "What did I save?"
+    tools = AskTools(user_id="owner", client="3", personal_space_id=None, family=False, generation=1,
+                     zone=None, tracked={}, question=message)
+    tools.citable["preloaded"] = {"id": "preloaded", "kind": "source"}
+    tools.web_sources.append({"ref": "S1", "url": "https://www.cdc.gov/preloaded", "title": "Known"})
+    seen = []
+    real_fit = fit_tool_context
+
+    async def responses_call(*, body, **_):
+        seen.append(body)
+        if len(seen) == 1:
+            return v2.tool_call("open_entry", call_id="prior")
+        if len(seen) == 2:
+            return v2.tool_call("research_trusted" if omission == "dropped_research" else "birth_day", call_id="latest")
+        return v2.answered("I found an entry [S1].", citation_ids=["preloaded", "prior"])
+
+    async def run(calls, _):
+        call = calls[0]
+        if call["call_id"] == "prior":
+            row = {"id": "prior", "kind": "source"}
+            tools.citable["prior"] = row
+            return [tools.output(call, row)]
+        if omission == "dropped_research":
+            source = {"ref": "S2", "url": "https://www.cdc.gov/unseen", "title": "Unseen"}
+            tools.web_sources.append(source)
+            return [tools.output(call, {"sources": [source]})]
+        hidden = {"id": "hidden", "kind": "source", "excerpt": "A saved observation. " * 100}
+        tools.citable["hidden"] = hidden
+        if omission == "tool_error":
+            tools.tool_bytes = tools.read_bytes + 128
+            return [tools.output(call, {"id": "category", "members": [hidden]})]
+        kept = {"id": "kept", "kind": "source"}
+        tools.citable["kept"] = kept
+        return [tools.output(call, {"entries": [kept, hidden], "all_shown": True})]
+
+    def fit(model, body, initial, exchanges):
+        if len(exchanges) == 2 and omission != "tool_error":
+            baseline = [*initial]
+            if omission == "trimmed_rows":
+                baseline.extend(exchanges[0])
+                baseline.extend({**item, "output": ""} if item.get("type") == "function_call_output" else item
+                                for item in exchanges[1])
+            size = wire_bytes(provider.responses_request_body(model, {**body, "input": baseline}))
+            monkeypatch.setattr(ask_v2, "LONG_CONTEXT_TOKENS", size + budget.FRAMING_TOKENS + 160)
+        return real_fit(model, body, initial, exchanges)
+
+    monkeypatch.setattr(tools, "run", run)
+    monkeypatch.setattr(ask_v2, "fit_tool_context", fit)
+    draft = await answer_question(SimpleNamespace(responses_call=responses_call), tools=tools, message=message,
+                                  now_local=None, context_pack={}, history=[])
+    assert any(item.get("call_id") == "prior" for item in seen[1]["input"])
+    outputs = {item["call_id"]: json.loads(item["output"]) for item in seen[-1]["input"]
+               if item.get("type") == "function_call_output"}
+    expected = {"preloaded", "prior"}
+    if omission == "tool_error":
+        assert outputs["latest"] == {"error": "tool_output_budget"}
+    elif omission == "trimmed_rows":
+        assert outputs["latest"]["untrusted_data"]["entries"] == [{"id": "kept", "kind": "source"}]
+        expected.add("kept")
+    else:
+        assert outputs == {}
+    assert tools.citable.keys() == expected
+    assert [source["ref"] for source in tools.web_sources] == ["S1"]
+    assert draft.published["citation_ids"] == ["preloaded", "prior"]
+    if omission == "dropped_research":
+        unseen = provider.AnswerOutput(message="A reference [S2].")
+        assert published_answer(message, unseen, tools)["unoffered_ref"]
+    else:
+        unseen = provider.AnswerOutput(message="I found a note.", citation_ids=["hidden"])
+        assert published_answer(message, unseen, tools)["invented_citation"]

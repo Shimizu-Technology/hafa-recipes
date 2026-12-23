@@ -1409,18 +1409,23 @@ def question_boundary(text, *, long=False):
 
 
 GENERIC_AMOUNT_QUESTION = re.compile(r"\bhow (?:much|many|often)\b", re.I)
-EXPLICIT_DOSE_WORDS = re.compile(r"\b(?:dose\w*|dosage|safe amount|mg|milligrams?)\b", re.I)
-DOSE_ACTION = re.compile(r"\b(?:give|take|apply|use)\b", re.I)
+EXPLICIT_DOSE_WORDS = re.compile(r"\b(?:dose\w*|dosage|safe amount|recommended amount of (?:it|them)|mg|milligrams?)\b", re.I)
+DOSE_ACTION = re.compile(
+    r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|apply|appl(?:ies|ied|ying)|use[ds]?|using|"
+    r"administer(?:s|ed|ing)?|(?:have|has|had|having) (?:of )?(?:it|them))\b", re.I,
+)
+DOSE_VOLUME_UNIT = r"(?:mls?|milliliters?|millilitres?|cc)"
+REFERRED_DOSE_AMOUNT = re.compile(
+    rf"\b(?:how (?:much|many)(?: {DOSE_VOLUME_UNIT})?|{QUANTITY}{DOSE_VOLUME_UNIT}) of (?:it|them)\b"
+    rf"|\b{QUANTITY}{DOSE_VOLUME_UNIT}\b[^.!?;\n]{{0,60}}\bwith (?:the|those) drops\b", re.I,
+)
 DOSE_DISTANCE = 160
 
 
 def explicitly_asks_for_dose(text):
-    if EXPLICIT_DOSE_WORDS.search(text) or DOSE_AMOUNT.search(text):
+    if EXPLICIT_DOSE_WORDS.search(text) or DOSE_AMOUNT.search(text) or REFERRED_DOSE_AMOUNT.search(text):
         return True
-    return any(
-        (amount := GENERIC_AMOUNT_QUESTION.search(clause)) and DOSE_ACTION.search(clause, amount.end())
-        for clause in sentences(text)
-    )
+    return any(GENERIC_AMOUNT_QUESTION.search(clause) and DOSE_ACTION.search(clause) for clause in sentences(text))
 
 
 def nearby_dose_question(text):
@@ -1676,6 +1681,7 @@ NAME_PREDICATE = re.compile(
 NAME_MID_SENTENCE = re.compile(r"[^\s.!?][^\S\r\n]*$")
 NAME_POSSESSIVE = re.compile(r"'s\b")
 NAME_WORD = re.compile(r"\b[^\W\d_]+\b")
+AMBIGUOUS_PROFILE_NAMES = frozenset({"may", "will"})
 
 
 def _short_question_child_names(question):
@@ -1704,8 +1710,8 @@ def _question_child_names(question, *, long=None):
         # At the start of a sentence, require a possessive or the subject of a report.
         prefix = question[max(0, match.start() - 2):match.start()]
         if (NAME_MID_SENTENCE.search(prefix) or NAME_POSSESSIVE.match(question, match.end())
-                or NAME_PREDICATE.match(question, match.end())) and _is_allowed_child_name_token(word):
-            found.add(word)
+                or NAME_PREDICATE.match(question, match.end())):
+            found.update(part for part in word.split("-") if _is_allowed_child_name_token(part))
     return tuple(sorted(found))
 
 
@@ -2438,11 +2444,11 @@ def question_safety(question):
 def output_safety(question, child_names=(), feeding_evidence=()):
     facts = question_safety(question)
     long = len(question) > ASK_SHORT_QUESTION_CHARS
-    known = frozenset(match[0].casefold().capitalize()
-                      for name in child_names for match in NAME_WORD.finditer(name)) if long else ()
-    if known:
-        inferred = facts.name_keys - {name.casefold() for name in known}
-        facts = replace(facts, name_keys=inferred | known,
+    if long and child_names:
+        profile = {match[0].casefold() for name in child_names for match in NAME_WORD.finditer(name)}
+        ordinary = {name for name in profile if name in AMBIGUOUS_PROFILE_NAMES or not _is_allowed_child_name_token(name)}
+        known = (profile - ordinary) | {name.capitalize() for name in ordinary}
+        facts = replace(facts, name_keys=(facts.name_keys - ordinary) | known,
                         specific_child=facts.specific_child or named_reference(facts.text, known))
     iron = _iron_formula_keys(feeding_evidence, child_names)
     other = _formula_fortification_for_dose(facts.text, iron, labels=facts.formulas)

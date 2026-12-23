@@ -1417,7 +1417,9 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                     family=access.enabled, generation=generation, zone=zone, tracked=tracked,
                     child_id=body.child_id, check=checked_access, provider=provider, question=body.message,
                     focus_id=body.record_id,
-                    history=[item["message"] for item in history if item["message"] != body.message],
+                    # Search privacy uses the original scoped turns, even when model history has less room.
+                    history=[text for item in safe_rows if is_trusted_history_message(item)
+                             and (text := (item.content or {}).get("message", "")) != body.message],
                     child_names=pack_child_names, focus=child_focus, permissions=permissions,
                 )
                 focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (

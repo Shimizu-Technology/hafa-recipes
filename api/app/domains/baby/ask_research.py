@@ -18,6 +18,8 @@ TRUSTED_HEALTH_DOMAINS = (
     "chop.edu", "immunize.org",
 )
 MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+PERSON_TITLES = ("Dr", "Doctor", "Mr", "Mrs", "Ms", "Nurse")
+PERSON_WORD = r"(?:[A-Z]\.\s+)*[A-Z][\w'-]*"
 STRIPPED = (
     re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),  # email
     re.compile(r"\bhttps?://\S+|\bwww\.\S+", re.I),
@@ -28,11 +30,13 @@ STRIPPED = (
     re.compile(rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{MONTH}(?:,?\s+\d{{4}}\b)?", re.I),
     re.compile(rf"\b{MONTH}\s+\d{{4}}\b", re.I),
     re.compile(r"\b(?:19|20)\d{2}\b"),
-    re.compile(r"\b(?:Dr|Doctor|Mr|Mrs|Ms|Nurse)\.?\s+[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*)?"),  # a named person
+    re.compile(rf"\b(?:{'|'.join(PERSON_TITLES)})\.?\s+{PERSON_WORD}(?:\s+{PERSON_WORD})?"),  # a named person
 )
 PRIVATE_RUN = 4  # This many words in a row that also appear in what Ask read are that text, not a question.
 QUERY_CHARS = 300
-LONG_QUERY_BREAK = re.compile(r"(?<=[.!?])\s+|[\r\n]+")
+# Keep titles and initials with the name so both query lengths reach the same scrubber.
+TITLE_BREAK_GUARDS = "".join(rf"(?<!\b{title}\.)" for title in PERSON_TITLES)
+LONG_QUERY_BREAK = re.compile(rf"(?<!\s){TITLE_BREAK_GUARDS}(?<!\b[A-Z]\.)(?:(?<=[.!?])\s+|[^\S\r\n]*[\r\n]\s*)")
 UNSAFE_IN_URL = re.compile(r"[\\\s\x00-\x1f\x7f]")
 PLAIN_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.I)
 RAW_HOST_CHARS = re.compile(r"^[a-z0-9.-]+$", re.I)

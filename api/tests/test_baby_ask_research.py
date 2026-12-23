@@ -339,6 +339,28 @@ async def test_words_from_earlier_in_the_chat_do_not_go_out(baby_api, stub):  # 
     assert research_bodies(stub) == []
 
 
+@needs_database
+async def test_words_omitted_from_model_history_still_block_research(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    private = "a purple canoe beneath my bed every evening"
+    earlier = "é" * 28_000 + " " + private + " " + "é" * 28_000
+    stub.replies = [answered("I hear you.")]
+    first = await post_question(baby_api, earlier)
+    assert first.status_code == 200, first.text
+
+    stub.sent.clear()
+    followup = "é" * 50_000 + f". What helps when I think about {private}?"
+    stub.replies = [research_call(), answered("From your entries.")]
+    response = await post_question(baby_api, followup, conversation_id=first.json()["conversation_id"])
+    assert response.status_code == 200, response.text
+    sent_history = json.loads(stub.sent[0]["input"][0]["content"])["recent_conversation"]
+    assert any("Earlier message shortened" in item["message"] for item in sent_history)
+    assert all(private not in item["message"] for item in sent_history)
+    assert research_bodies(stub) == []
+    assert json.loads(stub.sent[-1]["input"][-1]["output"]) == {"untrusted_data": {"error": "query_had_private_details"}}
+    assert UNAVAILABLE_NOTICE in response.json()["message"]
+
+
 async def test_a_short_follow_up_sends_only_itself(baby_api, stub):  # noqa: F811
     await enable(baby_api)
     stub.replies = [answered("I hear you.")]
