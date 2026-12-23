@@ -55,13 +55,19 @@ ${sections.map((name) => `/* Begin ${name} section */\n/* End ${name} section */
 describe("Håfa Baby care widget target", () => {
   it("keeps App Group file locks in the suspension-protected transaction helper", () => {
     const helper = realpathSync(sourcePath("BabyAppGroupLock.swift"));
-    for (const area of ["modules", "widget", "plugins"]) {
+    for (const area of ["modules", "widget", "plugins", "scripts"]) {
       const root = fileURLToPath(new URL(`../${area}/`, import.meta.url));
       for (const file of readdirSync(root, { recursive: true })) {
         if (!/\.(?:swift|m|mm|c|cc|cpp|h|hpp|js|cjs|mjs|ts)$/.test(file) || /(?:^|\/)__tests__\//.test(file) || /\.test\./.test(file)) continue;
         const path = join(root, file);
         if (realpathSync(path) === helper) continue;
-        expect(readFileSync(path, "utf8"), file).not.toMatch(/\b(?:flock|lockf|sqlite3_open(?:_v2|16)?)\s*\(|\b(?:O_(?:EX|SH)LOCK|F_(?:OFD_)?SETLK[A-Z_]*|NSFileCoordinator|NSDistributedLock|NSPersistent(?:Store\w*|CloudKitContainer|Container)|ModelContainer)\b/);
+        const source = readFileSync(path, "utf8");
+        expect(source, file).not.toMatch(/\b(?:flock|lockf|sqlite3_open(?:_v2|16)?)\s*\(|\b(?:O_(?:EX|SH)LOCK|F_(?:OFD_)?SETLK[A-Z_]*|NSFileCoordinator|NSDistributedLock|NSPersistent(?:Store\w*|CloudKitContainer|Container)|ModelContainer)\b/);
+        if (file.endsWith(".swift")) {
+          for (const [, , body] of source.matchAll(/^([ \t]*).*?\b(?:withFileLock|locked)(?:\([^{}\n]*\))? \{([^\n]*\}|[^\S\n]*\n[\s\S]*?^\1\})/gm)) {
+            expect(body, file).not.toMatch(/\b(?:SecItem\w+|UserDefaults)\b/);
+          }
+        }
       }
     }
     expect(readFileSync(sourcePath("BabyAppGroupLock.swift"), "utf8")).toContain("LOCK_EX | (wait ? 0 : LOCK_NB)");

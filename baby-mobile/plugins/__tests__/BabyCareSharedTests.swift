@@ -32,16 +32,22 @@ final class ObservedTokens: BabyCareTokenStore {
 final class LockCallback: @unchecked Sendable {
   private let lock = NSLock()
   private var action: (@Sendable () -> Void)?
+  private var grant: (@Sendable (BabyLockProtection.Release?) -> Void)?
   private var requests = 0
   let expiring = DispatchSemaphore(value: 0)
   let expired = DispatchSemaphore(value: 0)
   let released = DispatchSemaphore(value: 0)
 
   var count: Int { lock.withLock { requests } }
-  func install(_ action: @escaping @Sendable () -> Void) {
-    lock.withLock { self.action = action; requests += 1 }
+  func install(_ action: @escaping @Sendable () -> Void, grant: (@Sendable (BabyLockProtection.Release?) -> Void)? = nil) {
+    lock.withLock {
+      self.action = action
+      self.grant = grant
+      requests += 1
+    }
   }
   func expire() { lock.withLock { action }?() }
+  func grantActivity(_ release: @escaping BabyLockProtection.Release) { lock.withLock { grant }?(release) }
 }
 
 func lockIsFree(_ url: URL) -> Bool {
@@ -143,6 +149,7 @@ struct BabyCareSharedTests {
                 "denied or late protection still executes the transaction")
     }
     do {
+      let lock = folder.appendingPathComponent("expiry-order.lock")
       let callback = LockCallback()
       let protection = BabyLockProtection { grant, expire in
         callback.install(expire)
@@ -175,10 +182,76 @@ struct BabyCareSharedTests {
       try check(callback.released.wait(timeout: .now() + .seconds(2)) == .success, "expiry releases the assertion")
       do {
         try BabyAppGroupLock.withLock(lock, protection: protection) { () throws -> Void in
+          try check(callback.count == 2, "the next transaction reacquires after expiry")
           throw POSIXError(.EIO)
         }
       } catch let error as POSIXError {
         try check(error.code == .EIO && lockIsFree(lock), "the pool preserves genuine errors")
+      }
+      try check(callback.released.wait(timeout: .now() + .seconds(2)) == .success, "the replacement ends after unlock")
+    }
+    do {
+      let callback = LockCallback()
+      let protection = BabyLockProtection { grant, expire in
+        callback.install(expire)
+        grant(nil)
+      }
+      for count in 1...2 {
+        try BabyAppGroupLock.withLock(lock, protection: protection) {
+          try check(callback.count == count, "each new transaction can ask once after an explicit refusal")
+        }
+      }
+      protection.setForeground(true)
+      try BabyAppGroupLock.withLock(lock, protection: protection) {
+        try check(callback.count == 2, "the foreground transaction has no assertion cost")
+        protection.setForeground(false)
+        try check(callback.count == 3, "an immediate background transition asks again despite the previous refusal")
+      }
+    }
+    do {
+      let callback = LockCallback()
+      let protection = BabyLockProtection { grant, expire in
+        callback.install(expire)
+        grant { callback.released.signal() }
+      }
+      // The old holder outlives expiry's grace period, so the idle linger never starts.
+      try BabyAppGroupLock.withLock(lock, protection: protection) {
+        callback.expire()
+        try check(!lockIsFree(lock), "expiry doesn't force-unlock a durable transaction")
+        try check(callback.released.wait(timeout: .now()) == .success, "the detached grant is released")
+        protection.enter()
+        try check(callback.count == 2, "a new holder requests protection while the expired holder is still active")
+        protection.leave()
+      }
+    }
+    do {
+      let callback = LockCallback()
+      let protection = BabyLockProtection { grant, expire in callback.install(expire, grant: grant) }
+      protection.enter()
+      callback.expire()
+      callback.grantActivity { callback.released.signal() }
+      protection.leave()
+      try check(callback.released.wait(timeout: .now()) == .success, "a late grant to an expired ticket is returned")
+      callback.expire()
+      try check(callback.released.wait(timeout: .now()) == .timedOut, "the ticket cannot release that grant again")
+    }
+    do {
+      for suppliesGrant in [false, true] {
+        let callback = LockCallback()
+        let protection = BabyLockProtection { grant, expire in
+          callback.install(expire)
+          if suppliesGrant { grant { callback.released.signal() } }
+          expire()
+        }
+        for _ in 0..<5 {
+          try check(try BabyAppGroupLock.withLock(lock, protection: protection) { !lockIsFree(lock) },
+                    "inline expiry still permits durable work")
+        }
+        try check(callback.count == 1, "inline expiry is rate limited without recursion")
+        if suppliesGrant {
+          try check(callback.released.wait(timeout: .now()) == .success
+                    && callback.released.wait(timeout: .now()) == .timedOut, "inline expiry returns the grant once")
+        }
       }
     }
     do {
@@ -218,6 +291,69 @@ struct BabyCareSharedTests {
         try! writer.configure(token: second, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
       }
       try check(try store.currentSession()?.1 == second, "a rotation between token read and flock returns the new pair")
+
+      struct FailingStateWrite: BabyCareFileProtector {
+        func protect(_ url: URL) throws {
+          if url.lastPathComponent.hasPrefix(".\(BabyCareShared.stateFile).") { throw BabyCareError.unprotected }
+          try BabyCareStandardProtector().protect(url)
+        }
+      }
+      try writer.configure(token: first, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
+      let interrupted = BabyCareStore(directory: root, tokens: backing, protector: FailingStateWrite())
+      let before = try writer.state()
+      observing.afterRead = {
+        do {
+          try interrupted.configure(token: second, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
+          fatalError("fixture failed to interrupt state publication")
+        } catch BabyCareError.unprotected {} catch { fatalError("unexpected configure error: \(error)") }
+      }
+      try store.requireReconnect(revoked: true, token: first)
+      let after = try writer.state()
+      try check(backing.read() == second && after == before, "a refused token cannot revoke an interrupted rotation")
+      try check(try store.currentSession() == nil, "the mismatched pair is never used")
+      try writer.configure(token: second, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
+      try check(try store.currentSession()?.1 == second, "confirmed configuration can repair the interrupted pairing")
+
+      let encoder = JSONEncoder()
+      encoder.keyEncodingStrategy = .convertToSnakeCase
+      for hasSnapshot in [true, false] {
+        for fetched in [false, true] {
+          try writer.configure(token: second, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
+          try writer.requireReconnect(revoked: false, token: second)
+          var refused = try writer.state()
+          let session = refused.session!
+          if !hasSnapshot {
+            refused.snapshot = nil
+            try encoder.encode(refused).write(to: root.appendingPathComponent(BabyCareShared.stateFile), options: .atomic)
+          }
+          observing.afterRead = {
+            precondition(lockIsFree(lock), "the initial Keychain read must run outside flock")
+            try! writer.requireReconnect(revoked: true, token: second)
+          }
+          do {
+            if fetched { try store.publishFetched(snapshot, identity: session.identity, tokenVersion: session.tokenVersion) }
+            else { try store.publish(snapshot, owner: "fixture-owner", installation: "fixture-installation") }
+            fatalError("stale publication restored the revoked snapshot")
+          } catch BabyCareError.wrongBinding {}
+          try check(backing.read() == nil, "the 401 revoked the credential while its old read was in progress")
+          try check(try writer.state().snapshot == nil, "neither snapshot writer can restore revoked data")
+        }
+      }
+
+      try writer.configure(token: second, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
+      observing.afterRead = {
+        do {
+          try interrupted.dropSession(owner: "fixture-owner")
+          fatalError("fixture failed to interrupt session retirement")
+        } catch BabyCareError.unprotected {} catch { fatalError("unexpected drop error: \(error)") }
+      }
+      do {
+        try store.publish(snapshot, owner: "fixture-owner", installation: "fixture-installation")
+        fatalError("stale publication used the credential deleted by a partial session drop")
+      } catch BabyCareError.wrongBinding {}
+      try check(backing.read() == nil, "partial session retirement deleted the credential, leaving the compared state unchanged")
+
+      try writer.configure(token: second, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
       observing.afterRead = { _ = try! writer.clearSession() }
       let (state, authorized) = try store.status()
       try check(state.session == nil && !authorized, "a read overtaken by sign-out drops the old token")

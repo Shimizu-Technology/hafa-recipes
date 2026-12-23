@@ -774,7 +774,8 @@ final class BabyCareStore: @unchecked Sendable {
       let result: T? = try withFileLock(credential: credential) {
         let state = try strict ? readStateStrictly() : readState()
         guard state.session?.identity == observed?.identity, state.session?.tokenVersion == observed?.tokenVersion,
-          state.requiresReconnect == before.requiresReconnect else { return nil }
+          state.requiresReconnect == before.requiresReconnect,
+          (state.snapshot == nil) == (before.snapshot == nil) else { return nil }
         return .some(try operation(state, version == state.session?.tokenVersion ? token : nil))
       }
       if let result { return result }
@@ -956,11 +957,13 @@ final class BabyCareStore: @unchecked Sendable {
 
   /// The app's snapshot after a sync that confirmed access. Refused unless it's for this session's account, installation
   /// and binding. The app owns the name setting, so this is where it changes.
+  /// Both snapshot writers recheck the exact credential under the assertion because a failed retirement can leave the
+  /// state file unchanged after deleting it.
   func publish(_ data: Data, owner: String, installation: String) throws {
     let snapshot = try decodeSnapshot(data)
-    try withSessionToken { loaded, token in
+    try withSessionToken(credential: true) { loaded, token in
       guard token != nil, let held = loaded.session, held.identity.owner == owner, held.identity.installation == installation,
-        held.binding == snapshot.binding else { throw BabyCareError.wrongBinding }
+        held.binding == snapshot.binding, tokens.read() == token else { throw BabyCareError.wrongBinding }
       var state = loaded, session = held
       session.showChildName = snapshot.showChildName
       state.session = session
@@ -977,9 +980,9 @@ final class BabyCareStore: @unchecked Sendable {
   @discardableResult
   func publishFetched(_ data: Data, identity: BabyCareIdentity, tokenVersion: String) throws -> BabyCareSnapshot {
     var snapshot = try decodeSnapshot(data)
-    return try withSessionToken { loaded, token in
+    return try withSessionToken(credential: true) { loaded, token in
       guard token != nil, let session = loaded.session, session.identity == identity, session.tokenVersion == tokenVersion,
-        session.binding == snapshot.binding else { throw BabyCareError.wrongBinding }
+        session.binding == snapshot.binding, tokens.read() == token else { throw BabyCareError.wrongBinding }
       var state = loaded
       snapshot.showChildName = snapshot.showChildName && session.showChildName
       snapshot = snapshot.sanitized()
@@ -1575,7 +1578,7 @@ final class BabyCareStore: @unchecked Sendable {
   /// sends them for the same binding, or drops them once it confirms the family is gone (`purge`) or she signs out.
   func requireReconnect(revoked: Bool, token: String) throws {
     try withSessionToken(credential: revoked) { state, held in
-      if held == token { try markRefused(state, revoked: revoked) }
+      if held == token { try markRefused(state, token: token, revoked: revoked) }
     }
   }
 
@@ -1595,15 +1598,18 @@ final class BabyCareStore: @unchecked Sendable {
         tap.lastError = BabyCareError.reconnectRequired.errorDescription
         return tap
       })
-      if held == token { try markRefused(state, revoked: revoked) }
+      if held == token { try markRefused(state, token: token, revoked: revoked) }
     }
   }
 
-  private func markRefused(_ loaded: BabyCareState, revoked: Bool) throws {
+  private func markRefused(_ loaded: BabyCareState, token: String, revoked: Bool) throws {
     var state = loaded
     state.requiresReconnect = true
     state.lastError = BabyCareError.reconnectRequired.errorDescription
     if revoked {
+      // A configure can write a new token before its state write fails. Leave the old
+      // snapshot intact until the app repairs the pair with a confirmed renewal.
+      guard tokens.read() == token else { return }
       try tokens.delete()
       state.snapshot = nil
       state.snapshotFetched = nil

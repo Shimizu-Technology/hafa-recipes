@@ -22,8 +22,9 @@ final class BabyLockProtection: @unchecked Sendable {
 
   private final class Activity: @unchecked Sendable {
     var release: Release?
-    var expired = false
+    var starting = true
   }
+  private static let linger = DispatchTimeInterval.milliseconds(350)
   private let mutex = NSLock()
   private let transactions = DispatchGroup()
   private var start: Start
@@ -31,6 +32,8 @@ final class BabyLockProtection: @unchecked Sendable {
   private var users = 0
   private var activity: Activity?
   private var idleGeneration = 0
+  private var lastExpiry: DispatchTime?
+  private var retryAfter: DispatchTime?
 
   init(start: @escaping Start) { self.start = start }
 
@@ -64,7 +67,7 @@ final class BabyLockProtection: @unchecked Sendable {
       guard users == 0, let activity else { return }
       idleGeneration += 1
       let generation = idleGeneration
-      DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(350)) {
+      DispatchQueue.global().asyncAfter(deadline: .now() + Self.linger) {
         let release = self.mutex.withLock { () -> Release? in
           guard self.users == 0, self.idleGeneration == generation, self.activity === activity else { return nil }
           self.activity = nil
@@ -80,32 +83,43 @@ final class BabyLockProtection: @unchecked Sendable {
   // Called with mutex held. Reserving before starting prevents concurrent requests.
   private func reserveActivity(needed: Bool) -> (() -> Void)? {
     guard needed, activity == nil else { return nil }
+    if let retryAfter, .now() < retryAfter { return nil }
     let ticket = Activity()
     activity = ticket
     let start = self.start
     return {
+      let starter = pthread_mach_thread_np(pthread_self())
       start({ release in
         let accepted = self.mutex.withLock {
-          guard self.activity === ticket, !ticket.expired else { return false }
+          guard self.activity === ticket else { return false }
+          if release == nil { self.activity = nil }
           ticket.release = release
           return true
         }
         if !accepted { release?() }
       }, {
-        let granted = self.mutex.withLock {
-          ticket.expired = true
-          return self.activity === ticket && ticket.release != nil
-        }
-        // Expiration is a second callback. Give current holders a bounded grace to
-        // unlock and close before returning it, without unlocking from this thread.
-        if granted { _ = self.transactions.wait(timeout: .now() + .milliseconds(250)) }
-        let release = self.mutex.withLock {
+        let (release, inline) = self.mutex.withLock { () -> (Release?, Bool) in
+          guard self.activity === ticket else { return (nil, false) }
+          self.activity = nil
           let end = ticket.release
           ticket.release = nil
-          return end
+          let now = DispatchTime.now()
+          // Refusal and repeated short grants should not make a busy queue hammer the provider.
+          if ticket.starting || end == nil || self.lastExpiry.map({ now < $0 + Self.linger }) == true {
+            self.retryAfter = now + Self.linger
+          }
+          self.lastExpiry = now
+          return (end, ticket.starting && pthread_mach_thread_np(pthread_self()) == starter)
         }
-        release?()
+        // A provider can expire inline, before enter has returned and before flock.
+        // That callback cannot wait for the transaction that invoked it. Otherwise,
+        // give holders of a granted activity a bounded grace to unlock and close.
+        if let release {
+          if !inline { _ = self.transactions.wait(timeout: .now() + .milliseconds(250)) }
+          release()
+        }
       })
+      self.mutex.withLock { ticket.starting = false }
     }
   }
 }

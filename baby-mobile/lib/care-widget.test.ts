@@ -523,7 +523,7 @@ describe("the feed Live Activity (M4)", () => {
     actions: [{ id: "c1", action: "start", at: "2026-12-06T03:05:00Z", side: "left" }, { id: "c2", action: "switch", at: "2026-12-06T03:09:00Z", side: "right" }] },
   { created_by: by });
   const options = { owner: "leon", now, showChildName: false };
-  it("clears the local Start and publishes after the phone locks during the Start request", async () => {
+  it.each([0, 2])("clears the local Start after the phone locks during its request (%s unreadable activity checks)", async (failures) => {
     const owner = "fixture-owner";
     const { native } = fakeNative({ session: liveSession(binding, owner) });
     let active = true, held: string[] = [], pushRegistered = false;
@@ -538,8 +538,20 @@ describe("the feed Live Activity (M4)", () => {
     // reach native activities, then push registration and snapshot publication.
     active = false;
     const accepted = { ...provisional, revision: 1 };
-    await widget.activities({ ...state(), records: [accepted] }, [accepted], owner);
-    await widget.publish(state(), [accepted], owner, alive, now);
+    const synced = { ...state(), records: [accepted] };
+    for (let check = 0; check < failures; check++) native.feedChanges.mockReturnValueOnce(null);
+    const reconcile = () => widget.activities(synced, [accepted], owner);
+    const publish = () => widget.publish(synced, [accepted], owner, alive, now);
+    if (failures) {
+      expect(await reconcile()).toBe(false);
+      expect(await reconcile()).toBe(false);
+      await publish();
+      expect(held).toEqual([provisional.id]);
+      expect(pushRegistered).toBe(false);
+      expect(native.publishCareSnapshot).toHaveBeenCalledOnce();
+    }
+    expect(await reconcile()).toBe(true);
+    await publish();
     expect(held).toEqual([]);
     expect(pushRegistered).toBe(true);
     expect(native.publishCareSnapshot).toHaveBeenCalledOnce();
@@ -554,7 +566,7 @@ describe("the feed Live Activity (M4)", () => {
     expect(widget.visibleFeeds(state(), [feed], owner)[0].data.actions).toContainEqual(expect.objectContaining({ id: change.id }));
     expect(native.feedChanges).toHaveBeenCalledWith(owner, false);
     expect(widget.visibleFeeds(state(), [feed], owner)[0].data.actions).toContainEqual(expect.objectContaining({ id: change.id }));
-    await widget.activities(state(), [feed], owner);
+    expect(await widget.activities(state(), [feed], owner)).toBe(false);
     await widget.publish(state(), [feed], owner, alive, now);
     expect(native.reconcileFeedActivities).not.toHaveBeenCalled();
     expect(native.publishCareSnapshot).not.toHaveBeenCalled();
@@ -1015,6 +1027,28 @@ describe("losing a family or a generation (#908, #920)", () => {
     await widget.publish(state({ spaces: [personal], children: bootstrap().children.slice(1) }, "own"), rows, "leon", alive, now);
     expect(native.registerFeedCards).toHaveBeenCalledTimes(1);
     expect(native.purgeCareSpace.mock.invocationCallOrder[0]).toBeLessThan(native.registerFeedCards.mock.invocationCallOrder[0]);
+  });
+  it("purges a confirmed lost space from the readable queue when session status is unavailable", async () => {
+    const owner = "fixture-owner";
+    const queued = tap("fixture-tap", binding.space_id, binding.generation, binding.child_id, owner);
+    const { native, store } = fakeNative({ session: liveSession(binding, owner), taps: [queued] });
+    native.careSessionState.mockReturnValueOnce(null);
+    const { widget } = fixture(native);
+    await widget.publish(state({ spaces: [personal], children: bootstrap().children.slice(1) }, "own"), rows, owner, alive, now);
+    expect(native.purgeCareSpace).toHaveBeenCalledWith(binding.space_id, undefined, owner);
+    expect(native.registerFeedCards).not.toHaveBeenCalled();
+    expect(store.session).toBeNull();
+    expect(store.taps).toEqual([]);
+  });
+  it("retires the erased account's session even when status is unavailable and no queue names the space", async () => {
+    const owner = "fixture-owner";
+    const { native, store } = fakeNative({ session: liveSession(binding, owner) });
+    native.careSessionState.mockReturnValueOnce(null);
+    const { widget } = fixture(native);
+    await widget.publish(state({ active: false, spaces: [] }), rows, owner, alive, now);
+    expect(native.dropCareSession).toHaveBeenCalledWith(owner);
+    expect(native.registerFeedCards).not.toHaveBeenCalled();
+    expect(store.session).toBeNull();
   });
   it("keeps the new generation's taps and replaces the token when the family's generation moves on", async () => {
     const { native, store, calls } = fakeNative({ session: liveSession(binding), taps: [tap("old"), tap("new", "family", 5)] });
