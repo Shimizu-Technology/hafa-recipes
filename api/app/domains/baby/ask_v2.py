@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from app.config import get_settings
@@ -16,7 +16,6 @@ from app.domains.baby.ask_format import (
     GUARDED_REF,
     LABELS,
     LIST_PREFIX,
-    STEP_LABEL,
     canonicalize_rich_draft,
     flatten_markdown_links,
     guard_citations,
@@ -46,8 +45,11 @@ MAX_OUTPUT_TOKENS = 2_400
 MAX_QUOTES, QUOTE_CHARS = 3, 2000
 COULD_NOT_CONFIRM_RECORD = "I couldn't confirm that from your records."
 COULD_NOT_CONFIRM_SOURCE = "I couldn't confirm that from trusted sources."
-SENTENCE_BREAK = re.compile(r"(?<=[.!?])[ \t]+")
-LEADING_REFS = re.compile(r"(?:\[S[^\]\n]*\][ \t]*)+")
+REF_RETRY_INSTRUCTIONS = (
+    " The previous draft cited [S#] references that were not provided for this question. Rewrite the answer "
+    "using the existing tool results. Cite only [S#] references returned by research_trusted this turn. "
+    "Omit claims that depend on references that were not provided."
+)
 RECORD_HEADING = "From your saved records (formatting may differ; not medical advice):"
 NULLABLE_TEXT = {"type": ["string", "null"]}
 # Strict mode needs every field listed, so what a kind of suggestion doesn't use comes back null, and is dropped on arrival.
@@ -160,7 +162,7 @@ BASE_INSTRUCTIONS = (
 )
 
 
-def answer_draft(message, sources):
+def answer_draft(message, sources, *, safety_only=False):
     from app.domains.baby.chat import clean_assistant_message, strip_assistant_control_markers
 
     raw = strip_assistant_control_markers(normalize_text(message))
@@ -168,7 +170,9 @@ def answer_draft(message, sources):
     guarded = clean_assistant_message(guard_citations(message))
     prepared = inert_citations(flatten_markdown_links(guarded))
     display = clean_assistant_message(reveal_citations(prepared))
-    refs = {source["ref"] for source in sources}
+    # In a draft already barred from publication, an unknown ref can still be
+    # part of a bullet the safety floor needs to read as a verdict.
+    refs = set(CITATION.findall(display)) if safety_only else {source["ref"] for source in sources}
     # The normal reply cleanup must be a no-op on a rich draft so the plain
     # words we check are the words that will be saved verbatim.
     layout = parse_rich_answer(raw, refs) if raw == display == cleaned else None
@@ -238,74 +242,14 @@ def bullet_verdicts(bullets):
     return verdicts
 
 
-def without_unoffered_claims(message, sources):
-    """A record answer without the sentences that cite a ref this question never offered, or None.
-
-    A ref copied from an earlier answer, or one research didn't return, means its words go, not every logged
-    fact beside it. None keeps the whole-answer refusal: when nothing was dropped, when the draft has steps,
-    or when what is left is mostly not what she logged.
-    """
-    from app.domains.baby.ask_research import invented_refs
-
-    def unoffered(piece):
-        return invented_refs(piece, sources) or invented_refs(normalize_text(piece), sources)
-
-    def ordered(row):
-        row = strip_quote_prefix(row)
-        marker = LIST_PREFIX.match(row)
-        return bool(marker and marker[1]) or bool(STEP_LABEL.match(row[marker.end():] if marker else row))
-
-    rows = message.split("\n")
-    # Dropping a step would change what the steps left mean.
-    if not unoffered(message) or any(ordered(row) for row in rows):
-        return None
-    shown, kept, dropped = [], 0, 0
-    for row in rows:
-        if not unoffered(row):
-            shown.append(row)
-            kept += bool(row.strip()) and row.strip() != CAVEAT
-            continue
-        if LIST_PREFIX.match(strip_quote_prefix(row)):
-            dropped += 1
-            continue
-        claims = []
-        for piece in SENTENCE_BREAK.split(row):
-            # A ref after the full stop belongs to the sentence before it.
-            if claims and (lead := LEADING_REFS.match(piece)):
-                claims[-1] = f"{claims[-1]} {lead[0].strip()}"
-                piece = piece[lead.end():]
-            if piece:
-                claims.append(piece)
-        survivors = [claim for claim in claims if not unoffered(claim)]
-        dropped += len(claims) - len(survivors)
-        kept += len(survivors)
-        if survivors:
-            shown.append(" ".join(survivors))
-    pruned = re.sub(r"\n{3,}", "\n\n", "\n".join(shown)).strip()
-    if kept <= dropped or unoffered(pruned) or not any(char.isalnum() for char in pruned.replace(CAVEAT, "")):
-        return None
-    return pruned
-
-
-def prepared_answer(result, tools):
-    """The draft every publication view starts from, and the model's whole wording when a claim was dropped."""
-    unpruned = None
-    if result.citation_ids and all(identifier in tools.citable for identifier in result.citation_ids):
-        pruned = without_unoffered_claims(result.message, tools.web_sources)
-        if pruned is not None:
-            unpruned, result = result.message, result.model_copy(update={"message": pruned})
-    return result, unpruned, *answer_draft(result.message, tools.web_sources)
-
-
 def published_answer(question, result, tools, *, child_names=None, rich=False):
     """What may be shown before the model safety check."""
-    result, unpruned, draft, layout, plain = prepared_answer(result, tools)
-    return publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain,
-                         unpruned=unpruned)
+    draft, layout, plain = answer_draft(result.message, tools.web_sources)
+    return publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain)
 
 
 def publish_draft(question, result, tools, *, child_names=None, layout=None, rich=False, draft=None, plain=None,
-                  unpruned=None):
+                  review_unoffered=False):
     """Check the previous publication path and every view used by formatted replies."""
     from app.domains.baby.ask_research import (
         UNAVAILABLE_NOTICE,
@@ -340,9 +284,10 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     # A claim is only as good as what's behind it. An ID or ref the tools never gave means the words go, not just the citation.
     if any(identifier not in tools.citable for identifier in result.citation_ids):
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_RECORD), CANT_ANSWER, invented_citation=True, unconfirmed=True)
-    if invented_refs(original, tools.web_sources):
-        return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
-    unconfirmed_ref = original != result.message and invented_refs(result.message, tools.web_sources)
+    raw_unconfirmed = invented_refs(original, tools.web_sources)
+    if raw_unconfirmed and not review_unoffered:
+        return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True, unoffered_ref=True)
+    unconfirmed_ref = raw_unconfirmed or (original != result.message and invented_refs(result.message, tools.web_sources))
     repaired = layout is not None and layout.text != result.message
     transformed = repaired or plain is not None
     if transformed:
@@ -404,14 +349,22 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     if transformed:
         views += (original, previous_message)
         previous_layout = parse_rich_answer(result.message, {source["ref"] for source in tools.web_sources})
-    if unpruned is not None:
-        # A dropped sentence isn't shown, but any refusal it carries still wins.
-        views += (unpruned, checked_answer(unpruned, tools.web_sources)[0], *safety_markup_views(unpruned))
     if original != result.message and not unconfirmed_ref:
         # Normalization can expose a new match, but must also keep any
         # refusal that the earlier publication pipeline would have made.
         views += (checked_answer(original, tools.web_sources)[0],)
     layouts = [candidate for candidate in (layout, previous_layout) if candidate]
+    if unconfirmed_ref and review_unoffered:
+        _, safety_layout, _ = answer_draft(original, tools.web_sources, safety_only=True)
+        if safety_layout:
+            layouts.append(safety_layout)
+        else:
+            # A rejected layout can still have a verdict on an individual row.
+            for row in normalize_text(original).splitlines():
+                if LIST_PREFIX.match(strip_quote_prefix(row)):
+                    _, row_layout, _ = answer_draft(row, tools.web_sources, safety_only=True)
+                    if row_layout:
+                        layouts.append(row_layout)
     for candidate in layouts:
         views += candidate.contextual_views
     refusals = {floor(view) for view in dict.fromkeys(views)}
@@ -428,7 +381,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     if refusal:
         return replaced_answer(refusal, [], []) if unconfirmed_ref else replaced_answer(refusal, records, citations)
     if unconfirmed_ref:
-        return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
+        return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True, unoffered_ref=True)
     if transformed and not any(char.isalnum() for char in message):
         return empty_answer()
     message, help_kind, extra = answer_checks(
@@ -682,36 +635,65 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
     return None
 
 
-async def checked_answer_reply(provider, question, result, tools, *, model=None, effort=None, child_names=None, rich=False):
-    """What publishes: the model's answer only if the check read it, and only if it passed."""
-    from app.domains.baby.ask_check import CheckFailed, check_answer
+@dataclass(frozen=True)
+class DraftReply:
+    result: AnswerOutput
+    published: dict
+    check_text: str | None = None
+    ref_fallback: dict | None = None
+
+
+@dataclass
+class RefRetry:
+    attempted: bool = False
+
+
+def prepare_reply(question, result, tools, *, child_names=None, rich=False, review_unoffered=False):
     from app.domains.baby.ask_research import strings_in
-    from app.domains.baby.ask_safety import (
-        CANT_ANSWER,
-        CHECK_FAILED,
-        DIAGNOSIS_REFUSAL,
-        DOSE_REFUSAL,
-        MESSAGES,
-        cant_answer,
-    )
-    result, unpruned, draft, layout, plain = prepared_answer(result, tools)
+    from app.domains.baby.ask_safety import MESSAGES
+
+    draft, layout, plain = answer_draft(result.message, tools.web_sources)
     published = publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain,
-                              unpruned=unpruned)
+                              review_unoffered=review_unoffered)
     if result.safety in MESSAGES or published.get("replaced") or published.get("unconfirmed"):
-        return published
+        return DraftReply(result, published)
     # The model's own words, and nothing rendered from her records.
     if layout:
         draft = layout.plain
     elif plain is not None:
         draft = plain
-    written = "\n".join([draft, *strings_in(result.proposal or {})])
+    return DraftReply(result, published, "\n".join([draft, *strings_in(result.proposal or {})]))
+
+
+async def check_reply(provider, question, reply, *, model=None, effort=None):
+    """What publishes: the model's answer only if the check read it, and only if it passed."""
+    from app.domains.baby.ask_check import CheckFailed, check_answer
+    from app.domains.baby.ask_safety import (
+        CANT_ANSWER,
+        CHECK_FAILED,
+        DIAGNOSIS_REFUSAL,
+        DOSE_REFUSAL,
+        cant_answer,
+    )
+    published = reply.published
+    if reply.check_text is None:
+        return published
     try:
-        verdict = await check_answer(provider, question, written, model=model, effort=effort)
+        verdict = await check_answer(provider, question, reply.check_text, model=model, effort=effort)
     except CheckFailed:
-        return fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True)
+        return reply.ref_fallback or fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True)
+    except BudgetError:
+        if reply.ref_fallback is None:
+            raise
+        return reply.ref_fallback
     if verdict.states_dose or verdict.diagnoses or verdict.discourages_care:
         return replaced_answer(DOSE_REFUSAL if verdict.states_dose else DIAGNOSIS_REFUSAL, published["records"], published["citation_ids"]) | {"check_replaced": True}
     return published
+
+
+async def checked_answer_reply(provider, question, result, tools, *, model=None, effort=None, child_names=None, rich=False):
+    reply = prepare_reply(question, result, tools, child_names=child_names, rich=rich)
+    return await check_reply(provider, question, reply, model=model, effort=effort)
 
 
 def record_lines(result, tools):
@@ -768,8 +750,8 @@ def response_text(data):
 
 
 async def answer_question(provider, *, tools, message, now_local, context_pack, history, focus=None, model=None, effort=None,
-                          checked=None, rich=False):
-    """Up to five rounds that may read through tools, then one that has to answer.
+                          checked=None, rich=False, ref_retry=None):
+    """Prepare a reply within the round budget, including one source-ref correction if a round is left.
 
     checked, when given, is the question check running alongside (``alongside_question_check``). Every tool waits for
     it, reads included: one of them is a paid research call that leaves the server, and the check, a small model on low
@@ -782,6 +764,9 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
     items = question_input(
         message=message, now_local=now_local, context_pack=context_pack, history=history, focus=focus
     )
+    instructions = BASE_INSTRUCTIONS + (RICH_INSTRUCTIONS if rich else "")
+    ref_retry = ref_retry if ref_retry is not None else RefRetry()
+    ref_fallback = None
 
     loop = asyncio.get_running_loop()
 
@@ -796,45 +781,80 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             if not limit.expired():
                 limit.reschedule(when + loop.time() - started)
 
+    async def model_round(may_use_tools, correction=""):
+        count.start_round()
+        if correction:
+            ref_retry.attempted = True
+            ask_timing.ref_retry()
+        options = {"retry_busy": False} if correction else {}
+        with ask_timing.model_round():
+            return await provider.responses_call(
+                capability="baby_ask",
+                model=model,
+                prompt_version=f"{PROMPT_VERSION}-{RICH_ANSWER_FORMAT}" if rich else PROMPT_VERSION,
+                body={
+                    "instructions": tools.instructions(instructions + correction),
+                    "input": items,
+                    "max_output_tokens": MAX_OUTPUT_TOKENS,
+                    "reasoning": {"effort": effort_for(model, effort)},
+                    "include": ["reasoning.encrypted_content"],
+                    "text": {"format": ANSWER_FORMAT},
+                    **tools.request_fields(may_use_tools),
+                },
+                **options,
+            )
+
+    def prepare(data, *, review_unoffered=False):
+        answer = AnswerOutput.model_validate_json(response_text(data))
+        answer = answer.model_copy(update={"proposal": without_nulls(answer.proposal)})
+        return prepare_reply(message, answer, tools, rich=rich, review_unoffered=review_unoffered)
+
     async def rounds():
+        nonlocal ref_fallback
         while True:
             may_use_tools = count.tools_allowed
-            count.start_round()
-            with ask_timing.model_round():
-                data = await provider.responses_call(
-                    capability="baby_ask",
-                    model=model,
-                    prompt_version=f"{PROMPT_VERSION}-{RICH_ANSWER_FORMAT}" if rich else PROMPT_VERSION,
-                    body={
-                        "instructions": tools.instructions(BASE_INSTRUCTIONS + (RICH_INSTRUCTIONS if rich else "")),
-                        "input": items,
-                        "max_output_tokens": MAX_OUTPUT_TOKENS,
-                        "reasoning": {"effort": effort_for(model, effort)},
-                        "include": ["reasoning.encrypted_content"],
-                        "text": {"format": ANSWER_FORMAT},
-                        **tools.request_fields(may_use_tools),
-                    },
-                )
+            data = await model_round(may_use_tools)
             if checked is not None:
                 await verdict()  # Nothing from a round is used, and no tool runs, until the question check passes.
             calls = [item for item in data.get("output", []) if item.get("type") == "function_call"]
             if not calls:
-                answer = AnswerOutput.model_validate_json(response_text(data))
-                return answer.model_copy(update={"proposal": without_nulls(answer.proposal)})
+                break
             if not may_use_tools:
                 raise ValueError("Tools requested after the final round")
             # Stateless: what the model produced goes back with what the tools found.
             items.extend(data["output"])
             items.extend(await tools.run(calls, count))
 
-    async with asyncio.timeout(QUESTION_SECONDS) as limit:
-        if checked is None or getattr(checked, "keep", None) is None:
-            return await rounds()
-        # A round let start beside the check: its calls keep the check's room until the check decides.
-        token = baby_provider.ask_round_beside_check.set(
-            baby_provider.BesideCheck(keep=checked.keep, decided=checked.decided, wait=verdict),
-        )
+        first = prepare(data, review_unoffered=True)
+        if not first.published.get("unoffered_ref") or ref_retry.attempted:
+            return first
+        ref_fallback = first
+        # Keep the original input and all tool results, with tools disabled and
+        # the rejected draft left out of the model's context.
         try:
-            return await rounds()
-        finally:
-            baby_provider.ask_round_beside_check.reset(token)
+            data = await model_round(False, REF_RETRY_INSTRUCTIONS)
+            if any(item.get("type") == "function_call" for item in data.get("output", [])):
+                return first
+            retry = prepare(data)
+        except (baby_provider.ProviderUnavailable, BudgetError, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
+            return first
+        if retry.published.get("unconfirmed"):
+            return first
+        return replace(retry, ref_fallback=first.published)
+
+    try:
+        async with asyncio.timeout(QUESTION_SECONDS) as limit:
+            if checked is None or getattr(checked, "keep", None) is None:
+                return await rounds()
+            # A round let start beside the check: its calls keep the check's room until the check decides.
+            token = baby_provider.ask_round_beside_check.set(
+                baby_provider.BesideCheck(keep=checked.keep, decided=checked.decided, wait=verdict),
+            )
+            try:
+                return await rounds()
+            finally:
+                baby_provider.ask_round_beside_check.reset(token)
+    except TimeoutError:
+        if ref_fallback is None:
+            raise
+        return ref_fallback

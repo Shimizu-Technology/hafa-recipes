@@ -94,6 +94,46 @@ async def test_model_check_replacement_discards_the_rich_draft(baby_api, stub):
     assert "rich_message" not in response.json()
 
 
+async def test_unoffered_ref_retry_sends_and_saves_only_the_checked_reply(baby_api, stub, caplog):
+    await enable(baby_api)
+    rejected = "First draft only. See the earlier source [S99]."
+    clean = "No sleep entries were logged for Juniper."
+    stub.replies = [answered(rejected), answered(clean)]
+    path = "/api/v1/baby/chat"
+    request = {"request_id": str(uuid4()), "message": "What's been going on with Juniper?", "ask_v2": True}
+    client = baby_api.client
+
+    response = await client.post(path, headers=HEADERS, json=request)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/json"
+    answer = response.json()
+    assert answer["message"] == clean
+    assert rejected not in response.text
+    assert len(stub.sent) == 2 and len(stub.checks) == 2
+    assert stub.sent[1]["input"] == stub.sent[0]["input"]
+    assert stub.sent[1]["tool_choice"] == "none"
+    assert json.loads(stub.checks[-1]["input"][0]["content"])["answer"] == clean
+
+    replay = await client.post(path, headers=HEADERS, json=request)
+    history = await client.get(f"/api/v1/baby/conversations/{answer['conversation_id']}", headers=HEADERS)
+    assert replay.json()["message"] == history.json()["messages"][-1]["content"] == clean
+    assert "First draft only" not in replay.text + history.text
+    assert len(stub.sent) == 2
+    assert '"ref_retry":true' in caplog.text
+    async with baby_api.sessions() as db:
+        for table in (BabyAIAdmission, AIInvocation):
+            assert await db.scalar(select(func.count()).select_from(table).where(table.capability == "baby_ask")) == 2
+
+
+async def test_busy_ref_retry_is_one_provider_attempt(baby_api, stub):
+    await enable(baby_api)
+    stub.replies = [answered("The first draft cites [S99]."), httpx.Response(503), answered("Extra draft.")]
+    response = await ask(baby_api, message="What's been going on with Juniper?")
+    assert response.status_code == 200, response.text
+    assert response.json()["message"] == cant_answer(ask_v2.COULD_NOT_CONFIRM_SOURCE)
+    assert len(stub.sent) == 2 and len(stub.checks) == 1
+
+
 def answered(message="Stub answer", **fields):
     text = json.dumps({"message": message, "citation_ids": [], "proposal": None, **fields})
     return {

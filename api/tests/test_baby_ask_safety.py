@@ -2201,7 +2201,8 @@ def test_a_false_alarm_we_accept_still_shows_help():
 @needs_database
 async def test_an_invalid_source_ref_means_the_answer_is_not_shown(baby_api, stub):  # noqa: F811
     await enable(baby_api)
-    stub.replies = [research_call(), search_reply("CDC says rashes have many causes."), answered("According to the NHS, babies should sleep upright [S99].")]
+    bad_draft = answered("According to the NHS, babies should sleep upright [S99].")
+    stub.replies = [research_call(), search_reply("CDC says rashes have many causes."), bad_draft, bad_draft]
     body = (await ask(baby_api, "What do trusted sources say about baby sleep?")).json()
     assert body["message"] == cant_answer(COULD_NOT_CONFIRM_SOURCE) and body["sources"] == [] and body["help"] == CANT_ANSWER and body["citations"] == []
 

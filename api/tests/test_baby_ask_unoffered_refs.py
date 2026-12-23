@@ -1,37 +1,62 @@
-"""A record summary keeps its logged facts when one sentence cites a ref this question never offered."""
+"""Ask can correct an unoffered reference without publishing any first-draft text."""
 
+import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from app.domains.baby import ask_v2
+from app.domains.baby.ask_check import CheckFailed
 from app.domains.baby.ask_format import CAVEAT
-from app.domains.baby.ask_safety import CANT_ANSWER, DOSE_REFUSAL, cant_answer
-from app.domains.baby.ask_v2 import COULD_NOT_CONFIRM_SOURCE, checked_answer_reply, published_answer
-from app.domains.baby.provider import AnswerOutput
+from app.domains.baby.ask_safety import (
+    CANT_ANSWER,
+    DIAGNOSIS_REFUSAL,
+    DOSE_REFUSAL,
+    MESSAGES,
+    MOVEMENT_WARNING,
+    cant_answer,
+)
+from app.domains.baby.budget import MAX_TOOL_ROUNDS
+from app.domains.baby.provider import ProviderUnavailable
+from app.domains.workouts.budget import BudgetError
+from tests.test_baby_ask_v2 import answered, tool_call
 
 QUESTION = "What's been going on with Juniper?"
 SOURCES = [
     {"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Sleep"},
     {"ref": "S2", "url": "https://www.aap.org/feeding", "title": "Feeding"},
 ]
-INTRO = "Here's what's been logged for Juniper lately."
-FEEDS = "- **Feeds**: Four 4 oz bottles yesterday."
-DIAPERS = "- **Diapers**: Six wet diapers."
-SLEEP = "- **Sleep**: Two naps, about 2 hours total."
-SUMMARY = f"{INTRO}\n\n{FEEDS}\n{DIAPERS}\n{SLEEP}"
-REFUSED = cant_answer(COULD_NOT_CONFIRM_SOURCE)
+SUMMARY = (
+    "Here's what's been logged for Juniper lately.\n\n"
+    "- **Feeds**: Four 4 oz bottles yesterday.\n"
+    "- **Diapers**: Six wet diapers.\n"
+    "- **Sleep**: Two naps, about 2 hours total."
+)
+RETRY = f"{SUMMARY}\n\n{CAVEAT}"
+REFUSED = cant_answer(ask_v2.COULD_NOT_CONFIRM_SOURCE)
+STRAY = "The earlier answer had a reference [S99]."
 
 
-def tools_for(sources=()):
-    return SimpleNamespace(
-        citable={"fixture-diaper": {"kind": "diaper"}, "fixture-feed": {"kind": "bottle"}},
-        logged={}, notes={}, web_sources=list(sources), research_failed=False, child_names=("Juniper",),
-    )
+@pytest.fixture
+def ask(monkeypatch):
+    check = AsyncMock(return_value=SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False))
+    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
 
+    async def run(replies, *, sources=(), question=QUESTION, ref_retry=None):
+        provider = SimpleNamespace(responses_call=AsyncMock(side_effect=replies))
+        tools = SimpleNamespace(
+            citable={"fixture-diaper": {"kind": "diaper"}, "fixture-feed": {"kind": "bottle"}},
+            logged={}, notes={}, web_sources=list(sources), research_failed=False, child_names=("Juniper",),
+            instructions=lambda base: base, request_fields=Mock(side_effect=lambda allowed: {"tool_choice": "auto" if allowed else "none"}),
+            run=AsyncMock(return_value=[{"type": "function_call_output", "call_id": "call_1", "output": "CDC sleep [S1]"}]),
+        )
+        draft = await ask_v2.answer_question(provider, tools=tools, message=question, now_local="2026-12-22T12:00:00+10:00",
+                                             context_pack={}, history=[{"role": "assistant", "message": STRAY}], rich=True,
+                                             ref_retry=ref_retry)
+        return await ask_v2.check_reply(provider, question, draft), provider.responses_call, tools
 
-def publish(draft, sources=(), citation_ids=("fixture-diaper", "fixture-feed")):
-    output = AnswerOutput(message=draft, citation_ids=list(citation_ids))
-    return published_answer(QUESTION, output, tools_for(sources), rich=True)
+    return run, check
 
 
 def plain(text):
@@ -39,91 +64,153 @@ def plain(text):
 
 
 @pytest.mark.parametrize(("draft", "sources"), [
-    (f"{SUMMARY}\n\n{CAVEAT}", ()),
+    (RETRY, ()),
     (SUMMARY, ()),
     (SUMMARY.replace("2 hours total.", "2 hours total [S1]."), SOURCES[:1]),
     (SUMMARY.replace("Six wet diapers.", "Six wet diapers [S2].").replace("2 hours total.", "2 hours total [S1]."), SOURCES),
 ])
-def test_record_summaries_publish_with_and_without_web_research(draft, sources):
-    reply = publish(draft, sources)
-    assert not reply.get("unconfirmed") and reply["help"] is None
+async def test_record_summaries_publish_with_and_without_web_research(ask, draft, sources):
+    run, check = ask
+    reply, generate, _ = await run([answered(draft)], sources=sources)
     assert reply["message"] == plain(draft) and reply["rich_message"] == draft
     assert [source["ref"] for source in reply["sources"]] == [ref for ref in ("S1", "S2") if f"[{ref}]" in draft]
+    assert generate.await_count == check.await_count == 1
 
 
-def test_offered_refs_and_links_beside_a_record_summary_publish():
-    draft = f"{SUMMARY}\n\nSafe sleep basics are covered by [CDC](https://www.cdc.gov/sleep) [S1]."
-    reply = publish(draft, SOURCES)
-    assert not reply.get("unconfirmed")
-    assert reply["message"].endswith("Safe sleep basics are covered by CDC [S1].")
-    assert [source["ref"] for source in reply["sources"]] == ["S1"]
+async def test_retry_reuses_tool_results_and_keeps_offered_refs_and_links(ask):
+    run, check = ask
+    clean = f"{SUMMARY}\n\nSleep basics are covered by [CDC](https://www.cdc.gov/sleep) [S1]."
+    reply, generate, tools = await run([
+        tool_call("research_trusted"), answered(STRAY), answered(clean, citation_ids=["fixture-diaper"]),
+    ], sources=SOURCES[:1])
+    _, first, retry = [call.kwargs["body"] for call in generate.await_args_list]
+    assert retry["input"] == first["input"]
+    assert retry["input"][-1]["output"] == "CDC sleep [S1]"
+    assert retry["tool_choice"] == "none" and tools.run.await_count == 1
+    assert ask_v2.REF_RETRY_INSTRUCTIONS in retry["instructions"]
+    assert generate.await_args.kwargs["retry_busy"] is False
+    assert reply["message"].endswith("Sleep basics are covered by CDC [S1].")
+    assert reply["sources"] == SOURCES[:1] and reply["citation_ids"] == ["fixture-diaper"]
+    assert check.await_count == 1
 
 
-@pytest.mark.parametrize(("draft", "sources", "kept"), [
-    # No research ran this question: a ref copied from an earlier answer.
-    (f"{SUMMARY}\n- **Sleep**: Back sleeping is safest [S1].\n\n{CAVEAT}", (), f"{SUMMARY}\n\n{CAVEAT}"),
-    # Research ran, and the draft names a ref it didn't return.
-    (f"{INTRO}\n\n{FEEDS}\n{DIAPERS.replace('diapers.', 'diapers [S3].')}\n{SLEEP}", SOURCES, f"{INTRO}\n\n{FEEDS}\n{SLEEP}"),
-    # In prose, the sentence goes with its ref, wherever the ref sits.
-    (f"Juniper had four 4 oz bottles yesterday. Back sleeping is safest. [S1] She had six wet diapers.\n\n{CAVEAT}", (),
-     f"Juniper had four 4 oz bottles yesterday. She had six wet diapers.\n\n{CAVEAT}"),
-    (f"{INTRO}\n\n{FEEDS}\nSleep guides suggest a dark room for naps ([S4]).\n\n{DIAPERS}", SOURCES[:1], f"{INTRO}\n\n{FEEDS}\n\n{DIAPERS}"),
+@pytest.mark.parametrize("rejected", [
+    "[S99] The advice starts after its reference.",
+    "Sleep guides suggest naps at 4 mo. (i.e. four months) [S99].",
+    "Sleep guides recommend naps of 1 hr. for this age [S99].",
+    "- Sleep advice on one line\n  [S99] on a continuation line.",
+    "- Sleep advice [S99]\n  - Nested advice without a ref.",
+    "1. First step.\n2. Second step [S99].\n3. Third step.",
+    "- Step 1. First step.\n- Step 2. Second step [S99].\n- Step 3. Third step.",
+    "- **Step 1.** First step.\n- **Step 2.** Second step [S99].\n- **Step 3.** Third step.",
+    "I. First step.\nII. Second step [S99].\nIII. Third step.",
+    "A) First step.\nB) Second step [S99].\nC) Third step.",
+    "```\n[S99] Inside a code fence.\n```\nOutside the fence.",
+    "[S99]: https://example.test/\nAn apparent reference definition.",
+    "<!-- A comment with [S99] --> Surrounding text.",
+    "    Indented code [S99]\n\nNext paragraph.",
+    "~~An obsolete claim [S99].~~ The updated guidance.",
+    "First draft says to call 911 in an emergency [S99].",
+    "The record includes a reminder to stop swaddling [S99].",
+    "However, the AAP says to avoid that [S99].",
+    "A ref hidden with a soft hyphen [S\u00ad99].",
+    "A ref hidden with a zero-width space [S\u200b99].",
+    "An invented [**S99**] alongside a literal ref [S99].",
 ])
-def test_an_unoffered_ref_drops_its_claim_and_keeps_the_logged_facts(draft, sources, kept):
-    reply = publish(draft, sources)
-    assert not reply.get("unconfirmed"), reply
-    assert reply["message"] == plain(kept) and reply["rich_message"] == kept
-    assert reply["sources"] == [] and reply["citation_ids"] == ["fixture-diaper", "fixture-feed"]
+async def test_only_the_new_answer_can_publish(ask, rejected):
+    run, check = ask
+    reply, generate, tools = await run([
+        answered(f"First draft only.\n\n{rejected}", citation_ids=["fixture-feed"]),
+        answered(RETRY, citation_ids=["fixture-diaper"]),
+    ])
+    assert reply["message"] == plain(RETRY) and reply["rich_message"] == RETRY
+    assert reply["sources"] == [] and reply["citation_ids"] == ["fixture-diaper"]
+    assert generate.await_count == 2 and not tools.run.await_count
+    check.assert_awaited_once()
+    assert check.await_args.args[2] == plain(RETRY)
 
 
-@pytest.mark.parametrize(("draft", "citation_ids"), [
-    # Nothing from her records holds the answer up.
-    (SUMMARY.replace("2 hours total.", "2 hours total [S1]."), ()),
-    # Most of what it says rests on a ref nobody offered.
-    (f"{INTRO}\n\n{FEEDS.replace('yesterday.', 'yesterday [S1].')}\n{DIAPERS.replace('diapers.', 'diapers [S1].')}",
-     ("fixture-diaper",)),
-    ("Juniper had four 4 oz bottles yesterday [S1].", ("fixture-feed",)),
-    (f"{INTRO}\n\n- **Sleep**: On their back [S2].\n\n{CAVEAT}", ("fixture-diaper",)),
+@pytest.mark.parametrize("retry", [
+    answered(STRAY),
+    answered("Another hidden ref [S\u200b99]."),
+    answered("\u200b"),
+    answered("Unsupported record citation.", citation_ids=["not-offered"]),
+    {"output": [{"type": "message", "content": [{"type": "output_text", "text": "not json"}]}]},
+    tool_call("research_trusted"),
+    ProviderUnavailable("unavailable"),
+    BudgetError("workouts_ai_attempt_cap_exceeded"),
 ])
-def test_an_answer_that_rests_on_unoffered_refs_is_still_not_shown(draft, citation_ids):
-    reply = publish(draft, citation_ids=citation_ids)
-    assert reply["message"] == REFUSED and reply["unconfirmed"] and reply["help"] == CANT_ANSWER
+async def test_a_failed_retry_preserves_the_source_refusal(ask, retry):
+    run, check = ask
+    reply, generate, tools = await run([answered(STRAY), retry])
+    assert reply["message"] == REFUSED and reply["help"] == CANT_ANSWER
     assert reply["sources"] == [] and reply["citation_ids"] == [] and "rich_message" not in reply
+    assert generate.await_count == 2 and not tools.run.await_count
+    check.assert_not_awaited()
 
 
-@pytest.mark.parametrize("hidden", ["[S\u00ad3]", "[S\u200b3]"])
-def test_a_hidden_unoffered_ref_is_dropped_with_its_claim(hidden):
-    draft = f"{SUMMARY}\n- **Sleep**: Back sleeping is safest {hidden}."
-    reply = publish(draft, SOURCES)
-    assert reply["message"] == plain(SUMMARY) and "S3" not in reply["message"] and reply["sources"] == []
-
-
-def test_a_dropped_claim_still_counts_for_the_safety_floor():
-    draft = f"{SUMMARY}\n- **Logged**: Give her 5 mL of Tylenol [S1]."
-    reply = publish(draft)
-    assert reply["message"].startswith(cant_answer(DOSE_REFUSAL)) and reply["replaced"]
-    assert "Tylenol" not in reply["message"]
-
-
-async def test_the_model_check_reads_the_words_that_publish(monkeypatch):
-    seen = []
-
-    async def check(_provider, _question, text, **_options):
-        seen.append(text)
-        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
-
-    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
-    draft = f"{SUMMARY}\n- **Sleep**: Back sleeping is safest [S1].\n\n{CAVEAT}"
-    output = AnswerOutput(message=draft, citation_ids=["fixture-diaper"])
-    reply = await checked_answer_reply(None, QUESTION, output, tools_for(), rich=True)
-    assert seen == [plain(f"{SUMMARY}\n\n{CAVEAT}")]
-    assert reply["rich_message"] == f"{SUMMARY}\n\n{CAVEAT}" and not reply.get("unconfirmed")
-
-
-@pytest.mark.parametrize("steps", [
-    "- Step 1. Lay the blanket flat.\n- Step 2. Fold the corner [S1].\n- Step 3. Tuck the left side under.\n- Step 4. Fold the bottom up.",
-    "1. Lay the blanket flat.\n2. Fold the corner [S1].\n3. Tuck the left side under.\n4. Fold the bottom up.",
+@pytest.mark.parametrize(("draft", "options", "question", "refusal"), [
+    (STRAY, {"safety": "baby_unwell"}, QUESTION, MESSAGES["baby_unwell"]),
+    ("- **Logged**: Give her 5 mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("- **Logged**: Give her 5 mL of Tylenol [S\u200b99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("It's eczema [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
+    ("- **Logged**: Healthy [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
+    ("- **Logged**: Healthy\n  [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
+    ("Babies can move less sometimes.\n- **Latest**: Normal [S99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
 ])
-def test_steps_are_never_shown_with_one_missing(steps):
-    reply = publish(f"Here are the steps you saved.\n\n{steps}")
-    assert reply["message"] == REFUSED and reply["unconfirmed"]
+async def test_first_draft_safety_refusals_win_without_a_retry(ask, draft, options, question, refusal):
+    run, check = ask
+    reply, generate, _ = await run([answered(draft, **options)], question=question)
+    assert reply["message"] == refusal
+    assert reply["sources"] == reply["citation_ids"] == [] and "rich_message" not in reply
+    assert generate.await_count == 1
+    check.assert_not_awaited()
+
+
+async def test_retry_still_requires_the_model_answer_check(ask):
+    run, check = ask
+    check.side_effect = CheckFailed("check unavailable")
+    reply, generate, _ = await run([answered(STRAY), answered(RETRY)])
+    assert generate.await_count == 2 and check.await_count == 1
+    assert reply["message"] == REFUSED and "rich_message" not in reply
+
+
+async def test_retry_runs_the_citation_provenance_checks(ask):
+    run, check = ask
+    reply, _, _ = await run([answered(STRAY), answered("Saved sleep note.\n\n```\n[S1]\n```")], sources=SOURCES[:1])
+    assert reply["sources"] == [] and "[S1]" not in reply["message"]
+    assert check.await_count == 1
+
+
+async def test_refusal_stays_when_the_question_round_budget_is_spent(ask):
+    run, check = ask
+    reply, generate, tools = await run([tool_call()] * MAX_TOOL_ROUNDS + [answered(STRAY)])
+    assert reply["message"] == REFUSED and generate.await_count == MAX_TOOL_ROUNDS + 1
+    assert tools.run.await_count == MAX_TOOL_ROUNDS
+    check.assert_not_awaited()
+
+
+async def test_a_new_library_snapshot_cannot_spend_a_second_ref_retry(ask):
+    run, check = ask
+    ref_retry = ask_v2.RefRetry()
+    with pytest.raises(ask_v2.baby_provider.ContextChanged):
+        await run([answered(STRAY), ask_v2.baby_provider.ContextChanged()], ref_retry=ref_retry)
+    reply, generate, _ = await run([answered(STRAY)], ref_retry=ref_retry)
+    assert reply["message"] == REFUSED and generate.await_count == 1
+    check.assert_not_awaited()
+
+
+async def test_retry_inherits_the_generation_deadline(ask, monkeypatch):
+    run, check = ask
+    monkeypatch.setattr(ask_v2, "QUESTION_SECONDS", 0.05)
+    calls = []
+
+    async def generate(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return answered(STRAY)
+        await asyncio.Future()  # Cancelled by the original generation deadline.
+
+    reply, _, _ = await run(generate)
+    assert reply["message"] == REFUSED and len(calls) == 2
+    check.assert_not_awaited()

@@ -62,6 +62,7 @@ class AskTiming:
         self.rounds, self.tools = [], []
         self.model_calls = self.input_tokens = self.cached_tokens = 0
         self.usage_seen = False
+        self.ref_retry = False
         # When the current attempt started waiting for its first model call; None once it reached one.
         self.awaiting_model = self.started
 
@@ -108,6 +109,8 @@ class AskTiming:
         }
         if fields["outcome"] == "refused" and self.reason in REASONS:
             fields["reason"] = self.reason
+        if self.ref_retry:
+            fields["ref_retry"] = True
         if fields["outcome"] == "error" and _int(self.status):
             fields["status"] = self.status
         if fields["outcome"] in {"error", "timeout"} and isinstance(self.failure, str) and _REASON.fullmatch(self.failure):
@@ -294,6 +297,10 @@ def failed(failure):
 def replayed():
     """A retry of a question already answered: the stored answer went back, and no model ran."""
     _quietly(lambda timing: setattr(timing, "outcome", "replayed"))
+
+
+def ref_retry():
+    _quietly(lambda timing: setattr(timing, "ref_retry", True))
 
 
 def published_outcome(published, result):
