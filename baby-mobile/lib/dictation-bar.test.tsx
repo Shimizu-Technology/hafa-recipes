@@ -86,6 +86,12 @@ describe("the recording bar", () => {
     expect(buttons()).toEqual(["Discard recording", "Continue recording", "Send now", "Use this recording"]);
     await press("Continue recording"); expect(d.start).toHaveBeenCalled();
   });
+  it("recovered after the app closed mid-talk: every part's time is kept, and it says the last bit may be missing", async () => {
+    await show(fake({ phase: "stopped", stopReason: "recovered", cut: true, takes: [take, { ...take, requestId: "r2", seconds: 180, continues: true }] }));
+    expect(words()).toContain("A recording from earlier, kept on this phone. 15:34 kept.");
+    expect(words()).toContain("The app closed while you were talking, so the last bit may be missing.");
+    expect(buttons()).toEqual(["Discard recording", "Continue recording", "Send now", "Use this recording"]);
+  });
   it("sending shows real progress, then an honest transcribing line that moves", async () => {
     await show(fake({ phase: "sending", takes: [take], sending: { part: 1, parts: 2, stage: "uploading", sent: 300, total: 1000, started: Date.now(), seconds: 754 } }));
     expect(words()).toContain("Sending your recording · 30% Part 1 of 2.");

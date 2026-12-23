@@ -74,7 +74,8 @@ export async function acknowledgeAsk(b: ReturnType<typeof useBaby>) {
 export const DICTATION_NOTICE_TITLE = "Talk instead of typing";
 export const DICTATION_NOTICE_BODY =
   "Your recording is sent to OpenAI to turn it into text. Håfa Baby doesn't keep the recording: it's deleted from this phone " +
-  "once your words are in the question box. You can read and change them before you send.";
+  "once your words are in the question box. A long recording is sent in parts while you talk, so it's quicker when " +
+  "you finish. You can read and change your words before you send.";
 /** Resolves true on Continue. Shown once per phone to someone who agreed to AI before the mic existed. */
 export function confirmDictation(): Promise<boolean> {
   return new Promise((resolve) =>

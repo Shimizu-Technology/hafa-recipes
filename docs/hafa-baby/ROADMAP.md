@@ -1152,14 +1152,21 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
 - **Takes.** A call, Siri, a microphone change, the lock button, leaving the app or Ask, or the ceiling finalises the
   take and keeps it; Continue starts another, each with its own `request_id`, and their words are joined in order.
   Pause keeps the same take. Four minutes of quiet pauses and asks if she's still there. No background audio mode.
+- **Saved as she goes (iOS).** After three minutes a take rolls into a new one at the next pause (half a second
+  well under the room's level), or by five minutes at the quietest recent moment (5:30 at the latest). The next
+  recorder starts before the open one stops and takes a quarter-second of sound first, so the parts overlap rather
+  than leave a gap; if it doesn't start within 1.5 s the roll is given up and the talk stays one take. Nothing she
+  can see, hear or feel changes. Each finished part is sent while she talks, one request at a time (the API admits
+  one per account), and Done waits for it rather than send it twice; Cancel drops those answers. Android keeps one
+  take per talk: MediaRecorder can't share the microphone.
 - **Never lost to a failure.** Network, server, timeout, rate and consent failures keep the audio and offer Try again
   with the same request IDs; only takes without words are resent. Cancel while transcribing keeps the recording.
   No speech has its own line. Over the question limit, every word stays in the box and Send waits.
 - **Files.** The recorder's files in the app's cache directory (never the App Group), and a small session file with
   request IDs, paths and lengths, never words (`lib/dictation-files.ts`). A finished, unsent take is offered once to
   the same account and child on the next Ask screen; any other account or child deletes it. A take still recording
-  when the app was killed can't be read (an .m4a's index is written on stop), so it's deleted and that account is
-  told once. Sign-out and erase delete everything. Upload is a foreground transfer under a short iOS background task,
+  when the app was killed can't be read (an .m4a's index is written on stop), so it's deleted: the finished parts
+  before it are offered with a line that the last bit may be missing, or, with none, that account is told once. Sign-out and erase delete everything. Upload is a foreground transfer under a short iOS background task,
   with a timeout that grows with length; the screen stays awake while recording and transcribing.
 - **Operator.** App Store privacy: add Audio Data (collected, used for app functionality, not linked to tracking).
   Ships in the next native build (expo-audio changes the fingerprint).

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
-  BUSY_RETRIES, CEILING_WARNING_SECONDS, DictationController, MIN_FREE_BYTES, SILENCE_SECONDS, appendDictation, dictationConfig, dictationTimeoutMs,
+  BUSY_RETRIES, CEILING_WARNING_SECONDS, ROLL_AFTER_SECONDS, ROLL_FORCE_SECONDS, ROLL_LAST_SECONDS, rollDue, DictationController, MIN_FREE_BYTES, SILENCE_SECONDS, appendDictation, dictationConfig, dictationTimeoutMs,
   failureCopy, failureOf, formatElapsed, joinTakes, levelFromDb, retryable, spokenElapsed, takeCeiling, totalSeconds, type DictationPorts, type Take,
 } from "./dictation";
 import { overLimitLine, questionBytes, questionLimit, questionLimitLine } from "./ask-limit";
@@ -9,7 +9,7 @@ import type { Bootstrap } from "./models";
 
 /** A recorder, files and an API that only exist in memory, driven by the test. */
 type Permission = { granted: boolean; canAskAgain: boolean };
-function harness({ ceiling = 7200, permission = { granted: true, canAskAgain: true } as Permission, ask }: { ceiling?: number; permission?: Permission; ask?: Permission } = {}) {
+function harness({ ceiling = 7200, permission = { granted: true, canAskAgain: true } as Permission, ask, rolls: rolling = false }: { ceiling?: number; permission?: Permission; ask?: Permission; rolls?: boolean } = {}) {
   let made = 0, ids = 0, errorListener: (() => void) | undefined;
   const files = new Set<string>(), mic = { recording: false, seconds: 0, db: -20 as number | null }, awake: boolean[] = [],
     online = { now: true }, saved: unknown[] = [];
@@ -24,6 +24,22 @@ function harness({ ceiling = 7200, permission = { granted: true, canAskAgain: tr
     end: vi.fn(async () => undefined),
     onError: vi.fn((listener: () => void) => { errorListener = listener; return () => { errorListener = undefined; }; }),
   };
+  // iOS's roll: a new file that already has sound in it, the old one written out less the overlap. `hold` keeps it
+  // part way, as if the new recorder were still starting, until the test lets go.
+  const roll = { levels: [] as (number | null)[], hold: null as Promise<void> | null, fails: false, aborted: 0 };
+  const rolls = {
+    prepareNext: vi.fn(),
+    roll: vi.fn(async (abort: () => boolean) => {
+      roll.levels.push(mic.db);
+      if (roll.hold) await roll.hold;
+      if (abort()) { roll.aborted++; return null; }
+      if (roll.fails) return null;
+      const uri = `file:///cache/ExpoAudio/recording-${++made}.m4a`, seconds = mic.seconds - 0.25;
+      files.add(uri); mic.seconds = 0.25;
+      return { uri, seconds };
+    }),
+  };
+  if (rolling) Object.assign(recorder, rolls);
   const transcribe = vi.fn<DictationPorts["transcribe"]>(async (take: Take, progress) => { progress(1000, 1000); return `words of ${take.uri.slice(-15)}`; });
   const ports: DictationPorts = {
     recorder, transcribe,
@@ -45,7 +61,17 @@ function harness({ ceiling = 7200, permission = { granted: true, canAskAgain: tr
     // The recorder's own clock and level, read at each 100 ms tick.
     for (let elapsed = 0; elapsed < seconds * 1000; elapsed += 100) { mic.seconds += 0.1; mic.db = db; vi.advanceTimersByTime(100); }
   };
-  return { controller, ports, recorder, transcribe, files, mic, awake, online, saved, talk, error: () => errorListener?.() };
+  /** Like `talk`, letting a roll finish between ticks; `db` can follow the clock. Answers the totals it showed. */
+  const speak = async (seconds: number, db: number | ((at: number) => number) = -20) => {
+    const shown: number[] = [];
+    for (let at = 0; at < seconds; at += 0.1) {
+      mic.seconds += 0.1; mic.db = typeof db === "number" ? db : db(at); vi.advanceTimersByTime(100);
+      for (let i = 0; i < 4; i++) await settle();
+      shown.push(totalSeconds(controller.state));
+    }
+    return shown;
+  };
+  return { controller, ports, recorder, transcribe, files, mic, awake, online, saved, talk, speak, roll, rolls, error: () => errorListener?.() };
 }
 const settle = () => new Promise<void>((resolve) => { queueMicrotask(resolve); });
 async function flush() { for (let i = 0; i < 20; i++) await settle(); }
@@ -525,5 +551,187 @@ describe("a busy server", () => {
     vi.advanceTimersByTime(31000); await flush();
     expect(h.transcribe).toHaveBeenCalledOnce();
     expect(h.controller.state).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
+  });
+});
+
+describe("saving a long talk as it goes (iOS)", () => {
+  /** Two seconds of speech, then most of a second's pause, against a quiet room. */
+  const speech = (at: number) => at % 2.8 < 2 ? -20 : -44;
+  it("finds a pause: after three minutes, only once the room goes quiet, and never in plain speech", () => {
+    const talking = Array.from({ length: 400 }, (_value, i) => speech(i / 10));
+    expect(rollDue(ROLL_AFTER_SECONDS - 1, [...talking, -44, -44, -44, -44, -44])).toBe(false);
+    expect(rollDue(ROLL_AFTER_SECONDS + 1, [...talking.slice(0, 380), ...Array(20).fill(-20)])).toBe(false);
+    expect(rollDue(ROLL_AFTER_SECONDS + 1, [...talking.slice(0, 380), -20, -44, -44, -44, -44, -44])).toBe(true);
+    // Plain silence counts too, and so does reaching the last point with no levels at all.
+    expect(rollDue(ROLL_AFTER_SECONDS + 1, Array(50).fill(-70))).toBe(true);
+    expect(rollDue(ROLL_LAST_SECONDS, [])).toBe(true);
+  });
+  it("rolls at a pause without her noticing: no sound, buzz, word or change on screen, and the clock runs straight on", async () => {
+    const h = harness({ rolls: true });
+    await h.controller.start();
+    const shown = await h.speak(ROLL_AFTER_SECONDS + 10, speech);
+    expect(h.rolls.prepareNext).toHaveBeenCalledOnce();
+    expect(h.rolls.roll).toHaveBeenCalledOnce();
+    expect(h.roll.levels).toEqual([-44]);
+    expect(h.controller.state.phase).toBe("recording");
+    expect(h.controller.state.takes).toMatchObject([{ finalized: true }, { finalized: false, continues: true }]);
+    expect(h.controller.state.takes[0]).not.toHaveProperty("continues");
+    expect(h.controller.state.takes[0]!.seconds).toBeGreaterThan(ROLL_AFTER_SECONDS - 1);
+    // The clock never steps back, and only moves on by the tick.
+    for (let i = 1; i < shown.length; i++) expect(shown[i]! - shown[i - 1]!).toBeGreaterThanOrEqual(-0.001);
+    expect(Math.max(...shown.slice(1).map((value, i) => value - shown[i]!))).toBeLessThan(0.5);
+    expect(h.ports.haptic).toHaveBeenCalledTimes(1);
+    expect(h.ports.announce).toHaveBeenCalledTimes(1);
+    expect(h.recorder.finish).not.toHaveBeenCalled();
+    expect(h.recorder.end).not.toHaveBeenCalled();
+    expect(h.awake).toEqual([true]);
+    // Saved with the finished part, so a crash now loses only what's after it.
+    expect(h.saved.at(-1)).toMatchObject({ takes: [{ finalized: true }, { finalized: false, continues: true }] });
+    // And that part is already on its way.
+    expect(h.transcribe).toHaveBeenCalledOnce();
+    expect(h.transcribe.mock.calls[0]![0].uri).toBe("file:///cache/ExpoAudio/recording-1.m4a");
+  });
+  it("in steady noise with no pause, rolls at the forced point at the quietest moment", async () => {
+    const h = harness({ rolls: true });
+    await h.controller.start();
+    await h.speak(ROLL_FORCE_SECONDS - 1, -30);
+    expect(h.rolls.roll).not.toHaveBeenCalled();
+    await h.speak(2, -30);
+    expect(h.rolls.roll).toHaveBeenCalledOnce();
+    expect(h.controller.state.takes).toHaveLength(2);
+  });
+  it("killed after several parts: the saved session names every finished part in order, the last one unfinished", async () => {
+    const h = harness({ rolls: true });
+    await h.controller.start();
+    await h.speak(3 * (ROLL_AFTER_SECONDS + 5), speech);
+    expect(h.controller.state.takes).toHaveLength(4);
+    // No dispose, no stop: this is all a crash leaves behind (lib/dictation-files.test.ts recovers it).
+    expect(h.saved.at(-1)).toMatchObject({ takes: [
+      { uri: "file:///cache/ExpoAudio/recording-1.m4a", finalized: true },
+      { uri: "file:///cache/ExpoAudio/recording-2.m4a", finalized: true, continues: true },
+      { uri: "file:///cache/ExpoAudio/recording-3.m4a", finalized: true, continues: true },
+      { uri: "file:///cache/ExpoAudio/recording-4.m4a", finalized: false, continues: true }] });
+  });
+  it("recovered after a kill: offered with a plain line that the last bit may be missing", async () => {
+    const h = harness();
+    h.controller.adopt({ v: 1, id: "old", owner: "owner-a", child: "juniper", lost: true, takes: [
+      { requestId: "r1", uri: "file:///cache/ExpoAudio/a.m4a", seconds: 180, finalized: true },
+      { requestId: "r2", uri: "file:///cache/ExpoAudio/b.m4a", seconds: 182, finalized: true, continues: true }] });
+    expect(h.controller.state).toMatchObject({ phase: "stopped", stopReason: "recovered", cut: true });
+    h.transcribe.mockResolvedValueOnce("First part.").mockResolvedValueOnce("Second part.");
+    await h.controller.finish(false);
+    expect(h.controller.state.text).toBe("First part. Second part.");
+  });
+  it("Cancel after rolls deletes every part, stops the part on its way, and drops its answer", async () => {
+    const h = harness({ rolls: true });
+    let late!: (text: string) => void, signal!: AbortSignal;
+    h.transcribe.mockImplementation((_take, _progress, aborted) => { signal = aborted; return new Promise((done) => { late = done; }); });
+    await h.controller.start();
+    await h.speak(2 * (ROLL_AFTER_SECONDS + 5), speech);
+    expect(h.files.size).toBe(3);
+    await h.controller.discard();
+    expect(signal.aborted).toBe(true);
+    expect(h.files.size).toBe(0);
+    expect(h.ports.forget).toHaveBeenCalled();
+    late("too late"); await flush();
+    expect(h.controller.state).toMatchObject({ phase: "idle", takes: [] });
+  });
+  it("a call during a roll: the roll stops short, and the take so far is finalised and kept whole", async () => {
+    const h = harness({ rolls: true });
+    let release!: () => void;
+    h.roll.hold = new Promise((done) => { release = done; });
+    await h.controller.start();
+    await h.speak(ROLL_AFTER_SECONDS + 1, -70);
+    expect(h.rolls.roll).toHaveBeenCalledOnce();
+    h.mic.recording = false;
+    await h.speak(1, -70);
+    release(); await flush();
+    expect(h.roll.aborted).toBe(1);
+    expect(h.controller.state).toMatchObject({ phase: "stopped", stopReason: "interrupted" });
+    expect(h.controller.state.takes).toMatchObject([{ finalized: true, uri: "file:///cache/ExpoAudio/recording-1.m4a" }]);
+    expect(h.files.size).toBe(1);
+  });
+  it("Done during a roll: the open take, which still has every word, is the one sent", async () => {
+    const h = harness({ rolls: true });
+    let release!: () => void;
+    h.roll.hold = new Promise((done) => { release = done; });
+    await h.controller.start();
+    await h.speak(ROLL_AFTER_SECONDS + 1, -70);
+    const finishing = h.controller.finish(false);
+    release();
+    await finishing;
+    expect(h.roll.aborted).toBe(1);
+    expect(h.transcribe.mock.calls.map(([take]) => take.uri)).toEqual(["file:///cache/ExpoAudio/recording-1.m4a"]);
+    expect(h.controller.state).toMatchObject({ phase: "ready", text: "words of recording-1.m4a" });
+  });
+  it("the parts come back as one text in the order she spoke, each sent once, even when the earlier one answers last", async () => {
+    const h = harness({ rolls: true });
+    const answers = new Map<string, (text: string) => void>();
+    h.transcribe.mockImplementation((take) => new Promise((done) => { answers.set(take.uri.slice(-15), done); }));
+    await h.controller.start();
+    await h.speak(2 * (ROLL_AFTER_SECONDS + 5), speech);
+    // The first part went while she talked and hasn't answered; the second waits behind it (one request at a time).
+    expect(h.transcribe).toHaveBeenCalledOnce();
+    const finishing = h.controller.finish(false);
+    await flush();
+    expect(h.controller.state.sending).toMatchObject({ part: 1, parts: 1, stage: "transcribing" });
+    answers.get("recording-1.m4a")!("One."); await flush();
+    answers.get("recording-2.m4a")!("Two."); await flush();
+    answers.get("recording-3.m4a")!("Three.");
+    await finishing;
+    expect(h.transcribe.mock.calls.map(([take]) => take.uri.slice(-15))).toEqual(["recording-1.m4a", "recording-2.m4a", "recording-3.m4a"]);
+    expect(h.controller.state.text).toBe("One. Two. Three.");
+  });
+  it("a part that failed while she talked is sent again at Done with the same request", async () => {
+    const h = harness({ rolls: true });
+    h.transcribe.mockRejectedValueOnce(new ApiError("x", 503, false, undefined, "dictation_unavailable"));
+    await h.controller.start();
+    await h.speak(ROLL_AFTER_SECONDS + 5, -70);
+    const first = h.controller.state.takes[0]!.requestId;
+    await h.controller.finish(false);
+    expect(h.transcribe.mock.calls.map(([take]) => take.requestId)).toEqual([first, first, h.controller.state.takes[1]?.requestId ?? expect.any(String)]);
+    expect(h.controller.state.phase).toBe("ready");
+  });
+  it("offline while she talks: nothing goes early, and Done sends every part", async () => {
+    const h = harness({ rolls: true });
+    h.online.now = false;
+    await h.controller.start();
+    await h.speak(ROLL_AFTER_SECONDS + 5, -70);
+    expect(h.transcribe).not.toHaveBeenCalled();
+    h.online.now = true;
+    await h.controller.finish(false);
+    expect(h.transcribe).toHaveBeenCalledTimes(2);
+  });
+  it("a phone where the next file won't start keeps one long take, as before", async () => {
+    const h = harness({ rolls: true });
+    h.roll.fails = true;
+    await h.controller.start();
+    await h.speak(ROLL_LAST_SECONDS + 30, speech);
+    expect(h.rolls.roll).toHaveBeenCalledOnce();
+    expect(h.controller.state.takes).toHaveLength(1);
+    expect(h.controller.state.phase).toBe("recording");
+  });
+  it("paused stays paused: a recorder the system restarts after a call is paused again at once", async () => {
+    const h = harness();
+    await h.controller.start(); h.talk(2);
+    await h.controller.pause();
+    expect(h.recorder.pause).toHaveBeenCalledTimes(1);
+    // A call ends with "should resume", and expo-audio starts every paused recorder again.
+    h.mic.recording = true;
+    vi.advanceTimersByTime(500);
+    expect(h.recorder.pause).toHaveBeenCalledTimes(2);
+    expect(h.mic.recording).toBe(false);
+    expect(h.controller.state.phase).toBe("paused");
+    h.controller.resume();
+    vi.advanceTimersByTime(2000);
+    expect(h.recorder.pause).toHaveBeenCalledTimes(2);
+    expect(h.controller.state.phase).toBe("recording");
+  });
+  it("a long quiet still pauses and asks if she's there, across a roll", async () => {
+    const h = harness({ rolls: true });
+    await h.controller.start();
+    await h.speak(SILENCE_SECONDS + 1, -70);
+    expect(h.rolls.roll).toHaveBeenCalledOnce();
+    expect(h.controller.state).toMatchObject({ phase: "paused", pauseReason: "silence" });
   });
 });

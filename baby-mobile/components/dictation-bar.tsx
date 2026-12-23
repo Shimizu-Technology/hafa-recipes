@@ -160,6 +160,7 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
   }
   if (state.phase === "stopped") return <View style={frame}>
     <Line live>{`${stopped[state.stopReason ?? "interrupted"]} ${time} kept.`}</Line>
+    {state.cut && <Line tone="muted">The app closed while you were talking, so the last bit may be missing.</Line>}
     {!!state.notice && <Line tone="muted">{noticeCopy[state.notice]}</Line>}
     {actions(<>
       <Round icon="trash-outline" label="Discard recording" onPress={confirmCancel} />

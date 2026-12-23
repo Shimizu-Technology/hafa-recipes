@@ -7,6 +7,11 @@
  * button, leaving the app, the safety ceiling). What was recorded is finalised and kept, and Continue starts the next
  * take, so the text still comes back as one, in the order she spoke.
  *
+ * On iOS a long talk is also saved as it goes: after about three minutes the open take rolls into a new one at the next
+ * pause, so a crash or a dead battery loses at most the last few minutes (see `rollDue` and `RecorderPort.roll`). She
+ * never sees it: the bar, the clock, haptics, VoiceOver and the audio session stay as they were. Each finished part is
+ * sent while she keeps talking, one request at a time, so Done is quick after a long talk.
+ *
  * Nothing here touches native code: the recorder, the upload and the files come in as ports (lib/dictation-native.ts),
  * so every case below is exercised in lib/dictation.test.ts.
  */
@@ -29,6 +34,30 @@ export const MIN_FREE_BYTES = 100 * 1024 * 1024;
 /** How many level bars the waveform keeps. */
 export const LEVEL_HISTORY = 48;
 export const TICK_MS = 100;
+
+/** A part rolls at the first pause after this long... */
+export const ROLL_AFTER_SECONDS = 180;
+/** ...or, with no pause by now, at the quietest moment of the last few seconds... */
+export const ROLL_FORCE_SECONDS = 300;
+/** ...and by now in any case. */
+export const ROLL_LAST_SECONDS = 330;
+/** The room's level is read from the last 30 s of ticks; a pause is half a second well under it. */
+const ROOM_TICKS = 300, PAUSE_TICKS = 5, FORCE_TICKS = 100;
+/**
+ * Whether the open part should roll now. A pause is half a second of quiet relative to this room: under its usual
+ * floor (10th percentile), where speech stands clear of it, or plain silence. In steady noise with no clear pause it
+ * waits for the forced point and takes the quietest moment it can find. `dbs` is the level at each tick, oldest first.
+ */
+export function rollDue(partSeconds: number, dbs: readonly number[]) {
+  if (partSeconds >= ROLL_LAST_SECONDS) return true;
+  if (partSeconds < ROLL_AFTER_SECONDS || dbs.length < PAUSE_TICKS) return false;
+  const room = [...dbs.slice(-ROOM_TICKS)].sort((a, b) => a - b),
+    floor = room[Math.floor(room.length * 0.1)]!, top = room[Math.floor(room.length * 0.9)]!;
+  const quiet = (db: number) => db < SILENCE_DB || (top - floor >= 10 && db <= floor + 6);
+  if (dbs.slice(-PAUSE_TICKS).every(quiet)) return true;
+  if (partSeconds < ROLL_FORCE_SECONDS) return false;
+  return dbs.at(-1)! <= Math.min(...dbs.slice(-FORCE_TICKS)) + 1;
+}
 
 export interface DictationConfig { maxSeconds: number; maxBytes?: number }
 /** Missing, false or AI off means no mic at all, so an app with this code is safe before the API has the route. */
@@ -152,6 +181,8 @@ export interface Take {
   finalized: boolean;
   /** Its words once the server answered, kept in memory only, so Try again resends only what's missing. */
   text?: string;
+  /** Rolled on from the take before without a break: one recording to her, saved in parts. */
+  continues?: boolean;
 }
 export type Phase = "idle" | "starting" | "recording" | "paused" | "stopped" | "sending" | "failed" | "ready";
 /** Why a recording stopped without her saying so, for the line that offers Continue. */
@@ -187,6 +218,8 @@ export interface DictationState {
   notice?: Notice;
   /** No signal when she started. Recording still works; the words come when it's back. */
   offlineStart?: boolean;
+  /** Recovered after the app closed mid-talk: the last bit may be missing. */
+  cut?: boolean;
 }
 export const idleState: DictationState = { phase: "idle", takes: [], current: 0, levels: [], nearCeiling: false, sendAfter: false };
 /** All the speech so far, open take included. */
@@ -211,9 +244,18 @@ export interface RecorderPort {
   end(): Promise<void>;
   /** The recorder hit an error by itself (media services reset, encoder failure). */
   onError(listener: () => void): () => void;
+  /**
+   * iOS only. Starts a new file alongside the open one and, once the new one is taking sound, stops and writes out the
+   * old one, so no moment falls between them (the two overlap by a fraction of a second). Resolves to the new file and
+   * the old one's length less the overlap; or null, with the old recorder untouched, if `abort` turned true first or the
+   * new one didn't start. Nothing about the audio session, haptics or the screen changes.
+   */
+  roll?(abort: () => boolean): Promise<{ uri: string; seconds: number } | null>;
+  /** Gets the next file ready a little before a roll, so the overlap is short. */
+  prepareNext?(): void;
 }
 /** What's kept on disk so a recording outlives the app being closed (lib/dictation-files.ts). */
-export interface SavedSession { v: 1; id: string; owner: string; child: string | null; takes: Pick<Take, "requestId" | "uri" | "seconds" | "finalized">[]; lost?: boolean }
+export interface SavedSession { v: 1; id: string; owner: string; child: string | null; takes: Pick<Take, "requestId" | "uri" | "seconds" | "finalized" | "continues">[]; lost?: boolean }
 export interface DictationPorts {
   recorder: RecorderPort;
   transcribe(take: Take, progress: (sent: number, total: number) => void, signal: AbortSignal, timeoutMs: number): Promise<string>;
@@ -250,10 +292,21 @@ export class DictationController {
   private upload: AbortController | undefined;
   private offError: (() => void) | undefined;
   private disposed = false;
+  /** Levels since the take opened, for finding a pause to roll at. */
+  private dbs: number[] = [];
+  private rolling: Promise<void> | null = null;
+  private stopRoll = false;
+  private canRoll: boolean;
+  private prepared = false;
+  /** Parts sent while she talks: one request at a time (the API takes one per account), dropped at Cancel or discard. */
+  private early: Promise<void> = Promise.resolve();
+  private earlyAbort = new AbortController();
+  private inflight = new Map<string, Promise<void>>();
   readonly id: string;
 
   constructor(private ports: DictationPorts, private owner: string, private child: string | null, private ceiling: number) {
     this.id = ports.uuid();
+    this.canRoll = !!ports.recorder.roll;
   }
   subscribe(listener: (state: DictationState) => void) {
     this.listeners.add(listener);
@@ -265,7 +318,7 @@ export class DictationController {
   }
   private alive(epoch: number) { return !this.disposed && epoch === this.epoch; }
   private persist() {
-    const takes = this.state.takes.map(({ requestId, uri, seconds, finalized }) => ({ requestId, uri, seconds, finalized }));
+    const takes = this.state.takes.map(({ requestId, uri, seconds, finalized, continues }) => ({ requestId, uri, seconds, finalized, ...(continues ? { continues } : {}) }));
     if (!this.ports.current()) return Promise.resolve();
     return (takes.length ? this.ports.save({ v: 1, id: this.id, owner: this.owner, child: this.child, takes }) : this.ports.forget(this.id))
       .catch(() => undefined);
@@ -276,7 +329,7 @@ export class DictationController {
     const { phase } = this.state;
     if (this.disposed || (phase !== "idle" && phase !== "stopped")) return;
     const epoch = this.epoch, previous = this.state;
-    this.set({ phase: "starting", notice: undefined, failure: undefined, stopReason: undefined, pauseReason: undefined });
+    this.set({ phase: "starting", notice: undefined, failure: undefined, stopReason: undefined, pauseReason: undefined, cut: undefined });
     const back = (notice: Notice) => {
       if (!this.alive(epoch)) return;
       this.set({ ...previous, phase: previous.takes.length ? "stopped" : "idle", notice });
@@ -302,7 +355,7 @@ export class DictationController {
       return;
     }
     const take: Take = { requestId: this.ports.uuid(), uri, seconds: 0, finalized: false };
-    this.expectRecording = true; this.quietSince = null; this.since = this.ports.now();
+    this.expectRecording = true; this.quietSince = null; this.since = this.ports.now(); this.dbs = []; this.prepared = false;
     this.offError ??= this.ports.recorder.onError(() => void this.stop("error"));
     this.set({ phase: "recording", takes: [...this.state.takes, take], current: 0, levels: [], nearCeiling: false, offlineStart: !this.ports.online() });
     void this.persist();
@@ -322,15 +375,98 @@ export class DictationController {
     const seconds = Math.max(this.state.current, status.seconds);
     if (seconds >= this.ceiling) return void this.stop("ceiling");
     this.set({ current: seconds, levels: [...this.state.levels, level].slice(-LEVEL_HISTORY), nearCeiling: seconds >= this.ceiling - CEILING_WARNING_SECONDS });
-    if (this.quietSince !== null && now - this.quietSince >= SILENCE_SECONDS * 1000) this.pause("silence");
+    if (this.quietSince !== null && now - this.quietSince >= SILENCE_SECONDS * 1000) return void this.pause("silence");
+    if (!this.canRoll || this.rolling) return;
+    if (typeof status.db === "number") { this.dbs.push(status.db); if (this.dbs.length > ROOM_TICKS * 2) this.dbs = this.dbs.slice(-ROOM_TICKS); }
+    if (!this.prepared && seconds >= ROLL_AFTER_SECONDS - 10) { this.prepared = true; this.ports.recorder.prepareNext?.(); }
+    if (rollDue(seconds, this.dbs)) this.roll();
+  }
+  /** Saves what she's said so far as its own part, without her noticing (see `RecorderPort.roll`). */
+  private roll() {
+    const epoch = this.epoch;
+    this.stopRoll = false;
+    this.rolling = (async () => {
+      const rolled = await this.ports.recorder.roll!(() => this.stopRoll || !this.alive(epoch) || this.state.phase !== "recording").catch(() => null);
+      if (!rolled) {
+        // Asked to stop: the open take simply carries on. Otherwise this phone can't roll: one long take, as before.
+        if (!this.stopRoll) this.canRoll = false;
+        return;
+      }
+      const open = this.state.takes.at(-1)!, next: Take = { requestId: this.ports.uuid(), uri: rolled.uri, seconds: 0, finalized: false, continues: true };
+      this.since = this.ports.now(); this.dbs = []; this.prepared = false;
+      // The clock carries straight on: the old part's length less the overlap, plus the new one's.
+      this.set({ takes: [...this.state.takes.map((take) => take === open ? { ...take, seconds: rolled.seconds, finalized: true } : take), next],
+        current: this.ports.recorder.status().seconds });
+      void this.persist();
+      this.sendEarly(open.requestId);
+    })().finally(() => { this.rolling = null; });
+  }
+  /** Any roll on its way stops short (or, past the point of no return, finishes) before the recorder is touched. */
+  private async settleRoll() {
+    if (!this.rolling) return;
+    this.stopRoll = true;
+    await this.rolling;
+  }
+  /** A finished part goes now, behind any other, so the words are mostly back by the time she taps Done. */
+  private sendEarly(requestId: string) {
+    if (!this.ports.online()) return;
+    const epoch = this.epoch, signal = this.earlyAbort.signal;
+    const run = this.early.then(async () => {
+      const take = this.state.takes.find((item) => item.requestId === requestId);
+      if (!this.alive(epoch) || signal.aborted || !take || take.text !== undefined) return;
+      const bytes = (await this.ports.size(take.uri).catch(() => null)) ?? Math.round(take.seconds * DICTATION_BIT_RATE / 8);
+      try {
+        const text = await this.request(take, bytes, signal, () => undefined);
+        if (text !== null && this.alive(epoch) && !signal.aborted) this.setText(requestId, text);
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "dictation_no_speech" && this.alive(epoch) && !signal.aborted) this.setText(requestId, "");
+        // Anything else is left for Done, which sends the same request again.
+      }
+    });
+    this.early = run;
+    this.inflight.set(requestId, run);
+    void run.finally(() => { if (this.inflight.get(requestId) === run) this.inflight.delete(requestId); });
+  }
+  private dropEarly() {
+    this.earlyAbort.abort();
+    this.earlyAbort = new AbortController();
+  }
+  private setText(requestId: string, text: string) {
+    this.state = { ...this.state, takes: this.state.takes.map((item) => item.requestId === requestId ? { ...item, text } : item) };
+  }
+  /**
+   * One take's request, waiting out a busy server as it asks, a few times, with the same request. Null when cancelled
+   * during a wait. `report` hears every stage.
+   */
+  private async request(take: Take, bytes: number, signal: AbortSignal, report: (stage: Sending["stage"], sent: number, total: number, until?: number) => void) {
+    for (let busy = 0; ; busy++) {
+      try {
+        return await this.ports.transcribe(take, (sent, total) => {
+          if (signal.aborted) return;
+          // Once every byte is out, the server has the work: say so, so a long transcription never looks stuck at 100%.
+          report(total && sent >= total ? "transcribing" : "uploading", sent, total || bytes);
+        }, signal, dictationTimeoutMs(take.seconds, bytes));
+      } catch (error) {
+        if (!(error instanceof ApiError && error.code === "RATE_LIMITED") || busy >= BUSY_RETRIES || signal.aborted) throw error;
+        const seconds = (error.detail as { retryAfter?: number } | undefined)?.retryAfter ?? 5;
+        report("waiting", 0, bytes, this.ports.now() + seconds * 1000);
+        if (!(await rest(seconds * 1000, signal))) return null;
+      }
+    }
   }
   private stopTicking() { if (this.timer) clearInterval(this.timer); this.timer = undefined; }
 
-  pause(reason: "user" | "silence" = "user") {
-    if (this.state.phase !== "recording") return;
+  pause(reason: "user" | "silence" = "user"): void | Promise<void> {
+    if (this.state.phase !== "recording" || this.disposed) return;
+    // A roll on its way finishes or stops short first, so it's the open take that pauses.
+    if (this.rolling) return this.settleRoll().then(() => this.pause(reason));
     this.expectRecording = false; this.stopTicking();
     try { this.ports.recorder.pause(); } catch { return void this.stop("error"); }
     this.set({ phase: "paused", pauseReason: reason });
+    // expo-audio restarts a paused recorder by itself when a call or Siri ends "should resume". Paused means paused.
+    this.timer = setInterval(() => {
+      if (this.state.phase === "paused" && this.ports.recorder.status().recording) { try { this.ports.recorder.pause(); } catch { void this.stop("error"); } }
+    }, 500);
     // Paused, the phone may lock again; locking finalises what's kept.
     this.ports.keepAwake(false);
     this.ports.haptic("stop");
@@ -338,6 +474,7 @@ export class DictationController {
   }
   resume() {
     if (this.state.phase !== "paused") return;
+    this.stopTicking();
     try { this.ports.recorder.resume(); } catch { return void this.stop("error"); }
     this.expectRecording = true; this.quietSince = null; this.since = this.ports.now();
     this.set({ phase: "recording", pauseReason: undefined });
@@ -353,13 +490,15 @@ export class DictationController {
     if (phase === "starting") { this.set({ phase: this.state.takes.length ? "stopped" : "idle" }); return; }
     if (phase !== "recording" && phase !== "paused") return;
     await this.close();
-    if (this.disposed) return;
+    // Discarded, or Done tapped, while it stopped: that wins.
+    if (this.disposed || (this.state.phase !== "recording" && this.state.phase !== "paused")) return;
     this.set({ phase: "stopped", stopReason: reason, pauseReason: undefined, nearCeiling: false });
     this.ports.announce(reason === "ceiling" ? "Recording stopped at its longest. It’s kept. Tap Continue to keep talking."
       : "Recording stopped and kept. Continue, use it, or discard it.");
   }
   /** Stops the recorder, writes the take out, and gives the audio back. */
   private async close() {
+    await this.settleRoll();
     const open = this.state.takes.at(-1);
     this.expectRecording = false; this.stopTicking();
     const seconds = this.state.current;
@@ -399,43 +538,45 @@ export class DictationController {
     this.ports.keepAwake(true);
     this.set({ phase: "sending", failure: undefined, notice: undefined });
     this.ports.announce("Turning your recording into text.");
-    for (const [index, take] of takes.entries()) {
-      if (take.text !== undefined) continue;
-      const bytes = (await this.ports.size(take.uri).catch(() => null)) ?? Math.round(take.seconds * DICTATION_BIT_RATE / 8);
+    // To her, parts rolled on without a break are one recording: progress and "Part n of m" count those.
+    const groups: Take[][] = [];
+    for (const take of takes) if (take.continues && groups.length) groups.at(-1)!.push(take); else groups.push([take]);
+    for (const [index, group] of groups.entries()) {
+      const pending = group.filter((take) => take.text === undefined);
+      if (!pending.length) continue;
+      const sizes = await Promise.all(pending.map(async (take) => (await this.ports.size(take.uri).catch(() => null)) ?? Math.round(take.seconds * DICTATION_BIT_RATE / 8)));
       if (!this.alive(epoch) || abort.signal.aborted) return;
-      const started = this.ports.now(), base = { part: index + 1, parts: takes.length, sent: 0, total: bytes, started, seconds: take.seconds };
+      const total = sizes.reduce((sum, bytes) => sum + bytes, 0), started = this.ports.now(),
+        base = { part: index + 1, parts: groups.length, sent: 0, total, started, seconds: group.reduce((sum, take) => sum + take.seconds, 0) };
+      let done = 0;
       this.set({ sending: { ...base, stage: "uploading" } });
-      try {
-        let text: string;
-        for (let busy = 0; ; busy++) {
-          try {
-            text = await this.ports.transcribe(take, (sent, total) => {
-              if (!this.alive(epoch) || abort.signal.aborted) return;
-              // Once every byte is out, the server has the work: say so, so a long transcription never looks stuck at 100%.
-              this.set({ sending: { ...base, sent, total: total || bytes, stage: total && sent >= total ? "transcribing" : "uploading" } });
-            }, abort.signal, dictationTimeoutMs(take.seconds, bytes));
-            break;
-          } catch (error) {
-            // A busy server says when to come back: wait and send the same request again, a few times, before saying so.
-            if (!(error instanceof ApiError && error.code === "RATE_LIMITED") || busy >= BUSY_RETRIES || !this.alive(epoch) || abort.signal.aborted) throw error;
-            const seconds = (error.detail as { retryAfter?: number } | undefined)?.retryAfter ?? 5;
-            this.set({ sending: { ...base, stage: "waiting", until: this.ports.now() + seconds * 1000 } });
-            if (!(await rest(seconds * 1000, abort.signal))) return;
-          }
+      for (const [at, take] of pending.entries()) {
+        const bytes = sizes[at]!;
+        // Already on its way from while she was talking: wait for it rather than send it twice.
+        const early = this.inflight.get(take.requestId);
+        if (early) {
+          this.set({ sending: { ...base, sent: done, stage: "transcribing" } });
+          await early;
+          if (!this.alive(epoch) || abort.signal.aborted) return;
         }
-        if (!this.alive(epoch) || abort.signal.aborted) return;
-        this.state = { ...this.state, takes: this.state.takes.map((item) => item.requestId === take.requestId ? { ...item, text } : item) };
-      } catch (error) {
-        if (!this.alive(epoch) || abort.signal.aborted) return;
-        if (error instanceof ApiError && error.code === "dictation_no_speech") {
-          this.state = { ...this.state, takes: this.state.takes.map((item) => item.requestId === take.requestId ? { ...item, text: "" } : item) };
-          continue;
+        if (this.state.takes.find((item) => item.requestId === take.requestId)?.text !== undefined) { done += bytes; continue; }
+        try {
+          const text = await this.request(take, bytes, abort.signal, (stage, sent, _total, until) => {
+            if (!this.alive(epoch) || abort.signal.aborted) return;
+            this.set({ sending: { ...base, sent: done + sent, stage, ...(until ? { until } : {}) } });
+          });
+          if (text === null || !this.alive(epoch) || abort.signal.aborted) return;
+          this.setText(take.requestId, text);
+        } catch (error) {
+          if (!this.alive(epoch) || abort.signal.aborted) return;
+          if (error instanceof ApiError && error.code === "dictation_no_speech") { this.setText(take.requestId, ""); done += bytes; continue; }
+          const failure = failureOf(error);
+          this.upload = undefined;
+          this.ports.keepAwake(false);
+          this.set({ phase: "failed", failure, sending: undefined });
+          return void this.ports.announce(failureCopy[failure]);
         }
-        const failure = failureOf(error);
-        this.upload = undefined;
-        this.ports.keepAwake(false);
-        this.set({ phase: "failed", failure, sending: undefined });
-        return void this.ports.announce(failureCopy[failure]);
+        done += bytes;
       }
     }
     this.upload = undefined;
@@ -465,7 +606,7 @@ export class DictationController {
    */
   async cancel() {
     if (this.state.phase === "sending") {
-      this.upload?.abort(); this.upload = undefined; this.epoch++;
+      this.upload?.abort(); this.upload = undefined; this.epoch++; this.dropEarly();
       this.ports.keepAwake(false);
       this.set({ phase: "stopped", stopReason: "cancelled", sending: undefined, sendAfter: false });
       return void this.ports.announce("Stopped. Your recording is kept.");
@@ -474,9 +615,10 @@ export class DictationController {
   }
   async discard() {
     if (this.state.phase === "idle" && !this.state.takes.length) return void this.set({ notice: undefined });
+    await this.settleRoll();
     const opened = this.state.phase === "recording" || this.state.phase === "paused";
     this.epoch++;
-    this.upload?.abort(); this.upload = undefined;
+    this.upload?.abort(); this.upload = undefined; this.dropEarly();
     this.expectRecording = false; this.stopTicking();
     const takes = this.state.takes;
     this.set({ ...idleState });
@@ -508,7 +650,7 @@ export class DictationController {
     if (this.disposed || this.state.phase !== "idle" || this.state.takes.length) return false;
     const takes = saved.takes.filter((take) => take.finalized).map((take) => ({ ...take }));
     if (!takes.length) return false;
-    this.set({ ...idleState, phase: "stopped", stopReason: "recovered", takes });
+    this.set({ ...idleState, phase: "stopped", stopReason: "recovered", takes, ...(saved.lost ? { cut: true } : {}) });
     void this.persist().then(() => saved.id !== this.id ? this.ports.forget(saved.id) : undefined).catch(() => undefined);
     return true;
   }
@@ -521,8 +663,9 @@ export class DictationController {
     if (this.disposed) return;
     if (mode === "discard") await this.discard();
     else {
+      await this.settleRoll();
       this.epoch++;
-      this.upload?.abort(); this.upload = undefined;
+      this.upload?.abort(); this.upload = undefined; this.dropEarly();
       if (this.state.phase === "starting") this.state = { ...this.state, phase: this.state.takes.length ? "stopped" : "idle" };
       await this.close();
       await this.persist();

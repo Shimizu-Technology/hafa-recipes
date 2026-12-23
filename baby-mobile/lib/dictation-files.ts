@@ -6,8 +6,10 @@
  * - A take that was finalised and never sent is offered again, once, to the same account and the same child, the next
  *   time an Ask screen opens. Any other account or child: deleted.
  * - A take that was still recording when the app was killed has no index at the end of its file (m4a writes it on stop),
- *   so it can't be played or sent. It's deleted, and that account is told once. The app finalises at every lock, call,
- *   trip out of the app and screen change, so this only happens on a crash or a dead battery.
+ *   so it can't be played or sent. It's deleted. The app finalises at every lock, call, trip out of the app and screen
+ *   change, so this only happens on a crash or a dead battery; and on iOS a long talk rolls into a new finished part
+ *   every few minutes, so what's lost is the last few minutes at most. The parts before it are offered, in order, with
+ *   a plain line that the end may be missing. With no finished part, that account is told once that it was cut off.
  * - Signing out or erasing deletes all of it.
  */
 import type { SavedSession } from "./dictation";
@@ -57,7 +59,7 @@ export async function saveSession(fs: DictationFs, session: SavedSession, starte
   const takes = session.takes.flatMap((take) => {
     const path = relative(fs, take.uri);
     // Named fields only: never a take's words.
-    return path ? [{ requestId: take.requestId, uri: path, seconds: take.seconds, finalized: take.finalized }] : [];
+    return path ? [{ requestId: take.requestId, uri: path, seconds: take.seconds, finalized: take.finalized, ...(take.continues ? { continues: true } : {}) }] : [];
   });
   await fs.write(absolute(fs, `${sessionsDir}${session.id}.json`), JSON.stringify({ v: 1, id: session.id, owner: session.owner, child: session.child, takes }));
   // Signed out while that write was on its way: take it back.
@@ -100,7 +102,8 @@ export function releaseFile(fs: DictationFs, uri: string) { const path = relativ
 
 /**
  * What an Ask screen for this account and child may offer. Another account's or child's recording is deleted, as is
- * the "cut off" mark once said. Answers the first kept session (full URIs) and whether a recording was lost.
+ * the "cut off" mark once said. Answers the first kept session (full URIs, `lost` set if its end was cut off) and
+ * whether a recording was lost with nothing kept.
  */
 export async function recover(fs: DictationFs, owner: string, child: string | null) {
   await sweep(fs);
@@ -108,12 +111,14 @@ export async function recover(fs: DictationFs, owner: string, child: string | nu
   for (const { name, session } of await sessions(fs)) {
     if (!session || liveSessions.has(session.id)) continue;
     if (session.owner !== owner || (session.child ?? null) !== child) { await drop(fs, name, session); continue; }
-    if (session.lost) {
-      lost = true;
-      if (!session.takes.length) { await fs.remove(absolute(fs, sessionsDir + name)).catch(() => undefined); continue; }
-      await fs.write(absolute(fs, sessionsDir + name), JSON.stringify({ ...session, lost: undefined })).catch(() => undefined);
+    if (!session.takes.length) {
+      if (session.lost) lost = true;
+      await fs.remove(absolute(fs, sessionsDir + name)).catch(() => undefined);
+      continue;
     }
-    if (!offer && session.takes.length) offer = { ...session, lost: undefined, takes: session.takes.map((take) => ({ ...take, uri: absolute(fs, take.uri) })) };
+    if (offer) continue;
+    offer = { ...session, takes: session.takes.map((take) => ({ ...take, uri: absolute(fs, take.uri) })) };
+    if (session.lost) await fs.write(absolute(fs, sessionsDir + name), JSON.stringify({ ...session, lost: undefined })).catch(() => undefined);
   }
   return { offer, lost };
 }

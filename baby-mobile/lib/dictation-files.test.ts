@@ -70,6 +70,30 @@ describe("offered again", () => {
     expect(await recover(m.fs, "owner-a", "juniper")).toEqual({ offer: null, lost: false });
     expect(m.paths()).toEqual([]);
   });
+  it("killed after three rolled parts: the finished parts are offered in order, marked that the end may be missing", async () => {
+    const part = (name: string, finalized = true) => ({ ...take(name, finalized), continues: name !== "p1" });
+    const m = memoryFs({
+      "dictation/s1.json": session("s1", [{ ...take("p1") }, part("p2"), part("p3"), part("p4", false)]),
+      "ExpoAudio/p1.m4a": "audio", "ExpoAudio/p2.m4a": "audio", "ExpoAudio/p3.m4a": "audio", "ExpoAudio/p4.m4a": "half-written",
+    });
+    const found = await recover(m.fs, "owner-a", "juniper");
+    // Not the "couldn't be kept" notice: something was kept, and the offer itself says the end may be missing.
+    expect(found.lost).toBe(false);
+    expect(found.offer?.lost).toBe(true);
+    expect(found.offer?.takes.map((item) => [item.requestId, item.continues ?? false])).toEqual([["r-p1", false], ["r-p2", true], ["r-p3", true]]);
+    expect(m.paths()).not.toContain("ExpoAudio/p4.m4a");
+    // Said once: the next screen gets the same parts without the mark.
+    expect((await recover(m.fs, "owner-a", "juniper")).offer?.lost).toBeUndefined();
+  });
+  it("keeps the rolled-on mark, and nothing else new, when saving", async () => {
+    const m = memoryFs();
+    await saveSession(m.fs, { v: 1, id: "s1", owner: "owner-a", child: null, takes: [
+      { requestId: "r1", uri: root + "ExpoAudio/a.m4a", seconds: 180, finalized: true },
+      { requestId: "r2", uri: root + "ExpoAudio/b.m4a", seconds: 4, finalized: false, continues: true }] }, wipeCount());
+    expect(JSON.parse(m.files.get(root + "dictation/s1.json")!).takes).toEqual([
+      { requestId: "r1", uri: "ExpoAudio/a.m4a", seconds: 180, finalized: true },
+      { requestId: "r2", uri: "ExpoAudio/b.m4a", seconds: 4, finalized: false, continues: true }]);
+  });
   it("leaves a session held by a live screen alone", async () => {
     const m = memoryFs({ "dictation/s1.json": session("s1", [take("a")]), "ExpoAudio/a.m4a": "audio" });
     liveSessions.add("s1");
