@@ -65,6 +65,8 @@ import { useOpenJournal } from "../lib/use-open-journal";
 import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
 import { openSelection } from "../lib/photo-selection";
 import { preparedTogether, roomOnPhone, splitPhotoDraft } from "../lib/photo-batch";
+import { chooseVideo, offersVideo } from "../lib/video-upload";
+import { VideoUploadStatus, videoQuality } from "../components/video-upload-status";
 import { screensToLeave, useDeleteEntry } from "../components/delete-entry";
 import { matchesTest, testDraft, testTarget, testTimeProblem, testWords } from "../lib/test-log";
 import { chosenEnd, contractionEndProblem, endFollowsStops, endSettable, secondsWords, startLocked, timedStartProblem, timerSetTimes, withTimerEnd } from "../lib/contractions";
@@ -134,7 +136,8 @@ export default function Edit() {
     // One she left unfinished opens as she left it, its own time and all, and says so.
     [keptNotice, setKeptNotice] = useState(""),
     // Photos being made ready from one big pick: how many are done, of how many.
-    [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null);
+    [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null),
+    [preparingVideo, setPreparingVideo] = useState(false);
   const spitUp = draft?.kind === "spit_up";
   const autoFeed = useRef<string | null>(null), spitUpRead = useRef<SpitUpRead | null>(null);
   const latest = useRef<EditorDraft | null>(null),
@@ -616,7 +619,7 @@ export default function Edit() {
    * `first` is the picker opening by itself, for photos only. A limit of one hands back the first tap, so a journal photo
    * is a tap from Save.
    */
-  async function choose(type: "photo" | "camera" | "document", first?: { limit: number }) {
+  async function choose(type: "photo" | "camera" | "document" | "video" | "original-video", first?: { limit: number }) {
     const photoMode = entryMode === "photo", room = photoMode || logAlbum(latest.current) ? photoRoom(latest.current!) : Infinity;
     // Edits and single milestones still have to fit one entry.
     if (room <= 0) {
@@ -626,9 +629,14 @@ export default function Edit() {
     await run(async () => {
       const files: EditorDraft["files"] = [];
       let twice = 0;
-      if (type === "document") {
+      if (type === "video" || type === "original-video") {
+        if (!offersVideo(b.api, b.online)) return;
+        const file = await chooseVideo(b.owner, type === "original-video", () => !gone.current && !retired.current && b.current(), setPreparingVideo);
+        if (!file) return;
+        files.push(file);
+      } else if (type === "document") {
         const result = await DocumentPicker.getDocumentAsync({
-          type: ["image/*", "application/pdf", "video/*", "audio/*"],
+          type: ["image/*", "application/pdf", "audio/*", ...(latest.current?.kind === "journal" && offersVideo(b.api, b.online) ? [] : ["video/*"])],
           multiple: true,
           copyToCacheDirectory: true,
         });
@@ -654,8 +662,8 @@ export default function Edit() {
           const result = selection ?? (type === "camera"
               ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
               : await ImagePicker.launchImageLibraryAsync({
-                  // A diaper, a milestone or a Photo takes photos only; anything else keeps videos too.
-                  mediaTypes: first || photoMode || logAlbum(latest.current) || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
+                  mediaTypes: first || photoMode || logAlbum(latest.current) || latest.current?.kind === "milestone" ||
+                    (latest.current?.kind === "journal" && offersVideo(b.api, b.online)) ? ["images"] : ["images", "videos"],
                   allowsMultipleSelection: first?.limit !== 1,
                   quality: 0.8,
                   ...(largeLibrary ? { orderedSelection: true } : {}),
@@ -1331,6 +1339,7 @@ export default function Edit() {
             : b.online ? "Saved · on Today" : "Saved · on Today once it’s synced";
           else if (split) confirmation = `${split} Their photos upload while Håfa Baby is open.`;
         }
+        if (d.files.some(file => file.video_upload_id)) confirmation += " · Video still uploading";
         toast(confirmation,
           entryMode === "note" ? { label: "See in Journal", onPress: () => openJournal("journal") }
           : { label: "Undo", ...(batchUntil ? { held: true, until: batchUntil } : {}), onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } },
@@ -1347,6 +1356,7 @@ export default function Edit() {
       toast(
         shouldProcess
           ? "Source saved. Processing can continue in the background."
+          : d.files.some(file => file.video_upload_id) ? "Saved · Video still uploading"
           : onToday ? "Saved · on Today"
           : full && full !== todayFull ? `Saved. ${full}` : full ?? (b.online
             ? "Saved. Your changes are syncing."
@@ -1614,7 +1624,7 @@ export default function Edit() {
         {mode === "photo" && preparing && <RowLine>{`Getting photos ready · ${preparing.done} of ${preparing.total}`}</RowLine>}
       </>;
     return <JournalComposer draft={draft} change={change} mode={mode} rows={rows} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo || mode === "photo"} photoMax={photoCap(draft)} caregivers={!mode && caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
-      sharing={!mode && sharingChips}
+      preparingVideo={preparingVideo} sharing={!mode && sharingChips}
       status={mode ? undefined : [forBaby ? assignmentLabel(forBaby, boot) : params.assign && !draft.child_id ? "No child assigned" : "", !choice && visibilityWord(row ?? draft, boot)].filter(Boolean).join(" · ") || undefined}
       canDiscard={draft.existing ? hasEdits : keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}
@@ -1989,7 +1999,10 @@ export default function Edit() {
               <Button secondary title={milestoneForm ? "Take photo" : "Camera"} icon="camera-outline" onPress={() => void choose("camera")} />
             </>}
             {!logAlbum(draft) && draft.kind !== "milestone" && <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />}
+            {draft.kind === "milestone" && offersVideo(b.api, b.online) && draft.files.length + (draft.data.attachment_ids?.length ?? 0) < photoLimit &&
+              <Button secondary title="Choose video" icon="videocam-outline" disabled={busy} onPress={() => videoQuality(original => void choose(original ? "original-video" : "video"))} />}
           </View>
+          {preparingVideo && <Copy kind="small" tone="muted">Preparing video…</Copy>}
           {/* Who sees a diaper's or a bottle's photos, before they're saved: a family's parents, never its caregivers, or only her. */}
           {logAlbum(draft) && <Copy kind="small" tone="muted">{notBottle ? "Only a bottle keeps photos. Remove them to save this as another feed."
             : familySpaces(b.state.bootstrap).some((space) => space.id === photoSpace)
@@ -2004,6 +2017,7 @@ export default function Edit() {
                 </PhotoPreview>
               )}
               <Copy>{f.name}</Copy>
+              {!!f.video_upload_id && <VideoUploadStatus file={f} />}
               <Button variant="ghost" title="Remove attachment" onPress={() => removeFile(f.id)} />
             </Card>
           ))}

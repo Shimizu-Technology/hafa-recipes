@@ -17,9 +17,10 @@ import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
 import { DateField } from "./date-field";
 import { SavedThumb } from "./saved-thumb";
+import { offersVideo } from "../lib/video-upload";
 import { Button, Copy, Icon, Loading, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, tap, typeScale, useColors, type IconName } from "./ui";
 
-export type AttachKind = "photo" | "camera" | "document";
+export type AttachKind = "photo" | "camera" | "document" | "video" | "original-video";
 const pageInk = { fontSize: 18, lineHeight: 27, fontFamily: fonts.regular };
 /** A title at the largest text would fill the page before she'd written a word. */
 const titleTextLimit = 1.6;
@@ -93,7 +94,7 @@ function DockButton({ icon, label, badge, disabled, onPress }: { icon: IconName;
  * can have waits in the dock, which rides on the keyboard with Save, or behind it in the details sheet. `details` is what
  * the sheet holds, and it's what every other kind has on its form, so the rules for each stay in one place.
  */
-export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, photoMax = photoLimit, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, deleting, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
+export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, photoMax = photoLimit, sharing, caregivers, titleHidden, saved, error, busy, preparingVideo, status, details, canDiscard, deleting, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
   draft: EditorDraft;
   /**
    * Photo: the photos in a strip on top, one line under them, then `rows`, with no page to write on. Note: `rows` above the
@@ -120,6 +121,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   saved: boolean;
   error: string;
   busy: boolean;
+  preparingVideo?: boolean;
   /** Who can see this, and for which baby, when there's a choice. A privacy choice mustn't need opening anything to read. */
   status?: string;
   details: React.ReactNode;
@@ -215,8 +217,9 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     sheetTimer.current = setTimeout(sheetGone, Platform.OS === "ios" ? 400 : 0);
   }
   function attach() {
-    // A Photo takes photos only, so there's no file to choose.
     const kinds: { kind: AttachKind; text: string }[] = [{ kind: "photo", text: "Photo library" }, { kind: "camera", text: "Take a photo" }, ...(photo ? [] : [{ kind: "document" as const, text: "Choose a file" }])];
+    if (offersVideo(b.api, b.online) && count < photoMax) kinds.push(
+      { kind: "video", text: "Choose video (up to 1080p)" }, { kind: "original-video", text: "Choose video (original quality)" });
     if (Platform.OS === "ios") ActionSheetIOS.showActionSheetWithOptions(
       { options: ["Cancel", ...kinds.map((k) => k.text)], cancelButtonIndex: 0, userInterfaceStyle: scheme === "dark" ? "dark" : "light" },
       (index) => { if (index > 0) onAttach(kinds[index - 1].kind); });
@@ -233,14 +236,15 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
           <Image cachePolicy="none" source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
         </PhotoPreview>
         : <View style={{ flex: 1, padding: 8, gap: 4, alignItems: "center", justifyContent: "center" }}>
-          <Icon name="document-outline" color={c.muted} />
+          <Icon name={file.video_upload_id ? "videocam-outline" : "document-outline"} color={c.muted} />
           <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{file.name}</Text>
         </View>}
     </Tile>;
-  const addTile = count < photoMax ? <PressTarget accessibilityRole="button" accessibilityLabel="Add photos" onPress={() => onAttach("photo")}
+  const videos = offersVideo(b.api, b.online), addLabel = videos ? "Add photos or videos" : "Add photos";
+  const addTile = count < photoMax ? <PressTarget accessibilityRole="button" accessibilityLabel={addLabel} onPress={videos ? attach : () => onAttach("photo")}
             style={{ width: 96, height: 96, borderRadius: radii.thumb, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: c.soft }}>
             <Icon name="add" size={26} />
-            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
+            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{addLabel}</Text>
           </PressTarget> : null;
   const tiles = () => <>
     {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}>
@@ -275,6 +279,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
           {tiles()}
           {addTile}
         </ScrollView>}
+        {preparingVideo && <Copy kind="small" tone="muted">Preparing video…</Copy>}
         {mode === "note" && <View style={{ paddingBottom: 12 }}>{rows}</View>}
         {/* Above the writing, so a line that wraps or a photo that arrives never moves it. */}
         {!!sharing && <View style={{ paddingBottom: 8 }}>{sharing}</View>}

@@ -322,9 +322,9 @@ export function retiredSpaces(state: DeviceState, bootstrap: Pick<Bootstrap, "sp
 }
 const heldFiles = (state: DeviceState) => (state.heldDrafts ?? []).flatMap((held) => [...held.draft.files, ...(held.followups ?? []).flatMap((m) => "files" in m ? m.files : [])]);
 /** Files on this phone that pending work still needs. */
-export const localFileUris = (state: DeviceState) =>
-  new Set([...Object.values(state.drafts).flatMap((draft) => draft.files),
-      ...heldFiles(state), ...state.outbox.flatMap((m) => ("files" in m ? m.files : []))].map((file) => file.uri));
+export const localFiles = (state: DeviceState) => [...Object.values(state.drafts).flatMap((draft) => draft.files),
+  ...heldFiles(state), ...state.outbox.flatMap((m) => "files" in m ? m.files : [])];
+export const localFileUris = (state: DeviceState) => new Set(localFiles(state).map((file) => file.uri));
 /** Sends again what was refused only because its row or baby couldn't be seen, as now it might: the API can say where it moved. */
 export function retryUnavailable(state: DeviceState): DeviceState {
   const gone = new Set([unavailableMessage, goneBabyMessage, stuckTapMessage]);
@@ -787,7 +787,7 @@ export function uploadedReferences(state: DeviceState) {
       ...heldFiles(state),
       ...state.outbox.flatMap((mutation) => ("files" in mutation ? mutation.files : [])),
     ]
-      .map((file) => file.uploaded_id ?? state.fileUploads?.[file.id])
+      .map((file) => file.uploaded_id ?? state.fileUploads?.[file.id] ?? file.video_upload_id)
       .filter((id): id is string => !!id)
   );
 }
@@ -811,7 +811,7 @@ export function queueRemovedUploads(before: DeviceState, after: DeviceState): De
   for (const { space_id, generation, files } of holders)
     if (space_id && space_id !== before.bootstrap?.personal_space_id && generation !== undefined)
       for (const file of files) {
-        const id = file.uploaded_id ?? before.fileUploads?.[file.id];
+        const id = file.uploaded_id ?? before.fileUploads?.[file.id] ?? file.video_upload_id;
         if (id && removed.includes(id)) fences[id] = { generation, space_id };
       }
   return {

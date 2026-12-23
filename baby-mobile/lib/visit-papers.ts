@@ -1,5 +1,6 @@
 import type { BabyRecord, DeviceState, LocalFile, Mutation, RecordWrite } from "./models";
-import { addMutation, inheritedFiles, pendingRecords, queueRemovedUploads, retryMutation, reviewStop } from "./outbox";
+import { addMutation, inheritedFiles, pendingRecords, queueRemovedUploads, retryMutation, reviewStop, withoutChain } from "./outbox";
+import { writtenTitle } from "./journal-title";
 import { generationOf } from "./spaces";
 
 /** A visit holds up to 20 papers and photos, as the API allows. */
@@ -26,7 +27,11 @@ export const stuckPaper = (state: Pick<DeviceState, "outbox">, eventId: string) 
  * visit that's gone is Sync's to resolve. An upload nothing holds now is released.
  */
 export function withoutWaitingPaper(state: DeviceState, eventId: string, fileId: string): DeviceState {
-  const saves = new Set(unsentSaves(state, eventId).filter((m) => m.files.some((file) => file.id === fileId)).map((m) => m.id));
+  const queued = unsentSaves(state, eventId);
+  if (!state.records.some(row => row.id === eventId) && queued[0]?.files.some(file => file.id === fileId && file.video_upload_id) &&
+    queued.every(({ record, files }) => record.kind === "journal" && !record.revision && !record.body.trim() && !writtenTitle(record) &&
+      !record.data.attachment_ids?.length && files.every(file => file.id === fileId))) return withoutChain(state, queued[0]);
+  const saves = new Set(queued.filter((m) => m.files.some((file) => file.id === fileId)).map((m) => m.id));
   return queueRemovedUploads(state, { ...state, outbox: state.outbox.map((m) => !saves.has(m.id) || m.type !== "save" ? m
     : { ...(m.error && !m.conflict && !m.left_space && !m.gone && !m.localOnly ? retryMutation(m) : m), files: m.files.filter((file) => file.id !== fileId) }) });
 }

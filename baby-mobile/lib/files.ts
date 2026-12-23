@@ -10,6 +10,7 @@ import { accessFence, backupState, birthDraftHidden } from "./family-access";
 import type { DeviceState, LocalFile } from "./models";
 import { storageKey } from "./vault";
 import { fileExtension, supportedFileMime } from "./file-type";
+import { nativeVideo } from "./video-native";
 export function directory(owner: string) {
   return `${FileSystem.documentDirectory}baby/${storageKey(owner)}/`;
 }
@@ -27,30 +28,38 @@ const maxFileBytes = 25 * 1024 * 1024;
 /** `temporary`: a copy made for this, such as a smaller photo, moved in rather than copied. */
 export async function preserveFile(
   owner: string,
-  file: { uri: string; name?: string; mimeType?: string; size?: number; temporary?: boolean }
+  file: { uri: string; name?: string; mimeType?: string; size?: number; temporary?: boolean; multipartVideo?: boolean }
 ): Promise<LocalFile> {
   try {
     const mime = supportedFileMime(file.mimeType, file.name ?? file.uri);
     if (!mime)
       throw Object.assign(Error("Choose an image, PDF, audio, or video file."), { code: "unsupported_file" });
     const size = Platform.OS === "web" ? file.size : new File(file.uri).size;
-    if (size != null && size > maxFileBytes)
+    if (size != null && size > maxFileBytes && !file.multipartVideo)
       throw Object.assign(Error("Choose a file smaller than 25 MB."), { code: "file_too_large" });
     const id = Crypto.randomUUID(),
       name = (file.name ?? "attachment").replace(/[^a-zA-Z0-9._-]/g, "_");
     if (Platform.OS === "web") return { id, uri: file.uri, name, mime_type: mime, size };
-    const uri = directory(owner) + id + "-" + name;
-    await inTurn(async () => {
+    const uri = await inTurn(async () => {
+      if (file.multipartVideo) {
+        const native = nativeVideo();
+        if (!native?.keepVideo) throw Error("Update Håfa Baby to save this video.");
+        const saved = await native.keepVideo(storageKey(owner), file.uri, id + "-" + name);
+        justMade.add(saved);
+        return saved;
+      }
+      const uri = directory(owner) + id + "-" + name;
       await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
       try {
         await (file.temporary ? FileSystem.moveAsync : FileSystem.copyAsync)({ from: file.uri, to: uri });
         justMade.add(uri);
+        return uri;
       } catch (error) {
         await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
         throw error;
       }
     });
-    return { id, uri, name, mime_type: mime, size };
+    return { id, uri, name, mime_type: mime, size, ...(file.multipartVideo ? { video_upload_id: id } : {}) };
   } catch (error) {
     // A copy made for this that isn't kept is let go too.
     await dropTemporary(file);
@@ -138,7 +147,8 @@ export async function freeBytes(): Promise<number | null> {
   }
 }
 export async function removeLocal(owner: string, uri: string) {
-  if (Platform.OS !== "web" && uri.startsWith(directory(owner)))
+  const videos = uri.includes("/BabyQueuedVideos/") ? nativeVideo()?.videoDirectory?.(storageKey(owner)) : undefined;
+  if (Platform.OS !== "web" && (uri.startsWith(directory(owner)) || (videos && uri.startsWith(videos))))
     await FileSystem.deleteAsync(uri, { idempotent: true });
 }
 /** Everything under this account, or everything but what pending work needs, read when its turn comes. */
@@ -149,9 +159,14 @@ export function clearFiles(owner: string, staying?: () => ReadonlySet<string>, r
     justMade.clear();
     // Signed out or erased: any smaller photo made but never kept goes too.
     if (!staying) await FileSystem.deleteAsync(madeSmaller(), { idempotent: true }).catch(() => undefined);
-    if (!keep.size) return FileSystem.deleteAsync(directory(owner), { idempotent: true });
-    const names = await FileSystem.readDirectoryAsync(directory(owner)).catch(() => [] as string[]);
-    await Promise.all(names.filter((name) => !keep.has(directory(owner) + name)).map((name) => FileSystem.deleteAsync(directory(owner) + name, { idempotent: true })));
+    for (const root of [directory(owner), nativeVideo()?.videoDirectory?.(storageKey(owner))]) {
+      if (!root) continue;
+      if (!keep.size) await FileSystem.deleteAsync(root, { idempotent: true });
+      else {
+        const names = await FileSystem.readDirectoryAsync(root).catch(() => [] as string[]);
+        await Promise.all(names.filter(name => !keep.has(root + name)).map(name => FileSystem.deleteAsync(root + name, { idempotent: true })));
+      }
+    }
   });
 }
 export async function openAttachment(
