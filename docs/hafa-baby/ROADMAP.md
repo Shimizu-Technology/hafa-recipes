@@ -1189,7 +1189,8 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   dropped. Parts are ordered by the app's own saved index (the module's sequence restarts every launch), so recovered
   parts come first and Continue adds after them. A closing screen lets go of the mic before the next one starts.
 - **Files.** A small session file per recording lists its binding and parts (request IDs, names, lengths, order; never
-  words) in `lib/dictation-files.ts`. A chat offers only its own recording, once it has been shown and its context has
+  words) in `lib/dictation-files.ts`. The module keeps these files in its own folder (`sessions/`, through `index*`),
+  protected until first unlock like the audio, so a locked phone can still read and write them. A chat offers only its own recording, once it has been shown and its context has
   resolved, and leaves every other chat's alone. A recording is deleted only when its words reach the box, she
   discards it, she signs out, her Baby data is erased (here or on another phone), she turns AI permission off, it's
   from an older enrollment generation, or it's more than 7 days old; Privacy says so. If the app is killed mid-talk,
@@ -1198,6 +1199,17 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   and iOS ends the app, joins the one session saved as recording, when there is exactly one and the part was written
   after that stretch began; otherwise nothing can say whose it is, and it's deleted, never shown. Every save, forget
   and sweep of the session files goes through one queue; a sweep reads what's live and held just before it deletes.
+- **A locked phone, and before first unlock.** Missing means none; read but invalid means broken. Any other read or
+  list failure, of the index or of a part's details or bytes, means unknown: that pass deletes nothing, offers
+  nothing, and the next one tries again. The sweep runs at launch and each time the app is really in front. While
+  the microphone is on, a pass that would tie a stray part to the recording cut off before waits. A screen closed
+  while its save can't be written keeps holding its parts and owes the save: it's written when the app is next in
+  front, or handed straight to the next screen for that chat. AI permission off while the index can't be read is
+  owed too, and it spares what she recorded after saying yes again. Sign-out and erase read nothing: the module
+  deletes its folder, index and audio together. On a binary without the module, the app deletes the folders by
+  path. Not covered: a recording made while the index can't be written, followed by iOS ending the app before it
+  can be written. Once the phone has been unlocked after it started, locking it no longer stops the index from
+  being written.
 - **AI permission, as it acts.** Recovering a recording, Use this, Continue, Send now, Try again and every early send
   look at permission at that moment. When a bootstrap the app merged says it's off (set here or on another phone, even
   while this app was closed), that account's kept recordings go; a cached, failed or offline bootstrap never deletes
@@ -1206,7 +1218,9 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   so nothing of it shows in, marks or blocks the next. A loss with nothing kept says the phone couldn't save what she
   said, never "No words came through". Every notice is spoken (iOS doesn't read a changed line), a loss only once.
   Leaving Ask while Send now works leaves the words in the box, not sent. `lib/dictation-model.test.ts` walks seeded
-  sequences of taps, phone events, failures, chats, accounts and permission, checking the invariants after each step.
+  sequences of taps, phone events, failures, chats, accounts, permission, the phone locking, launch sweeps and iOS
+  ending the app, over the real files layer, checking the invariants after each step. 41 seeds of 60 steps and three
+  of 100 steps run each time; 1000 seeds of 100 steps passed on Dec 24.
 - **Operator.** App Store privacy: add Audio Data (collected, used for app functionality, not linked to tracking).
   Ships in the next native build (the new module changes the fingerprint).
 
