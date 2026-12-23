@@ -90,6 +90,10 @@ describe("the recording bar", () => {
     expect(words()).toContain("Still there?");
     expect(buttons()).toContain("Resume recording");
   });
+  it("near the whole recording's ceiling, says the mic will stop by itself and keep everything", async () => {
+    await show(fake({ phase: "recording", nearLimit: true, takes: [take] }, 7100));
+    expect(words()).toContain("In about 2 minutes it will stop by itself and keep everything.");
+  });
   it("paused when the phone lost a stretch: says how long, never that everything is kept", async () => {
     await show(fake({ phase: "paused", pauseReason: "user", notice: "dropped", lostSeconds: 65, takes: [take] }));
     expect(words()).toContain("Paused. About 1 minute 5 seconds of what you said couldn’t be saved on the phone.");

@@ -10,7 +10,7 @@ import { AccessibilityInfo, Alert, Animated, Easing, Platform, Text, View, findN
 import { useReducedMotion } from "./motion";
 import { Icon, PressTarget, fonts, useColors, type IconName } from "./ui";
 import {
-  failureCopy, formatElapsed, noticeText, retryable, speechLength, spokenElapsed, totalSeconds,
+  failureCopy, formatElapsed, nearLimitCopy, noticeText, retryable, speechLength, spokenElapsed, totalSeconds,
   type DictationState, type MeterStore, type StopReason,
 } from "../lib/dictation";
 import type { Dictation } from "../lib/use-dictation";
@@ -93,7 +93,7 @@ const stopped: Record<StopReason, string> = {
   cancelled: "Not sent.",
   recovered: "A recording from earlier, kept on this phone.",
   error: "The microphone stopped.",
-  limit: "Stopped at the longest one recording can be.",
+  limit: "The mic was on a long while, so it stopped by itself.",
 };
 /** A clock that moves on its own while the server works, so a long transcription never looks frozen. */
 function useNow(running: boolean) {
@@ -173,6 +173,7 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
       {paused && <Line>{state.notice === "dropped" ? `Paused. ${noticeText("dropped", state.lostSeconds)}`
         : state.pauseReason === "silence" ? "Still there? It was quiet for a while, so recording paused. Everything is kept." : "Paused. Everything so far is kept."}</Line>}
       {state.offlineStart && <Line tone="muted">You’re offline. Your words will come once you’re connected.</Line>}
+      {state.nearLimit && !paused && <Line tone="muted">{nearLimitCopy}</Line>}
       {actions(<>
         <Round icon="close" label={paused ? "Discard recording" : "Cancel recording"} onPress={confirmCancel} />
         {paused ? <Round icon="mic" label="Resume recording" onPress={dictation.resume} /> : <Round icon="pause" label="Pause recording" onPress={dictation.pause} />}

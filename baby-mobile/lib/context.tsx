@@ -114,6 +114,7 @@ import { keepTakenOff } from "./visit-papers";
 import { revokeShareSession } from "./share-session-state";
 import { clearPendingShares } from "../modules/hafa-baby-share/src";
 import { clearFiles, removeLocal, uploadFile, wipeDictation } from "./files";
+import { endDictationSession } from "./dictation";
 import { advanceVideo, cancelVideoParts, clearVideoParts, multipartVideo, removedVideoIds } from "./video-upload";
 import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
@@ -1571,6 +1572,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (cleaning !== null) {
           closing.current = true;
           setReady(false);
+          // On its way beside the cleanup, and over before Clerk's sign-out (a moment at most, failures ignored).
+          const endingDictation = offlineRef.current ? Promise.resolve() : endDictationSession((signal) => api.endDictationSession(signal));
           // A sign-out that didn't finish: nothing it read stays to show, whatever the rest of the cleanup does.
           clearPhotoCaches(); clearSearches(); clearStatsChoice();
           await wipeDictation();
@@ -1583,6 +1586,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           await clearFiles(cleaning);
           await createDeviceVault(secret, "data:" + cleaning + ":" + binding, Crypto.randomUUID).clear();
           await identityVault.clear();
+          await endingDictation;
           if (cancelled || !current()) return;
           await clerk.signOut();
           await secret.deleteItemAsync(cleanupKey);
@@ -1797,11 +1801,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
     clearPhotoCaches();
     clearSearches(); clearStatsChoice();
     await wipeDictation();
+    // The API ends this sign-in's dictation too, push or no push: sent now, beside the cleanup, while the token works,
+    // and over before Clerk's sign-out. It never holds her up past a moment, and a failure or an older API is ignored.
+    const endingDictation = offlineRef.current ? Promise.resolve() : endDictationSession((signal) => api.endDictationSession(signal));
     const key = storageKey(binding) + ".cleanup";
     try {
       await secret.setItemAsync(key, ownerRef.current || unknownOwner);
       if (!current()) return;
       await clean();
+      await endingDictation;
       if (!current()) return;
       // Clerk can't hear a sign-out now. This phone has been cleared, and the cleanup mark stays, so the next open that
       // reaches sign-in finishes it (the `cleaning` start-up above).

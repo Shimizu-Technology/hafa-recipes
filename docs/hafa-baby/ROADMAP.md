@@ -1146,9 +1146,13 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   under `detail.code`. A busy server answers 429 `RATE_LIMITED` with `Retry-After`: the app waits it out and sends
   the same request again up to three times before saying so; its wait holds back the next part, even on the last try.
   Bootstrap `dictation: {available, max_seconds, max_bytes}`; missing or false shows no mic. `max_seconds` (7200) is
-  the whole recording's ceiling, every part together, which the app keeps: there for a mic left on, never shown until
-  it's reached, when the recording stops and is kept. `max_bytes` is the server's cap on one part's request (with 10
-  minutes); parts roll by 5:30, about 1.3 MB, and one over it comes back `dictation_too_long`. Bootstrap `ask.max_question_chars` (60000; missing means 4000) and Ask's 120000-byte
+  the whole recording's ceiling, every part, Pause and Continue together, which the app keeps: there for a mic left
+  on, so the copy never reads as a limit on talking. Two minutes before it the bar says the mic will stop by itself
+  and keep everything; at it the recording stops and is kept. It's never compared with one part. `max_bytes` (8 MiB)
+  is the server's cap on one part's request, which is sent whole (with 10 minutes); parts roll by 5:30, about 1.3 MB,
+  and one over it comes back `dictation_too_long`. Sign-out (and one finished at launch) sends
+  `DELETE /dictation/session` before Clerk's sign-out, whether or not push is on: beside the cleanup, at most 2.5 s,
+  failures and an older API's 404 ignored, skipped offline; the audio on the phone is wiped regardless. Bootstrap `ask.max_question_chars` (60000; missing means 4000) and Ask's 120000-byte
   request guard, which dense emoji can reach first, are read only in `lib/ask-limit.ts`; over either, the words stay
   and Send waits. Uploads are mono AAC in .m4a, sent as `audio/mp4`.
 - **The recorder (iOS only).** A first-party module, `modules/hafa-baby-dictation`, owns the microphone, the audio

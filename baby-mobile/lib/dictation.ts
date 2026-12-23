@@ -152,7 +152,7 @@ export const noticeCopy: Record<Notice, string> = {
   dropped: `The phone couldn’t save part of what you said. The rest is kept, and ${GAP} marks where it was.`,
   partial: `Part of your recording couldn’t be read. The rest is in your question, with ${GAP} where it was. Check it, then send it yourself.`,
   consent_failed: "Couldn’t turn on AI just now. Check your connection, then tap the mic again.",
-  full: "This recording is as long as one can be. Use it, or discard it to record again.",
+  full: "The mic was on a long while, so this recording is kept as it is. Use it, or discard it to start a new one.",
 };
 
 /** A notice's words. A stretch the phone couldn't save says how long it was. */
@@ -228,6 +228,8 @@ export interface DictationState {
   partial?: boolean;
   /** Seconds of what she said that the phone couldn't save, in this recording (the module's `lost`). */
   lostSeconds?: number;
+  /** Close to the whole recording's ceiling (`max_seconds`): told once, and the bar says so while it records. */
+  nearLimit?: boolean;
   notice?: Notice;
   /** No signal when she started. Recording still works; the words come when it's back. */
   offlineStart?: boolean;
@@ -245,6 +247,33 @@ export const holdsAudio = (state: DictationState) => state.phase !== "idle" && s
  * request; parts roll by 5:30 (about 1.3 MB), far inside it, and a part over it comes back `dictation_too_long`.
  */
 export const DEFAULT_MAX_SECONDS = 7200;
+/** How long before that ceiling she's told it's coming, once, while she can still tap Done herself. */
+export const LIMIT_WARNING_SECONDS = 120;
+/** Said once, near the ceiling. It's a guard for a mic left on, so it never reads as a limit on how long she talks. */
+export const nearLimitCopy = "The mic has been on a long while. In about 2 minutes it will stop by itself and keep everything.";
+/** The ceiling, from bootstrap: any positive number of seconds, or the default. Never compared with one part. */
+export const sessionCeiling = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : DEFAULT_MAX_SECONDS;
+/** How long sign-out waits, at most, for the API to end this sign-in's dictation. */
+export const END_SESSION_MS = 2500;
+/**
+ * Ends this sign-in's dictation on the server (`DELETE /dictation/session`, #1358), whether or not push was ever on, so
+ * nothing of hers still on its way is turned into text. Called before Clerk's sign-out, while the token still works.
+ * Never throws and never waits past `ms`: a failure, a 404 from an older API or no answer at all is no reason to keep
+ * her signed in. The audio on the phone is wiped separately, whatever happens here.
+ */
+export async function endDictationSession(end: (signal: AbortSignal) => Promise<unknown>, ms = END_SESSION_MS) {
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      Promise.resolve().then(() => end(abort.signal)),
+      new Promise((resolve) => { timer = setTimeout(resolve, ms); }),
+    ]);
+  } catch { /* Ignored: she's signing out either way. */ } finally {
+    clearTimeout(timer);
+    abort.abort();
+  }
+}
 /** How long a recording nobody came back for stays on the phone. Said in Privacy. */
 export const KEEP_DAYS = 7;
 export const KEEP_MS = KEEP_DAYS * 24 * 60 * 60 * 1000;
@@ -380,7 +409,9 @@ export class DictationController {
   private gapNext = false;
   private unlisten: () => void;
 
-  constructor(private ports: DictationPorts, readonly binding: Binding, private maxSeconds = DEFAULT_MAX_SECONDS) {
+  private maxSeconds: number;
+  constructor(private ports: DictationPorts, readonly binding: Binding, maxSeconds?: number) {
+    this.maxSeconds = sessionCeiling(maxSeconds);
     this.id = ports.uuid();
     this.unlisten = ports.recorder.listen({
       rolled: (part) => { if (this.mine()) this.onRolled(part); },
@@ -495,8 +526,13 @@ export class DictationController {
     // The recording's own clock, so a level that arrives late still counts where it was heard.
     if (db < SILENCE_DB) this.quietSince ??= seconds; else this.quietSince = null;
     if (this.quietSince !== null && seconds - this.quietSince >= SILENCE_SECONDS) void this.pause("silence");
-    // The whole recording's ceiling: stopped and kept, every part.
+    // The whole recording's ceiling, every part, pause and Continue together (`base` is everything kept before this
+    // stretch): told a little before, then stopped and kept.
     else if (this.base + seconds >= this.maxSeconds) void this.stop("limit");
+    else if (!this.state.nearLimit && this.base + seconds >= this.maxSeconds - Math.min(LIMIT_WARNING_SECONDS, this.maxSeconds / 4)) {
+      this.set({ nearLimit: true });
+      this.ports.announce(nearLimitCopy);
+    }
   }
   /**
    * The phone couldn't save a stretch of what she just said (the module's `lost`): at a roll, when a stop follows, or
@@ -595,7 +631,8 @@ export class DictationController {
     this.state.takes.forEach((take) => this.sendEarly(take));
     this.set({ phase: "stopped", stopReason: reason });
     void this.persist();
-    this.ports.announce("Recording stopped and kept. Continue, use it, or discard it.");
+    this.ports.announce(reason === "limit" ? "The mic was on a long while, so it stopped by itself. Everything is kept. Use it, or discard it."
+      : "Recording stopped and kept. Continue, use it, or discard it.");
   }
   /** Done (`sendAfter` false) or Send now (true). */
   async finish(sendAfter: boolean) {

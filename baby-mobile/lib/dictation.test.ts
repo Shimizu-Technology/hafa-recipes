@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
   BUSY_RETRIES, DictationController, GAP, SILENCE_SECONDS, appendDictation, assemble, dictationConfig, dictationTimeoutMs, failureCopy, failureOf,
-  formatElapsed, joinTakes, levelFromDb, noticeCopy, noticeText, resetDictationLine, retryable, spokenElapsed, type Binding, type Phase, type SavedSession,
+  END_SESSION_MS, endDictationSession, formatElapsed, joinTakes, levelFromDb, nearLimitCopy, noticeCopy, noticeText, resetDictationLine, sessionCeiling, retryable, spokenElapsed, type Binding, type Phase, type SavedSession,
 } from "./dictation";
 import { apiError, busy, fakePorts, missing, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
 import { overLimitLine, questionBytes, questionLimit, questionLimitLine } from "./ask-limit";
@@ -869,6 +869,43 @@ describe("Neon's reproductions, and the rules that remove them", () => {
     expect(count(r.recorder.calls, "start")).toBe(1);
   });
 
+  it("the ceiling covers the whole recording across parts, Pause and Continue: told once near the end, then stopped and kept", async () => {
+    const fake = fakePorts(), r = { ...fake, controller: new DictationController(fake.ports, here, 600) };
+    await r.controller.start();
+    r.recorder.talk(200); r.recorder.roll(); await settle();
+    await r.controller.pause(); await r.controller.resume();
+    r.recorder.talk(150); await settle();
+    await r.controller.stop("interrupted");
+    // Continue: a new stretch, counted on top of everything kept.
+    await r.controller.start();
+    r.recorder.talk(100); await settle();
+    expect(r.controller.state.nearLimit).toBeFalsy();
+    r.recorder.talk(40); await settle();
+    expect(r.controller.state).toMatchObject({ phase: "recording", nearLimit: true });
+    expect(r.said.filter((line) => line === nearLimitCopy)).toHaveLength(1);
+    r.recorder.talk(50); await settle();
+    expect(r.said.filter((line) => line === nearLimitCopy)).toHaveLength(1);
+    expect(r.controller.state.phase).toBe("recording");
+    r.recorder.talk(60); await settle();
+    expect(r.controller.state).toMatchObject({ phase: "stopped", stopReason: "limit" });
+    expect(r.controller.state.takes.reduce((sum, take) => sum + take.seconds, 0)).toBe(600);
+    // A guard for a mic left on, never a limit on how long she talks.
+    for (const line of [nearLimitCopy, r.said.at(-1)!, noticeCopy.full]) expect(line).not.toMatch(/limit|longest|too long|maximum|as long as/i);
+    expect(r.said.at(-1)).toMatch(/Everything is kept/);
+  });
+  it("one part is never held against the ceiling: a 9-minute part well under it records on", async () => {
+    const fake = fakePorts(), r = { ...fake, controller: new DictationController(fake.ports, here, 7200) };
+    await r.controller.start();
+    r.recorder.talk(540); r.recorder.roll(); await settle();
+    r.recorder.talk(540); await settle();
+    expect(r.controller.state).toMatchObject({ phase: "recording" });
+    expect(r.controller.state.nearLimit).toBeFalsy();
+  });
+  it("reads the ceiling from bootstrap as any positive number, or 7200", () => {
+    expect([sessionCeiling(7200), sessionCeiling(600), sessionCeiling(0), sessionCeiling(-1), sessionCeiling("7200"), sessionCeiling(Number.NaN), sessionCeiling(undefined)])
+      .toEqual([7200, 600, 7200, 7200, 7200, 7200, 7200]);
+  });
+
   it("a chat never takes another child's, entry's or enrollment's recording", async () => {
     const r = rig();
     await recording(r);
@@ -977,6 +1014,29 @@ describe("a stretch the phone couldn't save (the module's lost)", () => {
   it("marks a gap once for a run of what's missing", () => {
     expect(assemble([{ text: "one.", gapAfter: true }, { unusable: "unreadable" }, { text: "two.", gapBefore: true }])).toBe(`one. ${GAP} two.`);
     expect(assemble([{ text: "", gapAfter: true }])).toBe("");
+  });
+});
+
+describe("ending the API's dictation at sign-out", () => {
+  it("waits for the answer, and ignores a failure or an older API's 404", async () => {
+    const end = vi.fn(async () => undefined);
+    await endDictationSession(end);
+    expect(end).toHaveBeenCalledOnce();
+    await expect(endDictationSession(async () => { throw apiError(404); })).resolves.toBeUndefined();
+    await expect(endDictationSession(() => { throw new TypeError("not there"); })).resolves.toBeUndefined();
+  });
+  it("never waits past a moment, and lets the request go then", async () => {
+    clock();
+    let signal: AbortSignal | undefined;
+    let done = false;
+    void endDictationSession((given) => { signal = given; return new Promise(() => undefined); }).then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(END_SESSION_MS - 1);
+    expect(done).toBe(false);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toBe(true);
+    expect(signal?.aborted).toBe(true);
+    expect(END_SESSION_MS).toBeLessThanOrEqual(3000);
   });
 });
 

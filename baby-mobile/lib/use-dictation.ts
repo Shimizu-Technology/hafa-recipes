@@ -47,8 +47,8 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
       current: () => account.current() && keeps(),
     });
     if (!ports) return;
-    const max = b.state.bootstrap?.dictation?.max_seconds,
-      next = new DictationController(ports, binding, typeof max === "number" && max > 0 ? max : undefined);
+    // The whole recording's ceiling (bootstrap `max_seconds`); `max_bytes` is one part's, which parts stay well inside.
+    const next = new DictationController(ports, binding, b.state.bootstrap?.dictation?.max_seconds);
     controller.current = next;
     setMade(next);
     liveSessions.add(next.id);

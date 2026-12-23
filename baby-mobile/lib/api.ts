@@ -973,6 +973,9 @@ export function createBabyApi(
     /** A phone's push token, under the personal space's generation. What comes back is what its sign-out sends. */
     registerPushDevice: (installation: string, token: string, platform: "ios" | "android", generation: number) =>
       request<{ registration: string }>(`/push/devices/${encodeURIComponent(installation)}`, "PUT", { token, platform }, generation),
+    /** Ends this sign-in's dictation on the API, before Clerk's sign-out (`endDictationSession` in lib/dictation.ts). */
+    endDictationSession: (signal?: AbortSignal) =>
+      request<void>("/dictation/session", "DELETE", undefined, undefined, undefined, undefined, false, false, signal),
     unregisterPushDevice: (installation: string, registration: string) =>
       request<void>(`/push/devices/${encodeURIComponent(installation)}?` + query({ registration }), "DELETE"),
     dueReminders: () => request<{ items: DueReminder[] }>("/reminders/due"),
