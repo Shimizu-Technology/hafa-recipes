@@ -29,16 +29,21 @@ final class AACPartFile: DictationPartFile {
   }
 
   /**
-   Written out, then read back: only a part that opens and has sound in it counts as complete. A write that failed
-   earlier doesn't decide it: what was written before it still opens, and is kept.
+   Written out, then read back: only a part that opens, has sound in it, and decodes at its end counts as complete. A
+   damaged file can open and report a length yet fail to read, so a little of its last stretch is read too. A write
+   that failed earlier doesn't decide it: what was written before it still opens, and is kept.
    */
   func close() -> Bool {
     guard file != nil else { return false }
     if #available(iOS 18.0, *) { file?.close() }
     // On iOS 17 the index is written as the last reference goes.
     file = nil
-    guard let check = try? AVAudioFile(forReading: url) else { return false }
-    return check.length > 0
+    guard let check = try? AVAudioFile(forReading: url), check.length > 0 else { return false }
+    let frames = AVAudioFrameCount(min(check.length, 2048))
+    guard let tail = AVAudioPCMBuffer(pcmFormat: check.processingFormat, frameCapacity: frames) else { return false }
+    check.framePosition = check.length - AVAudioFramePosition(frames)
+    do { try check.read(into: tail, frameCount: frames) } catch { return false }
+    return tail.frameLength > 0
   }
 }
 

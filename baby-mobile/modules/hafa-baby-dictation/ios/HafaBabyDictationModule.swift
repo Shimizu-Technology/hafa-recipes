@@ -2,7 +2,9 @@ import ExpoModulesCore
 import Foundation
 
 /// The JavaScript side of DictationAudio. Errors carry a code JavaScript can act on: busy, disk_full, start_failed,
-/// cancelled, timeout, unreadable, network, refused (an address this build won't send to: trying again can't help).
+/// cancelled, timeout, unreadable, network, refused (an address this build won't send to, an upload id used before, or
+/// a name the index doesn't give out: trying again can't help), unavailable (the index can't be read or written now,
+/// as before the phone's first unlock: try again later, and take nothing as gone).
 public final class HafaBabyDictationModule: Module {
   public func definition() -> ModuleDefinition {
     Name("HafaBabyDictation")
@@ -31,6 +33,23 @@ public final class HafaBabyDictationModule: Module {
     /// Sign-out and erase: the recording stops, uploads are cancelled, and the folder goes.
     AsyncFunction("wipe") { () async in await DictationAudio.shared.wipe() }
 
+    /// The saved sessions' index (DictationFolder.index): readable and writable after the first unlock, like the parts.
+    AsyncFunction("indexList") { () throws -> [String] in
+      do { return try DictationAudio.shared.folder.listIndex() } catch { throw Self.coded(error) }
+    }
+    AsyncFunction("indexRead") { (name: String) throws -> String? in
+      do { return try DictationAudio.shared.folder.readIndex(name) } catch { throw Self.coded(error) }
+    }
+    AsyncFunction("indexWrite") { (name: String, text: String) throws in
+      do { try DictationAudio.shared.folder.writeIndex(name, text) } catch { throw Self.coded(error) }
+    }
+    AsyncFunction("indexRemove") { (name: String) throws in
+      do { try DictationAudio.shared.folder.removeIndex(name) } catch { throw Self.coded(error) }
+    }
+    AsyncFunction("indexClear") { () throws in
+      do { try DictationAudio.shared.folder.clearIndex() } catch { throw Self.coded(error) }
+    }
+
     AsyncFunction("upload") { (id: String, url: URL, name: String, fields: [String: String], headers: [String: String], timeoutMs: Double) async throws -> [String: Any] in
       do {
         guard DictationUploader.allowed(url) else { throw DictationUploadError.refused }
@@ -54,6 +73,8 @@ public final class HafaBabyDictationModule: Module {
     case DictationUploadError.unreadable: code = "unreadable"
     case DictationUploadError.network: code = "network"
     case DictationUploadError.refused: code = "refused"
+    case DictationFolder.IndexError.unavailable: code = "unavailable"
+    case DictationFolder.IndexError.invalidName: code = "refused"
     default: code = "start_failed"
     }
     return Exception(name: "DictationError", description: code, code: code)

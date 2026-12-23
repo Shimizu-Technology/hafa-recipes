@@ -455,13 +455,24 @@ func cases() async throws {
     try require(rig.heard.stops.first?.0 == reason && rig.files[0].closed, "\(event) didn't stop and keep")
   }
 
-  // A write that fails stops and keeps what was written; the phone filling up says so.
+  // A write that fails stops and keeps what was written, with room left: an error, not a full phone.
+  do {
+    let rig = try Rig()
+    try rig.recorder.start()
+    rig.talk(2)
+    rig.files[0].fails = true
+    rig.talk(0.1)
+    try require(rig.heard.stops.first?.0 == .error && rig.files[0].closed, "A failed write didn't stop and keep, as an error")
+    try require(rig.heard.stops[0].1.count == 1 && abs(rig.heard.stops[0].1[0].seconds - 2) < 0.01 && rig.heard.lost.isEmpty, "A failed write lost what came before it")
+  }
+  // The same failed write on a phone that's full says so: the write decides, before any look at free space.
   do {
     let rig = try Rig()
     try rig.recorder.start()
     rig.talk(2)
     rig.files[0].fails = true
     rig.free = 1
+    // One buffer: the write fails on it, before the periodic look at free space comes round.
     rig.talk(0.1)
     try require(rig.heard.stops.first?.0 == .disk && rig.files[0].closed, "A full phone didn't stop and keep")
     try require(rig.heard.stops[0].1.count == 1 && abs(rig.heard.stops[0].1[0].seconds - 2) < 0.01, "The part written before the failure wasn't handed back")
@@ -496,6 +507,7 @@ func cases() async throws {
     try require(rig.onDisk.count == 2, "Expected two parts on disk")
     rig.recorder.discard()
     try require(rig.onDisk.isEmpty && rig.recorder.state == .idle && rig.input.stops == 1, "Discard left files or a microphone")
+    try require(rig.heard.lost.isEmpty && rig.heard.stops.isEmpty, "Discard reported what it deleted as lost or stopped")
   }
 
   // MARK: files
@@ -522,6 +534,51 @@ func cases() async throws {
     try require(values.isExcludedFromBackup == true, "The folder isn't excluded from backup")
     rig.folder.wipe()
     try require(!FileManager.default.fileExists(atPath: rig.root.path), "Wipe left the folder")
+  }
+
+  // MARK: the sessions' index: "can't read" is never "nothing there".
+  do {
+    let rig = try Rig()
+    let folder = rig.folder
+    try require(try folder.listIndex() == [] && (try folder.readIndex("s1.json")) == nil, "No index yet wasn't an empty one")
+    try folder.writeIndex("s1.json", "{\"v\":3}")
+    try folder.writeIndex("s2.json", "{\"v\":3,\"id\":\"s2\"}")
+    try folder.writeIndex("s1.json", "{\"v\":3,\"id\":\"s1\"}")
+    try require(try folder.listIndex() == ["s1.json", "s2.json"], "The index didn't list what was written")
+    try require(try folder.readIndex("s1.json") == "{\"v\":3,\"id\":\"s1\"}", "A rewrite didn't replace the file whole")
+    for bad in ["../x.json", "s1", "s1.json/../../x.json", "", "a b.json", "/etc/passwd"] {
+      do { _ = try folder.readIndex(bad); throw TestFailure("Read \(bad)") } catch DictationFolder.IndexError.invalidName {}
+      do { try folder.writeIndex(bad, "x"); throw TestFailure("Wrote \(bad)") } catch DictationFolder.IndexError.invalidName {}
+    }
+    // A sweep of the parts leaves the index alone; a remove of one, or of a file that's gone, is fine.
+    let part = folder.newPart()
+    FileManager.default.createFile(atPath: part.path, contents: Data("x".utf8))
+    folder.sweep(keep: [])
+    try require(try folder.listIndex().count == 2 && !FileManager.default.fileExists(atPath: part.path), "A sweep took the index, or kept a stray part")
+    try folder.removeIndex("s2.json")
+    try folder.removeIndex("s2.json")
+    try require(try folder.listIndex() == ["s1.json"], "Remove took the wrong file")
+    // A file that's there but can't be read (here a folder in its place) throws: it's never taken as gone.
+    try FileManager.default.createDirectory(at: folder.index.appendingPathComponent("s3.json"), withIntermediateDirectories: true)
+    do { _ = try folder.readIndex("s3.json"); throw TestFailure("An unreadable file read as missing") } catch DictationFolder.IndexError.unavailable {}
+    try FileManager.default.removeItem(at: folder.index.appendingPathComponent("s3.json"))
+    // A folder that can't be listed throws too (a locked phone can't read; this host can't open it).
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.index.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.index.path) }
+    if getuid() != 0 {
+      do { _ = try folder.listIndex(); throw TestFailure("A folder that can't be read listed as empty") } catch DictationFolder.IndexError.unavailable {}
+      do { _ = try folder.readIndex("s1.json"); throw TestFailure("A file that can't be read read as missing") } catch DictationFolder.IndexError.unavailable {}
+      do { try folder.writeIndex("s4.json", "x"); throw TestFailure("A write that can't happen said it did") } catch DictationFolder.IndexError.unavailable {}
+    }
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.index.path)
+    // Clearing needs nothing read, and a wipe takes the index with everything else.
+    try folder.writeIndex("s5.json", "x")
+    try folder.clearIndex()
+    try folder.clearIndex()
+    try require(try folder.listIndex() == [], "Clear left the index")
+    try folder.writeIndex("s6.json", "x")
+    folder.wipe()
+    try require(try folder.listIndex() == [] && !FileManager.default.fileExists(atPath: folder.index.path), "Wipe left the index")
   }
 
   // MARK: upload
@@ -572,8 +629,8 @@ func cases() async throws {
     StubServer.hold = false
     try require(((try? FileManager.default.contentsOfDirectory(atPath: rig.folder.uploads.path)) ?? []).isEmpty, "A cancelled upload left its body")
 
-    // Time running out in the background cancels that attempt: the part stays, and the same upload goes again later.
-    // An expiry or a Cancel that comes after an attempt is over touches nothing: the next one with the same id goes.
+    // Time running out in the background cancels that attempt: the part stays, and it goes again later as a new attempt.
+    // An expiry or a Cancel that comes after an attempt is over touches nothing, and its id is never used again.
     StubServer.hold = true
     let attempt = DictationUploadRace()
     let expiring = Task { try await uploader.upload(id: "u6", to: URL(string: "https://api.example/x")!, part: part, fields: [("request_id", "r-6")], headers: [:], timeout: 30, attempt: attempt) { _, _ in } }
@@ -586,8 +643,12 @@ func cases() async throws {
     attempt.cancel()
     uploader.cancel("u6")
     try require(uploader.held == 0, "A Cancel after the end was held for the next attempt")
-    let again = try await uploader.upload(id: "u6", to: URL(string: "https://api.example/x")!, part: part, fields: [("request_id", "r-6")], headers: [:], timeout: 30) { _, _ in }
-    try require(again.status == 200, "The same upload couldn't go again")
+    do {
+      _ = try await uploader.upload(id: "u6", to: URL(string: "https://api.example/x")!, part: part, fields: [("request_id", "r-6")], headers: [:], timeout: 30) { _, _ in }
+      throw TestFailure("An attempt's id was used twice")
+    } catch DictationUploadError.refused {}
+    let again = try await uploader.upload(id: "u6-again", to: URL(string: "https://api.example/x")!, part: part, fields: [("request_id", "r-6")], headers: [:], timeout: 30) { _, _ in }
+    try require(again.status == 200, "The same part couldn't go again as a new attempt")
 
     // A sweep while a request is on its way leaves its part and its body alone.
     StubServer.hold = true
@@ -684,10 +745,13 @@ func cases() async throws {
     for bad in ["http://api.example/x", "ftp://api.example/x", "https://user:pass@api.example/x", "http://8.8.8.8/x", "file:///etc/passwd",
                 "http://10.1.2.3.evil.com/x", "http://192.168.1.20.evil.com/x", "http://10.1.2/x", "http://10.1.2.3.4/x",
                 "http://10.1.2.256/x", "http://10.1.2.-3/x", "http://10..2.3/x", "http://10.1.2.3./x", "http://.local/x",
-                "http://172.32.0.1/x", "http://192.169.0.1/x"] {
+                "http://172.32.0.1/x", "http://192.169.0.1/x", "http://010.0.0.1/x", "http://10.01.2.3/x", "http://192.168.001.20/x",
+                "http://mac..local/x", "http://a..b.local/x"] {
       try require(!DictationUploader.allowed(URL(string: bad)!, development: true), "Allowed \(bad)")
     }
     try require(!DictationUploader.isLocalDevelopmentHost(".local") && !DictationUploader.isLocalDevelopmentHost("+10.1.2.3"), "A bare .local or a signed number passed")
+    try require(!DictationUploader.isLocalDevelopmentHost("mac..local") && !DictationUploader.isLocalDevelopmentHost("010.0.0.1"), "A doubled dot or a leading zero passed")
+    try require(DictationUploader.isLocalDevelopmentHost("10.0.0.5") && DictationUploader.isLocalDevelopmentHost("192.168.0.10"), "A plain zero octet was refused")
     // A release build sends over HTTPS only, to anywhere.
     for local in development {
       try require(!DictationUploader.allowed(URL(string: local)!, development: false), "A release build allowed \(local)")

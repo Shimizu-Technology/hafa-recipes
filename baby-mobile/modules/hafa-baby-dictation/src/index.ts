@@ -14,7 +14,7 @@ export interface DictationPartInfo {
 /** Why the phone stopped a recording by itself. Every part so far is complete; nothing restarts on its own. */
 export type DictationStopReason = "interrupted" | "background" | "route" | "reset" | "stalled" | "error" | "disk";
 /** The `code` on a rejected call. */
-export type DictationErrorCode = "busy" | "disk_full" | "start_failed" | "cancelled" | "timeout" | "unreadable" | "network" | "refused";
+export type DictationErrorCode = "busy" | "disk_full" | "start_failed" | "cancelled" | "timeout" | "unreadable" | "network" | "refused" | "unavailable";
 export interface DictationReply { status: number; body: string; headers: Record<string, string> }
 
 interface Events {
@@ -38,7 +38,22 @@ export interface DictationModule {
   remove(names: string[]): Promise<void>;
   sweep(keep: string[]): Promise<void>;
   wipe(): Promise<void>;
-  /** One part, multipart `file` as audio/mp4 plus `fields`, streamed from disk on its own session. */
+  /**
+   * The saved sessions' index, in the module's folder (`sessions/`), readable and writable after the phone's first
+   * unlock like the parts: the app's own files are NSFileProtectionComplete, which a locked phone can't read. Names are
+   * `<id>.json` only. `indexList` answers [] when there's no index yet; `indexRead` answers null for a file that isn't
+   * there. Anything that can't be read or written now rejects with `unavailable`, never as "nothing there". Removing
+   * works on a locked phone.
+   */
+  indexList(): Promise<string[]>;
+  indexRead(name: string): Promise<string | null>;
+  indexWrite(name: string, text: string): Promise<void>;
+  indexRemove(name: string): Promise<void>;
+  indexClear(): Promise<void>;
+  /**
+   * One part, multipart `file` as audio/mp4 plus `fields`, streamed from disk on its own session. `id` is this attempt's
+   * alone: one already used (on its way, or recently over) is refused, so make a new one for every attempt.
+   */
   upload(id: string, url: string, name: string, fields: Record<string, string>, headers: Record<string, string>, timeoutMs: number): Promise<DictationReply>;
   cancelUpload(id: string): void;
   addListener<K extends keyof Events>(event: K, listener: Events[K]): EventSubscription;
@@ -51,6 +66,6 @@ export const dictationModule: DictationModule | null =
 /** A rejected call's code, or null for anything else. */
 export function dictationErrorCode(error: unknown): DictationErrorCode | null {
   const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && ["busy", "disk_full", "start_failed", "cancelled", "timeout", "unreadable", "network", "refused"].includes(code)
+  return typeof code === "string" && ["busy", "disk_full", "start_failed", "cancelled", "timeout", "unreadable", "network", "refused", "unavailable"].includes(code)
     ? code as DictationErrorCode : null;
 }
