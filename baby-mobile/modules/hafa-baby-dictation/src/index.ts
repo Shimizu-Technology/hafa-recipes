@@ -29,7 +29,12 @@ export interface DictationModule {
   permission(): "granted" | "denied" | "undetermined";
   requestPermission(): Promise<boolean>;
   state(): "idle" | "recording" | "paused";
-  start(): Promise<void>;
+  /**
+   * `session` is the app's id for this recording (a UUID). Every part of it, rolls and Resume included, is named
+   * `part-<SESSION>-<PART>.m4a` (both upper case), so a part found later is only ever its own session's. Not a UUID:
+   * rejects with `refused`.
+   */
+  start(session: string): Promise<void>;
   resume(): Promise<void>;
   /** Resolve once every part is written out in full, with all of this recording's parts. */
   pause(): Promise<DictationPartInfo[]>;

@@ -106,6 +106,8 @@ enum DictationStopReason: String {
 
 enum DictationFailure: Error, Equatable {
   case busy, diskFull, startFailed
+  /// The session id JavaScript named isn't a UUID.
+  case invalidSession
 }
 
 /// Something outside her control. None of these ever starts the microphone: only `start` and `resume` do.
@@ -150,6 +152,8 @@ final class DictationRecorder {
   private weak var events: DictationRecorderEvents?
 
   private var open: (file: DictationPartFile, name: String, seconds: Double, continues: Bool)?
+  /// JavaScript's id for this recording, in every part's name, so a part can only ever be its own session's.
+  private var session = ""
   private var planner = RollPlanner()
   private var continuing = false
   private var sinceLevel: Double = 0
@@ -177,8 +181,11 @@ final class DictationRecorder {
    */
   var held: Set<String> { Set(parts.map(\.name) + (open.map { [$0.name] } ?? [])) }
 
-  func start() throws {
+  /// `session` is JavaScript's id for the recording (a UUID). Resume and every roll keep it.
+  func start(session: String) throws {
     guard state == .idle else { throw DictationFailure.busy }
+    guard let session = DictationFolder.sessionName(session) else { throw DictationFailure.invalidSession }
+    self.session = session
     parts = []
     seconds = 0
     continuing = false
@@ -212,7 +219,7 @@ final class DictationRecorder {
   }
 
   private func openPart() throws {
-    let url = folder.newPart()
+    let url = folder.newPart(session: session)
     do {
       open = (try makeFile(url), url.lastPathComponent, 0, continuing)
     } catch {
@@ -463,7 +470,7 @@ final class DictationFolder {
   enum IndexError: Error, Equatable { case unavailable, invalidName }
   /// Only names the app gives the index: a session id and ".json". Never a path.
   static func isIndexName(_ name: String) -> Bool {
-    name.range(of: "^[A-Za-z0-9_-]{1,80}\\.json$", options: .regularExpression) != nil
+    name.range(of: #"\A[A-Za-z0-9_-]{1,80}\.json\z"#, options: .regularExpression) != nil
   }
   /// A file or folder that isn't there, as opposed to one that can't be read.
   static func isMissing(_ error: Error) -> Bool {
@@ -544,12 +551,19 @@ final class DictationFolder {
   func hasRoom() -> Bool { (free() ?? .max) >= Self.minimumFree }
   func canContinue() -> Bool { (free() ?? .max) >= Self.continueFree }
 
-  func newPart() -> URL { root.appendingPathComponent("part-\(UUID().uuidString).m4a") }
+  /// `part-<session>-<part>.m4a`: whose part it is is in its name, so nothing has to guess it from a file's time.
+  func newPart(session: String) -> URL { root.appendingPathComponent("part-\(session.uppercased())-\(UUID().uuidString).m4a") }
+
+  private static let uuid = "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}"
+  /// A session id as it goes into a part's name (upper case), or nil if it isn't a UUID.
+  static func sessionName(_ id: String) -> String? {
+    let name = id.uppercased()
+    return name.range(of: "\\A\(uuid)\\z", options: .regularExpression) != nil ? name : nil
+  }
 
   /// Only a name this folder gave out: never a path, never anything outside it.
   func url(named name: String) -> URL? {
-    guard name.range(of: "^part-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\\.m4a$", options: .regularExpression) != nil
-    else { return nil }
+    guard name.range(of: "\\Apart-\(Self.uuid)-\(Self.uuid)\\.m4a\\z", options: .regularExpression) != nil else { return nil }
     return root.appendingPathComponent(name)
   }
 
@@ -687,13 +701,30 @@ final class DictationUploadRace: @unchecked Sendable {
   }
 }
 
+/// The upload session's delegate. The session holds it strongly, and it holds the uploader weakly.
+final class DictationUploadForwarder: NSObject, URLSessionTaskDelegate {
+  /// Set once, at the end of the uploader's `init`, before the session has any task.
+  weak var owner: DictationUploader?
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
+                  totalBytesExpectedToSend: Int64) {
+    owner?.sent(task, totalBytesSent, of: totalBytesExpectedToSend)
+  }
+
+  /// Never followed: the body and the token go to the one URL they were meant for, or nowhere.
+  func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                  newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(nil)
+  }
+}
+
 /**
  Sends one part. Its own ephemeral URLSession: no cookies, no cache, no stored credentials, no redirects; the token is
  in this one request's headers and nowhere else, and only ever goes to HTTPS (or plain HTTP to a development machine).
  The body is a file in the folder's uploads/, deleted whatever happens. A time limit that counts from the start, and a
  Cancel that works before the request has started, while its body is being written, and while it's on its way.
  */
-final class DictationUploader: NSObject, URLSessionTaskDelegate {
+final class DictationUploader: NSObject {
   typealias Timer = (_ seconds: TimeInterval, _ fire: @escaping @Sendable () -> Void) -> () -> Void
   private let folder: DictationFolder
   private let lock = NSLock()
@@ -704,8 +735,9 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
   /// Ids whose upload is over, most recent last: a Cancel that arrives after the end is for nothing, and is dropped.
   private var finished: [String] = []
   private static let finishedKept = 64
-  private lazy var session: URLSession = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
-  private let configuration: URLSessionConfiguration
+  /// Made in `init`, before any thread can reach it. Its delegate is a small forwarder, so `session` can be a `let`.
+  private let session: URLSession
+  private let forwarder: DictationUploadForwarder
   private let timer: Timer
   /// For the host tests: called before each piece of a body is written.
   var willWriteChunk: (() -> Void)?
@@ -720,12 +752,16 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
     configuration.waitsForConnectivity = false
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     if !protocols.isEmpty { configuration.protocolClasses = protocols }
-    self.configuration = configuration
+    let forwarder = DictationUploadForwarder()
+    self.forwarder = forwarder
+    session = URLSession(configuration: configuration, delegate: forwarder, delegateQueue: nil)
     self.timer = timer ?? { seconds, fire in
       let work = DispatchWorkItem(block: fire)
       DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: work)
       return { work.cancel() }
     }
+    super.init()
+    forwarder.owner = self
   }
 
   #if DEBUG
@@ -877,15 +913,8 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
     } onCancel: { race.cancel() }
   }
 
-  func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
-                  totalBytesExpectedToSend: Int64) {
+  fileprivate func sent(_ task: URLSessionTask, _ total: Int64, of expected: Int64) {
     let report = lock.withLock { progress[task.taskIdentifier] }
-    report?(totalBytesSent, totalBytesExpectedToSend)
-  }
-
-  /// Never followed: the body and the token go to the one URL they were meant for, or nowhere.
-  func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                  newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-    completionHandler(nil)
+    report?(total, expected)
   }
 }

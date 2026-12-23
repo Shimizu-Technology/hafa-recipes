@@ -232,7 +232,8 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
 
   let queue = DispatchQueue(label: "com.shimizutechnology.hafababy.dictation")
   let folder: DictationFolder
-  lazy var uploader = DictationUploader(folder: folder)
+  /// Made with the folder in `init`: never first touched from two threads at once.
+  let uploader: DictationUploader
   let tasks = DictationBackgroundTasks(
     begin: { name, expired in
       let task = UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: expired)
@@ -271,6 +272,7 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
       let values = try? root.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
       return values?.volumeAvailableCapacityForImportantUsage
     }
+    uploader = DictationUploader(folder: folder)
     let center = NotificationCenter.default, session = AVAudioSession.sharedInstance()
     observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { [weak self] note in
       guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
@@ -312,7 +314,7 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
     await withCheckedContinuation { continuation in AVAudioApplication.requestRecordPermission { continuation.resume(returning: $0) } }
   }
 
-  func start() async throws { try await run { try self.recorder.start() } }
+  func start(session: String) async throws { try await run { try self.recorder.start(session: session) } }
   func resume() async throws { try await run { try self.recorder.resume() } }
   func pause() async -> [[String: Any]] { await closing { self.recorder.pause() } }
   func stop() async -> [[String: Any]] { await closing { self.recorder.stop() } }

@@ -17,8 +17,8 @@ public final class HafaBabyDictationModule: Module {
     AsyncFunction("requestPermission") { () async -> Bool in await DictationAudio.requestPermission() }
     Function("state") { DictationAudio.shared.state() }
 
-    AsyncFunction("start") { () async throws in
-      do { try await DictationAudio.shared.start() } catch { throw Self.coded(error) }
+    AsyncFunction("start") { (session: String) async throws in
+      do { try await DictationAudio.shared.start(session: session) } catch { throw Self.coded(error) }
     }
     AsyncFunction("resume") { () async throws in
       do { try await DictationAudio.shared.resume() } catch { throw Self.coded(error) }
@@ -68,6 +68,7 @@ public final class HafaBabyDictationModule: Module {
     switch error {
     case DictationFailure.busy: code = "busy"
     case DictationFailure.diskFull: code = "disk_full"
+    case DictationFailure.invalidSession: code = "refused"
     case DictationUploadError.cancelled: code = "cancelled"
     case DictationUploadError.timedOut: code = "timeout"
     case DictationUploadError.unreadable: code = "unreadable"
