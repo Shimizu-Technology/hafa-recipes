@@ -4,9 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
 const scope = vi.hoisted(() => ({
-  fontScale: 1, dictation: undefined as unknown as Record<string, unknown>, hook: undefined as unknown as { deliver: (text: string, sendAfter: boolean) => void; canDeliver: boolean; target: string },
+  fontScale: 1, dictation: undefined as unknown as Record<string, unknown>, hook: undefined as unknown as { deliver: (text: string, sendAfter: boolean) => void; canDeliver: boolean; target: string; child: string | null },
   baby: { state: { bootstrap: { ai_available: true, children: [], profile: { ai_consent: true }, dictation: { available: true, max_seconds: 7200 }, ask: { max_question_chars: 50 } } }, records: [], commit: vi.fn(async () => undefined), sync: vi.fn() },
-  chat: { question: "", messages: [] as { role: string; content: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "",
+  chat: { question: "", messages: [] as { role: string; content: string }[], context: { scope: "all", record_id: null, child_id: "juniper" } as Record<string, unknown>, conversation: undefined as string | undefined, history: [], showHistory: false, busy: false, resolving: false, error: "",
     setQuestion: vi.fn(), send: vi.fn(async () => undefined), ask: vi.fn(), startNew: vi.fn(), openHistory: vi.fn(), turn: null as unknown },
 }));
 vi.mock("react-native", () => ({
@@ -38,7 +38,8 @@ vi.mock("@/components/ui", () => ({
 import AskScreen from "../components/ask-screen";
 
 let renderer: ReactTestRenderer | undefined;
-const idle = { phase: "idle", takes: [], current: 0, levels: [], nearCeiling: false, sendAfter: false };
+const idle = { phase: "idle", takes: [], sendAfter: false };
+const part = (seconds: number) => ({ requestId: "r", name: "part-1.m4a", uri: "u", sequence: 1, seconds, continues: false });
 const find = (type: string) => renderer!.root.findAll((n) => (n.type as unknown) === type);
 const send = () => renderer!.root.findAll((n) => n.props.accessibilityLabel === "Send question")[0];
 async function show() { await act(async () => { renderer = create(<AskScreen />); }); }
@@ -97,7 +98,7 @@ it("a failed question put aside isn't glued to new words", async () => {
   expect(scope.chat.setQuestion).toHaveBeenCalledWith("New words.");
 });
 it("swaps the question row for the recording bar, and locks the chat while a recording is held", async () => {
-  scope.dictation = { state: { ...idle, phase: "recording", takes: [{ requestId: "r", uri: "u", seconds: 0, finalized: false }] }, available: true };
+  scope.dictation = { state: { ...idle, phase: "recording", takes: [part(180)] }, available: true };
   await show();
   expect(find("DictationBar")).toHaveLength(1);
   expect(find("TextInput")).toHaveLength(0);
@@ -106,13 +107,26 @@ it("swaps the question row for the recording bar, and locks the chat while a rec
     expect(starter.props.disabled).toBe(true);
 });
 it("keeps the box for words to land in while the answer for a stopped recording is held", async () => {
-  scope.dictation = { state: { ...idle, phase: "stopped", takes: [{ requestId: "r", uri: "u", seconds: 9, finalized: true }] }, available: true };
+  scope.dictation = { state: { ...idle, phase: "stopped", takes: [part(9)] }, available: true };
   await show();
   expect(find("HeaderPill").every((n) => n.props.disabled)).toBe(true);
   expect(scope.hook.canDeliver).toBe(true);
 });
-it("folds a very long sent question with Show more, and VoiceOver still reads all of it", async () => {
-  const long = "Words ".repeat(200).trim();
+it("records for the chat's own child and its context, so an id that arrives late never ends a recording", async () => {
+  await show();
+  expect(scope.hook.child).toBe("juniper");
+  const before = scope.hook.target;
+  scope.chat.conversation = "conversation-1";
+  await act(async () => { renderer!.update(<AskScreen />); });
+  expect(scope.hook.target).toBe(before);
+  scope.chat.conversation = undefined;
+});
+it("folds only a sent question longer than 4,000 characters, with Show more, and VoiceOver still reads all of it", async () => {
+  scope.chat.messages = [{ role: "user", content: "Words ".repeat(600).trim() }];
+  await show();
+  expect(renderer!.root.findAll((n) => n.props.accessibilityLabel === "Show all of your question")).toHaveLength(0);
+  act(() => renderer!.unmount());
+  const long = "Words ".repeat(700).trim();
   scope.chat.messages = [{ role: "user", content: long }];
   await show();
   const bubble = renderer!.root.findAll((n) => n.props.accessibilityLabel === `You asked: ${long}`);

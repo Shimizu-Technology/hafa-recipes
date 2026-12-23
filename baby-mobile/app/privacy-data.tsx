@@ -5,7 +5,7 @@ import { Alert } from "react-native";
 import { router } from "expo-router";
 import { revokeShareSession } from "@/lib/share-session-state";
 import { useBaby } from "@/lib/context";
-import { ASK_CONSENT_BODY, DICTATION_LINE } from "@/lib/ai-consent";
+import { ASK_CONSENT_BODY, DICTATION_LINE, micOffered, withMic } from "@/lib/ai-consent";
 import { messageFor } from "@/lib/models";
 import { confirmAccountDeletion } from "@/lib/account-deletion";
 import { exportFile } from "@/lib/files";
@@ -46,10 +46,10 @@ export default function PrivacyData() {
     <Screen title="Privacy & data" back>
       <Card tone="soft">
         <Copy kind="heading">Optional AI processing</Copy>
-        {b.state.bootstrap!.ask_consent_version ? <Copy>{ASK_CONSENT_BODY}</Copy> : <Copy>
+        {b.state.bootstrap!.ask_consent_version ? <Copy>{withMic(ASK_CONSENT_BODY, b.state.bootstrap)}</Copy> : <Copy>
           When you request processing, OpenAI receives the selected source text, images, audio or sampled video frames.
           When you ask a question, OpenAI receives your question, relevant authorized Baby records, and recent
-          conversation context. {DICTATION_LINE}
+          conversation context.{micOffered(b.state.bootstrap) ? ` ${DICTATION_LINE}` : ""}
         </Copy>}
         <Copy tone="muted">
           Recipes and Workouts data are not included. You can withdraw permission at any time. Previously processed
@@ -64,8 +64,8 @@ export default function PrivacyData() {
             else
               Alert.alert(
                 "Allow optional AI processing?",
-                b.state.bootstrap!.ask_consent_version ? ASK_CONSENT_BODY
-                  : "OpenAI will process the sources and personal context described here, and your recording when you use the mic, when you use imports or Ask. You can turn this off at any time.",
+                b.state.bootstrap!.ask_consent_version ? withMic(ASK_CONSENT_BODY, b.state.bootstrap)
+                  : "OpenAI will process the sources and personal context described here when you use imports or Ask. You can turn this off at any time.",
                 [
                   { text: "Keep off", style: "cancel" },
                   { text: "Allow processing", onPress: () => void consent(true) },

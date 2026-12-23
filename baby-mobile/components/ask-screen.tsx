@@ -73,9 +73,9 @@ export function CantAnswer({ error, retry }: { error: string; retry?: () => void
   </>;
 }
 /** Her question, on the right. One she sent that wasn't answered says so under it, and stays until she retries or moves on. */
-/** Past this a sent question folds to its first lines, with Show more. */
+/** A sent question longer than the old 4,000-character limit folds to its first lines, with Show more. */
 export const foldedLines = 10;
-export const isLongQuestion = (text: string) => text.length > 600 || text.split("\n").length > foldedLines;
+export const isLongQuestion = (text: string) => text.length > 4000;
 function Question({ text, failed = false }: { text: string; failed?: boolean }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), long = isLongQuestion(text), [open, setOpen] = useState(false);
   return <View accessible accessibilityLabel={`You asked: ${text}${failed ? ". Not answered, kept on this phone." : ""}`}
@@ -145,7 +145,8 @@ function AskChat({ back }: { back: boolean }) {
   const input = useRef<TextInput>(null),
     limit = questionLimit(b.state.bootstrap), limitLine = turn ? "" : questionLimitLine(question, limit), over = !!limitLine,
     // Her words go after what's typed; a question that wasn't answered is already put aside, as typing would.
-    dictation = useDictation({ target: JSON.stringify([chat.context, chat.conversation ?? null]), active: screenFocused, canDeliver: !busy && !chat.resolving,
+    // The box is the chat's context, not its id: an id that arrives a moment late mustn't end a recording under her.
+    dictation = useDictation({ target: JSON.stringify(chat.context), child: chat.context.child_id ?? null, active: screenFocused, canDeliver: !busy && !chat.resolving,
       deliver: (text, sendAfter) => {
         const next = appendDictation(turn ? "" : question, text);
         chat.setQuestion(next);

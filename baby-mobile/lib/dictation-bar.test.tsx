@@ -15,21 +15,25 @@ vi.mock("../components/ui", () => ({
   useColors: () => ({ surface: "surface", outline: "outline", action: "cocoa", onAction: "sand", soft: "soft", accent: "clay", accentText: "deep", muted: "muted", text: "text", error: "error", tile: "tile" }),
 }));
 import { DictationBar, Levels, MicButton } from "../components/dictation-bar";
-import { idleState, type DictationState } from "./dictation";
+import { MeterStore, idleState, type DictationState, type Take } from "./dictation";
 import type { Dictation } from "./use-dictation";
 
 let renderer: ReactTestRenderer | undefined;
-const fake = (state: Partial<DictationState>) => ({
-  state: { ...idleState, ...state }, available: true, ceiling: 7200,
-  start: vi.fn(async () => undefined), pause: vi.fn(), resume: vi.fn(), finish: vi.fn(), retry: vi.fn(), cancel: vi.fn(), discard: vi.fn(), dismiss: vi.fn(), openSettings: vi.fn(),
-}) as unknown as Dictation & Record<string, ReturnType<typeof vi.fn>>;
-const take = { requestId: "r", uri: "file:///a.m4a", seconds: 754, finalized: true };
-async function show(dictation: Dictation) { await act(async () => { renderer = create(<DictationBar dictation={dictation} />); }); }
+const fake = (state: Partial<DictationState>, seconds = 0) => {
+  const meter = new MeterStore();
+  meter.set({ levels: [0.2, 0.8], seconds });
+  return {
+    state: { ...idleState, ...state }, available: true, meter,
+    start: vi.fn(async () => undefined), pause: vi.fn(), resume: vi.fn(), finish: vi.fn(), retry: vi.fn(), cancel: vi.fn(), discard: vi.fn(), dismiss: vi.fn(), openSettings: vi.fn(),
+  } as unknown as Dictation & Record<string, ReturnType<typeof vi.fn>> & { meter: MeterStore };
+};
+const take: Take = { requestId: "r", name: "part-1.m4a", uri: "file:///part-1.m4a", sequence: 1, seconds: 754, continues: false };
+async function show(dictation: Dictation) { await act(async () => { renderer = create(<DictationBar dictation={dictation} />, { createNodeMock: () => ({}) }); }); }
 const buttons = () => renderer!.root.findAll((n) => (n.type as unknown) === "PressTarget").map((n) => n.props.accessibilityLabel as string);
 const press = (label: string) => act(() => { renderer!.root.findAll((n) => (n.type as unknown) === "PressTarget" && n.props.accessibilityLabel === label)[0].props.onPress(); });
 const words = () => renderer!.root.findAll((n) => (n.type as unknown) === "Text").map((n) => [n.props.children].flat().join("")).join(" | ");
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.reduced = false; scope.fontScale = 1; scope.alert.mockClear(); });
-afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.reduced = false; scope.fontScale = 1; scope.alert.mockClear(); scope.focus.mockClear(); });
+afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("the mic", () => {
   it("is a 46-point button with a plain label, and can be turned off while Ask is busy", async () => {
@@ -47,7 +51,7 @@ describe("the recording bar", () => {
     expect(renderer!.toJSON()).toBeNull();
   });
   it("recording: the timer, Cancel, Pause, Send now and the prominent Done, with Done where Send sits", async () => {
-    const d = fake({ phase: "recording", current: 3723, levels: [0.2, 0.8], takes: [{ ...take, finalized: false, seconds: 0 }] });
+    const d = fake({ phase: "recording" }, 3723);
     await show(d);
     expect(words()).toContain("1:02:03");
     expect(buttons()).toEqual(["Cancel recording", "Pause recording", "Send now", "Done, add to my question"]);
@@ -57,34 +61,55 @@ describe("the recording bar", () => {
     await press("Send now"); expect(d.finish).toHaveBeenCalledWith(true);
     await press("Pause recording"); expect(d.pause).toHaveBeenCalled();
   });
-  it("asks before discarding a long recording, and not for a few seconds", async () => {
-    const short = fake({ phase: "recording", current: 5, takes: [{ ...take, finalized: false }] });
+  it("the clock and bars move inside the bar, and VoiceOver hears the time to the minute", async () => {
+    const d = fake({ phase: "recording" }, 61);
+    await show(d);
+    await act(async () => { d.meter.set({ levels: [0.5], seconds: 75 }); });
+    expect(words()).toContain("1:15");
+    const timer = renderer!.root.findAll((n) => n.props.accessibilityRole === "timer")[0];
+    expect(timer.props.accessibilityLabel).toBe("Recording, 1 minute");
+    // Nothing in the bar is a live region while she talks: the clock isn't read out every second.
+    expect(renderer!.root.findAll((n) => n.props.accessibilityLiveRegion)).toHaveLength(0);
+  });
+  it("asks before discarding a long recording, says sent parts can't be called back, and doesn't ask for a few seconds", async () => {
+    const short = fake({ phase: "recording" }, 5);
     await show(short);
     await press("Cancel recording");
     expect(short.discard).toHaveBeenCalled();
     expect(scope.alert).not.toHaveBeenCalled();
     act(() => renderer!.unmount());
-    const long = fake({ phase: "recording", current: 600, takes: [{ ...take, finalized: false }] });
+    const long = fake({ phase: "recording", takes: [take] }, 600);
     await show(long);
     await press("Cancel recording");
     expect(long.discard).not.toHaveBeenCalled();
-    expect(scope.alert.mock.calls[0][1]).toBe("10 minutes of recording will be deleted.");
-  });
-  it("warns only near the ceiling, in words", async () => {
-    await show(fake({ phase: "recording", current: 7100, nearCeiling: true, takes: [{ ...take, finalized: false }] }));
-    expect(words()).toContain("This part stops at 2 hours. You can carry on in a new part.");
+    expect(scope.alert.mock.calls[0][1]).toBe("12 minutes 34 seconds of recording will be deleted. Parts already sent to be turned into text can’t be called back.");
   });
   it("paused for quiet: asks if she's still there and offers Resume", async () => {
-    await show(fake({ phase: "paused", pauseReason: "silence", current: 300, takes: [{ ...take, finalized: false }] }));
+    await show(fake({ phase: "paused", pauseReason: "silence" }, 300));
     expect(words()).toContain("Still there?");
     expect(buttons()).toContain("Resume recording");
+  });
+  it("while the phone writes the recording out, says so and offers nothing to tap twice", async () => {
+    await show(fake({ phase: "closing", takes: [take] }));
+    expect(words()).toContain("Saving your recording…");
+    expect(buttons()).toEqual([]);
   });
   it("stopped by a call: says what's kept and offers Continue, Use this and Discard", async () => {
     const d = fake({ phase: "stopped", stopReason: "interrupted", takes: [take] });
     await show(d);
-    expect(words()).toContain("Stopped for a call, Siri or a change of microphone. 12:34 kept.");
+    expect(words()).toContain("Stopped for a call, Siri or an alarm. 12:34 kept.");
     expect(buttons()).toEqual(["Discard recording", "Continue recording", "Send now", "Use this recording"]);
     await press("Continue recording"); expect(d.start).toHaveBeenCalled();
+  });
+  it("stopped by a new microphone says so plainly", async () => {
+    await show(fake({ phase: "stopped", stopReason: "route", takes: [take] }));
+    expect(words()).toContain("Stopped when the microphone changed. 12:34 kept.");
+  });
+  it("Continue with microphone access off keeps the recording and leads to Settings", async () => {
+    const d = fake({ phase: "stopped", stopReason: "interrupted", notice: "denied", takes: [take] });
+    await show(d);
+    expect(words()).toContain("Turn it on in Settings");
+    await press("Open Settings"); expect(d.openSettings).toHaveBeenCalled();
   });
   it("recovered after the app closed mid-talk: every part's time is kept, and it says the last bit may be missing", async () => {
     await show(fake({ phase: "stopped", stopReason: "recovered", cut: true, takes: [take, { ...take, requestId: "r2", seconds: 180, continues: true }] }));
@@ -92,15 +117,24 @@ describe("the recording bar", () => {
     expect(words()).toContain("The app closed while you were talking, so the last bit may be missing.");
     expect(buttons()).toEqual(["Discard recording", "Continue recording", "Send now", "Use this recording"]);
   });
-  it("sending shows real progress, then an honest transcribing line that moves", async () => {
-    await show(fake({ phase: "sending", takes: [take], sending: { part: 1, parts: 2, stage: "uploading", sent: 300, total: 1000, started: Date.now(), seconds: 754 } }));
+  it("sending shows real progress, then an honest transcribing line that moves, with Stop always reachable", async () => {
+    await show(fake({ phase: "sending", takes: [take], sending: { part: 1, parts: 2, stage: "uploading", fraction: 0.3, started: Date.now(), seconds: 754 } }));
     expect(words()).toContain("Sending your recording · 30% Part 1 of 2.");
+    // VoiceOver reaches Stop on its own: no parent groups the bar into one element.
+    const stop = renderer!.root.findAll((n) => (n.type as unknown) === "PressTarget")[0];
+    let parent = stop.parent;
+    while (parent) { expect(parent.props.accessible).not.toBe(true); parent = parent.parent; }
     act(() => renderer!.unmount());
-    await show(fake({ phase: "sending", takes: [take], sending: { part: 1, parts: 1, stage: "transcribing", sent: 1000, total: 1000, started: Date.now(), seconds: 754 } }));
+    await show(fake({ phase: "sending", takes: [take], sending: { part: 1, parts: 1, stage: "transcribing", fraction: 1, started: Date.now(), seconds: 754 } }));
     expect(words()).toContain("Turning about 13 minutes of speech into text… 0:00");
     expect(buttons()).toEqual(["Stop. Keep the recording"]);
   });
-  it("a failure says the recording is kept and offers Try again; an unreadable one only Discard", async () => {
+  it("a busy server's wait is said, with the recording kept", async () => {
+    await show(fake({ phase: "sending", takes: [take], sending: { part: 1, parts: 1, stage: "waiting", fraction: 0, started: Date.now(), seconds: 754, until: Date.now() + 5000 } }));
+    expect(words()).toMatch(/Håfa Baby is busy. Trying again in [45] s… Your recording is kept./);
+  });
+  it("a failure says the recording is kept and offers Try again; an unreadable one only Discard, which VoiceOver lands on", async () => {
+    vi.useFakeTimers();
     const d = fake({ phase: "failed", failure: "network", takes: [take] });
     await show(d);
     expect(words()).toContain("Your recording is kept here");
@@ -108,6 +142,16 @@ describe("the recording bar", () => {
     act(() => renderer!.unmount());
     await show(fake({ phase: "failed", failure: "unreadable", takes: [take] }));
     expect(buttons()).toEqual(["Discard recording"]);
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(scope.focus).toHaveBeenCalled();
+  });
+  it("leaving before VoiceOver's focus lands cancels the move", async () => {
+    vi.useFakeTimers();
+    await show(fake({ phase: "recording" }, 3));
+    act(() => renderer!.unmount());
+    renderer = undefined;
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(scope.focus).not.toHaveBeenCalled();
   });
   it("denied microphone access leads to Settings", async () => {
     const d = fake({ notice: "denied" });
@@ -115,14 +159,21 @@ describe("the recording bar", () => {
     expect(words()).toContain("Turn it on in Settings");
     await press("Open Settings"); expect(d.openSettings).toHaveBeenCalled();
   });
-  it("no speech gets its own friendly line with Record again", async () => {
-    await show(fake({ notice: "no_speech" }));
-    expect(words()).toContain("No words came through.");
-    expect(buttons()).toContain("Record again");
+  it.each([["no_speech", "No words came through."], ["consent_failed", "Couldn’t turn on AI just now."], ["start_failed", "The microphone didn’t start."]] as const)(
+    "%s gets its own line with Record again", async (notice, line) => {
+      await show(fake({ notice }));
+      expect(words()).toContain(line);
+      expect(buttons()).toContain("Record again");
+    });
+  it("a part left out says so, and the notice is the only live region", async () => {
+    await show(fake({ notice: "partial" }));
+    expect(words()).toContain("Part of your recording couldn’t be read");
+    expect(buttons()).toEqual(["Close"]);
+    expect(renderer!.root.findAll((n) => n.props.accessibilityLiveRegion === "polite")).toHaveLength(1);
   });
   it("lets the buttons wrap and Done fill the row at large text", async () => {
     scope.fontScale = 2.4;
-    await show(fake({ phase: "recording", current: 3, takes: [{ ...take, finalized: false }] }));
+    await show(fake({ phase: "recording" }, 3));
     const done = renderer!.root.findAll((n) => n.props.accessibilityLabel === "Done, add to my question")[0];
     expect(done.props.style).toMatchObject({ flexGrow: 1, minHeight: 46 });
   });

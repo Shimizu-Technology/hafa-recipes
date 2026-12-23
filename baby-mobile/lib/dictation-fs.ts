@@ -1,7 +1,8 @@
 import * as FileSystem from "expo-file-system/legacy";
-import { sweep, wipe, type DictationFs } from "./dictation-files";
+import { dictationModule } from "../modules/hafa-baby-dictation/src";
+import { sweep, wipe, type DictationAudioFiles, type DictationFs } from "./dictation-files";
 
-/** The app's own cache directory, through expo-file-system. Never the App Group, and nothing is logged. */
+/** The app's own cache directory, through expo-file-system, for the small session files. Nothing is logged. */
 export function cacheFs(): DictationFs | null {
   const root = FileSystem.cacheDirectory;
   if (!root) return null;
@@ -14,16 +15,24 @@ export function cacheFs(): DictationFs | null {
     },
     list: (uri) => FileSystem.readDirectoryAsync(uri),
     remove: (uri) => FileSystem.deleteAsync(uri, { idempotent: true }),
-    exists: async (uri) => (await FileSystem.getInfoAsync(uri)).exists,
   };
+}
+/** The module's audio folder, on a phone that has it. */
+export function nativeAudio(): DictationAudioFiles | null {
+  const native = dictationModule;
+  if (!native) return null;
+  return { sweep: (keep) => native.sweep(keep), remove: (names) => native.remove(names), wipe: () => native.wipe() };
+}
+/** Where a part's file is, for its upload and its row. */
+export function partUri(name: string) {
+  return `${FileSystem.cacheDirectory ?? ""}HafaBabyDictation/${name}`;
 }
 /** On launch: unfinished and stray recordings go; finished ones wait for their own account. */
 export async function sweepDictation() {
-  const fs = cacheFs();
-  if (fs) await sweep(fs).catch(() => undefined);
+  const fs = cacheFs(), audio = nativeAudio();
+  if (fs && audio) await sweep(fs, audio).catch(() => undefined);
 }
 /** Sign-out and erase. */
 export async function wipeDictation() {
-  const fs = cacheFs();
-  if (fs) await wipe(fs).catch(() => undefined);
+  await wipe(cacheFs(), nativeAudio()).catch(() => undefined);
 }

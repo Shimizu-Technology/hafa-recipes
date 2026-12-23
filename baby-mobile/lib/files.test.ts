@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BabyApi } from "./api";
 import type { DeviceState } from "./models";
 
-const native = vi.hoisted(() => ({ list: vi.fn(), makeDirectory: vi.fn(), write: vi.fn(), download: vi.fn(), size: 3, copy: vi.fn(), remove: vi.fn(), move: vi.fn(), print: vi.fn(), share: vi.fn(), bytes: vi.fn(async () => new Uint8Array([65, 66, 67])) }));
+const native = vi.hoisted(() => ({ list: vi.fn(), makeDirectory: vi.fn(), write: vi.fn(), download: vi.fn(), size: 3, copy: vi.fn(), remove: vi.fn(), move: vi.fn(), print: vi.fn(), share: vi.fn(), bytes: vi.fn(async () => new Uint8Array([65, 66, 67])), wipeAudio: vi.fn(async () => undefined) }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("../modules/hafa-baby-dictation/src", () => ({ dictationModule: { wipe: native.wipeAudio, sweep: vi.fn(), remove: vi.fn() } }));
 vi.mock("expo-file-system/legacy", () => ({ documentDirectory: "file:///private/", cacheDirectory: "file:///cache/", makeDirectoryAsync: native.makeDirectory, writeAsStringAsync: native.write, copyAsync: native.copy, deleteAsync: native.remove, moveAsync: native.move, readDirectoryAsync: native.list, downloadAsync: native.download, FileSystemSessionType: { BACKGROUND: 0, FOREGROUND: 1 } }));
 vi.mock("expo-file-system", () => ({
   File: class {
@@ -366,11 +367,13 @@ describe("clearing what's retired", () => {
     // Signed out or erased: a smaller photo made but never kept goes too.
     // And every voice recording, with its saved sessions (lib/dictation-files.ts).
     expect(native.remove.mock.calls).toEqual([["file:///cache/ImageManipulator", { idempotent: true }],
-      ...["dictation/", "ExpoAudio/", "Audio/"].map((dir) => ["file:///cache/" + dir, { idempotent: true }]), [directory("owner"), { idempotent: true }]]);
-    native.remove.mockClear();
+      ["file:///cache/dictation/", { idempotent: true }], [directory("owner"), { idempotent: true }]]);
+    expect(native.wipeAudio).toHaveBeenCalledOnce();
+    native.remove.mockClear(); native.wipeAudio.mockClear();
     // Only what's retired goes while she stays signed in, so a photo she's adding now isn't taken.
     await clearFiles("owner", () => new Set());
     expect(native.remove).toHaveBeenCalledExactlyOnceWith(directory("owner"), { idempotent: true });
+    expect(native.wipeAudio).not.toHaveBeenCalled();
   });
   it("keeps exactly what pending work still needs", async () => {
     native.list.mockResolvedValue(["family.jpg", "personal.jpg"]);
@@ -454,12 +457,9 @@ describe("nothing here can relaunch the app", () => {
       }
     };
     ["app", "components", "lib"].forEach(walk);
-    expect(found).toEqual(["lib/dictation-native.ts", "lib/files.ts"]);
-    for (const path of found) {
-      const source = readFileSync(root + path, "utf8");
-      expect(source.match(/sessionType: FileSystem\.FileSystemSessionType\.FOREGROUND/g)).toHaveLength(1);
-      expect(source).not.toMatch(/FileSystemSessionType\.BACKGROUND/);
-    }
+    // Dictation uploads through its own module's URLSession (modules/hafa-baby-dictation), not expo-file-system.
+    expect(found).toEqual(["lib/files.ts"]);
+    expect(readFileSync(root + "lib/files.ts", "utf8").match(/sessionType: FileSystem\.FileSystemSessionType\.FOREGROUND/g)).toHaveLength(1);
   });
 });
 

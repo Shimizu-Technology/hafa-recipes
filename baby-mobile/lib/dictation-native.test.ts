@@ -1,154 +1,107 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const native = vi.hoisted(() => {
-  const log: string[] = [], made: unknown[] = [], platform = { OS: "ios" }, speed = { now: 1 };
-  /** expo-audio's recorder: a file from the start, a clock that runs once it records (at `speed`). */
-  class Recorder {
-    n = made.length + 1; uri = `file:///cache/ExpoAudio/r${this.n}.m4a`; isRecording = false; started = 0;
-    constructor() { made.push(this); log.push(`new ${this.n}`); }
-    get currentTime() { return this.isRecording ? ((Date.now() - this.started) / 1000) * speed.now : 0; }
-    async prepareToRecordAsync() { log.push(`prepare ${this.n}`); }
-    record() { log.push(`record ${this.n}`); this.isRecording = true; this.started = Date.now(); }
-    async stop() { log.push(`stop ${this.n}`); this.isRecording = false; }
-    release() { log.push(`release ${this.n}`); }
-    pause() { log.push(`pause ${this.n}`); }
-    getStatus() { return { isRecording: this.isRecording, durationMillis: 181000, metering: -30 }; }
-    addListener() { return { remove() { /* none */ } }; }
-  }
-  return { log, made, platform, speed, Recorder, mode: vi.fn(async () => undefined), active: vi.fn(async () => undefined),
-  task: { uploadAsync: vi.fn(), cancelAsync: vi.fn(async () => undefined) },
-  create: vi.fn(), begin: vi.fn(async () => "task-1"), end: vi.fn(async () => undefined),
+  type Listener = (event: never) => void;
+  const listeners = new Map<string, Set<Listener>>(), cancelled: string[] = [];
+  let finish: ((reply: unknown) => void) | null = null, fail: ((error: unknown) => void) | null = null;
+  const module = {
+    permission: () => "granted", requestPermission: async () => true, state: () => "idle",
+    start: async () => undefined, resume: async () => undefined, pause: async () => [], stop: async () => [{ name: "part-1.m4a" }],
+    discard: async () => undefined, remove: async () => undefined, sweep: async () => undefined, wipe: async () => undefined,
+    upload: (..._args: unknown[]) => new Promise((resolve, reject) => { finish = resolve; fail = reject; }),
+    cancelUpload: (id: string) => { cancelled.push(id); fail?.(Object.assign(new Error("cancelled"), { code: "cancelled" })); },
+    addListener(event: string, listener: Listener) {
+      const set = listeners.get(event) ?? new Set();
+      set.add(listener); listeners.set(event, set);
+      return { remove: () => { set.delete(listener); } };
+    },
+  };
+  return {
+    module, listeners, cancelled, present: { on: true },
+    emit: (event: string, body: unknown) => { for (const listener of listeners.get(event) ?? []) (listener as (body: unknown) => void)(body); },
+    finish: (reply: unknown) => finish?.(reply), fail: (error: unknown) => fail?.(error),
+    upload: vi.spyOn(module, "upload"),
   };
 });
-vi.mock("react-native", () => ({ AccessibilityInfo: { announceForAccessibility: vi.fn() }, Platform: native.platform }));
-vi.mock("expo-audio", () => ({ AudioModule: { AudioRecorder: native.Recorder }, AudioQuality: { HIGH: 96 }, IOSOutputFormat: { MPEG4AAC: "aac " },
-  getRecordingPermissionsAsync: vi.fn(), requestRecordingPermissionsAsync: vi.fn(), setAudioModeAsync: native.mode, setIsAudioActiveAsync: native.active }));
-vi.mock("expo-file-system/legacy", () => ({
-  createUploadTask: (...args: unknown[]) => { native.create(...args); return native.task; },
-  FileSystemUploadType: { BINARY_CONTENT: 0, MULTIPART: 1 }, FileSystemSessionType: { BACKGROUND: 0, FOREGROUND: 1 },
-}));
-vi.mock("expo-keep-awake", () => ({ activateKeepAwakeAsync: vi.fn(async () => undefined), deactivateKeepAwake: vi.fn(async () => undefined) }));
+vi.mock("react-native", () => ({ AccessibilityInfo: { announceForAccessibility: vi.fn() }, Platform: { OS: "ios" } }));
 vi.mock("expo-haptics", () => ({}));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
 vi.mock("./dictation-fs", () => ({ cacheFs: () => null }));
-vi.mock("../modules/hafa-baby-care/src", () => ({ beginLeaveBackgroundTask: native.begin, endLeaveBackgroundTask: native.end }));
-import { ROLL_OVERLAP_SECONDS, ROLL_START_MS, nativeRecorder, recordingOptions, uploadSender } from "./dictation-native";
+vi.mock("../modules/hafa-baby-dictation/src", () => ({
+  get dictationModule() { return native.present.on ? native.module : null; },
+  dictationErrorCode: (error: { code?: string } | null) => error?.code ?? null,
+}));
+import { nativePorts, nativeRecorder, nativeSender } from "./dictation-native";
+import type { DictationModule } from "../modules/hafa-baby-dictation/src";
 
-const form = { headers: { Authorization: "Bearer token" }, parameters: { request_id: "r" } };
-beforeEach(() => { native.create.mockClear(); native.begin.mockClear(); native.end.mockClear(); native.task.cancelAsync.mockClear(); });
-afterEach(() => { vi.useRealTimers(); });
+const module = native.module as unknown as DictationModule;
+const form = { headers: { Authorization: "Bearer token" }, parameters: { request_id: "r-1" } };
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+beforeEach(() => { native.upload.mockClear(); native.cancelled.length = 0; native.present.on = true; });
 
-describe("the recording", () => {
-  it("is mono AAC in an .m4a at 32 kbps, with levels for the meter", () => {
-    expect(recordingOptions).toMatchObject({ extension: ".m4a", numberOfChannels: 1, bitRate: 32000, sampleRate: 22050, isMeteringEnabled: true,
-      ios: { outputFormat: "aac " }, android: { outputFormat: "mpeg4", audioEncoder: "aac" } });
+describe("the recorder port", () => {
+  it("hands the module's events on in the controller's shape, and stops listening when asked", () => {
+    const events = { rolled: vi.fn(), level: vi.fn(), stopped: vi.fn() }, unlisten = nativeRecorder(module).listen(events);
+    const part = { name: "part-1.m4a", uri: "file:///p", sequence: 1, seconds: 180, continues: false };
+    native.emit("rolled", { part });
+    native.emit("level", { db: -30, seconds: 12 });
+    native.emit("stopped", { reason: "interrupted", parts: [part] });
+    expect(events.rolled).toHaveBeenCalledWith(part);
+    expect(events.level).toHaveBeenCalledWith(-30, 12);
+    expect(events.stopped).toHaveBeenCalledWith("interrupted", [part]);
+    unlisten();
+    native.emit("level", { db: -30, seconds: 13 });
+    expect(events.level).toHaveBeenCalledOnce();
+    expect([...native.listeners.values()].every((set) => set.size === 0)).toBe(true);
   });
-});
-describe("the upload", () => {
-  it("sends the file as audio/mp4 multipart in the foreground, under a short background task that always ends", async () => {
-    native.task.uploadAsync.mockResolvedValueOnce({ status: 200, body: "{}", headers: { "Retry-After": "5" } });
-    const progress = vi.fn();
-    await expect(uploadSender("https://api/dictation", "file:///cache/ExpoAudio/a.m4a", form, progress, new AbortController().signal, 60000))
-      .resolves.toEqual({ status: 200, body: "{}", headers: { "Retry-After": "5" } });
-    const [url, uri, options, onProgress] = native.create.mock.calls[0];
-    expect([url, uri]).toEqual(["https://api/dictation", "file:///cache/ExpoAudio/a.m4a"]);
-    expect(options).toMatchObject({ httpMethod: "POST", uploadType: 1, fieldName: "file", mimeType: "audio/mp4", sessionType: 1, ...form });
-    onProgress({ totalBytesSent: 5, totalBytesExpectedToSend: 10 });
-    expect(progress).toHaveBeenCalledWith(5, 10);
-    expect(native.begin).toHaveBeenCalledOnce();
-    expect(native.end).toHaveBeenCalledWith("task-1");
-  });
-  it("runs out of time as a TimeoutError, and cancels the transfer", async () => {
-    vi.useFakeTimers();
-    native.task.uploadAsync.mockImplementationOnce(() => new Promise((resolve) => { native.task.cancelAsync.mockImplementationOnce(async () => { resolve(null); }); }));
-    const sending = uploadSender("u", "f", form, vi.fn(), new AbortController().signal, 1000).catch((error) => error);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect((await sending).name).toBe("TimeoutError");
-    expect(native.end).toHaveBeenCalledWith("task-1");
-  });
-  it("Cancel stops the transfer", async () => {
-    const abort = new AbortController();
-    native.task.uploadAsync.mockImplementationOnce(() => new Promise((resolve) => { native.task.cancelAsync.mockImplementationOnce(async () => { resolve(null); }); }));
-    const sending = uploadSender("u", "f", form, vi.fn(), abort.signal, 60000).catch((error) => error);
-    await Promise.resolve(); await Promise.resolve();
-    abort.abort();
-    expect((await sending).message).toBe("cancelled");
+  it("passes every call through, with the parts the module answers", async () => {
+    expect(await nativeRecorder(module).stop()).toEqual([{ name: "part-1.m4a" }]);
   });
 });
 
-describe("rolling to a new part (iOS)", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    native.log.length = 0; native.made.length = 0; native.speed.now = 1; native.platform.OS = "ios"; native.mode.mockClear(); native.active.mockClear();
+describe("one part's upload", () => {
+  it("sends the part by name with its fields, token and timeout, and reports only its own progress", async () => {
+    const progress = vi.fn(), send = nativeSender(module);
+    const sending = send("https://api.example/api/v1/baby/dictation", "part-1.m4a", form, progress, new AbortController().signal, 180000);
+    const [id, url, name, fields, headers, timeout] = native.upload.mock.calls[0];
+    expect([url, name, fields, headers, timeout]).toEqual(["https://api.example/api/v1/baby/dictation", "part-1.m4a", { request_id: "r-1" }, { Authorization: "Bearer token" }, 180000]);
+    native.emit("progress", { id: "someone-else", sent: 9, total: 10 });
+    native.emit("progress", { id, sent: 5, total: 10 });
+    expect(progress.mock.calls).toEqual([[5, 10]]);
+    native.finish({ status: 200, body: "{\"text\":\"hi\"}", headers: {} });
+    expect(await sending).toMatchObject({ status: 200 });
+    expect(native.listeners.get("progress")?.size).toBe(0);
   });
-  const start = async () => {
-    const files = { hold: vi.fn(), drop: vi.fn() }, recorder = nativeRecorder(files);
-    await recorder.begin();
-    native.mode.mockClear(); native.log.length = 0;
-    return { recorder, files };
-  };
-  it("starts the next file first, and stops the open one only once the new one has sound: no gap, a short overlap", async () => {
-    const { recorder, files } = await start();
-    recorder.prepareNext!();
-    const rolling = recorder.roll!(() => false);
-    await vi.advanceTimersByTimeAsync(400);
-    const rolled = await rolling;
-    expect(native.log).toEqual(["new 2", "prepare 2", "record 2", "stop 1", "release 1"]);
-    expect(files.hold).toHaveBeenCalledWith("file:///cache/ExpoAudio/r2.m4a");
-    expect(rolled?.uri).toBe("file:///cache/ExpoAudio/r2.m4a");
-    // The old part's length less the overlap, so the clock carries straight on.
-    expect(rolled!.seconds).toBeGreaterThan(181 - 0.4);
-    expect(rolled!.seconds).toBeLessThanOrEqual(181 - ROLL_OVERLAP_SECONDS);
-    // Nothing a listener could hear: the audio session is left exactly as it was.
-    expect(native.mode).not.toHaveBeenCalled();
-    expect(native.active).not.toHaveBeenCalled();
-    // From here the meter and Pause go to the new file.
-    recorder.pause();
-    expect(native.log.at(-1)).toBe("pause 2");
+  it("never starts once cancelled, and a cancel on its way really cancels the module's request", async () => {
+    const send = nativeSender(module), early = new AbortController();
+    early.abort();
+    await expect(send("u", "part-1.m4a", form, vi.fn(), early.signal, 1000)).rejects.toThrow();
+    expect(native.upload).not.toHaveBeenCalled();
+    const later = new AbortController(), sending = send("u", "part-1.m4a", form, vi.fn(), later.signal, 1000);
+    await tick();
+    later.abort();
+    await expect(sending).rejects.toMatchObject({ code: "cancelled" });
+    expect(native.cancelled).toEqual([native.upload.mock.calls[0][0]]);
   });
-  it("stopped short (Done, a call, Pause): the new file is deleted and the open one never noticed", async () => {
-    const { recorder, files } = await start();
-    let stop = false;
-    const rolling = recorder.roll!(() => stop);
-    await vi.advanceTimersByTimeAsync(100);
-    stop = true;
-    await vi.advanceTimersByTimeAsync(100);
-    expect(await rolling).toBeNull();
-    expect(native.log).not.toContain("stop 1");
-    expect(files.drop).toHaveBeenCalledWith("file:///cache/ExpoAudio/r2.m4a");
-    recorder.pause();
-    expect(native.log.at(-1)).toBe("pause 1");
+  it("reads the module's timeout as a timeout, which the API layer reports as one", async () => {
+    const sending = nativeSender(module)("u", "part-1.m4a", form, vi.fn(), new AbortController().signal, 1000);
+    native.fail(Object.assign(new Error("timeout"), { code: "timeout" }));
+    await expect(sending).rejects.toMatchObject({ name: "TimeoutError" });
   });
-  it("a new file that takes no sound in time is given up on, leaving the open one recording", async () => {
-    const { recorder, files } = await start();
-    native.speed.now = 0;
-    const rolling = recorder.roll!(() => false);
-    await vi.advanceTimersByTimeAsync(ROLL_START_MS + 100);
-    expect(await rolling).toBeNull();
-    expect(native.log).not.toContain("stop 1");
-    expect(files.drop).toHaveBeenCalledWith("file:///cache/ExpoAudio/r2.m4a");
+  it("gives each upload its own id, so cancelling one leaves another alone", async () => {
+    const send = nativeSender(module);
+    void send("u", "a", form, vi.fn(), new AbortController().signal, 1000).catch(() => undefined);
+    void send("u", "b", form, vi.fn(), new AbortController().signal, 1000).catch(() => undefined);
+    const [first, second] = native.upload.mock.calls.map((call) => call[0]);
+    expect(first).not.toBe(second);
   });
-  it("a file got ready for a roll that never came is deleted when she finishes", async () => {
-    const { recorder, files } = await start();
-    recorder.prepareNext!();
-    await vi.advanceTimersByTimeAsync(0);
-    await recorder.finish();
-    expect(native.log).toEqual(["new 2", "prepare 2", "stop 2", "release 2", "stop 1", "release 1"]);
-    expect(files.drop).toHaveBeenCalledWith("file:///cache/ExpoAudio/r2.m4a");
-  });
-  it("Pause lets go of a file got ready for a roll, which the system could otherwise start by itself", async () => {
-    const { recorder, files } = await start();
-    recorder.prepareNext!();
-    await vi.advanceTimersByTimeAsync(0);
-    recorder.pause();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(native.log).toEqual(["new 2", "prepare 2", "pause 1", "stop 2", "release 2"]);
-    expect(files.drop).toHaveBeenCalledWith("file:///cache/ExpoAudio/r2.m4a");
-  });
-  it("isn't offered on Android, where two recorders can't share the microphone", () => {
-    native.platform.OS = "android";
-    const recorder = nativeRecorder();
-    expect(recorder.roll).toBeUndefined();
-    expect(recorder.prepareNext).toBeUndefined();
+});
+
+describe("the ports", () => {
+  it("exist only where the module does: anywhere else there's no mic", () => {
+    const given = { transcribe: vi.fn(), online: () => true, current: () => true };
+    expect(nativePorts(given)).not.toBeNull();
+    native.present.on = false;
+    expect(nativePorts(given)).toBeNull();
   });
 });

@@ -42,7 +42,8 @@ const config: ExpoConfig = {
     icon: { light: "./assets/icon.png", dark: "./assets/icon-dark.png", tinted: "./assets/icon-tinted.png" },
   },
   // The calendar module's plugin applies by itself and would ask for these. The add-event sheet needs neither.
-  android: { package: "com.shimizutechnology.hafababy", allowBackup: false, predictiveBackGestureEnabled: true, blockedPermissions: ["android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR"] },
+  // RECORD_AUDIO: voice typing is iOS only (modules/hafa-baby-dictation).
+  android: { package: "com.shimizutechnology.hafababy", allowBackup: false, predictiveBackGestureEnabled: true, blockedPermissions: ["android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR", "android.permission.RECORD_AUDIO"] },
   web: { bundler: "metro", output: "single" },
   plugins: [
     "expo-router",
@@ -75,12 +76,11 @@ const config: ExpoConfig = {
       {
         photosPermission: "Choose a photo or video for your private library or journal.",
         cameraPermission: "Capture a photo for your private journal or saved source.",
-        // The picker never records sound; this is the same words as expo-audio's below, so whichever plugin runs last agrees.
+        // The picker never records sound. This is the iOS microphone string for voice typing in Ask
+        // (modules/hafa-baby-dictation); `false` here would delete it. Android blocks RECORD_AUDIO below: no mic there.
         microphonePermission: microphoneUse,
       },
     ],
-    // Voice typing in Ask. No background modes: a recording stops and is kept when she leaves the app (lib/dictation.ts).
-    ["expo-audio", { microphonePermission: microphoneUse, enableBackgroundPlayback: false, enableBackgroundRecording: false }],
     "expo-document-picker",
     "expo-sharing",
     "expo-notifications",

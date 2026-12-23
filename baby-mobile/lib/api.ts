@@ -159,7 +159,7 @@ export const askWorking = "ask_working";
 export const askFailedMessage = "Ask couldn’t answer just now. Try again in a minute.";
 const askWorkingError = (status: number) => new ApiError("Ask is still working on your question.", status, false, undefined, askWorking);
 /** Sends one file as multipart and answers with the raw reply. Throws on no connection; a `TimeoutError` when out of time. */
-export type DictationSender = (url: string, uri: string, form: { headers: Record<string, string>; parameters: Record<string, string> },
+export type DictationSender = (url: string, name: string, form: { headers: Record<string, string>; parameters: Record<string, string> },
   progress: (sent: number, total: number) => void, signal: AbortSignal, timeoutMs: number) => Promise<{ status: number; body: string; headers?: Record<string, string> }>;
 /** The dictation route's own codes (docs/hafa-baby/ROADMAP.md, "Voice typing in Ask"). Anything else is read by status. */
 const dictationCodes = new Set(["ai_consent_required", "dictation_unavailable", "dictation_too_long", "dictation_no_speech",
@@ -653,7 +653,7 @@ export function createBabyApi(
    * doesn't end it. The same `request_id` on a retry asks for the same words. Only the API's own codes pick a reason;
    * nothing it says is shown as is.
    */
-  async function dictate(take: { uri: string; requestId: string }, send: DictationSender,
+  async function dictate(take: { name: string; requestId: string }, send: DictationSender,
     options: { progress: (sent: number, total: number) => void; signal: AbortSignal; timeoutMs: number }) {
     check();
     const captured = epoch, reportSignIn = signInReporter();
@@ -669,7 +669,7 @@ export function createBabyApi(
       check(); assertLease(captured);
       if (token === null) { reportSignIn(true); throw new ApiError("Sign in again to continue.", 401); }
       if (options.signal.aborted) throw new ApiError("This request was let go.", 0, true);
-      return send(url, take.uri, {
+      return send(url, take.name, {
         headers: { Authorization: `Bearer ${token}`, "X-Baby-Client": String(spacesLive(known()) ? familyClient : babyClient) },
         parameters: { request_id: take.requestId },
       }, options.progress, options.signal, options.timeoutMs);

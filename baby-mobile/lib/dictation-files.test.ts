@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { holdFile, liveSessions, liveTakes, recover, saveSession, sweep, wipe, wipeCount, type DictationFs } from "./dictation-files";
+import { holdFile, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe, wipeCount, type DictationAudioFiles, type DictationFs } from "./dictation-files";
 import type { SavedSession } from "./dictation";
 
 const root = "file:///cache/";
-/** A cache directory in memory: paths are files, folders are prefixes. */
+/** The cache directory's session files in memory: paths are files, folders are prefixes. */
 function memoryFs(initial: Record<string, string> = {}) {
   const files = new Map(Object.entries(initial).map(([path, text]) => [root + path, text]));
   const fs: DictationFs = {
@@ -16,109 +16,124 @@ function memoryFs(initial: Record<string, string> = {}) {
       return names;
     },
     remove: async (uri) => { for (const key of [...files.keys()]) if (key === uri || (uri.endsWith("/") && key.startsWith(uri))) files.delete(key); },
-    exists: async (uri) => files.has(uri),
   };
-  return { fs, files, paths: () => [...files.keys()].map((key) => key.slice(root.length)).sort() };
+  const read = (id: string) => JSON.parse(files.get(`${root}dictation/${id}.json`) ?? "null") as SavedSession | null;
+  return { fs, files, read, sessions: () => [...files.keys()].map((key) => key.slice(root.length)).sort() };
 }
-const session = (id: string, takes: SavedSession["takes"], extra: Partial<SavedSession> = {}): string =>
-  JSON.stringify({ v: 1, id, owner: "owner-a", child: "juniper", takes, ...extra });
-const take = (name: string, finalized = true) => ({ requestId: `r-${name}`, uri: `ExpoAudio/${name}.m4a`, seconds: 30, finalized });
-beforeEach(() => { liveSessions.clear(); liveTakes().clear(); });
+/** The module's audio folder, as names. */
+function audioFolder(...names: string[]) {
+  const files = new Set(names), wiped = { count: 0 };
+  const audio: DictationAudioFiles = {
+    sweep: async (keep) => { for (const name of [...files]) if (!keep.includes(name)) files.delete(name); },
+    remove: async (names) => { names.forEach((name) => files.delete(name)); },
+    wipe: async () => { wiped.count++; files.clear(); },
+  };
+  return { audio, files, wiped };
+}
+const part = (letter: string) => `part-${letter.repeat(8)}-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
+const take = (letter: string, sequence: number) => ({ requestId: `r-${letter}`, name: part(letter), seconds: 180, sequence, continues: sequence > 1 });
+const session = (id: string, takes: SavedSession["takes"], extra: Partial<SavedSession> = {}) =>
+  JSON.stringify({ v: 2, id, owner: "owner-a", child: "juniper", takes, ...extra });
+
+beforeEach(async () => {
+  liveSessions.clear();
+  await wipe(null, null);
+});
 
 describe("on launch", () => {
-  it("deletes a take that was still recording (it can't be read) and remembers to say so, keeps finished ones, and clears strays", async () => {
+  it("marks a session that was still recording as cut off, keeps its finished parts, and clears strays and broken files", async () => {
     const m = memoryFs({
-      "dictation/s1.json": session("s1", [take("done"), take("cut", false)]),
-      "ExpoAudio/done.m4a": "audio", "ExpoAudio/cut.m4a": "audio", "ExpoAudio/stray.m4a": "audio", "Audio/android-stray.m4a": "audio",
+      "dictation/s1.json": session("s1", [take("A", 1), take("B", 2)], { recording: true }),
       "dictation/broken.json": "{not json",
+      "dictation/old.json": JSON.stringify({ v: 1, id: "old", owner: "owner-a", child: "juniper", takes: [{ uri: "ExpoAudio/x.m4a" }] }),
     });
-    await sweep(m.fs);
-    expect(m.paths()).toEqual(["ExpoAudio/done.m4a", "dictation/s1.json"]);
-    expect(JSON.parse(m.files.get(root + "dictation/s1.json")!)).toMatchObject({ lost: true, takes: [{ uri: "ExpoAudio/done.m4a" }] });
+    const a = audioFolder(part("A"), part("B"), part("C"), part("D"));
+    await sweep(m.fs, a.audio);
+    expect(m.sessions()).toEqual(["dictation/s1.json"]);
+    expect(m.read("s1")).toMatchObject({ lost: true, takes: [{ name: part("A") }, { name: part("B") }] });
+    expect(m.read("s1")?.recording).toBeUndefined();
+    expect([...a.files].sort()).toEqual([part("A"), part("B")]);
   });
-  it("drops a session whose files the system already cleared", async () => {
-    const m = memoryFs({ "dictation/s1.json": session("s1", [take("gone")]) });
-    await sweep(m.fs);
-    expect(m.paths()).toEqual([]);
-  });
-  it("never touches what a screen is recording right now", async () => {
-    const m = memoryFs({ "dictation/live.json": session("live", [take("now", false)]), "ExpoAudio/now.m4a": "audio", "ExpoAudio/starting.m4a": "audio" });
+
+  it("leaves a live screen's session and the parts it holds alone, and is safe to run again", async () => {
+    const m = memoryFs({ "dictation/live.json": session("live", [take("A", 1)], { recording: true }) });
+    const a = audioFolder(part("A"), part("B"));
     liveSessions.add("live");
-    holdFile(m.fs, root + "ExpoAudio/starting.m4a");
-    await sweep(m.fs);
-    expect(m.paths()).toEqual(["ExpoAudio/now.m4a", "ExpoAudio/starting.m4a", "dictation/live.json"]);
+    holdFile(part("B"));
+    await sweep(m.fs, a.audio);
+    await sweep(m.fs, a.audio);
+    expect(m.read("live")?.lost).toBeUndefined();
+    expect([...a.files].sort()).toEqual([part("A"), part("B")]);
+    releaseFile(part("B"));
+    expect(liveTakes().has(part("B"))).toBe(false);
+  });
+
+  it("refuses a session naming a file that isn't one of the module's parts", async () => {
+    const m = memoryFs({ "dictation/bad.json": session("bad", [{ ...take("A", 1), name: "../Documents/secret.m4a" }]) });
+    await sweep(m.fs, audioFolder().audio);
+    expect(m.sessions()).toEqual([]);
   });
 });
 
-describe("offered again", () => {
-  it("to the same account and child, with full file paths", async () => {
-    const m = memoryFs({ "dictation/s1.json": session("s1", [take("a")]), "ExpoAudio/a.m4a": "audio" });
-    const found = await recover(m.fs, "owner-a", "juniper");
+describe("offering it again", () => {
+  it("offers the same account and child's recording once, with the cut-off mark, and clears the mark on disk", async () => {
+    const m = memoryFs({ "dictation/s1.json": session("s1", [take("A", 1)], { lost: true }) }), a = audioFolder(part("A"));
+    const found = await recover(m.fs, a.audio, "owner-a", "juniper");
+    expect(found.offer).toMatchObject({ id: "s1", lost: true });
     expect(found.lost).toBe(false);
-    expect(found.offer).toMatchObject({ id: "s1", takes: [{ requestId: "r-a", uri: root + "ExpoAudio/a.m4a", finalized: true }] });
+    expect(m.read("s1")?.lost).toBeUndefined();
+    expect(a.files.has(part("A"))).toBe(true);
   });
-  it.each([["another account", "owner-b", "juniper"], ["another child", "owner-a", "other-child"], ["no child chosen", "owner-a", null]] as const)(
-    "never to %s: it's deleted", async (_name, owner, child) => {
-      const m = memoryFs({ "dictation/s1.json": session("s1", [take("a")]), "ExpoAudio/a.m4a": "audio" });
-      const found = await recover(m.fs, owner, child);
-      expect(found.offer).toBeNull();
-      expect(m.paths()).toEqual([]);
-    });
-  it("says a cut-off recording was lost once, to its own account only", async () => {
-    const m = memoryFs({ "dictation/s1.json": session("s1", [take("cut", false)]), "ExpoAudio/cut.m4a": "audio" });
-    expect(await recover(m.fs, "owner-a", "juniper")).toEqual({ offer: null, lost: true });
-    expect(await recover(m.fs, "owner-a", "juniper")).toEqual({ offer: null, lost: false });
-    expect(m.paths()).toEqual([]);
-  });
-  it("killed after three rolled parts: the finished parts are offered in order, marked that the end may be missing", async () => {
-    const part = (name: string, finalized = true) => ({ ...take(name, finalized), continues: name !== "p1" });
+
+  it("deletes another account's or another child's recording and never offers it", async () => {
     const m = memoryFs({
-      "dictation/s1.json": session("s1", [{ ...take("p1") }, part("p2"), part("p3"), part("p4", false)]),
-      "ExpoAudio/p1.m4a": "audio", "ExpoAudio/p2.m4a": "audio", "ExpoAudio/p3.m4a": "audio", "ExpoAudio/p4.m4a": "half-written",
+      "dictation/other.json": session("other", [take("A", 1)], { owner: "owner-b" }),
+      "dictation/sibling.json": session("sibling", [take("B", 1)], { child: "another-child" }),
     });
-    const found = await recover(m.fs, "owner-a", "juniper");
-    // Not the "couldn't be kept" notice: something was kept, and the offer itself says the end may be missing.
-    expect(found.lost).toBe(false);
-    expect(found.offer?.lost).toBe(true);
-    expect(found.offer?.takes.map((item) => [item.requestId, item.continues ?? false])).toEqual([["r-p1", false], ["r-p2", true], ["r-p3", true]]);
-    expect(m.paths()).not.toContain("ExpoAudio/p4.m4a");
-    // Said once: the next screen gets the same parts without the mark.
-    expect((await recover(m.fs, "owner-a", "juniper")).offer?.lost).toBeUndefined();
+    const a = audioFolder(part("A"), part("B"));
+    const found = await recover(m.fs, a.audio, "owner-a", "juniper");
+    expect(found.offer).toBeNull();
+    expect(m.sessions()).toEqual([]);
+    expect(a.files.size).toBe(0);
   });
-  it("keeps the rolled-on mark, and nothing else new, when saving", async () => {
-    const m = memoryFs();
-    await saveSession(m.fs, { v: 1, id: "s1", owner: "owner-a", child: null, takes: [
-      { requestId: "r1", uri: root + "ExpoAudio/a.m4a", seconds: 180, finalized: true },
-      { requestId: "r2", uri: root + "ExpoAudio/b.m4a", seconds: 4, finalized: false, continues: true }] }, wipeCount());
-    expect(JSON.parse(m.files.get(root + "dictation/s1.json")!).takes).toEqual([
-      { requestId: "r1", uri: "ExpoAudio/a.m4a", seconds: 180, finalized: true },
-      { requestId: "r2", uri: "ExpoAudio/b.m4a", seconds: 4, finalized: false, continues: true }]);
-  });
-  it("leaves a session held by a live screen alone", async () => {
-    const m = memoryFs({ "dictation/s1.json": session("s1", [take("a")]), "ExpoAudio/a.m4a": "audio" });
-    liveSessions.add("s1");
-    expect((await recover(m.fs, "owner-b", "juniper")).offer).toBeNull();
-    expect(m.paths()).toContain("ExpoAudio/a.m4a");
+
+  it("says once that a recording was cut off before any of it was kept", async () => {
+    const m = memoryFs({ "dictation/s1.json": session("s1", [], { recording: true }) }), a = audioFolder();
+    await sweep(m.fs, a.audio);
+    expect(await recover(m.fs, a.audio, "owner-a", "juniper")).toEqual({ offer: null, lost: true });
+    expect(await recover(m.fs, a.audio, "owner-a", "juniper")).toEqual({ offer: null, lost: false });
   });
 });
 
-describe("saving and signing out", () => {
-  it("stores paths relative to the cache, since the app's folder can move between updates", async () => {
+describe("saving", () => {
+  const live = (extra: Partial<SavedSession> = {}): SavedSession => ({ v: 2, id: "s1", owner: "owner-a", child: "juniper", takes: [take("A", 1)], ...extra });
+
+  it("keeps named fields only, never words", async () => {
     const m = memoryFs();
-    await saveSession(m.fs, { v: 1, id: "s1", owner: "owner-a", child: null, takes: [{ requestId: "r", uri: root + "ExpoAudio/a.m4a", seconds: 3, finalized: true }] }, wipeCount());
-    expect(JSON.parse(m.files.get(root + "dictation/s1.json")!).takes[0].uri).toBe("ExpoAudio/a.m4a");
+    await saveSession(m.fs, { ...live({ recording: true }), takes: [{ ...take("A", 1), text: "what she said" } as SavedSession["takes"][number]] }, wipeCount());
+    const text = m.files.get(`${root}dictation/s1.json`)!;
+    expect(text).not.toMatch(/what she said/);
+    expect(JSON.parse(text)).toEqual({ v: 2, id: "s1", owner: "owner-a", child: "juniper", recording: true, takes: [take("A", 1)] });
   });
-  it("sign-out deletes every recording and session, and a screen saving afterwards keeps nothing", async () => {
-    const m = memoryFs({ "dictation/s1.json": session("s1", [take("a")]), "ExpoAudio/a.m4a": "audio", "Audio/b.m4a": "audio" });
-    const before = wipeCount();
-    await wipe(m.fs);
-    expect(m.paths()).toEqual([]);
-    await saveSession(m.fs, { v: 1, id: "late", owner: "owner-a", child: null, takes: [{ requestId: "r", uri: root + "ExpoAudio/c.m4a", seconds: 3, finalized: true }] }, before);
-    expect(m.paths()).toEqual([]);
+
+  it("saves nothing once she has signed out, even a save already on its way", async () => {
+    const m = memoryFs(), started = wipeCount();
+    await wipe(m.fs, null);
+    await saveSession(m.fs, live(), started);
+    expect(m.sessions()).toEqual([]);
+    const slow = memoryFs(), before = wipeCount(), write = slow.fs.write;
+    slow.fs.write = async (uri, text) => { await write(uri, text); await wipe(null, null); };
+    await saveSession(slow.fs, live(), before);
+    expect(slow.sessions()).toEqual([]);
   });
-  it("holds no words: only request IDs, files and lengths", async () => {
-    const m = memoryFs();
-    await saveSession(m.fs, { v: 1, id: "s1", owner: "owner-a", child: "juniper", takes: [{ requestId: "r", uri: root + "ExpoAudio/a.m4a", seconds: 3, finalized: true, text: "private words" } as never] }, wipeCount());
-    expect(m.files.get(root + "dictation/s1.json")).not.toContain("private words");
+
+  it("signing out deletes every recording and session, whoever's, and lets go of every held part", async () => {
+    const m = memoryFs({ "dictation/s1.json": session("s1", [take("A", 1)]), "dictation/s2.json": session("s2", [take("B", 1)], { owner: "owner-b" }) });
+    const a = audioFolder(part("A"), part("B"));
+    holdFile(part("A"));
+    await wipe(m.fs, a.audio);
+    expect(m.sessions()).toEqual([]);
+    expect(a.wiped.count).toBe(1);
+    expect(liveTakes().size).toBe(0);
   });
 });

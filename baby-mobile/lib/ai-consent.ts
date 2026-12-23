@@ -1,30 +1,36 @@
-import { Alert } from "react-native";
+import { Alert, Platform } from "react-native";
 import type { useBaby } from "./context";
 import type { Bootstrap } from "./models";
 
 export const AI_CONSENT_TITLE = "Allow optional AI processing?";
-/** The one sentence about the mic, said the same way in consent, Privacy and at the first mic tap. */
+/** What happens to a recording, said the same way in consent, Privacy and at the first mic tap. */
 export const DICTATION_LINE =
-  "When you use the mic in Ask, your recording is sent to OpenAI to turn it into text, and Håfa Baby doesn't keep the recording. ";
+  "When you use the mic in Ask, your recording is sent to OpenAI in parts as you talk, to turn it into text. Cancel " +
+  "stops what hasn't gone yet but can't call back what has. Håfa Baby doesn't keep the recording. ";
 export const AI_CONSENT_BODY =
   "When you process a post, OpenAI receives its text, images, audio or sampled video frames. " +
   "When you use Ask, OpenAI receives your question, relevant Baby records and recent conversation. " +
-  DICTATION_LINE +
   "Recipes and Workouts data are not included. You can turn this off at any time in Settings.";
 
 /** While the new Ask is on. Everyone reads this before their questions go to it. */
 export const ASK_CONSENT_BODY =
   "When you process a post, OpenAI receives its text, images, audio or sampled video frames. " +
   "When you use Ask, OpenAI receives your question, the Baby records Ask looks up to answer it, and recent conversation. " +
-  DICTATION_LINE +
   "When Ask searches the web, a search query made only from your question is sent to OpenAI's web search. " +
   "Personal or sensitive details in your question may remain in that query, even after filtering. " +
   "If you share a family space, every parent's Ask can use what's shared there. Your private journal goes only to your own Ask. " +
   "Recipes and Workouts data are not included. You can turn this off at any time in Settings.";
 export const ASK_UPDATE_TITLE = "Ask can now do more";
 
+/** Only where the mic is offered: an iPhone, with dictation on. Everywhere else consent reads as before. */
+export const micOffered = (bootstrap: Bootstrap | null | undefined) =>
+  Platform.OS === "ios" && !!bootstrap?.ai_available && bootstrap.dictation?.available === true;
+/** A consent body, with the mic's sentence before the closing lines when the mic is offered. */
+export function withMic(body: string, bootstrap: Bootstrap | null | undefined) {
+  return micOffered(bootstrap) ? body.replace("Recipes and Workouts", `${DICTATION_LINE}Recipes and Workouts`) : body;
+}
 export function consentCopy(bootstrap: Bootstrap | null | undefined) {
-  return bootstrap?.ask_consent_version ? ASK_CONSENT_BODY : AI_CONSENT_BODY;
+  return withMic(bootstrap?.ask_consent_version ? ASK_CONSENT_BODY : AI_CONSENT_BODY, bootstrap);
 }
 
 /** AI is on, but this person hasn't seen what the new Ask does. They stay on the old Ask until they have. */
@@ -66,16 +72,16 @@ export async function ensureAiConsent(b: ReturnType<typeof useBaby>) {
 
 /** Show what changed; on "Allow processing", record that this person saw this version. */
 export async function acknowledgeAsk(b: ReturnType<typeof useBaby>) {
-  if (!(await confirmAiConsent(ASK_CONSENT_BODY, ASK_UPDATE_TITLE))) return false;
+  if (!(await confirmAiConsent(withMic(ASK_CONSENT_BODY, b.state.bootstrap), ASK_UPDATE_TITLE))) return false;
   await enableAiConsent(b);
   return true;
 }
 
 export const DICTATION_NOTICE_TITLE = "Talk instead of typing";
 export const DICTATION_NOTICE_BODY =
-  "Your recording is sent to OpenAI to turn it into text. Håfa Baby doesn't keep the recording: it's deleted from this phone " +
-  "once your words are in the question box. A long recording is sent in parts while you talk, so it's quicker when " +
-  "you finish. You can read and change your words before you send.";
+  "Your recording is sent to OpenAI in parts while you talk, to turn it into text, so your words are ready soon after you " +
+  "finish. Cancel stops what hasn't gone yet, but it can't call back parts already sent. Håfa Baby doesn't keep the " +
+  "recording: it's deleted from this phone once your words are in the question box. You can read and change them before you send.";
 /** Resolves true on Continue. Shown once per phone to someone who agreed to AI before the mic existed. */
 export function confirmDictation(): Promise<boolean> {
   return new Promise((resolve) =>

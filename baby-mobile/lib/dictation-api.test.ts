@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, askTooLargeMessage, createBabyApi, retryAfterSeconds, type DictationSender } from "./api";
 
-const take = { uri: "file:///cache/ExpoAudio/a.m4a", requestId: "3f2b0d6e-1c1a-4c47-9d5b-0a6f2a3c9e10" };
+const take = { name: "part-3F2B0D6E-1C1A-4C47-9D5B-0A6F2A3C9E10.m4a", requestId: "3f2b0d6e-1c1a-4c47-9d5b-0a6f2a3c9e10" };
 const options = () => ({ progress: vi.fn(), signal: new AbortController().signal, timeoutMs: 120000 });
 function setup(replies: ({ status: number; body: unknown; headers?: Record<string, string> } | Error)[], token: () => Promise<string | null> = async () => "token") {
   const send = vi.fn<DictationSender>(async () => {
@@ -18,9 +18,9 @@ describe("POST /dictation", () => {
     const { api, send } = setup([{ status: 200, body: { request_id: take.requestId, text: "All of it, never cut." } }]);
     const progress = vi.fn();
     await expect(api.dictate(take, send, { ...options(), progress })).resolves.toEqual({ text: "All of it, never cut." });
-    const [url, uri, form, sentProgress, , timeout] = send.mock.calls[0];
+    const [url, name, form, sentProgress, , timeout] = send.mock.calls[0];
     expect(url).toBe("https://service.example/api/v1/baby/dictation");
-    expect(uri).toBe(take.uri);
+    expect(name).toBe(take.name);
     expect(form.parameters).toEqual({ request_id: take.requestId });
     expect(form.headers.Authorization).toBe("Bearer token");
     expect(form.headers["X-Baby-Client"]).toBeDefined();
