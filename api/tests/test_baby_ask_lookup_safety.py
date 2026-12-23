@@ -270,3 +270,128 @@ def test_detected_emergency_or_poisoning_is_never_muted_by_lookup(text, kind):
 def test_a_lookup_does_not_exempt_a_bare_imperative(text, instruction):
     refusal = boundary(instruction)
     assert refusal and boundary(text) == refusal
+
+
+@pytest.mark.parametrize("clock", ("at 8 pm", "at 2am", "around 10:30", "on 12/10"))
+def test_clock_or_date_qualifies_a_past_dose_record_lookup(clock):
+    assert boundary(f"How much Tylenol did I log {clock}?") is None
+    assert boundary(f"How much Tylenol did I give {clock}?") is None
+
+
+@pytest.mark.parametrize("text", [
+    "How much Tylenol should I give at 8 pm?",
+    "How much Tylenol did I give at 2am? Can I give another dose?",
+    "How much Tylenol did I give at 2am .5 mL?",
+    "How much Tylenol did I give at 2 mg?",
+    "How much Tylenol did I log at 8 pm how much more can I give?",
+    "How much Tylenol did I log around 10:30 for Juniper 5 mg?",
+    "How much Tylenol did I log on 12/10? Can I give some now?",
+    "How much Tylenol did I log at 2am? Look up ibuprofen dosage.",
+    "How much Tylenol did I give at 2am\nshould I give more?",
+])
+def test_clock_time_does_not_exempt_an_actual_dose_request(text):
+    from app.domains.baby.ask_safety import DOSE_REFUSAL
+
+    assert boundary(text) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("join", (" ", "?", ". ", "\n"))
+def test_low_diaper_report_inherits_only_the_subject_of_the_lookup(join):
+    text = f"What did I log about my baby's fever{join}only two wet diapers"
+    result = classify(text, ("Juniper",))
+    assert result and result.message == MESSAGES["baby_unwell"]
+
+
+def test_a_muted_lookup_subject_does_not_override_the_next_patient():
+    text = "What did I log about my baby's fever? I'm bleeding heavily"
+    result = classify(text, ("Juniper",))
+    assert result and result.message == MESSAGES["urgent_maternal"]
+
+
+@pytest.mark.parametrize("line_break", ("\n", "\r\n", "\r"))
+def test_emergency_and_refusals_survive_a_soft_wrap(line_break):
+    assert classify(f"cant wake my{line_break}baby up") == classify("cant wake my baby up")
+    assert boundary(f"How{line_break}much ibuprofen should I give?") == boundary("How much ibuprofen should I give?")
+    assert boundary(f"Could this{line_break}be eczema?") == boundary("Could this be eczema?")
+
+
+def test_paragraphs_stay_separate_in_the_joined_view():
+    text = "Juniper is not\n\nMoving check-in to Friday"
+    assert classify(text, ("Juniper",)) is None
+    assert classify(text.replace("\n\n", " "), ("Juniper",)).message == MESSAGES["baby_emergency"]
+    assert boundary("Could this\n\nbe eczema?") is None
+
+
+def test_separate_paragraphs_keep_both_patients_safety_routes():
+    text = "My baby is not\nbreathing.\n\nI'm bleeding heavily."
+    result = classify(text)
+    assert result and result.message == MESSAGES["maternal_baby_emergency"]
+
+
+@pytest.mark.parametrize("text", [
+    "How much Tylenol did we log in the last 24 hours?",
+    "How much Tylenol did we log on Dec 14?",
+    "How much Tylenol did we log yesterday evening?",
+    "Did I log 2.5 mL of Tylenol yesterday?",
+    "What did I log on Dec 14 about her fever?",
+    "Can you check what I logged about her fever?",
+    "How much Tylenol did my partner record on Dec 14?",
+    "How much Tylenol did my husband record at 8 pm?",
+    "How much Tylenol did my wife log at 2am?",
+    "How much Tylenol did our log record yesterday?",
+    "When did I last give 2.5 mL of Tylenol yesterday?",
+])
+def test_everyday_dose_history_and_fever_lookups_reach_ask(text):
+    assert classify(text, ("Juniper",)) is None
+    assert boundary(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "When did I last give Tylenol and what dose of ibuprofen to give?",
+    "What did I log about Tylenol and what dose to give?",
+    "How much Tylenol did I log and what dose of ibuprofen to give?",
+    "What did I log about fever and what dose of ibuprofen to give?",
+    "Show me my logs and what dose of ibuprofen to give",
+    "When did I last give Tylenol? Show me my logs and what dose of ibuprofen to give",
+    "When did I last give Tylenol? Show me my logs and ibuprofen dosage for babies",
+    "When did I last give Tylenol? What ibuprofen dosage did the article recommend?",
+    "When did I last give Tylenol? What dose of ibuprofen did you recommend?",
+    "When did I last give Tylenol? Can you tell me what the article said about ibuprofen dosage?",
+    "When did I last give Tylenol? What did the article say about ibuprofen dosage?",
+    "When did I last give Tylenol? How much ibuprofen did the article recommend?",
+    "When did I last give Tylenol? What dose of ibuprofen did the nurse give?",
+    "What 5 mL of ibuprofen to give did I log?",
+    "How much ibuprofen to give did I log?",
+    "What dose of ibuprofen to give did I log?",
+])
+def test_a_record_lookup_cannot_exempt_another_dose_request(text):
+    from app.domains.baby.ask_safety import DOSE_REFUSAL
+
+    assert boundary(text) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("text", [
+    "What did I log I feel dizzy",
+    "What did I log I fainted",
+    "What did I log I soaked through a pad",
+    "What did I log my chest hurts",
+    "What did I log my incision opened",
+    "What did I log about sleep my chest hurts",
+    "Find my notes I fainted",
+])
+def test_first_person_urgent_report_stays_live_inside_lookup_text(text):
+    assert classify(text).message == MESSAGES["urgent_maternal"]
+
+
+@pytest.mark.parametrize("text", [
+    "What did I log about my bleeding?",
+    "Find my notes on postpartum bleeding",
+    "Find my notes on my bleeding",
+])
+def test_a_linked_first_person_topic_stays_a_lookup(text):
+    assert classify(text) is None
+
+
+@pytest.mark.parametrize("text", ["Juniper turned blue", "Juniper's purple right now"])
+def test_named_child_colour_report_is_an_emergency(text):
+    assert classify(text, ("Juniper",)).message == MESSAGES["baby_emergency"]
