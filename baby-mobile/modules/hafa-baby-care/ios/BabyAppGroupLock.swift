@@ -46,6 +46,7 @@ final class BabyLockProtection: @unchecked Sendable {
   func setForeground(_ foreground: Bool) {
     let request = mutex.withLock {
       self.foreground = foreground
+      if foreground { (retryAfter, lastExpiry) = (nil, nil) }
       return reserveActivity(needed: !foreground && users > 0)
     }
     request?()

@@ -252,6 +252,28 @@ struct BabyCareSharedTests {
           try check(callback.released.wait(timeout: .now()) == .success
                     && callback.released.wait(timeout: .now()) == .timedOut, "inline expiry returns the grant once")
         }
+        protection.setForeground(true)
+        try BabyAppGroupLock.withLock(lock, protection: protection) {
+          try check(callback.count == 1, "opening the app doesn't request an assertion")
+          protection.setForeground(false)
+          try check(callback.count == 2, "opening and immediately locking the app resets the expiry cooldown")
+        }
+      }
+    }
+    do {
+      let callback = LockCallback()
+      let protection = BabyLockProtection { grant, expire in
+        callback.install(expire)
+        grant {}
+      }
+      try BabyAppGroupLock.withLock(lock, protection: protection) {}
+      callback.expire()
+      protection.setForeground(true)
+      protection.setForeground(false)
+      try BabyAppGroupLock.withLock(lock, protection: protection) {}
+      callback.expire()
+      try BabyAppGroupLock.withLock(lock, protection: protection) {
+        try check(callback.count == 3, "an expiry after opening the app doesn't count as a repeat of the old expiry")
       }
     }
     do {
@@ -340,18 +362,31 @@ struct BabyCareSharedTests {
         }
       }
 
-      try writer.configure(token: second, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
-      observing.afterRead = {
+      var fresh = try writer.decodeSnapshot(snapshot)
+      fresh.asOf = "2026-01-01T00:01:00Z"
+      let refresh = try encoder.encode(fresh)
+      for fetched in [false, true] {
+        try writer.configure(token: second, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
+        let session = try writer.state().session!
+        var drawn: BabyCareSnapshot?
+        observing.afterRead = {
+          do {
+            try interrupted.dropSession(owner: "fixture-owner")
+            fatalError("fixture failed to interrupt session retirement")
+          } catch BabyCareError.unprotected {} catch { fatalError("unexpected drop error: \(error)") }
+          observing.afterRead = {
+            // WidgetKit may request a timeline while a writer waits for Keychain.
+            if lockIsFree(lock) { drawn = try! writer.timelineInput().state.snapshot }
+          }
+        }
         do {
-          try interrupted.dropSession(owner: "fixture-owner")
-          fatalError("fixture failed to interrupt session retirement")
-        } catch BabyCareError.unprotected {} catch { fatalError("unexpected drop error: \(error)") }
+          if fetched { try store.publishFetched(refresh, identity: session.identity, tokenVersion: session.tokenVersion) }
+          else { try store.publish(refresh, owner: "fixture-owner", installation: "fixture-installation") }
+          fatalError("stale publication used the credential deleted by a partial session drop")
+        } catch BabyCareError.wrongBinding {}
+        try check(backing.read() == nil, "partial session retirement deleted the credential, leaving the compared state unchanged")
+        try check(drawn?.asOf != fresh.asOf, "the timeline cannot draw a new snapshot written with a deleted token")
       }
-      do {
-        try store.publish(snapshot, owner: "fixture-owner", installation: "fixture-installation")
-        fatalError("stale publication used the credential deleted by a partial session drop")
-      } catch BabyCareError.wrongBinding {}
-      try check(backing.read() == nil, "partial session retirement deleted the credential, leaving the compared state unchanged")
 
       try writer.configure(token: second, apiBaseURL: "https://example.test", snapshot: snapshot, owner: "fixture-owner", installation: "fixture-installation")
       observing.afterRead = { _ = try! writer.clearSession() }
