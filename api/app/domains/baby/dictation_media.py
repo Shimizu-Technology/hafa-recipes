@@ -5,14 +5,16 @@ import math
 import re
 
 from app.domains.baby import media
-from app.domains.baby.budget import DICTATION_MAX_BYTES, DICTATION_MAX_SECONDS
+from app.domains.baby.budget import DICTATION_MAX_BYTES
 
 _STATS = re.compile(rb"^\[Parsed_astats_\d+ @ 0x[\da-f]+\] (Peak level dB|Number of samples): ([^\r\n]+)$", re.M)
 
 
 def duration_tolerance(sample_rate):
     """Allow Apple AAC priming and frame padding, in seconds."""
-    return max(0.25, 4096 / sample_rate)
+    if sample_rate not in media.MONO_AAC_SAMPLE_RATES:
+        raise ValueError("Unsupported AAC sample rate")
+    return min(0.55, max(0.25, 4096 / sample_rate))
 
 
 def audio_stats(output, sample_rate):
@@ -23,18 +25,31 @@ def audio_stats(output, sample_rate):
     return samples / sample_rate, peak <= -90
 
 
-async def clean_audio(source, output, sample_rate, seconds):
-    # The first output copies AAC packets and drops metadata, chapters and unused container bytes.
-    # The second only measures decoded samples, even when the container's reported duration is wrong.
-    limit = str(min(seconds + 1, DICTATION_MAX_SECONDS + 1))
-    stats = await media.command(
+_FFMPEG = [
+    "-n", "10", "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-xerror",
+    "-protocol_whitelist", "file,pipe", *media.MOV_INPUT, "-threads", "1",
+]
+
+
+async def clean_audio(source, output):
+    await media.command(
         "nice", [
-            "-n", "10", "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-xerror", "-filter_threads", "1",
-            "-protocol_whitelist", "file,pipe", *media.MOV_INPUT, "-threads", "1", "-i", str(source),
+            *_FFMPEG, "-i", str(source),
             "-map", "0:a:0", "-c:a", "copy", "-map_metadata", "-1", "-map_metadata:s:a", "-1",
             "-map_chapters", "-1", "-fs", str(DICTATION_MAX_BYTES + 65_536), "-y", str(output),
-            "-map", "0:a:0", "-af", "astats=measure_perchannel=none:measure_overall=Peak_level+Number_of_samples",
-            "-t", limit, "-f", "null", "-",
+        ], timeout=10,
+    )
+
+
+async def inspect_audio(path, sample_rate):
+    # Decode the entire outgoing file with a fixed analysis rate. The counted
+    # samples can't inherit the upload's duration declaration or truncate at it.
+    stats = await media.command(
+        "nice", [
+            *_FFMPEG, "-filter_threads", "1", "-reinit_filter", "0", "-i", str(path),
+            "-map", "0:a:0",
+            "-af", f"aresample={sample_rate},astats=measure_perchannel=none:measure_overall=Peak_level+Number_of_samples",
+            "-f", "null", "-",
         ], timeout=30, diagnostics=True,
     )
     return await asyncio.to_thread(audio_stats, stats, sample_rate)

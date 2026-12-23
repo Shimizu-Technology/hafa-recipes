@@ -1,10 +1,12 @@
 """Synthetic dictation and its privacy, admission and cancellation boundaries."""
 
 import asyncio
+import json
 import os
 import shutil
 import tempfile
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -101,12 +103,16 @@ async def api(baby_api, tmp_path, monkeypatch):
     async def probe(path, **kwargs):
         return (15 if path.read_bytes().endswith(b"short") else test.duration), 48_000
 
-    async def clean(path, output, rate, duration):
+    async def clean(path, output):
         output.write_bytes(path.read_bytes())
+
+    async def inspect(path, rate):
+        duration, _ = await probe(path)
         return duration, test.silent
 
     monkeypatch.setattr(media, "probe", probe)
     monkeypatch.setattr(dictation_media, "clean_audio", clean)
+    monkeypatch.setattr(dictation_media, "inspect_audio", inspect)
     monkeypatch.setattr(dictation, "_media_slot", asyncio.Semaphore(1))
     monkeypatch.setattr(cache, "_ended_sessions", cache.OrderedDict())
     for owner in ("owner", "other"):
@@ -485,7 +491,7 @@ def test_startup_sweep_removes_only_old_marked_recordings(tmp_path, monkeypatch)
     assert not live.exists()
 
 
-async def test_periodic_sweep_catches_recording_left_by_quick_restart(tmp_path, monkeypatch):
+async def test_periodic_sweep_catches_recording_left_by_quick_restart(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(dictation.tempfile, "tempdir", str(tmp_path))
     path = Path(tempfile.mkdtemp(prefix=dictation.TEMP_PREFIX))
     (path / dictation.TEMP_MARKER).touch()
@@ -493,10 +499,46 @@ async def test_periodic_sweep_catches_recording_left_by_quick_restart(tmp_path, 
     assert path.exists()
     stamp = time.time() - dictation.REQUEST_SECONDS - 61
     os.utime(path, (stamp, stamp))
+    sweep = dictation.sweep_stale_recordings
+    attempts = iter((False, True))
+
+    def flaky_sweep():
+        if not next(attempts):
+            raise RuntimeError("private fixture path")
+        sweep()
+
+    monkeypatch.setattr(dictation, "sweep_stale_recordings", flaky_sweep)
     monkeypatch.setattr(dictation.asyncio, "sleep", AsyncMock(side_effect=[None, asyncio.CancelledError()]))
     with pytest.raises(asyncio.CancelledError):
         await dictation.sweep_recordings_periodically()
     assert not path.exists()
+    assert caplog.messages == ["baby_dictation_sweep_failed"]
+
+
+async def test_shutdown_stops_workers_after_failed_startup(monkeypatch):
+    from app import main
+    from app.domains.workouts import budget_authority
+
+    async def startup_failure():
+        raise RuntimeError("synthetic startup failure")
+
+    monkeypatch.delattr(main.app.state, "dictation_sweep", raising=False)
+    monkeypatch.setattr(main, "verify_database_invariants", startup_failure)
+    workers = (
+        main.baby_live_activity_worker, main.baby_push_worker, main.workout_import_worker,
+        main.cover_job_worker, main.deletion_cleanup_worker, main.job_worker,
+    )
+    for worker in workers:
+        monkeypatch.setattr(worker, "stop", AsyncMock())
+    monkeypatch.setattr(main, "stop_baby_worker", AsyncMock())
+    monkeypatch.setattr(budget_authority, "dispose_budget_authorities", AsyncMock())
+    with pytest.raises(RuntimeError, match="synthetic startup failure"):
+        await main.startup()
+    await main.shutdown()
+    for worker in workers:
+        worker.stop.assert_awaited_once()
+    main.stop_baby_worker.assert_awaited_once()
+    budget_authority.dispose_budget_authorities.assert_awaited_once()
 
 
 async def test_disconnect_cancels_pending_work():
@@ -545,7 +587,7 @@ async def test_whole_part_preserves_text_that_would_have_collided_at_a_seam(tmp_
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="Requires ffmpeg")
-@pytest.mark.parametrize("sample", ((330, False), (2, True), (601, False)))
+@pytest.mark.parametrize("sample", ((330, False), (2, True), (600, False), (601, False)))
 async def test_real_audio_duration_silence_and_metadata(tmp_path, sample):
     seconds, silent = sample
     source, cleaned = tmp_path / "recording.m4a", tmp_path / "clean.m4a"
@@ -866,6 +908,7 @@ async def test_disconnect_releases_unused_hold_and_same_part_retries(api, monkey
 async def test_timeout_scales_and_does_not_repeat_unknown_call(tmp_path, monkeypatch):
     assert dictation.attempt_seconds(15) < dictation.attempt_seconds(330) < dictation.attempt_seconds(600)
     assert dictation.attempt_seconds(330) == 91
+    assert dictation.provider_seconds(600) - dictation.attempt_seconds(600) > provider.BOOKKEEPING_SECONDS
     monkeypatch.setattr(dictation, "attempt_seconds", lambda _: 0.02)
     upstream = AsyncMock()
 
@@ -934,7 +977,8 @@ async def test_account_cache_clear_cannot_reopen_signed_out_session(api, erase):
 
 
 @integration.pytestmark
-async def test_fallback_gate_oserror_returns_503(api, monkeypatch):
+@pytest.mark.parametrize("stalls", (False, True))
+async def test_fallback_gate_failure_returns_503(api, monkeypatch, stalls):
     await consent(api)
     original = provider.BabyProvider.admitted
 
@@ -945,18 +989,82 @@ async def test_fallback_gate_oserror_returns_503(api, monkeypatch):
     monkeypatch.setattr(provider.BabyProvider, "admitted", fail_at_send)
     original_gate_session = api.api.sessions
     call_count = 0
+    closed = asyncio.Event()
+
+    @asynccontextmanager
+    async def stalled_session():
+        try:
+            await asyncio.Future()
+            yield
+        finally:
+            closed.set()
 
     def session():
         nonlocal call_count
         call_count += 1
         if call_count == 4:
+            if stalls:
+                return stalled_session()
             raise OSError("synthetic socket failure")
         return original_gate_session()
 
     monkeypatch.setattr("app.db.database.AsyncSessionLocal", session)
     receipt = AsyncMock()
     monkeypatch.setattr("app.ai_governance.record_ai_invocation", receipt)
-    response = await post(api)
+    monkeypatch.setattr(dictation, "FALLBACK_GATE_SECONDS", 0.02)
+    response = await asyncio.wait_for(post(api), 3)
     assert response.status_code == 503 and response.json()["detail"]["code"] == "dictation_unavailable"
+    assert not dictation._owners
+    assert closed.is_set() == stalls
     assert call_count == 4 and await charges(api) == []
     receipt.assert_not_awaited()
+
+
+@pytest.mark.parametrize("rate", (0, 50, 100, 200, 1000, 96000, 10**9))
+async def test_mono_aac_rejects_unsupported_probe_rates(monkeypatch, rate):
+    output = {"format": {"duration": "5.0"}, "streams": [{
+        "codec_type": "audio", "codec_name": "aac", "channels": 1,
+        "duration": "5.0", "sample_rate": str(rate),
+    }]}
+    monkeypatch.setattr(media, "command", AsyncMock(return_value=json.dumps(output).encode()))
+    with pytest.raises(ValueError):
+        await media.probe("fixture.m4a", mono_aac=True)
+    with pytest.raises(ValueError):
+        dictation_media.duration_tolerance(rate)
+
+
+@pytest.mark.parametrize(("clean_declared", "decoded", "status"), [
+    (5, 650, 413), (650, 650, 413), (5, 2.5, 422), (8, 5, 422),
+])
+async def test_prepare_rejects_a_clean_copy_with_a_different_duration(
+    tmp_path, monkeypatch, clean_declared, decoded, status,
+):
+    source, cleaned = tmp_path / "upload.m4a", tmp_path / "clean.m4a"
+    source.write_bytes(M4A)
+
+    async def remux(_, output):
+        output.write_bytes(M4A)
+
+    monkeypatch.setattr(dictation_media, "clean_audio", remux)
+    monkeypatch.setattr(media, "probe", AsyncMock(side_effect=[(5, 8000), (clean_declared, 8000)]))
+    inspect = AsyncMock(return_value=(decoded, False))
+    monkeypatch.setattr(dictation_media, "inspect_audio", inspect)
+    with pytest.raises(HTTPException) as rejected:
+        await dictation.prepare(source, cleaned)
+    assert rejected.value.status_code == status
+    if clean_declared <= 600:
+        inspect.assert_awaited_once_with(cleaned, 8000)
+
+
+async def test_expired_result_cannot_conflict_before_its_timer_runs(monkeypatch):
+    key = ("synthetic-owner", "session-a", (1, 1), uuid4(), b"previous")
+    different = (*key[:-1], b"new")
+    with cache.request_session(*key[:2]) as invalidated:
+        cache.retry_state(key, invalidated).finish("Juniper.")
+        monkeypatch.setattr(cache, "_bindings", cache.OrderedDict())
+        timer = cache._entries[key][1]
+        loop = asyncio.get_running_loop()
+        with monkeypatch.context() as clock:
+            clock.setattr(loop, "time", lambda: timer.when() + 1)
+            assert cache.retry_state(different, invalidated).result is None
+        assert key not in cache._entries

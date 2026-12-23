@@ -7,6 +7,8 @@ import os
 
 from app.services.video import _terminate_process
 
+MONO_AAC_SAMPLE_RATES = frozenset({8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000})
+
 EXTENSIONS = {
     "audio/mpeg": ".mp3",
     "audio/mp4": ".m4a",
@@ -108,7 +110,7 @@ async def probe(path, *, mime=None, mono_aac=False):
             raise ValueError("Expected one mono AAC track")
         track_duration = float(tracks[0]["duration"])
         sample_rate = int(tracks[0]["sample_rate"])
-        if not math.isfinite(track_duration) or track_duration <= 0 or sample_rate <= 0:
+        if not math.isfinite(track_duration) or track_duration <= 0 or sample_rate not in MONO_AAC_SAMPLE_RATES:
             raise ValueError("Unsupported track duration")
         duration = max(duration, track_duration)
     if not math.isfinite(duration) or not 0 < duration or (not mono_aac and duration > 1800):

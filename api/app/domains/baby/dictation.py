@@ -49,6 +49,7 @@ MAX_BODY_BYTES = MAX_BYTES + 16 * 1024
 UPLOAD_SECONDS = 120
 UPLOAD_IDLE_SECONDS = 5
 REQUEST_SECONDS = 240
+FALLBACK_GATE_SECONDS = 2
 TEMP_PREFIX = "baby-dictation-"
 TEMP_MARKER = ".hafa-baby-dictation"
 MAX_RECORDINGS = 6  # Includes uploads, bounding temp storage across users.
@@ -56,6 +57,7 @@ MEDIA_QUEUE_SECONDS = 8
 _ingress = threading.Lock()
 _owners = set()
 _media_slot = asyncio.Semaphore(1)
+logger = logging.getLogger(__name__)
 _private_parser_log = logging.Logger("baby_dictation_multipart")
 _private_parser_log.disabled = True
 MESSAGES = {
@@ -122,11 +124,13 @@ def sweep_stale_recordings():
             continue
 
 
-
 async def sweep_recordings_periodically():
     while True:
+        try:
+            await asyncio.to_thread(sweep_stale_recordings)
+        except Exception:
+            logger.warning("baby_dictation_sweep_failed")
         await asyncio.sleep(60)
-        await asyncio.to_thread(sweep_stale_recordings)
 
 
 router = APIRouter(route_class=DictationRoute)
@@ -238,7 +242,7 @@ async def fail_on_disconnect(request, work):
 
 
 def attempt_seconds(duration):
-    return min(105, 25 + duration * 0.20)
+    return min(100, 25 + duration * 0.20)
 
 
 def provider_seconds(duration):
@@ -287,17 +291,25 @@ async def prepare(path, cleaned):
         padding = dictation_media.duration_tolerance(rate)
         if declared > MAX_SECONDS + padding:
             raise failure(413, "dictation_too_long")
-        decoded, silent = await dictation_media.clean_audio(path, cleaned, rate, declared)
-        if decoded > MAX_SECONDS or (await anyio.Path(cleaned).stat()).st_size > MAX_BYTES:
+        await dictation_media.clean_audio(path, cleaned)
+        if (await anyio.Path(cleaned).stat()).st_size > MAX_BYTES:
             raise failure(413, "dictation_too_long")
-        if abs(decoded - declared) > padding:
+        clean_declared, clean_rate = await media.probe(cleaned, mime="audio/mp4", mono_aac=True)
+        if clean_rate != rate:
+            raise failure(422, "dictation_unreadable")
+        if clean_declared > MAX_SECONDS + padding:
+            raise failure(413, "dictation_too_long")
+        decoded, silent = await dictation_media.inspect_audio(cleaned, clean_rate)
+        if decoded > MAX_SECONDS:
+            raise failure(413, "dictation_too_long")
+        if max(abs(decoded - declared), abs(decoded - clean_declared)) > padding:
             raise failure(422, "dictation_unreadable")
     except (ValueError, KeyError, TypeError):
         raise failure(422, "dictation_unreadable") from None
     finally:
         _media_slot.release()
     await anyio.Path(path).unlink()
-    return min(MAX_SECONDS, max(decoded, declared)), silent
+    return decoded, silent
 
 
 async def process(path, provider, owner, request_id, state, fence, gate):
@@ -424,7 +436,8 @@ async def dictate(request: Request, user: User, db: Database):
             except (BudgetError, SQLAlchemyError, ProviderUnavailable, TimeoutError) as error:
                 # A lock/commit timeout can mask an erase and re-enrol.
                 try:
-                    await gate()
+                    async with asyncio.timeout(FALLBACK_GATE_SECONDS):
+                        await gate()
                 except (OSError, SQLAlchemyError, TimeoutError):
                     pass
                 if isinstance(error, BudgetError) and error.status_code == 429:

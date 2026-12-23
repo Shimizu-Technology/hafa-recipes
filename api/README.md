@@ -320,13 +320,15 @@ AAC in M4A) and a UUID `request_id`. It returns the UUID and the complete
 editable transcript for that part. Active Baby membership and AI consent are
 required. Bootstrap advertises `dictation.available`, `dictation.max_seconds`
 (7200 for the whole session, enforced by the app), and `dictation.max_bytes`
-(8388608 per part). The API caps each part at 600 seconds and 8 MiB.
+(8388608 per part). The API accepts supported AAC rates from 8 to 48 kHz
+and caps each part at 600 seconds and 8 MiB. It checks both container durations
+and reserves budget against the fully decoded clean copy.
 `BABY_DICTATION_ENABLED` defaults off and `BABY_DICTATION_MODEL` defaults to
 `gpt-transcribe`.
 
 | Data | Use and retention |
 | --- | --- |
-| Recording | Streamed to a request-local file. A new M4A copies the entire AAC track without re-encoding and strips client container metadata before a bounded stream sends it to OpenAI. The API rechecks consent and generation immediately before every send. It cannot recall a part already in flight. The upload is deleted after the clean copy is validated. The clean file is deleted when the request ends, including cancellation and disconnect. Startup and periodic sweeps remove old, marked directories left by interrupted workers regardless of the dictation flag. A request holds an OS lock until cleanup so another process on the same host cannot sweep its files. |
+| Recording | Streamed to a request-local file. A new M4A copies the entire AAC track without re-encoding and strips client container metadata before a bounded stream sends it to OpenAI. The API rechecks consent and generation immediately before every send. It cannot recall a part already in flight. The upload is deleted after the clean copy is validated. The clean file is deleted when the request ends, including cancellation and disconnect. A background sweep starts after API startup and repeats every minute regardless of the dictation flag. It removes old, marked directories left by interrupted workers. A request holds an OS lock until cleanup so another process on the same host cannot sweep its files. |
 | Transcript | Returned privately as a draft. A completed part can be replayed from bounded process memory for 15 minutes after the text is saved. A retry matches the account, Clerk session, consent generation, request UUID and audio hash. Consent withdrawal, Baby erasure and account deletion remove matching results and fence in-flight uploads. On sign-out, call authenticated `DELETE /api/v1/baby/dictation/session` before ending the Clerk session, including when push is off or unregistered. This clears only the caller's session. Consent changes and erasure preserve existing sign-out marks until they expire. A credential without a session ID clears only sessionless requests. There is no transcript in records, exports, storage, logs or telemetry. Sending the editable draft to Ask uses the normal Ask rules. |
 | Admission and invocation | Standard content-free Baby accounting. An exact retry replays a completed result without another charge. After an interrupted part with no result, the same UUID can start a new charged attempt once the first connection disconnects or its idle timeout expires. A concurrent request receives a retryable busy response. Reusing a remembered UUID with different audio in the same account and session returns `409 dictation_request_conflict`. The bounded process-local audio binding expires after 15 minutes and clears with the retry cache. |
 

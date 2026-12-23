@@ -40,7 +40,7 @@ async def benchmark():
     os.environ.update(
         ENVIRONMENT="development", DATABASE_URL="postgresql://localhost/hafa_dictation_load_unused",
         OPENAI_API_KEY="synthetic", BABY_DEVELOPMENT_AI_API_KEY="synthetic",
-        ALLOW_PAID_AI_IN_DEVELOPMENT="true", AI_DISABLED_CAPABILITIES="",
+        ALLOW_PAID_AI_IN_DEVELOPMENT="true", AI_DISABLED_CAPABILITIES="", SENTRY_DSN="",
         BABY_API_ENABLED="true", BABY_AI_ENABLED="true", BABY_DICTATION_ENABLED="true",
     )
     from app.auth import get_optional_user

@@ -14,7 +14,7 @@ from app.database_invariants import verify_database_invariants
 from app.deletion_cleanup import deletion_cleanup_worker
 from app.domains.baby.care_credentials import router as baby_care_router
 from app.domains.baby.care_widget import router as baby_care_widget_router
-from app.domains.baby.dictation import sweep_recordings_periodically, sweep_stale_recordings
+from app.domains.baby.dictation import sweep_recordings_periodically
 from app.domains.baby.live_activity_push import baby_live_activity_worker
 from app.domains.baby.push_worker import baby_push_worker
 from app.domains.baby.router import router as baby_router
@@ -196,7 +196,6 @@ async def root():
 @app.on_event("startup")
 async def startup():
     """Run on application startup."""
-    await asyncio.to_thread(sweep_stale_recordings)
     print(f"🚀 {settings.api_title} v{settings.api_version}")
     print(f"📍 Environment: {settings.environment}")
     print("📚 Docs: http://localhost:8000/docs")
@@ -228,8 +227,9 @@ async def startup():
 @app.on_event("shutdown")
 async def shutdown():
     """Run on application shutdown."""
-    app.state.dictation_sweep.cancel()
-    await asyncio.gather(app.state.dictation_sweep, return_exceptions=True)
+    if (sweep := getattr(app.state, "dictation_sweep", None)) is not None:
+        sweep.cancel()
+        await asyncio.gather(sweep, return_exceptions=True)
     await baby_live_activity_worker.stop()
     await baby_push_worker.stop()
     await stop_baby_worker()

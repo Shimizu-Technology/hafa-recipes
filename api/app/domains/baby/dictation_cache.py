@@ -18,7 +18,6 @@ _uploads = {}
 _ended_sessions = OrderedDict()
 
 
-
 class RequestIDConflict(Exception):
     pass
 
@@ -32,6 +31,10 @@ def _bind(key):
     now = time.monotonic()
     while _bindings and next(iter(_bindings.values()))[1] <= now:
         _bindings.popitem(last=False)
+    loop_time = asyncio.get_running_loop().time()
+    for saved, (_, timer) in tuple(_entries.items()):
+        if timer.when() <= loop_time:
+            _remove(saved)
     identifier = _request_id(key)
     previous = _bindings.get(identifier)
     if previous and previous[0] != key[-1]:
@@ -127,9 +130,6 @@ def retry_state(key, invalidated):
             return RetryState(invalidated=invalidated)
         _bind(key)
         saved = _entries.get(key)
-        if saved and saved[1].when() <= asyncio.get_running_loop().time():
-            _remove(key)
-            saved = None
         if saved:
             _entries.move_to_end(key)
         return RetryState(key, invalidated, saved[0] if saved else None)
