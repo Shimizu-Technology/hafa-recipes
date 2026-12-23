@@ -109,7 +109,7 @@ def without_nulls(proposal):
 NOT_HER_WORDS = ("source", "collection")  # What someone else said, saved. Quoting it would make it look like her record.
 # With both safety checks, inside the three-minute answer lease, so a stale answer can never overlap its own retry.
 QUESTION_SECONDS = 130
-PROMPT_VERSION = "baby-ask-v2-10-birth-day"
+PROMPT_VERSION = "baby-ask-v2-11-research-refs-only"
 RICH_ANSWER_FORMAT = "rich-v1"
 RICH_INSTRUCTIONS = (
     " Format only the message for a small phone. For logged formula history, give the dated facts directly "
@@ -121,7 +121,9 @@ RICH_INSTRUCTIONS = (
     "Use labels only for facts about saved entries, including any saved next steps. Leave blank lines between "
     "paragraphs. Keep each bullet self-contained. Name the care item in each bullet with an amount or interval, "
     "for example '4 oz bottle' or 'pumped 4 oz'. For answers limited to logged records, put a blank line after "
-    f"the last fact, then write exactly '{CAVEAT}' alone on the final line. Keep [S#] references with the relevant facts. "
+    f"the last fact, then write exactly '{CAVEAT}' alone on the final line. Keep each [S#] ref that research_trusted "
+    "returned for this question with the fact it supports, and write none otherwise: her entries are cited only in "
+    "citation_ids. "
     "Use a single level of '- ' bullets. For steps, keep their order using these same bullets. For a checklist, "
     "write 'Done' or 'Not done' as words in each item. Use no headings, numbered or nested lists, checkboxes, "
     "tables, links, images, HTML, or emphasis within a sentence. Write times with a colon between digits, "
