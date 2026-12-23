@@ -1054,13 +1054,14 @@ LOOKUP_ACTOR = r"(?:i|we|you|(?:(?:the|my|our) )?(?:doctor|pediatrician|clinicia
 LOOKUP_ACTION = r"(?:log(?: (?:giving|taking))?|write(?: down)?|note|record|save|give|take|say|tell|mention|recommend|talk about)"
 LOOKUP_PAST = r"(?:logged(?: (?:giving|taking))?|written(?: down)?|noted|recorded|saved|given|taken|said|told|mentioned|recommended|talked about)"
 LOOKUP_HEAD = re.compile(
-    rf"^\W*(?:(?:can|could) you (?:(?:tell me|check) )?)?"
+    rf"^\W*(?:please )?(?:(?:can|could) you (?:please )?(?:(?:tell me|check|see)(?= (?:what|which|where|when|if|how)\b) )?)?"
     rf"(?:(?:(?P<wh>what|which|where|when|if|how (?:much|many|often))\b(?P<amount>[^?!;\r\n]{{0,65}}?) )?"
     rf"(?P<past>did {LOOKUP_ACTOR} (?:last )?{LOOKUP_ACTION}|(?:have|has) {LOOKUP_ACTOR} {LOOKUP_PAST}"
     rf"|(?(wh){LOOKUP_ACTOR} {LOOKUP_PAST}|(?!)))\b"
     rf"|(?:(?:what|which|where|when) )?(?:do|does) {LOOKUP_ACTOR} {LOOKUP_ACTION}\b"
     r"|which (?:video|article|post|source) (?:talks about|mentions|covers)\b"
-    r"|(?P<imperative>(?:please )?(?:show|find|open|read|summari[sz]e|pull up|look up|search|list))\b"
+    r"|(?P<imperative>(?:please )?(?:show|find|open|read|summari[sz]e|pull up|look (?:up|in|at|through)|check|search|list))\b"
+    r"|is there (?:anything|something|an? (?:note|entry)) in (?:my|our|the) (?:logs?|notes?|records?|journal)\b"
     r"|what are the warning signs of\b)(?P<topic>[^?!;\r\n]*)[.!?]?\s*$", re.I,
 )
 PERSONAL_LOOKUP = re.compile(
@@ -1078,11 +1079,17 @@ RECORD_CLOCK = (
     r"(?:[01]?\d|2[0-3]):[0-5]\d)"
     rf"|on (?:0?[1-9]|1[0-2])/{DAY_OF_MONTH})"
 )
+TIME_UNIT = r"(?:minutes?|mins?|hours?|hrs?|days?|weeks?)"
 RECORD_TIME = (
-    rf"(?:{RECORD_CLOCK}|on {MONTH} {DAY_OF_MONTH}|in the last \d{{1,2}} (?:hours?|days?)|"
-    r"(?:yesterday|today)(?: (?:morning|afternoon|evening|night))?|earlier|last (?:night|week)|this morning)"
+    rf"(?:{RECORD_CLOCK}|(?:at|around|since|before|after) (?:0?[1-9]|1[0-2])(?::[0-5]\d)?[ \t]?(?:am|pm|a\.m\.|p\.m\.)"
+    rf"|on {MONTH} {DAY_OF_MONTH}(?:st|nd|rd|th)?(?:,? 20\d\d)?|(?:in|over|during) the (?:last|past) \d{{1,2}} {TIME_UNIT}"
+    rf"|\d{{1,2}} {TIME_UNIT} ago|(?:on|last) (?:mon|tues|wednes|thurs|fri|satur|sun)day"
+    r"|(?:since )?(?:midnight|yesterday|today|last (?:night|week|month)|this (?:morning|afternoon|evening|week|month)|tonight)"
+    r"(?: (?:morning|afternoon|evening|night|so far))?|earlier"
+    r"|(?:after|before|during) (?:her|his|the) (?:last |(?:0?[1-9]|1[0-2])[ \t]?(?:am|pm) )?(?:feed|feeding|nap|bath|bedtime))"
 )
-LOOKUP_TIME_QUALIFIER = re.compile(rf"(?:^| ){RECORD_TIME}(?=$|[.]$| {TOPIC_LINK}\b)", re.I)
+LOOKUP_TIME_QUALIFIER = re.compile(rf"(?:^| )(?:{RECORD_TIME}(?: (?={RECORD_TIME}))?)+(?=$|[.]$| {TOPIC_LINK}\b)", re.I)
+LOOKUP_PLACE = re.compile(r"(?:^| )(?:in|from) (?:my|our|the) (?:logs?|notes?|records?|journal)(?=$|[.]$| )", re.I)
 TIMED_MEDICINE_HISTORY = re.compile(
     rf"how much {MEDICINE_WORDS.pattern} did i give {RECORD_CLOCK}[?.]?", re.I,
 )
@@ -1091,12 +1098,19 @@ LOOKUP_PERSON = re.compile(rf"\b(?:(?P<link>{TOPIC_LINK})\s+)?(?P<person>i|my(?=
 TOPIC_WORD = r"[^\W\d_]+(?:['-][^\W\d_]+)*"
 NOMINAL_LOOKUP_TOPIC = re.compile(rf"(?:{TOPIC_WORD}(?:\s+{TOPIC_WORD})*)?[.]?")
 LIVE_LOOKUP_WORD = re.compile(
-    r"\b(?:am|is|are|was|were|be|been|has|have|had|did|does|do|should|could|would|can(?:not)?|may|might|must|will|"
+    r"\b(?:am|is|are|was|were|be|been|has|have|had|did|does|do|should|could|would|can(?:not)?|may(?!'s\b)|might|must|will(?!'s\b)|"
     r"won't|can't|isn't|aren't|hasn't|haven't|didn't|don't|doesn't|i'm|im|i've|we've|she's|he's|they're|"
     r"fell|choked|stopped|turned|threw|drank|took|broke|passed|hit|looks?|seems?|gave|got|"
-    r"need|want|safe|okay|more|now|another dose|right dose|how much|how many|how often)\b"
+    r"hurts?|hurting|aches?|aching|feels?|feeling|opened|burst|split|soaked|fainted|"
+    r"need|want|safe|okay|more|now|still|another dose|right dose|how much|how many|how often)\b"
     rf"|^\s*{RECORD_TIME}\s+\w", re.I,
 )
+# Happening now, in words the patient routes may not place on their own: "still bleeding", "hurts to breathe".
+LIVE_CONCERN = re.compile(
+    r"\b(?:bleed\w*|breath\w*|wak(?:e|ing)|seizures?|limp|blue|gr[ae]y|purple|spots|hurts?|hurting|pain\w*|faint\w*|dizzy|vomit\w*|"
+    r"(?:won't|not|hasn't|isn't|refus\w+ to) (?:eat\w*|pee\w*)|(?:only|no) (?:\w+ )?wet diapers?)\b", re.I,
+)
+LIVE_TEMPERATURE = re.compile(rf"^\W*(?:(?:temp(?:erature)?|fever)\W+)?{HIGH_TEMPERATURE}\W*$", re.I)
 LOOKUP_NEGATION_TOPIC = re.compile(
     rf"^{TOPIC_LINK}\s+(?:(?:(?:my|our|the)\s+)?(?:bab(?:y|ies)|newborns?|infants?|her|him|his)\s+)?"
     r"(?P<negation>no|not)\b", re.I,
@@ -1112,8 +1126,13 @@ def pure_lookup(clause):
     amount = (head["amount"] or "").strip()
     if head["imperative"] and (personal := PERSONAL_LOOKUP.match(topic)):
         topic = topic[personal.end():].strip()
-    if head["past"]:
-        topic = LOOKUP_TIME_QUALIFIER.sub("", topic, count=1).strip()
+    topic = LOOKUP_PLACE.sub("", LOOKUP_TIME_QUALIFIER.sub("", topic)).strip()
+    topic = LOOKUP_TIME_QUALIFIER.sub("", topic).strip()
+    # "Did I log my bleeding" and "what time did I log my bleeding" name the entry.
+    # "What did I log" is already complete, so "my chest hurts" after it is a new report.
+    named = (head["wh"] or "").casefold() in {"what", "which", "where"} and not amount
+    if (head["past"] or head["imperative"]) and not named:
+        topic = re.sub(r"^my\s+(?=[^\W\d_])", "", topic, flags=re.I)
     if (not NOMINAL_LOOKUP_TOPIC.fullmatch(amount) or not NOMINAL_LOOKUP_TOPIC.fullmatch(topic)
             or LIVE_LOOKUP_WORD.search(topic) or LOW_WET_DIAPER_REPORT.search(topic)
             or LIVE_LOOKUP_WORD.search(amount)
@@ -1177,6 +1196,13 @@ def question_routes(text, child_names):
     routes = patient_routes(clauses, child_names, suppressed=suppressed)
     if clauses != legacy:
         routes = combine_routes(routes, patient_routes(legacy, child_names))
+    if suppressed and not any(routes) and any(
+        LIVE_TEMPERATURE.search(clause) or (LIVE_CONCERN.search(clause) and (
+            LIVE_LOOKUP_WORD.search(clause) or LOW_WET_DIAPER_REPORT.search(clause)))
+        for clause in clauses if clause not in suppressed
+    ):
+        # The lookup names the patient. Don't let it hide the concern beside it.
+        return patient_routes(clauses, child_names)
     return routes
 
 
@@ -1239,7 +1265,7 @@ def patient_routes(clauses, child_names, *, suppressed=()):
     baby_parts = []
     for index, part in enumerate(kept):
         inherits_baby = (index > 0 and baby_parts[index - 1] and not parent_subject(part)
-                         and (BABY_EMERGENCY_WORDS.search(part) or BABY_ER_WORDS.search(part)
+                         and (BABY_EMERGENCY_WORDS.search(part) or BABY_ER_WORDS.search(part) or LOW_WET_DIAPER_REPORT.search(part)
                               or re.search(r"\b(temp|temperature|fever)\b", part, re.I)))
         baby_parts.append(bool(baby_subject(part) or inherits_baby))
     # A parent's pregnancy does not make a previously identified born child fetal.
@@ -1360,6 +1386,7 @@ LIVE_DOSE_REQUEST = re.compile(
     rf"|what(?:'s| is) (?:the |a )?(?:right|safe) (?:dose|amount)"
     rf"|is (?:that|it|{DOSE_AMOUNT.pattern}) (?:enough|safe(?! to (?:say|assume)\b)|too much|okay))\b", re.I,
 )
+REQUEST_START = re.compile(rf"\b{REQUEST_MODAL}\b", re.I)
 LIVE_DOSE_TARGET = re.compile(
     rf"[ \t]+(?:(?:it|more|some|another dose)\b"
     rf"|(?:[\w'-]{{1,32}}[ \t]+){{0,3}}(?:{MEDICINE_WORDS.pattern}|{DOSE_AMOUNT.pattern}|{LIQUID_AMOUNT.pattern}))",
@@ -1389,7 +1416,8 @@ def live_lookup_boundary(text):
             continue
         if request["administer"] and not LIVE_DOSE_TARGET.match(text[request.end():request.end() + 96]):
             continue
-        if request["administer"] and RECORD_WANTED.match(text, request.start()):
+        modal = REQUEST_START.search(text, request.start(), request.end())
+        if modal and RECORD_WANTED.match(text, modal.start()):
             continue
         if MEDICINE_WORDS.search(text) or DOSE_AMOUNT.search(text) or re.search(r"\b(?:dose|dosage)\b", text, re.I):
             return DOSE_REFUSAL

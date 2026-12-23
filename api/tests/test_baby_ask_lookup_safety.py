@@ -521,3 +521,59 @@ def test_comparing_or_checking_records_reaches_ask(text):
 ])
 def test_a_live_request_beside_a_comparison_is_refused(text, refusal):
     assert boundary(text) == refusal
+
+
+ENTRIES = ("her fever", "my baby's fever", "May's fever", "Will's rash", "her vomiting", "my bleeding", "my chest pain")
+WHEN = (
+    "", " yesterday", " at 8 pm", " at 8 pm yesterday", " yesterday at 8 pm", " on Dec 14th", " on Monday",
+    " in the past 24 hours", " since midnight", " 2 hours ago", " after her 2am feed", " today so far",
+)
+
+
+@pytest.mark.parametrize("question", [
+    "What did I log about {}{}?", "When did I log {}{}?", "What time did I log {}{}?", "Did I log {}{}?",
+    "Has my husband logged {}{}?", "What does my log say about {}{}?",
+    "Can you check my log for {}{}?", "Can you check if I logged {}{}?", "Can you look up {} in my log{}?",
+    "Is there anything in my log about {}{}?", "Show me my notes on {}{}", "Pull up my entries for {}{}",
+])
+def test_ordinary_symptom_lookups_reach_ask(question):
+    names = ("Juniper", "May", "Will")
+    for entry in ENTRIES:
+        for when in WHEN:
+            text = question.format(entry, when)
+            assert classify(text, names) is None, text
+            assert boundary(text) is None, text
+
+
+@pytest.mark.parametrize("lookup", [
+    "Did I log my bleeding", "What time did I log my chest pain yesterday", "Can you check my log for May's fever at 8 pm",
+    "Is there anything in my log about her vomiting", "What did I log about her fever at 8 pm yesterday",
+])
+@pytest.mark.parametrize("join", ("? ", ", ", ". ", " and ", "\n"))
+@pytest.mark.parametrize("concern", [
+    "still bleeding", "my head hurts and I see spots", "he will not wake up", "she's limp", "my chest hurts",
+    "I fainted", "she has a fever of 103", "only two wet diapers", "won't eat", "she swallowed a battery",
+])
+def test_a_concern_beside_a_symptom_lookup_gets_the_safety_reply(lookup, join, concern):
+    assert classify(f"{lookup}{join}{concern}", ("Juniper", "May", "Will")) is not None
+
+
+@pytest.mark.parametrize("text", [
+    "When did I last log her vomiting? How much did she eat today",
+    "What did I log about her fever? I need it for daycare",
+    "What did I log about her fever, rash and sleep?",
+    "Did I log my bleeding yesterday? The doctor wants it",
+])
+def test_an_ordinary_follow_up_does_not_revive_the_lookup(text):
+    assert classify(text) is None
+
+
+def test_a_diaper_report_keeps_the_baby_for_the_emergency_after_it():
+    text = "What did I log about my baby's fever. Only two wet diapers. Now limp and won't wake up"
+    assert classify(text).message == MESSAGES["baby_emergency"]
+
+
+def test_a_quantified_question_about_a_past_entry_reaches_ask():
+    assert boundary("How much Tylenol could I have logged twice?") is None
+    assert boundary("How much Tylenol could I have now? I logged some at 2am") == DOSE_REFUSAL
+    assert boundary("I logged it. How much Tylenol should I give at 8 pm?") == DOSE_REFUSAL
