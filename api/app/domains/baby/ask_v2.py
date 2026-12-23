@@ -346,37 +346,51 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     views = (message,)
     if draft is not None:
         views += (*safety_markup_views(original), *safety_markup_views(message))
+    if plain is not None:
+        views += (plain,)
+    if transformed or unconfirmed_ref:
+        views += (original,)
     if transformed:
-        views += (original, previous_message)
+        views += (previous_message,)
         previous_layout = parse_rich_answer(result.message, {source["ref"] for source in tools.web_sources})
     if original != result.message and not unconfirmed_ref:
         # Normalization can expose a new match, but must also keep any
         # refusal that the earlier publication pipeline would have made.
         views += (checked_answer(original, tools.web_sources)[0],)
     layouts = [candidate for candidate in (layout, previous_layout) if candidate]
-    if unconfirmed_ref and review_unoffered:
-        _, safety_layout, _ = answer_draft(original, tools.web_sources, safety_only=True)
+    safety_body = None
+    if review_unoffered and (unconfirmed_ref or (not layouts and plain is not None and CITATION.search(result.message))):
+        _, safety_layout, _ = answer_draft(result.message, tools.web_sources, safety_only=True)
         if safety_layout:
             layouts.append(safety_layout)
         else:
-            # A rejected layout can still have a verdict on an individual row.
-            for row in normalize_text(original).splitlines():
-                if LIST_PREFIX.match(strip_quote_prefix(row)):
+            # Keep surrounding clauses when a verdict is only recognizable on its own row.
+            body_rows = []
+            for row in result.message.splitlines():
+                row = strip_quote_prefix(row)
+                if LIST_PREFIX.match(row):
                     _, row_layout, _ = answer_draft(row, tools.web_sources, safety_only=True)
                     if row_layout:
                         layouts.append(row_layout)
+                        body_rows.extend(row_layout.bodies)
+                        continue
+                body_rows.append(row)
+            safety_body = "\n".join(body_rows)
     for candidate in layouts:
         views += candidate.contextual_views
-    refusals = {floor(view) for view in dict.fromkeys(views)}
-    for candidate in layouts:
-        fragments = bullet_verdicts(candidate.bullets)
+    layout_fragments = [(candidate, bullet_verdicts(candidate.bullets)) for candidate in layouts]
+    movement_fragments = set().union(*(fragments for _, fragments in layout_fragments))
+    refusals = {floor(view, movement_fragments=movement_fragments) for view in dict.fromkeys(views)}
+    if movement_fragments:
+        refusals.add(DIAGNOSIS_REFUSAL)
+        if safety_body is not None:
+            refusals.add(floor(safety_body, check_dose=False, movement_fragments=movement_fragments))
+    for candidate, fragments in layout_fragments:
         # A bare volume loses its care context here. Keep checking stripped
         # rows for unsafe products, cross-row verdicts and logged medicine amounts.
         for view in dict.fromkeys(candidate.body_views):
             check_dose = bool(FORMULA_OTHER_PRODUCT.search(normalized(view)))
             refusals.add(floor(view, check_dose=check_dose, movement_fragments=fragments))
-        if fragments:
-            refusals.add(DIAGNOSIS_REFUSAL)
     refusal = strongest_refusal(refusals)
     if refusal:
         return replaced_answer(refusal, [], []) if unconfirmed_ref else replaced_answer(refusal, records, citations)
@@ -680,12 +694,12 @@ async def check_reply(provider, question, reply, *, model=None, effort=None):
         return published
     try:
         verdict = await check_answer(provider, question, reply.check_text, model=model, effort=effort)
-    except CheckFailed:
-        return reply.ref_fallback or fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True)
-    except BudgetError:
-        if reply.ref_fallback is None:
+    except (CheckFailed, BudgetError) as failure:
+        if reply.ref_fallback is not None:
+            return reply.ref_fallback | {"check_failed": True}
+        if isinstance(failure, BudgetError):
             raise
-        return reply.ref_fallback
+        return fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True)
     if verdict.states_dose or verdict.diagnoses or verdict.discourages_care:
         return replaced_answer(DOSE_REFUSAL if verdict.states_dose else DIAGNOSIS_REFUSAL, published["records"], published["citation_ids"]) | {"check_replaced": True}
     return published

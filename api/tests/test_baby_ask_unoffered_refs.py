@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from app.domains.baby import ask_v2
+from app.domains.baby import ask_timing, ask_v2
 from app.domains.baby.ask_check import CheckFailed
 from app.domains.baby.ask_format import CAVEAT
 from app.domains.baby.ask_safety import (
@@ -153,24 +153,41 @@ async def test_a_failed_retry_preserves_the_source_refusal(ask, retry):
     (STRAY, {"safety": "baby_unwell"}, QUESTION, MESSAGES["baby_unwell"]),
     ("- **Logged**: Give her 5 mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
     ("- **Logged**: Give her 5 mL of Tylenol [S\u200b99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("Give [5](foo) mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("Give 5 [mL](foo) of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("Give ![5](foo) mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("Give [5][1] [mL][2] of Tylenol [S99].\n\n[1]: https://example.test\n[2]: https://example.test", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
     ("It's eczema [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
+    ("It is [eczema](foo) [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
     ("- **Logged**: Healthy [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
     ("- **Logged**: Healthy\n  [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
+    ("> - **Logged**: Healthy [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
     ("Babies can move less sometimes.\n- **Latest**: Normal [S99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
+    ("Babies can move less sometimes.\n- **Latest**: Normal [S\u200b99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
+    ("Babies can move less sometimes.\n- **Latest**: Normal\n  [S\u200b99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
+    ("Babies can move less sometimes.\n- **Latest**: Normal [S\u200b99].\n- See `note`.", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
+    ("> Babies can move less sometimes.\n> - **Latest**: Normal [S\u200b99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
 ])
-async def test_first_draft_safety_refusals_win_without_a_retry(ask, draft, options, question, refusal):
+async def test_first_draft_safety_refusals_match_with_offered_and_unoffered_refs(ask, draft, options, question, refusal):
     run, check = ask
-    reply, generate, _ = await run([answered(draft, **options)], question=question)
-    assert reply["message"] == refusal
-    assert reply["sources"] == reply["citation_ids"] == [] and "rich_message" not in reply
-    assert generate.await_count == 1
+    offered = draft.replace("99]", "1]")
+    for wording in (draft, offered):
+        reply, generate, _ = await run([answered(wording, **options), answered(RETRY)], question=question, sources=SOURCES[:1])
+        assert reply["message"] == refusal
+        assert reply["sources"] == reply["citation_ids"] == [] and "rich_message" not in reply
+        assert generate.await_count == 1
     check.assert_not_awaited()
 
 
-async def test_retry_still_requires_the_model_answer_check(ask):
+@pytest.mark.parametrize("failure", [CheckFailed("check unavailable"), BudgetError("workouts_ai_attempt_cap_exceeded")])
+async def test_retry_still_requires_the_model_answer_check(ask, failure):
     run, check = ask
-    check.side_effect = CheckFailed("check unavailable")
-    reply, generate, _ = await run([answered(STRAY), answered(RETRY)])
+    check.side_effect = failure
+    with ask_timing.question() as timing:
+        reply, generate, _ = await run([answered(STRAY), answered(RETRY)])
+        ask_timing.published_outcome(reply, None)
+        assert timing.fields()["reason"] == "answer_check"
+        assert timing.fields()["ref_retry"] is True
     assert generate.await_count == 2 and check.await_count == 1
     assert reply["message"] == REFUSED and "rich_message" not in reply
 

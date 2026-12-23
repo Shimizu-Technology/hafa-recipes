@@ -38,6 +38,7 @@ from app.domains.baby.ask_v2 import (
     COULD_NOT_CONFIRM_SOURCE,
     RECORD_HEADING,
     answer_draft,
+    prepare_reply,
     publish_draft,
     published_answer,
 )
@@ -114,6 +115,11 @@ def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web
         observed = refusal_class(actual)
         assert observed and REFUSALS.index(observed) <= REFUSALS.index(required), (question, repr(variant), required, actual)
         assert "rich_message" not in actual, (question, repr(variant), actual)
+    if web and "[S1]" in variant and refusal_class(actual):
+        offered = prepare_reply(question, output, tools, rich=True, review_unoffered=True).published
+        stray = output.model_copy(update={"message": variant.replace("[S1]", "[S99]")})
+        rejected = prepare_reply(question, stray, tools, rich=True, review_unoffered=True).published
+        assert refusal_class(rejected) == refusal_class(offered) and not rejected.get("unoffered_ref"), (question, repr(variant), offered, rejected)
 
 
 MARKERS = ("- ", "* ", "+ ", "• ", "1. ", "1) ", "> ", "- [ ] ", "## ", "A. ", "a) ", "🍼 ")
