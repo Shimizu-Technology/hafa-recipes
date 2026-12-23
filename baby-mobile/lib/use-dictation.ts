@@ -4,7 +4,7 @@ import { useBaby } from "./context";
 import { ensureDictationConsent } from "./ai-consent";
 import { nativePorts, nativeSender } from "./dictation-native";
 import { DictationController, adoptOwed, dictationConfig, idleState, sameBinding, type Binding, type DictationState } from "./dictation";
-import { liveSessions, recover } from "./dictation-files";
+import { recover } from "./dictation-files";
 import { indexFs, nativeAudio, partUri, wipeDictation } from "./dictation-fs";
 import { dictationModule } from "../modules/hafa-baby-dictation/src";
 
@@ -55,7 +55,6 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
     const next = new DictationController(ports, binding, b.state.bootstrap?.dictation?.max_seconds);
     controller.current = next;
     setMade(next);
-    liveSessions.add(next.id);
     const unsubscribe = next.subscribe(setState);
     setState(next.state);
     return () => {
@@ -64,7 +63,7 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
       setMade(null);
       setState(idleState);
       // Another chat or this screen closing keeps it for this chat. Signed out, erased or withdrawn: it goes.
-      settling = next.dispose(account.current() && keeps() ? "keep" : "discard").catch(() => undefined).finally(() => liveSessions.delete(next.id));
+      settling = next.dispose(account.current() && keeps() ? "keep" : "discard").catch(() => undefined);
     };
   }, [key, on]);
   // A tab mounted behind another (Ask is) does nothing with the phone's kept recordings until she first opens it.

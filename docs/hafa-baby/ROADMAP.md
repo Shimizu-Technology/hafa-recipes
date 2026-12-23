@@ -1211,9 +1211,12 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   permission off while the index can't be read is owed too, and it spares what she recorded after saying yes again.
   Sign-out and erase read nothing: the module deletes its folder, index and audio together. A wipe the phone
   refuses is owed and done first by the next pass. It takes everything from before it, but not what was saved or
-  held after it, and a newer wipe refused while one is being settled stays owed. A screen open through a wipe drops
-  what it holds, words included, and never takes in, writes or owes anything of a recording begun before it; what
-  she records after it is kept as usual. Erased on another phone, or erased and started again there (a newer
+  held after it, and a newer wipe refused while one is being settled stays owed. A wipe has the phone until its deletes
+  have answered, refused or not: no screen starts recording until then, and a start fails with the usual words after
+  10 seconds if the phone never answers. A screen open through a wipe drops what it holds, words included, and
+  records again only as a new session, so no part from before can join it by name; what she records after it is kept
+  as usual. Not covered: a wipe whose index delete the phone refuses, then iOS ending the app before any later pass.
+  The index it couldn't delete is read again at the next launch, since only that same disk could say it was owed. Erased on another phone, or erased and started again there (a newer
   enrollment generation), the app wipes dictation first, before the slower cleanup; an older answer never does. On a binary without the module, the app deletes the folders by
   path. Not covered: a recording made while the index can't be written, followed by iOS ending the app before it
   can be written. Once the phone has been unlocked after it started, locking it no longer stops the index from

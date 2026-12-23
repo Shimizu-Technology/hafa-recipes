@@ -21,7 +21,7 @@
  * Every read and write of the saved sessions goes through one queue, in the order asked, so a sweep never deletes a part
  * a save is about to name and a forget is never undone by a save still on its way.
  */
-import { BYTES_PER_SECOND, KEEP_MS, forgetOwed, forgetWordsOf, owedSessions, sameBinding, settleOwedSaves, wipeScreens, type Binding, type SavedSession } from "./dictation";
+import { BYTES_PER_SECOND, KEEP_MS, forgetOwed, forgetWordsOf, openSessions, owedSessions, sameBinding, settleOwedSaves, wipeScreens, type Binding, type SavedSession } from "./dictation";
 
 /**
  * Where the session files are (lib/dictation-fs.ts `indexFs`: the module's own folder, readable after the first unlock).
@@ -55,10 +55,13 @@ export interface DictationAudioFiles {
   wipe(): Promise<void>;
 }
 const sessionsDir = "dictation/";
-/** Sessions held by a screen in this run of the app. A sweep or another screen never touches them. */
+/**
+ * Sessions held in this run of the app beyond every open screen's own, which is live by itself (lib/dictation.ts
+ * `openSessions`). A sweep or another screen never touches them.
+ */
 export const liveSessions = new Set<string>();
 /** Held by a screen now, or owed to the disk by one that closed (lib/dictation.ts `owedSessions`). */
-const isLive = (id: string) => liveSessions.has(id) || owedSessions().has(id);
+const isLive = (id: string) => liveSessions.has(id) || openSessions().has(id) || owedSessions().has(id);
 /** Parts a live screen holds, which may not be in its saved session yet. */
 const liveFiles = new Map<string, number>();
 export const liveTakes = () => new Set(liveFiles.keys());
@@ -330,16 +333,18 @@ export async function wipe(fs: DictationFs | null, audio: DictationAudioFiles | 
   // Not in the queue, so sign-out never waits on a slow write: every write in it looks at `wipes` and keeps nothing.
   // Nothing is read, so it works on a locked phone; one that's refused anyway is owed, and done before anything else.
   wipes++;
-  // Every screen's recording from before now, its words and what's owed: never written, kept or spared after this.
-  wipeScreens();
   liveFiles.clear();
   pendingForget.clear();
   // Owed from the start, so a save that lands while this runs is spared; let go of only if it all went.
   const owed = pendingWipe = { fs, audio, spared: new Set<string>() };
-  let done = true;
-  if (fs) await fs.remove(at(fs, sessionsDir)).catch(() => { done = false; });
-  await audio?.wipe().catch(() => { done = false; });
-  if (done && pendingWipe === owed) pendingWipe = null;
+  // Every screen's recording from before now, its words and what's owed go first; no screen records again until the
+  // deletes below have answered.
+  await wipeScreens(async () => {
+    let done = true;
+    if (fs) await fs.remove(at(fs, sessionsDir)).catch(() => { done = false; });
+    await audio?.wipe().catch(() => { done = false; });
+    if (done && pendingWipe === owed) pendingWipe = null;
+  });
 }
 /**
  * The server says AI permission is off for this account: every recording it kept on this phone goes, with its words in

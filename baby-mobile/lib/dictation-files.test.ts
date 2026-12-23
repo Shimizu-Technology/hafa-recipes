@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { closedM4a, forgetOwner, forgetSession, holdFile, resetDictationFiles, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe, wipeCount, type DictationAudioFiles, type DictationFs, type PartFile } from "./dictation-files";
-import { DictationController, KEEP_MS, owedSessions, resetDictationLine, type Binding, type SavedSession } from "./dictation";
+import { DictationController, HANDOVER_MS, KEEP_MS, owedSessions, resetDictationLine, type Binding, type SavedSession } from "./dictation";
 import { fakePorts, gate, settle, FakeRecorder } from "./dictation-fixtures";
 
 const root = "file:///cache/";
@@ -563,5 +563,144 @@ describe("a phone that can't read its index (launched in the background before i
     m.fs.remove = remove;
     expect((await recover(m.fs, a.audio, juniper, now)).offer).toBeNull();
     expect(m.sessions()).toEqual([]);
+  });
+});
+
+describe("Neon's re-check at 47f14e72a: a wipe and a new recording never overlap, and no screen's session outlives a wipe", () => {
+  /** One phone: its recorder, its folder (whose wipe also stops the recorder, as the module's does) and its index. */
+  function phone() {
+    const m = memoryFs(), a = audioFolder(), recorder = new FakeRecorder(a.files);
+    a.audio.wipe = async () => { await recorder.discard(); a.files.clear(); };
+    const screen = (binding = juniper) => {
+      const fake = fakePorts(recorder);
+      Object.assign(fake.ports, { save: (one: SavedSession) => saveSession(m.fs, one), forget: (id: string) => forgetSession(m.fs, id), hold: holdFile, release: releaseFile });
+      return { screen: new DictationController(fake.ports, binding), fake };
+    };
+    return { m, a, recorder, screen };
+  }
+  const kai: Binding = { owner: "owner-b", generation: 1, child: "kai", place: "chat:kai" };
+  /** A recording really under way: the screen says so, and the phone is recording for that screen's session. */
+  const reallyRecording = (p: ReturnType<typeof phone>, screen: DictationController) => {
+    expect(screen.state.phase).toBe("recording");
+    expect(p.recorder.state()).toBe("recording");
+    expect(p.recorder.session).toBe(screen.id);
+  };
+
+  it("2: the screen's own discard on the wipe lands before any new recording starts, however late it answers", async () => {
+    const p = phone(), { screen: a, fake } = p.screen();
+    await a.start(); p.recorder.talk(20);
+    const late = gate(), discard = fake.ports.recorder.discard.bind(fake.ports.recorder);
+    let first = true;
+    fake.ports.recorder.discard = async () => { if (first) { first = false; await late.promise; } return discard(); };
+    await wipe(p.m.fs, p.a.audio);
+    await a.dispose("discard");
+    const { screen: b } = p.screen(kai);
+    const starting = b.start();
+    await settle(10);
+    expect(b.state.phase).toBe("starting");
+    late.open();
+    await starting; await settle(10);
+    p.recorder.talk(30);
+    reallyRecording(p, b);
+    await b.stop("left");
+    expect(b.state.takes).toHaveLength(1);
+    expect(p.a.files.has(b.state.takes[0].name)).toBe(true);
+  });
+  it("4: a start still on its way when the wipe comes discards only what it started, and the next screen's recording is its own", async () => {
+    const p = phone(), { screen: a } = p.screen();
+    const held = p.recorder.hold("start");
+    const startingA = a.start();
+    await settle(5);
+    expect(a.state.phase).toBe("starting");
+    // The wipe waits on that start too (the module's queue does), so it isn't waited on here.
+    const wiping = wipe(p.m.fs, p.a.audio);
+    expect(a.state.phase).toBe("idle");
+    const { screen: b } = p.screen(kai);
+    const startingB = b.start();
+    await settle(5);
+    expect(b.state.phase).toBe("starting");
+    held.open();
+    await wiping; await startingA; await startingB; await settle(10);
+    p.recorder.talk(40);
+    reallyRecording(p, b);
+    expect(a.state.phase).toBe("idle");
+  });
+  it("3: a recording started while the wipe's deletes are still on their way waits for them, and isn't deleted by them", async () => {
+    const p = phone(), { screen: a } = p.screen();
+    await a.start(); p.recorder.talk(20); p.recorder.roll(); await settle(10);
+    const slow = gate(), remove = p.m.fs.remove;
+    p.m.fs.remove = async (uri) => { await slow.promise; return remove(uri); };
+    const wiping = wipe(p.m.fs, p.a.audio);
+    await settle(5);
+    expect(a.state).toMatchObject({ phase: "idle", takes: [] });
+    // She taps the mic again at once: it waits for the wipe.
+    const starting = a.start();
+    await settle(10);
+    expect(a.state.phase).toBe("starting");
+    expect(p.recorder.state()).toBe("idle");
+    slow.open();
+    await wiping; await starting; await settle(10);
+    p.recorder.talk(30); p.recorder.roll(); await settle(10);
+    reallyRecording(p, a);
+    const after = a.state.takes.map((one) => one.name);
+    expect(after).toHaveLength(1);
+    expect(p.a.files.has(after[0])).toBe(true);
+  });
+  it("3: a phone that never answers the wipe fails the start with the usual words after a while, and never hangs", async () => {
+    vi.useFakeTimers();
+    try {
+      const p = phone(), { screen: a } = p.screen();
+      p.m.fs.remove = () => new Promise(() => {});
+      void wipe(p.m.fs, p.a.audio);
+      const starting = a.start();
+      await vi.advanceTimersByTimeAsync(HANDOVER_MS - 100);
+      expect(a.state.phase).toBe("starting");
+      await vi.advanceTimersByTimeAsync(200);
+      await starting;
+      expect(a.state).toMatchObject({ phase: "idle", notice: "start_failed" });
+      expect(p.recorder.state()).toBe("idle");
+    } finally { vi.useRealTimers(); }
+  });
+  it("follow-up: a screen whose subscriber throws as it closes is still closed, and a wipe still empties every other screen and reaches the files", async () => {
+    const p = phone(), { screen: one } = p.screen();
+    let unlistened = 0;
+    const listen = p.recorder.listen.bind(p.recorder);
+    p.recorder.listen = (events) => { const off = listen(events); return () => { unlistened++; off(); }; };
+    const { screen: closing } = p.screen();
+    await closing.start(); p.recorder.talk(10);
+    closing.subscribe(() => { throw new Error("boom"); });
+    await expect(closing.dispose("keep")).rejects.toThrow("boom");
+    // Closed all the same: it hears nothing more, and the phone is free for the next screen.
+    expect(unlistened).toBe(1);
+    // Another screen open with a throwing subscriber doesn't stop the rest.
+    one.subscribe(() => { throw new Error("boom"); });
+    const { screen: two } = p.screen(kai);
+    await two.start(); p.recorder.talk(25);
+    p.a.files.add(part("Z"));
+    await wipe(p.m.fs, p.a.audio);
+    expect(two.state).toMatchObject({ phase: "idle", takes: [] });
+    expect([...p.a.files]).toEqual([]);
+  });
+  it("1: a screen that outlives a refused wipe records again as a new session: after iOS ends the app, a part from before joins nothing", async () => {
+    const p = phone(), { screen: a } = p.screen(), was = a.id;
+    // A part of hers from before, named for this screen's session, that the app never got to list.
+    const before = part("O", was);
+    p.a.files.add(before);
+    // The index goes; the audio is refused.
+    const audioWipe = p.a.audio.wipe;
+    p.a.audio.wipe = async () => { throw new Error("busy"); };
+    await wipe(p.m.fs, p.a.audio);
+    p.a.audio.wipe = audioWipe;
+    expect(p.a.files.has(before)).toBe(true);
+    expect(a.id).not.toBe(was);
+    await a.start(); p.recorder.talk(30); p.recorder.systemStop("interrupted"); await settle(10);
+    const after = a.state.takes.map((one) => one.name);
+    expect(after).toHaveLength(1);
+    expect(p.m.sessions()).toEqual([`dictation/${a.id}.json`]);
+    // iOS ends the app before any pass: nothing in memory says what the wipe owed.
+    resetDictationFiles(); resetDictationLine();
+    const found = await recover(p.m.fs, p.a.audio, juniper, now);
+    expect(found.offer?.takes.map((one) => one.name)).toEqual(after);
+    expect(p.a.files.has(before)).toBe(false);
   });
 });
