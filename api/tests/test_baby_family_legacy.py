@@ -17,6 +17,7 @@ from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
 from tests import test_baby_integration as shared
 from tests import test_baby_share_integration as native
+from tests import test_baby_video_uploads as video_uploads
 
 baby_api, family, pytestmark = foundation.baby_api, foundation.family, foundation.pytestmark
 
@@ -65,7 +66,13 @@ async def test_every_endpoint_with_legacy_client(baby_api, family, legacy_client
     async with baby_api.engine.begin() as connection:
         for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
             await connection.execute(text(ddl))
+        for ddl in video_uploads.migration.DDL:
+            await connection.execute(text(ddl))
     photo, current = str(uuid4()), records.headers(personal, generation=1)
+    baby_api.settings.baby_video_uploads_enabled = True
+    personal_clip = await video_uploads.uploaded(c, current)
+    family_clip = await video_uploads.uploaded(c, records.headers(family))
+    baby_api.settings.baby_video_uploads_enabled = False
     png = BytesIO()
     Image.new("RGB", (8, 8), "white").save(png, "PNG")
     assert (await c.post("/api/v1/baby/attachments", headers={**current, "Idempotency-Key": photo},
@@ -186,6 +193,13 @@ async def test_every_endpoint_with_legacy_client(baby_api, family, legacy_client
     assert response.status_code == 200
     executed.add(("GET", "/api/v1/baby/attachments/{identifier}"))
     await call("GET", f"/api/v1/baby/attachments/{asset['id']}/metadata")
+    # Stopping new uploads still lets a personal client play its own saved video.
+    # Family clips remain invisible to legacy clients, even when the caller uploaded them.
+    playback = await call("GET", f"/api/v1/baby/attachments/{personal_clip['id']}/playback")
+    assert playback["url"] == f"/api/v1/baby/attachments/{personal_clip['id']}/playback/file"
+    assert playback["expires_in"] == 300
+    await call("GET", f"/api/v1/baby/attachments/{family_clip['id']}/playback", expected=404)
+    await call("GET", f"/api/v1/baby/attachments/{asset['id']}/playback", expected=404)
     await call("POST", f"/api/v1/baby/attachments/{asset['id']}/release", expected=204)
     await call("DELETE", f"/api/v1/baby/attachments/{asset['id']}", expected=204)
     # Videos sent in parts are off, and to these builds the routes don't exist.

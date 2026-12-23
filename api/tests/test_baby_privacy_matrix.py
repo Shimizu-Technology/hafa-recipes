@@ -16,6 +16,7 @@ from app.domains.baby.models import (
     BabyImport,
     BabyNotification,
     BabyRecord,
+    BabySpace,
     BabySpaceMember,
 )
 from app.domains.baby.provider import AnswerOutput
@@ -26,6 +27,7 @@ from tests import test_baby_family_records as records
 from tests import test_baby_invites as invites
 from tests import test_baby_privacy_integration as privacy
 from tests import test_baby_share_integration as native
+from tests import test_baby_video_uploads as video_uploads
 
 baby_api, privacy_api, pytestmark = privacy.baby_api, privacy.privacy_api, privacy.pytestmark
 ROLES = ("other", "caregiver", "removed", "stranger")
@@ -228,6 +230,7 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
     await call("POST", f"{API}/imports/{sample['job']['id']}/cancel", 200 if parent else denied)
     for suffix in ("", "/metadata"):
         await call("GET", f"{API}/attachments/{asset}" + suffix, 200 if parent else denied)
+    await call("GET", f"{API}/attachments/{asset}/playback", denied)
     await call("POST", f"{API}/attachments/{asset}/release", 204 if parent else hidden)
     await call("POST", API + "/attachments", 200 if member else hidden,
         headers={**h, "Idempotency-Key": str(uuid4())}, files={"file": ("own.png", png, "image/png")})
@@ -275,12 +278,46 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
     # A video still going up is its uploader's alone, whatever the role; a member can start their own.
     api.settings.baby_video_uploads_enabled = True
     async with api.engine.begin() as connection:
-        for ddl in importlib.import_module("migrations.078_add_baby_video_uploads").DDL:
+        for ddl in video_uploads.migration.DDL:
             await connection.execute(text(ddl))
+    owner_headers = records.headers(sample["space"], "owner", 1)
+    other_family_headers = None
+    if destination == "family" and actor == "stranger":
+        async with api.sessions() as db:
+            other_family = BabySpace(id=uuid4(), kind="family", generation=1, created_by=actor)
+            db.add(other_family)
+            await db.flush()
+            db.add(BabySpaceMember(space_id=other_family.id, app_user_id=actor, role="parent"))
+            other_family_headers = records.headers(other_family.id, actor, 1)
+            await db.commit()
+    for shared_with_caregivers, allowed in ((False, parent), (True, member)):
+        saved_clip = await video_uploads.uploaded(c, owner_headers)
+        moment = privacy.shared.payload("journal", title="Juniper’s video", data={
+            "moment": True, "caregivers": shared_with_caregivers, "attachment_ids": [saved_clip["id"]],
+        })
+        assert (await c.post(API + "/records", headers=owner_headers, json=moment)).status_code == 200
+        attachment = f"{API}/attachments/{saved_clip['id']}"
+        # The old file route returns 409 after admitting a multipart video reader.
+        # Playback gives the same reader a URL, and makes the same refusals for everyone else.
+        await call("GET", attachment, 409 if allowed else denied)
+        playback = await call("GET", attachment + "/playback", 200 if allowed else denied)
+        if allowed:
+            assert playback.json()["url"] == attachment + "/playback/file"
+            ranged = await c.get(playback.json()["url"], headers={**h, "Range": "bytes=0-11"})
+            assert ranged.status_code == 206 and ranged.content == video_uploads.CLIP[:12]
+        else:
+            direct = await c.get(attachment + "/playback/file", headers=h)
+            assert direct.status_code == denied
+            unscoped = await c.get(attachment + "/playback", headers={k: v for k, v in h.items() if k != "X-Baby-Space"})
+            assert unscoped.status_code == 404
+        if other_family_headers:
+            await call("GET", attachment, 404, headers=other_family_headers)
+            await call("GET", attachment + "/playback", 404, headers=other_family_headers)
     clip = {"id": str(uuid4()), "name": "OWNER_JOURNAL_SECRET.mov", "mime_type": "video/quicktime", "size": 1000}
-    started = await c.post(API + "/attachments/videos", headers=records.headers(sample["space"], "owner", 1), json=clip)
+    started = await c.post(API + "/attachments/videos", headers=owner_headers, json=clip)
     assert started.status_code == 200, started.text
     going = f"{API}/attachments/videos/{clip['id']}"
+    await call("GET", f"{API}/attachments/{clip['id']}/playback", denied)
     await call("GET", going, denied)
     await call("POST", going + "/parts", denied, json={"numbers": [1]})
     await call("POST", going + "/complete", denied)
