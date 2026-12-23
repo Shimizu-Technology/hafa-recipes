@@ -116,6 +116,13 @@ def part_url(key, upload_id, number, size, seconds):
         "Bucket": storage_service.bucket_name, "Key": key, "UploadId": upload_id, "PartNumber": number, "ContentLength": size})
 
 
+def playback_url(key, seconds):
+    # Range is supplied by the player. Leaving it unsigned allows later seeks with the same URL.
+    return storage_service.presign_client.generate_presigned_url("get_object", ExpiresIn=seconds, Params={
+        "Bucket": storage_service.bucket_name, "Key": key, "ResponseCacheControl": "private, no-store",
+    })
+
+
 def put_local_part(key, number, payload):
     put(key.rsplit("/", 1)[0] + f"/parts/{number}", payload, None)
 

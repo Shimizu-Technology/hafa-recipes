@@ -415,7 +415,7 @@ interface Hands { tap: (id: string) => void; hold: (id: string) => void; action:
 const Tile = memo(function Tile({ id, label, choosing, paper, picked, onToday, actions, on }: { id: string; label: string; choosing: boolean; paper: boolean;
   picked: boolean; onToday: boolean; actions: string; on: MutableRefObject<Hands> }) {
   const names = actions ? actions.split("\n") : [];
-  return <AlbumTile id={id} accessibilityRole={choosing ? "checkbox" : "button"} accessibilityLabel={label}
+  return <AlbumTile id={id} videoPoster accessibilityRole={choosing ? "checkbox" : "button"} accessibilityLabel={label}
     accessibilityState={choosing ? { checked: picked, disabled: paper } : undefined} picked={choosing && !paper ? picked : undefined} dim={choosing && paper}
     onToday={onToday} onKnown={() => on.current.known(id)} onPress={() => on.current.tap(id)}
     // Sooner than a press's usual half second, as Photos' own peek comes.

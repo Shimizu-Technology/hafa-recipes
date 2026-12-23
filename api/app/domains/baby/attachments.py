@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Header, HTTPException, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import String, Text, and_, cast, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -710,10 +711,7 @@ async def thumbnail_bytes(row):
     return small, "image/webp"
 
 
-@router.get("/attachments/{identifier}")
-async def get_attachment(identifier: UUID, user: User, db: Database, access: Access = None,
-                         size: str | None = None):
-    """The file. `size=thumb` asks for a photo's small picture; anything else, or a file that isn't a photo, is the file."""
+async def ready_attachment_for_read(db, user, access, identifier):
     if not access.enabled:
         await membership_for(db, user.id, write=True)
     row = await attachment_for(db, access, identifier)
@@ -728,6 +726,14 @@ async def get_attachment(identifier: UUID, user: User, db: Database, access: Acc
     row = await attachment_for(db, access, identifier)
     if row.state != "ready":
         raise HTTPException(404, "Attachment unavailable")
+    return row
+
+
+@router.get("/attachments/{identifier}")
+async def get_attachment(identifier: UUID, user: User, db: Database, access: Access = None,
+                         size: str | None = None):
+    """The file. `size=thumb` asks for a photo's small picture; anything else, or a file that isn't a photo, is the file."""
+    row = await ready_attachment_for_read(db, user, access, identifier)
     # Older clients pass the default download to the system share sheet.
     if private_copy(row) and row.mime_type != "application/pdf" and not (
         row.mime_type.startswith("image/") and size in ("journal", "journal-thumb")
@@ -748,6 +754,44 @@ async def get_attachment(identifier: UUID, user: User, db: Database, access: Acc
             "Cache-Control": "private, no-store",
         },
     )
+
+
+VIDEO_PLAYBACK_SECONDS = 300
+PLAYBACK_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+
+
+async def playable_video(db, user, access, identifier):
+    row = await ready_attachment_for_read(db, user, access, identifier)
+    if row.mime_type not in {"video/mp4", "video/quicktime"} or private_copy(row):
+        raise HTTPException(404, "Attachment unavailable")
+    return row
+
+
+@router.get("/attachments/{identifier}/playback")
+async def attachment_playback(identifier: UUID, user: User, db: Database, access: Access = None):
+    """Issue a short-lived, ranged read for a video the caller may see at this moment."""
+    from app.domains.baby.videos import in_storage
+
+    row = await playable_video(db, user, access, identifier)
+    if storage.local_root() is not None:
+        url = f"/api/v1/baby/attachments/{identifier}/playback/file"
+    elif storage.available():
+        url = await in_storage(storage.playback_url, row.object_key, VIDEO_PLAYBACK_SECONDS)
+    else:
+        raise HTTPException(503, "Private file storage is temporarily unavailable")
+    return JSONResponse({"url": url, "expires_in": VIDEO_PLAYBACK_SECONDS}, headers=PLAYBACK_HEADERS)
+
+
+@router.get("/attachments/{identifier}/playback/file", include_in_schema=False)
+async def local_attachment_playback(identifier: UUID, user: User, db: Database, access: Access = None):
+    """Simulate storage's byte ranges in local QA, with access checked on each read."""
+    if storage.local_root() is None:
+        raise HTTPException(404, "Attachment unavailable")
+    row = await playable_video(db, user, access, identifier)
+    path = storage.local_path(row.object_key)
+    if path is None or not path.is_file():
+        raise HTTPException(404, "Attachment unavailable")
+    return FileResponse(path, media_type=row.mime_type, headers=PLAYBACK_HEADERS)
 
 
 @router.post("/attachments/{identifier}/release", status_code=204)

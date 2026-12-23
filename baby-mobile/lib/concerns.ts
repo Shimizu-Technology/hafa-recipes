@@ -41,6 +41,8 @@ export const knownNotPhoto = (id: string) => knownTypes.get(id)?.startsWith("ima
 export const knownPhoto = (id: string) => knownTypes.get(id)?.startsWith("image/") === true;
 /** Read as a video: kept out of summary and report exports (#1112). */
 export const knownVideo = (id: string) => knownTypes.get(id)?.startsWith("video/") === true;
+export const playableVideo = (mime?: string) => mime === "video/mp4" || mime === "video/quicktime";
+export const knownPlayableVideo = (id: string) => playableVideo(knownTypes.get(id));
 /**
  * What an entry holds, by type where that's known. A diaper, milestone or bottle takes photos only (Edit offers no files for one). A concern's
  * saved items can be either: once their metadata is read they're photos or files, and until then attachments (which `photoWords`

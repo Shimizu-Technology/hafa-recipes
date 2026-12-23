@@ -483,3 +483,38 @@ async def test_cleanup_drops_unjoined_parts_only_once_videos_are_on(s3, monkeypa
     prefix = f"baby-private/{'a' * 64}/1/{uuid4()}/"
     await storage.delete_private_prefix(prefix)
     assert s3.calls == [("abort", "a")] * enabled + [("delete", prefix)]
+
+
+@needs_database
+async def test_playback_checks_access_and_reads_only_the_requested_range(baby_api, family, videos_on, monkeypatch):
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    video = await start(c, mine)
+    path = f"{API}/attachments/{video['id']}/playback"
+    assert (await c.get(path, headers=mine)).status_code == 404
+    await send(c, mine, video)
+    assert (await finish(c, mine, video)).status_code == 200
+    assert (await c.get(path, headers=theirs)).status_code == 404
+    milestone = shared.payload("milestone", title="First laugh", data={"attachment_ids": [video["id"]]})
+    assert (await c.post(API + "/records", headers=mine, json=milestone)).status_code == 200
+    playback = await c.get(path, headers=theirs)
+    assert playback.json() == {"url": path + "/file", "expires_in": 300}
+    assert playback.headers["cache-control"] == "private, no-store"
+    sample = await c.get(path + "/file", headers={**theirs, "Range": "bytes=100-109"})
+    assert sample.status_code == 206 and sample.content == CLIP[100:110]
+    assert sample.headers["content-range"] == f"bytes 100-109/{len(CLIP)}"
+    assert (await c.get(path + "/file")).status_code in {401, 404}
+
+    # Production returns a scoped signed GET. It doesn't call storage to read the clip itself.
+    monkeypatch.setattr(storage, "local_root", lambda: None)
+    monkeypatch.setattr(storage, "available", lambda: True)
+    row, _ = await stored(baby_api, video)
+    signed = "https://storage.example/clip"
+
+    def sign(key, seconds):
+        assert (key, seconds) == (row.object_key, 300)
+        return signed
+
+    monkeypatch.setattr(storage, "playback_url", sign)
+    response = await c.get(path, headers=theirs)
+    assert response.json() == {"url": signed, "expires_in": 300}
+    assert (await c.get(path + "/file", headers=theirs)).status_code == 404
