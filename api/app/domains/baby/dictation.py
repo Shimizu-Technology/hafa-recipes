@@ -1,6 +1,7 @@
 """Authenticate an ephemeral recording, then return a draft transcript."""
 
 import asyncio
+import fcntl
 import logging
 import os
 import re
@@ -25,7 +26,12 @@ from starlette.requests import ClientDisconnect
 from app.ai_governance import ai_request_context
 from app.domains.baby import budget, dictation_media, media
 from app.domains.baby.dependencies import Database, User
-from app.domains.baby.dictation_cache import end_session, request_session, retry_state
+from app.domains.baby.dictation_cache import (
+    RequestIDConflict,
+    end_session,
+    request_session,
+    retry_state,
+)
 from app.domains.baby.models import BabyMembership
 from app.domains.baby.provider import (
     DAILY_LIMIT_CODE,
@@ -43,6 +49,7 @@ MAX_BODY_BYTES = MAX_BYTES + 16 * 1024
 UPLOAD_SECONDS = 120
 UPLOAD_IDLE_SECONDS = 5
 REQUEST_SECONDS = 240
+FALLBACK_GATE_SECONDS = 2
 TEMP_PREFIX = "baby-dictation-"
 TEMP_MARKER = ".hafa-baby-dictation"
 MAX_RECORDINGS = 6  # Includes uploads, bounding temp storage across users.
@@ -50,6 +57,7 @@ MEDIA_QUEUE_SECONDS = 8
 _ingress = threading.Lock()
 _owners = set()
 _media_slot = asyncio.Semaphore(1)
+logger = logging.getLogger(__name__)
 _private_parser_log = logging.Logger("baby_dictation_multipart")
 _private_parser_log.disabled = True
 MESSAGES = {
@@ -58,6 +66,7 @@ MESSAGES = {
     "dictation_too_long": "The recording exceeds the upload safety ceiling.",
     "dictation_no_speech": "No speech was detected in the recording.",
     "dictation_unreadable": "The recording could not be read.",
+    "dictation_request_conflict": "Use a new request ID for a different recording.",
     DAILY_LIMIT_CODE: "Daily AI limit reached. Please try again later.",
     "RATE_LIMITED": "Dictation is busy. Please try again shortly.",
 }
@@ -79,6 +88,16 @@ class Transcript(BaseModel):
     text: str
 
 
+def lock_recording(directory):
+    fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
 def sweep_stale_recordings():
     """Remove marked request directories after the maximum request and cleanup time."""
     cutoff = time.time() - REQUEST_SECONDS - 60
@@ -94,11 +113,24 @@ def sweep_stale_recordings():
             if (details.st_uid != os.getuid() or not stat.S_ISDIR(details.st_mode)
                     or stat.S_IMODE(details.st_mode) != 0o700 or details.st_mtime >= cutoff):
                 continue
-            marker = (directory / TEMP_MARKER).lstat()
-            if stat.S_ISREG(marker.st_mode) and marker.st_uid == os.getuid():
-                shutil.rmtree(directory)
+            fd = lock_recording(directory)
+            try:
+                marker = (directory / TEMP_MARKER).lstat()
+                if stat.S_ISREG(marker.st_mode) and marker.st_uid == os.getuid():
+                    shutil.rmtree(directory)
+            finally:
+                os.close(fd)
         except OSError:
             continue
+
+
+async def sweep_recordings_periodically():
+    while True:
+        try:
+            await asyncio.to_thread(sweep_stale_recordings)
+        except Exception:
+            logger.warning("baby_dictation_sweep_failed")
+        await asyncio.sleep(60)
 
 
 router = APIRouter(route_class=DictationRoute)
@@ -209,7 +241,15 @@ async def fail_on_disconnect(request, work):
         await asyncio.gather(processing, disconnected, return_exceptions=True)
 
 
-async def transcribe(provider, path, state, *, on_dispatch=None):
+def attempt_seconds(duration):
+    return min(100, 25 + duration * 0.20)
+
+
+def provider_seconds(duration):
+    return min(110, 55 + duration * 0.16)
+
+
+async def transcribe(provider, path, state, duration, *, on_dispatch=None):
     hinted, retry = True, True
 
     def remember(text):
@@ -218,12 +258,12 @@ async def transcribe(provider, path, state, *, on_dispatch=None):
 
     while True:
         try:
-            async with asyncio.timeout(38):
+            async with asyncio.timeout(attempt_seconds(duration)):
                 text = await provider.dictate(path, use_hint=hinted, on_text=remember, on_dispatch=on_dispatch)
-        except (ProviderBusy, TimeoutError):
+        except (ProviderUnavailable, TimeoutError) as error:
             if state.result is not None:
                 return state.result
-            if not retry:
+            if not retry or not isinstance(error, ProviderBusy):
                 raise
             retry = False
             continue
@@ -248,18 +288,28 @@ async def prepare(path, cleaned):
         raise failure(429, "RATE_LIMITED", retry_after=2) from None
     try:
         declared, rate = await media.probe(path, mime="audio/mp4", mono_aac=True)
-        if declared > MAX_SECONDS:
+        padding = dictation_media.duration_tolerance(rate)
+        if declared > MAX_SECONDS + padding:
             raise failure(413, "dictation_too_long")
-        decoded, silent = await dictation_media.clean_audio(path, cleaned, rate, declared)
-        if decoded > MAX_SECONDS or (await anyio.Path(cleaned).stat()).st_size > MAX_BYTES:
+        await dictation_media.clean_audio(path, cleaned)
+        if (await anyio.Path(cleaned).stat()).st_size > MAX_BYTES:
             raise failure(413, "dictation_too_long")
-        if abs(decoded - declared) > 0.25:
+        clean_declared, clean_rate = await media.probe(cleaned, mime="audio/mp4", mono_aac=True)
+        if clean_rate != rate:
+            raise failure(422, "dictation_unreadable")
+        if clean_declared > MAX_SECONDS + padding:
+            raise failure(413, "dictation_too_long")
+        decoded, silent = await dictation_media.inspect_audio(cleaned, clean_rate)
+        if decoded > MAX_SECONDS:
+            raise failure(413, "dictation_too_long")
+        if max(abs(decoded - declared), abs(decoded - clean_declared)) > padding:
             raise failure(422, "dictation_unreadable")
     except (ValueError, KeyError, TypeError):
         raise failure(422, "dictation_unreadable") from None
     finally:
         _media_slot.release()
-    return max(decoded, declared), silent
+    await anyio.Path(path).unlink()
+    return decoded, silent
 
 
 async def process(path, provider, owner, request_id, state, fence, gate):
@@ -291,9 +341,9 @@ async def process(path, provider, owner, request_id, state, fence, gate):
             ))
             if held is None:
                 raise ProviderUnavailable()
-            async with asyncio.timeout(min(110, 55 + duration * 0.16)):
-                async with provider.dictation_transport():
-                    transcript = await transcribe(provider, cleaned, state, on_dispatch=dispatched)
+            async with asyncio.timeout(provider_seconds(duration)):
+                async with provider.dictation_transport(duration):
+                    transcript = await transcribe(provider, cleaned, state, duration, on_dispatch=dispatched)
         finally:
             # The id is known before the commit. A late commit is still settled
             # under the ledger lock, even if reserve never returned its row.
@@ -353,8 +403,10 @@ async def dictate(request: Request, user: User, db: Database):
                     raise failure(403, "ai_consent_required")
                 async with asyncio.timeout(REQUEST_SECONDS):
                     temporary = tempfile.TemporaryDirectory(prefix=TEMP_PREFIX)
+                    fd = None
                     try:
                         directory = Path(temporary.name)
+                        fd = lock_recording(directory)
                         await anyio.Path(directory, TEMP_MARKER).touch()
                         path = directory / "recording.m4a"
                         try:
@@ -363,21 +415,30 @@ async def dictate(request: Request, user: User, db: Database):
                         except (FormParserError, ValueError):
                             raise failure(422, "dictation_unreadable") from None
                         key = (user.id, user.clerk_session_id, fence, request_id, digest)
-                        state = retry_state(key, invalidated)
+                        try:
+                            state = retry_state(key, invalidated)
+                        except RequestIDConflict:
+                            await gate()
+                            raise failure(409, "dictation_request_conflict") from None
                         with ai_request_context(user_id=user.id, route="/api/v1/baby/dictation"):
                             return await fail_on_disconnect(
                                 request, process(path, provider, user.id, request_id, state, fence, gate),
                             )
                     finally:
-                        with anyio.CancelScope(shield=True):
-                            await anyio.to_thread.run_sync(temporary.cleanup)
+                        try:
+                            with anyio.CancelScope(shield=True):
+                                await anyio.to_thread.run_sync(temporary.cleanup)
+                        finally:
+                            if fd is not None:
+                                os.close(fd)
             except ClientDisconnect:
                 raise HTTPException(499, "Client disconnected") from None
             except (BudgetError, SQLAlchemyError, ProviderUnavailable, TimeoutError) as error:
                 # A lock/commit timeout can mask an erase and re-enrol.
                 try:
-                    await gate()
-                except (SQLAlchemyError, TimeoutError):
+                    async with asyncio.timeout(FALLBACK_GATE_SECONDS):
+                        await gate()
+                except (OSError, SQLAlchemyError, TimeoutError):
                     pass
                 if isinstance(error, BudgetError) and error.status_code == 429:
                     raise failure(429, DAILY_LIMIT_CODE, retry_after=86400) from None
