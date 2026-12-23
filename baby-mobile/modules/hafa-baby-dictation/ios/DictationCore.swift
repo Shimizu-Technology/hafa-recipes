@@ -74,16 +74,21 @@ struct DictationBuffer {
   var seconds: Double { sampleRate > 0 ? Double(frames) / sampleRate : 0 }
 }
 
-/// The microphone. `start` sets up and takes the audio session; `stop` stops and gives it back so other audio resumes.
+/**
+ The microphone. `start` sets up and takes the audio session; `stop` stops it, gives the session back so other audio
+ resumes, and answers the sound it captured but hadn't delivered yet (the converter's tail included), in order, so the
+ last word is never cut off. `restart` rebuilds the tap and engine for the same recording.
+ */
 protocol DictationInput: AnyObject {
   func start(_ deliver: @escaping (DictationBuffer) -> Void) throws
-  func stop()
+  func restart() throws
+  func stop() -> [DictationBuffer]
 }
 
-/// One part's file. After `close` it's complete on disk: its index is written.
+/// One part's file. `close` writes its index and answers whether it's complete and readable on disk.
 protocol DictationPartFile: AnyObject {
   func write(_ buffer: DictationBuffer) throws
-  func close()
+  func close() -> Bool
 }
 
 /// A finished, complete part. `sequence` only ever grows in this run of the app, so parts sort in the order she spoke.
@@ -91,7 +96,7 @@ struct DictationPart: Equatable {
   let name: String
   let sequence: Int
   let seconds: Double
-  /// Rolled on, or resumed after Pause, without her stopping: one recording to her.
+  /// Rolled on, or resumed after Pause, without her stopping: one recording to her. False for a recording's first part.
   let continues: Bool
 }
 
@@ -129,6 +134,8 @@ final class DictationRecorder {
   /// System notices this soon after starting are the start itself (the session and route settling), not a change.
   static let settleSeconds: Double = 1.0
   static let levelInterval: Double = 0.2
+  /// How often free space is looked at while recording, besides at every roll.
+  static let spaceInterval: Double = 5
 
   private(set) var state = State.idle
   private(set) var parts: [DictationPart] = []
@@ -146,6 +153,9 @@ final class DictationRecorder {
   private var sinceLevel: Double = 0
   private var startedAt: Double = 0
   private var lastBuffer: Double = 0
+  private var spaceCheckedAt: Double = 0
+  /// This start or resume has already rebuilt the engine once for a microphone that changed as it began.
+  private var rearmed = false
   private static var sequence = 0
   /// Bumped at every start and stop, so a buffer from an earlier start can't land in a later file.
   private var generation = 0
@@ -159,7 +169,10 @@ final class DictationRecorder {
     self.makeFile = makeFile
   }
 
-  /// The names of every file this recording holds, open one included, for a sweep to leave alone.
+  /**
+   The names of every file this recording holds, open one included, for a sweep to leave alone. Parts stay held after
+   a stop until the next start, so a sweep can't take one JavaScript hasn't stored yet.
+   */
   var held: Set<String> { Set(parts.map(\.name) + (open.map { [$0.name] } ?? [])) }
 
   func start() throws {
@@ -190,7 +203,9 @@ final class DictationRecorder {
     }
     startedAt = clock()
     lastBuffer = startedAt
+    spaceCheckedAt = startedAt
     sinceLevel = 0
+    rearmed = false
     state = .recording
   }
 
@@ -205,14 +220,14 @@ final class DictationRecorder {
     continuing = true
   }
 
-  /// Closes the open part. One with no sound in it is deleted instead of kept.
+  /// Closes the open part. One with no sound in it, or one that didn't finalise, is deleted rather than kept.
   private func closePart() {
     guard let part = open else { return }
     open = nil
-    part.file.close()
-    if part.seconds > 0 {
+    let complete = part.file.close()
+    if complete && part.seconds > 0 {
       Self.sequence += 1
-      parts.append(DictationPart(name: part.name, sequence: Self.sequence, seconds: part.seconds, continues: part.continues))
+      parts.append(DictationPart(name: part.name, sequence: Self.sequence, seconds: part.seconds, continues: part.continues && !parts.isEmpty))
     } else {
       folder.remove([part.name])
     }
@@ -221,43 +236,48 @@ final class DictationRecorder {
   private func scrapOpen() {
     guard let part = open else { return }
     open = nil
-    part.file.close()
+    _ = part.file.close()
     folder.remove([part.name])
   }
 
-  func receive(_ buffer: DictationBuffer, generation: Int? = nil) {
-    guard state == .recording, generation == nil || generation == self.generation, var part = open else { return }
-    do {
-      try part.file.write(buffer)
-    } catch {
-      return systemStop(folder.hasRoom() ? .error : .disk)
-    }
-    lastBuffer = clock()
+  /// One buffer into the open part. False when the file refused it.
+  private func write(_ buffer: DictationBuffer) -> Bool {
+    guard var part = open else { return false }
+    do { try part.file.write(buffer) } catch { return false }
     part.seconds += buffer.seconds
     open = part
     seconds += buffer.seconds
+    return true
+  }
+
+  func receive(_ buffer: DictationBuffer, generation: Int? = nil) {
+    guard state == .recording, generation == nil || generation == self.generation, open != nil else { return }
+    guard write(buffer) else { return systemStop(folder.canContinue() ? .error : .disk) }
+    lastBuffer = clock()
     planner.add(db: buffer.db, seconds: buffer.seconds)
     sinceLevel += buffer.seconds
     if sinceLevel >= Self.levelInterval {
       sinceLevel = 0
       events?.level(db: buffer.db, seconds: seconds)
     }
-    if planner.due(partSeconds: part.seconds) { roll() }
+    if let part = open, planner.due(partSeconds: part.seconds) { roll() }
   }
 
   /// Between two buffers: the one just written ends this file, the next one starts the new file.
   private func roll() {
+    // Not enough room for another part: stop now, while this one can still be written out in full.
+    guard folder.canContinue() else { return systemStop(.disk) }
     closePart()
     planner.reset()
     if let part = parts.last { events?.rolled(part) }
-    do { try openPart() } catch { systemStop(folder.hasRoom() ? .error : .disk) }
+    do { try openPart() } catch { systemStop(folder.canContinue() ? .error : .disk) }
   }
 
   /// Pause: the microphone stops and the part so far is written out in full. Only `resume` starts it again.
   @discardableResult
   func pause() -> [DictationPart] {
     guard state == .recording else { return parts }
-    halt()
+    halt(keepTail: true)
     state = .paused
     return parts
   }
@@ -265,14 +285,14 @@ final class DictationRecorder {
   /// Done, Send now or Stop: every part, complete. The recording is over.
   @discardableResult
   func stop() -> [DictationPart] {
-    if state == .recording { halt() }
+    if state == .recording { halt(keepTail: true) }
     state = .idle
     return parts
   }
 
-  /// Cancel: the microphone stops and every file of this recording is deleted.
+  /// Cancel: the microphone stops and every file of this recording is deleted, the sound still on its way too.
   func discard() {
-    if state == .recording { generation += 1; input.stop() }
+    if state == .recording { generation += 1; _ = input.stop() }
     scrapOpen()
     folder.remove(parts.map(\.name))
     parts = []
@@ -280,15 +300,17 @@ final class DictationRecorder {
     state = .idle
   }
 
-  private func halt() {
+  /// The microphone off, and the sound it had already heard written into the open part before it closes.
+  private func halt(keepTail: Bool) {
+    let tail = input.stop()
     generation += 1
-    input.stop()
+    if keepTail { for buffer in tail where !write(buffer) { break } }
     closePart()
   }
 
   private func systemStop(_ reason: DictationStopReason) {
     guard state == .recording else { return }
-    halt()
+    halt(keepTail: true)
     state = .idle
     events?.stopped(reason, parts: parts)
   }
@@ -302,17 +324,79 @@ final class DictationRecorder {
       systemStop(.interrupted)
     case .background: systemStop(.background)
     case .mediaReset: systemStop(.reset)
-    case .routeChanged, .configurationChanged:
+    case .routeChanged:
       guard clock() - startedAt >= Self.settleSeconds else { return }
       systemStop(.route)
+    case .configurationChanged:
+      guard state == .recording else { return }
+      // The engine stops itself at a configuration change. Settling after her own tap (AirPods taking over as it
+      // starts), it's rebuilt once, in this same recording and part. That's the only time the microphone is re-armed.
+      guard clock() - startedAt < Self.settleSeconds, !rearmed else { return systemStop(.route) }
+      rearmed = true
+      do {
+        try input.restart()
+        lastBuffer = clock()
+      } catch {
+        systemStop(.route)
+      }
     }
   }
 
-  /// Run every half second: a microphone that has gone quiet at the hardware (no buffers at all) is stopped and kept.
+  /// Run every half second: a microphone gone quiet at the hardware, or a phone filling up, stops and keeps it.
   func check() {
-    guard state == .recording, clock() - lastBuffer >= Self.stallSeconds else { return }
-    systemStop(.stalled)
+    guard state == .recording else { return }
+    let now = clock()
+    if now - lastBuffer >= Self.stallSeconds { return systemStop(.stalled) }
+    guard now - spaceCheckedAt >= Self.spaceInterval else { return }
+    spaceCheckedAt = now
+    if !folder.canContinue() { systemStop(.disk) }
   }
+}
+
+/**
+ Background time, ended exactly once: by its owner when the work is done, or at the system's expiry, whichever comes
+ first. `begin` and `end` are UIApplication's on a phone. An expiry that comes before `begin` has returned still ends it.
+ */
+final class DictationBackgroundTasks: @unchecked Sendable {
+  typealias Begin = (_ name: String, _ expired: @escaping () -> Void) -> Int?
+  private let lock = NSLock()
+  private let beginSystem: Begin
+  private let endSystem: (Int) -> Void
+  private var active: [Int: Int] = [:]
+  private var ended: Set<Int> = []
+  private var next = 0
+
+  init(begin: @escaping Begin, end: @escaping (Int) -> Void) {
+    beginSystem = begin
+    endSystem = end
+  }
+
+  /// `onExpire` runs first when time runs out (cancel the work there); the task is ended right after, either way.
+  func begin(_ name: String, onExpire: (() -> Void)? = nil) -> Int {
+    let id = lock.withLock { () -> Int in next += 1; return next }
+    let system = beginSystem(name) { [weak self] in
+      onExpire?()
+      self?.end(id)
+    }
+    guard let system else { return id }
+    let early = lock.withLock { () -> Bool in
+      if ended.remove(id) != nil { return true }
+      active[id] = system
+      return false
+    }
+    if early { endSystem(system) }
+    return id
+  }
+
+  func end(_ id: Int) {
+    let system = lock.withLock { () -> Int? in
+      guard let system = active.removeValue(forKey: id) else { ended.insert(id); return nil }
+      return system
+    }
+    if let system { endSystem(system) }
+  }
+
+  var running: Int { lock.withLock { active.count } }
 }
 
 // MARK: - Files
@@ -321,13 +405,21 @@ final class DictationRecorder {
  The one folder dictation audio lives in: Library/Caches/HafaBabyDictation, never the App Group. Caches isn't backed up,
  and the folder is also marked excluded. Its files stay readable for a moment after the phone locks, so a part being
  closed as the screen goes dark is still written out in full.
+
+ Deleting more than one named file (a sweep, a wipe) and creating an upload body happen under `lock`, and the files an
+ upload uses are reserved under it first, so a sweep can never take a body or its part from under a request. Parts are
+ created on the recorder's queue, which is also where sweeps and wipes run.
  */
 final class DictationFolder {
-  /// Below this much free space recording doesn't start, and a recording in progress stops and keeps what it has.
+  /// Below this much free space recording doesn't start.
   static let minimumFree: Int64 = 100 * 1024 * 1024
+  /// Below this, a recording in progress stops and keeps what it has, while there's still room to write it out.
+  static let continueFree: Int64 = 50 * 1024 * 1024
 
   let root: URL
   private let free: () -> Int64?
+  private let lock = NSRecursiveLock()
+  private var reserved: [String: Int] = [:]
 
   init(root: URL, free: @escaping () -> Int64? = { nil }) {
     self.root = root
@@ -351,6 +443,7 @@ final class DictationFolder {
   }
 
   func hasRoom() -> Bool { (free() ?? .max) >= Self.minimumFree }
+  func canContinue() -> Bool { (free() ?? .max) >= Self.continueFree }
 
   func newPart() -> URL { root.appendingPathComponent("part-\(UUID().uuidString).m4a") }
 
@@ -361,22 +454,47 @@ final class DictationFolder {
     return root.appendingPathComponent(name)
   }
 
+  func locked<T>(_ work: () throws -> T) rethrows -> T {
+    lock.lock()
+    defer { lock.unlock() }
+    return try work()
+  }
+
+  /// An upload's part and body: no sweep deletes them until they're released.
+  func reserve(_ names: [String]) { locked { for name in names { reserved[name, default: 0] += 1 } } }
+  func release(_ names: [String]) {
+    locked {
+      for name in names {
+        let count = (reserved[name] ?? 0) - 1
+        reserved[name] = count > 0 ? count : nil
+      }
+    }
+  }
+  var inUse: Set<String> { locked { Set(reserved.keys) } }
+
   func remove(_ names: [String]) {
-    for name in names { if let url = url(named: name) { try? FileManager.default.removeItem(at: url) } }
-  }
-
-  /// Every part not named in `keep`, and every upload body not in flight, goes.
-  func sweep(keep: Set<String>, sending: Set<String> = []) {
-    let files = FileManager.default
-    for url in (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where url.lastPathComponent != "uploads" {
-      if !keep.contains(url.lastPathComponent) { try? files.removeItem(at: url) }
-    }
-    for url in (try? files.contentsOfDirectory(at: uploads, includingPropertiesForKeys: nil)) ?? [] {
-      if !sending.contains(url.lastPathComponent) { try? files.removeItem(at: url) }
+    locked {
+      for name in names where reserved[name] == nil {
+        if let url = url(named: name) { try? FileManager.default.removeItem(at: url) }
+      }
     }
   }
 
-  func wipe() { try? FileManager.default.removeItem(at: root) }
+  /// Every part not named in `keep`, and every upload body, goes: but never one an upload has reserved.
+  func sweep(keep: Set<String>) {
+    locked {
+      let files = FileManager.default, keep = keep.union(reserved.keys)
+      for url in (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where url.lastPathComponent != "uploads" {
+        if !keep.contains(url.lastPathComponent) { try? files.removeItem(at: url) }
+      }
+      for url in (try? files.contentsOfDirectory(at: uploads, includingPropertiesForKeys: nil)) ?? [] {
+        if !keep.contains(url.lastPathComponent) { try? files.removeItem(at: url) }
+      }
+    }
+  }
+
+  /// Sign-out: everything, reserved or not. The caller has cancelled every upload first.
+  func wipe() { locked { try? FileManager.default.removeItem(at: root) } }
 }
 
 // MARK: - Upload
@@ -385,12 +503,9 @@ final class DictationFolder {
 enum DictationMultipart {
   static let chunk = 64 * 1024
 
-  static func write(part: URL, name: String, fields: [(String, String)], boundary: String, to body: URL) throws {
-    let files = FileManager.default
-    guard files.createFile(atPath: body.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
-    #if os(iOS)
-    try files.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: body.path)
-    #endif
+  /// Into `body`, which already exists. Stops with `cancelled` between two pieces once `cancelled` says so.
+  static func write(part: URL, name: String, fields: [(String, String)], boundary: String, to body: URL,
+                    cancelled: () -> Bool = { false }) throws {
     let output = try FileHandle(forWritingTo: body)
     defer { try? output.close() }
     var head = ""
@@ -402,14 +517,27 @@ enum DictationMultipart {
     let input = try FileHandle(forReadingFrom: part)
     defer { try? input.close() }
     while let data = try input.read(upToCount: chunk), !data.isEmpty {
+      if cancelled() { throw DictationUploadError.cancelled }
       try output.write(contentsOf: data)
     }
     try output.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+  }
+
+  /// Creates an empty body file only this app can read, readable after the phone locks.
+  static func create(_ body: URL) -> Bool {
+    let files = FileManager.default
+    guard files.createFile(atPath: body.path, contents: nil) else { return false }
+    #if os(iOS)
+    try? files.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: body.path)
+    #endif
+    return true
   }
 }
 
 enum DictationUploadError: Error, Equatable {
   case cancelled, timedOut, unreadable
+  /// Not HTTPS (or plain HTTP to a development host), or the same upload twice at once.
+  case refused
   case network(String)
 }
 
@@ -419,23 +547,68 @@ struct DictationReply: Equatable {
   let headers: [String: String]
 }
 
+/// How one upload ends: the first of these wins, so a late timer can't turn an answer or a Cancel into a timeout.
+final class DictationUploadRace: @unchecked Sendable {
+  enum Outcome { case completed, cancelled, timedOut }
+  private let lock = NSLock()
+  private var outcome: Outcome?
+  private var task: URLSessionTask?
+  private var stopTimer: (() -> Void)?
+
+  /// The winner, which is `want` if nothing came first.
+  func claim(_ want: Outcome) -> Outcome {
+    let (winner, timer) = lock.withLock { () -> (Outcome, (() -> Void)?) in
+      if let outcome { return (outcome, nil) }
+      outcome = want
+      let timer = stopTimer
+      stopTimer = nil
+      return (want, timer)
+    }
+    timer?()
+    return winner
+  }
+  var isCancelled: Bool { lock.withLock { outcome == .cancelled } }
+  var identifier: Int? { lock.withLock { task?.taskIdentifier } }
+
+  /// False when it was cancelled before its request existed: the request then never starts.
+  func attach(_ task: URLSessionTask, stopTimer: @escaping () -> Void) -> Bool {
+    let attached = lock.withLock { () -> Bool in
+      guard outcome == nil else { return false }
+      self.task = task
+      self.stopTimer = stopTimer
+      return true
+    }
+    if !attached { stopTimer() }
+    return attached
+  }
+
+  func cancel() {
+    guard claim(.cancelled) == .cancelled else { return }
+    lock.withLock { task }?.cancel()
+  }
+}
+
 /**
- Sends one part. Its own ephemeral URLSession: no cookies, no cache, no stored credentials; the token is in this one
- request's headers and nowhere else. The body is a file in the folder's uploads/, deleted whatever happens. A time limit
- that counts from the start and cancels the request when it runs out, and a Cancel that works before the request has
- even started.
+ Sends one part. Its own ephemeral URLSession: no cookies, no cache, no stored credentials, no redirects; the token is
+ in this one request's headers and nowhere else, and only ever goes to HTTPS (or plain HTTP to a development machine).
+ The body is a file in the folder's uploads/, deleted whatever happens. A time limit that counts from the start, and a
+ Cancel that works before the request has started, while its body is being written, and while it's on its way.
  */
 final class DictationUploader: NSObject, URLSessionTaskDelegate {
+  typealias Timer = (_ seconds: TimeInterval, _ fire: @escaping @Sendable () -> Void) -> () -> Void
   private let folder: DictationFolder
   private let lock = NSLock()
-  private var tasks: [String: URLSessionTask] = [:]
+  private var active: [String: DictationUploadRace] = [:]
   private var progress: [Int: (Int64, Int64) -> Void] = [:]
-  private var cancelled: Set<String> = []
-  private var bodies: [String: String] = [:]
+  /// Cancelled before its upload had begun here.
+  private var early: Set<String> = []
   private lazy var session: URLSession = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
   private let configuration: URLSessionConfiguration
+  private let timer: Timer
+  /// For the host tests: called before each piece of a body is written.
+  var willWriteChunk: (() -> Void)?
 
-  init(folder: DictationFolder, protocols: [AnyClass] = []) {
+  init(folder: DictationFolder, protocols: [AnyClass] = [], timer: Timer? = nil) {
     self.folder = folder
     let configuration = URLSessionConfiguration.ephemeral
     configuration.urlCache = nil
@@ -446,58 +619,93 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     if !protocols.isEmpty { configuration.protocolClasses = protocols }
     self.configuration = configuration
+    self.timer = timer ?? { seconds, fire in
+      let work = DispatchWorkItem(block: fire)
+      DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: work)
+      return { work.cancel() }
+    }
   }
 
-  /// The upload bodies in flight, for a sweep to leave alone.
-  var sending: Set<String> { lock.withLock { Set(bodies.values) } }
+  /// HTTPS, or plain HTTP to this Mac or its network for a development build: the same rule as the care module's.
+  static func allowed(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased(), let host = url.host, url.user == nil, url.password == nil else { return false }
+    return scheme == "https" || (scheme == "http" && isLocalDevelopmentHost(host))
+  }
+
+  static func isLocalDevelopmentHost(_ host: String) -> Bool {
+    let host = host.lowercased()
+    if ["localhost", "127.0.0.1", "::1"].contains(host) || host.hasSuffix(".local") { return true }
+    let parts = host.split(separator: ".").compactMap { Int($0) }
+    guard parts.count == 4 else { return false }
+    return parts[0] == 10 || (parts[0] == 192 && parts[1] == 168) || (parts[0] == 172 && (16...31).contains(parts[1]))
+  }
+
+  var running: Int { lock.withLock { active.count } }
 
   func cancel(_ id: String) {
-    let task: URLSessionTask? = lock.withLock {
-      cancelled.insert(id)
-      return tasks[id]
+    let race = lock.withLock { () -> DictationUploadRace? in
+      guard let race = active[id] else { early.insert(id); return nil }
+      return race
     }
-    task?.cancel()
+    race?.cancel()
   }
 
+  /// Every upload, the ones still writing their body included.
   func cancelAll() {
-    let all: [URLSessionTask] = lock.withLock {
-      cancelled.formUnion(tasks.keys)
-      return Array(tasks.values)
-    }
-    all.forEach { $0.cancel() }
+    lock.withLock { Array(active.values) }.forEach { $0.cancel() }
   }
-
-  private func isCancelled(_ id: String) -> Bool { lock.withLock { cancelled.contains(id) } }
 
   func upload(id: String, to url: URL, part: URL, fields: [(String, String)], headers: [String: String], timeout: TimeInterval,
               onProgress: @escaping (Int64, Int64) -> Void) async throws -> DictationReply {
-    defer { _ = lock.withLock { cancelled.remove(id) } }
-    guard !isCancelled(id) else { throw DictationUploadError.cancelled }
-    guard FileManager.default.isReadableFile(atPath: part.path) else { throw DictationUploadError.unreadable }
+    guard Self.allowed(url) else { throw DictationUploadError.refused }
+    let race = DictationUploadRace()
+    try lock.withLock {
+      guard active[id] == nil else { throw DictationUploadError.refused }
+      active[id] = race
+    }
+    defer { lock.withLock { if active[id] === race { active[id] = nil } } }
+    if lock.withLock({ early.remove(id) != nil }) { race.cancel() }
+
     let boundary = "HafaBaby-\(UUID().uuidString)", bodyName = "\(UUID().uuidString).body"
-    let body = folder.uploads.appendingPathComponent(bodyName)
-    lock.withLock { bodies[id] = bodyName }
+    let body = folder.uploads.appendingPathComponent(bodyName), names = [part.lastPathComponent, bodyName]
+    // Checked, reserved and created under the folder's lock, so a sweep or a wipe either comes first (and this finds
+    // the part gone) or leaves both alone until the request is over.
+    try folder.locked {
+      guard !race.isCancelled else { throw DictationUploadError.cancelled }
+      guard FileManager.default.isReadableFile(atPath: part.path) else { throw DictationUploadError.unreadable }
+      // After a cold launch, uploads/ may not be there yet.
+      try? folder.prepare()
+      guard DictationMultipart.create(body) else { throw DictationUploadError.unreadable }
+      folder.reserve(names)
+    }
     defer {
-      try? FileManager.default.removeItem(at: body)
-      _ = lock.withLock { bodies.removeValue(forKey: id) }
+      folder.locked {
+        try? FileManager.default.removeItem(at: body)
+        folder.release(names)
+      }
     }
     do {
-      try DictationMultipart.write(part: part, name: part.lastPathComponent, fields: fields, boundary: boundary, to: body)
+      try DictationMultipart.write(part: part, name: part.lastPathComponent, fields: fields, boundary: boundary, to: body) { [weak self] in
+        self?.willWriteChunk?()
+        return race.isCancelled
+      }
     } catch {
-      throw DictationUploadError.unreadable
+      throw race.isCancelled ? DictationUploadError.cancelled : DictationUploadError.unreadable
     }
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
     request.httpMethod = "POST"
     for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
     request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-    let timedOut = Flag()
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<DictationReply, Error>) in
         let task = session.uploadTask(with: request, fromFile: body) { [weak self] data, response, error in
-          guard let self else { return continuation.resume(throwing: DictationUploadError.cancelled) }
-          let started = self.lock.withLock { () -> URLSessionTask? in self.tasks.removeValue(forKey: id) }
-          if let started { _ = self.lock.withLock { self.progress.removeValue(forKey: started.taskIdentifier) } }
-          if timedOut.value { return continuation.resume(throwing: DictationUploadError.timedOut) }
+          let outcome = race.claim(.completed)
+          if let self, let identifier = race.identifier { _ = self.lock.withLock { self.progress.removeValue(forKey: identifier) } }
+          switch outcome {
+          case .timedOut: return continuation.resume(throwing: DictationUploadError.timedOut)
+          case .cancelled: return continuation.resume(throwing: DictationUploadError.cancelled)
+          case .completed: break
+          }
           if let error = error as? URLError {
             switch error.code {
             case .cancelled: return continuation.resume(throwing: DictationUploadError.cancelled)
@@ -511,19 +719,12 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
           for (key, value) in response.allHeaderFields { headers["\(key)"] = "\(value)" }
           continuation.resume(returning: DictationReply(status: response.statusCode, body: String(decoding: data ?? Data(), as: UTF8.self), headers: headers))
         }
-        let proceed = lock.withLock { () -> Bool in
-          guard !cancelled.contains(id) else { return false }
-          tasks[id] = task
-          progress[task.taskIdentifier] = onProgress
-          return true
+        let stop = timer(timeout) { [weak task] in
+          if race.claim(.timedOut) == .timedOut { task?.cancel() }
         }
-        // Cancelled while the body was being written: the request never starts.
-        guard proceed else { return task.cancel() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak task] in
-          guard let task, task.state == .running || task.state == .suspended else { return }
-          timedOut.value = true
-          task.cancel()
-        }
+        // Cancelled while the body was being written: the request never starts, and its completion reports the cancel.
+        guard race.attach(task, stopTimer: stop) else { return task.cancel() }
+        lock.withLock { progress[task.taskIdentifier] = onProgress }
         task.resume()
       }
     } onCancel: { [weak self] in self?.cancel(id) }
@@ -534,13 +735,10 @@ final class DictationUploader: NSObject, URLSessionTaskDelegate {
     let report = lock.withLock { progress[task.taskIdentifier] }
     report?(totalBytesSent, totalBytesExpectedToSend)
   }
-}
 
-final class Flag: @unchecked Sendable {
-  private let lock = NSLock()
-  private var stored = false
-  var value: Bool {
-    get { lock.withLock { stored } }
-    set { lock.withLock { stored = newValue } }
+  /// Never followed: the body and the token go to the one URL they were meant for, or nowhere.
+  func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                  newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(nil)
   }
 }

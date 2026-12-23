@@ -14,8 +14,11 @@ enum DictationFormat {
 /// One .m4a. Closing it writes its index, so a closed part is complete even if the app is killed a moment later.
 final class AACPartFile: DictationPartFile {
   private var file: AVAudioFile?
+  private let url: URL
+  private var failed = false
 
   init(_ url: URL) throws {
+    self.url = url
     file = try AVAudioFile(forWriting: url, settings: DictationFormat.aac, commonFormat: .pcmFormatFloat32, interleaved: false)
     // Readable after the phone locks, so a part being closed as the screen goes dark is still written out.
     try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
@@ -23,71 +26,164 @@ final class AACPartFile: DictationPartFile {
 
   func write(_ buffer: DictationBuffer) throws {
     guard let file, let pcm = buffer.payload as? AVAudioPCMBuffer else { return }
-    try file.write(from: pcm)
+    do { try file.write(from: pcm) } catch { failed = true; throw error }
   }
 
-  func close() {
+  /// Written out, then read back: only a part that opens and has sound in it counts as complete.
+  func close() -> Bool {
+    guard file != nil else { return false }
     if #available(iOS 18.0, *) { file?.close() }
     // On iOS 17 the index is written as the last reference goes.
     file = nil
+    guard !failed, let check = try? AVAudioFile(forReading: url) else { return false }
+    return check.length > 0
   }
 }
 
 /**
  The microphone through AVAudioEngine's input tap. `start` takes the audio session for recording (other audio stops);
- `stop` gives it back with notifyOthersOnDeactivation, so music or a podcast carries on. Nothing else here ever touches
- the session, so an idle app leaves it alone.
+ `stop` gives it back with notifyOthersOnDeactivation and puts back the category it found, so music, a podcast or a
+ video in the app sounds as before. Nothing else here touches the session, so an idle app leaves it alone.
+
+ Tap buffers are converted under `lock` and queued; the recorder's queue takes them in order. `stop` takes whatever is
+ still queued and flushes the converter, so the last word she said goes into the part.
  */
 final class EngineInput: DictationInput {
   private let queue: DispatchQueue
   private var engine: AVAudioEngine?
+  private var tapped = false
+  private var activated = false, categorySet = false
+  private var previous: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
   private var observer: NSObjectProtocol?
+  private var deliver: ((DictationBuffer) -> Void)?
   /// The engine stopped itself because the hardware changed (a new microphone, a new sample rate).
   var changed: (() -> Void)?
+
+  private let lock = NSLock()
+  private var live = false
+  private var converter: AVAudioConverter?
+  private var pending: [DictationBuffer] = []
 
   init(queue: DispatchQueue) { self.queue = queue }
 
   func start(_ deliver: @escaping (DictationBuffer) -> Void) throws {
     let session = AVAudioSession.sharedInstance()
-    try session.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
-    try session.setActive(true)
-    let engine = AVAudioEngine()
-    self.engine = engine
+    guard session.isInputAvailable else { throw DictationFailure.startFailed }
+    previous = (session.category, session.mode, session.categoryOptions)
+    self.deliver = deliver
     do {
-      let node = engine.inputNode
-      let format = node.outputFormat(forBus: 0)
-      guard format.sampleRate > 0, format.channelCount > 0, let converter = AVAudioConverter(from: format, to: DictationFormat.pcm) else {
-        throw DictationFailure.startFailed
-      }
-      converter.downmix = true
-      let queue = self.queue
-      node.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
-        guard let converted = Self.convert(buffer, with: converter) else { return }
-        let count = Int(converted.frameLength)
-        let db = converted.floatChannelData.map { dictationLevel(UnsafeBufferPointer(start: $0[0], count: count)) } ?? -160
-        let item = DictationBuffer(frames: count, sampleRate: DictationFormat.sampleRate, db: db, payload: converted)
-        queue.async { deliver(item) }
-      }
-      observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
-        self?.changed?()
-      }
-      engine.prepare()
-      try engine.start()
+      try session.setCategory(.record, mode: .default, options: [.allowBluetoothHFP])
+      categorySet = true
+      try session.setActive(true)
+      activated = true
+      try build()
     } catch {
-      stop()
+      _ = stop()
       throw error
     }
   }
 
-  func stop() {
+  func restart() throws {
+    let tail = teardown()
+    lock.withLock { pending = tail + pending }
+    try build()
+    // What was heard before the change goes into the part ahead of anything new.
+    queue.async { [weak self] in self?.deliverPending() }
+  }
+
+  private func build() throws {
+    let engine = AVAudioEngine()
+    self.engine = engine
+    let node = engine.inputNode
+    let format = node.inputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0 else { throw DictationFailure.startFailed }
+    lock.withLock { live = true }
+    // nil: the tap takes the node's own format at install time, so a format that changed meanwhile can't throw here.
+    // The converter follows each buffer's real format.
+    node.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in self?.captured(buffer) }
+    tapped = true
+    observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+      self?.changed?()
+    }
+    engine.prepare()
+    try engine.start()
+  }
+
+  /// On the tap's thread.
+  private func captured(_ buffer: AVAudioPCMBuffer) {
+    let queued = lock.withLock { () -> Bool in
+      guard live, buffer.format.sampleRate > 0, buffer.format.channelCount > 0 else { return false }
+      if converter?.inputFormat != buffer.format {
+        flushConverter()
+        converter = AVAudioConverter(from: buffer.format, to: DictationFormat.pcm)
+        converter?.downmix = true
+      }
+      guard let converter, let converted = Self.convert(buffer, with: converter) else { return false }
+      pending.append(Self.item(converted))
+      return true
+    }
+    if queued { queue.async { [weak self] in self?.deliverPending() } }
+  }
+
+  /// On the recorder's queue, in order.
+  private func deliverPending() {
+    let items = lock.withLock { () -> [DictationBuffer] in
+      let items = pending
+      pending = []
+      return items
+    }
+    for item in items { deliver?(item) }
+  }
+
+  func stop() -> [DictationBuffer] {
+    let tail = teardown()
+    deliver = nil
+    let session = AVAudioSession.sharedInstance()
+    if activated { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+    if categorySet, let previous { try? session.setCategory(previous.category, mode: previous.mode, options: previous.options) }
+    activated = false
+    categorySet = false
+    previous = nil
+    return tail
+  }
+
+  /// The tap and engine gone; answers the sound still queued and the converter's tail.
+  private func teardown() -> [DictationBuffer] {
     if let observer { NotificationCenter.default.removeObserver(observer) }
     observer = nil
     if let engine {
-      engine.inputNode.removeTap(onBus: 0)
+      // Only a node with a tap is touched: asking a failed engine for its input node can itself fail.
+      if tapped { engine.inputNode.removeTap(onBus: 0) }
       engine.stop()
     }
+    tapped = false
     engine = nil
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    return lock.withLock { () -> [DictationBuffer] in
+      live = false
+      flushConverter()
+      converter = nil
+      let items = pending
+      pending = []
+      return items
+    }
+  }
+
+  /// Under `lock`: what the converter still holds, out to `pending`.
+  private func flushConverter() {
+    guard let converter, let output = AVAudioPCMBuffer(pcmFormat: DictationFormat.pcm, frameCapacity: 4096) else { return }
+    var error: NSError?
+    let status = converter.convert(to: output, error: &error) { _, inputStatus in
+      inputStatus.pointee = .endOfStream
+      return nil
+    }
+    if status != .error, output.frameLength > 0 { pending.append(Self.item(output)) }
+    converter.reset()
+  }
+
+  private static func item(_ buffer: AVAudioPCMBuffer) -> DictationBuffer {
+    let count = Int(buffer.frameLength)
+    let db = buffer.floatChannelData.map { dictationLevel(UnsafeBufferPointer(start: $0[0], count: count)) } ?? -160
+    return DictationBuffer(frames: count, sampleRate: DictationFormat.sampleRate, db: db, payload: buffer)
   }
 
   /// One tap buffer to the file's format. The converter keeps its state between buffers, so the sound runs on unbroken.
@@ -112,9 +208,10 @@ final class EngineInput: DictationInput {
 }
 
 /**
- The phone's side of dictation, one for the app. Every recorder call and every buffer runs on `queue`. It listens for
- calls, Siri, alarms, route and engine changes, media services resets, the app going to the background and the app
- closing, and each of those stops and keeps the recording. None of them starts it: only `start` and `resume` do.
+ The phone's side of dictation, one for the app. Every recorder call, every buffer, every sweep and every wipe runs on
+ `queue`. It listens for calls, Siri, alarms, route and engine changes, media services resets, the app going to the
+ background and the app closing, and each of those stops and keeps the recording. None of them starts it: only `start`
+ and `resume` do (and a Bluetooth microphone taking over in the first second rebuilds the engine for that same start).
  */
 final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
   static let shared = DictationAudio()
@@ -122,8 +219,18 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
   let queue = DispatchQueue(label: "com.shimizutechnology.hafababy.dictation")
   let folder: DictationFolder
   lazy var uploader = DictationUploader(folder: folder)
-  /// The module's sendEvent, while JavaScript is listening.
-  var emit: ((String, [String: Any?]) -> Void)?
+  let tasks = DictationBackgroundTasks(
+    begin: { name, expired in
+      let task = UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: expired)
+      return task == .invalid ? nil : task.rawValue
+    },
+    end: { UIApplication.shared.endBackgroundTask(UIBackgroundTaskIdentifier(rawValue: $0)) })
+
+  /// The module's sendEvent while JavaScript is listening. Set on JavaScript's thread, used on the queue and by uploads.
+  private let sinkLock = NSLock()
+  private var sink: ((String, [String: Any?]) -> Void)?
+  func listen(_ sink: ((String, [String: Any?]) -> Void)?) { sinkLock.withLock { self.sink = sink } }
+  private func emit(_ name: String, _ body: [String: Any?]) { sinkLock.withLock { sink }?(name, body) }
 
   private lazy var input: EngineInput = {
     let input = EngineInput(queue: queue)
@@ -137,6 +244,9 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
   private var observers: [NSObjectProtocol] = []
   /// Owned by `queue`.
   private var recording = false
+  /// The recorder's state as of its last change, for `state()` to answer without waiting on the queue.
+  private let stateLock = NSLock()
+  private var snapshot = DictationRecorder.State.idle
   /// Owned by the main thread.
   private var awakeRecording = false, uploads = 0
 
@@ -163,10 +273,10 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
     observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
       guard let self else { return }
       // Lock or leave: the part is written out under a little background time, whatever JavaScript is doing.
-      let task = Self.beginTask()
+      let task = self.tasks.begin("Håfa Baby recording")
       self.queue.async {
         self.handle(.background)
-        DispatchQueue.main.async { Self.endTask(task) }
+        self.tasks.end(task)
       }
     })
     observers.append(center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
@@ -193,13 +303,44 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
   func pause() async -> [[String: Any]] { await closing { self.recorder.pause() } }
   func stop() async -> [[String: Any]] { await closing { self.recorder.stop() } }
   func discard() async { _ = await closing { self.recorder.discard(); return [] } }
-  func state() -> String { queue.sync { recorder.state.rawValue } }
-  /// Every file a recording holds now, for a sweep to leave alone.
-  func held() -> Set<String> { queue.sync { recorder.held } }
+  /// The hardware's state as of the recorder's last change. Never waits behind the queue (or the session it's setting).
+  func state() -> String { stateLock.withLock { snapshot.rawValue } }
+
+  /// Deletes every part not named, on the queue that creates parts, and never one a recording or an upload holds.
+  func sweep(keep: Set<String>) async {
+    await onQueue { self.folder.sweep(keep: keep.union(self.recorder.held)) }
+  }
+  func remove(_ names: [String]) async {
+    await onQueue { self.folder.remove(names) }
+  }
+  /**
+   Sign-out and erase: the recording stops and goes, every upload is cancelled (those still writing their body too), and
+   the folder goes, all in one turn of the queue, so a start or a roll can't slip in between and leave a file behind.
+   */
+  func wipe() async {
+    let task = tasks.begin("Håfa Baby sign-out")
+    await onQueue {
+      self.recorder.discard()
+      self.uploader.cancelAll()
+      self.folder.wipe()
+      self.settle()
+    }
+    tasks.end(task)
+  }
+
+  private func onQueue(_ work: @escaping () -> Void) async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      queue.async {
+        work()
+        continuation.resume()
+      }
+    }
+  }
 
   private func run(_ work: @escaping () throws -> Void) async throws {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       queue.async {
+        defer { self.settle() }
         do {
           try self.folder.prepare()
           try work()
@@ -207,21 +348,21 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
         } catch {
           continuation.resume(throwing: error)
         }
-        self.settle()
       }
     }
   }
 
   /// Pause, Stop or Discard: done under a little background time, so the file is written out even if the phone locks.
   private func closing(_ work: @escaping () -> [DictationPart]) async -> [[String: Any]] {
-    let task = await MainActor.run { Self.beginTask() }
+    let task = tasks.begin("Håfa Baby recording")
     let parts = await withCheckedContinuation { continuation in
       queue.async {
-        continuation.resume(returning: work().map(self.describe))
+        let parts = work().map(self.describe)
         self.settle()
+        continuation.resume(returning: parts)
       }
     }
-    await MainActor.run { Self.endTask(task) }
+    tasks.end(task)
     return parts
   }
 
@@ -230,9 +371,10 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
     settle()
   }
 
-  /// After anything that may have started or stopped the microphone: the watchdog, and whether the screen may sleep.
+  /// After anything that may have started or stopped the microphone: the snapshot, the watchdog, and the screen.
   private func settle() {
-    let now = recorder.state == .recording
+    let state = recorder.state, now = state == .recording
+    stateLock.withLock { snapshot = state }
     if now, watchdog == nil {
       let timer = DispatchSource.makeTimerSource(queue: queue)
       timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
@@ -257,10 +399,12 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
 
   // MARK: events
 
-  func rolled(_ part: DictationPart) { emit?("rolled", ["part": describe(part)]) }
-  func level(db: Float, seconds: Double) { emit?("level", ["db": Double(db), "seconds": seconds]) }
+  func rolled(_ part: DictationPart) { emit("rolled", ["part": describe(part)]) }
+  func level(db: Float, seconds: Double) { emit("level", ["db": Double(db), "seconds": seconds]) }
   func stopped(_ reason: DictationStopReason, parts: [DictationPart]) {
-    emit?("stopped", ["reason": reason.rawValue, "parts": parts.map(describe)])
+    // The snapshot moves before JavaScript hears, so a state() it asks on hearing this is already idle.
+    stateLock.withLock { snapshot = recorder.state }
+    emit("stopped", ["reason": reason.rawValue, "parts": parts.map(describe)])
   }
 
   private func describe(_ part: DictationPart) -> [String: Any] {
@@ -270,22 +414,26 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
 
   // MARK: uploads
 
+  /**
+   Under background time that, if it runs out, cancels this request and is ended there and then: the part stays on disk,
+   and JavaScript sends it again with the same request ID when she's back.
+   */
   func upload(id: String, to url: URL, name: String, fields: [(String, String)], headers: [String: String], timeout: TimeInterval) async throws -> DictationReply {
     guard let part = folder.url(named: name) else { throw DictationUploadError.unreadable }
-    let task = await MainActor.run { () -> UIBackgroundTaskIdentifier in
-      uploads += 1
-      awake()
-      return UIApplication.shared.beginBackgroundTask(withName: "Håfa Baby voice typing") { [weak self] in self?.uploader.cancel(id) }
+    let task = tasks.begin("Håfa Baby voice typing") { [weak self] in self?.uploader.cancel(id) }
+    DispatchQueue.main.async {
+      self.uploads += 1
+      self.awake()
     }
     defer {
-      Task { @MainActor in
+      tasks.end(task)
+      DispatchQueue.main.async {
         self.uploads -= 1
         self.awake()
-        Self.endTask(task)
       }
     }
     return try await uploader.upload(id: id, to: url, part: part, fields: fields, headers: headers, timeout: timeout) { [weak self] sent, total in
-      self?.emit?("progress", ["id": id, "sent": Double(sent), "total": Double(total)])
+      self?.emit("progress", ["id": id, "sent": Double(sent), "total": Double(total)])
     }
   }
 
@@ -294,19 +442,6 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
   /// On the main thread: the screen stays on while she talks and while her words are on their way, and not otherwise.
   private func awake() {
     UIApplication.shared.isIdleTimerDisabled = awakeRecording || uploads > 0
-  }
-
-  private static func beginTask() -> UIBackgroundTaskIdentifier {
-    var task = UIBackgroundTaskIdentifier.invalid
-    task = UIApplication.shared.beginBackgroundTask(withName: "Håfa Baby recording") {
-      UIApplication.shared.endBackgroundTask(task)
-      task = .invalid
-    }
-    return task
-  }
-
-  private static func endTask(_ task: UIBackgroundTaskIdentifier) {
-    if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
   }
 }
 #endif
