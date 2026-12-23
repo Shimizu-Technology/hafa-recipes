@@ -478,6 +478,21 @@ def test_timed_history_exempts_only_the_exact_standalone_question(tail):
     "How much more Tylenol have we given this week? Check the log",
     "Is it safe to say I logged Tylenol twice yesterday?",
     "What's wrong with my Tylenol log?",
+    "What's wrong with Juniper's Tylenol log?",
+    "How much more vitamin D did we log this week than last week?",
+    "How much more iron drops did we log this week?",
+    "How much more baby Tylenol did we log yesterday than Monday?",
+    "How much more Tylenol did my husband log than me?",
+    "How much more Tylenol was logged yesterday than Monday?",
+    "How much more formula did we log today than Monday? Also did I log vitamin D?",
+    "How much Tylenol do we have logged?",
+    "How much ibuprofen do we have in the log?",
+    "How many vitamins do we have logged this week?",
+    "How often do I have vitamin D logged?",
+    "Can I have my Tylenol log?",
+    "Can I have my prenatal vitamin log?",
+    "Can I have our medication records?",
+    "Can I have a summary of Tylenol I logged?",
 ])
 def test_comparing_or_checking_records_reaches_ask(text):
     assert classify(text) is None
@@ -486,7 +501,9 @@ def test_comparing_or_checking_records_reaches_ask(text):
 
 @pytest.mark.parametrize(("text", "refusal"), [
     ("I logged Tylenol at 2am, how much more can she have?", DOSE_REFUSAL),
-    ("How much more Tylenol? I logged some at 2am", DOSE_REFUSAL),
+    ("I logged Tylenol at 2am, how much more Tylenol should we give?", DOSE_REFUSAL),
+    ("Can I have more Tylenol? Check my log", DOSE_REFUSAL),
+    ("Can I give Tylenol, I logged some at 2am", DOSE_REFUSAL),
     ("How much more Tylenol did I log than Monday, and can I give more?", DOSE_REFUSAL),
     ("I logged Tylenol at 2am, is it safe?", DOSE_REFUSAL),
     ("I logged Tylenol. What's wrong with her?", DIAGNOSIS_REFUSAL),

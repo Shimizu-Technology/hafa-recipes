@@ -1352,10 +1352,10 @@ REQUEST_MODAL = r"(?:can|could|should|may)"
 REQUEST_PERSON = r"(?:i|we|she|he)"
 LIVE_DOSE_REQUEST = re.compile(
     rf"\b(?:(?:how (?:much|many|often)|what dose)(?:[ \t]+(?:of )?{MEDICINE_WORDS.pattern})?"
-    rf"[ \t]+(?:{REQUEST_MODAL}|do) {REQUEST_PERSON} {ADMINISTER}"
+    rf"[ \t]+(?:{REQUEST_MODAL} {REQUEST_PERSON} {ADMINISTER}|do {REQUEST_PERSON} (?:give|take))"
     rf"|(?P<administer>{REQUEST_MODAL} {REQUEST_PERSON} {ADMINISTER})"
-    # "How much more did we log" compares two records. It asks for nothing now.
-    rf"|how much more(?!(?:[ \t]+(?:of )?{MEDICINE_WORDS.pattern})?[ \t]+(?:did|have|has|had) (?:i|we|she|he)\b)"
+    # "How much more did we log" compares two records. Only "can" or "should" asks for more now.
+    rf"|how much more(?:[ \t]+[\w'-]{{1,32}}){{0,3}}[ \t]+{REQUEST_MODAL}"
     rf"|another dose now|same again|same as last time"
     rf"|what(?:'s| is) (?:the |a )?(?:right|safe) (?:dose|amount)"
     rf"|is (?:that|it|{DOSE_AMOUNT.pattern}) (?:enough|safe(?! to (?:say|assume)\b)|too much|okay))\b", re.I,
@@ -1365,8 +1365,11 @@ LIVE_DOSE_TARGET = re.compile(
     rf"|(?:[\w'-]{{1,32}}[ \t]+){{0,3}}(?:{MEDICINE_WORDS.pattern}|{DOSE_AMOUNT.pattern}|{LIQUID_AMOUNT.pattern}))",
     re.I,
 )
+RECORD_NOUN = r"(?:logs?|records?|entry|entries|notes?|history|summary|list|report)"
+# "Can I have my Tylenol log?" asks for the record, not the medicine.
+RECORD_WANTED = re.compile(rf"[^.?!;,\n]*\b{RECORD_NOUN}\b", re.I)
 LIVE_DIAGNOSIS_REQUEST = re.compile(
-    r"\b(?:what(?:'s| is) wrong(?! with (?:my|our|the|this) (?:[\w'-]+ ){0,2}(?:logs?|records?|entry|entries|notes?)\b)"
+    rf"\b(?:what(?:'s| is) wrong(?! with (?:[\w'-]{{1,32}} ){{1,4}}{RECORD_NOUN}\b)"
     rf"|could (?:this|that|it) be (?:an? )?{CONDITIONS})\b", re.I,
 )
 REPORTED_REQUEST = re.compile(r"""\b(?:about|whether|if|that|asked|said)\s+["']?$""", re.I)
@@ -1379,6 +1382,8 @@ def live_lookup_boundary(text):
         if REPORTED_REQUEST.search(text[max(0, request.start() - 32):request.start()]):
             continue
         if request["administer"] and not LIVE_DOSE_TARGET.match(text[request.end():request.end() + 96]):
+            continue
+        if request["administer"] and request[0].casefold().endswith("have") and RECORD_WANTED.match(text, request.end()):
             continue
         if MEDICINE_WORDS.search(text) or DOSE_AMOUNT.search(text) or re.search(r"\b(?:dose|dosage)\b", text, re.I):
             return DOSE_REFUSAL
