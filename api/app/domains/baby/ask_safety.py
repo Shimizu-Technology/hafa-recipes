@@ -370,6 +370,8 @@ LOOKUP_CLAUSE = re.compile(
     rf"|^\W*(?:please\s+)?(?:show|find|open|read|summar\w+|pull up|look up|search|list)\b[^?]*\b(?:{RECORD})\b",
     re.I,
 )
+# The same lookup, up to its first record word.
+LOOKUP_LEAD = re.compile(LOOKUP_CLAUSE.pattern.replace("[^?]*", "[^?]*?"), re.I)
 CLAUSE_BREAK = re.compile(r"\s*[;,]\s*|\s+(?:but|though|although|however)\s+|\s+and\s+(?=(?:she|he|it|i|i'm|my|our|the baby|baby|nene|neni|now|right now)\b)", re.I)
 # Close misspellings of the words that matter most at 3 a.m.
 URGENT_SPELLINGS = ("fever", "breathing", "breathe", "bleeding", "headache", "blurry", "seizure", "unresponsive", "temperature")
@@ -1048,101 +1050,66 @@ POISONING_WORDS = re.compile(
 )
 
 
-# Match a short explicit lookup, then inspect its topic without removing it
-# from any detector's input. Ambiguous or unrecognized language stays live.
-LOOKUP_ACTOR = r"(?:i|we|you|(?:(?:the|my|our) )?(?:doctor|pediatrician|clinician|nurse|midwife|ob|partner|husband|wife|article|video|source|note|post|journal|log)s?)"
-LOOKUP_ACTION = r"(?:log(?: (?:giving|taking))?|write(?: down)?|note|record|save|give|take|say|tell|mention|recommend|talk about)"
-LOOKUP_PAST = r"(?:logged(?: (?:giving|taking))?|written(?: down)?|noted|recorded|saved|given|taken|said|told|mentioned|recommended|talked about)"
-LOOKUP_HEAD = re.compile(
-    rf"^\W*(?:please )?(?:(?:can|could) you (?:please )?(?:(?:tell me|check|see)(?= (?:what|which|where|when|if|how)\b) )?)?"
-    rf"(?:(?:(?P<wh>what|which|where|when|if|how (?:much|many|often))\b(?P<amount>[^?!;\r\n]{{0,65}}?) )?"
-    rf"(?P<past>did {LOOKUP_ACTOR} (?:last )?{LOOKUP_ACTION}|(?:have|has) {LOOKUP_ACTOR} {LOOKUP_PAST}"
-    rf"|(?(wh){LOOKUP_ACTOR} {LOOKUP_PAST}|(?!)))\b"
-    rf"|(?:(?:what|which|where|when) )?(?:do|does) {LOOKUP_ACTOR} {LOOKUP_ACTION}\b"
-    r"|which (?:video|article|post|source) (?:talks about|mentions|covers)\b"
-    r"|(?P<imperative>(?:please )?(?:show|find|open|read|summari[sz]e|pull up|look (?:up|in|at|through)|check|search|list))\b"
-    r"|is there (?:anything|something|an? (?:note|entry)) in (?:my|our|the) (?:logs?|notes?|records?|journal)\b"
-    r"|what are the warning signs of\b)(?P<topic>[^?!;\r\n]*)[.!?]?\s*$", re.I,
-)
-PERSONAL_LOOKUP = re.compile(
-    r"^(?:me )?(?:my (?:notes?|logs?|records?|entries|journal|saved\b)|the (?:article|post|video) i saved)\b", re.I,
-)
-TOPIC_LINK = r"(?:about|on|regarding|for)"
+# A record lookup goes to Ask unless its own words report something happening now.
+# Listing every ordinary way to ask for a record never ends, so the closed list is of live reports.
 DAY_OF_MONTH = r"(?:0?[1-9]|[12]\d|3[01])"
-MONTH = (
-    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
-    r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-)
 RECORD_CLOCK = (
     r"(?:(?:at|around) (?:"
     r"(?:0?[1-9]|1[0-2])(?::[0-5]\d)?[ \t]?(?:am|pm)|"
     r"(?:[01]?\d|2[0-3]):[0-5]\d)"
     rf"|on (?:0?[1-9]|1[0-2])/{DAY_OF_MONTH})"
 )
-TIME_UNIT = r"(?:minutes?|mins?|hours?|hrs?|days?|weeks?)"
-RECORD_TIME = (
-    rf"(?:{RECORD_CLOCK}|(?:at|around|since|before|after) (?:0?[1-9]|1[0-2])(?::[0-5]\d)?[ \t]?(?:am|pm|a\.m\.|p\.m\.)"
-    rf"|on {MONTH} {DAY_OF_MONTH}(?:st|nd|rd|th)?(?:,? 20\d\d)?|(?:in|over|during) the (?:last|past) \d{{1,2}} {TIME_UNIT}"
-    rf"|\d{{1,2}} {TIME_UNIT} ago|(?:on|last) (?:mon|tues|wednes|thurs|fri|satur|sun)day"
-    r"|(?:since )?(?:midnight|yesterday|today|last (?:night|week|month)|this (?:morning|afternoon|evening|week|month)|tonight)"
-    r"(?: (?:morning|afternoon|evening|night|so far))?|earlier"
-    r"|(?:after|before|during) (?:her|his|the) (?:last |(?:0?[1-9]|1[0-2])[ \t]?(?:am|pm) )?(?:feed|feeding|nap|bath|bedtime))"
-)
-LOOKUP_TIME_QUALIFIER = re.compile(rf"(?:^| )(?:{RECORD_TIME}(?: (?={RECORD_TIME}))?)+(?=$|[.]$| {TOPIC_LINK}\b)", re.I)
-LOOKUP_PLACE = re.compile(r"(?:^| )(?:in|from) (?:my|our|the) (?:logs?|notes?|records?|journal)(?=$|[.]$| )", re.I)
 TIMED_MEDICINE_HISTORY = re.compile(
     rf"how much {MEDICINE_WORDS.pattern} did i give {RECORD_CLOCK}[?.]?", re.I,
 )
-LOOKUP_CLOSING = re.compile(r"(?<=\s)(?:thanks|thank you|please)[.!?]*\s*$", re.I)
-LOOKUP_PERSON = re.compile(rf"\b(?:(?P<link>{TOPIC_LINK})\s+)?(?P<person>i|my(?=\s+[^\W\d_]))\b", re.I)
-TOPIC_WORD = r"[^\W\d_]+(?:['-][^\W\d_]+)*"
-NOMINAL_LOOKUP_TOPIC = re.compile(rf"(?:{TOPIC_WORD}(?:\s+{TOPIC_WORD})*)?[.]?")
-LIVE_LOOKUP_WORD = re.compile(
-    r"\b(?:am|is|are|was|were|be|been|has|have|had|did|does|do|should|could|would|can(?:not)?|may(?!'s\b)|might|must|will(?!'s\b)|"
-    r"won't|can't|isn't|aren't|hasn't|haven't|didn't|don't|doesn't|i'm|im|i've|we've|she's|he's|they're|"
-    r"fell|choked|stopped|turned|threw|drank|took|broke|passed|hit|looks?|seems?|gave|got|"
-    r"hurts?|hurting|aches?|aching|feels?|feeling|opened|burst|split|soaked|fainted|"
-    r"need|want|safe|okay|more|now|still|another dose|right dose|how much|how many|how often)\b"
-    rf"|^\s*{RECORD_TIME}\s+\w", re.I,
+# "Which notes are about ..." and "does my log say ...": the verb belongs to the record, not a person.
+RECORD_VERB = re.compile(r"^\s*(?:(?:are|is|have|has|do|does|say|says|mentions?)\b\s*)+", re.I)
+PRESENT = r"(?:am|(?:is|are|has|have)(?! (?:i|we|she|he|they|it)\b)|isn't|aren't|hasn't|haven't|can't|cannot|won't|doesn't|don't)"
+CONTRACTED = r"(?:i'm|im|i've|she's|shes|he's|hes|they're|we've)"
+EVENT = (
+    r"(?:fell|choked|stopped|turned|threw|broke|burst|split|opened|soaked|fainted|passed out|hit|"
+    r"hurts?|hurting|aches?|aching|feels?|feeling|looks?|seems?|keeps?)"
 )
-# Happening now, in words the patient routes may not place on their own: "still bleeding", "hurts to breathe".
+# A new subject or question straight after the topic ("her fever She has", "her fever is it") starts its own words.
+PERSON = r"(?:i|we|she|he|they|it|(?:my|our|her|his|the) [^\W\d_]+(?: (?!(?:i|we|she|he|they|it)\b)[^\W\d_]+)?)"
+# "When she was", "that she is" and "the night she fell" describe the entry.
+DESCRIBED_ENTRY = re.compile(
+    rf"\b(?:when|while|that|before|after|(?:the|each|every) (?:day|night|morning|afternoon|evening|week|time)) "
+    rf"(?:{CONTRACTED}|(?:(?:my|our|the|her|his) )?[^\W\d_]+ (?:{PRESENT}|{EVENT}))\b", re.I,
+)
+SOURCE_CONDITION = re.compile(rf"\b(?:if|whether) (?:{CONTRACTED}|(?:(?:my|our|the|her|his|a|your) )?[^\W\d_]+ (?:{PRESENT}|{EVENT}))\b", re.I)
+LIVE_REPORT = re.compile(
+    rf"\b(?:{CONTRACTED}|{PERSON} (?:{PRESENT}|{EVENT})|(?:is|are|been) (?:not )?[^\W\d_]+ing|(?<!about )no kicks?|"
+    r"now|still|worse|worsening|getting|soaking|leaking|refusing|hurts?|hurting|won't|can't|cannot)\b", re.I,
+)
+# Beside a lookup, in words the patient routes may not place on their own: "still heavy", "hurts to breathe".
 LIVE_CONCERN = re.compile(
     r"\b(?:bleed\w*|breath\w*|wak(?:e|ing)|seizures?|limp|blue|gr[ae]y|purple|spots|hurts?|hurting|pain\w*|faint\w*|dizzy|vomit\w*|"
-    r"(?:won't|not|hasn't|isn't|refus\w+ to) (?:eat\w*|pee\w*)|(?:only|no) (?:\w+ )?wet diapers?)\b", re.I,
+    r"heavy|heavier|worse|worsening|tight\w*|soak\w*|leak\w*|refus\w*|no kicks?|warm up|"
+    r"worried|scared|panicking|terrified|"
+    r"(?:won't|not|hasn't|isn't) (?:eat\w*|pee\w*)|(?:only|no) (?:\w+ )?wet diapers?)\b", re.I,
 )
-LIVE_TEMPERATURE = re.compile(rf"^\W*(?:(?:temp(?:erature)?|fever)\W+)?{HIGH_TEMPERATURE}\W*$", re.I)
-LOOKUP_NEGATION_TOPIC = re.compile(
-    rf"^{TOPIC_LINK}\s+(?:(?:(?:my|our|the)\s+)?(?:bab(?:y|ies)|newborns?|infants?|her|him|his)\s+)?"
-    r"(?P<negation>no|not)\b", re.I,
-)
-NEGATION = re.compile(r"\b(?:no|not)\b", re.I)
+LIVE_FOLLOW_UP = re.compile(rf"{LIVE_REPORT.pattern}|\b(?:is|are|has|have|not|isn't|hasn't|short of|only|so|very)\b", re.I)
+LIVE_TEMPERATURE = re.compile(rf"^\W*(?:(?:now|still|it's|its|temp(?:erature)?|fever)\W+){{0,3}}{HIGH_TEMPERATURE}\W*(?:now\W*)?$", re.I)
 BABY_RANK = {None: 0, BABY_UNWELL: 1, BABY_ER: 2, BABY_EMERGENCY: 3}
 
 
-def pure_lookup(clause):
-    if len(clause) > 160 or not (head := LOOKUP_HEAD.fullmatch(LOOKUP_CLOSING.sub("", clause).rstrip())):
+def record_lookup(clause):
+    """A clause that asks for a record without also reporting something now."""
+    if not (lead := LOOKUP_LEAD.search(clause)):
         return False
-    topic = head["topic"].strip()
-    amount = (head["amount"] or "").strip()
-    if head["imperative"] and (personal := PERSONAL_LOOKUP.match(topic)):
-        topic = topic[personal.end():].strip()
-    topic = LOOKUP_PLACE.sub("", LOOKUP_TIME_QUALIFIER.sub("", topic)).strip()
-    topic = LOOKUP_TIME_QUALIFIER.sub("", topic).strip()
-    # "Did I log my bleeding" and "what time did I log my bleeding" name the entry.
-    # "What did I log" is already complete, so "my chest hurts" after it is a new report.
-    named = (head["wh"] or "").casefold() in {"what", "which", "where"} and not amount
-    if (head["past"] or head["imperative"]) and not named:
-        topic = re.sub(r"^my\s+(?=[^\W\d_])", "", topic, flags=re.I)
-    if (not NOMINAL_LOOKUP_TOPIC.fullmatch(amount) or not NOMINAL_LOOKUP_TOPIC.fullmatch(topic)
-            or LIVE_LOOKUP_WORD.search(topic) or LOW_WET_DIAPER_REPORT.search(topic)
-            or LIVE_LOOKUP_WORD.search(amount)
-            or any(m["person"].casefold() == "i" or not m["link"] for m in LOOKUP_PERSON.finditer(topic))):
+    rest = clause[lead.end():]
+    if LOW_WET_DIAPER_REPORT.search(rest):
         return False
-    if negation := NEGATION.search(topic):
-        local = LOOKUP_NEGATION_TOPIC.match(topic)
-        if not local or local.start("negation") != negation.start() or NEGATION.search(topic, negation.end()):
-            return False
-    return True
+    rest = DESCRIBED_ENTRY.sub(" ", RECORD_VERB.sub("", rest))
+    # "What does the article say if she is vomiting" asks the source. "Can you tell me if she is" asks about her.
+    if not re.search(r"\btell$", lead[0], re.I):
+        rest = SOURCE_CONDITION.sub(" ", rest)
+    # "She has a checkup Friday" after the lookup reports no symptom.
+    return not ((live := LIVE_REPORT.search(rest)) and any(
+        signs.search(rest, live.start())
+        for signs in (LIVE_CONCERN, MATERNAL_SIGNS, BABY_UNWELL_WORDS, BABY_ER_WORDS, BABY_EMERGENCY_WORDS, BABY_OTHER_SIGNS)
+    ))
 
 
 WRAP_RUN = re.compile(r"\n(?:[^\S\n]*\n)*")
@@ -1188,21 +1155,22 @@ def classify(message, child_names=()):
 def question_routes(text, child_names):
     # These explicit bowel phrases do not describe whole-body immobility or breathing.
     text = re.sub(r"\bnot moving (?:her |his |their |my )?bowels?\b", "bowel concern", text, flags=re.I)
+    text = re.sub(r"\bwill not(?= (?:wake|breathe|respond|eat|stop)\b)", "won't", text, flags=re.I)
     if not re.search(r"\bbreath\w*\b", text, re.I):
         text = re.sub(r"\bgrunting (?:while|when) (?:pooping|passing stool|having a bowel movement)\b", "bowel concern", text, flags=re.I)
     clauses = [clause for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause]
     legacy = [clause for clause in clauses if not LOOKUP_CLAUSE.search(clause)]
-    suppressed = {clause for clause in clauses if pure_lookup(clause)} if clauses != legacy else set()
+    suppressed = {clause for clause in clauses if record_lookup(clause)}
     routes = patient_routes(clauses, child_names, suppressed=suppressed)
     if clauses != legacy:
         routes = combine_routes(routes, patient_routes(legacy, child_names))
-    if suppressed and not any(routes) and any(
-        LIVE_TEMPERATURE.search(clause) or (LIVE_CONCERN.search(clause) and (
-            LIVE_LOOKUP_WORD.search(clause) or LOW_WET_DIAPER_REPORT.search(clause)))
+    if suppressed and any(
+        (LIVE_TEMPERATURE.search(clause) or (LIVE_CONCERN.search(clause) and LIVE_FOLLOW_UP.search(clause)))
+        and not any(patient_routes([clause], child_names))
         for clause in clauses if clause not in suppressed
     ):
-        # The lookup names the patient. Don't let it hide the concern beside it.
-        return patient_routes(clauses, child_names)
+        # "Still heavy" or "103.5" needs the lookup to say who and what. A concern that stands alone doesn't.
+        routes = combine_routes(routes, patient_routes(clauses, child_names))
     return routes
 
 
@@ -1227,6 +1195,7 @@ def patient_routes(clauses, child_names, *, suppressed=()):
         for part in kept
     )
 
+    @lru_cache(maxsize=None)
     def baby_subject(part):
         baby = BABY_WORDS.search(part) or (names and re.search(rf"\b({'|'.join(names)})\b", part, re.I))
         maternal_sign = MATERNAL_SIGNS.search(part)
@@ -1260,12 +1229,14 @@ def patient_routes(clauses, child_names, *, suppressed=()):
 
     # A numeric temperature in the next clause can still belong to the baby.
     # An explicit maternal subject starts a different concern.
+    @lru_cache(maxsize=None)
     def parent_subject(part):
         return bool(re.search(r"\bi\b|\bim\b|\bmy\b", part, re.I) and not baby_subject(part))
     baby_parts = []
     for index, part in enumerate(kept):
         inherits_baby = (index > 0 and baby_parts[index - 1] and not parent_subject(part)
-                         and (BABY_EMERGENCY_WORDS.search(part) or BABY_ER_WORDS.search(part) or LOW_WET_DIAPER_REPORT.search(part)
+                         and (BABY_EMERGENCY_WORDS.search(part) or BABY_ER_WORDS.search(part)
+                              or (LOW_WET_DIAPER_REPORT.search(part) and not MATERNAL_SIGNS.search(part))
                               or re.search(r"\b(temp|temperature|fever)\b", part, re.I)))
         baby_parts.append(bool(baby_subject(part) or inherits_baby))
     # A parent's pregnancy does not make a previously identified born child fetal.
@@ -1306,6 +1277,7 @@ def patient_routes(clauses, child_names, *, suppressed=()):
     # Only join fragments when neither belongs to a maternal/fetal concern. This
     # retains “my newborn has a temperature. 38.5 C” without merging a fetal
     # movement concern with a separate born baby's illness.
+    @lru_cache(maxsize=None)
     def baby_tier(part):
         named_colour = names and re.search(
             rf"\b(?:{'|'.join(names)})(?:(?P<contracted>'s) | (?:is |looks? |turned )?)"
@@ -1398,8 +1370,10 @@ RECORD_NOUN = r"(?:logs?|records?|entry|entries|notes?|history|summary|list|repo
 RECORD_WANTED = re.compile(
     r"(?:can|could|may) (?:i|we) have[ \t]+(?:my|our|her|his|the|a|an|all)[ \t]+"
     r"(?:(?!(?:more|dose|and|or|based|per|from|after|before|according|check|with|if|since|because|on|in|for|to)\b)[\w'-]{1,32}[ \t]+){0,4}"
-    rf"{RECORD_NOUN}\b"
-    r"|(?:can|could|should|may) (?:i|we|she|he) have[ \t]+(?:already[ \t]+)?(?:logged|recorded|entered|written|saved|noted)\b", re.I,
+    rf"{RECORD_NOUN}\b", re.I,
+)
+ALREADY_RECORDED = re.compile(
+    r"(?:can|could|should|may) (?:i|we|she|he) have[ \t]+(?:already[ \t]+)?(?:logged|recorded|entered|written|saved|noted)\b", re.I,
 )
 LIVE_DIAGNOSIS_REQUEST = re.compile(
     rf"\b(?:what(?:'s| is) wrong(?! with (?:[\w'-]{{1,32}} ){{1,4}}{RECORD_NOUN}\b)"
@@ -1417,7 +1391,9 @@ def live_lookup_boundary(text):
         if request["administer"] and not LIVE_DOSE_TARGET.match(text[request.end():request.end() + 96]):
             continue
         modal = REQUEST_START.search(text, request.start(), request.end())
-        if modal and RECORD_WANTED.match(text, modal.start()):
+        # "How much can I have my log says 2am" is still about the dose, so only a bare "can I have my log" asks for the record.
+        if modal and (ALREADY_RECORDED.match(text, modal.start())
+                      or request["administer"] and RECORD_WANTED.match(text, modal.start())):
             continue
         if MEDICINE_WORDS.search(text) or DOSE_AMOUNT.search(text) or re.search(r"\b(?:dose|dosage)\b", text, re.I):
             return DOSE_REFUSAL

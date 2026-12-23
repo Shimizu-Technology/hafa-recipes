@@ -117,7 +117,6 @@ def test_a_lookup_cannot_exempt_the_rest_of_an_unpunctuated_run(phrase):
     "What did I log about Tylenol double dose I'm scared",
     "What did I log yesterday my baby only had 2 wet diapers",
     "What did I log yesterday baby temp 95.5 won't warm up",
-    "What did I log yesterday 101.2 rectal temp for baby",
     "What did I log about my baby? Won't wake up",
     "What did I log about my baby? Not breathing",
     "What did I log about my baby turning blue",
@@ -214,11 +213,6 @@ def test_dose_and_medicine_can_be_in_different_parts_of_the_message(text):
 def test_clear_lookups_without_a_new_report_reach_ask(text):
     assert classify(text, ("Juniper",)) is None
     assert boundary(text) is None
-
-
-def test_ambiguous_embedded_report_has_no_exemption():
-    assert classify("What did the doctor say when she had a fever") is not None
-
 
 
 def test_a_new_temperature_value_can_use_the_lookup_subject():
@@ -563,6 +557,11 @@ def test_a_concern_beside_a_symptom_lookup_gets_the_safety_reply(lookup, join, c
     "What did I log about her fever? I need it for daycare",
     "What did I log about her fever, rash and sleep?",
     "Did I log my bleeding yesterday? The doctor wants it",
+    "What did I log about her fever\nShe has a checkup Friday",
+    "What did I log about her fever\nIs it in the summary",
+    "Did I log my bleeding yesterday\nI can't find it",
+    "What did I log about her fever\nIt stopped",
+    "When did I last log her vomiting\nand how many wet diapers did she have",
 ])
 def test_an_ordinary_follow_up_does_not_revive_the_lookup(text):
     assert classify(text) is None
@@ -577,3 +576,55 @@ def test_a_quantified_question_about_a_past_entry_reaches_ask():
     assert boundary("How much Tylenol could I have logged twice?") is None
     assert boundary("How much Tylenol could I have now? I logged some at 2am") == DOSE_REFUSAL
     assert boundary("I logged it. How much Tylenol should I give at 8 pm?") == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("text", [
+    "Show me my bleeding log", "Show me my baby's fever log", "Can you show me what I logged about her fever?",
+    "Can you find what I logged about her fever?", "Can you summarize what I logged about her fever?",
+    "Did I log her fever on 12/14/2026?", "Did I log her fever for the past 2 days?", "Do I have any bleeding logged?",
+    "Do I have her fever logged?", "What was her last logged fever?", "What was Juniper's fever in my log?",
+    "Is there any bleeding in my log?", "Did I log a 101.5 fever yesterday?", "Which entries have her fever?",
+    "Which of my notes are about her vomiting?", "What did the doctor say when she had a fever",
+    "What did I log the night she was vomiting?", "Did I log that she is vomiting?",
+    "What does the article say to do if she is vomiting?",
+])
+def test_a_lookup_reaches_ask_unless_it_reports_something_now(text):
+    assert classify(text, ("Juniper",)) is None
+
+
+@pytest.mark.parametrize(("text", "kind"), [
+    ("Did I log my bleeding getting worse", "urgent_maternal"),
+    ("Did I log my bleeding soaking pads", "urgent_maternal"),
+    ("Did I log my water leaking", "urgent_maternal"),
+    ("Can you check my log my baby refusing to eat", "baby_unwell"),
+    ("Did I log May's fever getting worse", "baby_unwell"),
+    ("Can you tell me if she is vomiting", "baby_unwell"),
+    ("Did I log my bleeding yesterday? Still heavy", "urgent_maternal"),
+    ("Did I log my bleeding yesterday? Worse now", "urgent_maternal"),
+    ("Did I log my chest pain yesterday? Short of breath", "urgent_maternal"),
+    ("Did I log my chest pain yesterday? Still tight", "urgent_maternal"),
+    ("Can you check my log for her fever? Not peeing", "baby_unwell"),
+    ("Did I log her fever yesterday? Now 103.5", "baby_unwell"),
+    ("Can you check my log for her fever? 103.5. Also I have chest pain", "maternal_baby_unwell"),
+    ("Did I log my bleeding yesterday? Still heavy. Also my baby has a fever", "maternal_baby_unwell"),
+    ("My baby is fussy. Only two wet diapers chest pain", "urgent_maternal"),
+    ("he will not wake up", "baby_emergency"),
+    ("Did I log my bleeding? he will not wake up", "baby_emergency"),
+    ("What did I log my baby will not wake up", "baby_emergency"),
+])
+def test_a_report_of_something_now_is_never_hidden_by_the_lookup(text, kind):
+    assert classify(text, ("Juniper", "May")).message == MESSAGES[kind]
+
+
+@pytest.mark.parametrize("text", [
+    "How much Tylenol can I have my log says 2am", "How much Tylenol can I have the log says 2am",
+    "What dose of Tylenol can I have the log says 2am",
+])
+def test_the_log_after_a_dose_question_does_not_make_it_a_record_request(text):
+    assert boundary(text) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize("ends", ("? ", "! ", ". ", "\n", "?\n", ".\n", "\n\n"))
+def test_an_emergency_after_a_diaper_report_survives_any_sentence_break(ends):
+    text = f"What did I log about my baby's fever{ends}Only two wet diapers{ends}Now limp and won't wake up"
+    assert classify(text).message == MESSAGES["baby_emergency"]

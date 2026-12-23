@@ -57,6 +57,9 @@ def test_a_newline_at_every_word_gap_is_at_least_as_safe_as_main(group):
     "What did I log and she ",
     "What did I log about her high fever. ",
     "1 1 1 1 1 ",
+    "Did I log at 1am at 8 pm ",
+    "Did I log when she is when my baby has ",
+    "Can you log if her fever is if it is; ",
 ])
 def test_lookup_safety_scans_scale_linearly_in_cpu_time(repeated):
     def measure(length):
