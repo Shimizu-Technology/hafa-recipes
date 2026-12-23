@@ -343,7 +343,8 @@ async def settle(reservation, response, *, extra_cost=0, sessions=None):
 
 
 async def reserve(capability, model, *, images=False, duration=None, max_output_tokens=LEGACY_MAX_OUTPUT,
-                  input_bytes=None, image_count=0, sessions=None, reservation_id=None, dictation_chunks=()):
+                  input_bytes=None, image_count=0, sessions=None, reservation_id=None, dictation_chunks=(),
+                  consent_fence=None):
     context = current_ai_context()
     if not context.user_id:
         raise BudgetError("workouts_ai_budget_unavailable")
@@ -353,6 +354,10 @@ async def reserve(capability, model, *, images=False, duration=None, max_output_
     async with (sessions or AsyncSessionLocal)() as db:
         member = await membership_for(db, context.user_id, write=True)
         if not member.profile.get("ai_consent"):
+            raise BudgetError("workouts_ai_budget_unavailable")
+        if capability == DICTATION_CAPABILITY and (
+            reservation_id is None or consent_fence != (member.generation, member.consent_epoch)
+        ):
             raise BudgetError("workouts_ai_budget_unavailable")
         # Account-first ordering matches every private mutation/deletion. This
         # global lock serializes budget reservations across server replicas.

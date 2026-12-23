@@ -329,8 +329,9 @@ safety ceilings. `BABY_DICTATION_ENABLED` defaults off and
 | Transcript | Returned privately to the caller as a draft. Dictation writes no Baby records, Ask history, object storage, exports, logs or telemetry content. Sending the draft to Ask uses the normal Ask safety and retention rules. |
 | Admission and invocation | Standard content-free Baby accounting. The admission key is derived from the authenticated account and request UUID. Before admission, the same UUID can retry. After admission, it cannot start another paid attempt or replay text. A new UUID starts a new reservation. |
 
-The ledger holds a conservative estimate for every eligible chunk and its one
-retry, even on upstream failure or disconnect. In-flight recordings share one
+The ledger initially holds a conservative estimate for every eligible chunk and
+its one retry. It releases unused retries after all chunks finish and retains the
+hold when a request fails partway through or disconnects. In-flight recordings share one
 media job per API instance, with one single-threaded FFmpeg process and up to
 two concurrent transcription requests. Check the deployed client and proxy
 deadlines before enabling long recordings.

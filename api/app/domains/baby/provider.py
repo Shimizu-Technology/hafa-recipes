@@ -746,7 +746,7 @@ class BabyProvider:
             output_model=AnswerOutput,
         )
 
-    async def dictate(self, path):
+    async def dictate(self, path, *, use_hint=True):
         settings = get_settings()
         await self.admitted(DICTATION_CAPABILITY)
         model = settings.baby_dictation_model
@@ -764,7 +764,8 @@ class BabyProvider:
                         "https://api.openai.com/v1/audio/transcriptions",
                         headers={"Authorization": f"Bearer {self._key(settings)}"},
                         data={"model": model, "response_format": "json", "chunking_strategy": "auto",
-                              "temperature": "0", "prompt": DICTATION_PROMPT, "keywords[]": DICTATION_WORDS},
+                              "temperature": "0", **({"prompt": DICTATION_PROMPT, "keywords[]": DICTATION_WORDS}
+                                                     if use_hint else {})},
                         files={"file": ("dictation.m4a", audio, "audio/mp4")},
                     )
                 response.raise_for_status()
@@ -783,9 +784,12 @@ class BabyProvider:
             except asyncio.CancelledError:
                 invocation.fail("cancelled")
                 raise
-            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            except httpx.HTTPStatusError as error:
                 invocation.fail("dictation_unavailable")
-                raise ProviderUnavailable() from None
+                raise provider_failure(error) from None
+            except (httpx.RequestError, ValueError, KeyError, TypeError, AttributeError):
+                invocation.fail("dictation_unavailable")
+                raise ProviderBusy() from None
 
     async def transcribe(self, path):
         await self.admitted("baby_transcription")

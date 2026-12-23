@@ -20,7 +20,12 @@ from app.ai_governance import ai_request_context
 from app.domains.baby import budget, dictation_media, media
 from app.domains.baby.dependencies import Database, User
 from app.domains.baby.models import BabyMembership
-from app.domains.baby.provider import DAILY_LIMIT_CODE, BabyProvider, ProviderUnavailable
+from app.domains.baby.provider import (
+    DAILY_LIMIT_CODE,
+    BabyProvider,
+    ProviderBusy,
+    ProviderUnavailable,
+)
 from app.domains.baby.security import BabyRoute
 from app.domains.workouts.budget import BudgetError
 
@@ -156,21 +161,30 @@ async def fail_on_disconnect(request, work):
 
 async def transcribe(provider, source, chunks, voiced):
     encode_lock = asyncio.Lock()
+    attempted = []
 
     async def one(index):
         if not voiced[index]:
             return ""
         path = source.with_name(f"chunk-{index}.m4a")
+        encoded = False
         try:
-            async with encode_lock:
-                await dictation_media.write_chunk(source, chunks[index], path)
             for attempt in range(2):
                 try:
+                    if not encoded:
+                        async with encode_lock:
+                            path.unlink(missing_ok=True)
+                            await dictation_media.write_chunk(source, chunks[index], path)
+                        encoded = True
                     async with asyncio.timeout(38):
-                        return await provider.dictate(path)
-                except (ProviderUnavailable, TimeoutError):
+                        attempted.append(chunks[index].seconds + 0.2)
+                        transcript = await provider.dictate(path, use_hint=not attempt)
+                    if transcript:
+                        return transcript
+                except (ProviderBusy, TimeoutError, OSError, ValueError):
                     if attempt:
                         raise
+            return None
         finally:
             path.unlink(missing_ok=True)
 
@@ -183,10 +197,12 @@ async def transcribe(provider, source, chunks, voiced):
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-    return dictation_media.join_transcripts(chunks, texts).strip()
+        if any(texts) and None in texts:
+            raise ProviderUnavailable()
+    return dictation_media.join_transcripts(chunks, texts).strip(), tuple(attempted)
 
 
-async def process(path, provider, owner, request_id):
+async def process(path, provider, owner, request_id, fence):
     async with await anyio.open_file(path, "rb") as audio:
         head = await audio.read(16)
     if not media.matches_container(head, "audio/mp4"):
@@ -213,11 +229,16 @@ async def process(path, provider, owner, request_id):
     model = provider.dictation_model
     reservation_id = uuid5(NAMESPACE_URL, f"hafa-baby-dictation:{owner}:{request_id}")
     await provider.admitted(budget.DICTATION_CAPABILITY)
-    await budget.reserve(budget.DICTATION_CAPABILITY, model, dictation_chunks=seconds * 2,
-                         reservation_id=reservation_id)
+    reservation = await budget.reserve(
+        budget.DICTATION_CAPABILITY, model, dictation_chunks=seconds * 2,
+        reservation_id=reservation_id, consent_fence=fence,
+    )
     async with asyncio.timeout(max(55, 45 + 0.62 * duration)):
-        transcript = await transcribe(provider, path, chunks, voiced)
-        await provider.admitted(budget.DICTATION_CAPABILITY)
+        transcript, attempted = await transcribe(provider, path, chunks, voiced)
+    spent = budget.upper_bound(budget.DICTATION_CAPABILITY, model, dictation_chunks=attempted)
+    if spent < reservation.amount:
+        await budget.record_settlement(reservation, spent)
+    await provider.admitted(budget.DICTATION_CAPABILITY)
     if not transcript:
         raise failure(422, "dictation_no_speech")
     return Transcript(request_id=request_id, text=transcript)
@@ -255,7 +276,7 @@ async def dictate(request: Request, user: User, db: Database):
             except (FormParserError, ValueError):
                 raise failure(422, "dictation_unreadable") from None
             with ai_request_context(user_id=user.id, route="/api/v1/baby/dictation"):
-                return await fail_on_disconnect(request, process(path, provider, user.id, request_id))
+                return await fail_on_disconnect(request, process(path, provider, user.id, request_id, fence))
     except ClientDisconnect:
         raise HTTPException(499, "Client disconnected") from None
     except BudgetError as error:
