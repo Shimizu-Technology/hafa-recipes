@@ -32,6 +32,7 @@ from app.domains.baby.ask_child import (
     unassigned_log,
 )
 from app.domains.baby.ask_dates import date_window, without_dates
+from app.domains.baby.ask_format import without_live_refs_in
 from app.domains.baby.ask_gate import ask_v2_allowed, ask_v2_flag_on
 from app.domains.baby.ask_labor import (
     ask_readable,
@@ -285,7 +286,8 @@ def local_data(data, zone):
 def excerpt_for(record, terms, *, limit=7000, zone=None):
     text = record_text(record)
     if record.kind not in {"source", "journal", "question", "collection"}:
-        text += "\n" + json.dumps(local_data(record.data, zone), ensure_ascii=False)
+        # Before serializing: an escaped control character would hide a tag from the model-facing cleanup.
+        text += "\n" + json.dumps(without_live_refs_in(local_data(record.data, zone)), ensure_ascii=False)
     elif is_labor_record(record) and (details := labor_details(record)):
         text += "\n" + details
     return bounded(text, terms, limit)

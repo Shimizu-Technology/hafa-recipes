@@ -70,6 +70,72 @@ def normalize_text(text):
     return "".join(char for char in text if char == "\n" or unicodedata.category(char) not in ("Cf", "Cc"))
 
 
+# ask_research.REF and chat.strip_assistant_control_markers, as the answer pipeline applies them.
+LIVE_REF = re.compile(r"\[(S\d+)\]")
+CONTROL_MARKER = re.compile(r"\ue200cite(?:\ue202[^\s\ue200-\ue2ff]*)+\ue201?")
+PRIVATE_MARKER = re.compile(r"[\ue200-\ue2ff]")
+
+
+def normalized_with_origins(text):
+    """What normalize_text and the reply's control-marker cleanup make of text, each kept character with its index."""
+    chars = [(char, index) for index, char in enumerate(text)]
+
+    def replaced(pattern, replacement):
+        joined, kept, last = "".join(char for char, _ in chars), [], 0
+        for match in pattern.finditer(joined):
+            kept.extend(chars[last:match.start()])
+            if replacement:
+                kept.append((replacement, chars[match.start()][1]))
+            last = match.end()
+        return kept + chars[last:]
+
+    chars = replaced(LINE_SEPARATOR, "\n")
+    chars = replaced(HORIZONTAL_SPACE, " ")
+    chars = replaced(IGNORABLE, "")
+    chars = [(char, index) for char, index in chars if char == "\n" or unicodedata.category(char) not in ("Cf", "Cc")]
+    chars = replaced(CONTROL_MARKER, "")
+    return replaced(PRIVATE_MARKER, "")
+
+
+def without_live_refs(text):
+    """Text without any span the answer pipeline would read as an [S#] ref, however it is spelled underneath.
+
+    Removing one can assemble another, as in [S[S2]1], so this runs until nothing changes. Only spans that
+    normalize to a live ref go: [S-1], [s1] and full-width brackets stay as written.
+    """
+    while True:
+        chars = normalized_with_origins(text)
+        joined = "".join(char for char, _ in chars)
+        spans = [(chars[match.start()][1], chars[match.end() - 1][1] + 1) for match in LIVE_REF.finditer(joined)]
+        if not spans:
+            return text
+        kept, last = [], 0
+        for start, end in spans:
+            before = text[last:start]
+            if before[-1:] == "[" and text[end:end + 1] == "]":
+                # [[S1]]: the outer brackets held only the ref.
+                before, end = before[:-1], end + 1
+            left, after = "".join(kept) + before, text[end:end + 1]
+            if re.match(r"\w", left[-1:]) and re.match(r"\w", after) and left.rfind("[") <= left.rfind("]"):
+                before += " "  # sleep[S1]safe: keep the words apart, unless the tag sat inside another bracket.
+            elif not re.match(r"\w", after):
+                before = before.rstrip(" \t")
+            kept.append(before)
+            last = end
+        text = "".join(kept) + text[last:]
+
+
+def without_live_refs_in(value):
+    """without_live_refs for every string in a JSON-like value, keys included."""
+    if isinstance(value, str):
+        return without_live_refs(value)
+    if isinstance(value, (list, tuple)):
+        return [without_live_refs_in(item) for item in value]
+    if isinstance(value, dict):
+        return {without_live_refs_in(key): without_live_refs_in(item) for key, item in value.items()}
+    return value
+
+
 def guard_citations(text):
     """Keep only citations that stand alone in both readings of the draft."""
     from app.domains.baby.chat import strip_assistant_control_markers
