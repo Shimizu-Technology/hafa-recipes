@@ -96,13 +96,21 @@ export class FakeRecorder implements RecorderPort {
     this.open = { name, uri: `file:///cache/HafaBabyDictation/${name}`, sequence: ++this.sequence, seconds: 0, continues: this.continuing };
     this.continuing = true;
   }
-  /** The open part written out. One with no sound is deleted, never reported. */
+  /** The next part closed won't finalise, as the module's file can fail: it's deleted and reported `lost`. */
+  breakNextClose = false;
+  /** The open part written out. One with no sound is deleted, never reported. Answers whether it was kept. */
   private closePart() {
     const part = this.open;
     this.open = null;
-    if (!part) return;
-    if (part.seconds > 0) this.parts.push({ ...part });
-    else this.files.delete(part.name);
+    if (!part) return false;
+    if (part.seconds > 0 && !this.breakNextClose) { this.parts.push({ ...part }); return true; }
+    this.files.delete(part.name);
+    if (part.seconds > 0) {
+      this.breakNextClose = false;
+      const seconds = part.seconds;
+      this.later((events) => events.lost(seconds));
+    }
+    return false;
   }
 
   start() {
@@ -160,7 +168,12 @@ export class FakeRecorder implements RecorderPort {
   roll() {
     void this.queue.then(() => {
       if (this.mic !== "recording" || !this.open?.seconds) return;
-      this.closePart();
+      // A part that won't finalise stops the recording there, as the module does: `lost`, then the stop.
+      if (!this.closePart()) {
+        this.mic = "idle";
+        const parts = [...this.parts];
+        return this.later((events) => events.stopped("error", parts));
+      }
       this.openPart();
       const part = this.parts.at(-1)!;
       this.later((events) => events.rolled(part));

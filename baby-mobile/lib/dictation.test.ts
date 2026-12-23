@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
   BUSY_RETRIES, DictationController, GAP, SILENCE_SECONDS, appendDictation, assemble, dictationConfig, dictationTimeoutMs, failureCopy, failureOf,
-  formatElapsed, joinTakes, levelFromDb, resetDictationLine, retryable, spokenElapsed, type Binding, type Phase, type SavedSession,
+  formatElapsed, joinTakes, levelFromDb, noticeCopy, noticeText, resetDictationLine, retryable, spokenElapsed, type Binding, type Phase, type SavedSession,
 } from "./dictation";
 import { apiError, busy, fakePorts, missing, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
 import { overLimitLine, questionBytes, questionLimit, questionLimitLine } from "./ask-limit";
@@ -109,6 +109,7 @@ describe("failures keep the recording", () => {
     [apiError(0), "network"],
     [apiError(0, "dictation_timeout"), "timeout"],
     [apiError(401), "signin"],
+    [apiError(0, "dictation_refused"), "refused"],
     [new TypeError("fetch"), "network"],
   ] as const)("reads %o as %s", (error, failure) => { expect(failureOf(error)).toBe(failure); });
   it("says the recording is kept wherever Try again can help, and offers it only there", () => {
@@ -117,6 +118,24 @@ describe("failures keep the recording", () => {
     }
     expect(retryable("unreadable")).toBe(false);
     expect(retryable("too_long")).toBe(false);
+    expect(retryable("refused")).toBe(false);
+    expect(failureCopy.refused).toMatch(/kept/);
+  });
+  it("a send this build refuses keeps every part, isn't offered again, and stops the early sends", async () => {
+    const r = rig();
+    r.server.fallback = apiError(0, "dictation_refused");
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(180); r.recorder.roll(); await settle();
+    expect(r.server.requests).toHaveLength(1);
+    await r.controller.finish(true);
+    expect(r.controller.state).toMatchObject({ phase: "failed", failure: "refused" });
+    expect(r.controller.state.takes).toHaveLength(2);
+    expect(r.controller.state.takes.every((take) => !take.unusable)).toBe(true);
+    const sent = r.server.requests.length;
+    r.controller.retry(); await settle();
+    expect(r.server.requests).toHaveLength(sent);
+    expect([...r.saved.values()][0].takes).toHaveLength(2);
   });
 });
 
@@ -857,6 +876,107 @@ describe("Neon's reproductions, and the rules that remove them", () => {
     const [saved] = [...r.saved.values()];
     for (const other of [{ ...here, child: "kai" }, { ...here, place: "chat:entry" }, { ...here, generation: 2 }, { ...here, owner: "owner-b" }])
       expect(rig(r.recorder, other).controller.adopt(saved, (name) => name)).toBe(false);
+  });
+});
+
+describe("a stretch the phone couldn't save (the module's lost)", () => {
+  it("at a roll: she's told at once, the gap is marked after what was kept, saved, and Send now waits for her", async () => {
+    const r = rig();
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(200);
+    r.recorder.breakNextClose = true;
+    r.recorder.roll(); await settle();
+    const { state } = r.controller, kept = state.takes[0];
+    expect(state).toMatchObject({ phase: "stopped", stopReason: "error", notice: "dropped" });
+    expect(state.takes).toHaveLength(1);
+    expect(kept.gapAfter).toBe(true);
+    expect(r.said.at(-1)).toContain(noticeText("dropped", 200));
+    expect(r.said.at(-1)).toMatch(/^About 3 minutes 20 seconds .*Recording stopped and kept/);
+    expect([...r.saved.values()][0].takes[0]).toMatchObject({ name: kept.name, gapAfter: true });
+    await r.controller.finish(true);
+    expect(r.controller.state).toMatchObject({ phase: "ready", partial: true, sendAfter: false, text: `words of ${kept.name} ${GAP}` });
+    // Kept for later and offered again: still marked, and still waiting for her.
+    const back = rig(r.recorder);
+    expect(back.controller.adopt([...r.saved.values()][0], (name) => name)).toBe(true);
+    expect(back.controller.state).toMatchObject({ phase: "ready", partial: true, sendAfter: false, text: `words of ${kept.name} ${GAP}` });
+  });
+
+  it("before anything was kept: Continue's words come after the mark", async () => {
+    const r = rig();
+    await recording(r, 200);
+    r.recorder.breakNextClose = true;
+    r.recorder.roll(); await settle();
+    expect(r.controller.state).toMatchObject({ phase: "stopped", notice: "dropped", takes: [] });
+    await r.controller.start();
+    r.recorder.talk(20);
+    await r.controller.finish(true);
+    const [take] = r.controller.state.takes;
+    expect(take.gapBefore).toBe(true);
+    expect(r.controller.state).toMatchObject({ phase: "ready", partial: true, sendAfter: false, text: `${GAP} words of ${take.name}` });
+  });
+
+  it("as Done writes out the last part, with no stop after it: marked before her words are put together, said with its length, and Send now waits", async () => {
+    const r = rig();
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(40);
+    r.recorder.breakNextClose = true;
+    await r.controller.finish(true);
+    const [take] = r.controller.state.takes;
+    expect(r.controller.state).toMatchObject({ phase: "ready", partial: true, sendAfter: false, lostSeconds: 40, text: `words of ${take.name} ${GAP}` });
+    expect(r.said).toContain(noticeText("dropped", 40));
+    expect(noticeText("dropped", 40)).toMatch(/^About 40 seconds of what you said couldn’t be saved/);
+    await r.controller.delivered();
+    expect(r.controller.state).toMatchObject({ phase: "idle", notice: "dropped", lostSeconds: 40 });
+    expect(r.said.at(-1)).toMatch(/About 40 seconds.*send it yourself/);
+  });
+
+  it("as her own Pause writes out the part: she's told how much while paused, the rest is kept, and Resume carries on after the mark", async () => {
+    const r = rig();
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(65);
+    r.recorder.breakNextClose = true;
+    await r.controller.pause(); await settle();
+    const first = r.controller.state.takes[0];
+    expect(r.controller.state).toMatchObject({ phase: "paused", notice: "dropped", lostSeconds: 65 });
+    expect(r.controller.state.takes).toHaveLength(1);
+    expect(first.gapAfter).toBe(true);
+    expect(r.said.at(-1)).toBe(noticeText("dropped", 65));
+    expect(r.said.at(-1)).toMatch(/^About 1 minute 5 seconds/);
+    await r.controller.resume();
+    r.recorder.talk(10);
+    await r.controller.finish(true);
+    const second = r.controller.state.takes[1];
+    expect(r.controller.state).toMatchObject({ phase: "ready", partial: true, sendAfter: false, text: `words of ${first.name} ${GAP} words of ${second.name}` });
+  });
+
+  it("as the screen closes mid-recording: what's kept is saved with the mark", async () => {
+    const r = rig();
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(30);
+    r.recorder.breakNextClose = true;
+    await r.controller.dispose("keep");
+    expect([...r.saved.values()][0].takes).toEqual([expect.objectContaining({ gapAfter: true })]);
+  });
+
+  it("heard only once her words are ready, they're marked then, and won't send themselves", async () => {
+    const r = rig();
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    await r.controller.finish(true);
+    expect(r.controller.state).toMatchObject({ phase: "ready", sendAfter: true });
+    const listeners = (r.recorder as unknown as { listeners: Set<{ lost(seconds: number): void }> }).listeners;
+    for (const events of listeners) events.lost(12);
+    expect(r.controller.state).toMatchObject({ phase: "ready", partial: true, sendAfter: false });
+    expect(r.controller.state.text?.endsWith(GAP)).toBe(true);
+  });
+
+  it("marks a gap once for a run of what's missing", () => {
+    expect(assemble([{ text: "one.", gapAfter: true }, { unusable: "unreadable" }, { text: "two.", gapBefore: true }])).toBe(`one. ${GAP} two.`);
+    expect(assemble([{ text: "", gapAfter: true }])).toBe("");
   });
 });
 

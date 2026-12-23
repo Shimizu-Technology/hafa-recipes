@@ -73,7 +73,8 @@ export async function saveSession(fs: DictationFs, session: SavedSession, starte
   if (startedWipes !== wipes) return;
   const { owner, generation, child, place } = session.binding;
   // Named fields only: never a part's words.
-  const takes = session.takes.map(({ requestId, name, seconds, index, continues }) => ({ requestId, name, seconds, index, continues: !!continues }));
+  const takes = session.takes.map(({ requestId, name, seconds, index, continues, gapBefore, gapAfter }) =>
+    ({ requestId, name, seconds, index, continues: !!continues, ...(gapBefore === true ? { gapBefore } : {}), ...(gapAfter === true ? { gapAfter } : {}) }));
   await fs.write(at(fs, `${sessionsDir}${session.id}.json`), JSON.stringify({
     v: 3, id: session.id, binding: { owner, generation, child, place }, started: session.started, takes, ...(session.recording ? { recording: true } : {}),
   }));

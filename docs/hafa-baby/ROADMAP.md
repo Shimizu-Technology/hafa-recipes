@@ -1168,7 +1168,10 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   drops every word, but can't call back parts already sent; the first-tap notice and Privacy say so.
 - **Never lost to a failure.** Network, server, timeout, rate and consent failures keep the audio and offer Try again
   with the same request IDs; only parts without words are resent. A part the server can't read, or one iOS cleared
-  from the phone, is left out, marked `[part missing]` where it was, and said; the rest still lands. Send now only
+  from the phone, is left out, marked `[part missing]` where it was, and said; the rest still lands. A stretch the
+  phone itself couldn't save (the module's `lost`) stops the recording, is said at once and is marked the same way
+  next to the parts kept, on a roll, Pause or Done, with how long it was. An address the build won't send to
+  (`refused`) keeps the audio with no Try again. Upload ids are a fresh UUID per attempt. Send now only
   sends a complete transcript: with a part missing, the words go in the box for her to check. After a consent, daily
   limit or sign-in failure nothing more is sent while she talks; Done waiting on a part already on its way shows its
   progress and waits, and doesn't send it again the moment it gives up. Cancel while transcribing keeps the recording.

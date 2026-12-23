@@ -62,16 +62,23 @@ export function joinTakes(texts: readonly (string | undefined)[]) {
 }
 /** Where a part couldn't be read, in its place in her words, so she sees what's missing before she sends. */
 export const GAP = "[part missing]";
-/** Her words in order, with one mark for each run of parts that couldn't be read. Empty if no part had words. */
-export function assemble(takes: readonly { text?: string; unusable?: unknown }[]) {
+/**
+ * Her words in order, with one mark for each run of what's missing: a part that couldn't be read, or a stretch the
+ * phone couldn't save next to a part (`gapBefore`, `gapAfter`). Empty if no part had words.
+ */
+export function assemble(takes: readonly { text?: string; unusable?: unknown; gapBefore?: boolean; gapAfter?: boolean }[]) {
   if (!joinTakes(takes.filter((take) => !take.unusable).map((take) => take.text))) return "";
-  const pieces: string[] = [];
+  const pieces: string[] = [], add = (piece: string) => { if (piece && !(piece === GAP && pieces.at(-1) === GAP)) pieces.push(piece); };
   for (const take of takes) {
-    const piece = take.unusable ? GAP : (take.text ?? "").trim();
-    if (piece && !(piece === GAP && pieces.at(-1) === GAP)) pieces.push(piece);
+    if (take.gapBefore) add(GAP);
+    add(take.unusable ? GAP : (take.text ?? "").trim());
+    if (take.gapAfter) add(GAP);
   }
   return pieces.join(" ");
 }
+/** Something of hers is missing from these words: a part left out, or a stretch the phone couldn't save. */
+export const incomplete = (takes: readonly Pick<Take, "unusable" | "gapBefore" | "gapAfter">[]) =>
+  takes.some((take) => take.unusable || take.gapBefore || take.gapAfter);
 
 /** dBFS (about -160 to 0) to 0..1, so a quiet voice still moves the bars and a shout doesn't flatten them. */
 export function levelFromDb(db: number | null | undefined) {
@@ -88,7 +95,7 @@ export function dictationTimeoutMs(seconds: number) {
 
 export type Failure =
   | "offline" | "network" | "timeout" | "server" | "unavailable" | "consent" | "busy" | "daily_limit"
-  | "too_long" | "unreadable" | "signin";
+  | "too_long" | "unreadable" | "signin" | "refused";
 /** What went wrong with one part's request, from the API's codes (lib/api.ts `dictate`). */
 export function failureOf(error: unknown): Failure {
   if (!(error instanceof ApiError)) return "network";
@@ -100,6 +107,7 @@ export function failureOf(error: unknown): Failure {
     case "dictation_timeout": return "timeout";
     case "baby_ai_daily_limit": return "daily_limit";
     case "dictation_offline": return "offline";
+    case "dictation_refused": return "refused";
     case "RATE_LIMITED": return "busy";
   }
   if (error.status === 401) return "signin";
@@ -110,8 +118,13 @@ export function failureOf(error: unknown): Failure {
   if (error.status === 0) return "network";
   return "server";
 }
-/** Whether Try again could help: a broken or oversized part won't get better by sending it again. */
-export const retryable = (failure: Failure) => failure !== "unreadable" && failure !== "too_long";
+/** A part the server can't use: left out of her words and marked, while the parts that worked still count. */
+export const leftOut = (failure: Failure) => failure === "unreadable" || failure === "too_long";
+/**
+ * Whether Try again could help: a broken or oversized part won't get better by sending it again, and nor will a send
+ * this build refuses to make (`refused`), though that one keeps all of her audio for an updated app.
+ */
+export const retryable = (failure: Failure) => !leftOut(failure) && failure !== "refused";
 /** One plain sentence each. Every one that keeps the audio says so. */
 export const failureCopy: Record<Failure, string> = {
   offline: "You’re offline. Your recording is kept here. Try again when you’re connected.",
@@ -125,20 +138,29 @@ export const failureCopy: Record<Failure, string> = {
   too_long: "This recording is too long to send. Discard it and record again.",
   unreadable: "This recording couldn’t be read. Discard it and record again.",
   signin: "Sign in again to continue. Your recording is kept here.",
+  refused: "This version of Håfa Baby can’t send voice typing. Your recording is kept here. Update the app to send it.",
 };
 
 /** Something to say instead of recording, or after a recording. */
-export type Notice = "denied" | "disk_full" | "start_failed" | "no_speech" | "lost" | "partial" | "consent_failed" | "full";
+export type Notice = "denied" | "disk_full" | "start_failed" | "no_speech" | "lost" | "dropped" | "partial" | "consent_failed" | "full";
 export const noticeCopy: Record<Notice, string> = {
   denied: "Microphone access is off for Håfa Baby. Turn it on in Settings to talk instead of typing.",
   disk_full: "Your phone is almost out of space. Free up some room to record.",
   start_failed: "The microphone didn’t start. If you’re on a call, try again after it ends.",
   no_speech: "No words came through. Try again, a little closer to the phone.",
   lost: "A recording from earlier was cut off before any of it could be saved, so it couldn’t be kept.",
+  dropped: `The phone couldn’t save part of what you said. The rest is kept, and ${GAP} marks where it was.`,
   partial: `Part of your recording couldn’t be read. The rest is in your question, with ${GAP} where it was. Check it, then send it yourself.`,
   consent_failed: "Couldn’t turn on AI just now. Check your connection, then tap the mic again.",
   full: "This recording is as long as one can be. Use it, or discard it to record again.",
 };
+
+/** A notice's words. A stretch the phone couldn't save says how long it was. */
+export function noticeText(notice: Notice, lostSeconds?: number) {
+  if (notice !== "dropped" || !lostSeconds) return noticeCopy[notice];
+  const amount = lostSeconds < 1 ? "A moment" : `About ${spokenElapsed(Math.round(lostSeconds))}`;
+  return `${amount} of what you said couldn’t be saved on the phone. The rest is kept, and ${GAP} marks where it was.`;
+}
 
 /**
  * A finished part on disk, as the module reports it. `sequence` restarts at every launch of the app, so it orders the
@@ -158,6 +180,9 @@ export interface Take {
   text?: string;
   /** The server can't use this part (unreadable, missing or too long): left out, marked, and said so. */
   unusable?: Failure;
+  /** The phone couldn't save a stretch of what she said just before or after this part (the module's `lost`): marked. */
+  gapBefore?: boolean;
+  gapAfter?: boolean;
 }
 /**
  * The chat a recording belongs to, fixed the moment it starts and saved with its parts. Its words go into that chat's
@@ -201,6 +226,8 @@ export interface DictationState {
   text?: string;
   /** A part was left out of `text`, and marked there. */
   partial?: boolean;
+  /** Seconds of what she said that the phone couldn't save, in this recording (the module's `lost`). */
+  lostSeconds?: number;
   notice?: Notice;
   /** No signal when she started. Recording still works; the words come when it's back. */
   offlineStart?: boolean;
@@ -236,6 +263,8 @@ export interface RecorderEvents {
   rolled(part: PartInfo): void;
   level(db: number, seconds: number): void;
   stopped(reason: NativeStop, parts: PartInfo[]): void;
+  /** A part with sound couldn't be written out: this many seconds of what she said are gone. A stop follows. */
+  lost(seconds: number): void;
 }
 /** The phone's recorder (modules/hafa-baby-dictation): one for the app, so one screen owns it at a time. */
 export interface RecorderPort {
@@ -259,7 +288,7 @@ export interface SavedSession {
   v: 3; id: string; binding: Binding;
   /** When it was first recorded (ms): after `KEEP_DAYS` it goes. */
   started: number;
-  takes: Pick<Take, "requestId" | "name" | "seconds" | "index" | "continues">[];
+  takes: Pick<Take, "requestId" | "name" | "seconds" | "index" | "continues" | "gapBefore" | "gapAfter">[];
   /** Still recording when this was written: if the app closed now, the open part is lost. */
   recording?: boolean;
   lost?: boolean;
@@ -298,6 +327,8 @@ function inLine<T>(work: () => Promise<T>) {
 }
 /** The screen whose recording the phone holds. Its events go to that screen only. */
 let owner: DictationController | null = null;
+/** The screen whose Done just let go of the phone: a `lost` from that last write still reaches it. */
+let released: DictationController | null = null;
 /** The last screen letting go (its dispose): a new start waits for it, so the phone is never still held by a closed screen. */
 let handover: Promise<unknown> = Promise.resolve();
 /**
@@ -307,11 +338,12 @@ let handover: Promise<unknown> = Promise.resolve();
 const words = new Map<string, string>();
 export function forgetWords() { words.clear(); }
 /** For tests: forget the line, the wait, the owner and the words. */
-export function resetDictationLine() { line = Promise.resolve(); notBefore = 0; owner = null; handover = Promise.resolve(); words.clear(); }
+export function resetDictationLine() { line = Promise.resolve(); notBefore = 0; owner = null; released = null; handover = Promise.resolve(); words.clear(); }
 
 const noSpeech = (error: unknown) => error instanceof ApiError && error.code === "dictation_no_speech";
 /** Failures every other part would hit too: nothing more goes early until she acts. */
-const stopsEverything = (failure: Failure) => failure === "consent" || failure === "daily_limit" || failure === "signin" || failure === "unavailable";
+const stopsEverything = (failure: Failure) =>
+  failure === "consent" || failure === "daily_limit" || failure === "signin" || failure === "unavailable" || failure === "refused";
 type Report = (stage: Sending["stage"], fraction: number, until?: number) => void;
 
 /**
@@ -344,6 +376,8 @@ export class DictationController {
   /** The phone writing out the last parts, for a screen closing meanwhile to wait on. */
   private closing: Promise<PartInfo[]> | null = null;
   private starting: Promise<void> = Promise.resolve();
+  /** A stretch was lost before any part was kept: the next part kept is marked as coming after a gap. */
+  private gapNext = false;
   private unlisten: () => void;
 
   constructor(private ports: DictationPorts, readonly binding: Binding, private maxSeconds = DEFAULT_MAX_SECONDS) {
@@ -352,6 +386,8 @@ export class DictationController {
       rolled: (part) => { if (this.mine()) this.onRolled(part); },
       level: (db, seconds) => { if (this.mine()) this.onLevel(db, seconds); },
       stopped: (reason, parts) => { if (this.mine()) this.onStopped(reason, parts); },
+      // Also once this screen has let go of the phone: Done, or the screen closing, writes the last part out after that.
+      lost: (seconds) => { if (this.mine() || (!owner && released === this)) this.onLost(seconds); },
     });
   }
   subscribe(listener: (state: DictationState) => void) {
@@ -366,7 +402,8 @@ export class DictationController {
   private alive(epoch: number) { return !this.disposed && epoch === this.epoch; }
   private persist() {
     if (!this.ports.current()) return Promise.resolve();
-    const takes = this.state.takes.map(({ requestId, name, seconds, index, continues }) => ({ requestId, name, seconds, index, continues })),
+    const takes = this.state.takes.map(({ requestId, name, seconds, index, continues, gapBefore, gapAfter }) =>
+        ({ requestId, name, seconds, index, continues, ...(gapBefore ? { gapBefore } : {}), ...(gapAfter ? { gapAfter } : {}) })),
       recording = ["starting", "recording", "paused"].includes(this.state.phase);
     return (takes.length || recording ? this.ports.save({ v: 3, id: this.id, binding: this.binding, started: this.started || this.ports.now(), takes, ...(recording ? { recording } : {}) })
       : this.ports.forget(this.id)).catch(() => undefined);
@@ -387,6 +424,11 @@ export class DictationController {
     const before = this.state.takes.slice(0, this.runFrom),
       run = [...this.state.takes.slice(this.runFrom), ...added].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
         .map((take, index) => ({ ...take, index: this.runFrom + index }));
+    if (this.gapNext) {
+      // What was lost came first: before the earliest part of this recording that's kept.
+      run[0].gapBefore = true;
+      this.gapNext = false;
+    }
     this.set({ takes: [...before, ...run] });
     return added.map((take) => run.find((item) => item.name === take.name)!);
   }
@@ -418,6 +460,7 @@ export class DictationController {
     if (permission !== "granted") return back("denied");
     if (owner && owner !== this) return back("start_failed");
     owner = this;
+    released = null;
     this.runFrom = this.state.takes.length;
     if (!this.state.takes.length) this.started = this.ports.now();
     try { await this.ports.recorder.start(); } catch (error) {
@@ -455,6 +498,24 @@ export class DictationController {
     // The whole recording's ceiling: stopped and kept, every part.
     else if (this.base + seconds >= this.maxSeconds) void this.stop("limit");
   }
+  /**
+   * The phone couldn't save a stretch of what she just said (the module's `lost`): at a roll, when a stop follows, or
+   * as her own Pause or Done writes out the last part, when none does. It's always what came after every part kept so
+   * far: marked after the last one (or before the next, if none is kept yet), she's told how long it was, the rest is
+   * kept, and Send now won't send these words itself.
+   */
+  private onLost(seconds: number) {
+    if (!(seconds > 0)) return;
+    const lostSeconds = (this.state.lostSeconds ?? 0) + seconds, last = this.state.takes.at(-1), { phase } = this.state;
+    const takes = last ? this.state.takes.map((take) => take === last ? { ...take, gapAfter: true } : take) : this.state.takes;
+    if (!last) this.gapNext = true;
+    // Heard only once her words were ready: they're marked now, and wait for her to read them.
+    if (phase === "ready") this.set({ takes, lostSeconds, text: assemble(takes), partial: true, sendAfter: false });
+    else this.set({ takes, lostSeconds, notice: "dropped", sendAfter: false });
+    // A roll's loss is said with the stop that follows it. Pause and Done have no stop to follow: it's said now.
+    if (phase !== "recording" && phase !== "starting") this.ports.announce(noticeText("dropped", lostSeconds));
+    void this.persist();
+  }
   private onRolled(part: PartInfo) {
     for (const take of this.addParts([part])) this.sendEarly(take);
     void this.persist();
@@ -466,7 +527,8 @@ export class DictationController {
       owner = null;
       this.set({ phase: "stopped", stopReason: stopReasonOf[reason], pauseReason: undefined });
       this.ports.haptic("stop");
-      this.ports.announce(this.state.takes.length ? "Recording stopped and kept. Continue, use it, or discard it." : "Recording stopped before anything was kept.");
+      const said = this.state.takes.length ? "Recording stopped and kept. Continue, use it, or discard it." : "Recording stopped before anything was kept.";
+      this.ports.announce(this.state.notice === "dropped" ? `${noticeText("dropped", this.state.lostSeconds)} ${said}` : said);
     }
     void this.persist();
     added.forEach((take) => this.sendEarly(take));
@@ -517,9 +579,11 @@ export class DictationController {
     this.set({ phase: "closing", pauseReason: undefined });
     if (was !== "recording" && was !== "paused") return true;
     const closing = this.closing = this.ports.recorder.stop().catch(() => [] as PartInfo[]), parts = await closing;
+    // The module says `lost` before its stop answers; one turn more lets that event in before her words are put together.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     if (this.closing === closing) this.closing = null;
     if (!this.alive(epoch)) return false;
-    if (owner === this) owner = null;
+    if (owner === this) { owner = null; released = this; }
     this.addParts(parts);
     if (was === "recording") this.ports.haptic("stop");
     return true;
@@ -577,7 +641,7 @@ export class DictationController {
     const failure = failureOf(error);
     if (noSpeech(error)) this.setTake(take.requestId, { text: "" });
     // A part the server can't use, or one gone from the phone, is left out; the parts that worked still count.
-    else if (!retryable(failure)) this.setTake(take.requestId, { unusable: failure });
+    else if (leftOut(failure)) this.setTake(take.requestId, { unusable: failure });
     else return failure;
   }
   /** A finished part goes now, so the words are mostly back by the time she taps Done. */
@@ -663,7 +727,7 @@ export class DictationController {
       }
     }
     this.upload = undefined;
-    const text = assemble(this.state.takes), unusable = this.state.takes.find((take) => take.unusable)?.unusable;
+    const text = assemble(this.state.takes), unusable = this.state.takes.find((take) => take.unusable)?.unusable, missing = incomplete(this.state.takes);
     if (!text) {
       if (unusable) return this.fail(unusable);
       await this.clear();
@@ -671,19 +735,21 @@ export class DictationController {
       this.set({ ...idleState, notice: "no_speech" });
       return void this.ports.announce(noticeCopy.no_speech);
     }
-    // Send now only ever sends every word: with a part missing, she reads it first.
-    this.set({ phase: "ready", text, partial: !!unusable, sendAfter: this.state.sendAfter && !unusable, sending: undefined });
+    // Send now only ever sends every word: with anything missing, she reads it first.
+    this.set({ phase: "ready", text, partial: missing, sendAfter: this.state.sendAfter && !missing, sending: undefined });
   }
   /** Ready, but the chat on screen isn't this recording's: it waits for her there, and won't send itself when she's back. */
   hold() { if (this.state.phase === "ready" && this.state.sendAfter) this.set({ sendAfter: false }); }
   /** The words are in the question box: the audio goes. */
   async delivered() {
     if (this.state.phase !== "ready") return;
-    const { takes, sendAfter, partial } = this.state;
-    // Idle at once, so the same words can't be handed over twice.
-    this.set({ ...idleState, ...(partial ? { notice: "partial" as const } : {}) });
+    const { takes, sendAfter, partial, lostSeconds } = this.state;
+    // Idle at once, so the same words can't be handed over twice. A stretch the phone lost is said with its length.
+    const notice: Notice | undefined = lostSeconds ? "dropped" : partial ? "partial" : undefined;
+    this.set({ ...idleState, ...(notice ? { notice } : {}), ...(lostSeconds ? { lostSeconds } : {}) });
     this.ports.haptic("added");
-    this.ports.announce(partial ? noticeCopy.partial : sendAfter ? "Added to your question." : "Added to your question. Edit it, then send.");
+    this.ports.announce(notice ? `${noticeText(notice, lostSeconds)}${notice === "dropped" ? " Check your question, then send it yourself." : ""}`
+      : sendAfter ? "Added to your question." : "Added to your question. Edit it, then send.");
     await this.clear(takes);
   }
   /**
@@ -713,7 +779,7 @@ export class DictationController {
     this.ports.announce("Recording discarded.");
   }
   private async clear(takes = this.state.takes) {
-    if (this.state.takes === takes) this.state = { ...this.state, takes: [] };
+    if (this.state.takes === takes) { this.state = { ...this.state, takes: [] }; this.gapNext = false; }
     takes.forEach((take) => { this.ports.release(take.name); words.delete(take.requestId); });
     if (takes.length) await this.ports.recorder.remove(takes.map((take) => take.name)).catch(() => undefined);
     await this.ports.forget(this.id).catch(() => undefined);
@@ -751,7 +817,7 @@ export class DictationController {
     takes.forEach((take) => this.ports.hold(take.name));
     this.started = saved.started;
     const text = takes.every((take) => take.text !== undefined) ? assemble(takes) : "";
-    if (text) this.set({ ...idleState, phase: "ready", takes, text });
+    if (text) this.set({ ...idleState, phase: "ready", takes, text, ...(incomplete(takes) ? { partial: true } : {}) });
     else this.set({ ...idleState, phase: "stopped", stopReason: "recovered", takes, ...(saved.lost || saved.recording ? { cut: true } : {}) });
     void this.persist().then(() => saved.id !== this.id ? this.ports.forget(saved.id) : undefined).catch(() => undefined);
     return true;
@@ -777,7 +843,12 @@ export class DictationController {
         await this.clear(takes);
       } else {
         const { phase } = this.state, closing = this.closing;
-        if ((phase === "recording" || phase === "paused") && owner === this) this.addParts(await this.ports.recorder.stop().catch(() => [] as PartInfo[]));
+        if ((phase === "recording" || phase === "paused") && owner === this) {
+          // A part lost in this last write still reaches it, and is saved marked.
+          owner = null; released = this;
+          this.addParts(await this.ports.recorder.stop().catch(() => [] as PartInfo[]));
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
         // Done on its way as the screen goes: its parts are kept for next time, its words aren't waited for.
         else if (closing) this.addParts(await closing);
         if (owner === this) owner = null;

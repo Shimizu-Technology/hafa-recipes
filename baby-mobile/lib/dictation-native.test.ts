@@ -17,7 +17,7 @@ const native = vi.hoisted(() => {
     },
   };
   return {
-    module, listeners, cancelled, present: { on: true },
+    module, listeners, cancelled, present: { on: true }, uuids: { n: 0 },
     emit: (event: string, body: unknown) => { for (const listener of listeners.get(event) ?? []) (listener as (body: unknown) => void)(body); },
     finish: (reply: unknown) => finish?.(reply), fail: (error: unknown) => fail?.(error),
     upload: vi.spyOn(module, "upload"),
@@ -25,7 +25,7 @@ const native = vi.hoisted(() => {
 });
 vi.mock("react-native", () => ({ AccessibilityInfo: { announceForAccessibility: vi.fn(), addEventListener: () => ({ remove: () => undefined }) }, Platform: { OS: "ios" } }));
 vi.mock("expo-haptics", () => ({}));
-vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++native.uuids.n}` }));
 vi.mock("./dictation-fs", () => ({ cacheFs: () => null }));
 vi.mock("../modules/hafa-baby-dictation/src", () => ({
   get dictationModule() { return native.present.on ? native.module : null; },
@@ -42,11 +42,13 @@ beforeEach(() => { native.upload.mockClear(); native.cancelled.length = 0; nativ
 
 describe("the recorder port", () => {
   it("hands the module's events on in the controller's shape, and stops listening when asked", () => {
-    const events = { rolled: vi.fn(), level: vi.fn(), stopped: vi.fn() }, unlisten = nativeRecorder(module).listen(events);
+    const events = { rolled: vi.fn(), level: vi.fn(), stopped: vi.fn(), lost: vi.fn() }, unlisten = nativeRecorder(module).listen(events);
     const part = { name: "part-1.m4a", uri: "file:///p", sequence: 1, seconds: 180, continues: false };
     native.emit("rolled", { part });
     native.emit("level", { db: -30, seconds: 12 });
+    native.emit("lost", { seconds: 40 });
     native.emit("stopped", { reason: "interrupted", parts: [part] });
+    expect(events.lost).toHaveBeenCalledWith(40);
     expect(events.rolled).toHaveBeenCalledWith(part);
     expect(events.level).toHaveBeenCalledWith(-30, 12);
     expect(events.stopped).toHaveBeenCalledWith("interrupted", [part]);
@@ -96,12 +98,29 @@ describe("one part's upload", () => {
     expect(failure).toMatchObject({ status: 422, code: "dictation_unreadable" });
     expect(failureOf(failure)).toBe("unreadable");
   });
+  it("an address the module won't send to is its own failure, never a network error to retry", async () => {
+    const sending = nativeSender(module)("u", "part-1.m4a", form, vi.fn(), new AbortController().signal, 1000);
+    native.fail(Object.assign(new Error("refused"), { code: "refused" }));
+    const failure = await sending.catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: "dictation_refused" });
+    expect(failureOf(failure)).toBe("refused");
+  });
   it("gives each upload its own id, so cancelling one leaves another alone", async () => {
     const send = nativeSender(module);
     void send("u", "a", form, vi.fn(), new AbortController().signal, 1000).catch(() => undefined);
     void send("u", "b", form, vi.fn(), new AbortController().signal, 1000).catch(() => undefined);
     const [first, second] = native.upload.mock.calls.map((call) => call[0]);
     expect(first).not.toBe(second);
+    expect(first).toMatch(/^upload-uuid-\d+$/);
+  });
+  it("never counts ids from a fresh start: a Fast Refresh re-runs this file, not the module, and its ids never come back", async () => {
+    const before = native.upload.mock.calls.length;
+    void nativeSender(module)("u", "a", form, vi.fn(), new AbortController().signal, 1000).catch(() => undefined);
+    vi.resetModules();
+    const again = await import("./dictation-native");
+    void again.nativeSender(module)("u", "a", form, vi.fn(), new AbortController().signal, 1000).catch(() => undefined);
+    const [old, fresh] = native.upload.mock.calls.slice(before).map((call) => call[0]);
+    expect(fresh).not.toBe(old);
   });
 });
 

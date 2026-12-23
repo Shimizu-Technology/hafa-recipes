@@ -90,6 +90,20 @@ describe("the recording bar", () => {
     expect(words()).toContain("Still there?");
     expect(buttons()).toContain("Resume recording");
   });
+  it("paused when the phone lost a stretch: says how long, never that everything is kept", async () => {
+    await show(fake({ phase: "paused", pauseReason: "user", notice: "dropped", lostSeconds: 65, takes: [take] }));
+    expect(words()).toContain("Paused. About 1 minute 5 seconds of what you said couldn’t be saved on the phone.");
+    expect(words()).not.toContain("Everything so far is kept");
+  });
+  it("stopped after a lost stretch: says how long, and what's kept", async () => {
+    await show(fake({ phase: "stopped", stopReason: "error", notice: "dropped", lostSeconds: 200, takes: [take] }));
+    expect(words()).toContain("About 3 minutes 20 seconds of what you said couldn’t be saved on the phone.");
+  });
+  it("a send this build refuses keeps the recording and offers only Discard", async () => {
+    await show(fake({ phase: "failed", failure: "refused", takes: [take] }));
+    expect(words()).toContain("Your recording is kept here. Update the app to send it.");
+    expect(buttons()).toEqual(["Discard recording"]);
+  });
   it("while the phone writes the recording out, says so and offers nothing to tap twice", async () => {
     await show(fake({ phase: "closing", takes: [take] }));
     expect(words()).toContain("Saving your recording…");

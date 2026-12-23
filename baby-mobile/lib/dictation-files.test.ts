@@ -82,6 +82,13 @@ describe("on launch", () => {
     expect(liveTakes().has(part("B"))).toBe(false);
   });
 
+  it("keeps the mark for a stretch the phone couldn't save, and nothing else of a part", async () => {
+    const m = memoryFs();
+    const takes = [{ ...take("A", 0), gapAfter: true, text: "never" }, { ...take("B", 1), gapBefore: false }];
+    await saveSession(m.fs, { v: 3, id: "g", binding: juniper, started: now, takes } as SavedSession);
+    expect(m.read("g")?.takes).toEqual([{ ...take("A", 0), gapAfter: true }, take("B", 1)]);
+  });
+
   it("refuses a session naming a file that isn't one of the module's parts", async () => {
     const m = memoryFs({ "dictation/bad.json": session("bad", [{ ...take("A", 0), name: "../Documents/secret.m4a" }]) });
     await sweep(m.fs, audioFolder().audio, now);

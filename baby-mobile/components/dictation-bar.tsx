@@ -10,7 +10,7 @@ import { AccessibilityInfo, Alert, Animated, Easing, Platform, Text, View, findN
 import { useReducedMotion } from "./motion";
 import { Icon, PressTarget, fonts, useColors, type IconName } from "./ui";
 import {
-  failureCopy, formatElapsed, noticeCopy, retryable, speechLength, spokenElapsed, totalSeconds,
+  failureCopy, formatElapsed, noticeText, retryable, speechLength, spokenElapsed, totalSeconds,
   type DictationState, type MeterStore, type StopReason,
 } from "../lib/dictation";
 import type { Dictation } from "../lib/use-dictation";
@@ -170,7 +170,8 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
     const paused = state.phase === "paused";
     return <View style={frame}>
       <LiveMeter meter={dictation.meter} paused={paused} reduced={reduced} />
-      {paused && <Line>{state.pauseReason === "silence" ? "Still there? It was quiet for a while, so recording paused. Everything is kept." : "Paused. Everything so far is kept."}</Line>}
+      {paused && <Line>{state.notice === "dropped" ? `Paused. ${noticeText("dropped", state.lostSeconds)}`
+        : state.pauseReason === "silence" ? "Still there? It was quiet for a while, so recording paused. Everything is kept." : "Paused. Everything so far is kept."}</Line>}
       {state.offlineStart && <Line tone="muted">You’re offline. Your words will come once you’re connected.</Line>}
       {actions(<>
         <Round icon="close" label={paused ? "Discard recording" : "Cancel recording"} onPress={confirmCancel} />
@@ -182,7 +183,7 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
   if (state.phase === "stopped") return <View style={frame}>
     <Line>{`${stopped[state.stopReason ?? "interrupted"]} ${state.takes.length ? `${time} kept.` : "Nothing was recorded yet."}`}</Line>
     {state.cut && <Line tone="muted">The app closed while you were talking, so the last bit may be missing.</Line>}
-    {!!state.notice && <Line tone="muted">{noticeCopy[state.notice]}</Line>}
+    {!!state.notice && <Line tone="muted">{noticeText(state.notice, state.lostSeconds)}</Line>}
     {actions(<>
       <Round icon="trash-outline" label="Discard recording" onPress={confirmCancel} />
       {state.stopReason !== "limit" && <Round refTo={again} icon="mic" label="Continue recording" onPress={() => void dictation.start()} />}
@@ -217,7 +218,7 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
 function NoticeBar({ state, dictation }: { state: DictationState; dictation: Dictation }) {
   const c = useColors(), notice = state.notice!;
   return <View style={{ gap: 10, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 24, backgroundColor: c.tile }}>
-    <Line live>{noticeCopy[notice]}</Line>
+    <Line live>{noticeText(notice, state.lostSeconds)}</Line>
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, justifyContent: "flex-end" }}>
       <Round icon="close" label="Close" onPress={dictation.dismiss} />
       {notice === "denied" && <Pill title="Open Settings" onPress={dictation.openSettings} />}

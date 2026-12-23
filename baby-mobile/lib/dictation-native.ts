@@ -29,6 +29,7 @@ export function nativeRecorder(native: DictationModule): RecorderPort {
         native.addListener("rolled", ({ part }) => events.rolled(part)),
         native.addListener("level", ({ db, seconds }) => events.level(db, seconds)),
         native.addListener("stopped", ({ reason, parts }) => events.stopped(reason, parts)),
+        native.addListener("lost", ({ seconds }) => events.lost(seconds)),
       ];
       return () => subscriptions.forEach((subscription) => subscription.remove());
     },
@@ -36,7 +37,6 @@ export function nativeRecorder(native: DictationModule): RecorderPort {
 }
 
 class TimeoutError extends Error { name = "TimeoutError"; }
-let uploads = 0;
 /**
  * One part through the module's own URLSession, streamed from its file: the token is in this request only, nothing is
  * copied or cached, and Cancel works even before the request has started.
@@ -44,7 +44,9 @@ let uploads = 0;
 export function nativeSender(native: DictationModule): DictationSender {
   return async (url, name, form, progress, signal, timeoutMs) => {
     if (signal.aborted) throw new Error("cancelled");
-    const id = `upload-${++uploads}`, cancel = () => native.cancelUpload(id),
+    // One id per attempt, never a count: a Fast Refresh or a reload starts JavaScript again but not the module, and an
+    // id from before must never match a Cancel the module may still hold.
+    const id = `upload-${Crypto.randomUUID()}`, cancel = () => native.cancelUpload(id),
       listener = native.addListener("progress", (event) => { if (event.id === id) progress(event.sent, event.total); });
     signal.addEventListener("abort", cancel);
     try {
@@ -54,6 +56,8 @@ export function nativeSender(native: DictationModule): DictationSender {
       if (code === "timeout") throw new TimeoutError("timed out");
       // The part's file is gone from the phone (iOS can clear its cache): that part is missing, and the rest still count.
       if (code === "unreadable") throw new ApiError("This part of the recording is missing from the phone.", 422, true, undefined, "dictation_unreadable");
+      // An address this build won't send to: sending again won't help, so nothing more goes early, and the audio stays.
+      if (code === "refused") throw new ApiError("This version of Håfa Baby can’t send voice typing.", 0, true, undefined, "dictation_refused");
       throw failure;
     } finally {
       signal.removeEventListener("abort", cancel);
