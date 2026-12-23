@@ -427,8 +427,12 @@ class AskTools:
 
     def output(self, call, result):
         if call.get("name") != "research_trusted":
+            # The private-words check reads what was saved and what the model reads, which can differ.
             self.read_texts.extend(strings_in(result))
-            result = without_saved_refs(result)
+            cleaned = without_saved_refs(result)
+            if cleaned != result:
+                self.read_texts.extend(strings_in(cleaned))
+            result = cleaned
         text = json.dumps({"untrusted_data": result}, ensure_ascii=False, default=str)
         if len(text) > RESULT_CHARS:
             text = json.dumps({"error": "result_too_large"})

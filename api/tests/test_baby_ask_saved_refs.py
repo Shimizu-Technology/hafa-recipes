@@ -2,6 +2,7 @@
 
 import json
 import random
+import time
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -9,10 +10,11 @@ import pytest
 
 from app.domains.baby.ask_format import (
     LIVE_REF,
+    LIVE_REF_CHARS,
     normalize_text,
     without_live_refs,
 )
-from app.domains.baby.ask_research import invented_refs
+from app.domains.baby.ask_research import invented_refs, overlaps
 from app.domains.baby.ask_tools import AskTools, without_saved_refs
 from app.domains.baby.ask_v2 import question_input
 from app.domains.baby.chat import excerpt_for, strip_assistant_control_markers
@@ -74,7 +76,14 @@ def test_research_keeps_the_refs_it_offers():
 @pytest.mark.parametrize(("saved", "read"), [
     ("Back sleeping [S1].", "Back sleeping."),
     ("safest [S1] and firm", "safest and firm"),
-    ("Back sleeping\n[S1] firm mattress.", "Back sleeping\n firm mattress."),
+    ("Back sleeping\n[S1] firm mattress.", "Back sleeping\nfirm mattress."),
+    # A tag at the start leaves no space in front of what follows, even with two of them.
+    ("[S1] Babies sleep on their backs.", "Babies sleep on their backs."),
+    ("[S1] [S2] Babies sleep.", "Babies sleep."),
+    ("Back sleeping\n[S1] [S2] firm mattress.", "Back sleeping\nfirm mattress."),
+    # Opening punctuation after a tag keeps its space.
+    ("see [S1](AAP)", "see (AAP)"),
+    ("Back sleeping [S1] [S2].", "Back sleeping."),
     # Removing one tag can assemble another.
     ("Back sleeping [S[S2]1].", "Back sleeping."),
     ("Back sleeping [S1[S2]].", "Back sleeping."),
@@ -101,6 +110,10 @@ def test_research_keeps_the_refs_it_offers():
     ("sleep[S1]\u200bsafe", "sleep \u200bsafe"),
     ("sleep\u200b[S1]safe", "sleep\u200b safe"),
     ("[x[S1]y]", "[xy]"),
+    # An unclosed bracket earlier in the text does not hold a later tag.
+    ("a [ b sleep[S1]safe", "a [ b sleep safe"),
+    ("a ] b sleep[S1]safe", "a ] b sleep safe"),
+    ("[x]\nsleep[S1]safe", "[x]\nsleep safe"),
 ])
 def test_every_spelling_the_pipeline_reads_as_a_ref_is_removed(saved, read):
     assert live(saved) and without_live_refs(saved) == read and not live(read)
@@ -135,6 +148,51 @@ def test_keys_and_values_that_are_not_text():
     assert without_saved_refs(value) == {"count": 3, "done": True, "missing": None, "pair": ["a", 2], "label": "kept"}
 
 
+def test_a_key_that_cleans_into_another_keeps_both_values():
+    assert without_saved_refs({"a": 1, "a [S1]": 2}) == {"a": 1, "a (2)": 2}
+    assert without_saved_refs({"a [S1]": 1, "a": 2}) == {"a (2)": 1, "a": 2}
+    assert without_saved_refs({"a [S1]": 1, "a [S2]": 2, "a (2)": 3}) == {"a": 1, "a (3)": 2, "a (2)": 3}
+
+
+# Neon's worst cases at 1,500, 7,000 and 30,000 characters, and nesting that once rescanned the text per tag.
+SLOW_BEFORE = {
+    "invisible after each tag": lambda size: "[S1]\u200b" * (size // 5),
+    "a word between tags": lambda size: "a [S1] " * (size // 7),
+    "tags nested in tags": lambda size: "[S" * (size // 4) + "1]" * (size // 4),
+    "brackets that never close as tags": lambda size: "[S x]" * (size // 5),
+    "plain text": lambda size: "Back sleeping on a firm mattress. " * (size // 34),
+}
+
+
+def cpu_ms(text):
+    best = None
+    for _ in range(3):
+        started = time.process_time()
+        without_live_refs(text)
+        spent = (time.process_time() - started) * 1000
+        best = spent if best is None else min(best, spent)
+    return best
+
+
+@pytest.mark.parametrize("size", [1_500, 7_000, 30_000])
+@pytest.mark.parametrize("shape", SLOW_BEFORE)
+def test_cleanup_time_grows_with_the_text_not_its_tags(shape, size):
+    text = SLOW_BEFORE[shape](size)
+    assert not live(without_live_refs(text))
+    assert cpu_ms(text) < 100, (shape, size)
+
+
+def test_text_past_the_size_guard_loses_its_square_brackets_instead():
+    text = "Back sleeping [S1]. " * (LIVE_REF_CHARS // 20 + 1)
+    assert len(text) > LIVE_REF_CHARS
+    cleaned = without_live_refs(text)
+    assert "[" not in cleaned and "]" not in cleaned and not live(cleaned)
+    assert cpu_ms(text) < 100
+    # Below the guard, or with no S that could start a tag, text stays as written.
+    assert without_live_refs("Size [2] diapers. " * 1000) == "Size [2] diapers. " * 1000
+    assert without_live_refs("Use [2] diapers. " * 4000) == "Use [2] diapers. " * 4000
+
+
 @pytest.mark.parametrize("control", ["\x00", "\x07", "\x0e", "\x7f"])
 def test_a_log_field_is_cleaned_before_serializing_escapes_it(control):
     # json.dumps writes a control character as an escape, which would hide the tag from the cleanup after it.
@@ -165,6 +223,30 @@ def test_a_saved_child_name_reaches_the_model_without_a_tag():
     assert sent["context_pack"]["children"][0]["name"] == "Juniper"
     assert sent["context_pack"]["children"][0]["profile"] == {"feeding": "bottle"}
     assert pack["children"][0]["name"] == "Juniper [S1]"  # Safety checks and tools keep the saved name.
+
+
+def test_the_private_words_check_reads_saved_text_as_the_model_did():
+    # A search that repeats saved words is refused whether the tag was between them or not.
+    tools = tools_for()
+    model_reads(tools, "search_saved", {"entries": [{"id": "fixture-note", "excerpt": "purple elephant [S1] under bed"}]})
+    assert "purple elephant [S1] under bed" in tools.read_texts
+    assert overlaps("purple elephant under bed", tools.read_texts)
+    # Text with nothing to clean is read once.
+    tools = tools_for()
+    model_reads(tools, "search_saved", {"entries": [{"id": "fixture-note", "excerpt": "purple elephant under bed"}]})
+    assert tools.read_texts == ["fixture-note", "purple elephant under bed"]
+
+
+async def test_the_eval_world_reads_saved_text_as_the_model_did():
+    from evals.baby_ask_eval import WorldTools
+
+    actor = {"children": [{"id": "fixture-child", "name": "Juniper"}], "journal": [], "logs": [],
+             "saved": [{"id": "fixture-note", "kind": "note", "title": "Nursery", "excerpt": "purple elephant [S1] under bed"}]}
+    tools = WorldTools(actor, question="What's been going on with Juniper?")
+    call = {"call_id": "c", "name": "search_saved", "arguments": json.dumps({"query": "elephant"})}
+    await tools.run([call], SimpleNamespace())
+    assert "purple elephant [S1] under bed" in tools.read_texts
+    assert overlaps("purple elephant under bed", tools.read_texts)
 
 
 async def test_the_eval_world_shows_the_model_what_production_does():

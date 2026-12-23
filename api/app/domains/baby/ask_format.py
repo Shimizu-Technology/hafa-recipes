@@ -113,61 +113,152 @@ def merged(spans):
     return joined
 
 
+# Past this, every bracket becomes a parenthesis instead. Tool results are capped at 30,000 characters.
+LIVE_REF_CHARS = 50_000
+LIVE_REF_PASSES = 4
+REF_WORD = re.compile(r"\w")
+REF_CLOSING = frozenset(".,;:!?)]}\"'’”…")
+REF_OPEN, REF_S, REF_DIGITS, REF_NONE = range(4)
+
+
+def refs_in(view):
+    """Original-text spans of every ref in a view, nested ones too, in one scan with a bracket stack.
+
+    A frame is one open bracket and what its contents say so far. A ref inside it is removed with its own
+    brackets, so [S[S2]1] and [S1[S2]] close as refs, and [[S1]] goes whole.
+    """
+    spans, stack = [], []
+    for char, index in view:
+        if char == "[":
+            stack.append([index, REF_OPEN, False])
+        elif not stack:
+            continue
+        elif char == "]":
+            opened, state, held_ref = stack.pop()
+            if state == REF_DIGITS or (state == REF_OPEN and held_ref):
+                spans.append((opened, index + 1))
+                if stack:
+                    stack[-1][2] = True
+            elif stack:
+                stack[-1][1] = REF_NONE
+        else:
+            frame = stack[-1]
+            if frame[1] == REF_OPEN and char == "S":
+                frame[1] = REF_S
+            elif frame[1] in (REF_S, REF_DIGITS) and char.isdecimal():
+                frame[1] = REF_DIGITS
+            else:
+                frame[1] = REF_NONE
+    return spans
+
+
 def without_live_refs(text):
     """Text without any span the answer pipeline would read as an [S#] ref, however it is spelled underneath.
 
-    Removing one can assemble another, as in [S[S2]1], so this runs until no view holds one. Only spans that
-    read as a live ref go: [S-1], [s1] and full-width brackets stay as written.
+    Removing one can assemble another, as in [S[S2]1], so nested refs go together, and the passes repeat until
+    no view holds one. Only spans that read as a live ref go: [S-1], [s1] and full-width brackets stay as written.
+    Each pass is linear in the text's length.
     """
-    while True:
+    for _ in range(LIVE_REF_PASSES):
+        # Normalization only removes characters or turns them into spaces and line breaks, so text with no
+        # bracket pair and no S can't hold a ref in any view.
+        if "[" not in text or "]" not in text or "S" not in text:
+            return text
+        if len(text) > LIVE_REF_CHARS:
+            break
         views = normalized_views(text)
-        spans = []
-        for view in views:
-            joined = "".join(char for char, _ in view)
-            spans += [(view[match.start()][1], view[match.end() - 1][1] + 1) for match in LIVE_REF.finditer(joined)]
+        spans = merged(span for view in views for span in refs_in(view))
         if not spans:
             return text
-        # Neighbours as the pipeline reads them: invisible characters between a tag and a word don't count.
-        shown = {index: char for char, index in views[2]}
+        text = joined_without(text, spans, views[2])
+    # Defense in depth: too long, or still changing. No ref survives without square brackets.
+    return text.replace("[", "(").replace("]", ")")
 
-        def neighbour(position, step, removed):
-            while 0 <= position < len(text):
-                if position in shown and not any(start <= position < end for start, end in removed):
-                    return shown[position], position
-                position += step
-            return "", None
 
-        spans = merged(spans)
-        widened = []
-        for start, end in spans:
-            (left, at), (right, upto) = neighbour(start - 1, -1, spans), neighbour(end, 1, spans)
-            # [[S1]]: the outer brackets held only the ref.
-            widened.append((at, upto + 1) if left == "[" and right == "]" else (start, end))
-        spans = merged(widened)
-        kept, last = [], 0
-        for start, end in spans:
-            before = text[last:start]
-            left, right = neighbour(start - 1, -1, spans)[0], neighbour(end, 1, spans)[0]
-            sofar = "".join(kept) + before
-            # A tag inside a control marker vanishes with it, and never stood between the words.
-            visible = any(index in shown for index in range(start, end))
-            if visible and re.match(r"\w", left) and re.match(r"\w", right) and sofar.rfind("[") <= sofar.rfind("]"):
-                before += " "  # sleep[S1]safe: keep the words apart, unless the tag sat inside another bracket.
-            elif not re.match(r"\w", right):
-                before = before.rstrip(" \t")
-            kept.append(before)
-            last = end
-        text = "".join(kept) + text[last:]
+def joined_without(text, spans, cleaned):
+    """text without spans, spaced by the characters the pipeline will show beside each one."""
+    size = len(text)
+    removed = bytearray(size)
+    for start, end in spans:
+        removed[start:end] = b"\x01" * (end - start)
+    shown = [None] * size
+    for char, index in cleaned:
+        shown[index] = char
+    # The nearest character that stays and is shown, on each side, and unmatched brackets on the same line.
+    left_of, last = [-1] * (size + 1), -1
+    open_before, depth = [0] * (size + 1), 0
+    for index in range(size):
+        left_of[index], open_before[index] = last, depth
+        if removed[index]:
+            continue
+        if shown[index] is not None:
+            last = index
+        char = text[index]
+        depth = 0 if char == "\n" else depth + 1 if char == "[" else max(0, depth - 1) if char == "]" else depth
+    right_of, after = [size] * (size + 1), size
+    close_after, depth = [0] * (size + 1), 0
+    for index in range(size - 1, -1, -1):
+        if not removed[index]:
+            if shown[index] is not None:
+                after = index
+            char = text[index]
+            depth = 0 if char == "\n" else depth + 1 if char == "]" else max(0, depth - 1) if char == "[" else depth
+        right_of[index], close_after[index] = after, depth
+    shown_before = [0] * (size + 1)
+    for index in range(size):
+        shown_before[index + 1] = shown_before[index] + (shown[index] is not None)
+
+    pieces, last, left = [], 0, ""
+    for start, end in spans:
+        before = text[last:start]
+        # The left neighbour is the last shown character written so far, which a skipped space never is.
+        prior = left
+        if left_of[start] >= last:
+            left = shown[left_of[start]]
+        right = shown[right_of[end]] if right_of[end] < size else ""
+        # A tag inside a control marker vanishes with it, and never stood between the words.
+        visible = shown_before[end] > shown_before[start]
+        # Only a bracket pair around this tag, on its own line, holds it.
+        inside = open_before[start] > 0 and close_after[end] > 0
+        if visible and REF_WORD.match(left) and REF_WORD.match(right) and not inside:
+            before += " "  # sleep[S1]safe: keep the words apart.
+            left = " "
+        elif not right or right.isspace() or right in REF_CLOSING:
+            stripped = before.rstrip(" \t")  # Back sleeping [S1]. or a tag at the end.
+            if len(stripped) < len(before):
+                kept = last + len(stripped)
+                left = shown[left_of[kept]] if left_of[kept] >= last else prior
+            before = stripped
+        if not left or left == "\n":
+            # A tag at the start of the text or a line: no space left in front of what follows.
+            while end < size and text[end] in " \t":
+                end += 1
+        pieces.append(before)
+        last = end
+    pieces.append(text[last:])
+    return "".join(pieces)
 
 
 def without_live_refs_in(value):
-    """without_live_refs for every string in a JSON-like value, keys included."""
+    """without_live_refs for every string in a JSON-like value, keys included.
+
+    A key that cleans to one already there gets a number after it, so neither value is lost.
+    """
     if isinstance(value, str):
         return without_live_refs(value)
     if isinstance(value, (list, tuple)):
         return [without_live_refs_in(item) for item in value]
     if isinstance(value, dict):
-        return {without_live_refs_in(key): without_live_refs_in(item) for key, item in value.items()}
+        cleaned = {}
+        for key, item in value.items():
+            name = without_live_refs(key) if isinstance(key, str) else key
+            if name != key and (name in cleaned or name in value):
+                number = 2
+                while f"{name} ({number})" in cleaned or f"{name} ({number})" in value:
+                    number += 1
+                name = f"{name} ({number})"
+            cleaned[name] = without_live_refs_in(item)
+        return cleaned
     return value
 
 

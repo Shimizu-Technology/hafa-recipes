@@ -181,7 +181,10 @@ class WorldTools:
                 result = self.read(call["name"], arguments)
             if call["name"] != "research_trusted":
                 self.read_texts.extend(strings_in(result))
-                result = without_saved_refs(result)
+                cleaned = without_saved_refs(result)
+                if cleaned != result:
+                    self.read_texts.extend(strings_in(cleaned))
+                result = cleaned
             text = json.dumps({"untrusted_data": result}, ensure_ascii=False)
             outputs.append({"type": "function_call_output", "call_id": call["call_id"], "output": text})
         return outputs
