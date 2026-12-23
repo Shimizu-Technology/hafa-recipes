@@ -288,7 +288,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     issue: (installation, to) => api.request("/care/credentials", "POST", { installation_id: installation, child_id: to.child_id }, { generation: to.generation, space_id: to.space_id }),
     revoke: (installation) => api.request(`/care/credentials/${encodeURIComponent(installation)}`, "DELETE"),
   }), [binding, api]),
-    care = useRef(careWidget);
+    care = useRef(careWidget), careActivitiesPending = useRef(false);
   care.current = careWidget;
   const [owner, setOwner] = useState(""),
     [state, setState] = useState<DeviceState>(emptyState),
@@ -1507,9 +1507,19 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       // Whatever this pass merged, a family lost or a generation moved on included, the widgets follow it. A pass whose
       // bootstrap failed publishes nothing from the cache, and the widget's snapshot ages out instead.
-      if (confirmedAt && current() && !closing.current && !deleting.current && !reauthenticating.current && storageReady.current)
-        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
-          () => current() && !closing.current && !deleting.current, confirmedAt);
+      const canPublishCare = () => current() && !closing.current && !deleting.current && !reauthenticating.current && storageReady.current;
+      if (confirmedAt && canPublishCare()) {
+        const publish = () => care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current, canPublishCare, confirmedAt);
+        const away = leavingNow || AppState.currentState !== "active";
+        if (away || careActivitiesPending.current) {
+          // Retire provisional Starts before push registration, while leave-sync still has background time.
+          const activities = () => care.current.activities(ref.current, pendingRecords(ref.current), ownerRef.current);
+          let completed = await activities();
+          if (away && !completed && canPublishCare()) completed = await activities();
+          careActivitiesPending.current = !completed;
+          if (canPublishCare()) await publish();
+        } else void publish();
+      }
       busy.current = false;
       if (alive.current) setSyncing(false);
       // Come back for anything still inside its Undo window, not only on the next 15-second pass. Only while the app is in

@@ -85,7 +85,6 @@ struct BabyShareStoreTests {
       try store.publish(["its receipt came back"], id: received)
       let open = try store.published(received)!
       try check(try store.accept(open.token, receipt: ["status": "deferred", "import_id": received]), "an older build's receipt is written")
-      try store.release(open.token)
       try store.bind("owner-a:1:personal")
       try check(store.scope() == "owner-a:1:personal", "the destination now says it's personal")
       try check(try store.pending()?.token.hasPrefix(waiting) == true, "the update keeps a pending capture")
@@ -214,23 +213,24 @@ struct BabyShareStoreTests {
       let (root, defaults, store, suite) = try fixture("leases", now: start)
       defer { defaults.removePersistentDomain(forName: suite) }
       let writerID = UUID().uuidString
-      var writer: BabyShareStore.Capture? = try store.begin(id: writerID)
-      var later: BabyShareStore? = BabyShareStore(container: root, defaults: defaults, now: { future })
-      _ = try later!.pending()
-      try check(FileManager.default.fileExists(atPath: writer!.directory.path), "active producer survives expiry")
-      writer = nil; _ = try later!.pending()
-      try check(!FileManager.default.fileExists(atPath: path(root, writerID).path), "inactive interrupted producer expires")
+      let writer = try store.begin(id: writerID)
+      let early = BabyShareStore(container: root, defaults: defaults, now: { start.addingTimeInterval(60) })
+      _ = try early.pending()
+      try check(FileManager.default.fileExists(atPath: writer.directory.path), "an uncommitted producer has its full grace period")
+      let later = BabyShareStore(container: root, defaults: defaults, now: { future })
+      _ = try later.pending()
+      try check(!FileManager.default.fileExists(atPath: path(root, writerID).path), "uncommitted producer expires without a held file lock")
+      do { try store.publish(["late"], capture: writer); fatalError("expired producer published") }
+      catch BabyShareStore.Failure.stale { count += 1 }
       let a = UUID().uuidString, b = UUID().uuidString
       try store.publish(["leased old payload"], id: a); let old = try store.pending()!
-      try store.publish(["current payload"], id: b); _ = try later!.pending()
+      try store.publish(["current payload"], id: b); _ = try later.pending()
       try check(FileManager.default.fileExists(atPath: path(root, a).path), "active superseded reader survives expiry")
-      later = nil
       try check(try store.acknowledge(old.token), "superseded reader can release after expiry")
-      later = BabyShareStore(container: root, defaults: defaults, now: { future })
       try check(FileManager.default.fileExists(atPath: path(root, b).path), "sweep retains referenced current capture")
       let unreferenced = UUID().uuidString
       try store.publish(["unleased"], id: unreferenced); try store.publish(["new current"], id: UUID().uuidString)
-      _ = try later!.pending()
+      _ = try later.pending()
       try check(FileManager.default.fileExists(atPath: path(root, unreferenced).path), "published unacknowledged captures never expire")
     }
     do {
@@ -240,7 +240,7 @@ struct BabyShareStoreTests {
       child.waitUntilExit(); try check(child.terminationStatus == 0, "interrupted producer process ended")
       let later = BabyShareStore(container: root, defaults: defaults, now: { Date().addingTimeInterval(BabyShareStore.expiry + 60) })
       _ = try later.pending()
-      try check(!FileManager.default.fileExists(atPath: path(root, id).path), "OS-released producer lease permits orphan recovery")
+      try check(!FileManager.default.fileExists(atPath: path(root, id).path), "interrupted producer permits orphan recovery after the grace period")
     }
     // The controller captures this producer before any provider await. Deliver
     // actual asynchronous Safari/text/PDF/video results only after privacy clear.
@@ -284,7 +284,7 @@ struct BabyShareStoreTests {
       try store.publish(["newer receipt"], id: newerID)
       try store.abort(capture)
       try check(try store.pending()!.token == saved.token, "retired producer cannot remove an earlier queued publication")
-      try check(try store.acknowledge(saved.token), "superseded immutable publication releases producer lease and survives abort")
+      try check(try store.acknowledge(saved.token), "superseded immutable publication survives abort")
     }
     do {
       let (root, defaults, store, suite) = try fixture("privacy")
@@ -386,7 +386,6 @@ struct BabyShareStoreTests {
       try check(try store.accept(aSaved.token, receipt: ["status": "saved"]), "older permission version still accepts exact receipt")
       try check(try store.acknowledge(aSaved.token), "older version still acknowledges exactly")
       try check(try store.pending()!.token == bSaved.token, "acknowledgement leaves other permission version queued")
-      try otherProcess.release(bSaved.token)
       // Existing manifests predate this optional field, even under a newer profile.
       let file = path(root, b.id).appendingPathComponent("manifest.json")
       var legacy = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]

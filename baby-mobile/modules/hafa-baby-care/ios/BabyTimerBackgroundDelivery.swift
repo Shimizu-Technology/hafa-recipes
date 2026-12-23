@@ -64,17 +64,24 @@ final class BabyTimerBackgroundDelivery: NSObject, URLSessionTaskDelegate {
        tap.backgroundScheduled == true, uploads[claim] == nil {
       recovered = await session.allTasks
     }
-    return (try? store.undoFeedTap(id: id, cancelUpload: { tap in
-      guard let claim = tap.claim,
-        let task = (uploads[claim] as URLSessionTask?) ?? recovered.first(where: {
-          matches($0, tap: tap, claim: claim)
-        })
-      else { return false }
-      guard BabyCarePendingTap.canCancelUpload(state: task.state, bytesSent: task.countOfBytesSent,
-                                               earliestBeginDate: task.earliestBeginDate) else { return false }
-      task.cancel()
-      return true
-    })) ?? nil
+    // Snapshot URLSession handles before taking the file lock. Cancel after the
+    // undo is durable. A response that wins the race uses the persisted undo to compensate.
+    let candidates = (uploads.values.map { $0 as URLSessionTask } + recovered).compactMap { task in
+      BabyCarePendingTap.canCancelUpload(state: task.state, bytesSent: task.countOfBytesSent,
+                                        earliestBeginDate: task.earliestBeginDate)
+        ? (task, task.taskDescription, task.taskIdentifier) : nil
+    }
+    var cancel: URLSessionTask?
+    let removed = try? store.undoFeedTap(id: id, cancelUpload: { tap in
+      guard let claim = tap.claim else { return false }
+      cancel = candidates.first { _, description, taskID in
+        if let description { return description == "\(tap.id):\(claim)" }
+        return tap.uploadTaskId == taskID
+      }?.0
+      return cancel != nil
+    })
+    if removed != nil { cancel?.cancel() }
+    return removed
   }
 
   /// Recover after an app launch. The delegate normally clears claims, but a task may have vanished after a crash.

@@ -73,7 +73,7 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
   const identity = () => (store.session?.owner ? { owner: store.session.owner, installation: store.session.installation! } : store.queue);
   const native = {
     nativeCareAvailable: true,
-    careSessionState: vi.fn(() => store.session),
+    careSessionState: vi.fn((): CareSessionState | null => store.session ?? { has_token: false, requires_reconnect: false, has_snapshot: false }),
     configureCareSession: vi.fn((token: string, _base: string, written: object, owner: string, installation: string) => {
       const snapshot = written as Record<string, unknown>, held = identity();
       calls.push(`configure ${owner}`);
@@ -96,7 +96,7 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
     pendingCareTaps: vi.fn((owner: string): PendingCareTap[] | null => (store.unreadable ? null : store.taps.filter((tap) => tap.owner === owner))),
     flushCareTaps: vi.fn(async (_owner: string) => { calls.push("flush"); return null; }),
     // As the Swift store: another account's session, queue and taps go; this account's stay.
-    feedChanges: vi.fn((_owner: string): FeedChange[] => []),
+    feedChanges: vi.fn((_owner: string, _wait?: boolean): FeedChange[] | null => []),
     feedStoppedOutsideApp: vi.fn((recordId: string): boolean | null => recordId === "stopped-on-lock-screen"),
     reconcileFeedActivities: vi.fn(async (desired: FeedActivities) => { calls.push(`activities ${desired.feeds.map((one) => one.record_id).join(",")}`); return true; }),
     registerFeedCards: vi.fn(() => undefined),
@@ -162,7 +162,7 @@ const careRefused = () => Response.json({ detail: "Reconnect the widget in Håfa
 const beforeSelf = () => Response.json({ detail: "Invalid or expired token" }, { status: 401 });
 
 function fixture(native: ReturnType<typeof fakeNative>["native"], options: { issue?: (installation: string, to: CareBinding) => Promise<IssuedCareToken>; clock?: () => Date;
-  saved?: Record<string, string>; account?: string; slowName?: () => Promise<void>; slowSaved?: () => Promise<void>;
+  saved?: Record<string, string>; account?: string; active?: () => boolean; slowName?: () => Promise<void>; slowSaved?: () => Promise<void>;
   answer?: (token: string) => Response | Promise<Response>; deleteFails?: boolean } = {}) {
   const secrets = new Map<string, string>(Object.entries(options.saved ?? {})), calls: string[] = [];
   const issue = vi.fn(options.issue ?? (async (_installation: string, to: CareBinding) => issued(to)));
@@ -174,21 +174,21 @@ function fixture(native: ReturnType<typeof fakeNative>["native"], options: { iss
     calls.push(`revoke ${token}`);
     return (await options.answer?.(token)) ?? revokedSelf();
   });
-  const widget = createCareWidget({
+  const environment = {
     native, account: options.account ?? "account-a", apiBase: "https://api.example.test", uuid: () => "install-1", issue, revoke, transport,
-    now: options.clock ?? (() => now),
-    secret: { getItemAsync: async (key) => {
+    now: options.clock ?? (() => now), active: options.active,
+    secret: { getItemAsync: async (key: string) => {
       if (options.slowName && key === storageKey("care-name:" + (options.account ?? "account-a"))) await options.slowName();
       if (options.slowSaved && key === storageKey("care:" + (options.account ?? "account-a"))) await options.slowSaved();
       return secrets.get(key) ?? null;
     },
-      setItemAsync: async (key, value) => { secrets.set(key, value); },
-      deleteItemAsync: async (key) => {
+      setItemAsync: async (key: string, value: string) => { secrets.set(key, value); },
+      deleteItemAsync: async (key: string) => {
         if (options.deleteFails) throw new Error("SecureStore couldn't delete it");
         secrets.delete(key);
       } },
-  });
-  return { widget, secrets, issue, revoke, transport, calls };
+  };
+  return { widget: createCareWidget(environment), secrets, issue, revoke, transport, calls };
 }
 const tokenKey = storageKey("care:account-a");
 const savedFor = (to: CareBinding, expires: Date) => ({ [tokenKey]: JSON.stringify({ token: { ...to, credential_id: "cred", expires_at: expires.toISOString() } }) });
@@ -523,6 +523,79 @@ describe("the feed Live Activity (M4)", () => {
     actions: [{ id: "c1", action: "start", at: "2026-12-06T03:05:00Z", side: "left" }, { id: "c2", action: "switch", at: "2026-12-06T03:09:00Z", side: "right" }] },
   { created_by: by });
   const options = { owner: "leon", now, showChildName: false };
+  it.each([0, 2])("clears the local Start after the phone locks during its request (%s unreadable activity checks)", async (failures) => {
+    const owner = "fixture-owner";
+    const { native } = fakeNative({ session: liveSession(binding, owner) });
+    let active = true, held: string[] = [], pushRegistered = false;
+    native.reconcileFeedActivities.mockImplementation(async desired => { held = desired.local ?? []; return true; });
+    native.registerFeedCards.mockImplementation(() => { pushRegistered = held.length === 0; });
+    const { widget } = fixture(native, { active: () => active, saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    const provisional = { ...mineRunning(owner), revision: 0 };
+    await widget.activities(state(), [provisional], owner);
+    expect(held).toEqual([provisional.id]);
+
+    // The leave-sync POST answers on the locked phone. Its accepted row must
+    // reach native activities, then push registration and snapshot publication.
+    active = false;
+    const accepted = { ...provisional, revision: 1 };
+    const synced = { ...state(), records: [accepted] };
+    for (let check = 0; check < failures; check++) native.feedChanges.mockReturnValueOnce(null);
+    const reconcile = () => widget.activities(synced, [accepted], owner);
+    const publish = () => widget.publish(synced, [accepted], owner, alive, now);
+    if (failures) {
+      expect(await reconcile()).toBe(false);
+      expect(await reconcile()).toBe(false);
+      await publish();
+      expect(held).toEqual([provisional.id]);
+      expect(pushRegistered).toBe(false);
+      expect(native.publishCareSnapshot).toHaveBeenCalledOnce();
+    }
+    expect(await reconcile()).toBe(true);
+    await publish();
+    expect(held).toEqual([]);
+    expect(pushRegistered).toBe(true);
+    expect(native.publishCareSnapshot).toHaveBeenCalledOnce();
+  });
+
+  it("preserves the last visible Lock Screen change and sends no projection when its queue is unreadable", async () => {
+    const owner = "fixture-owner", feed = mineRunning(owner);
+    const { native } = fakeNative({ session: liveSession(binding, owner) });
+    const { widget, issue } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    const change: FeedChange = { ...binding, record_id: feed.id, id: "fixture-pause", at: now.toISOString(), action: "pause" };
+    native.feedChanges.mockReturnValueOnce([change]).mockReturnValue(null);
+    expect(widget.visibleFeeds(state(), [feed], owner)[0].data.actions).toContainEqual(expect.objectContaining({ id: change.id }));
+    expect(native.feedChanges).toHaveBeenCalledWith(owner, false);
+    expect(widget.visibleFeeds(state(), [feed], owner)[0].data.actions).toContainEqual(expect.objectContaining({ id: change.id }));
+    expect(await widget.activities(state(), [feed], owner)).toBe(false);
+    await widget.publish(state(), [feed], owner, alive, now);
+    expect(native.reconcileFeedActivities).not.toHaveBeenCalled();
+    expect(native.publishCareSnapshot).not.toHaveBeenCalled();
+    expect(issue).not.toHaveBeenCalled();
+  });
+
+  it.each(["purge", "before flush", "after flush"])("keeps the old binding when the queue is unreadable during %s", async phase => {
+    const owner = "fixture-owner";
+    const queued = tap("fixture-tap", binding.space_id, binding.generation, binding.child_id, owner);
+    const { native } = fakeNative({ session: liveSession(binding, owner), taps: [queued] });
+    const { widget, issue } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    const sequence = phase === "purge" ? [null] : phase === "before flush" ? [[queued], null] : [[queued], [queued], null];
+    for (const read of sequence) native.pendingCareTaps.mockReturnValueOnce(read);
+    await widget.publish(state({}, "own"), rows, owner, alive, now);
+    expect(native.flushCareTaps).toHaveBeenCalledTimes(phase === "after flush" ? 1 : 0);
+    if (phase === "purge") expect(native.registerFeedCards).not.toHaveBeenCalled();
+    expect(native.configureCareSession).not.toHaveBeenCalled();
+    expect(issue).not.toHaveBeenCalled();
+  });
+
+  it("falls back to installation revocation when the native status and clear are unavailable", async () => {
+    const { native } = fakeNative();
+    native.careSessionState.mockReturnValue(null);
+    native.clearCareSession.mockImplementation(() => { throw Error("Unavailable"); });
+    const { widget, revoke } = fixture(native);
+    await expect(widget.clear()).rejects.toThrow("Unavailable");
+    expect(revoke).toHaveBeenCalledOnce();
+  });
+
   it("shows this phone's own running feed, with where it belongs, the side now, the time per side, the Still feeding? moment and the actions the rows have", () => {
     const { feeds } = feedActivities(state(), [...rows, mineRunning("leon")], options);
     expect(feeds).toEqual([{ record_id: "f3", space_id: "family", child_id: "baby", generation: 4, side: "right", started_at: "2026-12-06T03:05:00Z",
@@ -954,6 +1027,28 @@ describe("losing a family or a generation (#908, #920)", () => {
     await widget.publish(state({ spaces: [personal], children: bootstrap().children.slice(1) }, "own"), rows, "leon", alive, now);
     expect(native.registerFeedCards).toHaveBeenCalledTimes(1);
     expect(native.purgeCareSpace.mock.invocationCallOrder[0]).toBeLessThan(native.registerFeedCards.mock.invocationCallOrder[0]);
+  });
+  it("purges a confirmed lost space from the readable queue when session status is unavailable", async () => {
+    const owner = "fixture-owner";
+    const queued = tap("fixture-tap", binding.space_id, binding.generation, binding.child_id, owner);
+    const { native, store } = fakeNative({ session: liveSession(binding, owner), taps: [queued] });
+    native.careSessionState.mockReturnValueOnce(null);
+    const { widget } = fixture(native);
+    await widget.publish(state({ spaces: [personal], children: bootstrap().children.slice(1) }, "own"), rows, owner, alive, now);
+    expect(native.purgeCareSpace).toHaveBeenCalledWith(binding.space_id, undefined, owner);
+    expect(native.registerFeedCards).not.toHaveBeenCalled();
+    expect(store.session).toBeNull();
+    expect(store.taps).toEqual([]);
+  });
+  it("retires the erased account's session even when status is unavailable and no queue names the space", async () => {
+    const owner = "fixture-owner";
+    const { native, store } = fakeNative({ session: liveSession(binding, owner) });
+    native.careSessionState.mockReturnValueOnce(null);
+    const { widget } = fixture(native);
+    await widget.publish(state({ active: false, spaces: [] }), rows, owner, alive, now);
+    expect(native.dropCareSession).toHaveBeenCalledWith(owner);
+    expect(native.registerFeedCards).not.toHaveBeenCalled();
+    expect(store.session).toBeNull();
   });
   it("keeps the new generation's taps and replaces the token when the family's generation moves on", async () => {
     const { native, store, calls } = fakeNative({ session: liveSession(binding), taps: [tap("old"), tap("new", "family", 5)] });
