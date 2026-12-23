@@ -97,6 +97,8 @@ def missing_tail_words(reference, observed, tail):
 async def evaluate(pairs, key, *, tails, dry_run=False):
     # Import the production pipeline without opening a database session or creating invocation receipts.
     os.environ.setdefault("DATABASE_URL", "postgresql://localhost/hafa_dictation_eval_unused")
+    if dry_run:
+        os.environ.setdefault("OPENAI_API_KEY", "dictation-dry-run-unused")
     from app.domains.baby import budget, media
     from app.domains.baby.dictation import (
         MAX_BYTES,

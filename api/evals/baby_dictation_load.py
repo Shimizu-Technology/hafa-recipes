@@ -34,9 +34,15 @@ from fastapi import Request
 
 
 async def benchmark():
-    os.environ.update(DATABASE_URL="postgresql://localhost/hafa_dictation_load_unused",
-                      OPENAI_API_KEY="synthetic", BABY_API_ENABLED="true",
-                      BABY_AI_ENABLED="true", BABY_DICTATION_ENABLED="true")
+    peak_file = Path("/sys/fs/cgroup/memory.peak")
+    if not peak_file.is_file():
+        raise SystemExit("Run the benchmark in the documented Linux cgroup v2 container.")
+    os.environ.update(
+        ENVIRONMENT="development", DATABASE_URL="postgresql://localhost/hafa_dictation_load_unused",
+        OPENAI_API_KEY="synthetic", BABY_DEVELOPMENT_AI_API_KEY="synthetic",
+        ALLOW_PAID_AI_IN_DEVELOPMENT="true", AI_DISABLED_CAPABILITIES="",
+        BABY_API_ENABLED="true", BABY_AI_ENABLED="true", BABY_DICTATION_ENABLED="true",
+    )
     from app.auth import get_optional_user
     from app.db import database, get_db
     from app.domains.baby import budget, dictation, media, provider
@@ -125,11 +131,11 @@ async def benchmark():
             print(f"Fixture: {dictation.MAX_SECONDS} seconds, {clip.stat().st_size} bytes", flush=True)
 
             baseline = await traffic()
+            print(f"Recipes baseline p50 {baseline[0]:.2f} ms, p95 {baseline[1]:.2f} ms", flush=True)
             loaded, *parts = await asyncio.gather(traffic(), *(part(clip, i) for i in range(6)))
-            print(f"Recipes baseline p50 {baseline[0]:.2f} ms, p95 {baseline[1]:.2f} ms")
             print(f"Recipes with dictation p50 {loaded[0]:.2f} ms, p95 {loaded[1]:.2f} ms")
             print(f"Dictation status counts: {dict(Counter(status for trace in parts for status in trace))}")
-            peak = int(Path("/sys/fs/cgroup/memory.peak").read_text())
+            peak = int(peak_file.read_text())
             print(f"Container peak including fixture generation: {peak / 2**20:.1f} MiB")
 
 

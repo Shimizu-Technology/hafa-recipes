@@ -1,3 +1,7 @@
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -76,3 +80,16 @@ async def test_eval_previews_both_costs_before_sending_and_reports_tail(tmp_path
     assert "last 30 seconds missing words 0/2" in output
     assert "last 30 seconds missing words 2/2" in output
     assert output.count("provider attempts:") == 2 and sent == [330, 600]
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="Requires ffprobe")
+def test_dry_run_does_not_require_a_key(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    audio = Path(__file__).parent / "fixtures" / "baby-dictation-apple-8000.m4a"
+    reference = tmp_path / "ref.txt"
+    reference.write_text("Juniper drank two point five ounces at seven fifteen today.")
+    output = subprocess.check_output([
+        sys.executable, "-m", "evals.baby_dictation_eval", str(audio), str(reference), "--dry-run",
+    ], cwd=Path(__file__).resolve().parents[1], text=True)
+    assert "expected one call" in output
+    assert "provider attempts:" not in output
