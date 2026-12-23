@@ -5,7 +5,7 @@ import { ensureDictationConsent } from "./ai-consent";
 import { nativePorts, nativeSender } from "./dictation-native";
 import { DictationController, dictationConfig, idleState, sameBinding, type Binding, type DictationState } from "./dictation";
 import { liveSessions, recover } from "./dictation-files";
-import { cacheFs, nativeAudio, partUri, wipeDictation } from "./dictation-fs";
+import { indexFs, nativeAudio, partUri, wipeDictation } from "./dictation-fs";
 import { dictationModule } from "../modules/hafa-baby-dictation/src";
 
 /** The last screen's dispose, so the next one offers a kept recording only once it's written out. */
@@ -33,6 +33,8 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
     [state, setState] = useState<DictationState>(idleState),
     [made, setMade] = useState<DictationController | null>(null),
     [shown, setShown] = useState(active),
+    /** Moves on each time the app comes to the front, so a recovery that couldn't read the phone's index asks again. */
+    [front, setFront] = useState(0),
     controller = useRef<DictationController | null>(null),
     live = useRef({ b, deliver, active, here });
   live.current = { b, deliver, active, here };
@@ -69,17 +71,19 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
   useEffect(() => { if (active) setShown(true); }, [active]);
   const recovered = useRef<DictationController | null>(null);
   useEffect(() => {
-    const next = made, fs = cacheFs(), audio = nativeAudio();
+    const next = made, fs = indexFs(), audio = nativeAudio();
     // Nothing kept is offered without AI permission: on at the moment it's offered, not only when this chat opened.
     if (!next || !shown || !resolved || !consent || recovered.current === next || !fs || !audio) return;
     recovered.current = next;
     const allowed = () => controller.current === next && !!live.current.b.state.bootstrap?.profile.ai_consent && keeps();
     void settling.then(() => allowed() ? recover(fs, audio, next.binding) : undefined).then((found) => {
       if (!found || !allowed()) return;
+      // The phone couldn't read its index (before its first unlock, say): nothing is offered, or deleted, until it can.
+      if (found.unreadable) { if (recovered.current === next) recovered.current = null; return; }
       if (found.offer) next.adopt(found.offer, partUri);
       if (found.lost) next.notify("lost");
     }).catch(() => undefined);
-  }, [made, shown, resolved, consent]);
+  }, [made, shown, resolved, consent, front]);
   // Permission withdrawn, here or on another phone: what's held here goes, and so does everything kept on the phone.
   const hadConsent = useRef(consent);
   useEffect(() => {
@@ -90,7 +94,11 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
   useEffect(() => { if (!active) controller.current?.leave(); }, [active]);
   // The phone stops a recording itself when the app leaves the foreground; this picks up what it kept on return.
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", (next) => { if (next === "active") void controller.current?.sync(); });
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next !== "active") return;
+      void controller.current?.sync();
+      setFront((count) => count + 1);
+    });
     return () => subscription.remove();
   }, []);
   useEffect(() => {

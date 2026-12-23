@@ -8,7 +8,7 @@ const f = vi.hoisted(() => ({
   // @clerk/react's IsomorphicClerk.getOrCreateInstance(): one shared instance, made (and loaded) only when there's none.
   // A provider's effect cleanup lets go of it, after any provider rendered in the same commit has been handed it.
   loads: 0, status: "error", instance: null as object | null,
-  appState: (_status: string) => {}, network: (_state: { isConnected: boolean }) => {},
+  appState: (_status: string) => {}, appStates: new Set<(status: string) => void>(), network: (_state: { isConnected: boolean }) => {},
   reachable: false, insets: [] as number[], fades: [] as number[],
   segments: ["(tabs)", "(today)"], editing: false, saved: [] as string[], save: async () => {},
   toast: vi.fn(), banners: [] as boolean[], fading: null as null | ((result: { finished: boolean }) => void), holdFade: false,
@@ -42,8 +42,10 @@ vi.mock("react-native", () => {
   return {
     Platform: { OS: "ios" }, View: "View", useColorScheme: () => "light",
     AppState: { currentState: "active", addEventListener: (_event: string, changed: (status: string) => void) => {
-      f.appState = changed;
-      return { remove() {} };
+      // Every listener hears it, as on the phone.
+      f.appStates.add(changed);
+      f.appState = (status) => { for (const listener of [...f.appStates]) listener(status); };
+      return { remove() { f.appStates.delete(changed); } };
     } },
     Animated: { Value, View: "AnimatedView", timing: (value: Value, { toValue }: { toValue: number }) => ({
       start: (done: (result: { finished: boolean }) => void) => {
@@ -173,6 +175,17 @@ it("opens the signed-in app offline, under the banner, once sign-in hasn't loade
   expect(texts()).toContain("BabyProvider");
   expect(texts()).toContain(offlineBanner);
   expect(view!.root.findAll((node) => String(node.type) === "StackScreen").map((node) => node.props.name)).not.toContain("sign-in");
+});
+
+it("sweeps the voice recordings at launch and again each time the app is really in front, never in the background", async () => {
+  const { sweepDictation } = await import("./dictation-fs");
+  vi.mocked(sweepDictation).mockClear();
+  await open();
+  expect(sweepDictation).toHaveBeenCalledTimes(1);
+  await act(async () => { f.appState("background"); f.appState("inactive"); });
+  expect(sweepDictation).toHaveBeenCalledTimes(1);
+  await act(async () => { f.appState("active"); });
+  expect(sweepDictation).toHaveBeenCalledTimes(2);
 });
 
 it("holds the app in one gesture root, so a drag that starts (the album's slide to select) keeps it from the page on Android", async () => {

@@ -1221,6 +1221,28 @@ describe("Neon's re-review at 3e311237: the LOWs", () => {
   });
 });
 
+describe("a phone that can't write the index while locked", () => {
+  it("keeps every part, says nothing was lost, and writes them all once the app is in front again", async () => {
+    const r = rig();
+    await recording(r, 30);
+    r.world.saveFails = true;
+    r.recorder.roll(); await settle();
+    r.recorder.talk(40);
+    // Locking stops the recording and keeps it; the index can't be written then.
+    r.recorder.systemStop("background"); await settle();
+    expect(r.controller.state).toMatchObject({ phase: "stopped" });
+    expect(r.controller.state.takes).toHaveLength(2);
+    expect(r.saved.get(r.controller.id)?.takes ?? []).toHaveLength(0);
+    expect(r.said.join(" ")).not.toMatch(/couldn’t be saved|No words came through/);
+    expect(r.controller.state.lostSeconds).toBeUndefined();
+    r.world.saveFails = false;
+    await r.controller.sync(); await settle();
+    expect(r.saved.get(r.controller.id)?.takes.map((take) => take.name)).toEqual(r.controller.state.takes.map((take) => take.name));
+    await r.controller.finish(false); await settle();
+    expect(r.controller.state).toMatchObject({ phase: "ready", partial: false });
+  });
+});
+
 describe("a request ID the API says was used for other audio (409 dictation_request_conflict, #1364)", () => {
   const conflict = () => apiError(409, "dictation_request_conflict");
   /** The first `times` requests are refused as conflicts (or with `error`), then words. */

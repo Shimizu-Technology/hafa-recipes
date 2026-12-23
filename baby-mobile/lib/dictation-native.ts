@@ -9,7 +9,7 @@ import { dictationErrorCode, dictationModule, type DictationModule } from "../mo
 import { ApiError, type DictationSender } from "./api";
 import type { DictationPorts, RecorderPort } from "./dictation";
 import { forgetSession, holdFile, releaseFile, saveSession } from "./dictation-files";
-import { cacheFs } from "./dictation-fs";
+import { indexFs } from "./dictation-fs";
 import { announce } from "./speech";
 
 /** The recorder port over the module: one for the app, so every screen shares it. */
@@ -68,7 +68,7 @@ export function nativeSender(native: DictationModule): DictationSender {
 
 /** Every port the controller needs, for one screen. `transcribe` is the account's `api.dictate`. */
 export function nativePorts({ transcribe, online, current, consented }: Pick<DictationPorts, "transcribe" | "online" | "current" | "consented">): DictationPorts | null {
-  const native = dictationModule, fs = cacheFs();
+  const native = dictationModule, fs = indexFs();
   if (!native) return null;
   return {
     recorder: nativeRecorder(native), transcribe, online, current, consented,

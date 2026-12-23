@@ -26,7 +26,7 @@ const native = vi.hoisted(() => {
 vi.mock("react-native", () => ({ AccessibilityInfo: { announceForAccessibility: vi.fn(), addEventListener: () => ({ remove: () => undefined }) }, Platform: { OS: "ios" } }));
 vi.mock("expo-haptics", () => ({}));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++native.uuids.n}` }));
-vi.mock("./dictation-fs", () => ({ cacheFs: () => null }));
+vi.mock("./dictation-fs", () => ({ indexFs: () => null }));
 vi.mock("../modules/hafa-baby-dictation/src", () => ({
   get dictationModule() { return native.present.on ? native.module : null; },
   dictationErrorCode: (error: { code?: string } | null) => error?.code ?? null,

@@ -444,6 +444,8 @@ export class DictationController {
   /** A stretch was lost before any part was kept: the next part kept is marked as coming after a gap. */
   private gapNext = false;
   private disk: Promise<unknown> = Promise.resolve();
+  /** The last save didn't reach the disk (the phone was locked before its first unlock, say): it's tried again. */
+  private unsaved = false;
   private unlisten: () => void;
   private maxSeconds: number;
 
@@ -506,7 +508,11 @@ export class DictationController {
         v: 3, id: this.id, binding: this.binding, started: this.started || this.ports.now(), takes,
         ...(live ? { recording: true, since: this.since } : {}),
       })) !== false;
-    }).catch(() => false);
+    }).catch(() => false).then((kept) => {
+      // Only a save of this recording that didn't happen is owed; one skipped because it's over isn't.
+      if (recording === this.recording) this.unsaved = !kept && this.ports.current();
+      return kept;
+    });
   }
   /**
    * New parts in, by name. The recording under way is ordered by the module's sequence; everything before it keeps its
@@ -943,6 +949,8 @@ export class DictationController {
    * take what it kept.
    */
   async sync() {
+    // Back in front: a save that didn't reach the disk goes again (nothing she sees changes; her parts are all held).
+    if (this.unsaved && !this.disposed) void this.persist();
     if (!this.mine() || (this.state.phase !== "recording" && this.state.phase !== "paused") || this.ports.recorder.state() !== "idle") return;
     const epoch = this.epoch, parts = await this.ports.recorder.stop().catch(() => [] as PartInfo[]);
     if (this.mine() && this.alive(epoch)) this.onStopped("background", parts);

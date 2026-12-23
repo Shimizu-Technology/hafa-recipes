@@ -9,15 +9,19 @@ const scope = vi.hoisted(() => ({
   ports: null as unknown as () => unknown,
   fs: null as unknown, audio: null as unknown,
   wipe: vi.fn(async () => undefined),
+  front: new Set<(status: string) => void>(),
 }));
 vi.mock("react-native", () => ({
-  AppState: { addEventListener: () => ({ remove: () => undefined }) }, Linking: { openSettings: vi.fn() },
+  AppState: { addEventListener: (_event: string, changed: (status: string) => void) => {
+    scope.front.add(changed);
+    return { remove: () => { scope.front.delete(changed); } };
+  } }, Linking: { openSettings: vi.fn() },
   AccessibilityInfo: { announceForAccessibility: vi.fn(), addEventListener: () => ({ remove: () => undefined }) }, Platform: { OS: "ios" },
 }));
 vi.mock("./context", () => ({ useBaby: () => scope.baby }));
 vi.mock("./ai-consent", () => ({ ensureDictationConsent: async () => true }));
 vi.mock("./dictation-native", () => ({ nativePorts: () => scope.ports(), nativeSender: () => vi.fn() }));
-vi.mock("./dictation-fs", () => ({ cacheFs: () => scope.fs, nativeAudio: () => scope.audio, partUri: (name: string) => `file:///${name}`, wipeDictation: scope.wipe }));
+vi.mock("./dictation-fs", () => ({ indexFs: () => scope.fs, nativeAudio: () => scope.audio, partUri: (name: string) => `file:///${name}`, wipeDictation: scope.wipe }));
 vi.mock("../modules/hafa-baby-dictation/src", () => ({ dictationModule: {} }));
 import { useDictation, type Dictation } from "./use-dictation";
 import { forgetSession, liveSessions, saveSession, wipe } from "./dictation-files";
@@ -168,4 +172,20 @@ it("LOW: she leaves Ask while Send now is still working: back in the same chat, 
   await show({ ...juniper, active: true });
   expect(deliver).toHaveBeenCalledOnce();
   expect(deliver.mock.calls[0][1]).toBe(false);
+});
+
+it("a launch that couldn't read the phone's index offers nothing and deletes nothing, then offers it once the app is in front", async () => {
+  const name = "part-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a";
+  recorder.files.add(name);
+  await saveSession(disk.fs, { v: 3, id: "s-juniper", binding: binding("juniper"), started: Date.now(), takes: [{ requestId: "r-juniper", name, seconds: 30, index: 0, continues: false }] });
+  const list = disk.fs.list;
+  disk.fs.list = async () => { throw new Error("unavailable"); };
+  await show({ ...juniper, active: true });
+  expect(d.state).toMatchObject({ phase: "idle", takes: [] });
+  expect(recorder.files.has(name)).toBe(true);
+  expect(disk.sessions()).toHaveLength(1);
+  disk.fs.list = list;
+  await act(async () => { for (const listener of [...scope.front]) listener("active"); await settle(); });
+  await act(async () => { await settle(); });
+  expect(d.state).toMatchObject({ phase: "stopped", stopReason: "recovered", takes: [{ requestId: "r-juniper" }] });
 });

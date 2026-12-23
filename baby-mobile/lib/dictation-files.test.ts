@@ -1,35 +1,43 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { closedM4a, forgetOwner, forgetSession, holdFile, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe, wipeCount, type DictationAudioFiles, type DictationFs, type PartFile } from "./dictation-files";
+import { closedM4a, forgetOwner, forgetSession, holdFile, resetDictationFiles, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe, wipeCount, type DictationAudioFiles, type DictationFs, type PartFile } from "./dictation-files";
 import { KEEP_MS, type Binding, type SavedSession } from "./dictation";
 
 const root = "file:///cache/";
 /** The cache directory's session files in memory: paths are files, folders are prefixes. */
+/**
+ * The index as the module keeps it: a missing folder lists as empty and a missing file reads as null. `locked` is a
+ * phone before its first unlock: nothing reads, lists or writes, and removing still works. `unreadable` names files that
+ * can't be read even then.
+ */
 function memoryFs(initial: Record<string, string> = {}) {
-  const files = new Map(Object.entries(initial).map(([path, text]) => [root + path, text]));
+  const files = new Map(Object.entries(initial).map(([path, text]) => [root + path, text])), state = { locked: false, unreadable: new Set<string>() };
+  const refuse = () => { throw Object.assign(new Error("unavailable"), { code: "unavailable" }); };
   const fs: DictationFs = {
     root,
-    read: async (uri) => files.get(uri) ?? null,
-    write: async (uri, text) => { files.set(uri, text); },
+    read: async (uri) => { if (state.locked || state.unreadable.has(uri.slice(root.length))) refuse(); return files.get(uri) ?? null; },
+    write: async (uri, text) => { if (state.locked) refuse(); files.set(uri, text); },
     list: async (uri) => {
-      const names = [...files.keys()].filter((key) => key.startsWith(uri)).map((key) => key.slice(uri.length)).filter((name) => !name.includes("/"));
-      if (!names.length) throw new Error("missing");
-      return names;
+      if (state.locked) refuse();
+      return [...files.keys()].filter((key) => key.startsWith(uri)).map((key) => key.slice(uri.length)).filter((name) => !name.includes("/"));
     },
     remove: async (uri) => { for (const key of [...files.keys()]) if (key === uri || (uri.endsWith("/") && key.startsWith(uri))) files.delete(key); },
   };
   const read = (id: string) => JSON.parse(files.get(`${root}dictation/${id}.json`) ?? "null") as SavedSession | null;
-  return { fs, files, read, sessions: () => [...files.keys()].map((key) => key.slice(root.length)).sort() };
+  return { fs, files, read, state, sessions: () => [...files.keys()].map((key) => key.slice(root.length)).sort() };
 }
 /** The module's audio folder, as names. */
 function audioFolder(...names: string[]) {
-  const files = new Set(names), wiped = { count: 0 }, info = new Map<string, Partial<PartFile>>();
+  const files = new Set(names), wiped = { count: 0 }, info = new Map<string, Partial<PartFile>>(), state = { listFails: false };
   const audio: DictationAudioFiles = {
     sweep: async (keep) => { for (const name of [...files]) if (!keep.includes(name)) files.delete(name); },
     remove: async (names) => { names.forEach((name) => files.delete(name)); },
     wipe: async () => { wiped.count++; files.clear(); },
-    list: async () => [...files].map((name) => ({ name, size: 40_000, modified: now, complete: true, ...info.get(name) })),
+    list: async () => {
+      if (state.listFails) throw new Error("A part's details couldn't be read.");
+      return [...files].map((name) => ({ name, size: 40_000, modified: now, complete: true, ...info.get(name) }));
+    },
   };
-  return { audio, files, wiped, info };
+  return { audio, files, wiped, info, state };
 }
 const part = (letter: string) => `part-${letter.repeat(8)}-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
 const take = (letter: string, index: number) => ({ requestId: `r-${letter}`, name: part(letter), seconds: 180, index, continues: index > 0 });
@@ -39,7 +47,7 @@ const session = (id: string, takes: SavedSession["takes"], extra: Partial<SavedS
   JSON.stringify({ v: 3, id, binding: juniper, started: now - 60_000, takes, ...extra });
 
 beforeEach(async () => {
-  liveSessions.clear();
+  resetDictationFiles();
   await wipe(null, null);
 });
 
@@ -284,5 +292,120 @@ describe("Neon's re-review at 3e311237: files", () => {
     const unsized = file(box("ftyp", 24), [0, 0, 0, 0, ...[..."mdat"].map((c) => c.charCodeAt(0)), 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(await closedM4a(reader(unsized), unsized.length)).toBe(false);
     expect(await closedM4a(async () => null, 100)).toBe(false);
+  });
+});
+
+describe("a phone that can't read its index (launched in the background before its first unlock)", () => {
+  const since = now - 120_000;
+  const kept = () => memoryFs({
+    "dictation/s1.json": session("s1", [take("A", 0)]),
+    "dictation/s2.json": session("s2", [take("B", 0)], { binding: { ...juniper, place: "chat:entry" } }),
+  });
+
+  it("files it can list but not read: nothing is deleted, the index or the audio, and a later pass does the work", async () => {
+    const m = kept(), a = audioFolder(part("A"), part("B"), part("C"));
+    m.state.unreadable = new Set(["dictation/s1.json", "dictation/s2.json"]);
+    await sweep(m.fs, a.audio, now);
+    expect(m.sessions()).toEqual(["dictation/s1.json", "dictation/s2.json"]);
+    expect([...a.files].sort()).toEqual([part("A"), part("B"), part("C")]);
+    m.state.unreadable.clear();
+    await sweep(m.fs, a.audio, now);
+    expect([...a.files].sort()).toEqual([part("A"), part("B")]);
+  });
+
+  it("a folder it can't list: nothing is deleted, nothing is offered, and recovery says it couldn't read", async () => {
+    const m = kept(), a = audioFolder(part("A"), part("B"), part("C"));
+    m.state.locked = true;
+    await sweep(m.fs, a.audio, now);
+    expect(await recover(m.fs, a.audio, juniper, now)).toEqual({ offer: null, lost: false, unreadable: true });
+    expect(m.sessions()).toHaveLength(2);
+    expect(a.files.size).toBe(3);
+    m.state.locked = false;
+    expect((await recover(m.fs, a.audio, juniper, now)).offer?.id).toBe("s1");
+  });
+
+  it("no index at all is no sessions: the stray parts go", async () => {
+    const m = memoryFs(), a = audioFolder(part("A"));
+    await sweep(m.fs, a.audio, now);
+    expect(a.files.size).toBe(0);
+  });
+
+  it("one unreadable among several: not even the broken or expired ones go until every one can be read", async () => {
+    const m = memoryFs({
+      "dictation/s1.json": session("s1", [take("A", 0)]),
+      "dictation/broken.json": "{not json",
+      "dictation/old.json": session("old", [take("B", 0)], { started: now - KEEP_MS - 1 }),
+      "dictation/cut.json": session("cut", [take("C", 0)], { recording: true, since }),
+    }), a = audioFolder(part("A"), part("B"), part("C"), part("D"));
+    m.state.unreadable = new Set(["dictation/s1.json"]);
+    await sweep(m.fs, a.audio, now);
+    expect(m.sessions()).toEqual(["dictation/broken.json", "dictation/cut.json", "dictation/old.json", "dictation/s1.json"]);
+    expect(m.read("cut")?.recording).toBe(true);
+    expect(a.files.size).toBe(4);
+    m.state.unreadable.clear();
+    await sweep(m.fs, a.audio, now);
+    expect(m.sessions()).toEqual(["dictation/cut.json", "dictation/s1.json"]);
+    // The expired session's part is its own, never an orphan for the cut one; D is the only part no session named.
+    expect(m.read("cut")).toMatchObject({ lost: true, takes: [{ name: part("C") }, { name: part("D") }] });
+    expect([...a.files].sort()).toEqual([part("A"), part("C"), part("D")]);
+  });
+
+  it("parts whose details can't be read now: the recording stays under way, and nothing goes", async () => {
+    const m = memoryFs({ "dictation/s1.json": session("s1", [take("A", 0)], { recording: true, since }) }), a = audioFolder(part("A"), part("B"));
+    a.info.set(part("B"), { modified: since + 1000 });
+    a.state.listFails = true;
+    await sweep(m.fs, a.audio, now);
+    expect(m.read("s1")).toMatchObject({ recording: true, since });
+    expect(a.files.size).toBe(2);
+    a.state.listFails = false;
+    expect((await recover(m.fs, a.audio, juniper, now)).offer?.takes.map((item) => item.name)).toEqual([part("A"), part("B")]);
+  });
+
+  it("she talked with the phone locked and the index couldn't be written: after unlock, every part is still hers", async () => {
+    // The session was written as she started; the parts closed under lock never reached it, and the app was ended.
+    const m = memoryFs({ "dictation/s1.json": session("s1", [take("A", 0)], { recording: true, since }) });
+    const a = audioFolder(part("A"), part("B"), part("C"));
+    a.info.set(part("B"), { modified: since + 60_000 });
+    a.info.set(part("C"), { modified: since + 90_000 });
+    m.state.locked = true;
+    await expect(saveSession(m.fs, { v: 3, id: "s1", binding: juniper, started: now, takes: [take("A", 0), take("B", 1)], recording: true, since })).rejects.toThrow();
+    await sweep(m.fs, a.audio, now);
+    expect(a.files.size).toBe(3);
+    m.state.locked = false;
+    const found = await recover(m.fs, a.audio, juniper, now);
+    expect(found.offer?.takes.map((item) => item.name)).toEqual([part("A"), part("B"), part("C")]);
+    expect(a.files.size).toBe(3);
+  });
+
+  it("sign-out or erase on a locked phone wipes without reading anything", async () => {
+    const m = kept(), a = audioFolder(part("A"), part("B"));
+    m.state.locked = true;
+    await wipe(m.fs, a.audio);
+    expect(m.sessions()).toEqual([]);
+    expect(a.wiped.count).toBe(1);
+  });
+
+  it("AI permission off while locked: nothing goes then, and her recordings go on the first pass that can read", async () => {
+    const m = memoryFs({
+      "dictation/s1.json": session("s1", [take("A", 0)]),
+      "dictation/other.json": session("other", [take("B", 0)], { binding: { ...juniper, owner: "owner-b" } }),
+    }), a = audioFolder(part("A"), part("B"));
+    m.state.locked = true;
+    await forgetOwner(m.fs, a.audio, "owner-a");
+    expect(m.sessions()).toHaveLength(2);
+    expect(a.files.size).toBe(2);
+    m.state.locked = false;
+    await sweep(m.fs, a.audio, now);
+    expect(m.sessions()).toEqual(["dictation/other.json"]);
+    expect([...a.files]).toEqual([part("B")]);
+  });
+
+  it("a wipe whose remove was refused is owed: the next pass does it first, and offers nothing", async () => {
+    const m = kept(), a = audioFolder(part("A"), part("B")), remove = m.fs.remove;
+    m.fs.remove = async () => { throw new Error("busy"); };
+    await wipe(m.fs, a.audio);
+    m.fs.remove = remove;
+    expect((await recover(m.fs, a.audio, juniper, now)).offer).toBeNull();
+    expect(m.sessions()).toEqual([]);
   });
 });
