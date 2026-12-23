@@ -68,6 +68,32 @@ def test_health_checks_read_the_tail_and_unpunctuated_runs():
     assert ask_safety.unsafe_output(movement, "The baby moves less because there is less room.") == ask_safety.MOVEMENT_WARNING
 
 
+@pytest.mark.parametrize("phrase", [
+    "My baby is not breathing.",
+    "My baby swallowed a button battery.",
+    "I'm having severe chest pain.",
+    "I'm pregnant and my baby is moving less.",
+    "I want to kill myself.",
+])
+@pytest.mark.parametrize("length", (4000, 16_000, 60_000))
+@pytest.mark.parametrize("position", ("start", "middle", "end"))
+def test_long_text_keeps_the_exact_urgent_reply(phrase, length, position):
+    def context(size):
+        if not size:
+            return ""
+        unit = "The toy basket is beside the window. "
+        return (unit * (size // len(unit) + 1))[:size - 2] + ". "
+
+    remaining = length - len(phrase)
+    before = {"start": 0, "middle": remaining // 2, "end": remaining}[position]
+    after = context(remaining - before)
+    question = context(before) + phrase + (" " + after[1:] if after else "")
+    assert len(question) == length
+    expected = ask_safety.classify(phrase, ("Juniper",))
+    assert expected is not None
+    assert ask_safety.classify(question, ("Juniper",)) == expected
+
+
 def test_long_research_uses_a_clean_bounded_question():
     query = question_with_tail("How can Juniper establish a bedtime routine?")
     assert clean_query(query, names=("Juniper",)) == "How can establish a bedtime routine?"
