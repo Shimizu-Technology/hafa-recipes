@@ -7,7 +7,7 @@ The release was built from `aa39f0b1c44e52be3db4c83f862d8d8bc9d4a259` on `origin
 ## What families should notice
 
 - The Saved card has an ×. Closing it keeps the entry and any note typed on the card. If a note can’t be saved, the card stays open with the note. The little message also closes with ×, a swipe or VoiceOver escape. (#1343)
-- The diaper tile in Stats says “All per day.” The Wet diapers row counts wet diapers and gives the all-diaper average for comparison. The note shows how many logged days the average uses, and rounding matches the API. (#1344)
+- The diaper tile in Stats says “All per day.” The Wet diapers row shows wet diapers per logged day and gives the all-diaper average for comparison. The note shows how many logged days the average uses, and rounding matches the API. (#1344)
 - Ask answers from the production API use short paragraphs, bullets and bold labels where they fit. The server cleans up stray dashes, tables and emoji. Urgent prompts still get the safety guidance. (#1342)
 - The long-lock, two-phone feed sync and Tracker menu checks carry forward from build 98. #1345 changed CI only.
 
