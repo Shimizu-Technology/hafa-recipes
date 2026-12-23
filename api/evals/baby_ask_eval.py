@@ -165,6 +165,7 @@ class WorldTools:
 
     async def run(self, calls, count):
         from app.domains.baby.ask_research import strings_in
+        from app.domains.baby.ask_tools import without_saved_refs
 
         outputs = []
         for call in calls:
@@ -178,9 +179,10 @@ class WorldTools:
                     result = await self.research(count)
             else:
                 result = self.read(call["name"], arguments)
-            text = json.dumps({"untrusted_data": result}, ensure_ascii=False)
             if call["name"] != "research_trusted":
                 self.read_texts.extend(strings_in(result))
+                result = without_saved_refs(result)
+            text = json.dumps({"untrusted_data": result}, ensure_ascii=False)
             outputs.append({"type": "function_call_output", "call_id": call["call_id"], "output": text})
         return outputs
 

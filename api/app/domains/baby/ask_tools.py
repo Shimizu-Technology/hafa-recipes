@@ -68,6 +68,8 @@ BRIEF_EXCERPT, FULL_EXCERPT = 1500, 7000
 LIST_LIMIT, DAY_LIMIT, EVENT_LIMIT = 12, 60, 60
 QUERY_INPUT_CHARS = 600
 RECORD_FIELD_CHARS = 120
+# A source tag as the answer pipeline reads it, also with spaces or invisible characters around its letters.
+SAVED_REF = re.compile(r"[^\S\n]*\[[^\w\]\n]*S[^\w\]\n]*[0-9]+[^\w\]\n]*\]")
 SAVED_KINDS = ("source", "collection", "question", "routine", "milestone", "custom")
 # Care logs, searched by what was written on them. Calendar events have their own tool.
 LOG_KINDS = ("feeding", "sleep", "diaper", "spit_up", "pumping", "medicine", "temperature", "growth",
@@ -427,11 +429,27 @@ class AskTools:
     def output(self, call, result):
         if call.get("name") != "research_trusted":
             self.read_texts.extend(strings_in(result))
+            result = without_saved_refs(result)
         text = json.dumps({"untrusted_data": result}, ensure_ascii=False, default=str)
         if len(text) > RESULT_CHARS:
             text = json.dumps({"error": "result_too_large"})
         self.read_chars += len(text)
         return {"type": "function_call_output", "call_id": call["call_id"], "output": text}
+
+
+def without_saved_refs(value):
+    """Tool results without the [S1] tags saved text can hold, such as a copied answer or a saved suggestion.
+
+    Only research_trusted offers refs. One read from her records looks like a source this question has, so the
+    model may cite it, and an answer citing a ref nobody offered isn't shown.
+    """
+    if isinstance(value, str):
+        return SAVED_REF.sub("", value)
+    if isinstance(value, (list, tuple)):
+        return [without_saved_refs(item) for item in value]
+    if isinstance(value, dict):
+        return {key: without_saved_refs(item) for key, item in value.items()}
+    return value
 
 
 def search_terms(text):
