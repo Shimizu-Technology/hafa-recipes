@@ -389,3 +389,31 @@ Fresh audit: 23 inherited findings, 14 reviewed upstream advisories, 0 critical,
 [GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp), high: uncontrolled recursion in plist's binary property-list parser, range below 5.0.1. npm audit began flagging it on 2026-12-21. Our only copy is plist 3.1.1, reached as `expo-share-intent` 8.0.1 -> `@expo/config-plugins` 57.0.13 -> `xcode` 4.0.0 -> `simple-plist` 1.3.1 -> `plist`. Expo prebuild config plugins use it on our own generated plists. plist 3.1.1 has no binary parser (`parseBinary` arrived in 5.0.0), and `xcode` uses `simple-plist` only to read `.xccurrentversion` in CoreData models, which Recipes doesn't have. No app code imports plist, simple-plist, bplist-parser or xcode.
 
 No fix is installable: simple-plist 1.4.0 still declares plist ^3.0.5, and an override to plist 5 is ESM-only with breaking output changes. `mobile/scripts/audit-policy.mjs` pins plist, simple-plist and xcode (version and integrity) and their declaring parents and ranges, with the same expiry and drift tests as the other build-tool exceptions. Recipes has no automated native-bundle check; a one-off iOS Hermes export with source maps on this date contained none of these packages. Accepted under the existing 2027-01-15 deadline with no lock change. Remove when simple-plist or xcode moves to a fixed plist.
+
+### Axios security update (2026-12-23)
+
+[GHSA-6746-99mh-37fc](https://github.com/advisories/GHSA-6746-99mh-37fc)
+(npm `axios:1254470`, high) affects signal cleanup in the Axios fetch adapter.
+Axios is a direct production dependency with a single installed copy. The shared
+client in `lib/api.ts` uses it for requests such as listing and saving recipes.
+React Native provides `XMLHttpRequest`, which Axios selects ahead of fetch by
+default. The app supplies signals to some Axios requests but sets no adapter
+override.
+
+The declared minimum and locked Axios version move from 1.20.0 to 1.21.0, the
+first patched release. Only Axios changes in the lockfile. The runtime audit
+passes with 34 inherited findings, 15 reviewed upstream advisories, and zero
+unexpected or critical findings. The existing audit policy needs no exception
+for Axios.
+
+Reviewed mobile lock SHA-256 `ad0f273317ce035e53a3139da782b36731457d2c028590fcc259fcf8268b380b`.
+
+Production-mode iOS and Android JavaScript exports include both `lib/api.ts`
+and Axios's `dist/esm/axios.js`. Source-map SHA-256 values are
+`ff6b5a580f299c48eaf7b90312645135d3339c79ef2c415e4c7ceeb0f685e080` (iOS) and
+`ccce1c8291273c528e2ff53c6fde37faafbadcbdfe116ecdbb6149fb9be163a3` (Android).
+
+Expo Updates resolved the same managed runtime fingerprints before and after
+the bump under identical local preview settings. The fix can ship over the air
+to binaries that match the update's runtime version. Shipping this dependency
+change does not by itself require a new store build.
