@@ -92,7 +92,12 @@ def strip_dictation_echo(transcript):
     return transcript
 
 
-async def request_dictation(client, path, *, key, model, use_hint, on_dispatch=None, before_send=None):
+# The route supplies a duration-based deadline for the full call. HTTPX only
+# applies separate connection and pool limits so it can't race that deadline.
+DICTATION_HTTP_TIMEOUT = httpx.Timeout(None, connect=8, pool=8)
+
+
+async def request_dictation(client, path, *, key, model, use_hint, duration=None, on_dispatch=None, before_send=None):
     size = (await anyio.Path(path).stat()).st_size
     if not 0 < size <= DICTATION_MAX_BYTES:
         raise ProviderUnavailable()
@@ -137,12 +142,20 @@ async def request_dictation(client, path, *, key, model, use_hint, on_dispatch=N
         finally:
             await response.aclose()
         def transcript():
-            text = json.loads(payload)["text"].strip()
+            result = json.loads(payload)
+            text = result["text"].strip()
+            usage = result.get("usage")
+            billed = usage.get("seconds") if isinstance(usage, dict) and usage.get("type") == "duration" else None
+            if duration and any(
+                type(value) in (int, float) and 0 <= value < duration - max(2, duration * 0.10)
+                for value in (result.get("duration"), billed)
+            ):
+                logger.warning("baby_dictation_provider_duration_short")
             return strip_dictation_echo(text) if use_hint else text
 
         return await asyncio.to_thread(transcript)
     except httpx.HTTPStatusError as error:
-        if error.response.status_code in {408, 429, 500, 502, 503, 504}:
+        if error.response.status_code in {429, 500, 502, 503}:
             raise ProviderBusy() from None
         raise ProviderUnavailable() from None
     except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
@@ -152,7 +165,8 @@ async def request_dictation(client, path, *, key, model, use_hint, on_dispatch=N
         may_have_dispatched = False
         raise ProviderUnavailable() from None
     except (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError):
-        raise ProviderBusy() from None
+        # A slow or interrupted response can still be billed. Don't send it again automatically.
+        raise ProviderUnavailable() from None
     except (httpx.RequestError, ValueError, KeyError, TypeError, AttributeError):
         raise ProviderUnavailable() from None
     finally:
@@ -415,6 +429,7 @@ class BabyProvider:
         self.budget_error: BudgetError | None = None
         self.old_path = False
         self._dictation_http = None
+        self._dictation_seconds = None
 
     def _key(self, settings):
         if settings.environment == "production":
@@ -838,29 +853,39 @@ class BabyProvider:
         )
 
     @asynccontextmanager
-    async def dictation_transport(self):
+    async def dictation_transport(self, duration=None):
         async with httpx.AsyncClient(
-            timeout=34, transport=httpx.AsyncHTTPTransport(retries=0, trust_env=False), trust_env=False,
+            timeout=DICTATION_HTTP_TIMEOUT, transport=httpx.AsyncHTTPTransport(retries=0, trust_env=False), trust_env=False,
         ) as client:
             self._dictation_http = client
+            self._dictation_seconds = duration
             try:
                 yield
             finally:
                 self._dictation_http = None
+                self._dictation_seconds = None
 
     async def dictate(self, path, *, use_hint=True, on_text=None, on_dispatch=None):
         settings = get_settings()
         model = settings.baby_dictation_model
         async with _RecordedEvenIfCancelled(AIInvocationTracker(
             capability=DICTATION_CAPABILITY, primary_model=model, prompt_version="baby-dictation-v1",
-            allow_canary=False, rollout_variant="primary",
+            allow_canary=False, rollout_variant="primary", require_dispatch=True,
         )) as invocation:
+            sent = False
+
+            def dispatched():
+                nonlocal sent
+                sent = True
+                if on_dispatch:
+                    on_dispatch()
+
             try:
                 transport = nullcontext() if self._dictation_http else self.dictation_transport()
                 async with transport:
                     transcript = await request_dictation(
                         self._dictation_http, path, key=self._key(settings), model=model, use_hint=use_hint,
-                        on_dispatch=on_dispatch,
+                        duration=self._dictation_seconds, on_dispatch=dispatched,
                         before_send=lambda: self.admitted(DICTATION_CAPABILITY),
                     )
                 if on_text:
@@ -876,6 +901,9 @@ class BabyProvider:
             except (ProviderUnavailable, OSError):
                 invocation.fail("dictation_unavailable")
                 raise
+            finally:
+                if sent:
+                    await invocation.mark_dispatched(None)
 
     async def transcribe(self, path):
         await self.admitted("baby_transcription")

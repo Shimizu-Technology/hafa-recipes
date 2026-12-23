@@ -13,8 +13,35 @@ MAX_TEXT_BYTES = 128 * 1024
 ALL_SESSIONS = object()
 _lock = Lock()
 _entries = OrderedDict()
+_bindings = OrderedDict()
 _uploads = {}
 _ended_sessions = OrderedDict()
+
+
+
+class RequestIDConflict(Exception):
+    pass
+
+
+def _request_id(key):
+    owner, session, _, identifier, _ = key
+    return owner, session, identifier
+
+
+def _bind(key):
+    now = time.monotonic()
+    while _bindings and next(iter(_bindings.values()))[1] <= now:
+        _bindings.popitem(last=False)
+    identifier = _request_id(key)
+    previous = _bindings.get(identifier)
+    if previous and previous[0] != key[-1]:
+        raise RequestIDConflict()
+    if not previous and any(_request_id(saved) == identifier and saved[-1] != key[-1] for saved in _entries):
+        raise RequestIDConflict()
+    _bindings[identifier] = (key[-1], now + TTL_SECONDS)
+    _bindings.move_to_end(identifier)
+    while len(_bindings) > 256:
+        _bindings.popitem(last=False)
 
 
 def _remove(key):
@@ -40,6 +67,7 @@ class RetryState:
             self.result = result
             if self.key is None or len(result.encode("utf-8")) > MAX_TEXT_BYTES:
                 return
+            _bind(self.key)
             _remove(self.key)
             while len(_entries) >= MAX_ENTRIES:
                 _remove(next(iter(_entries)))
@@ -76,10 +104,9 @@ def clear_retry_cache(owner, *, session=ALL_SESSIONS):
         for key in tuple(_entries):
             if matches(key):
                 _remove(key)
-        if session is ALL_SESSIONS:
-            for key in tuple(_ended_sessions):
-                if matches(key):
-                    _ended_sessions.pop(key)
+        for key in tuple(_bindings):
+            if matches(key):
+                _bindings.pop(key)
 
 
 def end_session(owner, session):
@@ -96,6 +123,9 @@ def end_session(owner, session):
 
 def retry_state(key, invalidated):
     with _lock:
+        if invalidated.is_set():
+            return RetryState(invalidated=invalidated)
+        _bind(key)
         saved = _entries.get(key)
         if saved and saved[1].when() <= asyncio.get_running_loop().time():
             _remove(key)

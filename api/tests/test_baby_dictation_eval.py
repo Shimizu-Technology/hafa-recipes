@@ -1,6 +1,8 @@
+from unittest.mock import AsyncMock
+
 import pytest
 
-from evals.baby_dictation_eval import edit_distance, quantities, words
+from evals.baby_dictation_eval import edit_distance, evaluate, missing_tail_words, quantities, words
 
 
 @pytest.mark.parametrize(("found", "number_errors", "unit_errors"), [
@@ -38,3 +40,39 @@ def test_quantity_score_detects_unit_and_number_changes(spoken, changed):
 def test_equivalent_decimals_and_units_do_not_count_as_changes():
     expected = quantities("At 3 she drank 2.50 milliliters.")
     assert expected == quantities("At 3 Juniper drank 2.5 mL.") == [("3", ""), ("2.5", "ml")]
+
+
+def test_timed_tail_catches_a_missing_dose_at_the_end():
+    ref = words("Juniper wrote a note. She recorded .5 mL at seven.")
+    tail = words("She recorded .5 mL at seven.")
+    assert missing_tail_words(ref, words("Juniper wrote a note."), tail) == len(tail)
+    assert missing_tail_words(ref, words("Juniper wrote a note. She recorded 5 mL at seven."), tail) == 1
+    assert missing_tail_words(ref, ref, tail) == 0
+
+
+async def test_eval_previews_both_costs_before_sending_and_reports_tail(tmp_path, monkeypatch, capsys):
+    from app.domains.baby import dictation, media, provider
+
+    parts = [tmp_path / f"{seconds}.m4a" for seconds in (330, 600)]
+    for path in parts:
+        path.write_bytes(path.stem.encode())
+    reference, tail = tmp_path / "reference.txt", tmp_path / "tail.txt"
+    reference.write_text("Juniper recorded .5 mL.")
+    tail.write_text(".5 mL.")
+    monkeypatch.setattr(media, "probe", AsyncMock(side_effect=[(330, 48000), (600, 48000)]))
+    monkeypatch.setattr(dictation, "prepare", AsyncMock(side_effect=[(330, False), (600, False)]))
+    sent = []
+
+    async def fake_provider(*args, duration, **kwargs):
+        if not sent:
+            preview = capsys.readouterr().out
+            assert "$0.02475" in preview and "$0.04500" in preview
+        sent.append(duration)
+        return "Juniper recorded .5 mL." if duration == 330 else "Juniper recorded."
+
+    monkeypatch.setattr(provider, "request_dictation", fake_provider)
+    assert not await evaluate([(path, reference) for path in parts], "synthetic", tails=[tail, tail])
+    output = capsys.readouterr().out
+    assert "last 30 seconds missing words 0/2" in output
+    assert "last 30 seconds missing words 2/2" in output
+    assert output.count("provider attempts:") == 2 and sent == [330, 600]

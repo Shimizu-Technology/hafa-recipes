@@ -10,6 +10,11 @@ from app.domains.baby.budget import DICTATION_MAX_BYTES, DICTATION_MAX_SECONDS
 _STATS = re.compile(rb"^\[Parsed_astats_\d+ @ 0x[\da-f]+\] (Peak level dB|Number of samples): ([^\r\n]+)$", re.M)
 
 
+def duration_tolerance(sample_rate):
+    """Allow Apple AAC priming and frame padding, in seconds."""
+    return max(0.25, 4096 / sample_rate)
+
+
 def audio_stats(output, sample_rate):
     values = {key: float(value) for key, value in _STATS.findall(output)}
     samples, peak = values[b"Number of samples"], values[b"Peak level dB"]
