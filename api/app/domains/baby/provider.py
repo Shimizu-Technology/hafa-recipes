@@ -13,7 +13,7 @@ import math
 import re
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -70,6 +70,30 @@ NO_SPEECH_TEXT = {
     "silence", "no speech", "no audio", "inaudible", "background noise", "music",
     "thank you for watching", "thanks for watching", "subtitles by the amara org community",
 }
+
+
+async def request_dictation(client, path, *, key, model, use_hint):
+    audio = await anyio.Path(path).read_bytes()
+    response = await client.post(
+        "https://api.openai.com/v1/audio/transcriptions",
+        headers={"Authorization": f"Bearer {key}"},
+        data={"model": model, "response_format": "json", "chunking_strategy": "auto",
+              "temperature": "0", **({"prompt": DICTATION_PROMPT, "keywords[]": DICTATION_WORDS}
+                                     if use_hint else {})},
+        files={"file": ("dictation.m4a", audio, "audio/mp4")},
+    )
+    response.raise_for_status()
+    data = response.json()
+    transcript = data["text"].strip()
+    words = " ".join(re.findall(r"\w+", transcript.casefold()))
+    prompt = " ".join(re.findall(r"\w+", DICTATION_PROMPT.casefold()))
+    vocabulary = " ".join(re.findall(r"\w+", " ".join(DICTATION_WORDS).casefold()))
+    if (not words or data.get("languages") == [] or words in NO_SPEECH_TEXT
+            or words.startswith("verbatim speech with punctuation") or prompt in words or vocabulary in words):
+        return ""
+    return transcript
+
+
 DAILY_LIMIT_CODE = "baby_ai_daily_limit"
 DAILY_LIMIT_MESSAGE = (
     "Daily AI limit reached. Your originals and available text are saved. Try again later."
@@ -324,6 +348,7 @@ class BabyProvider:
         self.gate = gate
         self.budget_error: BudgetError | None = None
         self.old_path = False
+        self._dictation_http = None
 
     def _key(self, settings):
         if settings.environment == "production":
@@ -746,37 +771,34 @@ class BabyProvider:
             output_model=AnswerOutput,
         )
 
-    async def dictate(self, path, *, use_hint=True):
+    @asynccontextmanager
+    async def dictation_transport(self):
+        async with httpx.AsyncClient(
+            timeout=34, transport=httpx.AsyncHTTPTransport(retries=0, trust_env=False), trust_env=False,
+        ) as client:
+            self._dictation_http = client
+            try:
+                yield
+            finally:
+                self._dictation_http = None
+
+    async def dictate(self, path, *, use_hint=True, on_text=None):
         settings = get_settings()
         await self.admitted(DICTATION_CAPABILITY)
         model = settings.baby_dictation_model
-        audio = await anyio.Path(path).read_bytes()
         async with _RecordedEvenIfCancelled(AIInvocationTracker(
             capability=DICTATION_CAPABILITY, primary_model=model, prompt_version="baby-dictation-v1",
             allow_canary=False, rollout_variant="primary",
         )) as invocation:
             try:
-                async with httpx.AsyncClient(
-                    timeout=34, transport=httpx.AsyncHTTPTransport(retries=0, trust_env=False),
-                    trust_env=False,
-                ) as client:
-                    response = await client.post(
-                        "https://api.openai.com/v1/audio/transcriptions",
-                        headers={"Authorization": f"Bearer {self._key(settings)}"},
-                        data={"model": model, "response_format": "json", "chunking_strategy": "auto",
-                              "temperature": "0", **({"prompt": DICTATION_PROMPT, "keywords[]": DICTATION_WORDS}
-                                                     if use_hint else {})},
-                        files={"file": ("dictation.m4a", audio, "audio/mp4")},
+                transport = nullcontext() if self._dictation_http else self.dictation_transport()
+                async with transport:
+                    transcript = await request_dictation(
+                        self._dictation_http, path, key=self._key(settings), model=model, use_hint=use_hint,
                     )
-                response.raise_for_status()
-                data = response.json()
-                transcript = data["text"].strip()
-                words = " ".join(re.findall(r"\w+", transcript.casefold()))
-                prompt = " ".join(re.findall(r"\w+", DICTATION_PROMPT.casefold()))
-                vocabulary = " ".join(re.findall(r"\w+", " ".join(DICTATION_WORDS).casefold()))
-                if (not words or data.get("languages") == [] or words in NO_SPEECH_TEXT
-                        or words.startswith("verbatim speech with punctuation")
-                        or prompt in words or vocabulary in words):
+                if on_text:
+                    on_text(transcript)
+                if not transcript:
                     invocation.fail("dictation_no_speech")
                     return ""
                 invocation.succeed()

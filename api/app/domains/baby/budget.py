@@ -343,27 +343,23 @@ async def settle(reservation, response, *, extra_cost=0, sessions=None):
 
 
 async def reserve(capability, model, *, images=False, duration=None, max_output_tokens=LEGACY_MAX_OUTPUT,
-                  input_bytes=None, image_count=0, sessions=None, reservation_id=None, dictation_chunks=(),
+                  input_bytes=None, image_count=0, sessions=None, dictation_chunks=(),
                   consent_fence=None):
     context = current_ai_context()
     if not context.user_id:
         raise BudgetError("workouts_ai_budget_unavailable")
     amount = upper_bound(capability, model, images=images, duration=duration, max_output_tokens=max_output_tokens,
                          input_bytes=input_bytes, image_count=image_count, dictation_chunks=dictation_chunks)
-    reservation = Reservation(reservation_id or uuid4(), context.user_id, amount, model)
+    reservation = Reservation(uuid4(), context.user_id, amount, model)
     async with (sessions or AsyncSessionLocal)() as db:
         member = await membership_for(db, context.user_id, write=True)
         if not member.profile.get("ai_consent"):
             raise BudgetError("workouts_ai_budget_unavailable")
-        if capability == DICTATION_CAPABILITY and (
-            reservation_id is None or consent_fence != (member.generation, member.consent_epoch)
-        ):
+        if capability == DICTATION_CAPABILITY and consent_fence != (member.generation, member.consent_epoch):
             raise BudgetError("workouts_ai_budget_unavailable")
         # Account-first ordering matches every private mutation/deletion. This
         # global lock serializes budget reservations across server replicas.
         await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": LOCK_ID})
-        if reservation_id is not None and await db.get(BabyAIAdmission, reservation_id) is not None:
-            raise BudgetError("workouts_ai_attempt_reused")
         total, owner_total, owner_count = await spent(db, context.user_id, BabyAIAdmission.capability.not_in(ASK_CAPABILITIES))
         if (
             total + amount > GLOBAL_DAILY_CAP

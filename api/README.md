@@ -326,15 +326,19 @@ safety ceilings. `BABY_DICTATION_ENABLED` defaults off and
 | Data | Use and retention |
 | --- | --- |
 | Recording and temporary chunks | Streamed to request-local temporary files. Only the audio chunks go to OpenAI for transcription. The API removes the files when the request ends, including cancellation and disconnect. |
-| Transcript | Returned privately to the caller as a draft. Dictation writes no Baby records, Ask history, object storage, exports, logs or telemetry content. Sending the draft to Ask uses the normal Ask safety and retention rules. |
-| Admission and invocation | Standard content-free Baby accounting. The admission key is derived from the authenticated account and request UUID. Before admission, the same UUID can retry. After admission, it cannot start another paid attempt or replay text. A new UUID starts a new reservation. |
+| Transcript | Returned privately as a draft. The API keeps completed chunks and the final result in bounded process memory for up to 15 minutes after new text is saved there. A retry must match the authenticated account, Clerk session, consent generation, request UUID and audio hash. Consent withdrawal, Baby erasure, account deletion, and authenticated push-device sign-out remove matching entries. Other sign-outs remain protected by session identity and expiry. Dictation writes no text to Baby records, Ask history, object storage, exports, logs or telemetry. Sending the draft to Ask uses the normal Ask rules. |
+| Admission and invocation | Standard content-free Baby accounting. Retrying the same UUID and recording reuses cached chunks and can replay a completed result without another provider call. Missing chunks get a new reservation. A restart or eviction can require re-transcribing the recording. A concurrent request from the same account receives a retryable busy response. |
 
-The ledger initially holds a conservative estimate for every eligible chunk and
-its one retry. It releases unused retries after all chunks finish and retains the
-hold when a request fails partway through or disconnects. In-flight recordings share one
-media job per API instance, with one single-threaded FFmpeg process and up to
-two concurrent transcription requests. Check the deployed client and proxy
-deadlines before enabling long recordings.
+The ledger reserves for missing chunks and their transient retries. It settles to
+the conservative cost of dispatches, including calls whose response was lost.
+Uploads are bounded per account. The API has separate capacity for short audio
+checks and long scans, uses AAC packet copies for long clips, and can run six
+long-chunk calls with two provider slots reserved for short dictations.
+
+For synthetic-audio verification with a development provider key, run
+`uv run python -m evals.baby_dictation_eval clip.m4a reference.txt` from `api/`.
+The script reads `OPENAI_API_KEY` from the environment and prints accuracy and
+timing metrics without printing transcripts or credentials.
 
 ## Admin Setup
 

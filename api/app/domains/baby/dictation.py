@@ -4,8 +4,9 @@ import asyncio
 import logging
 import tempfile
 import threading
+from hashlib import sha256
 from pathlib import Path
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID
 
 import anyio
 from fastapi import APIRouter, HTTPException, Request
@@ -19,12 +20,14 @@ from starlette.requests import ClientDisconnect
 from app.ai_governance import ai_request_context
 from app.domains.baby import budget, dictation_media, media
 from app.domains.baby.dependencies import Database, User
+from app.domains.baby.dictation_cache import retry_state
 from app.domains.baby.models import BabyMembership
 from app.domains.baby.provider import (
     DAILY_LIMIT_CODE,
     BabyProvider,
     ProviderBusy,
     ProviderUnavailable,
+    finish_uncancelled,
 )
 from app.domains.baby.security import BabyRoute
 from app.domains.workouts.budget import BudgetError
@@ -33,8 +36,13 @@ MAX_BYTES = budget.DICTATION_MAX_BYTES
 MAX_SECONDS = budget.DICTATION_MAX_SECONDS
 MAX_BODY_BYTES = MAX_BYTES + 16 * 1024
 UPLOAD_SECONDS = 300
-# Render runs one API worker. Share at most one low-priority media job and two provider calls on that instance.
-_slot = threading.Lock()
+MAX_RECORDINGS = 6  # Includes uploads, bounding temp storage across users.
+PROVIDER_WINDOW = 6
+PROVIDER_FILE_BYTES = 24 * 1024 * 1024
+_ingress = threading.Lock()
+_owners = set()
+_provider_slots = asyncio.Semaphore(8)
+_long_provider_slots = asyncio.Semaphore(PROVIDER_WINDOW)  # Two slots remain available to short jobs.
 _private_parser_log = logging.Logger("baby_dictation_multipart")
 _private_parser_log.disabled = True
 MESSAGES = {
@@ -84,6 +92,7 @@ async def upload(request, path):
     name, value, field, identifier, pending = bytearray(), bytearray(), None, bytearray(), []
     seen = set()
     total = size = 0
+    digest = sha256()
     complete = False
 
     def header_end():
@@ -134,11 +143,13 @@ async def upload(request, path):
             for offset in range(0, len(data), 65536):
                 parser.write(data[offset:offset + 65536])
                 if pending:
-                    await audio.write(b"".join(pending))
+                    block = b"".join(pending)
+                    digest.update(block)
+                    await audio.write(block)
                     pending.clear()
     if not complete or not size or seen != {b"file", b"request_id"}:
         raise failure(422, "dictation_unreadable")
-    return UUID(identifier.decode("ascii"))
+    return UUID(identifier.decode("ascii")), digest.digest()
 
 
 async def fail_on_disconnect(request, work):
@@ -159,50 +170,64 @@ async def fail_on_disconnect(request, work):
         await asyncio.gather(processing, disconnected, return_exceptions=True)
 
 
-async def transcribe(provider, source, chunks, voiced):
-    encode_lock = asyncio.Lock()
-    attempted = []
+async def transcribe(provider, source, chunks, pending, state, attempted, *, original):
+    texts = dict(state.chunks)
+    indexes = iter(pending)
+    copy_lock = asyncio.Lock()
+
+    async def dispatch(path, index, attempt):
+        async with _provider_slots:
+            if state.retired:
+                raise failure(403, "ai_consent_required")
+            async with asyncio.timeout(38):
+                attempted.append(pending[index])
+                return await provider.dictate(
+                    path, use_hint=not attempt, on_text=lambda text: state.remember_chunk(index, text),
+                )
 
     async def one(index):
-        if not voiced[index]:
-            return ""
-        path = source.with_name(f"chunk-{index}.m4a")
-        encoded = False
+        path = source if original else source.with_name(f"chunk-{index}.m4a")
+        copied = original
         try:
             for attempt in range(2):
                 try:
-                    if not encoded:
-                        async with encode_lock:
+                    if not copied:
+                        async with copy_lock:
                             path.unlink(missing_ok=True)
                             await dictation_media.write_chunk(source, chunks[index], path)
-                        encoded = True
-                    async with asyncio.timeout(38):
-                        attempted.append(chunks[index].seconds + 0.2)
-                        transcript = await provider.dictate(path, use_hint=not attempt)
-                    if transcript:
-                        return transcript
+                            if path.stat().st_size > PROVIDER_FILE_BYTES:
+                                raise failure(413, "dictation_too_long")
+                        copied = True
+                    if len(chunks) == 1:
+                        return await dispatch(path, index, attempt)
+                    async with _long_provider_slots:
+                        return await dispatch(path, index, attempt)
                 except (ProviderBusy, TimeoutError, OSError, ValueError):
                     if attempt:
                         raise
-            return None
         finally:
-            path.unlink(missing_ok=True)
+            if not original:
+                path.unlink(missing_ok=True)
 
-    texts = []
-    for index in range(0, len(chunks), 2):
-        tasks = [asyncio.create_task(one(i)) for i in range(index, min(len(chunks), index + 2))]
-        try:
-            texts.extend(await asyncio.gather(*tasks))
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-        if any(texts) and None in texts:
-            raise ProviderUnavailable()
-    return dictation_media.join_transcripts(chunks, texts).strip(), tuple(attempted)
+    async def worker():
+        for index in indexes:
+            transcript = await one(index)
+            if state.retired:
+                raise failure(403, "ai_consent_required")
+            texts[index] = transcript
+            state.remember_chunk(index, transcript)
+
+    workers = [asyncio.create_task(worker()) for _ in range(min(PROVIDER_WINDOW, len(pending)))]
+    try:
+        await asyncio.gather(*workers)
+    finally:
+        for task in workers:
+            task.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+    return dictation_media.join_transcripts(chunks, [texts[i] for i in range(len(chunks))]).strip()
 
 
-async def process(path, provider, owner, request_id, fence):
+async def prepare(path):
     async with await anyio.open_file(path, "rb") as audio:
         head = await audio.read(16)
     if not media.matches_container(head, "audio/mp4"):
@@ -211,34 +236,58 @@ async def process(path, provider, owner, request_id, fence):
         declared = await media.probe(path, mime="audio/mp4", mono_aac=True)
         if declared > MAX_SECONDS:
             raise failure(413, "dictation_too_long")
-        duration, silences = await dictation_media.inspect_audio(path, declared)
-        if duration > MAX_SECONDS:
+        decoded, levels = await dictation_media.inspect_audio(path, declared)
+        if decoded > MAX_SECONDS:
             raise failure(413, "dictation_too_long")
-        if duration - declared > 0.25:
+        if abs(decoded - declared) > 0.25:
             raise failure(422, "dictation_unreadable")
     except (ValueError, KeyError, TypeError):
         raise failure(422, "dictation_unreadable") from None
+    if levels and all(level <= -90 for _, level in levels):
+        return ()
+    return tuple(dictation_media.split_audio(max(decoded, declared), levels))
 
-    duration = max(duration, declared)
-    chunks = list(dictation_media.split_audio(duration, silences))
-    voiced = [dictation_media.audible(chunk, silences) for chunk in chunks]
-    if not any(voiced):
-        raise failure(422, "dictation_no_speech")
-    # Round each attempt up to a minute and cover the one retry, including overlap and AAC padding.
-    seconds = tuple(chunk.seconds + 0.2 for chunk, speech in zip(chunks, voiced, strict=True) if speech)
-    model = provider.dictation_model
-    reservation_id = uuid5(NAMESPACE_URL, f"hafa-baby-dictation:{owner}:{request_id}")
-    await provider.admitted(budget.DICTATION_CAPABILITY)
-    reservation = await budget.reserve(
-        budget.DICTATION_CAPABILITY, model, dictation_chunks=seconds * 2,
-        reservation_id=reservation_id, consent_fence=fence,
-    )
-    async with asyncio.timeout(max(55, 45 + 0.62 * duration)):
-        transcript, attempted = await transcribe(provider, path, chunks, voiced)
-    spent = budget.upper_bound(budget.DICTATION_CAPABILITY, model, dictation_chunks=attempted)
-    if spent < reservation.amount:
-        await budget.record_settlement(reservation, spent)
-    await provider.admitted(budget.DICTATION_CAPABILITY)
+
+async def process(path, provider, request_id, state, fence, gate):
+    await gate(force=True)
+    if state.retired:
+        raise failure(403, "ai_consent_required")
+    if state.result is None:
+        if state.plan is None:
+            state.plan = await prepare(path)
+        chunks = state.plan
+        if state.retired:
+            raise failure(403, "ai_consent_required")
+        original = len(chunks) == 1 and path.stat().st_size <= PROVIDER_FILE_BYTES
+        pending = {i: chunk.seconds + (0 if original else 0.2)
+                   for i, chunk in enumerate(chunks) if i not in state.chunks}
+        attempted = []
+        reservation = None
+        model = provider.dictation_model
+        if pending:
+            reservation = await budget.reserve(
+                budget.DICTATION_CAPABILITY, model, dictation_chunks=tuple(pending.values()) * 2,
+                consent_fence=fence,
+            )
+        try:
+            limit = max(55, 45 + 0.62 * chunks[-1].end) if chunks else 55
+            async with asyncio.timeout(limit):
+                async with provider.dictation_transport():
+                    transcript = await transcribe(provider, path, chunks, pending, state, attempted, original=original)
+        finally:
+            if reservation:
+                # A dispatched attempt may have been billed even if its response was lost.
+                # The ledger requires a positive amount, including for a pre-dispatch cancellation.
+                spent = (budget.upper_bound(budget.DICTATION_CAPABILITY, model, dictation_chunks=attempted)
+                         if attempted else 1)
+                if spent < reservation.amount:
+                    await finish_uncancelled(budget.record_settlement(reservation, spent))
+        await gate(force=True)
+        if state.retired:
+            raise failure(403, "ai_consent_required")
+        state.finish(transcript)
+    else:
+        transcript = state.result
     if not transcript:
         raise failure(422, "dictation_no_speech")
     return Transcript(request_id=request_id, text=transcript)
@@ -257,37 +306,49 @@ async def dictate(request: Request, user: User, db: Database):
     fence = member.generation, member.consent_epoch
     await db.rollback()
 
-    async def gate():
-        async with AsyncSessionLocal() as check:
-            member = await check.get(BabyMembership, user.id)
-            if (member is None or member.status != "active" or not member.profile.get("ai_consent")
-                    or (member.generation, member.consent_epoch) != fence):
-                raise failure(403, "ai_consent_required")
+    last_check = 0.0
+    gate_lock = asyncio.Lock()
+    loop = asyncio.get_running_loop()
+
+    async def gate(*, force=False):
+        nonlocal last_check
+        if not provider.dictation_available:
+            raise failure(503, "dictation_unavailable")
+        async with gate_lock:
+            if not force and loop.time() - last_check < 5:
+                return
+            async with AsyncSessionLocal() as check:
+                member = await check.get(BabyMembership, user.id)
+                if (member is None or member.status != "active" or not member.profile.get("ai_consent")
+                        or (member.generation, member.consent_epoch) != fence):
+                    raise failure(403, "ai_consent_required")
+            last_check = loop.time()
 
     provider.gate = gate
-    if not _slot.acquire(blocking=False):
-        raise failure(429, "RATE_LIMITED", retry_after=5)
+    with _ingress:
+        if user.id in _owners or len(_owners) >= MAX_RECORDINGS:
+            raise failure(429, "RATE_LIMITED", retry_after=2)
+        _owners.add(user.id)
     try:
         with tempfile.TemporaryDirectory(prefix="baby-dictation-") as directory:
             path = Path(directory) / "recording.m4a"
             try:
                 async with asyncio.timeout(UPLOAD_SECONDS):
-                    request_id = await upload(request, path)
+                    request_id, digest = await upload(request, path)
             except (FormParserError, ValueError):
                 raise failure(422, "dictation_unreadable") from None
-            with ai_request_context(user_id=user.id, route="/api/v1/baby/dictation"):
-                return await fail_on_disconnect(request, process(path, provider, user.id, request_id, fence))
+            key = (user.id, user.clerk_session_id, fence, request_id, digest)
+            with retry_state(key) as state, ai_request_context(user_id=user.id, route="/api/v1/baby/dictation"):
+                return await fail_on_disconnect(request, process(path, provider, request_id, state, fence, gate))
     except ClientDisconnect:
         raise HTTPException(499, "Client disconnected") from None
     except BudgetError as error:
         if error.status_code == 429:
             raise failure(429, DAILY_LIMIT_CODE) from None
-        if error.code == "workouts_ai_attempt_reused":
-            raise failure(503, "dictation_unavailable",
-                          "This recording was already submitted. Start a new dictation to try again.") from None
-        await gate()
+        await gate(force=True)
         raise failure(503, "dictation_unavailable") from None
     except (ProviderUnavailable, TimeoutError, OSError, SQLAlchemyError, ValueError):
         raise failure(503, "dictation_unavailable") from None
     finally:
-        _slot.release()
+        with _ingress:
+            _owners.remove(user.id)

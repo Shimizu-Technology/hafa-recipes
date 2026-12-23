@@ -1,17 +1,22 @@
-"""Inspect and split local mono AAC with bounded, single-threaded FFmpeg."""
+"""Measure local mono AAC, choose quiet seams, and copy AAC packets."""
 
+import asyncio
 import re
 from bisect import bisect_left
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from app.domains.baby import media
 from app.domains.baby.budget import DICTATION_MAX_SECONDS
-from app.domains.baby.provider import ProviderUnavailable
 
 TARGET_SECONDS = 75
 MIN_CUT_SECONDS = 60
 OVERLAP_SECONDS = 3
 INPUT = ["-protocol_whitelist", "file,pipe", *media.MOV_INPUT, "-threads", "1"]
+WORDS = re.compile(r"\w+(?:[.'’:-]\w+)*")
+_long_media = asyncio.Semaphore(1)
+_short_media = asyncio.Semaphore(2)
+_copies = asyncio.Semaphore(2)
 
 
 @dataclass(frozen=True)
@@ -26,71 +31,90 @@ class Chunk:
 
 
 async def inspect_audio(path, duration):
-    output = await media.command(
-        "nice", ["-n", "10", "ffmpeg", "-nostdin", "-v", "error", "-xerror",
-                 *INPUT, "-i", str(path), "-map", "0:a:0", "-filter_threads", "1", "-threads", "1",
-                 "-af", r"silencedetect=n=-50dB:d=0.35,ametadata=print:file='pipe\:1',asetpts=N/SR/TB",
-                 "-t", str(DICTATION_MAX_SECONDS + 1), "-stats_period", "10000",
-                 "-progress", "pipe:1", "-f", "null", "-"],
-        timeout=max(10, 10 + duration / 10), max_output_bytes=6 * 1024 * 1024,
-    )
-    decoded = 0.0
-    silences, start = [], None
+    long = duration > TARGET_SECONDS
+    # A low-rate RMS trace is enough to find a dip even above a steady room noise floor.
+    filters = (r"aresample=8000,asetnsamples=n=1600:p=0,astats=metadata=1:reset=1:"
+               r"measure_perchannel=none:measure_overall=RMS_level,"
+               r"ametadata=print:key=lavfi.astats.Overall.RMS_level:file='pipe\:1',"
+               r"asetpts=N/SR/TB")
+    async with (_long_media if long else _short_media):
+        output = await media.command(
+            "nice", ["-n", "10" if long else "0", "ffmpeg", "-nostdin", "-v", "error", "-xerror",
+                     *INPUT, "-i", str(path), "-map", "0:a:0", "-filter_threads", "1", "-threads", "1",
+                     "-af", filters, "-t", str(min(duration + 1, DICTATION_MAX_SECONDS + 1)),
+                     "-stats_period", "10000", "-progress", "pipe:1", "-f", "null", "-"],
+            timeout=max(10, 10 + duration / 10), max_output_bytes=6 * 1024 * 1024,
+        )
+    decoded, timestamp = 0.0, 0.0
+    levels = []
     for line in output.decode("ascii").splitlines():
-        key, _, value = line.partition("=")
-        if key == "out_time_us":
-            decoded = int(value) / 1_000_000
-        elif key == "lavfi.silence_start":
-            start = max(0.0, float(value))
-        elif key == "lavfi.silence_end" and start is not None:
-            silences.append((start, float(value)))
-            start = None
-    if start is not None:
-        silences.append((start, max(duration, decoded)))
+        if line.startswith("frame:"):
+            timestamp = float(line.split("pts_time:", 1)[1]) + 0.1
+        elif line.startswith("lavfi.astats.Overall.RMS_level="):
+            levels.append((timestamp, max(-120.0, float(line.split("=", 1)[1]))))
+        elif line.startswith("out_time_us="):
+            decoded = int(line.split("=", 1)[1]) / 1_000_000
     if decoded <= 0:
         raise ValueError("Empty audio")
-    return decoded, silences
+    return decoded, levels
 
 
-def split_audio(duration, silences):
-    start, overlap = 0.0, False
-    remaining = iter(silences)
-    quiet = next(remaining, None)
-    while duration - start > TARGET_SECONDS:
-        target = start + TARGET_SECONDS
-        # Event times are ordered. Keep the latest pause, including one spanning the target.
-        cut = None
-        while quiet and quiet[0] <= target:
-            low, high = quiet
-            if high >= start + MIN_CUT_SECONDS:
-                cut = max(start + MIN_CUT_SECONDS, min(target, (low + high) / 2))
-            if high > target:
-                break
-            quiet = next(remaining, None)
-        boundary = cut if cut is not None else target
-        hard = cut is None
-        yield Chunk(max(0, start - OVERLAP_SECONDS) if overlap else start,
-                    min(duration, boundary + OVERLAP_SECONDS) if hard else boundary, overlap)
-        start, overlap = boundary, hard
-    yield Chunk(max(0, start - OVERLAP_SECONDS) if overlap else start, duration, overlap)
-
-
-def audible(chunk, silences):
-    first = max(0, bisect_left(silences, (chunk.start,)) - 1)
-    last = bisect_left(silences, (chunk.end,))
-    quiet = sum(max(0, min(chunk.end, high) - max(chunk.start, low)) for low, high in silences[first:last])
-    return chunk.seconds - quiet >= 0.08
+def split_audio(duration, levels):
+    cursor, overlap = 0.0, False
+    while duration - cursor > TARGET_SECONDS:
+        start, end = cursor + MIN_CUT_SECONDS, cursor + TARGET_SECONDS
+        first = bisect_left(levels, (start,))
+        last = bisect_left(levels, (end,))
+        # A short trough is more useful than a single quiet AAC frame. Favor later cuts in a tie.
+        cut = min(
+            range(first, last),
+            key=lambda i: (sum(level for _, level in levels[max(0, i - 1):i + 2]) /
+                           len(levels[max(0, i - 1):i + 2]), -i),
+            default=None,
+        )
+        boundary = levels[cut][0] if cut is not None else end
+        yield Chunk(max(0, cursor - OVERLAP_SECONDS) if overlap else cursor,
+                    min(duration, boundary + OVERLAP_SECONDS), overlap)
+        cursor, overlap = boundary, True
+    yield Chunk(max(0, cursor - OVERLAP_SECONDS) if overlap else cursor, duration, overlap)
 
 
 async def write_chunk(source, chunk, output):
-    await media.command(
-        "nice", ["-n", "10", "ffmpeg", "-nostdin", "-v", "error", "-xerror",
-                 *INPUT, "-ss", f"{chunk.start:.6f}", "-i", str(source), "-map", "0:a:0",
-                 "-t", f"{chunk.seconds:.6f}", "-filter_threads", "1", "-threads", "1",
-                 "-vn", "-ac", "1", "-ar", "24000", "-c:a", "aac", "-b:a", "32k",
-                 "-map_metadata", "-1", str(output)],
-        timeout=12,
-    )
+    async with _copies:
+        await media.command(
+            "nice", ["-n", "10", "ffmpeg", "-nostdin", "-v", "error", "-xerror",
+                     *INPUT, "-ss", f"{chunk.start:.6f}", "-i", str(source), "-map", "0:a:0",
+                     "-t", f"{chunk.seconds:.6f}", "-c:a", "copy", "-avoid_negative_ts", "make_zero",
+                     "-map_metadata", "-1", str(output)],
+            timeout=12,
+        )
+        actual = await media.probe(output, mime="audio/mp4", mono_aac=True)
+    if abs(actual - chunk.seconds) > 0.2:
+        raise ValueError("AAC packet cut exceeded its timing bound")
+
+
+def overlap_words(left, right):
+    """Find a corroborated seam while allowing partial edges and one close spelling."""
+    best, matched = (0, 0, 0), 0
+    for trailing in range(min(2, len(left)) + 1):
+        end = len(left) - trailing
+        for leading in (0, 1):
+            for count in range(2, min(end - leading, len(right) - leading) + 1):
+                if leading:
+                    whole, fragment = left[end - count - 1], right[0]
+                    if not (whole.isalpha() and fragment.isalpha() and 2 <= len(fragment) < len(whole)
+                            and whole.endswith(fragment)):
+                        continue
+                pairs = zip(left[end - count:end], right[leading:leading + count], strict=True)
+                different = [(a, b) for a, b in pairs if a != b]
+                if not different or (count >= 4 and len(different) == 1 and all(
+                    a.isalpha() and b.isalpha() and min(len(a), len(b)) >= 4
+                    and SequenceMatcher(None, a, b).ratio() >= 0.8 for a, b in different
+                )):
+                    score = count - len(different), -trailing, -leading
+                    if score > best:
+                        best, matched = score, count + leading
+    return matched
 
 
 def join_transcripts(chunks, texts):
@@ -98,23 +122,17 @@ def join_transcripts(chunks, texts):
     for index, (chunk, transcript) in enumerate(zip(chunks, texts, strict=True)):
         if not transcript:
             continue
-        if chunk.overlap and texts[index - 1]:
-            left = list(re.finditer(r"\w+", texts[index - 1]))[-36:]
-            right = list(re.finditer(r"\w+", transcript))[:36]
-            a = [item.group().casefold() for item in left]
-            b = [item.group().casefold() for item in right]
-            for length in range(min(len(a), len(b)), 0, -1):
-                if a[-length:] == b[:length]:
-                    # Keep the right chunk's punctuation after the shared words, when it has any.
-                    suffix = transcript[right[length - 1].end():]
-                    if suffix and not suffix[0].isspace() and not suffix[0].isalnum():
-                        parts[-1] = parts[-1].rstrip(".,!?;:…") + suffix
-                    elif suffix.strip():
-                        parts.append(suffix.strip())
-                    break
-            else:
-                # JSON transcripts have no word timestamps. An unaligned seam cannot be published safely.
-                raise ProviderUnavailable()
-        else:
-            parts.append(transcript)
+        if chunk.overlap and index and texts[index - 1] and parts:
+            left = WORDS.findall(texts[index - 1].casefold())[-24:]
+            right = list(WORDS.finditer(transcript))[:24]
+            count = overlap_words(left, [match[0].casefold() for match in right])
+            if count:
+                suffix = transcript[right[count - 1].end():]
+                if suffix and suffix[0] in ".,!?;:…":
+                    parts[-1] = parts[-1].rstrip(".,!?;:…") + suffix
+                elif suffix.strip():
+                    parts.append(suffix.strip())
+                continue
+        # Keep both readings when the overlap is ambiguous.
+        parts.append(transcript)
     return " ".join(parts)

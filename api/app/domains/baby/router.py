@@ -64,6 +64,7 @@ from app.domains.baby.dependencies import (
     User,
 )
 from app.domains.baby.dictation import router as dictation_router
+from app.domains.baby.dictation_cache import clear_retry_cache
 from app.domains.baby.events import check_series_cap, day_marks, stamp_provider_default
 from app.domains.baby.events import router as events_router
 from app.domains.baby.feeds import instant, paused_ever, retimed, same_action, without_pauses
@@ -1056,6 +1057,8 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
         personal = next(g for g in access.member_spaces if g.id == member.personal_space_id)
         await touch(personal.space, personal)
     await db.commit()
+    if current_profile.ai_consent and not profile.ai_consent:
+        clear_retry_cache(user.id)
     return Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
 
 
@@ -2531,6 +2534,7 @@ async def delete_data(
             db.add(cleanup_job(user.id, prefixes))
     await erase_product_data(db, member, generation, erased=grants is not None)
     await db.commit()
+    clear_retry_cache(user.id)
     return {"deleted": True, "generation": member.generation}
 
 
