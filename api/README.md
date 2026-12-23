@@ -313,6 +313,42 @@ source text for editing and diagnostics.
 | POST | `/api/meal-plans/to-grocery` | Add plan to grocery |
 | POST | `/api/meal-plans/copy-week` | Copy week |
 
+### Baby Ask dictation
+
+`POST /api/v1/baby/dictation` accepts one multipart part (`file`, mono
+AAC in M4A) and a UUID `request_id`. It returns the UUID and the complete
+editable transcript for that part. Active Baby membership and AI consent are
+required. Bootstrap advertises `dictation.available`, `dictation.max_seconds`
+(7200 for the whole session, enforced by the app), and `dictation.max_bytes`
+(8388608 per part). The API caps each part at 600 seconds and 8 MiB.
+`BABY_DICTATION_ENABLED` defaults off and `BABY_DICTATION_MODEL` defaults to
+`gpt-transcribe`.
+
+| Data | Use and retention |
+| --- | --- |
+| Recording | Streamed to a request-local file. A new M4A copies the entire AAC track without re-encoding and strips client container metadata before a bounded stream sends it to OpenAI. The API rechecks consent and generation immediately before every send. It cannot recall a part already in flight. Both files are removed when the request ends, including cancellation and disconnect. When dictation is enabled, startup removes old, marked directories left by interrupted workers. |
+| Transcript | Returned privately as a draft. A completed part can be replayed from bounded process memory for 15 minutes after the text is saved. A retry matches the account, Clerk session, consent generation, request UUID and audio hash. Consent withdrawal, Baby erasure and account deletion remove matching results and fence in-flight uploads. On sign-out, call authenticated `DELETE /api/v1/baby/dictation/session` before ending the Clerk session, including when push is off or unregistered. This clears only the caller's session. A credential without a session ID clears only sessionless requests. There is no transcript in records, exports, storage, logs or telemetry. Sending the editable draft to Ask uses the normal Ask rules. |
+| Admission and invocation | Standard content-free Baby accounting. An exact retry replays a completed result without another charge. After an interrupted part with no result, the same UUID can start a new charged attempt once the first connection disconnects or its idle timeout expires. A concurrent request receives a retryable busy response. |
+
+An empty answer on non-silent audio gets one confirmation without the vocabulary
+hint. A transient error can retry once in the same hint mode. The ledger holds
+the cost of at most three calls for the one part. It releases unused amounts
+after success, failure or disconnect, keeping the conservative cost of
+dispatched calls and calls with an unknown outcome. Dictation has a separate
+200-admission rolling daily rate cap. It shares the existing dollar ceilings
+with Ask and imports. The in-memory retry and sign-out state covers the single
+API process and requires shared coordination before adding another worker.
+
+The API allows six recordings across accounts and one per account. An upload
+that stops making progress for five seconds releases its slot. One low-priority
+dictation media process runs at a time. If the queue or account limit is full,
+the API returns HTTP 429 with `Retry-After`.
+
+For synthetic-audio verification with a development provider key, run
+`uv run python -m evals.baby_dictation_eval clip.m4a reference.txt` from `api/`.
+The script reads `OPENAI_API_KEY` from the environment and prints accuracy and
+timing metrics without printing transcripts or credentials.
+
 ## Admin Setup
 
 Admins can re-extract any recipe and read bounded operational diagnostics. Set

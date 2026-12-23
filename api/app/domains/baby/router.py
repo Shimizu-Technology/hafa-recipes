@@ -40,6 +40,7 @@ from app.domains.baby.access import (
 from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_on
 from app.domains.baby.attachments import retire_unreferenced_attachments, upload_router
 from app.domains.baby.attachments import router as attachments_router
+from app.domains.baby.budget import DICTATION_MAX_BYTES, DICTATION_SESSION_SECONDS
 from app.domains.baby.chat import router as chat_router
 from app.domains.baby.contacts import KEYS as CONTACT_KEYS
 from app.domains.baby.contacts import (
@@ -62,6 +63,8 @@ from app.domains.baby.dependencies import (
     Offset,
     User,
 )
+from app.domains.baby.dictation import router as dictation_router
+from app.domains.baby.dictation_cache import clear_retry_cache
 from app.domains.baby.events import check_series_cap, day_marks, stamp_provider_default
 from app.domains.baby.events import router as events_router
 from app.domains.baby.feeds import instant, paused_ever, retimed, same_action, without_pauses
@@ -739,6 +742,7 @@ async def bootstrap_state(user, db, *, create, request):
         )
         if hidden_labor:
             profile["today_photos"] = [item for item in profile["today_photos"] if item.get("id") not in hidden_labor]
+    provider = BabyProvider()
     result = {
         "profile": profile,
         # Always here, so a phone can tell this API keeps them: an older one would drop them, and the app hides the fields until it sees this.
@@ -754,7 +758,12 @@ async def bootstrap_state(user, db, *, create, request):
         "children": [child_response(row, access, today) for row in children],
         "generation": member.generation,
         "active": member.status == "active",
-        "ai_available": BabyProvider().enabled,
+        "ai_available": provider.enabled,
+        "dictation": {
+            "available": member.status == "active" and provider.dictation_available,
+            "max_seconds": DICTATION_SESSION_SECONDS,
+            "max_bytes": DICTATION_MAX_BYTES,
+        },
         # Present only while the new Ask is on: the disclosure version the app must show.
         "ask_consent_version": ASK_CONSENT_VERSION if ask_v2_on(user.id) else None,
     }
@@ -1048,6 +1057,8 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
         personal = next(g for g in access.member_spaces if g.id == member.personal_space_id)
         await touch(personal.space, personal)
     await db.commit()
+    if current_profile.ai_consent and not profile.ai_consent:
+        clear_retry_cache(user.id)
     return Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
 
 
@@ -2523,6 +2534,7 @@ async def delete_data(
             db.add(cleanup_job(user.id, prefixes))
     await erase_product_data(db, member, generation, erased=grants is not None)
     await db.commit()
+    clear_retry_cache(user.id)
     return {"deleted": True, "generation": member.generation}
 
 
@@ -2545,6 +2557,7 @@ router.include_router(upload_router)
 router.include_router(videos_router)
 router.include_router(videos_local_router)
 router.include_router(chat_router)
+router.include_router(dictation_router)
 router.include_router(imports_router)
 router.include_router(suggestions_router)
 router.include_router(events_router)

@@ -13,7 +13,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from jwt.exceptions import PyJWKClientError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,6 +44,7 @@ class ClerkUser(BaseModel):
     clerk_user_id: str
     clerk_issuer: str
     clerk_environment: str
+    clerk_session_id: str | None = Field(default=None, exclude=True, repr=False)
     email: str | None = None
     first_name: str | None = None
     last_name: str | None = None
@@ -398,6 +399,7 @@ async def get_current_user(
         clerk_user_id=token.subject,
         clerk_issuer=token.issuer,
         clerk_environment=token.environment_name,
+        clerk_session_id=_claim(token.claims, "sid"),
         email=profile.email if profile else _claim(token.claims, "email", "primary_email_address"),
         first_name=profile.first_name if profile else _claim(token.claims, "first_name"),
         last_name=profile.last_name if profile else _claim(token.claims, "last_name"),

@@ -165,7 +165,7 @@ def _patch_bootstrap_deps(
     monkeypatch.setattr(baby_router, "labor_storage_available", fake_labor_storage_available)
     monkeypatch.setattr(
         "app.domains.baby.provider.BabyProvider",
-        lambda: SimpleNamespace(enabled=False),
+        lambda: SimpleNamespace(enabled=False, dictation_available=False),
     )
 
 

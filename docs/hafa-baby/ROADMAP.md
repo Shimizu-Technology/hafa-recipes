@@ -439,6 +439,9 @@ Under the contraction timer, "When it's time" gathers labor in one place: **Tell
 
 ### 11 AI admission
 
+Ask dictation has an independent, default-off API flag. The privacy and ownership
+contract is documented in the [API README](../../api/README.md#baby-ask-dictation).
+
 `budget.py` currently reserves a Chat Completions envelope under a Workouts capability, and `workouts/budget.py` only prices the two `gpt-5.6` models, so **changing `BABY_AI_MODEL` today fails closed**. Q0 adds a Baby provider and admission path: priced model list, Responses endpoint, $10-per-1,000-search charge, per-call reservations, up to 5 tool rounds per question, cancellation gates. Per-person limits stay per actor; global anonymous spend stays global.
 
 **Consent versioning:** `ai_consent: true` alone doesn't authorize a new provider or web search. Add `ai_consent_version` to the profile. `BABY_ASK_V2` runs only for people who acknowledged the current version, and everyone else stays on the existing path. Changing provider (for example, if Haiku wins) bumps the version.
