@@ -1,5 +1,5 @@
 import type { BabyRecord, Bootstrap, Kind } from "./models";
-import { bottlePhotos, isConcern, knownNotPhoto } from "./concerns";
+import { bottlePhotos, isConcern, knownNotPhoto, knownVideo } from "./concerns";
 import { isLaborRecord, laborAttachmentIds } from "./labor-media";
 import { isMoment, shownToCaregivers } from "./moments";
 import { familySpaces } from "./spaces";
@@ -143,7 +143,7 @@ export function mergeRows(
 }
 
 /** A paper is what a visit or the birth record holds, or any file known not to be a photo. Unknown types are photos. */
-export const isPaper = (item: Pick<GalleryItem, "id" | "source">) => item.source === "visit" || item.source === "birth" || knownNotPhoto(item.id);
+export const isPaper = (item: Pick<GalleryItem, "id" | "source">) => !knownVideo(item.id) && (item.source === "visit" || item.source === "birth" || knownNotPhoto(item.id));
 export type GalleryType = "all" | "photos" | "papers";
 export function filterItems(items: readonly GalleryItem[], type: GalleryType, source: GallerySource | "all") {
   return items.filter((item) => (source === "all" || item.source === source) && (type === "all" || (type === "papers") === isPaper(item)));

@@ -1,4 +1,5 @@
 import { Image } from "expo-image";
+import { clearVideoPosters } from "./video-posters";
 import type { Attachment } from "./models";
 import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
 import { forgetUploadDigests } from "./upload-digests";
@@ -51,6 +52,7 @@ interface PreviewGrant { audience: string; independentReads: number; approved: n
 
 /** A terminal sign-in failure can come from any request, including background sync. */
 export function revokePhotoAccess(api: Api) {
+  clearVideoPosters();
   const scope = scopes.get(api);
   if (!scope) return;
   scopes.delete(api);
@@ -169,6 +171,7 @@ export function trashPhotoSource(b: { api: Api & { trashFileUrl: (item: string, 
 
 /** Signing out or switching account: every picture, type, token and uploaded photo's hash this phone holds in memory goes. */
 export function clearPhotoCaches() {
+  clearVideoPosters();
   scopes = new WeakMap();
   forgetAttachmentTypes();
   forgetUploadDigests();

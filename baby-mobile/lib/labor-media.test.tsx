@@ -25,6 +25,7 @@ vi.mock("react-native", () => ({
   Alert: { alert: vi.fn() },
   FlatList: "FlatList",
   Pressable: "Pressable",
+  Platform: { OS: "ios" },
   Text: "Text",
   View: "View",
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: m.fontScale }),

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AppState, Modal, View } from "react-native";
+import { AppState, Modal, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useEventListener } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
@@ -15,6 +15,12 @@ export default function FullscreenVideo({ id, onClose }: { id: string; onClose: 
     instance.staysActiveInBackground = false;
     instance.timeUpdateEventInterval = 1;
   });
+  function fail(message: string) {
+    recovering.current = false;
+    expires.current = 0;
+    setLoading(false);
+    setError(message);
+  }
   useEventListener(player, "timeUpdate", event => { if (!recovering.current) position.current = event.currentTime; });
   useEventListener(player, "statusChange", ({ status }) => {
     if (status === "readyToPlay") {
@@ -28,8 +34,7 @@ export default function FullscreenVideo({ id, onClose }: { id: string; onClose: 
         recovering.current = true;
         setAttempt(n => n + 1);
       } else {
-        setLoading(false);
-        setError("This video couldn’t play. Try again.");
+        fail("This video couldn’t play. Try again.");
       }
     }
   });
@@ -45,10 +50,7 @@ export default function FullscreenVideo({ id, onClose }: { id: string; onClose: 
       expires.current = expiresAt;
       await player.replaceAsync({ ...source, useCaching: false });
     })().catch(() => {
-      if (active) {
-        setLoading(false);
-        setError("This video couldn’t open. Check your connection and access, then try again.");
-      }
+      if (active) fail("This video couldn’t open. Check your connection and access, then try again.");
     });
     return () => { active = false; };
   }, [attempt, b.api, id, player]);
@@ -58,8 +60,10 @@ export default function FullscreenVideo({ id, onClose }: { id: string; onClose: 
       <View style={{ paddingHorizontal: 16, paddingVertical: 6, alignItems: "flex-end" }}>
         <Button title="Done" onPress={onClose} />
       </View>
-      <VideoView player={player} style={{ flex: 1 }} contentFit="contain" nativeControls fullscreenOptions={{ enable: false }} />
-      {loading && <Loading />}
+      <View style={{ flex: 1 }}>
+        <VideoView player={player} style={{ flex: 1 }} contentFit="contain" nativeControls fullscreenOptions={{ enable: false }} />
+        {loading && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { justifyContent: "center" }]}><Loading /></View>}
+      </View>
       {!!error && <View style={{ padding: 16, gap: 10 }}>
         <Notice error>{error}</Notice>
         <Button title="Retry playback" onPress={() => { recovering.current = true; setAttempt(n => n + 1); }} />

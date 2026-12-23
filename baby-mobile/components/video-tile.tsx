@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Platform, View } from "react-native";
 import { Image } from "expo-image";
 import type { VideoThumbnail } from "expo-video";
+import { borrowVideoPoster, posterGeneration, rememberVideoPoster } from "../lib/video-posters";
 import { useBaby } from "@/lib/context";
 import { photoAudience } from "./photo-preview";
 import { Icon, PressTarget, useColors } from "./ui";
@@ -9,6 +10,12 @@ import { Icon, PressTarget, useColors } from "./ui";
 export const videoPlaybackSupported = () => Platform.OS === "ios" || Platform.OS === "android";
 const FullscreenVideo = lazy(() => import("./video-player"));
 let posterTurn = Promise.resolve();
+
+export function VideoPlayback({ id, onClose }: { id: string; onClose: () => void }) {
+  const b = useBaby();
+  if (b.needsSignIn) return null;
+  return <Suspense fallback={null}><FullscreenVideo key={photoAudience(b)} id={id} onClose={onClose} /></Suspense>;
+}
 
 type Props = { id: string; name: string; compact?: boolean; previewOnly?: boolean };
 export function VideoTile(props: Props) {
@@ -21,27 +28,40 @@ function Tile({ id, name, compact, previewOnly }: Props) {
   const b = useBaby(), c = useColors();
   const [frame, setFrame] = useState<VideoThumbnail>();
   const [open, setOpen] = useState(false);
+  const key = JSON.stringify([id, photoAudience(b)]);
   useEffect(() => {
-    if (!b.online) return;
-    let active = true;
-    const lease = b.api.lease();
-    // An album can mount a screenful at once. Release each decoder before starting the next.
-    posterTurn = posterTurn.then(async () => {
-      if (!active || !b.keeps()) return;
+    let active = true, borrowed = borrowVideoPoster(key);
+    setFrame(borrowed?.frame);
+    const generation = posterGeneration;
+    const current = () => active && b.keeps() && generation === posterGeneration;
+    // A screenful of tiles shares one decoder. Check the cache again when this tile's turn comes.
+    if (b.online && !borrowed) posterTurn = posterTurn.then(async () => {
+      if (!current()) return;
+      borrowed = borrowVideoPoster(key);
+      if (borrowed) { setFrame(borrowed.frame); return; }
+      const lease = b.api.lease();
       const { createVideoPlayer } = await import("expo-video");
       const { expiresAt: _, ...source } = await b.api.videoPlayback(id);
-      if (!active || !b.keeps()) return;
+      if (!current()) return;
       const player = createVideoPlayer(null);
+      let generated: VideoThumbnail[] = [];
       try {
         await player.replaceAsync({ ...source, useCaching: false });
-        if (!active) return;
-        const [image] = await player.generateThumbnailsAsync(0, { maxWidth: 512, maxHeight: 512 });
+        if (!current()) return;
+        generated = await player.generateThumbnailsAsync(0, { maxWidth: 512, maxHeight: 512 });
         b.api.assertLease(lease);
-        if (active && b.keeps() && image) setFrame(image);
-      } finally { player.release(); }
+        if (current() && generated.length) {
+          rememberVideoPoster(key, generated.shift()!);
+          borrowed = borrowVideoPoster(key);
+          setFrame(borrowed?.frame);
+        }
+      } finally {
+        generated.forEach(image => image.release());
+        player.release();
+      }
     }).catch(() => { if (active) setFrame(undefined); });
-    return () => { active = false; };
-  }, [b.api, b.online, id]);
+    return () => { active = false; borrowed?.release(); };
+  }, [b.api, b.online, id, key]);
 
   const frameView = <View style={{ flex: 1, backgroundColor: c.placeholder, justifyContent: "center", alignItems: "center" }}>
     {frame && <Image source={frame} cachePolicy="none" contentFit="cover"
@@ -57,6 +77,6 @@ function Tile({ id, name, compact, previewOnly }: Props) {
       onPress={() => setOpen(true)} style={compact ? { flex: 1 } : { width: "100%", aspectRatio: 4 / 3, borderRadius: 14, overflow: "hidden" }}>
       {frameView}
     </PressTarget>
-    {open && <Suspense fallback={null}><FullscreenVideo id={id} onClose={() => setOpen(false)} /></Suspense>}
+    {open && <VideoPlayback id={id} onClose={() => setOpen(false)} />}
   </>;
 }
