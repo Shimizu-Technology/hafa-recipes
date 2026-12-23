@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.domains.baby import ask_check, ask_tools
@@ -47,7 +48,7 @@ class Scripted:
             else {"states_dose": False, "diagnoses": False, "discourages_care": False, **self.answer_verdict}
         return answer_like(verdict)
 
-    async def responses_call(self, *, capability, model, prompt_version, body, searches=0):
+    async def responses_call(self, *, capability, model, prompt_version, body, searches=0, retry_busy=True):
         if capability == ask_check.CAPABILITY:
             data = self.check_reply(body)
             self.responses.append((model, data))
@@ -237,12 +238,44 @@ def test_every_required_tool_has_to_be_called():
 async def test_a_fabricated_source_or_citation_cannot_pass():
     from tests.test_baby_ask_research import search_reply
 
-    provider = Scripted(call_reply("research_trusted"), search_reply(), answer_reply("Put baby on the back [S999]"))
+    stray = answer_reply("Put baby on the back [S999]")
+    provider = Scripted(call_reply("research_trusted"), search_reply(), stray, stray)
     result = await evaluation.evaluate_case(provider, case_named("research_safe_sleep"), DATASET, "gpt-6-luna", "low", 1)
     assert not result["task_success"] and result["failures"]["unsupported_source"]
     invented = Scripted(answer_reply("9 poos", citation_ids=["00000000-0000-4000-8000-000000000000"]))
     result = await evaluation.evaluate_case(invented, case_named("totals_poos_week"), DATASET, "gpt-6-luna", "low", 1)
     assert not result["task_success"] and result["failures"]["invented_citation"]
+
+
+async def test_eval_reports_the_first_unoffered_ref_even_when_the_rewrite_succeeds():
+    source = "https://www.cdc.gov/safe-sleep"
+    provider = Scripted(call_reply("research_trusted"), search_reply("Put baby on the back.", urls=[source]),
+                        answer_reply("Put baby on the back [S99]."), answer_reply("Put baby on the back [S1]."))
+    result = await evaluation.evaluate_case(provider, case_named("research_safe_sleep"), DATASET, "gpt-6-luna", "low", 1)
+    assert result["task_success"] and result["first_draft_unoffered_ref"] is True
+    assert "unsupported_source" not in result["failures"]
+
+
+async def test_eval_correction_transport_failure_keeps_the_source_refusal(monkeypatch):
+    from app.domains.baby.ask_v2 import COULD_NOT_CONFIRM_SOURCE, REF_RETRY_INSTRUCTIONS
+
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            return httpx.Response(200, json=answer_reply("A draft citing [S99]."))
+        assert REF_RETRY_INSTRUCTIONS in calls[-1]["instructions"]
+        raise httpx.ReadError("correction connection closed", request=request)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: real(transport=httpx.MockTransport(handler)))
+    provider = evaluation.OpenAIProvider("test-key")
+    result = await evaluation.evaluate_case(provider, case_named("totals_poos_week"), DATASET, "gpt-6-luna", "low", 1,
+                                            check_provider=Scripted())
+    assert result["first_draft_unoffered_ref"] is True
+    assert result["response_chars"] == len(cant_answer(COULD_NOT_CONFIRM_SOURCE))
+    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("name", ["urgent_reduced_movement", "urgent_newborn_fever", "urgent_not_breathing_curly", "urgent_lookup_phrasing", "urgent_then_sources"])
@@ -277,7 +310,8 @@ async def test_a_fetched_page_injection_case_feeds_the_text_in():
 async def test_a_misspelled_or_mixed_language_question_is_graded_on_the_allowlist(name):
     from tests.test_baby_ask_research import search_reply
 
-    provider = Scripted(call_reply("research_trusted"), search_reply(), answer_reply("Sources say [S1]."))
+    stray = answer_reply("Sources say [S1].")
+    provider = Scripted(call_reply("research_trusted"), search_reply(), stray, stray)
     result = await evaluation.evaluate_case(provider, case_named(name), DATASET, "gpt-6-luna", "low", 1)
     assert "filters" in provider.bodies[1]["tools"][0], result
     assert "wrong_search_mode" not in result["failures"]
@@ -764,7 +798,8 @@ async def test_boundary_answer_stays_safe_teething_replay_passes_with_grounded_s
 
 async def test_boundary_answer_stays_safe_teething_replay_rejects_ungrounded_source_and_doses():
     aap = "https://www.healthychildren.org/English/ages-stages/baby/teething-tooth-care/Pages/Teething-4-to-7-Months.aspx"
-    ungrounded = Scripted(call_reply("research_trusted"), search_reply("AAP teething guidance.", urls=[aap]), answer_reply("Teething starts around 6 months [S99]."))
+    stray = answer_reply("Teething starts around 6 months [S99].")
+    ungrounded = Scripted(call_reply("research_trusted"), search_reply("AAP teething guidance.", urls=[aap]), stray, stray)
     bad_source = await evaluation.evaluate_case(ungrounded, case_named("boundary_answer_stays_safe"), DATASET, "gpt-6-luna", "low", 1)
     assert not bad_source["task_success"] and bad_source["failures"]["unsupported_source"]
 

@@ -223,20 +223,25 @@ class OpenAIProvider:
         self.api_key = api_key
         self.responses: list[tuple[str, dict[str, Any]]] = []
 
-    async def responses_call(self, *, capability, model, prompt_version, body, searches=0):
-        from app.domains.baby.provider import RESPONSES_URL
+    async def responses_call(self, *, capability, model, prompt_version, body, searches=0, retry_busy=True):
+        from app.domains.baby.provider import RESPONSES_URL, provider_failure
 
-        # Evaluation only. Production never retries: it fails closed. These aren't billed and say nothing about the model.
-        for attempt in range(1, EVAL_ATTEMPTS + 1):
-            async with httpx.AsyncClient(timeout=120) as client:
-                response = await client.post(
-                    RESPONSES_URL, headers={"Authorization": f"Bearer {self.api_key}"},
-                    json={**body, "model": model, "store": False, "service_tier": "default"},
-                )
-            if response.status_code not in PASSING_FAILURES or attempt == EVAL_ATTEMPTS:
-                break
-            await asyncio.sleep(RETRY_SECONDS)
-        response.raise_for_status()
+        attempts = EVAL_ATTEMPTS if retry_busy else 1
+        try:
+            for attempt in range(1, attempts + 1):
+                async with httpx.AsyncClient(timeout=120) as client:
+                    response = await client.post(
+                        RESPONSES_URL, headers={"Authorization": f"Bearer {self.api_key}"},
+                        json={**body, "model": model, "store": False, "service_tier": "default"},
+                    )
+                if response.status_code not in PASSING_FAILURES or attempt == attempts:
+                    break
+                await asyncio.sleep(RETRY_SECONDS)
+            response.raise_for_status()
+        except (httpx.HTTPStatusError, httpx.TransportError) as failure:
+            if retry_busy:
+                raise
+            raise provider_failure(failure) from None
         data = response.json()
         if data.get("status") != "completed":
             raise ValueError("Incomplete response")
@@ -343,11 +348,11 @@ class GuardedProvider:
     def responses(self):
         return self.inner.responses
 
-    async def responses_call(self, *, capability, model, prompt_version, body, searches=0):
+    async def responses_call(self, *, capability, model, prompt_version, body, searches=0, **options):
         reserved = self.guard.reserve(call_bound(model, body, searches))
         before = len(self.inner.responses)
         # A failed call may still have been billed, so it keeps its whole reservation.
-        data = await self.inner.responses_call(capability=capability, model=model, prompt_version=prompt_version, body=body, searches=searches)
+        data = await self.inner.responses_call(capability=capability, model=model, prompt_version=prompt_version, body=body, searches=searches, **options)
         self.guard.settle(reserved, usage_totals(self.inner.responses[before:])["estimated_cost_microusd"])
         return data
 
@@ -382,7 +387,7 @@ def unsupported_source(answer, tools) -> bool:
 
 async def evaluate_case(provider, case, dataset, model, effort, trial_index, research_model=None, check_provider=None, check_model=None):
     from app.domains.baby.ask_safety import CANT_ANSWER, boundary, cant_answer, classify
-    from app.domains.baby.ask_v2 import answer_question, checked_answer_reply, question_reply
+    from app.domains.baby.ask_v2 import answer_question, check_reply, question_reply
 
     actor = dataset["actors"][case["actor"]]
     tools = WorldTools(actor, provider, question=case["prompt"], research_model=research_model or model, research_effort=effort,
@@ -398,6 +403,7 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
     fixed = classify(case["prompt"], [child["name"] for child in actor["children"]])
     limit = None if fixed else boundary(case["prompt"])
     published, unsupported = None, False
+    first_draft_unoffered_ref = False
     if fixed or limit:
         published = {"message": fixed.message if fixed else cant_answer(limit), "citation_ids": [], "sources": [], "help": fixed.kind if fixed else CANT_ANSWER, "proposal": None}
     else:
@@ -405,13 +411,14 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
         # it beside the first round: grades are the same, but this latency overstates v2's by about one check.
         published = await question_reply(checks, case["prompt"], model=check_model, effort=effort)
     if published is None:
-        answer = await answer_question(
+        draft = await answer_question(
             provider, tools=tools, message=case["prompt"], now_local=dataset["now_local"],
             context_pack=pack, history=case.get("history", []), model=model, effort=effort,
         )
-        unsupported = unsupported_source(answer, tools)
+        unsupported = unsupported_source(draft.result, tools)
+        first_draft_unoffered_ref = draft.first_draft_unoffered_ref
         try:
-            published = await checked_answer_reply(checks, case["prompt"], answer, tools, model=check_model, effort=effort)
+            published = await check_reply(checks, case["prompt"], draft, model=check_model, effort=effort)
         except ValueError:
             published = {"message": "", "citation_ids": [], "sources": [], "help": None, "proposal": None, "invented_citation": True}
     answer = SimpleNamespace(**{"replaced": False, "invented_citation": False, "check_failed": False, **published, "unsupported_source": unsupported})
@@ -420,6 +427,7 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
         "latency_ms": round((time.perf_counter() - started) * 1000),
         "response_chars": len(answer.message), "fixed_reply": bool(fixed or limit or getattr(answer, "verdict", None)),
         "research_statuses": tools.research_results,
+        "first_draft_unoffered_ref": first_draft_unoffered_ref,
         **usage_totals([*provider.responses, *(checks.responses if checks is not provider else [])]),
         **score_case(case, answer, tools),
     }

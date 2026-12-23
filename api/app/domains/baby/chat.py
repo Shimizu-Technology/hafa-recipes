@@ -1036,13 +1036,13 @@ async def fixed_reply(body, user, db, generation, access, message, help_kind, *,
     return {"conversation_id": conversation_id, **reply}
 
 
-async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False):
+async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
     """One timing line per question, retries included, around the answer itself."""
     with ask_timing.question():
-        return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich)
+        return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich, ref_retry=ref_retry)
 
 
-async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False):
+async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
     # After sign-in and access, and before anything that could say no: the AI being off, a limit, a budget, consent.
     urgent = classify(body.message, await child_names(db, access, user.id))
     if urgent:
@@ -1346,9 +1346,10 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
             if use_v2:
                 from app.domains.baby.ask_tools import AskTools
                 from app.domains.baby.ask_v2 import (
+                    RefRetry,
                     alongside_question_check,
                     answer_question,
-                    checked_answer_reply,
+                    check_reply,
                     question_reply,
                 )
 
@@ -1371,21 +1372,22 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                     with ask_timing.phase("question_check"):
                         return await question_reply(provider, body.message)
 
+                # Keep the correction limit if this request restarts on a new library snapshot.
+                ref_retry = ref_retry if ref_retry is not None else RefRetry()
                 # The question check runs beside the first round, which uses nothing it got back until the check passes.
-                published, result = await alongside_question_check(check, lambda checked: answer_question(
+                published, draft = await alongside_question_check(check, lambda checked: answer_question(
                     provider, tools=tools, message=body.message, history=history,
                     now_local=now().astimezone(zone).isoformat(timespec="minutes"),
-                    context_pack=pack, focus=focus, checked=checked, rich=rich,
+                    context_pack=pack, focus=focus, checked=checked, rich=rich, ref_retry=ref_retry,
                 ))
                 if published:
                     ask_timing.refused("question_check")
                     result, context, displays = AnswerOutput(message=published["message"]), [], {}
                 else:
+                    result = draft.result
                     context, displays = list(tools.citable.values()), tools.displays
                     with ask_timing.phase("answer_check"):
-                        published = await checked_answer_reply(
-                            provider, body.message, result, tools, rich=rich,
-                        )
+                        published = await check_reply(provider, body.message, draft)
                     ask_timing.published_outcome(published, result)
             else:
                 from app.domains.baby import ask_v2
@@ -1520,7 +1522,8 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
             if retries:
                 access = await access_for(db, user.id, client=client, space_id=personal_space_id,
                                           generation=generation, write=True)
-                return await answer_chat(original_body, user, db, generation, client, access, retries=retries - 1, rich=rich)
+                return await answer_chat(original_body, user, db, generation, client, access, retries=retries - 1,
+                                         rich=rich, ref_retry=ref_retry)
             raise HTTPException(409, "Your library changed while answering; please retry") from None
         if isinstance(failure, HTTPException):
             raise failure

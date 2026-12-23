@@ -372,10 +372,13 @@ class BabyProvider:
             notify(reservation)
         return reservation
 
-    async def responses_call(self, *, capability, model, prompt_version, body, searches=0):
-        return await with_retries(capability, lambda: self.responses_attempt(
-            capability=capability, model=model, prompt_version=prompt_version, body=body, searches=searches,
-        ))
+    async def responses_call(self, *, capability, model, prompt_version, body, searches=0, retry_busy=True):
+        async def attempt():
+            return await self.responses_attempt(
+                capability=capability, model=model, prompt_version=prompt_version, body=body, searches=searches,
+            )
+
+        return await (with_retries(capability, attempt) if retry_busy else attempt())
 
     async def responses_attempt(self, *, capability, model, prompt_version, body, searches=0):
         """One Responses request: admitted first, tracked, and never stored by the provider."""

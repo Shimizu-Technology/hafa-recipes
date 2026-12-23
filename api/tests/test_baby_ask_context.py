@@ -1060,7 +1060,7 @@ async def test_answer_chat_excludes_untrusted_history_in_both_ask_v1_and_v2_with
     async def fake_v2_answer(provider, *, tools, message, history, **kwargs):
         captured["v2_history"] = history
         captured["v2_tool_history"] = list(tools.history)
-        return AnswerOutput(message="Fresh v2 reply")
+        return ask_v2.prepare_reply(message, AnswerOutput(message="Fresh v2 reply"), tools)
 
     async def fake_none(*args, **kwargs):
         return None
@@ -1086,7 +1086,7 @@ async def test_answer_chat_excludes_untrusted_history_in_both_ask_v1_and_v2_with
     monkeypatch.setattr(ask_v2, "checked_old_answer_reply", fake_none)
     monkeypatch.setattr(ask_v2, "question_reply", fake_none)
     monkeypatch.setattr(ask_v2, "answer_question", fake_v2_answer)
-    monkeypatch.setattr(ask_v2, "checked_answer_reply", fake_none)
+    monkeypatch.setattr(ask_v2, "check_reply", fake_none)
 
     db = FakeDB()
     req_id = uuid4()

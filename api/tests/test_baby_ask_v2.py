@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 
 from app.domains.baby import ask_check, ask_gate, ask_research, ask_tools, ask_v2, budget, provider
 from app.domains.baby.ask_gate import ASK_CONSENT_VERSION
-from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, cant_answer
+from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, DOSE_REFUSAL, cant_answer
 from app.domains.baby.ask_tools import AskTools
 from app.domains.baby.ask_v2 import RICH_INSTRUCTIONS, effort_for, response_text
 from app.domains.baby.models import BabyAIAdmission, BabyMembership, BabyMessage
@@ -92,6 +92,56 @@ async def test_model_check_replacement_discards_the_rich_draft(baby_api, stub):
     assert stub.checks[-1]["instructions"] == ask_check.ANSWER_PROMPT
     assert response.json()["message"] == cant_answer(DIAGNOSIS_REFUSAL)
     assert "rich_message" not in response.json()
+
+
+@pytest.mark.parametrize(("rewrite", "refusal"), [
+    ("No sleep entries were logged for Juniper.", None),
+    ("Rejected rewrite only [S99].", ask_v2.COULD_NOT_CONFIRM_SOURCE),
+    ("Give 5 mL of Tylenol [S99].", DOSE_REFUSAL),
+], ids=["clean", "unoffered", "unsafe-and-unoffered"])
+async def test_unoffered_ref_retry_sends_and_saves_only_the_checked_reply(baby_api, stub, caplog, rewrite, refusal):
+    await enable(baby_api)
+    rejected = "First draft only. See the earlier source [S99]."
+    expected = cant_answer(refusal) if refusal else rewrite
+    stub.replies = [answered(rejected), answered(rewrite)]
+    path = "/api/v1/baby/chat"
+    headers = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
+    request = {"request_id": str(uuid4()), "message": "What's been going on with Juniper?", "ask_v2": True}
+    client = baby_api.client
+
+    response = await client.post(path, headers=headers, json=request)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/json"
+    answer = response.json()
+    assert answer["message"] == expected
+    assert answer["sources"] == answer["citations"] == [] and "rich_message" not in answer
+    assert len(stub.sent) == 2 and len(stub.checks) == (1 if refusal else 2)
+    assert stub.sent[1]["input"] == stub.sent[0]["input"]
+    assert stub.sent[1]["tool_choice"] == "none"
+    if not refusal:
+        assert json.loads(stub.checks[-1]["input"][0]["content"])["answer"] == rewrite
+
+    replay = await client.post(path, headers=headers, json=request)
+    history = await client.get(f"/api/v1/baby/conversations/{answer['conversation_id']}", headers=headers)
+    assert replay.json()["message"] == history.json()["messages"][-1]["content"] == expected
+    for payload in (response.text, replay.text, history.text):
+        assert "First draft only" not in payload and "[S99]" not in payload
+        if refusal:
+            assert rewrite not in payload
+    assert len(stub.sent) == 2
+    assert '"ref_retry":true' in caplog.text
+    async with baby_api.sessions() as db:
+        for table in (BabyAIAdmission, AIInvocation):
+            assert await db.scalar(select(func.count()).select_from(table).where(table.capability == "baby_ask")) == 2
+
+
+async def test_busy_ref_retry_is_one_provider_attempt(baby_api, stub):
+    await enable(baby_api)
+    stub.replies = [answered("The first draft cites [S99]."), httpx.Response(503), answered("Extra draft.")]
+    response = await ask(baby_api, message="What's been going on with Juniper?")
+    assert response.status_code == 200, response.text
+    assert response.json()["message"] == cant_answer(ask_v2.COULD_NOT_CONFIRM_SOURCE)
+    assert len(stub.sent) == 2 and len(stub.checks) == 1
 
 
 def answered(message="Stub answer", **fields):

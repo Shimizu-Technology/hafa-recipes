@@ -113,7 +113,7 @@ class HaikuProvider:
             client = anthropic.AsyncAnthropic(api_key=api_key, max_retries=0)
         self.client = client
 
-    async def responses_call(self, *, capability, model, prompt_version, body, searches=0):
+    async def responses_call(self, *, capability, model, prompt_version, body, searches=0, retry_busy=True):
         request = request_for(model, body)
         message = (await self.client.messages.create(**request)).model_dump()
         # A paused server tool turn continues by sending its content back, within what was reserved.

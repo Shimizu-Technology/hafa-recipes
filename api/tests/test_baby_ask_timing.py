@@ -25,7 +25,7 @@ FIELDS = {
     "event", "path", "outcome", "total_ms", "attempts", "rounds", "round_ms", "tools", "tool_ms", "model_calls",
     "pre_model_ms", "question_check_ms", "answer_check_ms", "research_ms", "publish_ms",
 }
-OPTIONAL = {"reason", "status", "input_tokens", "cached_tokens", "cached_share"}
+OPTIONAL = {"reason", "status", "input_tokens", "cached_tokens", "cached_share", "ref_retry"}
 
 
 def timing_lines(caplog):
