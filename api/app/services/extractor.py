@@ -916,6 +916,12 @@ class RecipeExtractor:
                 "We could not finish reading this video. Keep the source as a draft, "
                 "then retry or add recipe text or screenshots."
             )
+            if code == "BOT_DETECTION":
+                site = {"youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram"}[platform]
+                message = (
+                    f"{site} is blocking Håfa from reading this video right now. Your link "
+                    "is kept; try again later, or add the recipe text or screenshots."
+                )
             return FullExtractionResult(
                 success=False, error=message, error_code=code,
                 friendly_error=message, thumbnail_url=thumbnail_url,
