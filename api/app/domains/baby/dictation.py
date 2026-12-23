@@ -382,7 +382,12 @@ def require_valid_session(invalidated):
 
 
 async def remove_recording(temporary, fd, deadline):
+    once = threading.Lock()
+
     def remove():
+        # A pool that can't start a thread may still have queued this, and a second close could hit another file's fd.
+        if not once.acquire(blocking=False):
+            return
         try:
             temporary.cleanup()
         except Exception:
@@ -394,7 +399,12 @@ async def remove_recording(temporary, fd, deadline):
     loop = asyncio.get_running_loop()
     # The removal owns the lock even if cancellation or the deadline stops the
     # route from waiting. The periodic sweep cannot remove files ahead of it.
-    removal = loop.run_in_executor(None, remove)
+    try:
+        removal = loop.run_in_executor(None, remove)
+    except RuntimeError:
+        # No thread to be had. Private audio still goes before the response does.
+        remove()
+        return
     await asyncio.wait({removal}, timeout=min(CLEANUP_SECONDS, max(0, deadline - loop.time())))
 
 
@@ -455,6 +465,10 @@ async def dictate_part(request, user, db, invalidated, deadline, provider):
                 await remove_recording(temporary, fd, deadline)
         require_valid_session(invalidated)
         return result
+    except HTTPException:
+        # "Busy, try again" is the wrong answer once she has signed out or withdrawn permission.
+        require_valid_session(invalidated)
+        raise
     except ClientDisconnect:
         raise HTTPException(499, "Client disconnected") from None
     except (BudgetError, SQLAlchemyError, ProviderUnavailable, TimeoutError) as error:

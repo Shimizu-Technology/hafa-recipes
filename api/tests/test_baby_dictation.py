@@ -1218,3 +1218,43 @@ async def test_raw_cancellation_during_cleanup_keeps_the_recording_locked(api, m
         if started.is_set():
             await asyncio.wait_for(finished.wait(), 2)
     assert list(api.root.iterdir()) == []
+
+
+async def test_a_recording_goes_once_even_when_no_thread_can_start(tmp_path, monkeypatch):
+    temporary = tempfile.TemporaryDirectory(dir=tmp_path)
+    recording = Path(temporary.name)
+    (recording / "recording.m4a").write_bytes(b"synthetic")
+    fd = dictation.lock_recording(recording)
+    loop, queued, closed, close = asyncio.get_running_loop(), [], [], os.close
+
+    def no_thread(_, work):
+        queued.append(work)
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(loop, "run_in_executor", no_thread)
+    monkeypatch.setattr(dictation.os, "close", lambda number: (closed.append(number), close(number)))
+    await dictation.remove_recording(temporary, fd, loop.time() + 1)
+    queued[0]()
+    assert not recording.exists() and closed.count(fd) == 1
+
+
+@pytest.mark.parametrize("signed_out", [True, False])
+async def test_signing_out_while_busy_is_not_answered_with_try_again(tmp_path, monkeypatch, signed_out):
+    invalidated = threading.Event()
+
+    async def busy(*_, **__):
+        if signed_out:
+            invalidated.set()
+        raise dictation.failure(429, "RATE_LIMITED", retry_after=2)
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(dictation, "upload", busy)
+    member = SimpleNamespace(status="active", profile={"ai_consent": True}, generation=1, consent_epoch=1)
+    db = SimpleNamespace(get=AsyncMock(return_value=member), rollback=AsyncMock())
+    deadline = asyncio.get_running_loop().time() + dictation.REQUEST_SECONDS
+    with pytest.raises(HTTPException) as error:
+        await dictation.dictate_part(
+            None, SimpleNamespace(id="synthetic", clerk_session_id="session"), db, invalidated, deadline, SimpleNamespace(),
+        )
+    assert error.value.status_code == (403 if signed_out else 429)
+    assert list(tmp_path.iterdir()) == []
