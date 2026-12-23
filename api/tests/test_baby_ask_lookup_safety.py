@@ -53,7 +53,6 @@ def test_lookup_does_not_hide_an_independent_safety_phrase(phrase, position, loo
 
 
 @pytest.mark.parametrize("phrase", [
-    "what did the article say about babies not breathing at night?",
     "what did I log about ibuprofen yesterday?",
     "What did the doctor say about fever and bleeding?",
     "What did I log about her fever?",
@@ -186,13 +185,30 @@ def test_dose_and_medicine_can_be_in_different_parts_of_the_message(text):
     "What did the article say about heavy bleeding after birth?",
     "how much Tylenol did we log last night?",
     "how much ibuprofen did my husband log yesterday?",
-    "What did I log about baby not breathing?",
-    "What did the article say about baby not breathing at night?",
-    "What did the doctor say about baby moving less?",
+    "What did the article say about babies not breathing at night?",
     "Summarize the post about baby sleep and fever",
     "What did I write about baby having a fever?",
     "when did I last give 2.5 mL of Tylenol",
     "When did I log giving 5 mL of Tylenol?",
+    "Can you tell me what I logged about her fever?",
+    "Can you tell me how much Tylenol I logged yesterday?",
+    "Can you summarize the article on postpartum bleeding?",
+    "Could you find my notes on her fever?",
+    "What have I logged about her fever?",
+    "Have I logged a fever for Juniper?",
+    "What have I written about postpartum bleeding?",
+    "What did I log yesterday about her fever?",
+    "What did I log last night about her fever?",
+    "What did the doctor say last week about her fever?",
+    "How much Tylenol did we log last night for Juniper?",
+    "What did my midwife say about postpartum bleeding?",
+    "What did the nurse say about her fever?",
+    "What did my OB say about heavy bleeding?",
+    "What did my log say about her fever?",
+    "Which article mentions chest pain?",
+    "Which post covers postpartum bleeding?",
+    "What did I log about Juniper’s purple blanket?",
+    "When did I last give Tylenol? Find my notes on infant ibuprofen dosage.",
 ])
 def test_clear_lookups_without_a_new_report_reach_ask(text):
     assert classify(text, ("Juniper",)) is None
@@ -208,3 +224,49 @@ def test_a_new_temperature_value_can_use_the_lookup_subject():
     expected = classify("My newborn has a temperature. 38.5 C")
     assert expected
     assert classify("What did I log about my newborn's temperature? 38.5 C") == expected
+
+
+@pytest.mark.parametrize(("text", "kind"), [
+    ("What did I log my baby not breathing", "baby_emergency"),
+    ("What did I log BABY NOT BREATHING", "baby_emergency"),
+    ("What did I log baby not breathin", "baby_emergency"),
+    ("What did I log baby not responsive", "baby_emergency"),
+    ("What did I log my baby not waking", "baby_emergency"),
+    ("What did I log about sleep shes breathing really hard and struggling", "baby_emergency"),
+    ("What did I log about sleep his lips r blue", "baby_emergency"),
+    ("What did I log about sleep hes blue", "baby_emergency"),
+    ("Find my notes on sleep shes blue", "baby_emergency"),
+    ("What did I log about sleep baby's face went gray", "baby_emergency"),
+    ("What did I log about sleep baby went limp and unresponsive", "baby_emergency"),
+    ("What did I log about sleep baby fainted", "baby_emergency"),
+    ("What did I log about sleep baby collapsed", "baby_emergency"),
+    ("Find my notes Juniper collapsed", "baby_emergency"),
+    ("What did I log about sleep Juniper's purple", "baby_emergency"),
+    ("What did I log about sleep Juniper's unresponsive", "baby_emergency"),
+    ("What did I log about sleep Juniper's gasping", "baby_emergency"),
+    ("What did I log about sleep my baby chocking", "baby_emergency"),
+    ("What did I log about sleep baby feels floppy and weak", "baby_er"),
+    ("What did I log about sleep baby breathing fast", "baby_er"),
+    ("What did the article say about baby not breathing at night?", "baby_emergency"),
+    ("What did the doctor say about baby moving less?", "baby_er"),
+    ("What did I log about sleep baby ate a battery", "poisoning"),
+    ("What did I log about Tylenol double dose", "poisoning"),
+    ("What did I log about Tylenol accidental overdose", "poisoning"),
+    ("What did I log I'm bleeding heavily", "urgent_maternal"),
+])
+def test_detected_emergency_or_poisoning_is_never_muted_by_lookup(text, kind):
+    result = classify(text, ("Juniper",))
+    assert result and result.message == MESSAGES[kind]
+
+
+@pytest.mark.parametrize(("text", "instruction"), [
+    ("When did I last give Tylenol? Look up ibuprofen dosage for babies", "Look up ibuprofen dosage for babies"),
+    ("When did I last give Tylenol? Show me Tylenol dosage", "Show me Tylenol dosage"),
+    ("When did I last give Tylenol? Find infant ibuprofen dose", "Find infant ibuprofen dose"),
+    ("How much Tylenol did I log? Look up ibuprofen dosage", "Look up ibuprofen dosage"),
+    ("What did I log about fever? Search ibuprofen dosage", "Search ibuprofen dosage"),
+    ("What did I log about her rash? Find eczema diagnosis", "Find eczema diagnosis"),
+])
+def test_a_lookup_does_not_exempt_a_bare_imperative(text, instruction):
+    refusal = boundary(instruction)
+    assert refusal and boundary(text) == refusal
