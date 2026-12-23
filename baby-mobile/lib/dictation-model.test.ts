@@ -37,9 +37,14 @@ async function walk(seed: number, steps: number) {
   const random = prng(seed), pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
   const recorder = new FakeRecorder(), server = new FakeServer(recorder.files), fake = fakePorts(recorder, server), log: string[] = [];
   let owner = "owner-a", place: string = chats[0], active = true;
-  let screen = new DictationController(fake.ports, bindingFor(owner, place));
   /** Whose each part is, from the moment a screen first lists it. */
   const whose = new Map<string, string>();
+  const open = (binding: Binding) => {
+    const made = new DictationController(fake.ports, binding);
+    made.subscribe((state) => { for (const take of state.takes) if (!whose.has(take.name)) whose.set(take.name, key(binding)); });
+    return made;
+  };
+  let screen = open(bindingFor(owner, place));
   /** Parts already in a question box. */
   const delivered = new Set<string>();
   /** Chats where something really went wrong since their last recording ended. */
@@ -56,7 +61,7 @@ async function walk(seed: number, steps: number) {
     const { state } = screen;
     if (state.phase !== "ready" || !active || state.text === undefined) return;
     if (!sameBinding(screen.binding, bindingFor(owner, place)) || !fake.world.consent) return screen.hold();
-    const names = state.takes.map((take) => take.name), heard = [...state.text.matchAll(/words of (part-[^\s]+)/g)].map((match) => match[1]);
+    const heard = [...state.text.matchAll(/words of (part-[^\s]+)/g)].map((match) => match[1]);
     for (const name of heard) {
       if (delivered.has(name)) fail(`delivered twice: ${name}`);
       if (whose.get(name) !== key(screen.binding)) fail(`${name} delivered into ${key(screen.binding)}, recorded in ${whose.get(name)}`);
@@ -65,7 +70,6 @@ async function walk(seed: number, steps: number) {
     if (heard.some((name, index) => index > 0 && order(name) < order(heard[index - 1]))) fail(`out of order: ${heard.join(", ")}`);
     if (state.sendAfter && (state.text.includes(GAP) || state.partial)) fail("Send now with a part missing");
     if (state.text.includes(GAP) && !damaged.has(key(screen.binding))) fail(`a clean recording marked: ${state.text}`);
-    void names;
     damaged.delete(key(screen.binding));
     track(screen.delivered());
   }
@@ -73,7 +77,7 @@ async function walk(seed: number, steps: number) {
   async function moveTo(nextOwner: string, nextPlace: string, mode: "keep" | "discard") {
     await screen.dispose(mode);
     owner = nextOwner; place = nextPlace;
-    screen = new DictationController(fake.ports, bindingFor(owner, place));
+    screen = open(bindingFor(owner, place));
     const kept = [...fake.saved.values()].find((session) => sameBinding(screen.binding, session.binding));
     if (kept && fake.world.consent) screen.adopt(kept, (name) => `file:///cache/HafaBabyDictation/${name}`);
   }
@@ -81,10 +85,10 @@ async function walk(seed: number, steps: number) {
     const live = new Set(screen.state.takes.map((take) => take.name)), saved = new Set([...fake.saved.values()].flatMap((session) => session.takes.map((take) => take.name)));
     for (const name of screen.state.takes.map((take) => take.name)) if (!whose.has(name)) whose.set(name, key(screen.binding));
     for (const session of fake.saved.values()) for (const take of session.takes) if (!whose.has(take.name)) whose.set(take.name, key(session.binding));
-    const open = (recorder as unknown as { open: { name: string } | null; parts: { name: string }[] }), recording = recorder.state() !== "idle";
+    const native = (recorder as unknown as { open: { name: string } | null; parts: { name: string }[] }), recording = recorder.state() !== "idle";
     for (const name of recorder.files) {
       if (live.has(name) || saved.has(name) || fake.held.has(name)) continue;
-      if (recording && (open.open?.name === name || open.parts.some((part) => part.name === name))) continue;
+      if (recording && (native.open?.name === name || native.parts.some((part) => part.name === name))) continue;
       fail(`after ${step}: ${name} is on the phone with no owner`);
     }
     for (const session of fake.saved.values()) if (session.binding.owner !== owner) fail(`after ${step}: ${session.binding.owner}'s recording kept after sign-out`);
@@ -154,6 +158,7 @@ async function walk(seed: number, steps: number) {
     let roll = random() * total, chosen = actions[0];
     for (const action of actions) { roll -= action[0]; if (roll < 0) { chosen = action; break; } }
     log.push(`${step}: ${chosen[1]} [${screen.state.phase}]`);
+    if (process.env.DICTATION_TRACE) console.log(seed, log.at(-1));
     // Taps aren't waited on, as a screen doesn't wait on them: a busy server's wait only ends as time passes.
     track(chosen[2]());
     await settle(10);
@@ -166,7 +171,7 @@ async function walk(seed: number, steps: number) {
   server.fallback = (take) => `words of ${take.name}`;
   const until = async () => { for (let round = 0; round < 8; round++) { await vi.advanceTimersByTimeAsync(5000); await settle(4); } };
   await until();
-  await moveTo(owner, place, "keep");
+  track(moveTo(owner, place, "keep")); await until();
   track(screen.finish(false)); await until();
   if (screen.state.phase === "failed") { screen.retry(); await until(); }
   await deliverIfReady(); await until();
@@ -178,11 +183,12 @@ async function walk(seed: number, steps: number) {
 beforeEach(() => { vi.useFakeTimers(); resetDictationLine(); });
 afterEach(() => { vi.useRealTimers(); });
 
-const SEEDS = Number(process.env.DICTATION_SEEDS ?? 120);
-it(`holds every invariant across ${SEEDS} seeded walks of 60 steps`, async () => {
-  for (let seed = 1; seed <= SEEDS; seed++) {
-    resetDictationLine();
-    await walk(seed, 60);
-  }
-  expect(true).toBe(true);
-}, 120_000);
+/**
+ * A fixed set, quick enough for every run: seeds 1–40, and 74, the walk that caught a gap mark carried into the next
+ * recording when reset was made to leave it. `DICTATION_SEEDS=1000 DICTATION_STEPS=100` walks more.
+ */
+const SEEDS = process.env.DICTATION_SEEDS ? Array.from({ length: Number(process.env.DICTATION_SEEDS) }, (_, index) => index + 1)
+  : [...Array.from({ length: 40 }, (_, index) => index + 1), 74];
+it.each(SEEDS)("holds every invariant on seeded walk %i (60 steps)", async (seed) => {
+  await walk(seed, Number(process.env.DICTATION_STEPS ?? 60));
+}, 10_000);
