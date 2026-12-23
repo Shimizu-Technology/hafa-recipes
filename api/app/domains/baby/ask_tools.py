@@ -51,7 +51,7 @@ from app.domains.baby.queries import (
     records_query,
     row_scope,
 )
-from app.domains.baby.schemas import DomainModel, ask_json_size
+from app.domains.baby.schemas import DomainModel
 from app.domains.baby.stats import (
     care_stats,
     custom_days,
@@ -64,6 +64,8 @@ NOT_AVAILABLE = "not_available_for_this_question"
 NOT_THIS_CHILD = "only_the_chosen_child"
 MAX_CALLS_PER_ROUND = 8
 RESULT_CHARS = 30_000
+RESULT_BYTES = 30_000
+MIN_TOOL_BYTES = 128
 QUESTION_TOOL_BYTES = 120_000
 BRIEF_EXCERPT, FULL_EXCERPT = 1500, 7000
 LIST_LIMIT, DAY_LIMIT, EVENT_LIMIT = 12, 60, 60
@@ -311,6 +313,28 @@ def tool_fields(may_use_tools, forced, permissions):
     }
 
 
+def wire_bytes(value):
+    """Use the same UTF-8 JSON envelope the provider's admission measures."""
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+def trim_tool_output(item, allowance):
+    if wire_bytes(item) <= allowance:
+        return item
+    text = item["output"]
+    low, high = 1, min(len(text), max(0, allowance))
+    best = json.dumps({"error": "tool_output_budget"})
+    while low <= high:
+        end = (low + high) // 2
+        clipped = json.dumps({"untrusted_data": {"excerpt": text[:end], "truncated": True}}, ensure_ascii=False)
+        if wire_bytes({**item, "output": clipped}) <= allowance:
+            best = clipped
+            low = end + 1
+        else:
+            high = end - 1
+    return {**item, "output": best}
+
+
 class AskTools:
     """One question's reads. ``tracked`` and ``citable`` are what the final recheck and citations use."""
 
@@ -332,8 +356,7 @@ class AskTools:
         self.read_texts, self.names = [], set()
         self.web_sources, self.research_failed = [], False
         self.history, self.searched = list(history), None
-        # Leave room under the ledger's short-context bound for schemas, instructions, and other framing.
-        self.tool_bytes = min(QUESTION_TOOL_BYTES, 215_000 - ask_json_size({"q": question, "h": self.history}))
+        self.tool_bytes = QUESTION_TOOL_BYTES
         self.search_query, self.search_frozen = None, False
         self.found_by_log_search = set()  # What search_logs returned: all a question about notes may open of a log.
         self.forced_tools = ["research_trusted"] if must_research_first(question) else []
@@ -388,7 +411,7 @@ class AskTools:
 
         outputs = []
         for index, call in enumerate(calls):
-            if index >= MAX_CALLS_PER_ROUND or self.read_bytes >= self.tool_bytes:
+            if index >= MAX_CALLS_PER_ROUND or self.tool_bytes - self.read_bytes < MIN_TOOL_BYTES:
                 outputs.append(self.output(call, unavailable("too_many_tool_calls")))
                 continue
             # A fresh look for each read: what was allowed a moment ago may not be now.
@@ -436,10 +459,11 @@ class AskTools:
                 self.read_texts.extend(strings_in(cleaned))
             result = cleaned
         text = json.dumps({"untrusted_data": result}, ensure_ascii=False, default=str)
-        if len(text) > RESULT_CHARS:
-            text = json.dumps({"error": "result_too_large"})
-        self.read_bytes += len(json.dumps(text, ensure_ascii=False).encode("utf-8"))
-        return {"type": "function_call_output", "call_id": call["call_id"], "output": text}
+        item = {"type": "function_call_output", "call_id": call["call_id"], "output": text}
+        # Even an exhausted read budget needs a small response for every call ID.
+        item = trim_tool_output(item, min(RESULT_BYTES, max(MIN_TOOL_BYTES, self.tool_bytes - self.read_bytes)))
+        self.read_bytes += wire_bytes(item)
+        return item
 
 
 def without_saved_refs(value):

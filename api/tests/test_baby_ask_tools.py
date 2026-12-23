@@ -468,9 +468,10 @@ async def test_tool_limits_bound_what_one_round_can_read(baby_api, monkeypatch):
     tools = make_tools()
     await with_this_persons_space(baby_api, tools)
     output = await tools.run([{"call_id": str(index), "name": "review_large", "arguments": "{}"} for index in range(20)], None)
-    assert len(calls) == 8 and len(output) == 20
-    assert all(len(item["output"]) <= 30_000 for item in output)
-    assert json.loads(output[0]["output"]) == {"error": "result_too_large"}
+    assert len(calls) == 4 and len(output) == 20
+    assert all(len(item["output"].encode()) <= 30_000 for item in output)
+    assert json.loads(output[0]["output"])["untrusted_data"]["truncated"] is True
+    assert json.loads(output[-1]["output"]) == {"untrusted_data": {"error": "too_many_tool_calls"}}
 
 
 # Ordinary ways of asking about medicine and notes keep the private read they need.

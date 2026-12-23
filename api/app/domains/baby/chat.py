@@ -141,22 +141,50 @@ def is_trusted_history_message(item) -> bool:
     return False
 
 
+HISTORY_CUT = "\n[Earlier message shortened]\n"
+
+
+def history_cost(turn):
+    return ask_json_size(turn) + 4
+
+
+def shorten_history_turn(turn, available):
+    message = turn["message"]
+    low, high = 1, len(message) // 2
+    shortened = None
+    while low <= high:
+        kept = (low + high) // 2
+        candidate = {**turn, "message": message[:kept] + HISTORY_CUT + message[-kept:]}
+        if history_cost(candidate) <= available:
+            shortened = candidate
+            low = kept + 1
+        else:
+            high = kept - 1
+    return shortened
+
+
 def model_history(history_rows, *, question="") -> list[dict[str, str]]:
-    """Keep the newest trusted turns whole within the shared question and history envelope."""
+    """Keep the latest reply and fit older trusted turns within the conversation envelope."""
     remaining = min(140_000, 165_000 - ask_json_size(question))
     turns = [{"role": item.role, "message": (item.content or {}).get("message", "")}
              for item in history_rows if is_trusted_history_message(item)]
-    costs = [ask_json_size(turn) + 4 for turn in turns]
-    latest = next((i for i, turn in enumerate(turns) if turn["role"] == "user"), None)
-    # If a large answer would displace the question it answered, keep that question.
-    if latest is not None and costs[latest] <= remaining < sum(costs[:latest + 1]):
-        turns, costs = turns[latest:], costs[latest:]
+    reply = next((index for index, turn in enumerate(turns) if turn["role"] == "assistant"), len(turns))
+    reply_cost = min(history_cost(turns[reply]), remaining) if reply < len(turns) else 0
+    latest_question = next((index for index, turn in enumerate(turns) if turn["role"] == "user"), None)
     kept = []
-    for turn, cost in zip(turns, costs, strict=True):
-        if cost > remaining:
-            break
+    for index, turn in enumerate(turns):
+        available = remaining - (reply_cost if index < reply else 0)
+        if history_cost(turn) > available:
+            if index in {reply, latest_question}:
+                turn = shorten_history_turn(turn, available)
+            else:
+                turn = None
+            if turn is None:
+                if index < reply:
+                    continue
+                break
         kept.append(turn)
-        remaining -= cost
+        remaining -= history_cost(turn)
     return list(reversed(kept))
 
 
@@ -1056,8 +1084,16 @@ async def fixed_reply(body, user, db, generation, access, message, help_kind, *,
 
 async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
     """One timing line per question, retries included, around the answer itself."""
+    from app.domains.baby.ask_safety import REQUEST_QUESTION, question_safety
+
     with ask_timing.question():
-        return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich, ref_retry=ref_retry)
+        facts = (await asyncio.to_thread(question_safety, body.message) if len(body.message) > ASK_SHORT_QUESTION_CHARS
+                 else question_safety(body.message))
+        token = REQUEST_QUESTION.set(facts)
+        try:
+            return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich, ref_retry=ref_retry)
+        finally:
+            REQUEST_QUESTION.reset(token)
 
 
 async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):

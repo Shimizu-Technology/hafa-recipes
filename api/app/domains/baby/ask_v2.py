@@ -274,6 +274,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         answer_checks,
         cant_answer,
         normalized,
+        output_safety,
         unsafe_output,
     )
 
@@ -337,9 +338,11 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         ))
     logged_medicine = any(identifier in tools.logged for identifier in citations)
 
+    prepared = output_safety(question, names, feeding_evidence)
+
     def floor(view, *, check_dose=True, movement_fragments=()):
         refusal = unsafe_output(question, view, child_names=names, feeding_evidence=feeding_evidence,
-                                check_dose=check_dose, movement_fragments=movement_fragments)
+                                check_dose=check_dose, movement_fragments=movement_fragments, prepared=prepared)
         # Beside a medicine log it cites, an amount in the draft is that dose.
         return refusal or (DOSE_REFUSAL if logged_medicine and LIQUID_AMOUNT.search(view) else None)
 
@@ -409,6 +412,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         return empty_answer()
     message, help_kind, extra = answer_checks(
         question, result.model_copy(update={"message": message}), child_names=names, feeding_evidence=feeding_evidence,
+        prepared=prepared,
     )
     if tools.research_failed and not sources:
         message = f"{message}\n\n{UNAVAILABLE_NOTICE}"
@@ -477,7 +481,7 @@ async def question_reply(provider, question, *, model=None, effort=None):
         return fixed_answer(MESSAGES[verdict.urgent], verdict.urgent, verdict=verdict.model_dump())
     if verdict.asks_dose or verdict.asks_diagnosis:
         return fixed_answer(cant_answer(DOSE_REFUSAL if verdict.asks_dose else DIAGNOSIS_REFUSAL), CANT_ANSWER, verdict=verdict.model_dump())
-    if len(question) > ASK_SHORT_QUESTION_CHARS and (limit := boundary(question)):
+    if len(question) > ASK_SHORT_QUESTION_CHARS and (limit := await asyncio.to_thread(boundary, question)):
         return fixed_answer(cant_answer(limit), CANT_ANSWER, verdict=verdict.model_dump())
     return None
 
@@ -612,6 +616,7 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
         MESSAGES,
         answer_checks,
         cant_answer,
+        output_safety,
         unsafe_output,
     )
 
@@ -626,19 +631,27 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
     plain = plain_fallback(draft, prepared)
     settled_prop = settled_proposal(result.proposal)
     settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
-    refusal = unsafe_output(question, written, child_names=child_names)
+    long = len(question) > ASK_SHORT_QUESTION_CHARS
+    prepared = await asyncio.to_thread(output_safety, question, child_names) if long else output_safety(question, child_names)
+
+    async def floor(view):
+        if long:
+            return await asyncio.to_thread(unsafe_output, question, view, child_names=child_names, prepared=prepared)
+        return unsafe_output(question, view, child_names=child_names, prepared=prepared)
+
+    refusal = await floor(written)
     if not refusal and draft != result.message:
         original_written = "\n".join([result.message, *strings_in(result.proposal or {})])
-        refusal = unsafe_output(question, original_written, child_names=child_names)
+        refusal = await floor(original_written)
     if not refusal and settled_written != written:
-        refusal = unsafe_output(question, settled_written, child_names=child_names)
+        refusal = await floor(settled_written)
     if not refusal and plain is not None:
         settled_message = plain
         settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
-        refusal = unsafe_output(question, settled_written, child_names=child_names)
+        refusal = await floor(settled_written)
     if not refusal:
         refusal = strongest_refusal({
-            unsafe_output(question, view, child_names=child_names)
+            await floor(view)
             for view in dict.fromkeys((*safety_markup_views(written), *safety_markup_views(settled_written)))
         })
         if not refusal and plain is not None and not any(char.isalnum() for char in settled_message):
@@ -652,9 +665,13 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
             refusal = DOSE_REFUSAL if verdict.states_dose else DIAGNOSIS_REFUSAL
     if refusal:
         return fixed_answer(settled_links(cant_answer(refusal), ()), CANT_ANSWER, replaced=True)
-    message, kind, sources = answer_checks(
-        question, result.model_copy(update={"message": settled_message}), child_names=child_names
-    )
+    checked = result.model_copy(update={"message": settled_message})
+    if long:
+        message, kind, sources = await asyncio.to_thread(
+            answer_checks, question, checked, child_names=child_names, prepared=prepared,
+        )
+    else:
+        message, kind, sources = answer_checks(question, checked, child_names=child_names, prepared=prepared)
     message = settled_links(message, ())
     if kind or message != result.message or sources or settled_prop != result.proposal:
         return fixed_answer(message, kind, sources=sources, citation_ids=result.citation_ids, proposal=settled_prop)
@@ -723,7 +740,10 @@ async def check_reply(provider, question, reply, *, model=None, effort=None):
 
 
 async def checked_answer_reply(provider, question, result, tools, *, model=None, effort=None, child_names=None, rich=False):
-    reply = prepare_reply(question, result, tools, child_names=child_names, rich=rich)
+    if len(question) > ASK_SHORT_QUESTION_CHARS:
+        reply = await asyncio.to_thread(prepare_reply, question, result, tools, child_names=child_names, rich=rich)
+    else:
+        reply = prepare_reply(question, result, tools, child_names=child_names, rich=rich)
     return await check_reply(provider, question, reply, model=model, effort=effort)
 
 
@@ -783,6 +803,36 @@ def response_text(data):
     return "".join(texts)
 
 
+def fit_tool_context(model, body, initial, exchanges):
+    """Keep each tool call paired with its output within the priced wire envelope."""
+    from app.domains.baby.ask_tools import trim_tool_output, wire_bytes
+
+    def remaining():
+        body["input"] = [*initial, *(item for exchange in exchanges for item in exchange)]
+        return LONG_CONTEXT_TOKENS - FRAMING_TOKENS - wire_bytes(baby_provider.responses_request_body(model, body))
+
+    room = remaining()
+    if room >= 0:
+        return body
+    for exchange in exchanges:
+        for index, item in enumerate(exchange):
+            if item.get("type") != "function_call_output":
+                continue
+            old = wire_bytes(item)
+            trimmed = trim_tool_output(item, old + room)
+            exchange[index] = trimmed
+            room += old - wire_bytes(trimmed)
+            if room >= 0:
+                remaining()
+                return body
+    # Opaque reasoning and function arguments also consume the envelope. An old
+    # exchange can be omitted as a unit, including its reasoning and every output.
+    while exchanges and remaining() < 0:
+        exchanges.pop(0)
+    remaining()
+    return body
+
+
 async def answer_question(provider, *, tools, message, now_local, context_pack, history, focus=None, model=None, effort=None,
                           checked=None, rich=False, ref_retry=None):
     """Prepare a reply within the round budget, including one source-ref correction if a round is left.
@@ -795,9 +845,10 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
     model = model or settings.baby_ask_model
     effort = effort or settings.baby_ask_reasoning_effort
     count = QuestionBudget()
-    items = question_input(
+    initial = question_input(
         message=message, now_local=now_local, context_pack=context_pack, history=history, focus=focus
     )
+    exchanges = []
     instructions = BASE_INSTRUCTIONS + (RICH_INSTRUCTIONS if rich else "")
     ref_retry = ref_retry if ref_retry is not None else RefRetry()
     ref_fallback = None
@@ -821,26 +872,32 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             ref_retry.attempted = True
             ask_timing.ref_retry()
         options = {"retry_busy": False} if correction else {}
+        body = {
+            "instructions": tools.instructions(instructions + correction),
+            "max_output_tokens": MAX_OUTPUT_TOKENS,
+            "reasoning": {"effort": effort_for(model, effort)},
+            "include": ["reasoning.encrypted_content"],
+            "text": {"format": ANSWER_FORMAT},
+            **tools.request_fields(may_use_tools),
+        }
+        if len(message) > ASK_SHORT_QUESTION_CHARS:
+            body = await asyncio.to_thread(fit_tool_context, model, body, initial, exchanges)
+        else:
+            body = fit_tool_context(model, body, initial, exchanges)
         with ask_timing.model_round():
             return await provider.responses_call(
                 capability="baby_ask",
                 model=model,
                 prompt_version=f"{PROMPT_VERSION}-{RICH_ANSWER_FORMAT}" if rich else PROMPT_VERSION,
-                body={
-                    "instructions": tools.instructions(instructions + correction),
-                    "input": items,
-                    "max_output_tokens": MAX_OUTPUT_TOKENS,
-                    "reasoning": {"effort": effort_for(model, effort)},
-                    "include": ["reasoning.encrypted_content"],
-                    "text": {"format": ANSWER_FORMAT},
-                    **tools.request_fields(may_use_tools),
-                },
+                body=body,
                 **options,
             )
 
-    def prepare(data):
+    async def prepare(data):
         answer = AnswerOutput.model_validate_json(response_text(data))
         answer = answer.model_copy(update={"proposal": without_nulls(answer.proposal)})
+        if len(message) > ASK_SHORT_QUESTION_CHARS:
+            return await asyncio.to_thread(prepare_reply, message, answer, tools, rich=rich, review_unoffered=True)
         return prepare_reply(message, answer, tools, rich=rich, review_unoffered=True)
 
     async def rounds():
@@ -856,10 +913,9 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             if not may_use_tools:
                 raise ValueError("Tools requested after the final round")
             # Stateless: what the model produced goes back with what the tools found.
-            items.extend(data["output"])
-            items.extend(await tools.run(calls, count))
+            exchanges.append([*data["output"], *await tools.run(calls, count)])
 
-        first = prepare(data)
+        first = await prepare(data)
         if not first.published.get("unoffered_ref") or ref_retry.attempted:
             return first
         ref_fallback = first
@@ -869,7 +925,7 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             data = await model_round(False, REF_RETRY_INSTRUCTIONS)
             if any(item.get("type") == "function_call" for item in data.get("output", [])):
                 return first
-            retry = prepare(data)
+            retry = await prepare(data)
         except (baby_provider.ProviderUnavailable, BudgetError, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
             return first
         if retry.published.get("unconfirmed"):
