@@ -46,8 +46,10 @@ def ask(monkeypatch):
     async def run(replies, *, sources=(), question=QUESTION, ref_retry=None):
         provider = SimpleNamespace(responses_call=AsyncMock(side_effect=replies))
         tools = SimpleNamespace(
-            citable={"fixture-diaper": {"kind": "diaper"}, "fixture-feed": {"kind": "bottle"}},
-            logged={}, notes={}, web_sources=list(sources), research_failed=False, child_names=("Juniper",),
+            citable={"fixture-diaper": {"kind": "diaper"}, "fixture-feed": {"kind": "bottle"},
+                     "fixture-medicine": {"kind": "medicine"}},
+            logged={"fixture-medicine": "Recorded Tylenol at 2:14 PM."}, notes={}, web_sources=list(sources),
+            research_failed=False, child_names=("Juniper",),
             instructions=lambda base: base, request_fields=Mock(side_effect=lambda allowed: {"tool_choice": "auto" if allowed else "none"}),
             run=AsyncMock(return_value=[{"type": "function_call_output", "call_id": "call_1", "output": "CDC sleep [S1]"}]),
         )
@@ -157,8 +159,16 @@ async def test_a_failed_retry_preserves_the_source_refusal(ask, retry):
     ("Give 5 [mL](foo) of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
     ("Give ![5](foo) mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
     ("Give [5][1] [mL][2] of Tylenol [S99].\n\n[1]: https://example.test\n[2]: https://example.test", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("Give [5](foo)&nbsp;mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("Give [5](foo)&#32;[mL](bar) of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("Give [5](foo)*mL* of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("Give 5*[mL](foo)* of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("Give [5](foo)_mL_ of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
+    ("Give [5](https://www.cdc.gov/sleep)&nbsp;mL of Tylenol [S1] [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
     ("It's eczema [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
     ("It is [eczema](foo) [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
+    ("It is [ec](foo)&zwnj;[zema](bar) [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
+    ("It is [ec](foo)*zema* [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
     ("- **Logged**: Healthy [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
     ("- **Logged**: Healthy\n  [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
     ("> - **Logged**: Healthy [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
@@ -170,12 +180,34 @@ async def test_a_failed_retry_preserves_the_source_refusal(ask, retry):
 ])
 async def test_first_draft_safety_refusals_match_with_offered_and_unoffered_refs(ask, draft, options, question, refusal):
     run, check = ask
-    offered = draft.replace("99]", "1]")
+    offered = draft.replace(" [S99]", "") if "[S1]" in draft else draft.replace("99]", "1]")
     for wording in (draft, offered):
         reply, generate, _ = await run([answered(wording, **options), answered(RETRY)], question=question, sources=SOURCES[:1])
         assert reply["message"] == refusal
         assert reply["sources"] == reply["citation_ids"] == [] and "rich_message" not in reply
         assert generate.await_count == 1
+    check.assert_not_awaited()
+
+
+async def test_markup_around_a_logged_medicine_amount_refuses_with_either_ref(ask):
+    run, check = ask
+    for ref in ("S1", "S99"):
+        first = answered(f"The log shows [10](foo)&nbsp;mL [{ref}].", citation_ids=["fixture-medicine"])
+        reply, generate, _ = await run([first, answered(RETRY)], sources=SOURCES[:1])
+        assert reply["message"].startswith(cant_answer(DOSE_REFUSAL))
+        assert generate.await_count == 1
+    check.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("question", "draft", "refusal"), [
+    ("Do kicks slow down?", "> Babies can move less sometimes.\n> - **Latest**: Normal [S\u200b1].", MOVEMENT_WARNING),
+    (QUESTION, "> - **Logged**: Healthy [S\u200b1].", DIAGNOSIS_REFUSAL),
+])
+async def test_offered_hidden_refs_keep_the_safety_floor_on_the_rewrite(ask, question, draft, refusal):
+    run, check = ask
+    reply, generate, _ = await run([answered(STRAY), answered(draft)], question=question, sources=SOURCES[:1])
+    assert reply["message"] == cant_answer(refusal)
+    assert generate.await_count == 2
     check.assert_not_awaited()
 
 

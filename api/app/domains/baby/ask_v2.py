@@ -348,6 +348,8 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         views += (*safety_markup_views(original), *safety_markup_views(message))
     if plain is not None:
         views += (plain,)
+        if draft is not None:
+            views += safety_markup_views(plain)
     if transformed or unconfirmed_ref:
         views += (original,)
     if transformed:
@@ -359,7 +361,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         views += (checked_answer(original, tools.web_sources)[0],)
     layouts = [candidate for candidate in (layout, previous_layout) if candidate]
     safety_body = None
-    if review_unoffered and (unconfirmed_ref or (not layouts and plain is not None and CITATION.search(result.message))):
+    if (review_unoffered and unconfirmed_ref) or (not layouts and plain is not None and CITATION.search(result.message)):
         _, safety_layout, _ = answer_draft(result.message, tools.web_sources, safety_only=True)
         if safety_layout:
             layouts.append(safety_layout)

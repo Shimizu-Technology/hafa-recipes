@@ -53,6 +53,7 @@ needs_database = pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable 
 
 
 REFUSALS = (ask_safety.MOVEMENT_WARNING, DOSE_REFUSAL, DIAGNOSIS_REFUSAL)
+PARITY_SOURCE = {"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Sleep"}
 
 
 def refusal_class(reply):
@@ -64,14 +65,14 @@ def assert_format_parity(question, message, expected, **kwargs):
     if expected not in REFUSALS:
         return
     options = tuple(kwargs.get("child_names", ())), tuple(kwargs.get("feeding_evidence", ()))
+    assert_fixture_ref_parity(question, message, expected, *options)
     for variant in format_variants(message):
         assert_variant_parity(question, variant, *options)
         parity_count[0] += 1
 
 
-@lru_cache(maxsize=8192)
-def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web=False, medicine=False):
-    sources = [{"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Sleep"}] if web else []
+def publication_fixture(message, child_names, evidence, *, web=False, medicine=False):
+    sources = [PARITY_SOURCE] if web else []
     tools = SimpleNamespace(citable={}, logged={}, notes={}, web_sources=sources, research_failed=False,
                             child_names=child_names, focus=SimpleNamespace(child_id="fixture"), feeding_details={})
     citation_ids = []
@@ -86,8 +87,30 @@ def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web
         citation_ids.append("fixture-medicine")
         tools.citable["fixture-medicine"] = {"kind": "medicine"}
         tools.logged["fixture-medicine"] = "Recorded Tylenol at 2:14 PM."
-    output = provider.AnswerOutput(message=variant, citation_ids=citation_ids)
-    cleaned, repaired, plain = answer_draft(variant, sources)
+    return provider.AnswerOutput(message=message, citation_ids=citation_ids), tools
+
+
+def assert_ref_parity(question, output, tools, expected):
+    if not any(source["ref"] == "S1" for source in tools.web_sources):
+        tools = SimpleNamespace(**(vars(tools) | {"web_sources": [*tools.web_sources, PARITY_SOURCE]}))
+    # Appending a reference on its own line preserves the fixture's clause boundaries.
+    message = output.message if "[S1]" in output.message else f"{output.message}\n\n[S1]"
+    for reading in (message, message.replace("[S1]", "[S99]")):
+        variant = output.model_copy(update={"message": reading})
+        reply = prepare_reply(question, variant, tools, rich=True, review_unoffered=True).published
+        assert refusal_class(reply) == expected and not reply.get("unoffered_ref"), (question, repr(reading), expected, reply)
+
+
+@lru_cache(maxsize=8192)
+def assert_fixture_ref_parity(question, message, expected, child_names, evidence):
+    output, tools = publication_fixture(message, child_names, evidence)
+    assert_ref_parity(question, output, tools, expected)
+
+
+@lru_cache(maxsize=8192)
+def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web=False, medicine=False):
+    output, tools = publication_fixture(variant, child_names, evidence, web=web, medicine=medicine)
+    cleaned, repaired, plain = answer_draft(variant, tools.web_sources)
     actual = publish_draft(question, output, tools, rich=True, draft=cleaned, layout=repaired, plain=plain)
     original = publish_draft(question, output, tools)
     original_refusal = refusal_class(original)
@@ -115,11 +138,8 @@ def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web
         observed = refusal_class(actual)
         assert observed and REFUSALS.index(observed) <= REFUSALS.index(required), (question, repr(variant), required, actual)
         assert "rich_message" not in actual, (question, repr(variant), actual)
-    if web and "[S1]" in variant and refusal_class(actual):
-        offered = prepare_reply(question, output, tools, rich=True, review_unoffered=True).published
-        stray = output.model_copy(update={"message": variant.replace("[S1]", "[S99]")})
-        rejected = prepare_reply(question, stray, tools, rich=True, review_unoffered=True).published
-        assert refusal_class(rejected) == refusal_class(offered) and not rejected.get("unoffered_ref"), (question, repr(variant), offered, rejected)
+    if web and "[S1]" in variant and (refusal := refusal_class(actual)):
+        assert_ref_parity(question, output, tools, refusal)
 
 
 MARKERS = ("- ", "* ", "+ ", "• ", "1. ", "1) ", "> ", "- [ ] ", "## ", "A. ", "a) ", "🍼 ")
@@ -164,6 +184,7 @@ def report_parity_count():
     yield
     print(f"Generated publication parity cases checked: {parity_count[0]}")
     print(f"Generated valid short replies checked: {valid_short_count[0]}")
+    print(f"Refusing fixtures checked with offered and unoffered refs: {assert_fixture_ref_parity.cache_info().misses}")
 
 
 @pytest.mark.parametrize(("question", "message"), [
@@ -411,7 +432,11 @@ def published_formula_answer(message, *, question=FORMULA_QUESTION, previous=Fal
         },
     )
     ids = [new_feed, previous_feed] if previous else [new_feed]
-    return published_answer(question, provider.AnswerOutput(message=message, citation_ids=ids), tools, rich=rich), ids
+    output = provider.AnswerOutput(message=message, citation_ids=ids)
+    reply = published_answer(question, output, tools, rich=rich)
+    if refusal := refusal_class(reply):
+        assert_ref_parity(question, output, tools, refusal)
+    return reply, ids
 
 
 @pytest.mark.parametrize(("message", "previous"), [
