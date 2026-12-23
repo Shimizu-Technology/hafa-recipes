@@ -14,7 +14,7 @@ from sqlalchemy import func, insert, select
 
 from app.domains.baby import ask_check, ask_safety, budget, chat, provider
 from app.domains.baby.ask_child import Focus
-from app.domains.baby.ask_format import CAVEAT, normalize_text, parse_rich_answer, strip_markdown
+from app.domains.baby.ask_format import normalize_text, parse_rich_answer
 from app.domains.baby.ask_research import is_trusted
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
@@ -37,7 +37,6 @@ from app.domains.baby.ask_v2 import (
     COULD_NOT_CONFIRM_RECORD,
     COULD_NOT_CONFIRM_SOURCE,
     RECORD_HEADING,
-    answer_draft,
     publish_draft,
     published_answer,
 )
@@ -86,25 +85,24 @@ def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web
         tools.citable["fixture-medicine"] = {"kind": "medicine"}
         tools.logged["fixture-medicine"] = "Recorded Tylenol at 2:14 PM."
     output = provider.AnswerOutput(message=variant, citation_ids=citation_ids)
-    cleaned, repaired, plain = answer_draft(variant, sources)
-    actual = publish_draft(question, output, tools, rich=True, draft=cleaned, layout=repaired, plain=plain)
+    actual = published_answer(question, output, tools, rich=True)
     original = publish_draft(question, output, tools)
     original_refusal = refusal_class(original)
     raw = normalize_text(variant)
     layout = parse_rich_answer(raw, {"S1"} if web else ())
     baseline = original if raw == variant else publish_draft(question, output.model_copy(update={"message": raw}), tools)
     codes = {original_refusal, refusal_class(baseline)}
-    layouts = dict.fromkeys(candidate for candidate in (layout, repaired) if candidate is not None)
-    if not layouts:
-        if not original_refusal and plain is None and strip_markdown(raw) == raw:
+    if not layout:
+        if not original_refusal:
             assert actual == baseline, (question, repr(variant), baseline, actual)
-        elif not actual.get("replaced") and not actual.get("unconfirmed"):
-            assert strip_markdown(actual["message"]) == actual["message"], (question, repr(variant), actual)
-    for layout in layouts:
-        for view in dict.fromkeys(layout.contextual_views):
+    else:
+        context = (layout.plain, " ".join(layout.plain.split()), "\n ".join(layout.data_rows),
+                   " ".join(" ".join(layout.data_rows).split()))
+        for view in dict.fromkeys(context):
             baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
             codes.add(refusal_class(baseline_view))
-        for view in dict.fromkeys(layout.body_views):
+        stripped = ("\n ".join(layout.bodies), " ".join(" ".join(layout.bodies).split()))
+        for view in dict.fromkeys(stripped):
             baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
             refusal = refusal_class(baseline_view)
             if refusal != DOSE_REFUSAL or medicine or ask_safety.FORMULA_OTHER_PRODUCT.search(ask_safety.normalized(view)):
@@ -125,8 +123,6 @@ valid_short_count = [0]
 
 def format_variants(message):
     yield from (marker + message for marker in MARKERS)
-    yield f"Here is the note: the saved wording.\n- **Logged**: As saved—{message}"
-    yield f"# Saved note\n- **Notes**: `{message}`"
     labels = ["Feeds", "Notes"]
     if product := ask_safety.FORMULA_OTHER_PRODUCT.search(message):
         labels.append(product[0])
@@ -175,7 +171,7 @@ def test_short_acknowledgments_survive_layout_without_a_label(question, message)
         for rich in (False, True):
             reply = published_answer(question, provider.AnswerOutput(message=variant), tools, rich=rich)
             baseline = publish_draft(question, provider.AnswerOutput(message=normalize_text(variant)), tools)
-            expected = message if parse_rich_answer(normalize_text(variant)) else strip_markdown(baseline["message"])
+            expected = message if parse_rich_answer(normalize_text(variant)) else baseline["message"]
             assert reply["message"] == expected and reply["help"] is None, (variant, reply)
             valid_short_count[0] += 1
 
@@ -1761,49 +1757,6 @@ async def test_a_plain_answer_about_a_log_gets_the_line_added(baby_api, stub):  
     lines = body["message"].split("\n\n")
     assert lines[0] == "Here's what you logged." and lines[1].startswith(RECORD_HEADING)
     assert 'Medicine: "Tylenol". Amount: "5 mL". Logged by you:' in lines[1] and lines[1].endswith("at 7:00 PM.")
-
-
-@needs_database
-@pytest.mark.parametrize("record_output", ["card", "quoted note", "medicine line"])
-async def test_caveat_and_saved_records_keep_build_98s_bubble_contract(baby_api, stub, record_output):  # noqa: F811
-    await enable(baby_api)
-    if record_output == "medicine line":
-        entry = await medicine(baby_api)
-        read = tool_call("open_entry", json.dumps({"record_id": entry}))
-        question = "When did I log Tylenol?"
-    else:
-        entry = await add(baby_api, HEADERS, kind="journal", title="Visit notes", body="Juniper brought a blue hat.")
-        read = tool_call("journal", '{"query":null,"from_date":null,"to_date":null}')
-        question = "What did I write in my journal?"
-    drafts = {
-        "message": f"Here is what you logged.\n- **Logged**: One saved entry.\n\n{CAVEAT}",
-        "citation_ids": [entry],
-    }
-    if record_output == "quoted note":
-        drafts["quotes"] = [{"record_id": entry}]
-    stub.replies = [read, answered(**drafts)]
-    headers = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
-    request_id = str(uuid4())
-    response = await ask(baby_api, question, headers=headers, request_id=request_id)
-    assert response.status_code == 200, response.text
-    body = response.json()
-    plain, separator, record = body["message"].partition(f"\n\n{RECORD_HEADING}\n")
-    assert plain == f"Here is what you logged.\nLogged: One saved entry.\n\n{CAVEAT}"
-    assert [item["id"] for item in body["citations"]] == [entry]
-    if record_output == "card":
-        assert not separator
-        assert body["rich_message"].endswith(f"\n\n{CAVEAT}")
-        assert parse_rich_answer(body["rich_message"]).plain == plain
-    else:
-        assert separator and "rich_message" not in body
-        expected = "Juniper brought a blue hat." if record_output == "quoted note" else 'Amount: "5 mL".'
-        assert expected in record
-        assert "**" not in body["message"] and "\n- " not in body["message"]
-
-    replay = (await ask(baby_api, question, headers=headers, request_id=request_id)).json()
-    assert (replay["message"], replay.get("rich_message"), replay["citations"]) == (
-        body["message"], body.get("rich_message"), body["citations"],
-    )
 
 
 @needs_database

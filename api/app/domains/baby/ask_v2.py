@@ -4,29 +4,12 @@ import asyncio
 import json
 import logging
 import re
-from dataclasses import replace
 from datetime import datetime
 
 from app.config import get_settings
 from app.domains.baby import ask_timing
 from app.domains.baby import provider as baby_provider
-from app.domains.baby.ask_format import (
-    CAVEAT,
-    CITATION,
-    GUARDED_REF,
-    LABELS,
-    LIST_PREFIX,
-    canonicalize_rich_draft,
-    flatten_markdown_links,
-    guard_citations,
-    inert_citations,
-    normalize_text,
-    parse_rich_answer,
-    reveal_citations,
-    safety_markup_views,
-    strip_markdown,
-    strip_quote_prefix,
-)
+from app.domains.baby.ask_format import CITATION, LABELS, normalize_text, parse_rich_answer
 from app.domains.baby.ask_profile import PROFILE_RULE
 from app.domains.baby.budget import (
     FRAMING_TOKENS,
@@ -116,17 +99,13 @@ RICH_INSTRUCTIONS = (
     "in complete sentences, without an introductory sentence or bullets. For other answers, start with a short "
     "sentence. A brief factual answer can stay "
     "one sentence. For several distinct facts, use short paragraphs or one '- ' bullet per line, optionally "
-    "starting a bullet like '- **Feeds**: Two bottles.' with the colon outside the asterisks. "
-    "Use only these labels: " + ", ".join(LABELS) + ". "
+    "starting a bullet with a **bold label** followed by a colon. Use only these labels: " + ", ".join(LABELS) + ". "
     "Use labels only for facts about saved entries, including any saved next steps. Leave blank lines between "
     "paragraphs. Keep each bullet self-contained. Name the care item in each bullet with an amount or interval, "
-    "for example '4 oz bottle' or 'pumped 4 oz'. For answers limited to logged records, put a blank line after "
-    f"the last fact, then write exactly '{CAVEAT}' alone on the final line. Keep [S#] references with the relevant facts. "
-    "Use a single level of '- ' bullets. For steps, keep their order using these same bullets. For a checklist, "
-    "write 'Done' or 'Not done' as words in each item. Use no headings, numbered or nested lists, checkboxes, "
-    "tables, links, images, HTML, or emphasis within a sentence. Write times with a colon between digits, "
-    "and put a hyphen between digits for ranges. Use commas or periods instead of dashes or colons in prose. "
-    "Write out degrees, times and about instead of symbols, and skip emoji."
+    "for example '4 oz bottle' or 'pumped 4 oz'. For answers limited to logged records, end with the standalone paragraph "
+    "‘This only reflects what’s logged in the app.’ Keep [S#] references with the relevant facts. "
+    "Use no headings, tables, links, images, HTML or other Markdown. Write times with a colon between digits, "
+    "use a dash between digits for ranges, and use a full stop to end each complete sentence."
 )
 BASE_INSTRUCTIONS = (
     "You are Håfa Baby, a warm, concise personal organizer for a parent. Answer in plain language. "
@@ -162,50 +141,11 @@ def answer_draft(message, sources):
 
     raw = strip_assistant_control_markers(normalize_text(message))
     cleaned = clean_assistant_message(raw)
-    guarded = clean_assistant_message(guard_citations(message))
-    prepared = inert_citations(flatten_markdown_links(guarded))
-    display = clean_assistant_message(reveal_citations(prepared))
     refs = {source["ref"] for source in sources}
     # The normal reply cleanup must be a no-op on a rich draft so the plain
     # words we check are the words that will be saved verbatim.
-    layout = parse_rich_answer(raw, refs) if raw == display == cleaned else None
-    if prepared == guarded and ("\n" in display or LIST_PREFIX.match(display)) and not (
-        "[" in CITATION.sub("", display) or "<" in display or "`" in display
-    ):
-        canonical, labeled_clauses = canonicalize_rich_draft(prepared)
-        repaired = clean_assistant_message(reveal_citations(canonical))
-        if repaired != cleaned and clean_assistant_message(repaired) == repaired:
-            numbered = any(match[1] for row in display.split("\n") if (match := LIST_PREFIX.match(strip_quote_prefix(row))))
-            candidate = parse_rich_answer(repaired, refs, numbered_plain=numbered)
-            if candidate:
-                # Keep each clause visible to the verdict check without
-                # detaching logged amounts from their labels in the dose view.
-                clauses = tuple((name, reveal_citations(clause)) for name, clause in labeled_clauses)
-                layout = replace(candidate, bullets=candidate.bullets + clauses) if clauses else candidate
-    return cleaned, layout, None if layout else plain_fallback(cleaned, prepared, sources=sources)
-
-
-def plain_fallback(draft, prepared, *, sources=None):
-    from app.domains.baby.ask_research import checked_answer, settled_links
-    from app.domains.baby.chat import clean_assistant_message
-
-    # Keep authoritative references marked until URL and markup cleanup are done.
-    if sources is None:
-        settled = settled_links(prepared, ())
-    else:
-        refs = set(GUARDED_REF.findall(prepared))
-        settled = checked_answer(prepared, sources, used_refs=refs)[0]
-    plain = strip_markdown(settled)
-    if plain == settled and clean_assistant_message(reveal_citations(prepared)) == draft:
-        if "[" not in draft or clean_assistant_message(reveal_citations(settled)) == checked_answer(draft, sources or ())[0]:
-            return None
-    # Removing emphasis can assemble a URL. Plain fallbacks cite through
-    # [S#]; they don't turn a de-formatted string into a tappable address.
-    while True:
-        settled = settled_links(plain, ())
-        plain = strip_markdown(settled)
-        if plain == settled:
-            return clean_assistant_message(reveal_citations(plain))
+    layout = parse_rich_answer(raw, refs) if cleaned == raw else None
+    return cleaned, layout
 
 
 def strongest_refusal(refusals):
@@ -237,12 +177,12 @@ def bullet_verdicts(bullets):
 
 def published_answer(question, result, tools, *, child_names=None, rich=False):
     """What may be shown before the model safety check."""
-    draft, layout, plain = answer_draft(result.message, tools.web_sources)
-    return publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain)
+    draft, layout = answer_draft(result.message, tools.web_sources)
+    return publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft)
 
 
-def publish_draft(question, result, tools, *, child_names=None, layout=None, rich=False, draft=None, plain=None):
-    """Check the previous publication path and every view used by formatted replies."""
+def publish_draft(question, result, tools, *, child_names=None, layout=None, rich=False, draft=None):
+    """The plain publication pipeline with additional views for eligible layouts."""
     from app.domains.baby.ask_research import (
         UNAVAILABLE_NOTICE,
         checked_answer,
@@ -279,33 +219,15 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     if invented_refs(original, tools.web_sources):
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
     unconfirmed_ref = original != result.message and invented_refs(result.message, tools.web_sources)
-    repaired = layout is not None and layout.text != result.message
-    transformed = repaired or plain is not None
-    if transformed:
-        previous_message, previous_sources = checked_answer(result.message, tools.web_sources)
-    if plain is not None:
-        # A hidden citation must not become provenance through cleanup.
-        unconfirmed_ref |= invented_refs(plain, previous_sources)
     # A ref exposed by normalization invalidates the draft. Check the original
     # wording for a stronger refusal first, without attaching any of its records.
-    incoming = result.message
-    if layout:
-        incoming = layout.plain
-    elif plain is not None:
-        incoming = plain
+    incoming = layout.plain if layout else result.message
     if unconfirmed_ref:
         incoming = original
-    if (layout or plain is not None) and not unconfirmed_ref:
-        # The formatter already settled links while the original citations
-        # were marked. Keep the exact checked wording and select its sources.
-        message = incoming
-        used_refs = set(CITATION.findall(message))
-        sources = [source for source in tools.web_sources if source["ref"] in used_refs]
-    else:
-        message, sources = checked_answer(incoming, tools.web_sources)
+    message, sources = checked_answer(incoming, tools.web_sources)
     records, quoted = record_lines(result, tools)
     # Her saved text never carries a tappable address, whatever a saved post put in it.
-    records = [settled_links(inert_citations(line) if draft is not None else line, ()) for line in records]
+    records = [settled_links(line, ()) for line in records]
     citations = list(dict.fromkeys([*result.citation_ids, *quoted]))
     names = tuple(getattr(tools, "child_names", ())) if child_names is None else tuple(child_names)
     feeding_evidence = []
@@ -333,26 +255,17 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         # Beside a medicine log it cites, an amount in the draft is that dose.
         return refusal or (DOSE_REFUSAL if logged_medicine and LIQUID_AMOUNT.search(view) else None)
 
-    previous_layout = None
-    views = (message,)
-    if draft is not None:
-        views += (*safety_markup_views(original), *safety_markup_views(message))
-    if transformed:
-        views += (original, previous_message)
-        previous_layout = parse_rich_answer(result.message, {source["ref"] for source in tools.web_sources})
+    views = (*layout.contextual_views, message) if layout else (message,)
     if original != result.message and not unconfirmed_ref:
         # Normalization can expose a new match, but must also keep any
         # refusal that the earlier publication pipeline would have made.
         views += (checked_answer(original, tools.web_sources)[0],)
-    layouts = [candidate for candidate in (layout, previous_layout) if candidate]
-    for candidate in layouts:
-        views += candidate.contextual_views
     refusals = {floor(view) for view in dict.fromkeys(views)}
-    for candidate in layouts:
-        fragments = bullet_verdicts(candidate.bullets)
+    if layout:
+        fragments = bullet_verdicts(layout.bullets)
         # A bare volume loses its care context here. Keep checking stripped
         # rows for unsafe products, cross-row verdicts and logged medicine amounts.
-        for view in dict.fromkeys(candidate.body_views):
+        for view in dict.fromkeys(layout.body_views):
             check_dose = bool(FORMULA_OTHER_PRODUCT.search(normalized(view)))
             refusals.add(floor(view, check_dose=check_dose, movement_fragments=fragments))
         if fragments:
@@ -362,8 +275,6 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         return replaced_answer(refusal, [], []) if unconfirmed_ref else replaced_answer(refusal, records, citations)
     if unconfirmed_ref:
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
-    if transformed and not any(char.isalnum() for char in message):
-        return empty_answer()
     message, help_kind, extra = answer_checks(
         question, result.model_copy(update={"message": message}), child_names=names, feeding_evidence=feeding_evidence,
     )
@@ -372,22 +283,11 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     if PRODUCT_QUESTION.search(question) and not citations:
         message = f"{message}\n\n{TRUSTED_SITES_ONLY}"
     shown = {source["url"] for source in sources}
-    if transformed:
-        settled = settled_links(message, shown)
-        refusal = floor(settled) if settled not in views else None
-        if refusal:
-            return replaced_answer(refusal, records, citations)
-    published = settled_links("\n\n".join([message, *records]), shown)
-    live_refs = set(CITATION.findall(published))
-    sources = [source for source in sources if source["ref"] in live_refs]
     reply = {
-        "message": published, "citation_ids": citations, "help": help_kind, "proposal": result.proposal,
+        "message": settled_links("\n\n".join([message, *records]), shown), "citation_ids": citations, "help": help_kind, "proposal": result.proposal,
         "sources": sources + [item for item in extra if item["url"] not in shown], "records": records,
     }
 
-    # Build 98 substitutes the rich text for the whole bubble. Quoted or
-    # server-rendered record text needs the complete plain bubble, with the
-    # caveat before the attributed record block. Record cards render below it.
     if rich and layout and reply["message"] == layout.plain:
         reply["rich_message"] = layout.text
     return reply
@@ -576,8 +476,6 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
         return empty_answer()
     written = "\n".join([draft, *strings_in(result.proposal or {})])
     settled_message = settled_links(draft, ())
-    prepared = inert_citations(flatten_markdown_links(guard_citations(result.message)))
-    plain = plain_fallback(draft, prepared)
     settled_prop = settled_proposal(result.proposal)
     settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
     refusal = unsafe_output(question, written, child_names=child_names)
@@ -586,17 +484,6 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
         refusal = unsafe_output(question, original_written, child_names=child_names)
     if not refusal and settled_written != written:
         refusal = unsafe_output(question, settled_written, child_names=child_names)
-    if not refusal and plain is not None:
-        settled_message = plain
-        settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
-        refusal = unsafe_output(question, settled_written, child_names=child_names)
-    if not refusal:
-        refusal = strongest_refusal({
-            unsafe_output(question, view, child_names=child_names)
-            for view in dict.fromkeys((*safety_markup_views(written), *safety_markup_views(settled_written)))
-        })
-        if not refusal and plain is not None and not any(char.isalnum() for char in settled_message):
-            return empty_answer()
     if not refusal:
         try:
             verdict = await check_answer(provider, question, settled_written)
@@ -627,16 +514,12 @@ async def checked_answer_reply(provider, question, result, tools, *, model=None,
         MESSAGES,
         cant_answer,
     )
-    draft, layout, plain = answer_draft(result.message, tools.web_sources)
-    published = publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain)
+    draft, layout = answer_draft(result.message, tools.web_sources)
+    published = publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft)
     if result.safety in MESSAGES or published.get("replaced") or published.get("unconfirmed"):
         return published
     # The model's own words, and nothing rendered from her records.
-    if layout:
-        draft = layout.plain
-    elif plain is not None:
-        draft = plain
-    written = "\n".join([draft, *strings_in(result.proposal or {})])
+    written = "\n".join([layout.plain if layout else draft, *strings_in(result.proposal or {})])
     try:
         verdict = await check_answer(provider, question, written, model=model, effort=effort)
     except CheckFailed:

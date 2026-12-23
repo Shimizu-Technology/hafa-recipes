@@ -3,7 +3,6 @@
 import re
 import unicodedata
 from dataclasses import dataclass
-from html import unescape
 
 LABELS = ("Feeds", "Diapers", "Sleep", "Spit-up", "Pumping", "Growth", "Latest", "Next", "Logged")
 CAVEAT = "This only reflects what’s logged in the app."
@@ -18,319 +17,12 @@ LABEL = re.compile(r"\*\*(" + "|".join(LABELS) + r")\*\*: ")
 CITATION = re.compile(r"\[(S[0-9]+)\]")
 ORDERED_MARKER = re.compile(r"^(?:[0-9]+|[ivxlcdmIVXLCDM]{2,})[.)] ")
 DIGITS = "0123456789"
-COLON_LABEL = re.compile(r"^(- \*\*(?:" + "|".join(LABELS) + r")):\*\* ", re.M)
-BOLD_LABEL = re.compile(r"^\*\*([^*\n]+?)(?::\*\*|\*\*:) +")
-LABEL_HEADER = re.compile(r"^\*\*([^*\n]+?)(?::\*\*|\*\*:)$")
-FINAL_CAVEAT = re.compile(r"(?:\n+(?:- )?|(?<=[.!?\]\ue001]) +)This only reflects what['’]s logged in the app\.$")
-TYPOGRAPHY = str.maketrans({"‘": "'", "‑": "-", "−": "-", "…": "..."})
-LIST_PREFIX = re.compile(r"^ *(?:[-+*•] +|([0-9]+)[.)] +)")
-STEP_LABEL = re.compile(r"^Step ([0-9]+)\. ")
-TASK_PREFIX = re.compile(r"^\[([ xX])\](?: +|$)")
-HEADING_PREFIX = re.compile(r"^ *#+(?: +|$)")
-HEADING_SUFFIX = re.compile(r" +#+ *$")
-RULE_ROW = re.compile(r"^ *(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$")
-DECORATION_ROW = re.compile(r"^ *(?:`{3,}.*|~{3,}.*|=+|[-+*•]) *$")
-LINK_LABEL = r"(!?)\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]"
-INLINE_LINK = re.compile(LINK_LABEL + r"\((?:[^()\n]|\([^()\n]*\))*\)")
-REFERENCE_LINK = re.compile(LINK_LABEL + r"\[([^\]\n]*)\](?!\()")
-EMPHASIS = re.compile(r"(?<!\w)([*_])(?=\S)([^\n]+?)(?<=\S)\1(?!\w)")
-INTRAWORD_MARKUP = re.compile(r"([*_])(?=\S)([^*_\n]+?)(?<=\S)\1")
-QUOTE_PREFIX = re.compile(r"^ *>+ *(?=[0-9]+[.)] +|[^\s=0-9]|$)")
-INDENTED_CODE_QUOTE = re.compile(r"^(?: {0,3}> ?)+")
-TABLE_SEPARATOR = re.compile(r":?-+:?")
-HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
-HTML_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
-TABLE_TAG = re.compile(r"</?(?:table|thead|tbody|tfoot|tr|th|td|caption|colgroup|col)(?=[\s/>])", re.I)
-BLOCK_PREFIX = r"[^\S\n]*(?:>[^\S\n]*)*"
-CODE_FENCE = re.compile(
-    rf"^{BLOCK_PREFIX}(?P<fence>(?P<marker>[`~])(?P=marker){{2,}})[^\n]*\n"
-    rf".*?(?:^{BLOCK_PREFIX}(?P=fence)(?P=marker)*[^\S\n]*$|\Z)",
-    re.M | re.S,
-)
-CODE_SPAN = re.compile(r"(?<!`)(?P<run>`+)(?!`)(?:(?!\n[^\S\n]*\n).)*?(?<!`)(?P=run)(?!`)", re.S)
-REFERENCE_DEFINITION = re.compile(
-    rf"^{BLOCK_PREFIX}\[([^\]\n]+)\]:[^\S\n]*(?:\n{BLOCK_PREFIX})?"
-    r"""(?:<[^<>\n]*>|[^\s<>]+)(?:[^\S\n]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[^\S\n]*$""",
-    re.M,
-)
-LINK_DESTINATION_TOKEN = re.compile(r"\\[^\n]|[()\n]")
-DECORATIVE_EMOJI = "🍼💤🌙📝💧💛✨📌📸🗓📋🌼👶🧷⏰"
-DISPLAY_REF = re.compile(r"\[(S\d+)\]")
-GUARDED_REF = re.compile(r"\ue000(S[0-9]+)\ue001")
-REF_GUARD_CHARACTERS = str.maketrans({"\ue000": " ", "\ue001": " "})
-BLOCK_TAG = re.compile(
-    r"</?(?:br|hr|p|div|section|article|header|footer|h[1-6]|li|[ou]l|dl|d[dt]|pre|blockquote"
-    r"|table|thead|tbody|tfoot|t[dh]|tr)(?=[\s/>])[^<>]*>", re.I,
-)
 
 
 def normalize_text(text):
     text = HORIZONTAL_SPACE.sub(" ", LINE_SEPARATOR.sub("\n", text))
     text = IGNORABLE.sub("", text)
     return "".join(char for char in text if char == "\n" or unicodedata.category(char) not in ("Cf", "Cc"))
-
-
-def guard_citations(text):
-    """Keep only citations that stand alone in both readings of the draft."""
-    from app.domains.baby.chat import strip_assistant_control_markers
-
-    # Remember the original occurrences before cleanup can assemble tokens
-    # or change their surrounding brackets and escapes.
-    # The temporary brackets have the same width as the original brackets.
-    marked = mark_standalone_citations(text.translate(REF_GUARD_CHARACTERS))
-    text = strip_assistant_control_markers(normalize_text(marked))
-    literal_starts = {match.start() for match in GUARDED_REF.finditer(text)}
-    text = GUARDED_REF.sub(r"[\1]", text)
-    return mark_standalone_citations(text, literal_starts) if literal_starts else text
-
-
-def mark_standalone_citations(text, allowed_starts=None):
-    if not CITATION.search(text):
-        return text
-    # Ignore brackets in HTML and code without moving the recorded offsets.
-    def mask(match):
-        return re.sub(r"[^\n]", " ", match[0])
-
-    scan = HTML_COMMENT.sub(mask, text)
-    scan = HTML_TAG.sub(mask, scan)
-    scan = CODE_FENCE.sub(mask, scan)
-    scan = CODE_SPAN.sub(mask, scan)
-    scan = mask_indented_code(text, scan)
-    definitions = set()
-    for definition in REFERENCE_DEFINITION.finditer(text):
-        # The label must be outside code and HTML. A destination such as
-        # <https://example.test/> can itself look like an HTML tag.
-        if scan[definition.start(1) - 1] == "[":
-            definitions.add(definition[1].casefold())
-            start, end = definition.span()
-            scan = scan[:start] + mask(definition) + scan[end:]
-    stack, pairs = [], {}
-    for token in re.finditer(r"\\[^\n]|[\[\]]", scan):
-        if token[0] == "[":
-            stack.append(token.start())
-        elif token[0] == "]" and stack:
-            pairs[stack.pop()] = token.end()
-
-    parts, copied, index = [], 0, 0
-    while (start := scan.find("[", index)) >= 0:
-        if start not in pairs:
-            # An unclosed bracket can be an outer label.
-            if start in stack:
-                break
-            index = start + 1
-            continue
-        end = pairs[start]
-        index = end
-        ref = CITATION.fullmatch(scan, start, end)
-        if scan[end:end + 1] == "(":
-            index = link_destination_end(scan, end)
-            continue
-        if end in pairs:
-            target_end = pairs[end]
-            target = CITATION.fullmatch(scan, end, target_end)
-            if scan[target_end:target_end + 1] != "(" and not (ref and target):
-                index = target_end
-                continue
-        # The bracket scan consumed escaped characters in pairs, so only
-        # unescaped opening brackets have a matching entry in pairs.
-        if start and text[start - 1] == "!":
-            if end in pairs and scan[pairs[end]:pairs[end] + 1] != "(":
-                index = pairs[end]
-            continue
-        if ref and ref[1].casefold() not in definitions and (allowed_starts is None or start in allowed_starts):
-            parts.extend((text[copied:start], f"\ue000{ref[1]}\ue001"))
-            copied = end
-    parts.append(text[copied:])
-    return "".join(parts)
-
-
-def mask_indented_code(text, scan):
-    """Mask code while keeping offsets and the list's content indentation."""
-    rows = scan.split("\n")
-    list_indents = [0]
-    previous_blank = True
-    code_indent = None
-    quote_depth = 0
-    for index, (original, row) in enumerate(zip(text.split("\n"), rows, strict=True)):
-        quoted = INDENTED_CODE_QUOTE.match(original)
-        depth = quoted[0].count(">") if quoted else 0
-        if depth != quote_depth:
-            quote_depth = depth
-            list_indents = [0]
-            previous_blank = True
-            code_indent = None
-        if quoted:
-            original, row = original[quoted.end():], row[quoted.end():]
-        if not row.strip():
-            previous_blank = True
-            continue
-        content = original.lstrip(" \t")
-        indent = len(original[:len(original) - len(content)].expandtabs(4))
-        bullet = LIST_PREFIX.match(content)
-        if previous_blank or bullet or code_indent is not None:
-            while indent < list_indents[-1]:
-                list_indents.pop()
-        if code_indent is not None and indent < code_indent:
-            code_indent = None
-        if previous_blank and indent >= list_indents[-1] + 4:
-            code_indent = list_indents[-1] + 4
-        if code_indent is not None:
-            rows[index] = " " * len(rows[index])
-        elif bullet:
-            list_indents.append(indent + bullet.end())
-        previous_blank = False
-    return "\n".join(rows)
-
-
-def link_destination_end(text, start):
-    depth = 0
-    for token in LINK_DESTINATION_TOKEN.finditer(text, start):
-        if token[0] == "\n":
-            return token.end()
-        if token[0] == "(":
-            depth += 1
-        elif token[0] == ")":
-            depth -= 1
-            if not depth:
-                return token.end()
-    return len(text)
-
-
-def reveal_citations(text):
-    # Spacing keeps a nested or newly assembled reference inert even when
-    # another layer of brackets surrounds it.
-    return GUARDED_REF.sub(r"[\1]", inert_citations(text))
-
-
-def inert_citations(text):
-    return DISPLAY_REF.sub(r" \1 ", text)
-
-
-def safety_markup_views(text):
-    if not any(char in text for char in "<&*_"):
-        return ()
-    decoded = normalize_text(unescape(text))
-    cleaned = INTRAWORD_MARKUP.sub(r"\2", re.sub(r"\*{2,}|_{2,}|`+", "", decoded))
-    clean_html = HTML_COMMENT.sub(" ", cleaned)
-    return (
-        decoded,
-        HTML_TAG.sub("", BLOCK_TAG.sub(" ", clean_html)),
-        HTML_TAG.sub("", clean_html),
-        HTML_TAG.sub("", HTML_COMMENT.sub("", cleaned)),
-    )
-
-
-def canonicalize_rich_draft(text):
-    """Rewrite familiar answer layouts into the existing build 98 grammar."""
-    text = re.sub(r"‘([^\n]*?)’(?!\w)", r"'\1'", text)
-    text = text.translate(TYPOGRAPHY)
-    # A tight en dash between digits denotes a range. A prose dash can
-    # separate two different quantities, even when both neighbors are digits.
-    text = re.sub(r" *— *| +– *| *– +|(?<![0-9])–|–(?![0-9])", " - ", text)
-    labeled_clauses = []
-    rows = [strip_quote_prefix(row) for row in text.split("\n")]
-    text = "\n".join(canonical_row(row, rows[index + 1] if index + 1 < len(rows) else "", labeled_clauses)
-                     for index, row in enumerate(rows) if not RULE_ROW.fullmatch(row)).strip()
-    text = re.sub(r"""(?<=[\w)”"])(?<![0-9]): +(?=\w|['"“(])""", ", ", text)
-    text = re.sub(r"(?<=[^\W\d_]):$", ".", text, flags=re.M)
-    text = re.sub(r"(?<![0-9.])1 ?°([FC])\b", r"1 degree \1", text)
-    text = re.sub(r"(?<=[0-9]) ?°([FC])\b", r" degrees \1", text)
-    text = re.sub(r"(?<=[0-9]) *× *(?=[0-9])", " x ", text)
-    text = re.sub(r"(?<![\w~])~ *(?=[0-9])", "about ", text)
-    return FINAL_CAVEAT.sub("\n\n" + CAVEAT, text), labeled_clauses
-
-
-def canonical_row(row, next_row, labeled_clauses):
-    row = re.sub(r"(?<!\w)#(?=[0-9])", "Number ", row)
-    heading = HEADING_PREFIX.sub("", row)
-    if heading != row:
-        row = HEADING_SUFFIX.sub("", heading)
-    bullet = LIST_PREFIX.match(row)
-    if bullet:
-        step = f"Step {bullet[1]}. " if bullet[1] else ""
-        row = COLON_LABEL.sub(r"\1**: ", "- " + row[bullet.end():])
-        body = row[2:].strip(DECORATIVE_EMOJI + " ")
-        standard = LABEL.match(body)
-        if label := standard or BOLD_LABEL.match(body):
-            name, clause = strip_inline(label[1]), strip_inline(body[label.end():])
-            if standard and not step:
-                return f"- {label[0]}{clause}"
-            labeled_clauses.append((name, clause))
-            return f"- {step}{name}, {clause}"
-        if step:
-            return f"- {step}{strip_inline(body)}"
-        if next_row.startswith(" ") and LIST_PREFIX.match(next_row) and (header := LABEL_HEADER.fullmatch(body)):
-            return strip_inline(header[1])
-        if body.endswith(("**:", ":**")):
-            return row
-        return "- " + strip_inline(body)
-    return strip_inline(row.strip(DECORATIVE_EMOJI + " "))
-
-
-def flatten_markdown_links(text):
-    def label_only(match):
-        image, label = match[1], match[2]
-        return f" {label} " if image else label
-
-    def reference_label(match):
-        if not match[1] and CITATION.fullmatch(f"[{match[2]}]") and CITATION.fullmatch(f"[{match[3]}]"):
-            return match[0]
-        return label_only(match)
-
-    text = REFERENCE_DEFINITION.sub("", text)
-    return REFERENCE_LINK.sub(reference_label, INLINE_LINK.sub(label_only, text))
-
-
-def strip_inline(text):
-    return EMPHASIS.sub(r"\2", re.sub(r"\*{2,}|_{2,}|`+", "", text))
-
-
-def strip_quote_prefix(row):
-    while (bare := QUOTE_PREFIX.sub("", row)) != row:
-        row = bare
-    return row
-
-
-def strip_markdown(text):
-    """Flatten model markup for plain display, preserving ordinary prose."""
-    # A table's columns or a struck-out sentence can change meaning in
-    # plain text. Let the caller use its empty-draft reply after safety checks.
-    text = HTML_COMMENT.sub(" ", text)
-    if "~~" in text or TABLE_TAG.search(text):
-        return ""
-    rows = []
-    text = HTML_TAG.sub("", BLOCK_TAG.sub(" ", text))
-    input_rows = [strip_quote_prefix(row) for row in text.split("\n")]
-    for index, row in enumerate(input_rows):
-        if "|" in row:
-            cells = [cell.strip() for cell in row.split("|")]
-            while cells and not cells[0]:
-                cells.pop(0)
-            while cells and not cells[-1]:
-                cells.pop()
-            if cells and all(TABLE_SEPARATOR.fullmatch(cell) for cell in cells):
-                return ""
-            row = ", ".join(cell for cell in cells if cell)
-        elif index and "|" in input_rows[index - 1] and TABLE_SEPARATOR.fullmatch(row.strip()):
-            return ""
-        if RULE_ROW.fullmatch(row) or DECORATION_ROW.fullmatch(row):
-            continue
-        number = None
-        while True:
-            heading = HEADING_PREFIX.sub("", row)
-            bare = HEADING_SUFFIX.sub("", heading) if heading != row else QUOTE_PREFIX.sub("", row)
-            if bullet := LIST_PREFIX.match(bare):
-                number = number or bullet[1]
-                bare = bare[bullet.end():]
-                if task := TASK_PREFIX.match(bare):
-                    status = "Done: " if task[1].strip() else "Not done: "
-                    bare = status + bare[task.end():]
-            if bare == row:
-                break
-            row = bare
-        row = flatten_markdown_links(strip_inline(row))
-        rows.append(f"{number}. {row}" if number is not None else row)
-    return "\n".join(rows)
 
 
 def valid_body(text, offered_refs):
@@ -375,7 +67,7 @@ class RichAnswer:
         return self.text, self.plain, " ".join(self.plain.split()), data_rows, " ".join(data_rows.split())
 
 
-def parse_rich_answer(text, offered_refs=(), *, numbered_plain=False):
+def parse_rich_answer(text, offered_refs=()):
     """Return lossless prose and the label-free rows of an accepted draft."""
     rows = text.split("\n")
     if not rows[0] or not rows[-1] or (len(rows) == 1 and not text.startswith("- ")):
@@ -394,11 +86,6 @@ def parse_rich_answer(text, offered_refs=(), *, numbered_plain=False):
         if body == CAVEAT and (bullet or index < 2 or rows[index - 1] or index != len(rows) - 1):
             return None
         bodies.append(body)
-        if label:
-            plain.append(f"{label[1]}: {body}")
-        elif bullet and numbered_plain:
-            plain.append(STEP_LABEL.sub(r"\1. ", body))
-        else:
-            plain.append(body)
+        plain.append(f"{label[1]}: {body}" if label else body)
         data_rows.append(f"{label[1]} {body}" if label else body)
     return RichAnswer(text, "\n".join(plain), tuple(bodies), tuple(data_rows), tuple(bullets))
