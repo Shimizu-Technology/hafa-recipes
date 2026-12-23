@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { holdFile, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe, wipeCount, type DictationAudioFiles, type DictationFs, type PartFile } from "./dictation-files";
+import { closedM4a, forgetOwner, forgetSession, holdFile, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe, wipeCount, type DictationAudioFiles, type DictationFs, type PartFile } from "./dictation-files";
 import { KEEP_MS, type Binding, type SavedSession } from "./dictation";
 
 const root = "file:///cache/";
@@ -174,5 +174,115 @@ describe("saving", () => {
     expect(m.sessions()).toEqual([]);
     expect(a.wiped.count).toBe(1);
     expect(liveTakes().size).toBe(0);
+  });
+});
+
+describe("Neon's re-review at 3e311237: files", () => {
+  const since = now - 120_000;
+  const recordingSession = (id: string, takes: SavedSession["takes"], extra: Partial<SavedSession> = {}) =>
+    session(id, takes, { recording: true, since, ...extra });
+
+  it("MEDIUM-4: she talks, locks the phone, iOS ends the app: a part the phone closed is offered next time, in its own chat", async () => {
+    const m = memoryFs({ "dictation/s1.json": recordingSession("s1", [take("A", 0)]) });
+    // B was closed properly as the phone locked; C was still being written when the app ended, so it can't be read.
+    const a = audioFolder(part("A"), part("B"), part("C"));
+    a.info.set(part("B"), { modified: since + 90_000, size: 120_000 });
+    a.info.set(part("C"), { modified: since + 100_000, complete: false });
+    const found = await recover(m.fs, a.audio, juniper, now);
+    expect(found.offer).toMatchObject({ id: "s1", lost: true, takes: [{ name: part("A"), index: 0 }, { name: part("B"), index: 1, continues: true, seconds: 30 }] });
+    expect(found.offer?.takes[1].requestId).toBe(part("B").slice(5, -4).toLowerCase());
+    expect([...a.files].sort()).toEqual([part("A"), part("B")]);
+    // Never to another chat or account.
+    const other = memoryFs({ "dictation/s1.json": recordingSession("s1", []) }), b = audioFolder(part("B"));
+    b.info.set(part("B"), { modified: since + 1000 });
+    expect((await recover(other.fs, b.audio, { ...juniper, place: "chat:entry" }, now)).offer).toBeNull();
+    expect(other.read("s1")?.takes.map((item) => item.name)).toEqual([part("B")]);
+    expect((await recover(other.fs, b.audio, { ...juniper, owner: "owner-b" }, now)).offer).toBeNull();
+    expect(b.files.size).toBe(0);
+  });
+
+  it("MEDIUM-4: a part that can't be tied to one recording with certainty is never shown: it goes", async () => {
+    // Written before this recording began.
+    const early = memoryFs({ "dictation/s1.json": recordingSession("s1", []) }), a = audioFolder(part("B"));
+    a.info.set(part("B"), { modified: since - 60_000 });
+    expect((await recover(early.fs, a.audio, juniper, now)).offer).toBeNull();
+    expect(a.files.size).toBe(0);
+    // Two recordings under way (it can't say whose).
+    const two = memoryFs({ "dictation/s1.json": recordingSession("s1", []), "dictation/s2.json": recordingSession("s2", [], { binding: { ...juniper, place: "chat:entry" } }) });
+    const b = audioFolder(part("B"));
+    await sweep(two.fs, b.audio, now);
+    expect(two.read("s1")?.takes).toEqual([]);
+    expect(two.read("s2")?.takes).toEqual([]);
+    expect(b.files.size).toBe(0);
+    // A session from a build that didn't say when the recording began.
+    const old = memoryFs({ "dictation/s1.json": session("s1", [], { recording: true }) }), c = audioFolder(part("B"));
+    await sweep(old.fs, c.audio, now);
+    expect(c.files.size).toBe(0);
+    // Empty.
+    const empty = memoryFs({ "dictation/s1.json": recordingSession("s1", []) }), d = audioFolder(part("B"));
+    d.info.set(part("B"), { size: 0 });
+    await sweep(empty.fs, d.audio, now);
+    expect(d.files.size).toBe(0);
+  });
+
+  it("MEDIUM-4: a recording's saved index says when it began, so this can work", async () => {
+    const m = memoryFs();
+    await saveSession(m.fs, { v: 3, id: "s1", binding: juniper, started: now, takes: [], recording: true, since });
+    expect(m.read("s1")).toMatchObject({ recording: true, since });
+    await saveSession(m.fs, { v: 3, id: "s1", binding: juniper, started: now, takes: [take("A", 0)], since });
+    expect(m.read("s1")?.since).toBeUndefined();
+  });
+
+  it("MEDIUM-2c: a part a screen starts holding while the sweep reads the sessions is kept", async () => {
+    const m = memoryFs({ "dictation/s1.json": session("s1", [take("A", 0)]) }), a = audioFolder(part("A"), part("B"));
+    const read = m.fs.read;
+    m.fs.read = async (uri) => { const text = await read(uri); holdFile(part("B")); return text; };
+    await sweep(m.fs, a.audio, now);
+    expect([...a.files].sort()).toEqual([part("A"), part("B")]);
+    releaseFile(part("B"));
+  });
+
+  it("MEDIUM-2: a save and a forget go in the order asked, so a slow save never brings back a forgotten session", async () => {
+    const m = memoryFs(), write = m.fs.write;
+    let open!: () => void;
+    const slow = new Promise<void>((resolve) => { open = resolve; });
+    m.fs.write = async (uri, text) => { await slow; await write(uri, text); };
+    const saving = saveSession(m.fs, { v: 3, id: "s1", binding: juniper, started: now, takes: [take("A", 0)] });
+    const forgetting = forgetSession(m.fs, "s1");
+    open();
+    await Promise.all([saving, forgetting]);
+    expect(m.sessions()).toEqual([]);
+  });
+
+  it("AI permission off for an account: its kept recordings go, a live screen's and another account's stay", async () => {
+    const m = memoryFs({
+      "dictation/s1.json": session("s1", [take("A", 0)]),
+      "dictation/s2.json": session("s2", [take("B", 0)], { binding: { ...juniper, place: "chat:entry", generation: 0 } }),
+      "dictation/live.json": session("live", [take("C", 0)]),
+      "dictation/other.json": session("other", [take("D", 0)], { binding: { ...juniper, owner: "owner-b" } }),
+    });
+    const a = audioFolder(part("A"), part("B"), part("C"), part("D"));
+    liveSessions.add("live");
+    await forgetOwner(m.fs, a.audio, "owner-a");
+    expect(m.sessions()).toEqual(["dictation/live.json", "dictation/other.json"]);
+    expect([...a.files].sort()).toEqual([part("C"), part("D")]);
+  });
+
+  it("tells a closed .m4a (its index written) from one the app was killed while writing", async () => {
+    const box = (type: string, size: number) => [0, 0, size >> 8, size & 255, ...[...type].map((c) => c.charCodeAt(0))];
+    const file = (...boxes: number[][]) => {
+      const bytes = new Uint8Array(boxes.reduce((sum, item) => sum + ((item[2] << 8) + item[3] || 16), 0));
+      let at = 0;
+      for (const item of boxes) { bytes.set(item, at); at += (item[2] << 8) + item[3]; }
+      return bytes;
+    };
+    const reader = (bytes: Uint8Array) => async (position: number, length: number) => bytes.slice(position, position + length);
+    const closed = file(box("ftyp", 24), box("mdat", 400), box("moov", 100)), open = file(box("ftyp", 24), box("mdat", 400));
+    expect(await closedM4a(reader(closed), closed.length)).toBe(true);
+    expect(await closedM4a(reader(open), open.length)).toBe(false);
+    // An mdat still open says size 0 (to the end of the file).
+    const unsized = file(box("ftyp", 24), [0, 0, 0, 0, ...[..."mdat"].map((c) => c.charCodeAt(0)), 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(await closedM4a(reader(unsized), unsized.length)).toBe(false);
+    expect(await closedM4a(async () => null, 100)).toBe(false);
   });
 });

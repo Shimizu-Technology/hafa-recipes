@@ -136,3 +136,36 @@ it("AI permission withdrawn: what's held goes, and every recording on the phone 
   expect(recorder.files.size).toBe(0);
   expect(scope.wipe).toHaveBeenCalled();
 });
+
+it("HIGH-1: with AI permission off when the chat opens, nothing kept is offered; once it's on, it is", async () => {
+  scope.wipe.mockClear();
+  const name = "part-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a";
+  recorder.files.add(name);
+  await saveSession(disk.fs, { v: 3, id: "s-juniper", binding: binding("juniper"), started: Date.now(), takes: [{ requestId: "r-juniper", name, seconds: 30, index: 0, continues: false }] });
+  const profile = (scope.baby.state as { bootstrap: { profile: { ai_consent: boolean } } }).bootstrap.profile;
+  profile.ai_consent = false;
+  scope.baby = { ...scope.baby };
+  await show({ ...juniper, active: true });
+  expect(d.state).toMatchObject({ phase: "idle", takes: [] });
+  // The hook never wipes on a value it only read at mount (a cached bootstrap may say so): the server's answer does that.
+  expect(scope.wipe).not.toHaveBeenCalled();
+  profile.ai_consent = true;
+  scope.baby = { ...scope.baby };
+  await show({ ...juniper, active: true });
+  expect(d.state).toMatchObject({ phase: "stopped", stopReason: "recovered", takes: [{ requestId: "r-juniper" }] });
+});
+
+it("LOW: she leaves Ask while Send now is still working: back in the same chat, the words wait in the box, not sent", async () => {
+  await show({ ...juniper, active: true });
+  await act(async () => { await d.start(); });
+  recorder.talk(8);
+  server.hold();
+  await act(async () => { d.finish(true); await settle(); });
+  expect(d.state.phase).toBe("sending");
+  await show({ ...juniper, active: false });
+  server.release();
+  await act(async () => { await settle(); });
+  await show({ ...juniper, active: true });
+  expect(deliver).toHaveBeenCalledOnce();
+  expect(deliver.mock.calls[0][1]).toBe(false);
+});

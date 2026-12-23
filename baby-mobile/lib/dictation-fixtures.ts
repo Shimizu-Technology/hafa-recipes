@@ -96,6 +96,8 @@ export class FakeRecorder implements RecorderPort {
     this.open = { name, uri: `file:///cache/HafaBabyDictation/${name}`, sequence: ++this.sequence, seconds: 0, continues: this.continuing };
     this.continuing = true;
   }
+  /** A `lost` arriving now, as late as one can on the phone. */
+  emitLost(seconds: number) { for (const events of [...this.listeners]) events.lost(seconds); }
   /** The next part closed won't finalise, as the module's file can fail: it's deleted and reported `lost`. */
   breakNextClose = false;
   /** The open part written out. One with no sound is deleted, never reported. Answers whether it was kept. */

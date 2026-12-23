@@ -1189,6 +1189,38 @@ describe("Neon's re-review at 3e311237: each fails before its fix", () => {
   });
 });
 
+describe("Neon's re-review at 3e311237: the LOWs", () => {
+  it("says every notice it shows, on iOS too, where a changed line isn't read by itself", async () => {
+    const r = rig();
+    r.controller.notify("lost");
+    r.controller.notify("consent_failed");
+    expect(r.said).toEqual([noticeCopy.lost, noticeCopy.consent_failed]);
+    const fake = fakePorts(), full = new DictationController(fake.ports, here, 60);
+    await full.start();
+    fake.recorder.talk(61); await settle();
+    expect(full.state.phase).toBe("stopped");
+    await full.start();
+    expect(full.state.notice).toBe("full");
+    expect(fake.said.at(-1)).toBe(noticeCopy.full);
+  });
+  it("hears nothing after the screen has gone and discarded: a late lost changes nothing and says nothing", async () => {
+    const r = rig();
+    await recording(r, 30);
+    r.recorder.roll(); await settle();
+    await r.controller.dispose("discard");
+    const said = r.said.length;
+    r.recorder.emitLost(20); r.recorder.talk(5); await settle();
+    expect(r.controller.state).toEqual({ phase: "idle", takes: [], sendAfter: false });
+    expect(r.said).toHaveLength(said);
+    expect(r.saved.size).toBe(0);
+  });
+  it("a recording's saved index says when the stretch under way began, for a part iOS closed as the app ended", async () => {
+    const r = rig();
+    await recording(r, 30);
+    expect(r.saved.get(r.controller.id)).toMatchObject({ recording: true, since: expect.any(Number) });
+  });
+});
+
 describe("a request ID the API says was used for other audio (409 dictation_request_conflict, #1364)", () => {
   const conflict = () => apiError(409, "dictation_request_conflict");
   /** The first `times` requests are refused as conflicts (or with `error`), then words. */
