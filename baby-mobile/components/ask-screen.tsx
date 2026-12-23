@@ -173,14 +173,16 @@ function AskChat({ back }: { back: boolean }) {
     locked = chat.resolving || busy || dictating,
     large = fontScale >= 1.5,
     historyTitle = showHistory ? "Done" : "History",
+    // History can't open over a held recording, but Done always closes it: a kept one can be offered while it's open.
+    historyLocked = chat.resolving || (dictating && !showHistory),
     // On the tab, the shared header actions already lead with Help. Beside New chat and History, Help is the circle at
     // every size: three pills and the initials don't fit an SE's bar.
     actions = <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       {back && <HelpButton icon />}
       {large ? <HeaderIconButton icon="add" label="New chat" disabled={locked} onPress={chat.startNew} />
         : <HeaderPill title="New chat" disabled={locked} onPress={chat.startNew} />}
-      {large ? <HeaderIconButton icon={showHistory ? "close" : "time-outline"} label={historyTitle} disabled={chat.resolving || dictating} onPress={() => void openHistory()} />
-        : <HeaderPill title={historyTitle} disabled={chat.resolving || dictating} onPress={() => void openHistory()} />}
+      {large ? <HeaderIconButton icon={showHistory ? "close" : "time-outline"} label={historyTitle} disabled={historyLocked} onPress={() => void openHistory()} />
+        : <HeaderPill title={historyTitle} disabled={historyLocked} onPress={() => void openHistory()} />}
     </View>;
   // The reminder about sources appears under her first answer, and stays out of every chat after that.
   const [showNotice, setShowNotice] = useState(false);

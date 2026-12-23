@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
   BUSY_RETRIES, DictationController, GAP, MIN_REQUEST_SECONDS, SILENCE_SECONDS, appendDictation, assemble, dictationConfig, dictationTimeoutMs, failureCopy, failureOf,
-  END_SESSION_MS, endDictationSession, formatElapsed, joinTakes, levelFromDb, nearLimitCopy, noticeCopy, noticeText, resetDictationLine, sessionCeiling, retryable, spokenElapsed, claimOwed, forgetOwed, settleOwedSaves, type Binding, type Phase, type SavedSession,
+  END_SESSION_MS, endDictationSession, formatElapsed, joinTakes, levelFromDb, nearLimitCopy, noticeCopy, noticeText, resetDictationLine, sessionCeiling, retryable, spokenElapsed, adoptOwed, forgetOwed, owedSessions, settleOwedSaves, type Binding, type Phase, type SavedSession,
 } from "./dictation";
 import { apiError, busy, fakePorts, gate, missing, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
 import { overLimitLine, questionBytes, questionLimit, questionLimitLine } from "./ask-limit";
@@ -1214,10 +1214,17 @@ describe("Neon's re-review at 3e311237: the LOWs", () => {
     expect(r.said).toHaveLength(said);
     expect(r.saved.size).toBe(0);
   });
-  it("a recording's saved index says when the stretch under way began, for a part iOS closed as the app ended", async () => {
+  it("HIGH-1: the phone records under this recording's own id, so every part is named for its session, Continue too", async () => {
     const r = rig();
     await recording(r, 30);
-    expect(r.saved.get(r.controller.id)).toMatchObject({ recording: true, since: expect.any(Number) });
+    r.recorder.roll(); await settle();
+    r.recorder.talk(10);
+    await r.controller.stop("left"); await settle();
+    await r.controller.start(); r.recorder.talk(10);
+    await r.controller.stop("left"); await settle();
+    const prefix = `part-${r.controller.id.toUpperCase()}-`;
+    expect(r.controller.state.takes).toHaveLength(3);
+    expect(r.controller.state.takes.every((take) => take.name.startsWith(prefix))).toBe(true);
   });
 });
 
@@ -1267,19 +1274,56 @@ describe("a screen closed while its save can't be written (the phone locked): th
     expect(r.saved.get(r.controller.id)?.takes.map((take) => take.name)).toEqual(names);
     expect(r.held.size).toBe(0);
     // Written once: nothing is owed now.
-    expect(claimOwed(here)).toBeNull();
+    expect(owedSessions().size).toBe(0);
   });
   it("is handed to the next screen for that chat straight from memory, and never to another chat", async () => {
     const { r, names } = await closedUnsaved();
-    expect(claimOwed({ ...here, place: "chat:entry" })).toBeNull();
-    const next = new DictationController(r.ports, here), owed = claimOwed(here)!;
-    expect(next.adopt(owed.session, (name) => `file:///${name}`)).toBe(true);
-    owed.done();
+    expect(owedSessions()).toEqual(new Set([r.controller.id]));
+    expect(adoptOwed(new DictationController(r.ports, { ...here, place: "chat:entry" }), (name) => `file:///${name}`)).toBe(false);
+    const next = new DictationController(r.ports, here);
+    expect(adoptOwed(next, (name) => `file:///${name}`)).toBe(true);
     expect(next.state).toMatchObject({ phase: "stopped", stopReason: "recovered" });
     expect(next.state.takes.map((take) => take.name)).toEqual(names);
     // The new screen holds them now, once; the closed one has let go.
     expect([...r.held.entries()]).toEqual(names.map((name) => [name, 1]));
-    expect(claimOwed(here)).toBeNull();
+    expect(owedSessions().size).toBe(0);
+  });
+  it("walk seed 54: the next screen forgets the closed one's index once its own is written, however late, so no pass calls it cut off", async () => {
+    const { r, names } = await closedUnsaved();
+    // What the start wrote, all a later launch would have to go on: a recording under way, nothing in it yet.
+    expect(r.saved.get(r.controller.id)).toMatchObject({ recording: true });
+    const next = new DictationController(r.ports, here);
+    expect(adoptOwed(next, (name) => `file:///${name}`)).toBe(true); await settle();
+    // Still locked: the new one isn't written, so the old one stays.
+    expect(r.saved.has(r.controller.id)).toBe(true);
+    r.world.saveFails = false;
+    await next.sync(); await settle();
+    expect(r.saved.get(next.id)?.takes.map((take) => take.name)).toEqual(names);
+    expect(r.saved.has(r.controller.id)).toBe(false);
+  });
+  it("walk seed 54: discarded before either could be written, the closed one's index goes too", async () => {
+    const { r } = await closedUnsaved();
+    const next = new DictationController(r.ports, here);
+    expect(adoptOwed(next, (name) => `file:///${name}`)).toBe(true); await settle();
+    r.world.saveFails = false;
+    await next.discard(); await settle();
+    expect(r.saved.has(r.controller.id)).toBe(false);
+    expect(r.saved.has(next.id)).toBe(false);
+  });
+  it("HIGH-2: stays owed, and held, when the next screen can't take it because she's already recording there", async () => {
+    const { r, names } = await closedUnsaved();
+    const next = new DictationController(r.ports, here);
+    await next.start(); r.recorder.talk(5); await settle();
+    expect(adoptOwed(next, (name) => `file:///${name}`)).toBe(false);
+    expect(next.state.takes.map((take) => take.name)).not.toContain(names[0]);
+    // Nothing let go: a sweep now keeps it, and it's written as soon as the phone lets it.
+    expect(owedSessions()).toEqual(new Set([r.controller.id]));
+    expect(r.held.get(names[0])).toBe(1);
+    r.world.saveFails = false;
+    await settleOwedSaves();
+    expect(r.saved.get(r.controller.id)?.takes.map((take) => take.name)).toEqual(names);
+    expect(owedSessions().size).toBe(0);
+    await next.discard();
   });
   it.each([["AI permission off for her account", "owner-a"], ["sign-out or erase", undefined]])("goes, unsaved, with %s", async (_what, account) => {
     const { r, names } = await closedUnsaved();
@@ -1291,7 +1335,23 @@ describe("a screen closed while its save can't be written (the phone locked): th
     r.world.saveFails = false;
     await settleOwedSaves();
     expect(r.saved.get(r.controller.id)?.takes ?? []).toEqual([]);
-    expect(claimOwed(here)).toBeNull();
+    expect(owedSessions().size).toBe(0);
+  });
+});
+
+describe("LOW-7: the screen closing while Done writes the last part out", () => {
+  it("still marks a part the phone lost in that write, in what it keeps", async () => {
+    const r = rig();
+    await recording(r, 30);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(20);
+    r.recorder.breakNextClose = true;
+    void r.controller.finish(false);
+    // Closing as Done writes it out: she went to another chat.
+    await r.controller.dispose("keep"); await settle();
+    const saved = r.saved.get(r.controller.id)!;
+    expect(saved.takes).toHaveLength(1);
+    expect(saved.takes[0].gapAfter).toBe(true);
   });
 });
 
@@ -1368,8 +1428,8 @@ describe("ending the API's dictation at sign-out", () => {
 describe("the fixture behaves like the module", () => {
   it("rejects a second start and never reports a part with no sound", async () => {
     const recorder = new FakeRecorder();
-    await recorder.start();
-    await expect(recorder.start()).rejects.toMatchObject({ code: "busy" });
+    await recorder.start("00000000-0000-4000-8000-000000000001");
+    await expect(recorder.start("00000000-0000-4000-8000-000000000001")).rejects.toMatchObject({ code: "busy" });
     expect(await recorder.stop()).toEqual([]);
     expect(recorder.files.size).toBe(0);
   });

@@ -308,8 +308,11 @@ export interface RecorderEvents {
 export interface RecorderPort {
   permission(): "granted" | "denied" | "undetermined";
   requestPermission(): Promise<boolean>;
-  /** Rejects with a code: busy, disk_full or start_failed. */
-  start(): Promise<void>;
+  /**
+   * `session` is the recording's own id (the controller's, a UUID): every part of it is named for it, so a part found
+   * later can only be that session's. Rejects with a code: busy, disk_full or start_failed.
+   */
+  start(session: string): Promise<void>;
   resume(): Promise<void>;
   /** Each resolves once the parts are written out in full, with every part of this recording. */
   pause(): Promise<PartInfo[]>;
@@ -329,11 +332,6 @@ export interface SavedSession {
   takes: Pick<Take, "requestId" | "name" | "seconds" | "index" | "continues" | "gapBefore" | "gapAfter">[];
   /** Still recording when this was written: if the app closed now, the open part is lost. */
   recording?: boolean;
-  /**
-   * While recording: when the stretch under way began (ms). A part the phone closed after this, found on disk with no
-   * index, is this recording's (lib/dictation-files.ts `sweep`).
-   */
-  since?: number;
   lost?: boolean;
 }
 export interface DictationPorts {
@@ -390,8 +388,10 @@ export function forgetWordsOf(requestIds: readonly string[]) { requestIds.forEac
  * holding its parts, so no sweep takes them, and the save is tried again each time the app is in front.
  */
 const owed = new Set<DictationController>();
-/** Back in front: every recording a closed screen still owes the disk is written now, if it can be. */
+/** Before every sweep (lib/dictation-files.ts): every recording a closed screen still owes the disk is written now, if it can be. */
 export async function settleOwedSaves() { await Promise.all([...owed].map((screen) => screen.settleOwed())); }
+/** The sessions still owed: a sweep treats them as live, so it never marks one cut off or takes its parts. */
+export const owedSessions = () => new Set([...owed].map((screen) => screen.id));
 /** AI permission off for an account (or, with none named, sign-out and erase): its owed recordings go, unsaved. */
 export function forgetOwed(account?: string) {
   for (const screen of [...owed]) if (account === undefined || screen.binding.owner === account) {
@@ -400,15 +400,19 @@ export function forgetOwed(account?: string) {
   }
 }
 /**
- * A new screen for the same chat takes an owed recording straight from memory (it isn't on disk yet): its session, and
- * `done`, to call once the new screen has adopted it, which lets the closed screen's hold on the parts go.
+ * A new screen for the same chat takes an owed recording straight from memory (it isn't on disk yet). Only once it has
+ * really adopted it does the closed screen stop owing it and let go of its parts; a screen that can't take it (she's
+ * already recording there) leaves it owed, to be written as usual.
  */
-export function claimOwed(binding: Binding) {
-  for (const screen of owed) if (sameBinding(screen.binding, binding)) {
+export function adoptOwed(next: DictationController, uri: (name: string) => string) {
+  for (const screen of owed) if (screen !== next && sameBinding(screen.binding, next.binding)) {
+    if (!next.adopt(screen.saved(), uri)) return false;
+    screen.replacing.forEach((id) => next.replacing.add(id));
     owed.delete(screen);
-    return { session: screen.saved(), done: () => screen.state.takes.forEach((take) => screen.releaseHeld(take.name)) };
+    screen.state.takes.forEach((take) => screen.releaseHeld(take.name));
+    return true;
   }
-  return null;
+  return false;
 }
 /** For tests: forget the line, the wait, the owner, the words and what's owed. */
 export function resetDictationLine() { line = Promise.resolve(); notBefore = 0; owner = null; released = null; handover = Promise.resolve(); words.clear(); owed.clear(); }
@@ -449,8 +453,6 @@ export class DictationController {
   /** Where the recording under way starts in `takes`: its parts are ordered by the module's sequence from here on. */
   private runFrom = 0;
   private started = 0;
-  /** When the stretch under way began: a part the phone closed after this belongs to it (lib/dictation-files.ts `sweep`). */
-  private since = 0;
   private quietSince: number | null = null;
   private upload: AbortController | undefined;
   private early = new AbortController();
@@ -469,6 +471,11 @@ export class DictationController {
   /** A stretch was lost before any part was kept: the next part kept is marked as coming after a gap. */
   private gapNext = false;
   private disk: Promise<unknown> = Promise.resolve();
+  /**
+   * Sessions this screen took over whose index is still on disk: each goes once this one's is written, or with it. Till
+   * then a launch after iOS ends the app still has them, and the parts named for them, to go on.
+   */
+  readonly replacing = new Set<string>();
   /** The last save didn't reach the disk (the phone was locked before its first unlock, say): it's tried again. */
   private unsaved = false;
   private unlisten: () => void;
@@ -503,7 +510,7 @@ export class DictationController {
     this.upload?.abort(); this.upload = undefined; this.dropEarly();
     this.inflight.clear(); this.reporters.clear(); this.reported.clear(); this.renewed.clear();
     this.halted = undefined; this.closing = null; this.gapNext = false;
-    this.base = 0; this.runFrom = 0; this.started = 0; this.since = 0; this.quietSince = null;
+    this.base = 0; this.runFrom = 0; this.started = 0; this.quietSince = null;
     if (released === this) released = null;
     this.meter.set({ levels: [], seconds: 0 });
     this.replace({ ...idleState, ...extra });
@@ -531,8 +538,14 @@ export class DictationController {
     }).catch(() => false).then((kept) => {
       // Only a save of this recording that didn't happen is owed; one skipped because it's over isn't.
       if (recording === this.recording) this.unsaved = !kept && this.ports.current();
+      if (kept) this.forgetReplaced();
       return kept;
     });
+  }
+  private forgetReplaced() {
+    const ids = [...this.replacing];
+    this.replacing.clear();
+    if (ids.length) void this.queued(async () => { for (const id of ids) await this.ports.forget(id); }).catch(() => undefined);
   }
   /**
    * New parts in, by name. The recording under way is ordered by the module's sequence; everything before it keeps its
@@ -593,8 +606,7 @@ export class DictationController {
     released = null;
     this.runFrom = this.state.takes.length;
     if (!this.state.takes.length) this.started = this.ports.now();
-    this.since = this.ports.now();
-    try { await this.ports.recorder.start(); } catch (error) {
+    try { await this.ports.recorder.start(this.id); } catch (error) {
       return back((error as { code?: string } | null)?.code === "disk_full" ? "disk_full" : "start_failed");
     }
     if (!this.alive(epoch)) {
@@ -943,6 +955,7 @@ export class DictationController {
   private async clear(takes: Take[]) {
     takes.forEach((take) => { this.ports.release(take.name); words.delete(take.requestId); });
     const forgetting = this.queued(() => this.ports.forget(this.id)).catch(() => undefined);
+    this.forgetReplaced();
     if (takes.length) await this.ports.recorder.remove(takes.map((take) => take.name)).catch(() => undefined);
     await forgetting;
   }
@@ -951,7 +964,7 @@ export class DictationController {
     const takes = this.state.takes.map(({ requestId, name, seconds, index, continues, gapBefore, gapAfter }) =>
         ({ requestId, name, seconds, index, continues, ...(gapBefore ? { gapBefore } : {}), ...(gapAfter ? { gapAfter } : {}) })),
       live = ["starting", "recording", "paused"].includes(this.state.phase);
-    return { v: 3, id: this.id, binding: this.binding, started: this.started || this.ports.now(), takes, ...(live ? { recording: true, since: this.since } : {}) };
+    return { v: 3, id: this.id, binding: this.binding, started: this.started || this.ports.now(), takes, ...(live ? { recording: true } : {}) };
   }
   releaseHeld(name: string) { this.ports.release(name); }
   /** An owed recording that won't be kept after all: its words, its holds and its files go. */
@@ -1015,7 +1028,8 @@ export class DictationController {
     const text = takes.every((take) => take.text !== undefined) ? assemble(takes) : "";
     if (text) this.replace({ ...idleState, phase: "ready", takes, text, ...(incomplete(takes) ? { partial: true } : {}) });
     else this.replace({ ...idleState, phase: "stopped", stopReason: "recovered", takes, ...(saved.lost || saved.recording ? { cut: true } : {}) });
-    void this.persist().then((kept) => kept && saved.id !== this.id ? this.queued(() => this.ports.forget(saved.id)) : undefined).catch(() => undefined);
+    if (saved.id !== this.id) this.replacing.add(saved.id);
+    void this.persist().catch(() => undefined);
     return true;
   }
 
@@ -1048,8 +1062,14 @@ export class DictationController {
           this.addParts(await this.ports.recorder.stop().catch(() => [] as PartInfo[]));
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
-        // Done on its way as the screen goes: its parts are kept for next time, its words aren't waited for.
-        else if (closing) this.addParts(await closing);
+        // Done on its way as the screen goes: its parts are kept for next time, its words aren't waited for. A part lost
+        // in that last write still reaches it, one turn after the stop answers, as above.
+        else if (closing) {
+          if (owner === this) owner = null;
+          released = this;
+          this.addParts(await closing);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
         this.letGo();
         if (["starting", "recording", "paused", "closing", "sending"].includes(this.state.phase)) this.set({ phase: this.state.takes.length ? "stopped" : "idle", sending: undefined });
         // Kept for this chat only once it's on disk. Until then its parts stay held and the save is owed.

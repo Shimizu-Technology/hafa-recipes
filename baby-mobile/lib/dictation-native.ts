@@ -17,7 +17,7 @@ export function nativeRecorder(native: DictationModule): RecorderPort {
   return {
     permission: () => native.permission(),
     requestPermission: () => native.requestPermission(),
-    start: () => native.start(),
+    start: (session) => native.start(session),
     resume: () => native.resume(),
     pause: () => native.pause(),
     stop: () => native.stop(),

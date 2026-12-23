@@ -15,7 +15,8 @@ vi.mock("react-native", () => ({
   ActivityIndicator: "ActivityIndicator", Linking: { openURL: vi.fn() }, Text: "Text", TextInput: "TextInput", View: "View",
   useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 800 }),
 }));
-vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: vi.fn() }, useFocusEffect: () => undefined, useLocalSearchParams: () => ({}) }));
+// The header's actions are drawn into the tree (tab-stack's `headerActions` below hands them over as `node`).
+vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: { options?: { node?: React.ReactNode } }) => options?.node ?? null }, router: { push: vi.fn() }, useFocusEffect: () => undefined, useLocalSearchParams: () => ({}) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.baby }));
 vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSources: "WebSources" }));
 vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
@@ -103,14 +104,24 @@ it("swaps the question row for the recording bar, and locks the chat while a rec
   await show();
   expect(find("DictationBar")).toHaveLength(1);
   expect(find("TextInput")).toHaveLength(0);
-  expect(find("HeaderPill").every((n) => n.props.disabled)).toBe(true);
+  expect(find("HeaderPill").map((n) => [n.props.title, n.props.disabled])).toEqual([["New chat", true], ["History", true]]);
   for (const starter of renderer!.root.findAll((n) => typeof n.props.accessibilityLabel === "string" && n.props.accessibilityLabel.startsWith("Ask: ")))
     expect(starter.props.disabled).toBe(true);
+});
+it("LOW-8: a kept recording offered while History is open never locks her in History: Done still closes it", async () => {
+  scope.dictation = { state: { ...idle, phase: "stopped", takes: [part(9)] }, available: true };
+  scope.chat.showHistory = true;
+  try {
+    await show();
+    const pills = find("HeaderPill");
+    expect(pills.find((n) => n.props.title === "Done")?.props.disabled).toBe(false);
+    expect(pills.find((n) => n.props.title === "New chat")?.props.disabled).toBe(true);
+  } finally { scope.chat.showHistory = false; }
 });
 it("keeps the box for words to land in while the answer for a stopped recording is held", async () => {
   scope.dictation = { state: { ...idle, phase: "stopped", takes: [part(9)] }, available: true };
   await show();
-  expect(find("HeaderPill").every((n) => n.props.disabled)).toBe(true);
+  expect(find("HeaderPill").map((n) => [n.props.title, n.props.disabled])).toEqual([["New chat", true], ["History", true]]);
   expect(scope.hook.canDeliver).toBe(true);
 });
 it("records for the chat's own child and its context, so an id that arrives late never ends a recording", async () => {

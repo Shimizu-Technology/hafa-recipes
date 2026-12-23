@@ -32,6 +32,11 @@ export async function settle(rounds = 6) {
 type Call = "start" | "resume" | "pause" | "stop" | "discard";
 /** File names are unique on the disk across launches, as the module's UUID names are. */
 let names = 0;
+/** A part's name as the module makes it: its session (upper case), then its own id, which counts up as she speaks. */
+export const fakePartName = (session: string, count: number) =>
+  `part-${session.toUpperCase()}-${String(count).padStart(8, "0")}-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
+/** The order she spoke a fixture part in. */
+export const partOrder = (name: string) => Number(name.slice(42, 50));
 
 export class FakeRecorder implements RecorderPort {
   /** This run's own count: the first part after a launch is 1 again. */
@@ -91,7 +96,7 @@ export class FakeRecorder implements RecorderPort {
   }
   private openPart() {
     // The module's own shape (part-<UUID>.m4a), so saved sessions naming these parts read back.
-    const name = `part-${String(++names).padStart(8, "0")}-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
+    const name = fakePartName(this.session, ++names);
     this.files.add(name);
     this.open = { name, uri: `file:///cache/HafaBabyDictation/${name}`, sequence: ++this.sequence, seconds: 0, continues: this.continuing };
     this.continuing = true;
@@ -115,9 +120,12 @@ export class FakeRecorder implements RecorderPort {
     return false;
   }
 
-  start() {
+  /** The session the recording under way is for: every part is named for it, rolls and Resume included. */
+  session = "00000000-0000-4000-8000-000000000000";
+  start(session: string) {
     return this.run("start", () => {
       if (this.mic !== "idle") throw Object.assign(new Error("busy"), { code: "busy" });
+      this.session = session;
       this.parts = []; this.seconds = 0; this.continuing = false;
       this.openPart();
       this.mic = "recording";
@@ -270,7 +278,8 @@ export function fakePorts(recorder = new FakeRecorder(), server = new FakeServer
     announce: (text) => { said.push(text); },
     online: () => world.online,
     now: () => Date.now(),
-    uuid: () => `id-${++ids}`,
+    // Shaped like the real ones, since a part's name carries its session's.
+    uuid: () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`,
     current: () => world.current,
     consented: () => world.consent,
   };

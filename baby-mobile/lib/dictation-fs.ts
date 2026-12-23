@@ -35,8 +35,7 @@ export function indexFs(): DictationFs | null {
 export function nativeAudio(): DictationAudioFiles | null {
   const native = dictationModule;
   if (!native) return null;
-  return { sweep: async (keep) => native.sweep(keep), remove: async (names) => native.remove(names), wipe: async () => native.wipe(), list: listParts,
-    recording: () => native.state() !== "idle" };
+  return { sweep: async (keep) => native.sweep(keep), remove: async (names) => native.remove(names), wipe: async () => native.wipe(), list: listParts };
 }
 /** Bytes of a file, through base64. */
 async function bytes(uri: string, position: number, length: number) {

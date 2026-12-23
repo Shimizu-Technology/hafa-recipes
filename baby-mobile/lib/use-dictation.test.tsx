@@ -10,6 +10,8 @@ const scope = vi.hoisted(() => ({
   fs: null as unknown, audio: null as unknown,
   wipe: vi.fn(async () => undefined),
   front: new Set<(status: string) => void>(),
+  /** The native module, or null on a build without it. */
+  module: {} as object | null,
 }));
 vi.mock("react-native", () => ({
   AppState: { addEventListener: (_event: string, changed: (status: string) => void) => {
@@ -22,7 +24,7 @@ vi.mock("./context", () => ({ useBaby: () => scope.baby }));
 vi.mock("./ai-consent", () => ({ ensureDictationConsent: async () => true }));
 vi.mock("./dictation-native", () => ({ nativePorts: () => scope.ports(), nativeSender: () => vi.fn() }));
 vi.mock("./dictation-fs", () => ({ indexFs: () => scope.fs, nativeAudio: () => scope.audio, partUri: (name: string) => `file:///${name}`, wipeDictation: scope.wipe }));
-vi.mock("../modules/hafa-baby-dictation/src", () => ({ dictationModule: {} }));
+vi.mock("../modules/hafa-baby-dictation/src", () => ({ get dictationModule() { return scope.module; } }));
 import { useDictation, type Dictation } from "./use-dictation";
 import { forgetSession, liveSessions, saveSession, wipe } from "./dictation-files";
 import { resetDictationLine, type Binding, type SavedSession } from "./dictation";
@@ -47,6 +49,8 @@ function Harness(props: { place: string; child: string; active: boolean; resolve
   return null;
 }
 const juniper = { place: "chat:juniper", child: "juniper" }, kai = { place: "chat:kai", child: "kai" };
+/** The session the module named a kept part for (parts are `part-<SESSION>-<PART>.m4a`). */
+const SESSION = "5E5E5E5E-0000-4000-8000-000000000001";
 async function show(props: { place: string; child: string; active: boolean; resolved?: boolean }) {
   await act(async () => { if (renderer) renderer.update(<Harness {...props} />); else renderer = create(<Harness {...props} />); });
   await act(async () => { await settle(); });
@@ -66,9 +70,10 @@ beforeEach(async () => {
     sweep: async (keep) => { for (const name of [...recorder.files]) if (!keep.includes(name)) recorder.files.delete(name); },
     remove: async (names) => { names.forEach((name) => recorder.files.delete(name)); },
     wipe: async () => recorder.files.clear(),
-    list: async () => [],
-    recording: () => recorder.state() !== "idle",
+    // What the recorder wrote, as the module lists it.
+    list: async () => [...recorder.files].map((name) => ({ name, size: 40_000, modified: 0, complete: true })),
   } satisfies DictationAudioFiles;
+  scope.module = {};
 });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
@@ -106,9 +111,23 @@ it("H1: switching child while Send now is on its way: nothing lands or sends in 
   expect(disk.sessions()).toEqual([]);
 });
 
+it("a build without the recorder: no mic, nothing recorded, nothing kept is offered or touched", async () => {
+  scope.module = null;
+  await saveSession(disk.fs, { v: 3, id: "kept", binding: binding("juniper"), started: Date.now(), takes: [{ requestId: "r", name: "part-x", seconds: 9, index: 0, continues: false }] });
+  recorder.files.add("part-x");
+  await show({ ...juniper, active: true });
+  expect(d.available).toBe(false);
+  await act(async () => { await d.start(); });
+  expect(recorder.calls).toEqual([]);
+  expect(d.state.phase).toBe("idle");
+  for (const changed of [...scope.front]) await act(async () => { changed("active"); await settle(); });
+  expect(disk.sessions().map((session) => session.id)).toEqual(["kept"]);
+  expect(recorder.files.has("part-x")).toBe(true);
+});
+
 it("two children's recordings: each chat recovers only its own, the other stays, and a hidden or unsettled chat recovers nothing", async () => {
   const kept = (child: string, letter: string): SavedSession => {
-    const name = `part-${letter.repeat(8)}-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
+    const name = `part-${SESSION}-${letter.repeat(8)}-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
     recorder.files.add(name);
     return { v: 3, id: `s-${child}`, binding: binding(child), started: Date.now(), takes: [{ requestId: `r-${child}`, name, seconds: 30, index: 0, continues: false }] };
   };
@@ -144,7 +163,7 @@ it("AI permission withdrawn: what's held goes, and every recording on the phone 
 
 it("HIGH-1: with AI permission off when the chat opens, nothing kept is offered; once it's on, it is", async () => {
   scope.wipe.mockClear();
-  const name = "part-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a";
+  const name = `part-${SESSION}-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
   recorder.files.add(name);
   await saveSession(disk.fs, { v: 3, id: "s-juniper", binding: binding("juniper"), started: Date.now(), takes: [{ requestId: "r-juniper", name, seconds: 30, index: 0, continues: false }] });
   const profile = (scope.baby.state as { bootstrap: { profile: { ai_consent: boolean } } }).bootstrap.profile;
@@ -176,7 +195,7 @@ it("LOW: she leaves Ask while Send now is still working: back in the same chat, 
 });
 
 it("a launch that couldn't read the phone's index offers nothing and deletes nothing, then offers it once the app is in front", async () => {
-  const name = "part-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a";
+  const name = `part-${SESSION}-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
   recorder.files.add(name);
   await saveSession(disk.fs, { v: 3, id: "s-juniper", binding: binding("juniper"), started: Date.now(), takes: [{ requestId: "r-juniper", name, seconds: 30, index: 0, continues: false }] });
   const list = disk.fs.list;

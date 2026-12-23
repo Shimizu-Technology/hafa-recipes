@@ -1,10 +1,13 @@
 /**
  * A seeded walk through everything that can happen to dictation, checked after every step: her taps, the phone's own
  * events and failures, the server's answers, leaving and coming back, another child, another account, AI permission
- * going off and on, the phone locking (its index then can't be read or written), a launch sweep (as a background launch
- * while locked does), and iOS ending the app, after which a new run sweeps and recovers. The screen around the
- * controller is played the way lib/use-dictation.ts plays it, and the files are the real lib/dictation-files.ts over an
- * index kept in memory.
+ * going off and on, the phone locking (its index then can't be read or written), the phone refusing to delete, a launch
+ * sweep (as a background launch while locked does), a sweep listing while she starts, talks and rolls, sign-out and
+ * erase-and-start-again (a new enrollment), and iOS ending the app, after which a new run sweeps and recovers. The
+ * screen around the controller is played in the app's own order (lib/use-dictation.ts): the next screen is made while
+ * the last one is still letting go, she may tap the mic at once, and only then does it take over what that one owes.
+ * Back in front, the screen's sync and app/_layout.tsx's sweep run side by side, and the sweep writes owed saves first.
+ * The files are the real lib/dictation-files.ts over an index kept in memory.
  *
  * After every step, all of these hold:
  *  - no recording disappears unless she discarded it, it was delivered, wiped, AI permission went off, or iOS itself
@@ -13,15 +16,17 @@
  *  - nothing is delivered twice, out of the order she spoke, or into another chat;
  *  - Send now never sends words with a part missing;
  *  - the microphone is free whenever no screen is recording;
- *  - a recording nothing went wrong with is never marked.
+ *  - a recording nothing went wrong with is never marked, and a chat is told one was cut off only after iOS ended the app
+ *    while one was under way there;
+ *  - once a pass could do all it tried, nothing from another account or an older enrollment is kept.
  * A failing seed is printed with its steps, so it can be replayed by itself.
  */
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { ApiError } from "./api";
-import { DictationController, GAP, claimOwed, resetDictationLine, sameBinding, settleOwedSaves, type Binding, type NativeStop, type SavedSession } from "./dictation";
+import { DictationController, GAP, adoptOwed, resetDictationLine, sameBinding, type Binding, type NativeStop, type SavedSession } from "./dictation";
 import { forgetOwner, forgetSession, holdFile, liveSessions, liveTakes, recover, releaseFile, resetDictationFiles, saveSession, sweep, wipe,
   type DictationAudioFiles, type DictationFs } from "./dictation-files";
-import { apiError, fakePorts, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
+import { apiError, fakePorts, partOrder, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
 
 /** mulberry32: small, fast, and the same walk for the same seed everywhere. */
 function prng(seed: number) {
@@ -35,12 +40,21 @@ function prng(seed: number) {
   };
 }
 const chats = ["chat:juniper", "chat:kai", "chat:entry"] as const;
-const bindingFor = (owner: string, place: string): Binding => ({ owner, generation: 1, child: place === "chat:kai" ? "kai" : "juniper", place });
+/** The enrollment: erasing and starting again on another phone moves it on (lib/context.tsx wipes then). */
+let generation = 1;
+const bindingFor = (owner: string, place: string): Binding => ({ owner, generation, child: place === "chat:kai" ? "kai" : "juniper", place });
 const key = (binding: Binding) => `${binding.owner}|${binding.place}`;
 /** The fixture's part names count up as she speaks: their order is the order she said them. */
-const order = (name: string) => Number(name.slice(5, 13));
+const order = partOrder;
+/** The phone refusing to delete, as a full or busy disk can: the next `refusals` deletions of any kind throw. */
+const refusing = { left: 0, since: false };
+const refuseDelete = () => {
+  if (refusing.left <= 0) return;
+  refusing.left--; refusing.since = true;
+  throw Object.assign(new Error("remove_failed"), { code: "remove_failed" });
+};
 
-/** The module's index, in memory: while `locked` nothing lists, reads or writes; removing still works. */
+/** The module's index, in memory: while `locked` nothing lists, reads or writes; removing still works, unless refused. */
 function lockableIndex() {
   const root = "index:", files = new Map<string, string>(), state = { locked: false };
   const refuse = () => { throw Object.assign(new Error("unavailable"), { code: "unavailable" }); };
@@ -52,7 +66,7 @@ function lockableIndex() {
       if (state.locked) refuse();
       return [...files.keys()].filter((path) => path.startsWith(uri)).map((path) => path.slice(uri.length));
     },
-    remove: async (uri) => { for (const path of [...files.keys()]) if (path === uri || (uri.endsWith("/") && path.startsWith(uri))) files.delete(path); },
+    remove: async (uri) => { refuseDelete(); for (const path of [...files.keys()]) if (path === uri || (uri.endsWith("/") && path.startsWith(uri))) files.delete(path); },
   };
   const sessions = () => [...files.values()].map((text) => JSON.parse(text) as SavedSession);
   return { fs, state, sessions };
@@ -67,18 +81,29 @@ async function walk(seed: number, steps: number) {
   /** When each file was last written, and the part being written when the app was ended (it never opens). */
   const written = new Map<string, number>(), unfinished = new Set<string>();
   const audio: DictationAudioFiles = {
-    // Like the module's, never a part the recorder holds now: the open one and those not yet handed to the app.
+    // Like the module's, never a part the recorder holds: the open one, and the recording's parts until the next start.
     sweep: async (keep) => {
-      const native = run.recorder as unknown as { open: { name: string } | null; parts: { name: string }[] }, mic = run.recorder.state() !== "idle";
-      const held = new Set(mic ? [native.open?.name, ...native.parts.map((part) => part.name)] : []);
+      refuseDelete();
+      const held = heldByRecorder();
       for (const name of [...files]) if (!keep.includes(name) && !held.has(name)) files.delete(name);
     },
-    remove: async (names) => { names.forEach((name) => files.delete(name)); },
-    wipe: async () => { files.clear(); },
-    // The part being written has no closing box yet, so it reads as incomplete, as it does on the phone.
-    list: async () => [...files].map((name) => ({ name, size: 40_000, modified: written.get(name) ?? Date.now(),
-      complete: !unfinished.has(name) && (run.recorder as unknown as { open: { name: string } | null }).open?.name !== name })),
-    recording: () => run.recorder.state() !== "idle",
+    remove: async (names) => { refuseDelete(); names.forEach((name) => files.delete(name)); },
+    // The module's sign-out also stops and throws away the recording under way.
+    wipe: async () => { refuseDelete(); await run.recorder.discard(); files.clear(); },
+    // The part being written has no closing box yet, so it reads as incomplete, as it does on the phone. A pass can
+    // list while she starts, talks and rolls: `duringList` runs in the middle of one, once.
+    list: async () => {
+      const during = duringList.work;
+      duringList.work = null;
+      if (during) await during();
+      return [...files].map((name) => ({ name, size: 40_000, modified: written.get(name) ?? Date.now(),
+        complete: !unfinished.has(name) && (run.recorder as unknown as { open: { name: string } | null }).open?.name !== name }));
+    },
+  };
+  const duringList = { work: null as null | (() => Promise<void>) };
+  const heldByRecorder = () => {
+    const native = run.recorder as unknown as { open: { name: string } | null; parts: { name: string }[] };
+    return new Set([native.open?.name, ...native.parts.map((part) => part.name)]);
   };
   const server = new FakeServer(files), world = { online: true, consent: true };
   let owner = "owner-a", place: string = chats[0], active = true;
@@ -92,6 +117,8 @@ async function walk(seed: number, steps: number) {
   const cleared = new Set<string>();
   /** Chats where something really went wrong since their last recording ended. */
   const damaged = new Set<string>();
+  /** Chats with a recording on disk still marked under way when iOS ended the app: the only ones a screen may call cut off. */
+  const cutOff = new Set<string>();
   const failures: unknown[] = [];
   const track = (work: unknown) => { void Promise.resolve(work).catch((error) => { failures.push(error); }); };
   const fail = (what: string) => { throw new Error(`seed ${seed}: ${what}\n  ${log.join("\n  ")}`); };
@@ -151,35 +178,53 @@ async function walk(seed: number, steps: number) {
     state.takes.forEach((take) => kept.delete(take.name));
     track(screen.delivered());
   }
-  /** A chat's screen, offering what it kept, as the hook does once the last one has let go. */
-  async function show(nextOwner: string, nextPlace: string) {
+  const uri = (name: string) => `file:///${name}`;
+  /**
+   * A chat's screen as the hook makes one: at once, while the last one is still letting go (`settling`), so she can tap
+   * the mic straight away (`tap`). Only once the last one has let go does it take over what that one still owes the
+   * disk, then offer what the phone kept.
+   */
+  async function show(nextOwner: string, nextPlace: string, settling: Promise<unknown> = Promise.resolve(), tap = false) {
     owner = nextOwner; place = nextPlace;
     const made = run.screen = run.open(bindingFor(owner, place));
-    if (!world.consent) return;
-    const owed = claimOwed(made.binding);
-    if (owed) { made.adopt(owed.session, (name) => `file:///${name}`); owed.done(); }
+    if (tap && active) { world.consent = true; run.mic = key(made.binding); track(made.start()); }
+    await settling;
+    const allowed = () => run.screen === made && world.consent && run.alive.value;
+    if (!allowed()) return;
+    adoptOwed(made, uri);
     const found = await recover(index.fs, audio, made.binding);
-    if (found.offer && run.screen === made && world.consent) made.adopt(found.offer, (name) => `file:///${name}`);
+    if (!allowed() || found.unreadable) return;
+    if (found.offer) made.adopt(found.offer, uri);
+    if (found.lost) {
+      if (!cutOff.has(key(made.binding))) fail(`${key(made.binding)} told a recording was cut off when none was`);
+      cutOff.delete(key(made.binding));
+      made.notify("lost");
+    }
   }
-  async function moveTo(nextOwner: string, nextPlace: string, mode: "keep" | "discard") {
+  /** The screen closing, as the hook's cleanup does: not waited on before the next one is made. */
+  function close(mode: "keep" | "discard") {
     const { screen } = run;
-    await screen.dispose(mode);
-    liveSessions.delete(screen.id);
-    await show(nextOwner, nextPlace);
+    return screen.dispose(mode).catch(() => undefined).finally(() => liveSessions.delete(screen.id));
+  }
+  async function moveTo(nextOwner: string, nextPlace: string, mode: "keep" | "discard", tap = false) {
+    await show(nextOwner, nextPlace, close(mode), tap);
   }
   function check(step: string, swept: boolean) {
     const { screen, recorder } = run, onDisk = indexed(), live = new Set(screen.state.takes.map((take) => take.name));
     for (const name of files) if (!written.has(name)) written.set(name, Date.now());
     for (const name of kept) if (!files.has(name)) fail(`after ${step}: ${name}, hers, has disappeared`);
-    if (swept) {
-      const native = recorder as unknown as { open: { name: string } | null; parts: { name: string }[] }, recording = recorder.state() !== "idle";
+    if (swept && !refusing.since) {
+      const held = heldByRecorder();
       for (const name of files) {
-        if (live.has(name) || onDisk.has(name) || liveTakes().has(name)) continue;
-        if (recording && (native.open?.name === name || native.parts.some((part) => part.name === name))) continue;
+        if (live.has(name) || onDisk.has(name) || liveTakes().has(name) || held.has(name)) continue;
         fail(`after ${step}: ${name} is on the phone with no owner`);
       }
     }
-    for (const session of index.sessions()) if (session.binding.owner !== owner) fail(`after ${step}: ${session.binding.owner}'s recording kept after sign-out`);
+    // A refused deletion is owed, and done by the next pass that can: until then what it was taking may still be there.
+    if (!refusing.since) for (const session of index.sessions()) {
+      if (session.binding.owner !== owner) fail(`after ${step}: ${session.binding.owner}'s recording kept after sign-out`);
+      if (session.binding.generation !== generation) fail(`after ${step}: a recording from before the erase kept`);
+    }
     const { phase } = screen.state;
     if (recorder.state() !== "idle" && !["starting", "recording", "paused", "closing"].includes(phase)) fail(`after ${step}: the mic is on with the screen ${phase}`);
     if (phase === "recording" && !damaged.has(key(screen.binding)) && (screen.state.lostSeconds || screen.state.takes.some((take) => take.gapBefore || take.gapAfter)))
@@ -187,7 +232,14 @@ async function walk(seed: number, steps: number) {
   }
   /** A sweep as the app runs one: at launch, and each time it's in front. It read the index if it wasn't locked. */
   let swept = false;
-  const launchSweep = async () => { const locked = index.state.locked; await sweep(index.fs, audio); swept = !locked && !index.state.locked; };
+  const launchSweep = async () => {
+    const locked = index.state.locked, was = refusing.since;
+    refusing.since = false;
+    await sweep(index.fs, audio);
+    swept = !locked && !index.state.locked;
+    // Only a pass that read the index and deleted all it tried to has done what a refused deletion owed.
+    if (!swept) refusing.since ||= was;
+  };
 
   const actions: [number, string, () => Promise<unknown> | unknown][] = [
     [6, "start", async () => {
@@ -241,29 +293,43 @@ async function walk(seed: number, steps: number) {
       // Locking stops a recording, as the module does.
       if (run.recorder.state() !== "idle") run.recorder.systemStop("background");
     }],
+    // The hook syncs the screen and app/_layout.tsx sweeps, neither waiting on the other; the sweep writes owed saves first.
     [2, "unlocked, and the app is in front", async () => {
       index.state.locked = false;
-      await run.screen.sync();
-      await settleOwedSaves();
-      await launchSweep();
+      const both = random() < 0.5 ? [run.screen.sync(), launchSweep()] : [launchSweep(), run.screen.sync()];
+      await Promise.all(both);
     }],
     [1, "a launch sweep (a background launch, locked or not)", launchSweep],
+    [1, "a sweep while she taps the mic, talks and pauses", () => {
+      duringList.work = async () => {
+        if (active && ["idle", "stopped"].includes(run.screen.state.phase)) { world.consent = true; run.mic = key(run.screen.binding); track(run.screen.start()); }
+        await settle(6);
+        run.recorder.talk(20);
+        run.recorder.roll();
+        await settle(6);
+      };
+      // A pass with nothing to list never lists: she didn't tap during this one, and doesn't in a later one.
+      return launchSweep().finally(() => { duringList.work = null; });
+    }],
+    [1, "the phone refuses to delete", () => { refusing.left = 1 + Math.floor(random() * 2); }],
     [1, "iOS ends the app, and it's opened again", async () => {
       const old = run;
       old.alive.value = false;
       // What only that run knew goes with it, on every screen it had (a closed one still owing its save too): a part no
       // index names may now go, and is never shown to anyone.
       const named = indexed();
+      for (const session of index.sessions()) if (session.recording) { cutOff.add(key(session.binding)); damaged.add(key(session.binding)); }
       for (const screen of old.screens) for (const { name } of screen.state.takes) if (!named.has(name)) kept.delete(name);
       const native = old.recorder as unknown as { open: { name: string } | null };
       if (native.open) { unfinished.add(native.open.name); kept.delete(native.open.name); }
       resetDictationLine(); resetDictationFiles();
       run = launch(old.recorder.launch());
-      await launchSweep();
+      // app/_layout.tsx sweeps as the screen mounts: before it, or beside it.
+      if (random() < 0.5) await launchSweep(); else track(launchSweep());
       await show(owner, place);
       active = true;
     }],
-    [3, "another chat", () => moveTo(owner, pick(chats), "keep")],
+    [3, "another chat", () => moveTo(owner, pick(chats), "keep", random() < 0.3)],
     [1, "AI permission off", async () => {
       world.consent = false;
       // The hook lets go of what it holds; the server's answer forgets what this account kept (lib/context.tsx).
@@ -274,13 +340,23 @@ async function walk(seed: number, steps: number) {
       await forgetOwner(index.fs, audio, owner);
     }],
     [2, "AI permission on", () => { world.consent = true; }],
+    // Sign-out, as lib/context.tsx runs it: every recording on the phone goes, without reading anything, then the screen
+    // closes and lets go of its own.
     [1, "another account", async () => {
-      // Sign-out: this screen's recording goes, then every recording on the phone, without reading anything.
       kept.clear(); damaged.clear();
-      await run.screen.dispose("discard");
-      liveSessions.delete(run.screen.id);
+      // Sometimes the phone won't delete the index or the audio now: the wipe is owed.
+      if (random() < 0.3) refusing.left = 1 + Math.floor(random() * 2);
       await wipe(index.fs, audio);
-      await show(owner === "owner-a" ? "owner-b" : "owner-a", pick(chats));
+      await moveTo(owner === "owner-a" ? "owner-b" : "owner-a", pick(chats), "discard");
+    }],
+    // The same account erased and started again on another phone: still active, a new enrollment.
+    [1, "erased, and started again on another phone", async () => {
+      kept.clear(); damaged.clear();
+      generation++;
+      // Sometimes the phone won't delete the index or the audio now: the wipe is owed.
+      if (random() < 0.3) refusing.left = 1 + Math.floor(random() * 2);
+      await wipe(index.fs, audio);
+      await moveTo(owner, place, "discard");
     }],
   ];
   const total = actions.reduce((sum, [weight]) => sum + weight, 0);
@@ -298,7 +374,7 @@ async function walk(seed: number, steps: number) {
     check(chosen[1], swept);
   }
   // At the end she unlocks and finishes in her own chat with everything fine: whatever is kept comes out once, in order.
-  world.online = true; world.consent = true; active = true; index.state.locked = false;
+  world.online = true; world.consent = true; active = true; index.state.locked = false; refusing.left = 0;
   server.fallback = (take) => `words of ${take.name}`;
   const until = async () => { for (let round = 0; round < 8; round++) { await vi.advanceTimersByTimeAsync(5000); await settle(4); } };
   await until();
@@ -312,7 +388,7 @@ async function walk(seed: number, steps: number) {
   if (failures.length) fail(`a call threw: ${String(failures[0])}`);
 }
 
-beforeEach(() => { vi.useFakeTimers(); resetDictationLine(); resetDictationFiles(); });
+beforeEach(() => { vi.useFakeTimers(); resetDictationLine(); resetDictationFiles(); generation = 1; refusing.left = 0; refusing.since = false; });
 afterEach(() => { vi.useRealTimers(); });
 
 /**
@@ -323,13 +399,19 @@ afterEach(() => { vi.useRealTimers(); });
  *    one still owing its save from while the phone was locked;
  *  - 688 (100 steps), the part being written listed as complete (the model's own flaw: on the phone it has no closing
  *    box yet). It led to a race the walk can't make, as its recorder hands over each part at once: a pass while the
- *    microphone is on taking a part it just closed for the recording cut off before (lib/dictation-files.test.ts).
+ *    microphone is on taking a part it just closed for the recording cut off before (lib/dictation-files.test.ts);
+ *  - after the walk took the app's own order and Neon's missing steps (owed saves settled by the sweep, a start beside
+ *    the hand-over, refused deletes, a sweep listing mid-recording, a new enrollment), at 100 steps: 54, a screen that
+ *    took over an owed recording left the closed screen's "under way" index behind once the phone unlocked, and a later
+ *    pass called it cut off; 897 and 443, a refused delete bringing a recording she discarded or sent back to her chat;
+ *    189 and 353, the same after iOS ended the app, when nothing remembered it was let go of (lib/dictation-files.test.ts).
  * `DICTATION_SEEDS=1000 DICTATION_STEPS=100` walks seeds 1–1000 at 100 steps; `DICTATION_TRACE=1` prints each step and
  * `DICTATION_WATCH=<part name>` the step that deletes that part. A seed's part names depend on the walks run before it.
  */
 const SEEDS: [number, number][] = process.env.DICTATION_SEEDS
   ? Array.from({ length: Number(process.env.DICTATION_SEEDS) }, (_, at) => [at + 1, Number(process.env.DICTATION_STEPS ?? 60)])
-  : [...Array.from({ length: 40 }, (_, at) => [at + 1, 60] as [number, number]), [74, 60], [273, 100], [590, 100], [688, 100]];
+  : [...Array.from({ length: 40 }, (_, at) => [at + 1, 60] as [number, number]), [74, 60], [273, 100], [590, 100], [688, 100],
+    [54, 100], [189, 100], [353, 100], [443, 100], [897, 100]];
 it.each(SEEDS)("holds every invariant on seeded walk %i (%i steps)", async (seed, steps) => {
   await walk(seed, steps);
 }, 10_000);

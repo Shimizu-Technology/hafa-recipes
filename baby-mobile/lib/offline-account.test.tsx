@@ -21,6 +21,7 @@ const mobile = vi.hoisted(() => ({
   dictationEnd: "ok" as "ok" | "404" | "error" | "hang",
   /** AI permission, as the API's bootstrap says; and how the bootstrap answers. */
   consent: false,
+  generation: 1,
   bootstrapStatus: 200,
 }));
 vi.mock("@clerk/expo", () => ({
@@ -97,6 +98,7 @@ beforeEach(() => {
   mobile.identityStatus = 200;
   mobile.dictationEnd = "ok";
   mobile.consent = false;
+  mobile.generation = 1;
   mobile.bootstrapStatus = 200;
   mobile.getToken.mockImplementation(async () => mobile.user);
   vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
@@ -131,7 +133,7 @@ afterEach(async () => {
 
 function bootstrap(user: string): Bootstrap {
   return {
-    generation: 1, ai_available: false, children: [], personal_space_id: `personal-${user}`,
+    generation: mobile.generation, ai_available: false, children: [], personal_space_id: `personal-${user}`,
     profile: { display_name: "", timezone: "UTC", ai_consent: mobile.consent },
     spaces: [{ id: `personal-${user}`, kind: "personal", role: "parent", generation: 1, access_version: 1 }],
   };
@@ -437,6 +439,20 @@ describe("offline mode", () => {
     expect(requests.mock.calls.some(([, path]) => path === "/api/v1/baby/dictation/session")).toBe(false);
     const { wipeDictation } = await import("./files");
     expect(wipeDictation).toHaveBeenCalled();
+  });
+  it("MEDIUM-6: erased and started again on another phone (a new enrollment, still active): every voice recording here goes", async () => {
+    const { wipeDictation } = await import("./files");
+    // The same enrollment again: nothing goes.
+    await signedInBefore();
+    await render();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(wipeDictation).not.toHaveBeenCalled();
+    await act(async () => view!.unmount());
+    view = undefined;
+    // What this phone kept says enrollment 1; the server now says 2.
+    mobile.generation = 2;
+    await render();
+    await act(async () => { await vi.waitFor(() => expect(wipeDictation).toHaveBeenCalled()); });
   });
   it("AI permission off, as the server's answer says (set on another phone while this one was closed): her kept voice recordings go", async () => {
     await render();

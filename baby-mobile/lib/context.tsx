@@ -457,7 +457,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
   async function mergeBootstrap(bootstrap: Bootstrap) {
     if (!current() || closing.current || deleting.current) return false;
     const lease = api.lease();
-    const staying = fencedState(ref.current, bootstrap);
+    const staying = fencedState(ref.current, bootstrap), before = ref.current.bootstrap?.generation;
+    // Erased and started again on another phone (still active, a new enrollment): what was recorded before goes too.
+    if (bootstrap.active !== false && typeof before === "number" && typeof bootstrap.generation === "number" && before !== bootstrap.generation)
+      await wipeDictation();
     if (bootstrap.active === false || staying !== ref.current) {
       setReady(false);
       // Erased on another phone: every voice recording here goes first, whatever the cleanup below does.
