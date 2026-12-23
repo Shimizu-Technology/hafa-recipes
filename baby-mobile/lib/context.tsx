@@ -822,10 +822,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
     return !deleting.current && !closing.current && !reauthenticating.current && !initializing.current && !offlineRef.current &&
       !needsSignIn && current() && onlineRef.current && pullsFor(ref.current.bootstrap);
   }
-  async function withLeaveBackgroundTask(work: () => Promise<void>) {
+  async function withLeaveBackgroundTask<T>(work: () => Promise<T>) {
     const widget = care.current;
     const background = await widget.beginLeaveBackgroundTask();
-    try { await work(); }
+    try { return await work(); }
     finally { await widget.endLeaveBackgroundTask(background); }
   }
   /** Run a pass queued during another pass or pull, renewing the iOS assertion if it was queued on leave. */
@@ -1121,7 +1121,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               let uploaded: Awaited<ReturnType<typeof uploadFile>> | undefined;
               try {
                 uploaded = multipartVideo(file)
-                  ? await advanceVideo(api, file, fenceOf(next), () => current() && holds(ref.current))
+                  ? await withLeaveBackgroundTask(() => advanceVideo(api, file, fenceOf(next), () => current() && holds(ref.current)))
                   : await uploadFile(api, file, fenceOf(next));
               } catch (failure) {
                 // Taken off while it failed: its failure isn't the save's, which goes on with the others.
