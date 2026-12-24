@@ -65,7 +65,8 @@ UNIT_WORDS = frozenset("ml oz milliliter milliliters millilitre millilitres ounc
                        "hr hrs".split())
 # The thing a count counts, as the lines name it: "5 bottles" must be "5 ... bottles" in the line.
 NOUNS = {word: noun for words, noun in (
-    ("feed feeds feeding feedings", "feed"), ("bottle bottles", "bottle"), ("breastfeed breastfeeds nursing", "breastfeed"),
+    ("feed feeds feeding feedings", "feed"), ("bottle bottles", "bottle"),
+    ("breastfeed breastfeeds nursing nursings session sessions", "breastfeed"),
     ("diaper diapers nappy nappies change changes", "change"), ("pee pees wee wet", "pee"),
     ("poo poos poop poops dirty", "poo"), ("dry", "dry"), ("sleep sleeps nap naps", "sleep"),
     ("spit-up spit-ups", "spit-up"), ("vomit vomits", "vomit"),
@@ -432,14 +433,19 @@ def quantities(text):
     return found, QUANTITY.sub(" ", text)
 
 
-def counts(text):
-    """(count, what it counts or None) for each number left in the text."""
+KIND_NOUNS = {"feeding": "feed", "diaper": "change", "sleep": "sleep", "spit_up": "spit-up"}
+
+
+def counts(text, kinds=()):
+    """(count, what it counts or None) for each number left in the text. "8 times" counts the clause's own kind."""
     words = WORDS.findall(text)
+    nouns = {**NOUNS, **({"time": KIND_NOUNS[next(iter(kinds))], "times": KIND_NOUNS[next(iter(kinds))]}
+                         if len(kinds) == 1 else {})}
     found = []
     for index, word in enumerate(words):
         count = NUMBER_WORDS_VALUE.get(word, word if word.isdigit() else None)
         if count is not None and count != "0":
-            noun = next((NOUNS[after] for after in words[index + 1:index + 4] if after in NOUNS), None)
+            noun = next((nouns[after] for after in words[index + 1:index + 4] if after in nouns), None)
             found.append((count, noun))
     return found
 
@@ -467,7 +473,7 @@ def says_only(clause, kinds, lines, strict=False):
         return False
     details = [word for word in WORDS.findall(clause) if word in CONTENT]
     times = [clock_minutes(match) for match in TIME.finditer(clause)]
-    numbers = counts(TIME.sub(" ", rest)) if strict else []
+    numbers = counts(TIME.sub(" ", rest), kinds) if strict else []
     return any(line_says(line, said, details, times, numbers) for kind in kinds for line in lines[kind])
 
 
@@ -510,6 +516,8 @@ def only_counts(unit, read, facts=None):
     elif read["latest"] and read["date"] == read["today"]:
         known |= {"latest", "last"}  # Today's lines have the latest feed.
     strict = bool(quantities(re.sub(r"(?<=[0-9]),(?=[0-9]{3}\b)", "", text))[0] or TIME.search(text))
+    # "10 hours and 12 minutes" is one duration, not two clauses.
+    text = re.sub(r"\b(hours?|hrs?) and (?=[0-9]+(?:\.[0-9]+)? ?(?:minutes?|mins?)\b)", r"\1 ", text)
     kinds = set()
     for clause in CLAUSE.split(text):
         words = [re.sub(r"['’]s$", "", word) for word in WORDS.findall(QUANTITY.sub(" 0 ", clause))]

@@ -1084,6 +1084,10 @@ def lead_read(on=TODAY):
     # 6. "under", "over" and "up" as comparisons.
     ("She had 3 diapers, under 6.", TODAY), ("She had 3 diapers, over 2.", TODAY), ("She had over 8 feeds.", TODAY),
     ("Her feeds went up.", TODAY), ("She slept under 10 hours.", TODAY), ("She slept over 10 hours.", TODAY),
+    # Near misses of the joined durations and nouns.
+    ("She slept 10 hours and 5 minutes.", TODAY), ("She fed 3 times, 420 mL in all.", TODAY),
+    ("She nursed 3 times for 38 minutes.", TODAY),  # "times" counts feeds: 8, not 3.
+    ("She had 2 nursing sessions totaling 38 minutes.", TODAY), ("She had 4 naps, 10 hours 12 minutes in all.", TODAY),
 ])
 def test_a_fact_the_lines_dont_state_stays(unit, on):
     assert not ask_layout.only_counts(ask_layout.human_numbers(unit), lead_read(on))
@@ -1099,6 +1103,13 @@ def test_a_fact_the_lines_dont_state_stays(unit, on):
     ("The bottles added up to 420 mL.", TODAY), ("She had 9 feeds.", TODAY),  # A bare count the line corrects.
     ("In the last 24 hours, Juniper had 8 feeds totaling 420 mL from bottles plus 38 minutes nursing.", "24h"),
     ("- **Feeds**: 8 feeds, 420 mL from bottles.", TODAY),
+    # "N hours and M minutes" is one duration; sessions, nursings and breastfeeds are one noun, and so are changes,
+    # diapers and diaper changes, and sleeps and naps.
+    ("She slept 10 hours and 12 minutes.", TODAY), ("Her longest sleep was 3 hours and 5 minutes.", TODAY),
+    ("Yesterday Juniper fed 8 times: 5 bottles totaling 420 mL and 3 nursing sessions totaling 38 minutes.", YESTERDAY),
+    ("She had 3 sessions totaling 38 minutes.", TODAY), ("She had 3 breastfeeds, 38 minutes in all.", TODAY),
+    ("She had 3 diaper changes at 3 poo.", TODAY), ("She had 3 diapers, all poo.", TODAY),
+    ("She had 5 naps, 10 hours 12 minutes in all.", TODAY),
 ])
 def test_what_the_lines_state_is_a_repeat(unit, on):
     assert ask_layout.only_counts(ask_layout.human_numbers(unit), lead_read(on))
@@ -1119,6 +1130,14 @@ def test_an_opening_that_only_introduces_gives_way_to_the_apps(opening):  # Poin
     rich = answer(GOING_ON, f"{opening} She seemed happy after her bath.", lead_day(), "2031-03-04").published["rich_message"]
     assert rich.startswith("Here's Juniper's day so far today.\n\n- **Feeds**: ") and opening not in rich
     assert "She seemed happy after her bath." in rich
+
+
+def test_a_lead_with_the_lines_own_numbers_gives_way_to_the_apps():
+    draft = ("Yesterday Juniper fed 8 times: 5 bottles totaling 420 mL and 3 nursing sessions totaling 38 minutes. "
+             "She slept 10 hours and 12 minutes. She seemed settled.")
+    rich = answer(YESTERDAY_ASKED, draft, lead_day(YESTERDAY), "2031-03-03").published["rich_message"]
+    assert rich.startswith("Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 feeds, 420 mL in 5 bottles")
+    assert "fed 8 times" not in rich and "10 hours and 12 minutes" not in rich and "She seemed settled." in rich
 
 
 def test_a_24_hour_lead_that_repeats_the_feeds_line_gives_way_to_the_apps():  # Point 9.
