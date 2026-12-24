@@ -676,6 +676,7 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
             "evidence_type": "source_claim" if row.kind == "source" else row.data.get("provenance", "caregiver_observation"),
         }
         observe(tools, row, read_stamp(row, times))
+        ask_layout.read_child(tools, item["child_id"])  # A second child's record, from any read, stops a day's list.
         tools.citable[item["id"]] = item
         if row.kind == "feeding":
             tools.feeding_details[item["id"]] = {**feed_details(row.data), "note": row.body or ""}
@@ -1292,6 +1293,7 @@ async def events_tool(tools, db, owner, arguments):
         child = tools.focus.child_id
     if child:
         await owned(db, BabyChild, owner, tools.generation, child)
+        ask_layout.read_child(tools, child)
     found, complete = await occurrences(
         db, owner, tools.generation, child, window_for(arguments.from_date, arguments.to_date, tools.zone)
     )

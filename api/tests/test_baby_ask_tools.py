@@ -1092,6 +1092,25 @@ def test_a_long_question_of_spaces_is_read_quickly():
     assert time.perf_counter() - started < 2  # It took 9 seconds.
 
 
+async def test_a_siblings_record_from_any_read_stops_the_list(baby_api, stub):  # noqa: F811
+    # Review: events, search and open_entry reach a sibling's records without choosing her.
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    juniper, rowan = await add_child(baby_api, HEADERS, "Juniper"), await add_child(baby_api, HEADERS, "Rowan")
+    await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=rowan, occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"})
+    from sqlalchemy import select
+
+    from app.domains.baby.models import BabyRecord
+
+    async with baby_api.sessions() as db:
+        rows = list(await db.scalars(select(BabyRecord).where(BabyRecord.child_id == UUID(rowan))))
+        tools = SimpleNamespace(zone=GUAM, citable={}, displays={}, logged={}, notes={}, feeding_details={}, read_texts=[],
+                                tracked={"records": {}}, read_children={juniper})
+        await ask_tools.entries(tools, db, rows[0].user_id, rows)
+    assert tools.read_children == {juniper, rowan}
+
+
 async def test_an_answer_with_little_time_left_goes_without_the_read(baby_api, stub, monkeypatch):  # noqa: F811
     # Review: the read is optional, so it never runs a written answer out of its time.
     from app.domains.baby import ask_v2

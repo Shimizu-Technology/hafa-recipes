@@ -438,7 +438,8 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         return (not extra and checked_kind in (None, kind) and set(added) <= set(notices)
                 and checked_text == "\n\n".join([text, *added]))
 
-    arranged = arrange(question, checked, message, layout, result, tools, refs, help_kind, floor, passes)
+    arranged = arrange(question, checked, message, layout, result, tools, refs, help_kind, floor, passes,
+                       lambda text: settled_links(normalize_text(text), shown))
     if arranged:
         message, rich_text, body = arranged
         if notes is not None:
@@ -462,7 +463,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     return reply
 
 
-def arrange(question, checked, message, layout, result, tools, refs, help_kind, floor, passes):
+def arrange(question, checked, message, layout, result, tools, refs, help_kind, floor, passes, settle):
     """The checked words laid out: (message, rich text or None, what the model check reads), or None as they are.
 
     A day the model named is listed from the app's own totals for that child, with the model's day_notes under them.
@@ -497,12 +498,13 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
         notes = ask_layout.day_notes(getattr(result, "day_notes", None))
         if notes is None or set(ask_layout.REF.findall(" ".join(notes))) - refs:
             return None  # One too long, a link or record ID, or a ref no source of this answer holds.
-        if not ask_layout.lays_out_day(question, read, "\n".join([text, *notes]), names):
-            return None  # A note names her other child.
         if not (listed := ask_layout.day_answer(read, text, refs, notes, notices)):
             return None
         plain, rich_text, words = listed
         read_listed, suffix = True, ""  # The notices are in place.
+        # Read as published, so nothing the notes, kept sentences or her name became along the way is missed.
+        if set(ask_layout.REF.findall(plain)) - refs or not ask_layout.lays_out_day(question, read, f"{text}\n{words[0]}", names):
+            return None  # A ref no source of this answer holds, or her other child's name.
         if ask_layout.HIDDEN.search(words[0]) or ask_layout.MARKUP.search(words[0]) or not passes(words[0], notices, help_kind):
             return None
     elif laid := ask_layout.laid_out(text, refs):
@@ -510,9 +512,13 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
         words, read_listed = (plain, marked), False
     else:
         return None
+    if any(settle(view) != view for view in (plain, rich_text) if view):
+        return None  # The reply's own cleanup would change these words after the checks read them.
     # A note is never an acknowledgment, so "Fine." alone in one is a verdict, as it is after a label.
     bullets = [(label[1] if (label := ask_layout.LABEL_MARKUP.match(row[2:])) else read_listed and "Note", row[2 + (label.end() if label else 0):])
                for row in words[1].split("\n") if row.startswith("- ")]
+    if read_listed:  # "Sleep: Fine." in a note is a verdict on sleep, however its label is written.
+        bullets += [("Note", tail[1]) for _, body in bullets if len(tail := re.split(r"[:,] +", body, maxsplit=1)) == 2]
     # Every published word, and with the day listed the whole reply too: a note beside the app's lines is read with them.
     every = (*words, *((plain, rich_text) if read_listed else ()))
     views = dict.fromkeys(view for shown in every if shown for view in (shown, " ".join(shown.split())))
