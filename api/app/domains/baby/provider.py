@@ -423,6 +423,10 @@ async def with_retries(capability, attempt):
         _verdict_waited.reset(token)
 
 
+def responses_request_body(model, body):
+    return {**body, "model": model, "store": False, "service_tier": "default"}
+
+
 class BabyProvider:
     def __init__(self, *, gate=None):
         self.gate = gate
@@ -516,7 +520,7 @@ class BabyProvider:
 
     async def responses_attempt(self, *, capability, model, prompt_version, body, searches=0):
         """One Responses request: admitted first, tracked, and never stored by the provider."""
-        body = {**body, "model": model, "store": False, "service_tier": "default"}
+        body = responses_request_body(model, body)
         if (body.get("prompt_cache_options", {}).get("ttl") not in {None, "30m"}
                 or body.get("prompt_cache_retention") not in {None, "in_memory"}):
             raise BudgetError("workouts_ai_envelope_unsupported")
@@ -847,7 +851,8 @@ class BabyProvider:
                     "requested_range": requested_range,
                     "retrieved_records": context,
                     "recent_conversation": history,
-                }
+                },
+                ensure_ascii=False,
             ),
             output_model=AnswerOutput,
         )

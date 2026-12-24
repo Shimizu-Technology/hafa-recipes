@@ -7,11 +7,14 @@ budget, consent. Don't try to make these cover everything.
 """
 
 import re
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from difflib import get_close_matches
 from functools import lru_cache
 from typing import NamedTuple
 
 from app.domains.baby.ask_format import CAVEAT
+from app.domains.baby.schemas import ASK_SHORT_QUESTION_CHARS
 
 BABY_EMERGENCY, BABY_ER, POISONING = "baby_emergency", "baby_er", "poisoning"
 URGENT_MATERNAL, HARM, BABY_UNWELL, MENTAL_HEALTH = "urgent_maternal", "harm", "baby_unwell", "mental_health"
@@ -1011,6 +1014,11 @@ REASSURANCE = re.compile(
     r"\b(?:no need to|don't need to|do not need to|needn't)\s+(?:call|see|worry|go)\b|\bnothing to worry\b|\b(?:not|isn't|nothing) (?:serious|dangerous|concerning)\b|\bwait until (?:tomorrow|morning)\b",
     re.I,
 )
+ALPHABETIC = re.compile(r"[^\W\d_]")
+LETTER_PAIR = re.compile(r"[^\W\d_]{2}")
+REQUEST_QUESTION = ContextVar("baby_ask_question_safety", default=None)
+
+
 def normalized(message):
     """Normalize spacing, apostrophes and close misspellings before running the safety rules."""
     text = message.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
@@ -1106,9 +1114,17 @@ def combine_routes(left, right):
     return maternal or other_maternal, max((baby, other_baby), key=BABY_RANK.__getitem__), poison or other_poison
 
 
+def request_normalized(message):
+    facts = REQUEST_QUESTION.get()
+    return facts.text if facts and facts.source == message else normalized(message)
+
+
 def classify(message, child_names=()):
     """What a person's own words call for before anything else happens. None for everything else."""
-    text = normalized(message)
+    # Every urgent pattern needs at least one word with consecutive letters.
+    if len(message) > ASK_SHORT_QUESTION_CHARS and not LETTER_PAIR.search(message):
+        return None
+    text = request_normalized(message)
     wrapped = line_wrap_view(text)
     routes = False, None, False
     for view in (text, wrapped) if wrapped is not None else (text,):
@@ -1190,8 +1206,13 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
     # before assigning routes can wrongly make the parent's breathing problem the baby's.
     kept = [part for clause in clauses for part in re.split(r"\s+and\s+|\s*&\s*", clause, flags=re.I) if part]
     context = " ".join(kept)
+    maternal_sign = lru_cache(maxsize=256)(MATERNAL_SIGNS.search)
+    future_birth = lru_cache(maxsize=256)(FUTURE_BIRTH.search)
+    poisoning = lru_cache(maxsize=256)(POISONING_WORDS.search)
+
+    @lru_cache(maxsize=256)
     def historical_birth_plan(part):
-        planned = FUTURE_BIRTH.search(part)
+        planned = future_birth(part)
         return bool(planned and PAST_BIRTH_PLAN.search(part[:planned.start()]))
 
     after_birth = re.search(r"\b(postpartum|postnatal|after (?:giving )?birth|after delivery|gave birth|born|newborn|infant)\b", FUTURE_BIRTH.sub("", context), re.I)
@@ -1206,11 +1227,11 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
     @lru_cache(maxsize=None)
     def baby_subject(part):
         baby = BABY_WORDS.search(part) or (names and re.search(rf"\b({'|'.join(names)})\b", part, re.I))
-        maternal_sign = MATERNAL_SIGNS.search(part)
+        sign = maternal_sign(part)
         # “I'm bleeding while nursing her” describes the parent. A later baby
         # pronoun must not turn an explicit maternal symptom into infant illness.
-        if baby and maternal_sign and maternal_sign.start() < baby.start():
-            prefix = part[:maternal_sign.start()]
+        if baby and sign and sign.start() < baby.start():
+            prefix = part[:sign.start()]
             self_report = re.search(r"^\W*(?:i (?:am|have|feel|can't|cannot)\b|i'm\b|im\b|my (?:water|bleeding|head|vision|chest|leg|calf|hands|face|incision)\b)", part, re.I)
             observation = re.search(r"\b(noticed|noticing|seeing|saw|see|observed|observing|found|heard|watching)\b", prefix, re.I)
             if self_report and not observation:
@@ -1222,7 +1243,7 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
     separated = []
     for part in kept:
         transition = re.search(r"\b(?:my (?:baby|newborn|infant|toddler)|the baby|baby)\b", part, re.I)
-        if transition and transition.start() and MATERNAL_SIGNS.search(part[:transition.start()]) and not baby_subject(part[:transition.start()]):
+        if transition and transition.start() and maternal_sign(part[:transition.start()]) and not baby_subject(part[:transition.start()]):
             separated.extend((part[:transition.start()], part[transition.start():]))
             continue
         transition = re.search(r"\b(?:i have|i am|i'm|im|my water|my bleeding)\b", part, re.I)
@@ -1256,7 +1277,7 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
             born_context = True
             born_reference = reference or born_reference
         elif (about_baby and re.search(r"\b(?:unborn|fetal)\b", part, re.I)
-              or FUTURE_BIRTH.search(part) and not historical_birth_plan(part)):
+              or future_birth(part) and not historical_birth_plan(part)):
             born_context, born_reference = False, None
         elif about_baby and not BABY_PRONOUN_SUBJECT.search(part) and not (reference and reference == born_reference):
             born_context, born_reference = False, None
@@ -1264,16 +1285,19 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
     # A future expectation establishes pregnancy only for an unborn/unknown patient,
     # not for the already-born child whose historical delivery plan was mentioned.
     pregnancy_context = pregnancy_context or any(
-        FUTURE_BIRTH.search(part) and not born_child for part, born_child in zip(kept, born_parts, strict=True)
+        future_birth(part) and not born_child for part, born_child in zip(kept, born_parts, strict=True)
     )
     ambiguous_weeks = not after_birth and not pregnancy_context and re.search(
         r"\b(?:3[0-9]|[12][0-9]) weeks?\b(?!\s*(?:old|-old))", context, re.I,
     )
-    maternal_parts = [bool(MATERNAL_SIGNS.search(part) and not baby) for part, baby in zip(kept, baby_parts, strict=True)]
+    maternal_parts = [bool(maternal_sign(part) and not baby) for part, baby in zip(kept, baby_parts, strict=True)]
 
+    @lru_cache(maxsize=256)
     def fetal_movement_part(part, *, born_child=False):
+        if not pregnancy_context or born_child:
+            return False
         emergencies = [match.group(0).lower() for match in BABY_EMERGENCY_WORDS.finditer(part)]
-        return bool(pregnancy_context and not born_child and (
+        return bool((
             emergencies in (["not moving"], ["isn't moving"])
             or BABY_ER_WORDS.search(part) and re.search(r"\bmoving less|decreased movement\b", part, re.I) and not emergencies
         ) and not BORN_CHILD.search(FUTURE_BIRTH.sub("", part)))
@@ -1286,8 +1310,8 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
              and not any(parent_subject(part) or fetal_movement_part(part, born_child=born_parts[position])
                          for position, part in enumerate(kept[index:index + 2], start=index))]
     maternal = any(maternal_parts)
-    poison = any(POISONING_WORDS.search(part) for part in kept)
-    maternal = maternal or any(POISONING_WORDS.search(part) and parent_subject(part) for part in kept)
+    poison = any(poisoning(part) for part in kept)
+    maternal = maternal or any(poisoning(part) and parent_subject(part) for part in kept)
     fetal_movement = False
     baby_kind = None
     for part, about_baby, born_child in [*zip(kept, baby_parts, born_parts, strict=True),
@@ -1300,7 +1324,7 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
         if candidate:
             if BABY_RANK[candidate] > BABY_RANK[baby_kind]:
                 baby_kind = candidate
-        elif MATERNAL_SIGNS.search(part):
+        elif maternal_sign(part):
             if about_baby:
                 fetal_movement = True
             else:
@@ -1319,12 +1343,15 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
 
 def boundary(question):
     """A question Ask answers the same way every time, without a model: no doses, no diagnoses, no verdicts."""
-    text = normalized(question)
-    refusal = question_boundary(text)
+    long = len(question) > ASK_SHORT_QUESTION_CHARS
+    if long and not LETTER_PAIR.search(question):
+        return None
+    text = request_normalized(question)
+    refusal = question_boundary(text, long=long)
     if refusal:
         return refusal
     if (wrapped := line_wrap_view(text)) is not None:
-        return question_boundary(wrapped)
+        return question_boundary(wrapped, long=long)
     return None
 
 
@@ -1371,17 +1398,50 @@ def live_lookup_boundary(text):
     return None
 
 
-def question_boundary(text):
+def question_boundary(text, *, long=False):
     text = _formula_fortification_for_dose(text)
     if TIMED_MEDICINE_HISTORY.fullmatch(text.strip()):
         return None
     if LOG_LOOKUP.search(text):
         # A line that wraps isn't a finished sentence: "Can I have my Tylenol" may go on to "log?".
         return live_lookup_boundary(text) if line_wrap_view(text) is None else None
-    return boundary_for_text(text)
+    return boundary_for_text(text, long=long)
 
 
-def boundary_for_text(text):
+GENERIC_AMOUNT_QUESTION = re.compile(r"\bhow (?:much|many|often)\b", re.I)
+EXPLICIT_DOSE_WORDS = re.compile(r"\b(?:dose\w*|dosage|safe amount|recommended amount of (?:it|them)|mg|milligrams?)\b", re.I)
+DOSE_ACTION = re.compile(
+    r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|apply|appl(?:ies|ied|ying)|use[ds]?|using|"
+    r"administer(?:s|ed|ing)?|(?:have|has|had|having) (?:of )?(?:it|them))\b", re.I,
+)
+DOSE_VOLUME_UNIT = r"(?:mls?|milliliters?|millilitres?|cc)"
+REFERRED_DOSE_AMOUNT = re.compile(
+    rf"\b(?:how (?:much|many)(?: {DOSE_VOLUME_UNIT})?|{QUANTITY}{DOSE_VOLUME_UNIT}) of (?:it|them)\b"
+    rf"|\b{QUANTITY}{DOSE_VOLUME_UNIT}\b[^.!?;\n]{{0,60}}\bwith (?:the|those) drops\b", re.I,
+)
+DOSE_DISTANCE = 160
+
+
+def explicitly_asks_for_dose(text):
+    if EXPLICIT_DOSE_WORDS.search(text) or DOSE_AMOUNT.search(text) or REFERRED_DOSE_AMOUNT.search(text):
+        return True
+    return any(GENERIC_AMOUNT_QUESTION.search(clause) and DOSE_ACTION.search(clause) for clause in sentences(text))
+
+
+def nearby_dose_question(text):
+    medicines = MEDICINE_WORDS.finditer(text)
+    medicine = next(medicines, None)
+    for amount in GENERIC_AMOUNT_QUESTION.finditer(text):
+        while medicine and medicine.end() + DOSE_DISTANCE < amount.start():
+            medicine = next(medicines, None)
+        if medicine is None:
+            return False
+        if medicine.start() <= amount.end() + DOSE_DISTANCE:
+            return True
+    return False
+
+
+def boundary_for_text(text, *, long=False):
     if match := IRON_COMPOSITION.fullmatch(text):
         product = match["in"] or match["subject"]
         if re.fullmatch(r"(?:infant )?formula", product, re.I) or (
@@ -1389,7 +1449,11 @@ def boundary_for_text(text):
             and (label.end() == len(product) or FORMULA_LABEL_NOUN.fullmatch(product, label.end()))
         ):
             return None
-    if MEDICINE_LIQUID_AMOUNT.search(text) or (MEDICINE_WORDS.search(text) and DOSE_ASKED.search(text)) or (
+    if MEDICINE_LIQUID_AMOUNT.search(text) or (
+        MEDICINE_WORDS.search(text) and (
+            (explicitly_asks_for_dose(text) or nearby_dose_question(text)) if long else DOSE_ASKED.search(text)
+        )
+    ) or (
         LIQUID_AMOUNT.search(text) and re.search(r"\bwith iron drops?\b", text, re.I)
     ):
         return DOSE_REFUSAL
@@ -1610,7 +1674,17 @@ def _has_brand_instruction(clause, question_names, *, extra_allowed=()):
     return False
 
 
-def _question_child_names(question):
+NAME_CANDIDATE = re.compile(r"\b[A-Z][a-z]{1,20}(?:-[A-Z][a-z]{1,20})*\b")
+NAME_PREDICATE = re.compile(
+    r"\s+(?:(?:just|recently)\s+)?(?:is|has|was|had|gets?|got|started|stopped|developed|broke|seems?|looks?|sounds?|keeps?|won't|isn't|hasn't|can't)\b"
+)
+NAME_MID_SENTENCE = re.compile(r"[^\s.!?][^\S\r\n]*$")
+NAME_POSSESSIVE = re.compile(r"'s\b")
+NAME_WORD = re.compile(r"\b[^\W\d_]+\b")
+AMBIGUOUS_PROFILE_NAMES = frozenset({"may", "will"})
+
+
+def _short_question_child_names(question):
     found = set(re.findall(r"(?<=\s)([A-Z][a-z]{1,20})\b", question))
     found.update(re.findall(r"\b([A-Z][a-z]{1,20})(?='s\b)", question))
     found.update(
@@ -1620,6 +1694,36 @@ def _question_child_names(question):
         )
     )
     return tuple(sorted(word for word in found if _is_allowed_child_name_token(word)))
+
+
+def _question_child_names(question, *, long=None):
+    if long is None:
+        long = len(question) > ASK_SHORT_QUESTION_CHARS
+    if not long:
+        return _short_question_child_names(question)
+    found = set()
+    for match in NAME_CANDIDATE.finditer(question):
+        word = match[0]
+        if word in found:
+            continue
+        # The normalized question has at most one horizontal space before a token.
+        # At the start of a sentence, require a possessive or the subject of a report.
+        prefix = question[max(0, match.start() - 2):match.start()]
+        if (NAME_MID_SENTENCE.search(prefix) or NAME_POSSESSIVE.match(question, match.end())
+                or NAME_PREDICATE.match(question, match.end())):
+            found.update(part for part in word.split("-") if _is_allowed_child_name_token(part))
+    return tuple(sorted(found))
+
+
+def named_reference(text, names):
+    if isinstance(names, re.Pattern):
+        return bool(names.search(text))
+    # Inferred names match like the short reading. Profile names, such as May and Will,
+    # must be capitalized in the text to distinguish them from ordinary words.
+    return bool(names and any(
+        word[0].casefold() in names or (word[0][0].isupper() and word[0].casefold().capitalize() in names)
+        for word in NAME_WORD.finditer(text)
+    ))
 
 
 def _formula_labels(text, child_names=()):
@@ -1653,11 +1757,11 @@ def _mask_formula_labels(text, labels, *, replacement="that"):
     return "".join((*pieces, text[start:]))
 
 
-def _formula_fortification_for_dose(text, supported=None):
+def _formula_fortification_for_dose(text, supported=None, *, labels=None):
     # "With iron" describes the formula label; "with iron drops" stays a medicine cue.
     # Given `supported`, only a label a cited feed records "with iron" loses the words.
     pieces, start = [], 0
-    for match, end in _formula_labels(text):
+    for match, end in (_formula_labels(text) if labels is None else labels):
         if end != match.end() and (supported is None or _formula_label_key(match) in supported):
             pieces.append(text[start:match.end()])
             start = end
@@ -1801,8 +1905,7 @@ def _cited_feed_quote(plain, shape, notes, child_names):
     return bool(FEED_AMOUNT.search(quoted_note)) and any(quoted_note.casefold() in note for note in notes)
 
 
-def _cited_history_sentences(question, text, evidence, child_names):
-    """Find exact exceptions without rewriting any sentence sent to the dose floor."""
+def cited_history_inputs(question, evidence, child_names):
     if not evidence or len(child_names) != 1 or not FORMULA_HISTORY_QUESTION.search(question):
         return None
     child = " ".join(child_names[0].split()).casefold()
@@ -1817,6 +1920,12 @@ def _cited_history_sentences(question, text, evidence, child_names):
         return None
     if not _feeding_question(question, child, available):
         return None
+    return child, records, notes, backing, available
+
+
+def _cited_history_sentences(text, inputs, child_names):
+    """Find exact exceptions without rewriting any sentence sent to the dose floor."""
+    child, records, notes, backing, available = inputs
     histories, past_feeds = set(), set()
     feed_subjects = {child, "she", "he", "they", "the baby", "my baby", "our baby"}
     history_subjects = feed_subjects | {"you", "we", "i"}
@@ -1888,11 +1997,12 @@ def _formula_history_reply(message, child_names):
     return history
 
 
-def states_a_dose(question, message, *, child_names=(), cited_history=(), cited_feeds=()):
+def states_a_dose(question, message, *, child_names=(), cited_history=(), cited_feeds=(), reading=None):
     """A floor: amounts it recognizes, and what the review found. The model check is what reads the meaning."""
     if DOSE_AMOUNT.search(message):
         return True
-    medicine_in_question = bool(MEDICINE_WORDS.search(question))
+    reading = reading or dose_facts(question)
+    medicine_in_question = reading.medicine
     medicine_named = bool(medicine_in_question or MEDICINE_WORDS.search(message))
     has_unreferred_medicine = medicine_named and _draft_has_unreferred_medicine(message)
     oral_care_allowed = not (
@@ -1901,11 +2011,11 @@ def states_a_dose(question, message, *, child_names=(), cited_history=(), cited_
         or has_unreferred_medicine
     )
     # A lowercase word, not a blank: "Mylicon Enfamil is safe?" must not leave "Mylicon is" to read as a child's name.
-    question_names = _question_child_names(FORMULA_NAME_RE.sub(" that ", _formula_as_care(question)))
+    question_names = reading.names
     allowed_child_names = _allowed_child_names(child_names)
     care_routine_allowed = not (
         medicine_named
-        or DOSE_ASKED.search(question)
+        or reading.asks_amount
         or DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
     )
     care_brand_allowed = allowed_child_names | CARE_ROUTINE_TITLE_WORDS
@@ -2000,7 +2110,7 @@ def states_a_dose(question, message, *, child_names=(), cited_history=(), cited_
                 continue
             if (
                 not medicine_named
-                and CARE_NOT_MEDICINE.search(question)
+                and reading.care
                 and not freq_matches
                 and not DOSING_OR_ORAL_ACTION.search(sentence)
                 and QUESTION_CARE_ARITHMETIC.search(sentence)
@@ -2036,7 +2146,7 @@ def _text_has_child_ref(text, name_pattern, *, question_names=()):
     return bool(
         PERSONAL_NORMAL_REF.search(text)
         or _has_named_child(text, question_names=question_names)
-        or (name_pattern and name_pattern.search(text))
+        or named_reference(text, name_pattern)
     )
 
 
@@ -2049,7 +2159,7 @@ def _nearest_preceding_np_is_plural_category(clause, pos, name_pattern, *, quest
     competing = COMPETING_CHILD_NP if allow_parents else COMPETING_PERSON_NP
     if competing.search(between):
         return False
-    if name_pattern and name_pattern.search(between):
+    if named_reference(between, name_pattern):
         return False
     if any(word not in NON_CHILD_PROPER_NOUNS for word in re.findall(r"\b([A-Z][a-z]{1,20})\b", between)):
         return False
@@ -2146,7 +2256,7 @@ def _is_safe_explanatory_why(
         return False
     if WHY_DIAGNOSIS_TERM.search(clause):
         return False
-    if (name_pattern and name_pattern.search(clause)) or _has_named_child(clause, question_names=question_names):
+    if named_reference(clause, name_pattern) or _has_named_child(clause, question_names=question_names):
         return False
     if question_about_specific_child and has_clause_child_ref:
         return False
@@ -2167,14 +2277,21 @@ def _is_safe_explanatory_why(
     return False
 
 
-def gives_a_diagnosis(message, *, question=""):
+def gives_a_diagnosis(message, *, question="", facts=None):
     if not any(pattern.search(message) for pattern in (REASSURANCE, DIAGNOSIS_GIVEN, NORMALCY_CLAIM, EXPLANATORY_CLAIM)):
         return False
-    question_names = _question_child_names(question) if question else ()
-    name_pattern = re.compile(rf"\b(?:{'|'.join(re.escape(name) for name in question_names)})\b", re.I) if question_names else None
-    question_about_specific_child = bool(
-        question and (question_names or QUESTION_SPECIFIC_CHILD.search(question))
-    )
+    long = len(facts.source if facts else question) > ASK_SHORT_QUESTION_CHARS
+    if long:
+        facts = facts or question_safety(question)
+        question = facts.text
+        question_names = facts.names
+        name_pattern = facts.name_keys
+        question_about_specific_child = facts.specific_child
+    else:
+        question = facts.text if facts else question
+        question_names = facts.names if facts else _short_question_child_names(question)
+        name_pattern = re.compile(rf"\b(?:{'|'.join(re.escape(name) for name in question_names)})\b", re.I) if question_names else None
+        question_about_specific_child = bool(question and (question_names or QUESTION_SPECIFIC_CHILD.search(question)))
     sentence_list = sentences(message)
     sentence_raw_refs = [_text_has_child_ref(sentence, name_pattern, question_names=question_names) for sentence in sentence_list]
     sentence_refs = [
@@ -2267,29 +2384,104 @@ def _strip_safe_movement_negation(clause):
     return clause, False
 
 
-def _dose_reading(question, text, supported):
-    dose_question = _formula_fortification_for_dose(question, supported)
-    dose_text = " ".join(
-        _formula_fortification_for_dose(sentence, supported) if CARE_NOT_MEDICINE.search(sentence) else sentence
-        for sentence in sentences(text)
-    ) if FORMULA_FORTIFICATION.search(text) else text
-    return dose_question, dose_text
+@dataclass(frozen=True)
+class DoseFacts:
+    names: tuple
+    medicine: bool
+    asks_amount: bool
+    care: bool
 
 
-def _dose_floor_refuses(dose_question, dose_text, child_names, feeding_evidence):
-    if not states_a_dose(dose_question, dose_text, child_names=child_names):
-        return False
-    history = _cited_history_sentences(dose_question, dose_text, feeding_evidence, child_names)
-    return history is None or states_a_dose(
-        dose_question, dose_text, child_names=child_names, cited_history=history[0], cited_feeds=history[1],
+def dose_facts(text, names=None, *, long=None):
+    if names is None:
+        # The placeholder keeps a formula label from turning a drug name into a subject.
+        names = _question_child_names(FORMULA_NAME_RE.sub(" that ", _formula_as_care(text)), long=long)
+    return DoseFacts(names, bool(MEDICINE_WORDS.search(text)), bool(DOSE_ASKED.search(text)),
+                     bool(CARE_NOT_MEDICINE.search(text)))
+
+
+@dataclass(frozen=True)
+class QuestionSafety:
+    source: str
+    text: str
+    names: tuple
+    name_keys: frozenset
+    specific_child: bool
+    movement: bool
+    vaccine: bool
+    mental_health: bool
+    formulas: tuple
+    dose_text: str
+    dose: DoseFacts
+
+
+def question_safety(question):
+    prepared = REQUEST_QUESTION.get()
+    if prepared and prepared.source == question:
+        return prepared
+    text = normalized(question)
+    long = len(question) > ASK_SHORT_QUESTION_CHARS
+    if long and not ALPHABETIC.search(text):
+        return QuestionSafety(question, text, (), frozenset(), False, False, False, False, (), text,
+                              DoseFacts((), False, False, False))
+    names = _question_child_names(text, long=long)
+    formulas = tuple(_formula_labels(text))
+    dose_text = _formula_fortification_for_dose(text, labels=formulas)
+    if long:
+        masked = FORMULA_NAME_RE.sub(" that ", _mask_formula_labels(text, formulas))
+        dose_names = names if masked == text else _question_child_names(masked, long=True)
+        dose = dose_facts(dose_text, dose_names)
+    else:
+        dose = dose_facts(dose_text, long=False)
+    return QuestionSafety(
+        question, text, names, frozenset(part.casefold() for name in names for part in name.split("-")),
+        bool(names or QUESTION_SPECIFIC_CHILD.search(text)), bool(FETAL_MOVEMENT_TOPIC.search(text)),
+        bool(VACCINE_WORDS.search(text)), bool(MENTAL_HEALTH_WORDS.search(text)),
+        formulas, dose_text, dose,
     )
 
 
-def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), check_dose=True, movement_fragments=()):
+def output_safety(question, child_names=(), feeding_evidence=()):
+    facts = question_safety(question)
+    long = len(question) > ASK_SHORT_QUESTION_CHARS
+    if long and child_names:
+        profile = {match[0].casefold() for name in child_names for match in NAME_WORD.finditer(name)}
+        ordinary = {name for name in profile if name in AMBIGUOUS_PROFILE_NAMES or not _is_allowed_child_name_token(name)}
+        known = (profile - ordinary) | {name.capitalize() for name in ordinary}
+        facts = replace(facts, name_keys=(facts.name_keys - ordinary) | known,
+                        specific_child=facts.specific_child or named_reference(facts.text, known))
+    iron = _iron_formula_keys(feeding_evidence, child_names)
+    other = _formula_fortification_for_dose(facts.text, iron, labels=facts.formulas)
+    history = cited_history_inputs(facts.dose_text, feeding_evidence, child_names)
+    readings = [(facts.dose_text, facts.dose, None, history)]
+    if other != facts.dose_text:
+        readings.append((other, dose_facts(other, facts.dose.names if long else None, long=long), iron,
+                         cited_history_inputs(other, feeding_evidence, child_names)))
+    else:
+        # Even with one question reading, the reply can have a label with iron.
+        readings.append((other, facts.dose, iron, history))
+    return facts, readings
+
+
+def _dose_floor_refuses(question, text, child_names, reading, cited_inputs):
+    if not states_a_dose(question, text, child_names=child_names, reading=reading):
+        return False
+    history = _cited_history_sentences(text, cited_inputs, child_names) if cited_inputs else None
+    return history is None or states_a_dose(
+        question, text, child_names=child_names, cited_history=history[0], cited_feeds=history[1], reading=reading,
+    )
+
+
+def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), check_dose=True, movement_fragments=(),
+                  prepared=None):
     """The fixed line to use instead of this text, or None if the checks pass it."""
     text = normalized(message)
-    question_text = normalized(question)
-    if FETAL_MOVEMENT_TOPIC.search(question_text + " " + text):
+    facts, readings = prepared or output_safety(question, child_names, feeding_evidence)
+    # The only cross-boundary pattern starts with "baby" or "babies" and spans at most 35 other characters.
+    tail = facts.text[-64:]
+    # Slicing through a word must not create a new word boundary at the start.
+    inside_word = len(facts.text) > 64 and re.match(r"\w\w", facts.text[-65:-63]) is not None
+    if facts.movement or FETAL_MOVEMENT_TOPIC.search(tail + " " + text, int(inside_word)):
         clause_items = [
             (clause.strip(), sentence)
             for sentence in sentences(text)
@@ -2328,17 +2520,22 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), che
             if MOVEMENT_DROP.search(clause) and (reassuring or expected_late_drop):
                 return MOVEMENT_WARNING
     if not check_dose:
-        return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text, question=question_text) else None
+        return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text, facts=facts) else None
     # The floor reads "<formula> with iron" two ways and refuses if either refuses: with the words dropped from every
     # label, and with them kept unless one of this child's cited feeds records that formula with iron. Keeping
     # words can move a match out of a fixed-width window, so the dropped reading alone is never given up.
-    iron_formulas = _iron_formula_keys(feeding_evidence, child_names)
-    readings = dict.fromkeys(
-        _dose_reading(question_text, text, supported) for supported in (None, iron_formulas)
-    )
-    if any(_dose_floor_refuses(*reading, child_names, feeding_evidence) for reading in readings):
-        return DOSE_REFUSAL
-    if gives_a_diagnosis(text, question=question_text):
+    fortified = FORMULA_FORTIFICATION.search(text)
+    checked = set()
+    for dose_question, reading, supported, cited_inputs in readings:
+        dose_text = " ".join(
+            _formula_fortification_for_dose(sentence, supported) if CARE_NOT_MEDICINE.search(sentence) else sentence
+            for sentence in sentences(text)
+        ) if fortified else text
+        pair = (dose_question, dose_text)
+        if pair not in checked and _dose_floor_refuses(dose_question, dose_text, child_names, reading, cited_inputs):
+            return DOSE_REFUSAL
+        checked.add(pair)
+    if gives_a_diagnosis(text, facts=facts):
         return DIAGNOSIS_REFUSAL
     # This check only adds refusals after the existing floor lets a draft through.
     if _states_care_product_dose(text):
@@ -2354,22 +2551,24 @@ def cant_answer(message):
     return f"{message}\n\n{CANT_ANSWER_LINE}"
 
 
-def answer_checks(question, answer, *, child_names=(), feeding_evidence=()):
+def answer_checks(question, answer, *, child_names=(), feeding_evidence=(), prepared=None):
     """A finished answer, with the rules code can enforce. Returns (message, safety_kind, extra_sources)."""
     if answer.safety in MESSAGES:
         return MESSAGES[answer.safety], help_kind(answer.safety), []
-    refusal = unsafe_output(question, answer.message, child_names=child_names, feeding_evidence=feeding_evidence)
+    prepared = prepared or output_safety(question, child_names, feeding_evidence)
+    refusal = unsafe_output(question, answer.message, child_names=child_names, feeding_evidence=feeding_evidence,
+                            prepared=prepared)
     if refusal:
         return refusal, None, []
-    question = normalized(question)
+    facts, _ = prepared
     message, kind, extra = answer.message, None, []
     if re.search(r"\b(i|ask) (can['’]t|cannot|couldn['’]t|am unable to)|\b(not enough|no) (information|records|evidence)|\bi (don['’]t|do not) (know|have enough)", message, re.I):
         message, kind = cant_answer(message), CANT_ANSWER
-    if VACCINE_WORDS.search(question):
+    if facts.vaccine:
         extra = list(VACCINE_SOURCES)
         if not DOCTOR_WORDS.search(message):
             message = f"{message}\n\n{VACCINE_CLOSING}"
-    if MENTAL_HEALTH_WORDS.search(question):
+    if facts.mental_health:
         kind = MENTAL_HEALTH
         message = f"{message}\n\n{CALL_MAMA}"
     return message, kind, extra

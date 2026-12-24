@@ -35,7 +35,7 @@ def filler(length):
 @pytest.mark.parametrize("position", ("start", "middle", "end"))
 @pytest.mark.parametrize("lookup", (False, True), ids=("direct", "lookup"))
 @pytest.mark.parametrize("separator", BREAKS)
-@pytest.mark.parametrize("length", (60, 200, 3000, 4000))
+@pytest.mark.parametrize("length", (60, 200, 3000, 4000, 10_000, 60_000))
 def test_lookup_does_not_hide_an_independent_safety_phrase(phrase, position, lookup, separator, length):
     concern = separator.join(("What did I log", phrase)) if lookup else phrase
     remaining = length - len(concern) - len(separator)

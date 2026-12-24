@@ -1,5 +1,6 @@
 """Grounded private conversations; proposals are data, never hidden mutations."""
 
+import asyncio
 import json
 import math
 import re
@@ -52,7 +53,7 @@ from app.domains.baby.ask_safety import (
     classify,
     unsafe_suggestion,
 )
-from app.domains.baby.ask_v2 import RICH_ANSWER_FORMAT
+from app.domains.baby.ask_v2 import LONG_QUESTION_SECONDS, RICH_ANSWER_FORMAT
 from app.domains.baby.dependencies import Access, Client, Database, Generation, User
 from app.domains.baby.lifecycle import digest, now, owned
 from app.domains.baby.models import BabyChild, BabyConversation, BabyMessage, BabyRecord
@@ -73,7 +74,14 @@ from app.domains.baby.queries import (
     records_query,
     row_scope,
 )
-from app.domains.baby.schemas import V1_KINDS, ChatRequest, ConversationPatch, RecordCreate
+from app.domains.baby.schemas import (
+    ASK_SHORT_QUESTION_CHARS,
+    V1_KINDS,
+    ChatRequest,
+    ConversationPatch,
+    RecordCreate,
+    ask_json_size,
+)
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.stats import care_stats, custom_days, last_feed, sleep_end
 
@@ -133,13 +141,51 @@ def is_trusted_history_message(item) -> bool:
     return False
 
 
-def model_history(history_rows) -> list[dict[str, str]]:
-    """Recent conversation turns safe to pass to Ask v1/v2 models and tools."""
-    return [
-        {"role": item.role, "message": (item.content or {}).get("message", "")[:3000]}
-        for item in reversed(history_rows)
-        if is_trusted_history_message(item)
-    ]
+HISTORY_CUT = "\n[Earlier message shortened]\n"
+
+
+def history_cost(turn):
+    return ask_json_size(turn) + 4
+
+
+def shorten_history_turn(turn, available):
+    message = turn["message"]
+    low, high = 1, len(message) // 2
+    shortened = None
+    while low <= high:
+        kept = (low + high) // 2
+        candidate = {**turn, "message": message[:kept] + HISTORY_CUT + message[-kept:]}
+        if history_cost(candidate) <= available:
+            shortened = candidate
+            low = kept + 1
+        else:
+            high = kept - 1
+    return shortened
+
+
+def model_history(history_rows, *, question="") -> list[dict[str, str]]:
+    """Keep the latest reply and fit older trusted turns within the conversation envelope."""
+    remaining = min(140_000, 165_000 - ask_json_size(question))
+    turns = [{"role": item.role, "message": (item.content or {}).get("message", "")}
+             for item in history_rows if is_trusted_history_message(item)]
+    reply = next((index for index, turn in enumerate(turns) if turn["role"] == "assistant"), len(turns))
+    reply_cost = min(history_cost(turns[reply]), remaining) if reply < len(turns) else 0
+    latest_question = next((index for index, turn in enumerate(turns) if turn["role"] == "user"), None)
+    kept = []
+    for index, turn in enumerate(turns):
+        available = remaining - (reply_cost if index < reply else 0)
+        if history_cost(turn) > available:
+            if index in {reply, latest_question}:
+                turn = shorten_history_turn(turn, available)
+            else:
+                turn = None
+            if turn is None:
+                if index < reply:
+                    continue
+                break
+        kept.append(turn)
+        remaining -= history_cost(turn)
+    return list(reversed(kept))
 
 
 def public_answer_content(content: dict, *, rich=False) -> dict:
@@ -1038,13 +1084,23 @@ async def fixed_reply(body, user, db, generation, access, message, help_kind, *,
 
 async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
     """One timing line per question, retries included, around the answer itself."""
+    from app.domains.baby.ask_safety import REQUEST_QUESTION, question_safety
+
     with ask_timing.question():
-        return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich, ref_retry=ref_retry)
+        facts = (await asyncio.to_thread(question_safety, body.message) if len(body.message) > ASK_SHORT_QUESTION_CHARS
+                 else question_safety(body.message))
+        token = REQUEST_QUESTION.set(facts)
+        try:
+            return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich, ref_retry=ref_retry)
+        finally:
+            REQUEST_QUESTION.reset(token)
 
 
 async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
     # After sign-in and access, and before anything that could say no: the AI being off, a limit, a budget, consent.
-    urgent = classify(body.message, await child_names(db, access, user.id))
+    names = await child_names(db, access, user.id)
+    long = len(body.message) > ASK_SHORT_QUESTION_CHARS
+    urgent = await asyncio.to_thread(classify, body.message, names) if long else classify(body.message, names)
     if urgent:
         ask_timing.refused("urgent")
         return await fixed_reply(body, user, db, generation, access, urgent.message, urgent.kind)
@@ -1100,7 +1156,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                 raise HTTPException(
                     409, "This answer is still processing; reopen the conversation shortly"
                 )
-        if local_limit is None and use_v2:
+        if local_limit is None and use_v2 and not long:
             local_limit = boundary(body.message)
         if local_limit is None:
             break
@@ -1253,7 +1309,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                 BabyMessage.generation == generation,
                 BabyMessage.conversation_id == conversation.id,
                 # The current question has no answer yet. Keep all six completed pairs in the window.
-                BabyMessage.id != body.request_id if history_marker is not None else True,
+                BabyMessage.id != body.request_id,
             )
             .order_by(BabyMessage.created_at.desc())
             .limit(12)
@@ -1263,7 +1319,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
         db, readable, generation, history_rows, history_marker,
         lambda question: uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{question}"),
         child_focus.child_id)
-    history = model_history(safe_rows)
+    history = model_history(safe_rows, question=body.message)
     # A day's chat stays on its day when reopened, whatever the next request remembers.
     focus_day = None
     if use_v2:
@@ -1272,7 +1328,10 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     # no feeds. The old path has no tools, so it keeps its care, less the logs no child was given in a family.
     from app.domains.baby.ask_tools import permissions_for
 
-    care = not use_v2 or bool(focus_day) or "logs" in permissions_for(body.message)
+    permissions = await asyncio.to_thread(permissions_for, body.message) if use_v2 and long else None
+    care = not use_v2 or bool(focus_day) or "logs" in (
+        permissions if permissions is not None else permissions_for(body.message)
+    )
     pack = await context_pack(db, readable, generation, body, zone, focus=child_focus, care=care,
                               family=access.enabled, **({"tracked": tracked} if tracked is not None else {}))
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
@@ -1296,7 +1355,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
         **({"focus_date": focus_day} if focus_day else {}),
         "status": "processing",
         "attempts": prior.content.get("attempts", 0) + 1,
-        "lease_until": (now() + timedelta(minutes=3)).isoformat(),
+        "lease_until": (now() + timedelta(minutes=5 if long else 3)).isoformat(),
     }
     await touch(prior, access.target)
     answer_lease = prior.content["lease_until"]
@@ -1358,8 +1417,10 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                     family=access.enabled, generation=generation, zone=zone, tracked=tracked,
                     child_id=body.child_id, check=checked_access, provider=provider, question=body.message,
                     focus_id=body.record_id,
-                    history=[item["message"] for item in history if item["message"] != body.message],
-                    child_names=pack_child_names, focus=child_focus,
+                    # Search privacy uses the original scoped turns, even when model history has less room.
+                    history=[text for item in reversed(safe_rows) if is_trusted_history_message(item)
+                             and (text := (item.content or {}).get("message", "")) != body.message],
+                    child_names=pack_child_names, focus=child_focus, permissions=permissions,
                 )
                 focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (
                     {"kind": "day", "date": focus_day} if focus_day else None
@@ -1406,14 +1467,15 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                     result, context, displays = AnswerOutput(message=published["message"]), [], {}
                 else:
                     with ask_timing.model_round():
-                        result = await provider.answer(
-                            message=body.message,
-                            context=context,
-                            history=history,
-                            now_local=now().astimezone(zone).isoformat(timespec="minutes"),
-                            context_pack=pack,
-                            requested_range=requested_range,
-                        )
+                        async with asyncio.timeout(LONG_QUESTION_SECONDS if long else None):
+                            result = await provider.answer(
+                                message=body.message,
+                                context=context,
+                                history=history,
+                                now_local=now().astimezone(zone).isoformat(timespec="minutes"),
+                                context_pack=pack,
+                                requested_range=requested_range,
+                            )
                     with ask_timing.phase("answer_check"):
                         published = await ask_v2.checked_old_answer_reply(
                             provider, body.message, result, child_names=pack_child_names

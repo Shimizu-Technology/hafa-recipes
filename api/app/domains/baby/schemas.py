@@ -1,5 +1,6 @@
 """Bounded, explicit wire schemas; source claims never become care instructions."""
 
+import json
 import re
 import unicodedata
 from datetime import UTC, date, datetime, time, timedelta
@@ -27,6 +28,14 @@ from app.domains.baby.sessions import with_session
 
 # Matches the mobile source kind label; keep API capture and processing defaults together.
 DEFAULT_SOURCE_TITLE = "Saved source"
+ASK_SHORT_QUESTION_CHARS = 4_000
+ASK_MAX_QUESTION_CHARS = 60_000
+ASK_MAX_QUESTION_JSON_BYTES = 120_000
+
+
+def ask_json_size(value):
+    """Account for the JSON text inside the provider request's own JSON."""
+    return len(json.dumps(json.dumps(value, ensure_ascii=False), ensure_ascii=False).encode("utf-8"))
 
 Kind = Literal[
     "source", "journal", "feeding", "sleep", "diaper", "routine", "question", "collection",
@@ -1400,7 +1409,7 @@ class ImportCreate(DomainModel):
 class ChatRequest(DomainModel):
     conversation_id: UUID | None = None
     request_id: UUID = Field(default_factory=uuid4)
-    message: str = Field(min_length=1, max_length=4000)
+    message: str = Field(min_length=1, max_length=ASK_MAX_QUESTION_CHARS)
     scope: Literal["all", "library", "journal", "care"] = "all"
     record_id: UUID | None = None
     child_id: UUID | None = None
@@ -1417,9 +1426,12 @@ class ChatRequest(DomainModel):
     @field_validator("message")
     @classmethod
     def meaningful_message(cls, value):
-        if not value.strip():
+        value = value.strip()
+        if not value:
             raise ValueError("Enter a message")
-        return value.strip()
+        if "\x00" in value or ask_json_size(value) > ASK_MAX_QUESTION_JSON_BYTES:
+            raise ValueError("This question contains unsupported characters or exceeds the encoded size limit")
+        return value
 
 
 class ConversationPatch(DomainModel):

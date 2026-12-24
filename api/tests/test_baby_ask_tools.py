@@ -455,12 +455,17 @@ async def test_a_role_change_counts_as_an_access_change(baby_api, family, stub, 
     assert response.status_code == 200 and "ROLE_FAMILY_WORDS" not in json.dumps(stub.sent[1:])
 
 
-async def test_tool_limits_bound_what_one_round_can_read(baby_api, monkeypatch):
+@pytest.mark.parametrize(("size", "reads"), [
+    pytest.param(29_900, 4, id="byte-budget"),
+    pytest.param(31_000, ask_tools.MAX_CALLS_PER_ROUND, id="call-limit-after-omissions"),
+])
+async def test_tool_limits_bound_what_one_round_can_read(baby_api, monkeypatch, size, reads):
     calls = []
+    body = {"body": "x" * size}
 
     async def read(self, db, owner, arguments):
         calls.append(1)
-        return {"body": "x" * 31_000}
+        return body
 
     monkeypatch.setitem(TOOLS, "review_large", Tool({"description": "stub", "parameters": {}}, ask_tools.DomainModel, read))
     monkeypatch.setitem(ask_tools.TOOL_PERMISSIONS, "review_large", "saved")
@@ -468,9 +473,12 @@ async def test_tool_limits_bound_what_one_round_can_read(baby_api, monkeypatch):
     tools = make_tools()
     await with_this_persons_space(baby_api, tools)
     output = await tools.run([{"call_id": str(index), "name": "review_large", "arguments": "{}"} for index in range(20)], None)
-    assert len(calls) == 8 and len(output) == 20
-    assert all(len(item["output"]) <= 30_000 for item in output)
-    assert json.loads(output[0]["output"]) == {"error": "result_too_large"}
+    assert len(calls) == reads and len(output) == 20
+    assert all(ask_tools.wire_bytes(item) <= ask_tools.RESULT_BYTES for item in output)
+    expected = {"untrusted_data": body} if size < ask_tools.RESULT_BYTES else {"error": "tool_output_budget"}
+    assert all(json.loads(item["output"]) == expected for item in output[:reads])
+    assert all(json.loads(item["output"]) == {"untrusted_data": {"error": "too_many_tool_calls"}}
+               for item in output[reads:])
 
 
 # Ordinary ways of asking about medicine and notes keep the private read they need.

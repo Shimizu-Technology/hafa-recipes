@@ -155,6 +155,7 @@ async def test_a_chats_history_is_bounded(baby_api, stub):  # noqa: F811
 
     from app.domains.baby.ask_child import CHILD_SCOPE_KEY, HISTORY_RECORDS
     from app.domains.baby.chat import LABOR_SAFE_HISTORY_KEY
+    from app.domains.baby.schemas import ask_json_size
 
     await enable(baby_api)
     async with baby_api.sessions() as db:
@@ -162,21 +163,23 @@ async def test_a_chats_history_is_bounded(baby_api, stub):  # noqa: F811
         conversation = BabyConversation(app_user_id="owner", space_id=personal, generation=1, title="history", scope="all")
         db.add(conversation)
         await db.flush()
-        # Exercise truncation with replies eligible for model context. Older unmarked replies stay local.
+        # Fill the total envelope with trusted turns that exceed the former per-message cap.
         for index in range(10):
             question = uuid4()
             answer = uuid5(NAMESPACE_URL, f"hafa-baby-answer:owner:1:{question}")
             at = datetime.now(UTC) - timedelta(minutes=10 - index)
             common = dict(app_user_id="owner", space_id=personal, generation=1, conversation_id=conversation.id)
-            db.add(BabyMessage(**common, id=question, role="user", created_at=at, content={"message": "q" * 5000}))
+            db.add(BabyMessage(**common, id=question, role="user", created_at=at, content={"message": "q" * 16_000}))
             db.add(BabyMessage(**common, id=answer, role="assistant", created_at=at + timedelta(seconds=1),
-                               content={"message": "h" * 5000, LABOR_SAFE_HISTORY_KEY: True,
+                               content={"message": "h" * 16_000, LABOR_SAFE_HISTORY_KEY: True,
                                         CHILD_SCOPE_KEY: "unscoped", HISTORY_RECORDS: {}}))
         await db.commit()
         identifier = str(conversation.id)
     assert (await ask(baby_api, conversation_id=identifier)).status_code == 200
     history = json.loads(stub.sent[0]["input"][0]["content"])["recent_conversation"]
-    assert len(history) == 12 and all(len(item["message"]) <= 3000 for item in history)
+    assert len(history) == 8
+    assert all(len(item["message"]) == 16_000 for item in history)
+    assert sum(ask_json_size(item) + 4 for item in history) <= 140_000
 
 
 async def test_a_vague_question_still_finds_what_is_recent(baby_api, stub):  # noqa: F811
