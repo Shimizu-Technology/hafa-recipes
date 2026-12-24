@@ -182,6 +182,43 @@ async def test_a_follow_up_keeps_the_day_of_a_fixed_reply_about_her_only(baby_ap
         assert follow_up.content.get("focus_date") == (DAY if about == "her" else None)
 
 
+async def follow_up_day(baby_api, h, stub, conversation_id):  # noqa: F811
+    """The day kept on a follow-up that names neither a child nor a day."""
+    stub.replies = [answered("Juniper napped.")]
+    request_id = str(uuid4())
+    await baby_api.client.post("/api/v1/baby/chat", headers=h, json={
+        "request_id": request_id, "message": "What else did she do?", "scope": "all",
+        "ask_v2": True, "conversation_id": conversation_id})
+    async with baby_api.sessions() as db:
+        return (await db.get(BabyMessage, UUID(request_id))).content.get("focus_date")
+
+
+async def remove_child(baby_api, h, child_id):
+    deleted = await baby_api.client.delete(f"/api/v1/baby/children/{child_id}?revision=1", headers=h)
+    assert deleted.status_code == 204, deleted.text
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+async def test_the_day_of_an_only_child_never_passes_to_the_next_one(baby_api, home, stub, replaced):  # noqa: F811
+    h, (juniper, sibling) = home
+    await remove_child(baby_api, h, sibling)
+    first = await chat(baby_api, h, URGENT, ask_v2=True, focus_date=DAY)
+    assert_urgent(first)
+    if replaced:
+        await remove_child(baby_api, h, juniper)
+        child = {"id": str(uuid4()), "name": "Another"}
+        assert (await baby_api.client.post("/api/v1/baby/children", headers=h, json=child)).status_code == 200
+    assert await follow_up_day(baby_api, h, stub, first["conversation_id"]) == (None if replaced else DAY)
+
+
+async def test_the_day_of_a_which_child_reply_is_not_given_to_the_child_who_is_left(baby_api, home, stub):  # noqa: F811
+    h, (_, sibling) = home
+    first = await chat(baby_api, h, "Overview", ask_v2=True, focus_date=DAY)
+    assert first["message"].startswith("Which child is this about?")
+    await remove_child(baby_api, h, sibling)
+    assert await follow_up_day(baby_api, h, stub, first["conversation_id"]) is None
+
+
 async def test_a_fixed_reply_never_settles_a_different_question(baby_api, mine):
     h, (juniper, _) = mine
     request_id = str(uuid4())

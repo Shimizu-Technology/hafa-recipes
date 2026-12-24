@@ -1050,7 +1050,7 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
     # A boundary caller already checked the request. An explicit None means it can try the insert.
     if prior is ...:
         prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
-    conversation = None
+    conversation, about = None, {}
     if prior:
         # Kept with its own question only, the way an ordinary answer would be. That question can't move elsewhere.
         check_prior(prior, user, generation, question_identity(body), access, readable)
@@ -1077,6 +1077,9 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
         focus = await settle(db, readable, generation, asked)
         if asked.record_id:
             await asked_record(db, readable, generation, asked, focus, access.enabled)
+        if not focus.reply:
+            # Marked as an ordinary question is, so its day is never read as another child's.
+            about = {CHILD_SCOPE_KEY: focus.marker if focus.scoped else "unscoped"}
     if conversation is None:
         conversation = BabyConversation(
             app_user_id=user.id, space_id=access.member.personal_space_id, generation=generation,
@@ -1090,7 +1093,7 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
         prior = BabyMessage(
             id=body.request_id, app_user_id=user.id, space_id=access.member.personal_space_id, generation=generation,
             conversation_id=conversation.id, role="user", created_at=now(),
-            content={"hash": question_identity(body), "message": body.message, "attempts": 0, "status": "ready"},
+            content={"hash": question_identity(body), "message": body.message, "attempts": 0, "status": "ready", **about},
         )
         db.add(prior)
     if body.focus_date and asks_v2(body, client, access.member, user):
@@ -1356,11 +1359,12 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     # A day's chat stays on its day when reopened, whatever the next request remembers.
     focus_day = None
     if use_v2:
-        # Also turns history leaves out but that were asked about this child or none, such as a fixed reply's.
+        # Also turns history leaves out but that were asked about this same child, such as a fixed reply's.
+        # "Which child?" is about nobody yet, so its day carries nowhere.
         kept = {row.id for row in safe_rows}
         focus_day = body.focus_date.isoformat() if body.focus_date else focus_date_of([
             row for row in history_rows
-            if row.id in kept or (row.content or {}).get(CHILD_SCOPE_KEY, scope_marker) == scope_marker])
+            if row.id in kept or (row.content or {}).get(CHILD_SCOPE_KEY) == scope_marker])
     # The care sent before any tool call is only what this question's own tools could read: "Her first smile?" gets
     # no feeds. The old path has no tools, so it keeps its care, less the logs no child was given in a family.
     from app.domains.baby.ask_tools import permissions_for
