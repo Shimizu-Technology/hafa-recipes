@@ -907,8 +907,11 @@ async def test_a_day_the_model_names_is_listed_from_what_day_log_counted(baby_ap
     lines = ("Here's how Juniper's day went on November 4.\n\n"
              "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing in 1 breastfeed.\n"
              "- **Diapers**: 1 change, pee and poo.\n\n"
-             "Nothing else was logged.\n\nThis only reflects what’s logged in the app.")
-    assert reply.json()["rich_message"] == lines  # Sleep is left out: this family never logged one.
+             "She had a 60 mL bottle and a 12 minute nursing session. Nothing else was logged.\n\n"
+             "This only reflects what’s logged in the app.")
+    # Sleep is left out: this family never logged one. The counts sentence repeats the lines and goes; "a 60 mL bottle"
+    # isn't a shape the reader reads, so that sentence stays as written.
+    assert reply.json()["rich_message"] == lines
     plain = lines.replace("- **", "").replace("**", "")
     assert reply.json()["message"] == plain
     checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
@@ -1158,7 +1161,7 @@ async def test_a_sibling_named_with_one_child_selected_lists_nothing(baby_api, s
     reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
     assert reply.status_code == 200, reply.text
     assert reply.json()["message"] == draft and "Feeds" not in json.dumps(reply.json())
-    if sibling not in chosen:
+    if sibling not in chosen and sibling not in question:  # Her own question reaches the model, as on main.
         assert sibling not in json.dumps(stub.sent[0]["input"])  # The guard's names never reach the model.
 
 

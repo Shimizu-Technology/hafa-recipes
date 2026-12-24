@@ -883,10 +883,9 @@ COMPLETE = {
                  "- **Diapers**: 7 changes, 6 pee and 3 poo.\n"
                  "- **Spit-up**: 2 spit-ups.\n"
                  "- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\n"
-                 "Six were formula bottles, 420 mL in all.\n\n"
-                 # "About 10 hours" is rounded, not the line's own number: it may stay.
-                 "She slept about 10 hours over 5 sleeps, and she is asleep now, since 1:40 PM. There were 2 spit-ups, and "
-                 "your note says the second one came with a cough.\n\n" + CAVEAT),
+                 # "About 10 hours" is what 10 hours 12 minutes rounds to: that sentence repeats the Sleep line and goes.
+                 "Six were formula bottles, 420 mL in all. There were 2 spit-ups, and your note says the second one came "
+                 "with a cough.\n\n" + CAVEAT),
 }
 
 
@@ -1107,7 +1106,7 @@ def lead_read(on=TODAY):
 @pytest.mark.parametrize(("unit", "on"), [
     # 1. Part of a duration is not the duration.
     ("She has been asleep for 3 hours.", TODAY), ("She slept 12 minutes.", TODAY), ("She slept 5 minutes.", TODAY),
-    ("She slept 10 hours.", TODAY), ("She slept about 10 hours.", TODAY),  # Rounded: may stay.
+    ("She slept 10 hours.", TODAY), ("She slept about 11 hours.", TODAY),  # "About 10 hours" is read: see SHAPES.
     ("She has been asleep for 3 hours 5 minutes.", TODAY),  # The longest sleep's length, not how long she's been asleep.
     ("She nursed for 3 minutes.", TODAY), ("She nursed for 38 minutes 5 seconds.", TODAY),
     # 2. Amounts in words.
@@ -1154,9 +1153,8 @@ def test_what_the_lines_state_is_a_repeat(unit, on):
 
 
 @pytest.mark.parametrize("unit", [  # True, but a shape the parser doesn't read: they stay, and shapes can come later.
-    "Her latest feed was on the right breast at 11:43 AM.", "She had 3 diapers, all poo.",
-    "Juniper had 8 feeds totaling 420 mL from bottles plus 38 minutes nursing.", "The bottles added up to 420 mL.",
-    "- **Feeds**: 8 feeds, 420 mL from bottles.", "Five diapers were logged.", "She had one spit-up.",
+    "Her latest feed was on the right breast at 11:43 AM.", "She slept just over 10 hours.",
+    "The bottles added up to 420 mL.", "Five diapers were logged.", "She had one spit-up.",
 ])
 def test_a_true_sentence_in_a_shape_it_doesnt_read_stays(unit):
     assert not ask_layout.repeats(ask_layout.human_numbers(unit), lead_read())
@@ -1166,7 +1164,8 @@ def test_a_kept_bullet_never_repeats_a_label_the_app_lists():  # Review round 5,
     draft = "Here's her day.\n\n- **Feeds**: 8 feeds, 420 mL from bottles.\n- **Feeds**: 8 feeds, mostly at night."
     rich = answer(GOING_ON, draft, lead_day(), "2031-03-04").published["rich_message"]
     assert rich.count("**Feeds**") == 1
-    assert "\n- 8 feeds, 420 mL from bottles.\n- 8 feeds, mostly at night.\n" in rich
+    # "8 feeds, 420 mL from bottles" repeats the Feeds line and goes; the observation stays, its label taken off.
+    assert "from bottles" not in rich and "\n- 8 feeds, mostly at night.\n" in rich
 
 
 @pytest.mark.parametrize("opening", [
@@ -1193,8 +1192,7 @@ def test_a_24_hour_lead_that_repeats_the_feeds_line_gives_way_to_the_apps():  # 
     rich = answer("Summarize the last 24 hours.", draft, lead_day("24h"), "24h").published["rich_message"]
     assert rich.startswith("Here are Juniper's last 24 hours.\n\n- **Feeds**: 8 feeds, 420 mL in 5 bottles and 38 minutes "
                            "nursing in 3 breastfeeds.\n")
-    # "from bottles" is a shape it doesn't read, so the opening stays, first under the list.
-    assert "\n\nIn the last 24 hours, Juniper had 8 feeds totaling 420 mL from bottles" in rich and "She seemed settled." in rich
+    assert "from bottles" not in rich and "She seemed settled." in rich
 
 
 @pytest.mark.parametrize("unit", [
@@ -1335,6 +1333,49 @@ def test_every_sentence_the_review_wrote_stays(sentence, read):
     assert not ask_layout.repeats(ask_layout.human_numbers(sentence), read)
     plain, _, _ = ask_layout.day_answer(read, sentence, set())
     assert words(ask_layout.human_numbers(sentence)) in words(plain)
+
+
+# The lead's three shapes: an amount's bottles, "all poo", and "about" a whole hour or ten minutes. Each number is still
+# checked, and a near miss stays.
+SHAPES = [
+    ("She had 420 mL from bottles.", "24h", True),
+    ("She had 420 mL from 6 bottles.", "24h", True),
+    ("She had 420 mL by bottle.", "24h", True),
+    ("- 9 feeds, 420 mL from bottles.", "24h", True),
+    ("She had 9 feeds totaling 420 mL from bottles plus 38 minutes nursing.", "24h", True),
+    ("She had 215 mL from formula bottles.", "yest_formula", True),
+    ("She had 3 changes, all poo.", "today_mixed_breast_latest", True),
+    ("She had 3 diaper changes, all dirty.", "today_mixed_breast_latest", True),
+    ("She had 4 diaper changes, all wet.", "breast_milk_bottles", True),
+    ("She slept about 10 hours.", "24h", True),
+    ("She slept around 10 hours over 5 sleeps.", "24h", True),
+    ("Her longest stretch was about 3 hours.", "24h", True),
+    ("She nursed for about 40 minutes.", "24h", True),
+    ("She had around 40 minutes of nursing.", "24h", True),
+    ("She had 400 mL from bottles.", "24h", False),
+    ("She had 420 mL from 5 bottles.", "24h", False),
+    ("She had 9 feeds totaling 400 mL from bottles plus 38 minutes nursing.", "24h", False),
+    ("She had 140 mL from formula bottles.", "today_mixed_breast_latest", False),  # Not every bottle was said to be formula.
+    ("She had 420 mL from feeds.", "24h", False),
+    ("She had 5 changes, all poo.", "yest_formula", False),  # 3 were wet.
+    ("She had 3 changes, all poo, and no wet diapers were logged.", "today_mixed_breast_latest", False),
+    ("She had 3 changes, all diapers.", "today_mixed_breast_latest", False),
+    ("She slept about 11 hours.", "24h", False),
+    ("She slept about 10 hours yesterday.", "24h", False),
+    ("She slept about 10 hours.", "breast_milk_bottles", False),  # That day's sleep is 2 hours.
+    ("She slept 10 hours.", "24h", False),  # "About" only.
+    ("She slept just over 10 hours.", "24h", False),
+    ("She nursed for about 30 minutes.", "24h", False),
+    ("Her longest stretch was about 4 hours.", "24h", False),
+]
+
+
+@pytest.mark.parametrize(("sentence", "read", "repeat"), SHAPES)
+def test_the_shapes_the_model_writes_often(sentence, read, repeat):
+    read = REVIEW_READS[read]()
+    assert ask_layout.repeats(ask_layout.human_numbers(sentence), read) is repeat
+    plain, _, _ = ask_layout.day_answer(read, sentence, set())
+    assert (words(ask_layout.human_numbers(sentence).removeprefix("- ")) in words(plain)) is not repeat
 
 
 def test_any_fact_that_differs_from_the_totals_keeps_the_sentence():

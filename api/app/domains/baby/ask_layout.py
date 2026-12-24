@@ -67,7 +67,7 @@ TIMED = {("feeding", "count"), ("feeding", "breast_count"), ("sleep", "sleeps")}
 VERBS = {tuple(phrase.split()) for phrase in
          "had|has had|fed|slept|napped|nursed|breastfed|spit-up|is|'s|has been|'s been".split("|")}
 FILLER = {tuple(phrase.split()) for phrase in (
-    ",|;|:|(|)|and|plus|with|including|about|now|total|altogether|logged|recorded|in all|in total|a total of|"
+    ",|;|:|(|)|and|plus|with|including|about|around|now|total|altogether|logged|recorded|in all|in total|a total of|"
     "was logged|were logged|was recorded|were recorded|there were|there was|there have been|you logged|you 've logged|"
     "you have logged|the app shows|the log shows|the app log shows|'s app log shows|'s log shows").split("|")}
 ATTACHED = {tuple(phrase.split()) for phrase in ("totaling", "totalling", "totaled", "for a total of", "adding up to")}
@@ -438,9 +438,14 @@ def noun(words, at):
 
 
 def quantity(words, at):
-    """(where it ends, "amount" or "span", value): "215 mL", "38 minutes", "10 hours and 12 minutes", "under 1 minute"."""
+    """(where it ends, "amount" or "span", value): "215 mL", "38 minutes", "10 hours and 12 minutes", "under 1 minute".
+
+    "About 10 hours" and "around 40 minutes" are ("about", 60 or 10, minutes): totals that round to that hour or ten.
+    """
     if words[at:at + 3] == ["under", "1", "minute"]:
         return at + 3, "span", "under"
+    leading = words[at:at + 1] in (["about"], ["around"])
+    at, about = at + leading, leading or at and words[at - 1] in ("about", "around")
     unit = words[at + 1] if at + 1 < len(words) and DECIMAL.fullmatch(words[at]) else None
     if unit in UNITS:
         return at + 2, "amount", (float(words[at]), UNITS[unit])
@@ -449,7 +454,17 @@ def quantity(words, at):
     value, rest = float(words[at]) * (60 if unit in HOURS else 1), at + 2 + (words[at + 2:at + 3] == ["and"])
     if unit in HOURS and rest + 1 < len(words) and DECIMAL.fullmatch(words[rest]) and words[rest + 1] in MINUTES:
         return rest + 2, "span", value + float(words[rest])
-    return at + 2, "span", value
+    step = (60 if unit in HOURS else 10) if about and value % (60 if unit in HOURS else 10) == 0 else None
+    return at + 2, "span", ("about", step, value) if step else value
+
+
+def from_bottles(words, at):
+    """(where it ends, its fact) for "from bottles", "from 5 bottles" or "by bottle" after an amount, else (at, None)."""
+    counted = words[at:at + 1] in (["from"], ["by"]) and at + 1 < len(words) and COUNT.fullmatch(words[at + 1])
+    got = words[at:at + 1] in (["from"], ["by"]) and noun(words, at + 1 + bool(counted))
+    if not got or got[1] not in BOTTLES - {("feeding", "count")}:
+        return at, None
+    return got[0], ("count", got[1], int(words[at + 1])) if counted else ("every", got[1], None)
 
 
 def facts(unit, read):
@@ -496,19 +511,24 @@ def facts(unit, read):
             key = ("feeding", "bottle") if kind == "amount" else span(measure, bound and bound[1])
             if not key or bound and bound[1] not in (BOTTLES if kind == "amount" else TIMED):
                 return None
-            found.append((kind, key, value))
+            at, source = from_bottles(words, at) if kind == "amount" and not bound else (at, None)
+            found += [(kind, key, value), *filter(None, [source])]
         elif COUNT.fullmatch(words[at]) and (got := noun(words, at + 1) or (
                 words[at + 1:at + 2] in (["times"], ["time"]) and verb and (at + 2, verb))):
             end, key = got
             found.append(("count", key, int(words[at])))
             at = longest(words, end, ATTACHED) or end
             if at != end:  # "5 bottles totaling 420 mL", "3 nursing sessions totaling about 12 minutes".
-                attached = quantity(words, at + (words[at:at + 1] == ["about"]))
+                attached = quantity(words, at)
                 total = attached and (("feeding", "bottle") if attached[1] == "amount" and key in BOTTLES
                                       else SPANS[key[0]] if attached[1] == "span" and key in TIMED else None)
                 if not total:
                     return None
-                at, found = attached[0], [*found, (attached[1], total, attached[2])]
+                at, source = from_bottles(words, attached[0]) if attached[1] == "amount" else (attached[0], None)
+                found += [(attached[1], total, attached[2]), *filter(None, [source])]
+        elif words[at] == "all" and found[-1:] and found[-1][:2] == ("count", ("diapers", "count")) and (
+                got := noun(words, at + 1)) and got[1][0] == "diapers" != got[1][1] != "count":  # "3 changes, all poo".
+            at, found = got[0], [*found, ("all", got[1], found[-1][2])]
         else:
             return None
     return found or None
@@ -537,9 +557,16 @@ def holds(fact, read):
         return dict(day_lines(read)).get(LINE_LABELS[key[0]]) == "Nothing logged."
     if (have := stated(read, key)) is None:
         return False
+    if kind == "every":  # "from formula bottles": a line says every bottle was that.
+        return True
+    if kind == "all":  # "all poo": every change was poo, and none was anything else.
+        diapers = read["totals"].get("diapers") or {}
+        return have == value and not any(diapers.get(name, 0) for name in ("pee", "poo", "dry") if name != key[1])
     if kind == "amount":
         (said, unit), (ml, oz) = value, have
         return abs(said - (ml + oz * OZ_TO_ML if unit == "ml" else oz + ml / OZ_TO_ML)) < (0.5 if unit == "ml" else 0.05)
+    if kind == "span" and isinstance(value, tuple):
+        return have >= 1 and js_round(have / value[1]) * value[1] == value[2]
     if kind == "span":
         return 0 < have < 1 if value == "under" else have >= 1 and js_round(have) == value
     return have == value

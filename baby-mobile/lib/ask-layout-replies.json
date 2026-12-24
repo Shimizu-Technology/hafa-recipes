@@ -27,12 +27,12 @@
   },
   {
    "name": "headings",
-   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 7 feeds, 180 mL in 3 breast milk bottles and about 52 minutes nursing in 4 breastfeeds.\n- **Diapers**: 6 changes, 5 pee and 2 poo.\n- **Sleep**: About 10 hours 13 minutes over 5 sleeps, longest 3 hours 5 minutes.\n\nFeeds 7 feeds, 180 mL in bottles. Diapers Sleep About 10 hours over 5 sleeps.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 7 feeds, 180 mL in 3 breast milk bottles and about 52 minutes nursing in 4 breastfeeds.\n- **Diapers**: 6 changes, 5 pee and 2 poo.\n- **Sleep**: About 10 hours 13 minutes over 5 sleeps, longest 3 hours 5 minutes.\n\nFeeds 7 feeds, 180 mL in bottles. Diapers Sleep\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
    "name": "numbered",
-   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 7 feeds, 180 mL in 3 breast milk bottles and about 52 minutes nursing in 4 breastfeeds.\n- **Diapers**: 6 changes, 5 pee and 2 poo.\n- **Sleep**: About 10 hours 13 minutes over 5 sleeps, longest 3 hours 5 minutes.\n- Step 3. About 10 hours of sleep\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 7 feeds, 180 mL in 3 breast milk bottles and about 52 minutes nursing in 4 breastfeeds.\n- **Diapers**: 6 changes, 5 pee and 2 poo.\n- **Sleep**: About 10 hours 13 minutes over 5 sleeps, longest 3 hours 5 minutes.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
@@ -166,7 +166,7 @@
   },
   {
    "name": "complete_last_24h",
-   "rich": "Here are Juniper's last 24 hours.\n\n- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing in 3 breastfeeds.\n- **Diapers**: 7 changes, 6 pee and 3 poo.\n- **Spit-up**: 2 spit-ups.\n- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\nSix were formula bottles, 420 mL in all.\n\nShe slept about 10 hours over 5 sleeps, and she is asleep now, since 1:40 PM. There were 2 spit-ups, and your note says the second one came with a cough.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here are Juniper's last 24 hours.\n\n- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing in 3 breastfeeds.\n- **Diapers**: 7 changes, 6 pee and 3 poo.\n- **Spit-up**: 2 spit-ups.\n- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\nSix were formula bottles, 420 mL in all. There were 2 spit-ups, and your note says the second one came with a cough.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
