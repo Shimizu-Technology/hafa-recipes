@@ -1654,8 +1654,8 @@ def test_hostile_answers_take_little_of_the_apps_own_time(text, monkeypatch):  #
         best = math.inf
         for _ in range(3):  # The best of three, so a busy machine doesn't decide it.
             spent[0], started = 0.0, time.perf_counter()
-            ask_layout.kept_sentences(ask_layout.no_asides(text), [text[:400]], read["name"])
-            ask_layout.day_answer(read, set(), ask_layout.day_notes([text[:400]] * 8) or (), [text])
+            kept = ask_layout.kept_sentences(ask_layout.no_asides(text), [text[:400]], read["name"])
+            ask_layout.day_answer(read, set(), ask_layout.day_notes([text[:400]] * 8) or (), [text, *(kept or ())])
             ask_layout.laid_out(text, set())
             ask_layout.lays_out_day("How was her day?", read, text, ("Juniper", "Rowan"))
             best = min(best, time.perf_counter() - started - spent[0])
