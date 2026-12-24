@@ -1079,7 +1079,9 @@ export interface FilterChip { label: string; value: string; icon?: IconName; dot
  * The sub-navigation chip row at the top of a list: 34pt pills that scroll edge to edge and fade
  * at the trailing edge instead of clipping a word. Selected is filled cocoa; the rest are sand.
  */
-export function FilterChips({ options, value, onChange, label, wrap = false, maxFontSizeMultiplier = 0 }: { options: FilterChip[]; value: string; onChange: (value: string) => void; label: string;
+export function FilterChips({ options, value, onChange, label, wrap = false, maxFontSizeMultiplier = 0, disabled = false }: { options: FilterChip[]; value: string; onChange: (value: string) => void; label: string;
+  /** Every chip off, for touch and VoiceOver alike. */
+  disabled?: boolean;
   /** Every choice in sight, on as many lines as it takes, for a choice she mustn't have to go looking for. */
   wrap?: boolean;
   /** Caps how far the labels grow with the text size, for a switch that must stay compact. Unlimited by default. */
@@ -1095,9 +1097,9 @@ export function FilterChips({ options, value, onChange, label, wrap = false, max
   const chips = options.map((option) => {
     const on = value === option.value, ink = on ? c.onAction : c.text;
     return <PressTarget key={option.value} accessibilityRole="radio" accessibilityLabel={option.label}
-      accessibilityState={{ selected: on, checked: on }}
+      accessibilityState={{ selected: on, checked: on, ...(disabled ? { disabled } : {}) }} {...(disabled ? { disabled } : {})}
       onLayout={(event) => { const { x, width } = event.nativeEvent.layout; frames.current[option.value] = { x, width }; }}
-      onPress={() => { if (!on) tap(); onChange(option.value); }}
+      onPress={() => { if (disabled) return; if (!on) tap(); onChange(option.value); }}
       // A 44×44 minimum target around the 34pt pill, so even a one-word chip is easy to hit.
       style={{ minWidth: 44, minHeight: 44, justifyContent: "center" }}>
       <View style={{ minHeight: 34, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 17, flexDirection: "row", alignItems: "center", gap: 6,

@@ -113,7 +113,8 @@ import {
 import { keepTakenOff } from "./visit-papers";
 import { revokeShareSession } from "./share-session-state";
 import { clearPendingShares } from "../modules/hafa-baby-share/src";
-import { clearFiles, removeLocal, uploadFile } from "./files";
+import { clearFiles, forgetDictationFor, forgetDictationWords, removeLocal, uploadFile, wipeDictation } from "./files";
+import { endDictationSession } from "./dictation";
 import { advanceVideo, cancelVideoParts, clearVideoParts, multipartVideo, removedVideoIds } from "./video-upload";
 import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
@@ -456,7 +457,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
   async function mergeBootstrap(bootstrap: Bootstrap) {
     if (!current() || closing.current || deleting.current) return false;
     const lease = api.lease();
-    const staying = fencedState(ref.current, bootstrap);
+    const staying = fencedState(ref.current, bootstrap), before = ref.current.bootstrap?.generation;
+    // Merges wait on files and reminders before they write, so two can finish out of order: an answer to a bootstrap sent
+    // before the one this phone already merged is older, and isn't merged over it.
+    const order = api.bootstrapOrder?.(bootstrap) ?? 0;
+    const older = () => (mergedBootstrap.current.api === api && order < mergedBootstrap.current.order) || (order > 0 && order <= (api.bootstrapFence?.() ?? 0));
+    // Erased on another phone, or erased and started again there (a newer enrollment): every voice recording here goes
+    // first, whatever the cleanup below does. Never on an older answer, which would take what she recorded since.
+    if (!older() && (bootstrap.active === false
+      || (typeof before === "number" && typeof bootstrap.generation === "number" && bootstrap.generation > before)))
+      await wipeDictation();
     if (bootstrap.active === false || staying !== ref.current) {
       setReady(false);
       // Only what's retiring goes. With a family this account is still in, captures and its files can still go there.
@@ -468,14 +478,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
         return new Set([...localFileUris(ref.current)].filter((uri) => !keep.has(uri)));
       });
     }
-    // Merges wait on files and reminders before they write, so two can finish out of order: an answer to a bootstrap sent
-    // before the one this phone already merged is older, and isn't merged over it.
-    const order = api.bootstrapOrder?.(bootstrap) ?? 0;
-    let older = false;
+    let stale = false;
     await commit((s) => {
       // Nor over a family's removal that /changes applied after it was sent (api.fenceBootstraps).
-      if ((mergedBootstrap.current.api === api && order < mergedBootstrap.current.order) || (order > 0 && order <= (api.bootstrapFence?.() ?? 0))) {
-        older = true;
+      if (older()) {
+        stale = true;
         return s;
       }
       mergedBootstrap.current = { api, order };
@@ -497,8 +504,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
           : bootstrap.children.some((child) => child.id === next.selectedChild) ? next.selectedChild : null,
       }), bootstrap));
     }, lease);
-    if (older || !current() || closing.current || deleting.current) return false;
+    if (stale || !current() || closing.current || deleting.current) return false;
     setReady(true);
+    // The server has just said AI permission is off for her, here or on another phone while this app was closed: the
+    // voice recordings she kept on this phone go. Only an answer that was merged says so; a failed or cached one never does.
+    if (bootstrap.active !== false && bootstrap.profile?.ai_consent === false) {
+      try { void forgetDictationFor(ownerRef.current)?.catch?.(() => undefined); } catch { /* Never in the way of the merge. */ }
+    }
     return true;
   }
   /** Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot. */
@@ -1562,7 +1574,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
   useLayoutEffect(() => {
     alive.current = true;
     // Another account, or none: no picture, file type or token read as this one is kept for the next.
-    return () => { alive.current = false; clearPhotoCaches(); clearSearches(); clearStatsChoice(); };
+    // Nor are the words of a voice recording, which live only in memory.
+    return () => { alive.current = false; clearPhotoCaches(); clearSearches(); clearStatsChoice(); try { forgetDictationWords(); } catch { /* Not in every build. */ } };
   }, [binding]);
   // What she typed in Journal's search goes with a baby or family this account no longer sees, open or not (#1206).
   useEffect(() => { pruneSearches(api, owner, state.bootstrap, state.changes?.access); }, [api, owner, state.bootstrap, state.changes?.access]);
@@ -1579,8 +1592,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (cleaning !== null) {
           closing.current = true;
           setReady(false);
+          // On its way beside the cleanup, and over before Clerk's sign-out (a moment at most, failures ignored).
+          const endingDictation = offlineRef.current ? Promise.resolve() : endDictationSession((signal) => api.endDictationSession(signal));
           // A sign-out that didn't finish: nothing it read stays to show, whatever the rest of the cleanup does.
           clearPhotoCaches(); clearSearches(); clearStatsChoice();
+          await wipeDictation();
           await pushDevice.end();
           await revokeShareSession();
           clearPendingShares();
@@ -1590,6 +1606,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           await clearFiles(cleaning);
           await createDeviceVault(secret, "data:" + cleaning + ":" + binding, Crypto.randomUUID).clear();
           await identityVault.clear();
+          await endingDictation;
           if (cancelled || !current()) return;
           await clerk.signOut();
           await secret.deleteItemAsync(cleanupKey);
@@ -1800,14 +1817,22 @@ export function BabyProvider({ children }: PropsWithChildren) {
     closing.current = true;
     puller.current?.stop();
     setReady(false);
-    // Before anything that can fail: no picture, file type or token read as this person outlives her leaving.
+    // Before anything that can fail: no picture, file type, token or voice recording of this person outlives her leaving.
     clearPhotoCaches();
     clearSearches(); clearStatsChoice();
+    // Not waited on yet: the mark below must not wait for it (iOS ending the app meanwhile would leave her signed in).
+    const wiping = wipeDictation();
+    // The API ends this sign-in's dictation too, push or no push: sent now, beside the cleanup, while the token works,
+    // and over before Clerk's sign-out. It never holds her up past a moment, and a failure or an older API is ignored.
+    const endingDictation = offlineRef.current ? Promise.resolve() : endDictationSession((signal) => api.endDictationSession(signal));
     const key = storageKey(binding) + ".cleanup";
     try {
-      await secret.setItemAsync(key, ownerRef.current || unknownOwner);
+      // The mark that finishes this sign-out at the next open goes first; the recordings are gone before anything else.
+      try { await secret.setItemAsync(key, ownerRef.current || unknownOwner); }
+      finally { await wiping; }
       if (!current()) return;
       await clean();
+      await endingDictation;
       if (!current()) return;
       // Clerk can't hear a sign-out now. This phone has been cleared, and the cleanup mark stays, so the next open that
       // reaches sign-in finishes it (the `cleaning` start-up above).
@@ -1943,8 +1968,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await revokeShareSession();
             await api.erase(g);
             removed = true;
-            // Her photos are gone from the API: none stays in memory to show, whatever the cleanup below does.
+            // Her photos are gone from the API: none stays in memory to show, whatever the cleanup below does. Nor any recording.
             clearPhotoCaches(); clearSearches(); clearStatsChoice();
+            await wipeDictation();
             clearPendingShares();
             // The widgets show none of the erased data, and their token goes with it.
             await care.current.erase();

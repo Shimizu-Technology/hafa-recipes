@@ -57,7 +57,7 @@ vi.mock("expo-crypto", async () => ({ randomUUID: (await import("node:crypto")).
 // Keep durable, namespace-checked reads and writes while substituting the native
 // partition backend. The encrypted native round trip is covered in device-vault-roundtrip.
 vi.mock("./device-vault", async () => ({ createDeviceVault: (await import("./vault")).createVault }));
-vi.mock("./files", () => ({ clearFiles: mobile.clearFiles }));
+vi.mock("./files", () => ({ wipeDictation: vi.fn(async () => undefined), clearFiles: mobile.clearFiles }));
 vi.mock("./reminders", () => ({
   clearReminders: mobile.clearReminders, reconcileReminders: async () => {}, reconcileCopies: async () => {},
 }));

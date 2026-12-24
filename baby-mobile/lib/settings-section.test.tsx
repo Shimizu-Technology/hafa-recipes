@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ exportFile: vi.fn(), exported: vi.fn(async () => ({})), latest: () => ({}), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInUnreachable: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn() }));
+const f = vi.hoisted(() => ({ exportFile: vi.fn(), wipeDictation: vi.fn(async () => undefined), forgetDictationFor: vi.fn(async () => undefined), mine: true, exported: vi.fn(async () => ({})), latest: () => ({}), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInUnreachable: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn() }));
 vi.mock("@/lib/waiting-shares", () => ({ removedWarning: (n: number) => n < 0 ? "Any shares waiting on this phone will be removed." : `${n} shares waiting here will be removed.`, waitingShareCount: async () => f.waiting, useWaitingShareCount: () => Math.max(0, f.waiting) }));
 vi.mock("react-native", () => ({ Alert: { alert: f.alert }, Linking: { openSettings: f.openSettings }, ScrollView: "ScrollView", View: "View" }));
 vi.mock("expo-router", () => ({ Redirect: "Redirect", router: { push: f.push }, useLocalSearchParams: () => ({ section: f.section }) }));
@@ -9,9 +9,12 @@ vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("@/lib/app-update", () => ({ runningUpdateLabel: () => "Built-in" }));
 vi.mock("@/lib/share-session-state", () => ({ revokeShareSession() {} }));
 vi.mock("@/lib/account-deletion", () => ({ confirmAccountDeletion: f.confirmDelete }));
-vi.mock("@/lib/files", () => ({ exportFile: f.exportFile }));
-vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "NEW ASK WORDS", ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: true, needsSignIn: f.needsSignIn, signInUnreachable: f.signInUnreachable, signInAgain: f.signInAgain, signOut: f.signOut, sync: f.sync, owner: "me", latest: f.latest, api: { profile: f.save, export: f.exported }, commit: async () => undefined, state: { outbox: f.outbox, heldDrafts: f.held, bootstrap: { generation: 1, ask_consent_version: f.ask, profile: { display_name: f.name, timezone: "Pacific/Guam", ai_consent: f.consent, auto_process_shares: f.auto }, children: [], reminders: f.reminders, ...f.bootstrap } } }) }));
+vi.mock("@/lib/files", () => ({ exportFile: f.exportFile, wipeDictation: f.wipeDictation, forgetDictationFor: f.forgetDictationFor }));
+vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "NEW ASK WORDS", DICTATION_LINE: "MIC WORDS",
+  micOffered: (bootstrap?: { dictation?: { available?: boolean } }) => bootstrap?.dictation?.available === true,
+  withMic: (body: string, bootstrap?: { dictation?: { available?: boolean } }) => bootstrap?.dictation?.available === true ? `${body} MIC WORDS` : body,
+  ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: true, needsSignIn: f.needsSignIn, signInUnreachable: f.signInUnreachable, signInAgain: f.signInAgain, signOut: f.signOut, sync: f.sync, owner: "me", current: () => f.mine, latest: f.latest, api: { profile: f.save, export: f.exported }, commit: async () => undefined, state: { outbox: f.outbox, heldDrafts: f.held, bootstrap: { generation: 1, ask_consent_version: f.ask, profile: { display_name: f.name, timezone: "Pacific/Guam", ai_consent: f.consent, auto_process_shares: f.auto }, children: [], reminders: f.reminders, ...f.bootstrap } } }) }));
 vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Choice: "Choice", Chips: "Chips", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", sectionHeadingLimit: 2.2, useColors: () => ({}), useToast: () => () => {},
 }));
@@ -189,6 +192,18 @@ it.each([[null, false], [1, true]])("with the new Ask at version %s, Privacy & d
   const words = view.root.findAll((n) => (n.type as unknown) === "Copy").map((n) => [n.props.children].flat().join(" ")).join(" ");
   expect(words.includes("NEW ASK WORDS")).toBe(shown);
   expect(words.includes("relevant authorized Baby records")).toBe(!shown);
+  // No mic offered, no mic in the words.
+  expect(words.includes("MIC WORDS")).toBe(false);
+});
+it.each([[null], [1]])("with the mic offered and the new Ask at version %s, Privacy & data says what happens to a recording", async (version) => {
+  f.ask = version;
+  const before = f.bootstrap;
+  f.bootstrap = { ...before, dictation: { available: true } };
+  try {
+    await open(<PrivacyData />);
+    const words = view.root.findAll((n) => (n.type as unknown) === "Copy").map((n) => [n.props.children].flat().join(" ")).join(" ");
+    expect(words.includes("MIC WORDS")).toBe(true);
+  } finally { f.bootstrap = before; }
 });
 describe("a permission change sends only itself", () => {
   const choose = async (label: RegExp) => act(async () => { view.root.findAll((n) => String(n.type) === "Choice").find((n) => label.test(n.props.label))!.props.onPress(); });
@@ -196,14 +211,28 @@ describe("a permission change sends only itself", () => {
   it("withdrawing", async () => {
     f.consent = true; f.auto = true;
     await open(<PrivacyData />);
+    f.wipeDictation.mockClear();
     await choose(/^Allow my selected/);
     expect(f.save).toHaveBeenCalledWith({ ai_consent: false, auto_process_shares: false }, 1);
+    // Every voice recording kept on the phone goes with it.
+    expect(f.wipeDictation).toHaveBeenCalledOnce();
+  });
+  it("c: withdrawing, when another account is signed in by the time it's saved: only hers go, never the other's", async () => {
+    f.consent = true;
+    await open(<PrivacyData />);
+    f.wipeDictation.mockClear(); f.forgetDictationFor.mockClear();
+    f.save.mockImplementationOnce(async (change: object) => { f.mine = false; return change; });
+    try { await choose(/^Allow my selected/); } finally { f.mine = true; }
+    expect(f.wipeDictation).not.toHaveBeenCalled();
+    expect(f.forgetDictationFor).toHaveBeenCalledExactlyOnceWith("me");
   });
   it("allowing, with the version she read", async () => {
     f.ask = 2;
     await open(<PrivacyData />);
+    f.wipeDictation.mockClear();
     await choose(/^Allow my selected/);
     await allow();
+    expect(f.wipeDictation).not.toHaveBeenCalled();
     expect(f.save).toHaveBeenCalledWith({ ai_consent: true, acknowledge_ai_consent_version: 2 }, 1);
   });
   it.each([[false, true], [true, false]])("automatic posts from %s", async (auto, enabled) => {

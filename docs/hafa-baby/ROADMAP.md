@@ -1134,6 +1134,117 @@ To roll back, turn the flag off: none can start, and any under way can still fin
 stay stored but list at size 0 and don't open, and only the lifecycle rule clears unfinished parts. Leave 078 in place; its
 revert refuses while any video exists.
 
+## Voice typing in Ask (plan, Dec 23)
+
+Tap the mic in Ask, talk for as long as needed, and the words land at the end of what's typed, to read and change
+before sending (Done), or sent in the same tap (Send now). Done is the prominent one, in Send's place, because a
+misheard dose or name is caught in the box rather than after Ask answers it. Recording and transcription live in
+`lib/dictation.ts` (decisions, no native code; the module is behind ports), `lib/use-dictation.ts` (one text box's hook, reusable for journal
+notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
+
+- **API contract (v2).** `POST /dictation`, multipart `file` (mono AAC .m4a) and `request_id` (UUID), answers
+  `{request_id, text}` with the whole transcript. The server splits, transcribes in parallel and joins one upload; the
+  app sends a long talk as parts of a few minutes each, one request per part. Codes: `ai_consent_required` 403, `dictation_unavailable` 503,
+  `dictation_too_long` 413, `dictation_no_speech` and `dictation_unreadable` 422, `baby_ai_daily_limit` 429, and
+  `dictation_request_conflict` 409 (a `request_id` reused with other audio, #1364), all under `detail.code`. A
+  conflict is a bug guard: the audio stays, the part goes once more with a new ID, and a second one is shown like any
+  server failure, with Try again. Each part's request waits at least 270 s (the server's own limit is 240 s), plus
+  time for a slow upload, at most 10 minutes; the native upload uses that same figure and has no shorter limit. A busy server answers 429 `RATE_LIMITED` with `Retry-After`: the app waits it out and sends
+  the same request again up to three times before saying so; its wait holds back the next part, even on the last try.
+  Bootstrap `dictation: {available, max_seconds, max_bytes}`; missing or false shows no mic. `max_seconds` (7200) is
+  the whole recording's ceiling, every part, Pause and Continue together, which the app keeps: there for a mic left
+  on, so the copy never reads as a limit on talking. Two minutes before it the bar says the mic will stop by itself
+  and keep everything; at it the recording stops and is kept. It's never compared with one part. `max_bytes` (8 MiB)
+  is the server's cap on one part's request, which is sent whole (with 10 minutes); parts roll by 5:30, about 1.3 MB,
+  and one over it comes back `dictation_too_long`. Sign-out (and one finished at launch) sends
+  `DELETE /dictation/session` before Clerk's sign-out, whether or not push is on: beside the cleanup, at most 2.5 s,
+  failures and an older API's 404 ignored, skipped offline; the audio on the phone is wiped regardless. Bootstrap `ask.max_question_chars` (60000; missing means 4000) and Ask's 120000-byte
+  request guard, which dense emoji can reach first, are read only in `lib/ask-limit.ts`; over either, the words stay
+  and Send waits. Uploads are mono AAC in .m4a, sent as `audio/mp4`.
+- **The recorder (iOS only).** A first-party module, `modules/hafa-baby-dictation`, owns the microphone, the audio
+  session and the files. An AVAudioEngine input tap writes mono AAC .m4a at about 32 kbps into
+  `Library/Caches/HafaBabyDictation` (excluded from backup; never the App Group). It rolls to a new part between two
+  buffers, with no gap: after three minutes at the next pause, or by five minutes at the quietest recent moment. Every
+  closed part is complete on disk. The rolling and file logic is plain Swift tested on the host
+  (`plugins/__tests__/BabyDictationTests.swift`). Android and the web show no mic, and Android blocks `RECORD_AUDIO`.
+- **Nothing restarts on its own.** A call, Siri, an alarm, a new microphone, an engine change, a media services reset, a
+  stall, a full disk, locking or leaving the app stops the recording and keeps every part; only her tap (Continue or
+  Resume) turns the mic on again. Pause closes the part and releases the session so other audio resumes. A file is
+  closed under a background task. No background audio mode. Four minutes of quiet pauses and asks if she's still there.
+- **Sent as she talks.** Each finished part is uploaded while she keeps talking, one request at a time per account,
+  each with its own `request_id`, through the module's own ephemeral URLSession streaming from the file (the token
+  is in that request only; nothing is copied or cached). A busy server's `Retry-After` holds back the next part too.
+  Done sends only what's left, and the words are joined in the order spoken. Cancel stops the parts not yet sent and
+  drops every word, but can't call back parts already sent; the first-tap notice and Privacy say so.
+- **Never lost to a failure.** Network, server, timeout, rate and consent failures keep the audio and offer Try again
+  with the same request IDs; only parts without words are resent. A part the server can't read, or one iOS cleared
+  from the phone, is left out, marked `[part missing]` where it was, and said; the rest still lands. A stretch the
+  phone itself couldn't save (the module's `lost`) stops the recording, is said at once and is marked the same way
+  next to the parts kept, on a roll, Pause or Done, with how long it was. An address the build won't send to
+  (`refused`) keeps the audio with no Try again. Upload ids are a fresh UUID per attempt. Send now only
+  sends a complete transcript: with a part missing, the words go in the box for her to check. After a consent, daily
+  limit or sign-in failure nothing more is sent while she talks; Done waiting on a part already on its way shows its
+  progress and waits, and doesn't send it again the moment it gives up. Cancel while transcribing keeps the recording.
+- **One recording, one chat.** A recording is bound when it starts to the account, its enrollment generation, the
+  child and the chat (`Binding`), and that's saved with its parts. Its words go into that chat's box only, checked
+  against the live session at the moment they land; anywhere else they wait for her there and never send themselves.
+  After every wait on the phone the controller asks the module what it's really doing, and a `stopped` event is never
+  dropped. Parts are ordered by the app's own saved index (the module's sequence restarts every launch), so recovered
+  parts come first and Continue adds after them. A closing screen lets go of the mic before the next one starts.
+- **Files.** A small session file per recording lists its binding and parts (request IDs, names, lengths, order; never
+  words) in `lib/dictation-files.ts`. The module keeps these files in its own folder (`sessions/`, through `index*`),
+  protected until first unlock like the audio, so a locked phone can still read and write them. A chat offers only its own recording, once it has been shown and its context has
+  resolved, and leaves every other chat's alone. A recording is deleted only when its words reach the box, she
+  discards it, she signs out, her Baby data is erased (here or on another phone), she turns AI permission off, it's
+  from an older enrollment generation, or it's more than 7 days old; Privacy says so. If the app is killed mid-talk,
+  the part being written is lost and the finished parts are offered with a line that the end may be missing. The
+  module names every part for its recording (`part-<session>-<part>.m4a`, the session id passed to `start`), so a
+  part the phone closed properly that the app never got to list, as when she locks the phone and iOS ends the app,
+  joins only the session its name says, when that session is saved, isn't open now and nobody holds the part;
+  otherwise it's deleted, never shown. A stopped session none of whose parts is left goes. A delete the phone
+  refuses is remembered for the rest of that run: nothing it was taking is offered again, and the next pass deletes
+  it. Every save, forget and sweep of the session files goes through one queue; a sweep reads what's live and held
+  just before it deletes.
+- **A locked phone, and before first unlock.** Missing means none; read but invalid means broken. Any other read or
+  list failure, of the index or of a part's details or bytes, means unknown: that pass deletes nothing, offers
+  nothing, and the next one tries again. The sweep runs at launch and each time the app is really in front. A screen
+  closed while its save can't be written keeps holding its parts and owes the save. It stays owed until it's
+  written or the next screen for that chat takes it over, and that screen deletes the closed one's index once its
+  own is written. Every sweep and recovery writes owed saves first, and never calls an owed recording cut off. AI
+  permission off while the index can't be read is owed too, and it spares what she recorded after saying yes again.
+  Sign-out and erase read nothing: the module deletes its folder, index and audio together. A wipe the phone
+  refuses is owed and done first by the next pass. It takes everything from before it, but not what was saved or
+  held after it, and a newer wipe refused while one is being settled stays owed. Every call that can end or change
+  a recording holds the phone until it has answered, refused or not, and one turn more: a start (with what it
+  discards if called off), pause, resume, stop, discard, a screen closing, and a wipe until its deletes answer. No
+  screen starts recording until then, so a late answer (Cancel, then the mic at once) never lands on the next
+  recording, and a start fails with the usual words after 10 seconds if the phone never answers. A screen whose start
+  hasn't answered takes nothing from the phone yet. A screen open through a wipe drops what it holds, words included, and
+  records again only as a new session, so no part from before can join it by name; what she records after it is kept
+  as usual. Not covered: a wipe whose index delete the phone refuses, then iOS ending the app before any later pass.
+  The index it couldn't delete is read again at the next launch, since only that same disk could say it was owed. Erased on another phone, or erased and started again there (a newer
+  enrollment generation), the app wipes dictation first, before the slower cleanup; an older answer never does. On a binary without the module, the app deletes the folders by
+  path. Not covered: a recording made while the index can't be written, followed by iOS ending the app before it
+  can be written. Once the phone has been unlocked after it started, locking it no longer stops the index from
+  being written.
+- **AI permission, as it acts.** Recovering a recording, Use this, Continue, Send now, Try again and every early send
+  look at permission at that moment. When a bootstrap the app merged says it's off (set here or on another phone, even
+  while this app was closed), that account's kept recordings go; a cached, failed or offline bootstrap never deletes
+  anything.
+- **One recording at a time.** Delivering, discarding, or finding nothing to add resets everything of that recording,
+  so nothing of it shows in, marks or blocks the next. A loss with nothing kept says the phone couldn't save what she
+  said, never "No words came through". Every notice is spoken (iOS doesn't read a changed line), a loss only once.
+  Leaving Ask while Send now works leaves the words in the box, not sent. `lib/dictation-model.test.ts` walks seeded
+  sequences of taps, phone events, failures, chats, accounts, permission, the phone locking, refused deletes, a sweep
+  listing mid-recording, a new enrollment, launch sweeps and iOS ending the app, over the real files layer, in the
+  app's own order (the next screen is made while the last lets go, and sync and sweep run side by side), with each
+  of the phone's answers to a start, pause, resume, stop or discard able to come steps late, or reach it behind later
+  calls. It checks the invariants after each step, false "cut off" notices included. 41 seeds of 60 steps and ten
+  of 100 steps run each time; 1000 seeds of 100 steps passed on Dec 24, after the fixes for seeds 54, 189, 353, 443
+  and 897, and again with the late answers, after the fixes for seeds 587, 688 and 915.
+- **Operator.** App Store privacy: add Audio Data (collected, used for app functionality, not linked to tracking).
+  Ships in the next native build (the new module changes the fingerprint).
+
 ## Older children
 
 A school-age child should have a place for old memories and new milestones,

@@ -17,6 +17,15 @@ const mobile = vi.hoisted(() => ({
   identityStatus: 200,
   clearFiles: vi.fn(),
   clearReminders: vi.fn(),
+  /** How the API answers `DELETE /dictation/session`: ended, an older API's 404, a network failure, or never. */
+  dictationEnd: "ok" as "ok" | "404" | "error" | "hang",
+  /** AI permission, as the API's bootstrap says; and how the bootstrap answers. */
+  consent: false,
+  generation: 1,
+  /** `active` in the bootstrap (erased on another phone when false), and a wait the next bootstrap answer is held on. */
+  active: true,
+  bootstrapHold: null as Promise<void> | null,
+  bootstrapStatus: 200,
 }));
 vi.mock("@clerk/expo", () => ({
   useAuth: () => mobile.loaded
@@ -52,7 +61,9 @@ vi.mock("expo-secure-store", () => ({
 }));
 vi.mock("expo-crypto", async () => ({ randomUUID: (await import("node:crypto")).randomUUID }));
 vi.mock("./device-vault", async () => ({ createDeviceVault: (await import("./vault")).createVault }));
-vi.mock("./files", () => ({ clearFiles: mobile.clearFiles }));
+vi.mock("./files", () => ({
+  wipeDictation: vi.fn(async () => undefined), forgetDictationFor: vi.fn(async () => undefined), forgetDictationWords: vi.fn(), clearFiles: mobile.clearFiles,
+}));
 vi.mock("./reminders", () => ({
   clearReminders: mobile.clearReminders, reconcileReminders: async () => {}, reconcileCopies: async () => {},
 }));
@@ -65,6 +76,7 @@ vi.mock("../modules/hafa-baby-care/src", () => ({ nativeCareAvailable: false, pe
 import { BabyProvider, unknownOwner, useBaby } from "./context";
 import { OfflineAccount, createSignedInRecord, offlineWaitMs, beforeReload, createReconnectPace, openableOffline, useSaveBeforeReload, signInReachable, useSignInState, type SavedAccount, type SignInState } from "./offline-account";
 import { createVault } from "./vault";
+import { END_SESSION_MS } from "./dictation";
 
 const instance = "development:pk_test_instance";
 const secrets: SecretStorage = {
@@ -87,13 +99,32 @@ beforeEach(() => {
   mobile.online = true;
   mobile.secrets.clear();
   mobile.identityStatus = 200;
+  mobile.dictationEnd = "ok";
+  mobile.consent = false;
+  mobile.generation = 1;
+  mobile.active = true;
+  mobile.bootstrapHold = null;
+  mobile.bootstrapStatus = 200;
   mobile.getToken.mockImplementation(async () => mobile.user);
   vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
     const path = new URL(url).pathname, user = new Headers(request.headers).get("Authorization")!.slice("Bearer ".length);
     requests(request.method, path, new URL(url).search);
     if (path === "/api/users/me/identity")
       return mobile.identityStatus === 200 ? Response.json({ id: `app-${user}` }) : new Response(null, { status: mobile.identityStatus });
-    if (path.endsWith("/bootstrap")) return Response.json(bootstrap(user));
+    if (path.endsWith("/bootstrap")) {
+      // Answered as things were when it was sent, however late it lands.
+      const answer = bootstrap(user), hold = mobile.bootstrapHold;
+      mobile.bootstrapHold = null;
+      if (hold) await hold;
+      return mobile.bootstrapStatus === 200 ? Response.json(answer) : new Response(null, { status: mobile.bootstrapStatus });
+    }
+    if (path === "/api/v1/baby/dictation/session" && request.method === "DELETE") {
+      if (mobile.dictationEnd === "hang") return new Promise<Response>((_, reject) => {
+        request.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      });
+      if (mobile.dictationEnd === "error") throw new TypeError("Network request failed");
+      return new Response(null, { status: mobile.dictationEnd === "404" ? 404 : 204 });
+    }
     if (path.endsWith("/changes")) return Response.json({ cursor: {}, spaces: [], removed_space_ids: [], has_more: false });
     if (path === "/api/v1/baby/records" && request.method === "GET") return Response.json({ items: [], total: 0, has_more: false });
     if (path === "/api/v1/baby/records" && request.method === "POST") {
@@ -113,8 +144,8 @@ afterEach(async () => {
 
 function bootstrap(user: string): Bootstrap {
   return {
-    generation: 1, ai_available: false, children: [], personal_space_id: `personal-${user}`,
-    profile: { display_name: "", timezone: "UTC", ai_consent: false },
+    generation: mobile.generation, ...(mobile.active ? {} : { active: false }), ai_available: false, children: [], personal_space_id: `personal-${user}`,
+    profile: { display_name: "", timezone: "UTC", ai_consent: mobile.consent },
     spaces: [{ id: `personal-${user}`, kind: "personal", role: "parent", generation: 1, access_version: 1 }],
   };
 }
@@ -392,6 +423,136 @@ describe("offline mode", () => {
     expect(mobile.secrets.get(storageKey(`${instance}:first`) + ".cleanup")).toBe("app-first");
     expect(await openableOffline(secrets, saved("first"))).toBe(false);
   });
+  it.each(["ok", "404", "error", "hang"] as const)(
+    "ends this sign-in's dictation on the API before Clerk's sign-out, with no push at all, and signs out whatever it answers (%s)",
+    async (answer) => {
+      mobile.dictationEnd = answer;
+      await render();
+      expect(account.ready).toBe(true);
+      expect(account.state.bootstrap?.reminders?.push).toBeFalsy();
+      mobile.clerkSignOut.mockImplementation(async () => { requests("SIGN-OUT", "clerk", ""); });
+      const started = Date.now();
+      await act(async () => account.signOut());
+      const order = requests.mock.calls.map(([method, path]) => `${method} ${path}`);
+      expect(order.filter((call) => call === "DELETE /api/v1/baby/dictation/session")).toHaveLength(1);
+      expect(order.indexOf("DELETE /api/v1/baby/dictation/session")).toBeLessThan(order.indexOf("SIGN-OUT clerk"));
+      expect(mobile.clerkSignOut).toHaveBeenCalledOnce();
+      expect(mobile.secrets.has(storageKey(`${instance}:first`) + ".cleanup")).toBe(false);
+      // An API that never answers holds sign-out up for a moment at most.
+      expect(Date.now() - started).toBeLessThan(answer === "hang" ? END_SESSION_MS + 1500 : 1500);
+      const { wipeDictation } = await import("./files");
+      expect(wipeDictation).toHaveBeenCalled();
+    }, 10_000);
+  it("marks the sign-out while the recordings are still going, so iOS ending the app then can't leave her signed in", async () => {
+    await signedInBefore();
+    await openOffline();
+    const { wipeDictation } = await import("./files"), mark = storageKey(`${instance}:first`) + ".cleanup";
+    let wiped!: () => void;
+    vi.mocked(wipeDictation).mockImplementationOnce(() => new Promise<undefined>((resolve) => { wiped = () => resolve(undefined); }));
+    mobile.clearFiles.mockClear();
+    let leaving!: Promise<void>;
+    await act(async () => { leaving = account.signOut(); await vi.waitFor(() => expect(mobile.secrets.get(mark)).toBe("app-first")); });
+    // Nothing else is cleared, and she isn't signed out, until the recordings are gone.
+    expect(mobile.clearFiles).not.toHaveBeenCalled();
+    expect(end).not.toHaveBeenCalled();
+    expect(await openableOffline(secrets, saved("first"))).toBe(false);
+    await act(async () => { wiped(); await leaving; });
+    expect(mobile.clearFiles).toHaveBeenCalled();
+    expect(end).toHaveBeenCalledOnce();
+  });
+  it("signing out offline doesn't wait on the API to end dictation; the audio still goes", async () => {
+    await signedInBefore();
+    await openOffline();
+    await act(async () => account.signOut());
+    expect(requests.mock.calls.some(([, path]) => path === "/api/v1/baby/dictation/session")).toBe(false);
+    const { wipeDictation } = await import("./files");
+    expect(wipeDictation).toHaveBeenCalled();
+  });
+  it("MEDIUM-6: erased and started again on another phone (a new enrollment, still active): every voice recording here goes", async () => {
+    const { wipeDictation } = await import("./files");
+    // The same enrollment again: nothing goes.
+    await signedInBefore();
+    await render();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(wipeDictation).not.toHaveBeenCalled();
+    await act(async () => view!.unmount());
+    view = undefined;
+    // What this phone kept says enrollment 1; the server now says 2.
+    mobile.generation = 2;
+    await render();
+    await act(async () => { await vi.waitFor(() => expect(wipeDictation).toHaveBeenCalled()); });
+  });
+  it("F3: an older enrollment's answer (this phone already has a newer one) wipes nothing", async () => {
+    const { wipeDictation } = await import("./files");
+    mobile.generation = 2;
+    await signedInBefore();
+    mobile.generation = 1;
+    await render();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(wipeDictation).not.toHaveBeenCalled();
+  });
+  // lib/api.ts stops such an answer before it's merged; this holds whichever layer stops it.
+  it("F3: an answer sent before one already merged wipes nothing, even one saying erased", async () => {
+    const { wipeDictation } = await import("./files");
+    await render();
+    await act(async () => { await vi.waitFor(() => expect(account.ready).toBe(true)); await new Promise((resolve) => setTimeout(resolve, 50)); });
+    vi.mocked(wipeDictation).mockClear();
+    // Sent while erased on another phone, and slow to land; she started again there, and the next answer lands first.
+    let land = () => {};
+    mobile.bootstrapHold = new Promise<void>((resolve) => { land = resolve; });
+    mobile.active = false;
+    let late: Promise<unknown> = Promise.resolve();
+    await act(async () => { late = account.refresh(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    mobile.active = true;
+    await act(async () => { await account.refresh(); });
+    await act(async () => { land(); await late; await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(wipeDictation).not.toHaveBeenCalled();
+  });
+  it("F3: erased on another phone, as the newest answer says: every recording goes first, before the slower cleanup", async () => {
+    const { wipeDictation } = await import("./files");
+    await signedInBefore();
+    mobile.active = false;
+    await render();
+    await act(async () => { await vi.waitFor(() => expect(wipeDictation).toHaveBeenCalled()); await vi.waitFor(() => expect(mobile.clearFiles).toHaveBeenCalled()); });
+    expect(vi.mocked(wipeDictation).mock.invocationCallOrder[0]).toBeLessThan(mobile.clearReminders.mock.invocationCallOrder.at(-1)!);
+    expect(vi.mocked(wipeDictation).mock.invocationCallOrder[0]).toBeLessThan(mobile.clearFiles.mock.invocationCallOrder.at(-1)!);
+  });
+  it("AI permission off, as the server's answer says (set on another phone while this one was closed): her kept voice recordings go", async () => {
+    await render();
+    const { forgetDictationFor } = await import("./files");
+    await act(async () => { await vi.waitFor(() => expect(forgetDictationFor).toHaveBeenCalledWith("app-first")); });
+  });
+  it("nothing of hers goes on permission that's on, a cached answer opened offline, or a bootstrap that failed", async () => {
+    const { forgetDictationFor } = await import("./files");
+    mobile.consent = true;
+    await render();
+    expect(account.ready).toBe(true);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(forgetDictationFor).not.toHaveBeenCalled();
+    await act(async () => view!.unmount());
+    view = undefined;
+    // What this phone saved said "off": opening it offline still wipes nothing.
+    mobile.consent = false;
+    await openOffline();
+    expect(account.ready).toBe(true);
+    expect(forgetDictationFor).not.toHaveBeenCalled();
+    await act(async () => view!.unmount());
+    view = undefined;
+    offline = null;
+    mobile.loaded = true;
+    mobile.bootstrapStatus = 500;
+    await render();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(forgetDictationFor).not.toHaveBeenCalled();
+  });
+  it("forgets the words of a voice recording, kept only in memory, when the account's screen goes", async () => {
+    await render();
+    const { forgetDictationWords } = await import("./files");
+    expect(forgetDictationWords).not.toHaveBeenCalled();
+    await act(async () => view!.unmount());
+    view = undefined;
+    expect(forgetDictationWords).toHaveBeenCalled();
+  });
   it("recovers with one sync pass, not a separate read racing it", async () => {
     await signedInBefore();
     await openOffline();
@@ -429,6 +590,8 @@ describe("offline mode", () => {
     await render();
     await act(async () => { await vi.waitFor(() => expect(mobile.clerkSignOut).toHaveBeenCalledOnce()); });
     await act(async () => { await vi.waitFor(() => expect(mobile.secrets.has(storageKey(`${instance}:first`) + ".cleanup")).toBe(false)); });
+    // Finished once sign-in is back: the API's dictation for that sign-in is ended first, while its token works.
+    expect(requests.mock.calls.some(([method, path]) => method === "DELETE" && path === "/api/v1/baby/dictation/session")).toBe(true);
   });
 
   it("marks a sign-out before the account was known, so it's finished and never reopens offline", async () => {

@@ -5,10 +5,10 @@ import { Alert } from "react-native";
 import { router } from "expo-router";
 import { revokeShareSession } from "@/lib/share-session-state";
 import { useBaby } from "@/lib/context";
-import { ASK_CONSENT_BODY } from "@/lib/ai-consent";
+import { ASK_CONSENT_BODY, DICTATION_LINE, micOffered, withMic } from "@/lib/ai-consent";
 import { messageFor } from "@/lib/models";
 import { confirmAccountDeletion } from "@/lib/account-deletion";
-import { exportFile } from "@/lib/files";
+import { exportFile, forgetDictationFor, wipeDictation } from "@/lib/files";
 import { Button, Card, Choice, Copy, Row, Screen, Section, useToast } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings-group";
 
@@ -34,11 +34,16 @@ export default function PrivacyData() {
     }
   }
   async function consent(value: boolean) {
+    // Whose permission this is, and whether it's still the account signed in when the answer comes.
+    const owner = b.owner, mine = b.current;
     await run(async () => {
       const version = b.state.bootstrap!.ask_consent_version;
       const result = await b.api.profile({ ai_consent: value,
         ...(!value ? { auto_process_shares: false } : version ? { acknowledge_ai_consent_version: version } : {}) }, b.state.bootstrap!.generation);
-      await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
+      // Withdrawn: every voice recording kept on this phone goes, whether or not saving the change here works. Once
+      // another account is signed in, only hers do: the other's recordings aren't hers to take.
+      try { await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } })); }
+      finally { if (!value) await (mine() ? wipeDictation() : forgetDictationFor(owner)); }
       toast(value ? "AI processing enabled." : "AI permission removed.");
     });
   }
@@ -46,10 +51,10 @@ export default function PrivacyData() {
     <Screen title="Privacy & data" back>
       <Card tone="soft">
         <Copy kind="heading">Optional AI processing</Copy>
-        {b.state.bootstrap!.ask_consent_version ? <Copy>{ASK_CONSENT_BODY}</Copy> : <Copy>
+        {b.state.bootstrap!.ask_consent_version ? <Copy>{withMic(ASK_CONSENT_BODY, b.state.bootstrap)}</Copy> : <Copy>
           When you request processing, OpenAI receives the selected source text, images, audio or sampled video frames.
           When you ask a question, OpenAI receives your question, relevant authorized Baby records, and recent
-          conversation context.
+          conversation context.{micOffered(b.state.bootstrap) ? ` ${DICTATION_LINE}` : ""}
         </Copy>}
         <Copy tone="muted">
           Recipes and Workouts data are not included. You can withdraw permission at any time. Previously processed
@@ -64,7 +69,7 @@ export default function PrivacyData() {
             else
               Alert.alert(
                 "Allow optional AI processing?",
-                b.state.bootstrap!.ask_consent_version ? ASK_CONSENT_BODY
+                b.state.bootstrap!.ask_consent_version ? withMic(ASK_CONSENT_BODY, b.state.bootstrap)
                   : "OpenAI will process the sources and personal context described here when you use imports or Ask. You can turn this off at any time.",
                 [
                   { text: "Keep off", style: "cancel" },
