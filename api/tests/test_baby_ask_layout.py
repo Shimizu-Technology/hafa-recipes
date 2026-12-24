@@ -1232,6 +1232,10 @@ def test_a_bottle_at_the_latest_feeds_time_is_published():
     "Yesterday, March 3, Juniper had 8 logged feeds, all formula bottles totaling 215 mL.", "One spit-up was logged, and no sleep was logged.",
     "Yesterday’s logs also show 5 diapers (3 pee, 3 poo).",
     "- **Diapers**: 5 changes—3 pee and 3 poo.\n- **Sleep**: None logged.\n- **Spit-up**: 1 spit-up was logged.",
+    # The formatter hands a draft that opens this way on as plain text.
+    "Juniper’s logged totals for yesterday (March 3):\nFeeds: 8 formula bottles, 215 mL total.\n"
+    "Diapers: 5 changes—3 pee and 3 poo; some diapers had both.\nSleep: No sleep was logged.\nSpit-up: 1 spit-up was logged; no vomits.",
+    "- **Diapers**: 5 total—3 pee and 3 poo (some diapers included both).", "5 diapers were logged. Some may have been both.",
 ])
 def test_the_apps_own_totals_are_left_out(said):
     assert ask_layout.rest_of_answer(said, YESTERDAY_READ) == []
@@ -1240,6 +1244,11 @@ def test_the_apps_own_totals_are_left_out(said):
 @pytest.mark.parametrize(("said", "tools", "day"), [  # As the real model wrote them.
     ("So far today, 5 feeds were logged: 3 bottles totaling 140 mL and 2 breastfeeds, with 11.8 minutes of timed breastfeeding recorded.",
      today_tools, "2031-03-04"),
+    ("- **Feeds**: 5 feeds logged today: 2 breastfeeds and 3 bottles totaling 140 mL; the latest was a right-side breastfeed at 11:43 AM.",
+     today_tools, "2031-03-04"),
+    ("Today so far, Juniper has 5 feeds: 3 bottles totaling 140 mL and 2 breastfeeds logged for 11.8 minutes.", today_tools, "2031-03-04"),
+    ("- **Feeds**: 9 feeds—3 breastfeeds and 6 formula bottles totaling 420 mL; logged breastfeed time was 38 minutes.\n"
+     "- **Sleep**: 5 sleeps totaling 10 hours 12 minutes. Sleep was still in progress from 1:40 PM.", last_24h_tools, "24h"),
     ("The latest feed was at 11:43 AM: breastfeeding on the right side, logged for 0.75 minutes.", today_tools, "2031-03-04"),
     ("One diaper was logged with both pee and poo, and no sleep or spit-ups were logged today.", today_tools, "2031-03-04"),
     ("From 3:00 PM on March 3 to 3:00 PM on March 4, Juniper had 9 feeds: 6 formula bottles totaling 420 mL and 3 breastfeeds "
@@ -1270,6 +1279,7 @@ def test_todays_and_24_hour_totals_are_left_out(said, tools, day):
     ("- **Diapers**: 5 changes. One was green.", ["Diapers - 5 changes. One was green."]),
     ("She had 8 bottles; no sleep was logged; if you're worried, call her doctor.",
      ["She had 8 bottles; no sleep was logged; if you're worried, call her doctor."]),
+    ("- **Diapers**: 5 changes, 3 pee and 3 poo (one diaper had both).", ["5 changes, 3 pee and 3 poo (one diaper had both)."]),
     # A labeled row's sentences keep what they're about.
     ("- **Diapers**: 5 changes, 3 pee and 3 poo. One was green and runny.", ["5 changes, 3 pee and 3 poo. One was green and runny."]),
     ("- **Spit-up**: 1 spit-up. Small and watery after dinner.", ["Spit-up - Small and watery after dinner."]),

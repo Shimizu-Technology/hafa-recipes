@@ -77,7 +77,7 @@ OPENS_BACK = re.compile(r"(?:that|this|it|they|these|those|but|and|or|so(?! far)
 POINTS_BACK = re.compile(r"\b(?:it|them|they|such|above|either|these|those)\b(?! (?:entries|logs?|records|totals|notes?|observations|days)\b)|"
                          r"\b(?:this|that)\b(?= (?:to|if|when|with|at|today|change|was|is|were|may|might|could|can|would|means)\b| ?[.,;]|$)", re.I)
 # Any word the first bullet may use for something in the totals left out just before it takes those totals along.
-REFERS = re.compile(r"^(?:its|their)\b|\b(?:it|they|them|this|that|these|those|such|both|either|neither|others|same|half|[0-9]+ (?:were|was|had|of)|"
+REFERS = re.compile(r"^(?:its|their)\b|\b(?:it|they|them|this(?! (?:[0-9]+-hour )?(?:period|window|day|app)\b)|that|these|those|such|both|either|neither|others|same|half|[0-9]+ (?:were|was|had|of)|"
                     r"(?:one|two|three|four|five|six|seven|eight|nine|ten|each|some|most|all|none|another|other)(?! (?:of (?:the|her) )?(?:[a-z-]+ )?"
                     r"(?:bottle|feed|breastfeed|diaper|poo|spit-up|nap|sleep|note|entry)s?\b))\b", re.I)
 # Another day or night, once the listed day's own names are taken out: after one, "no sleep" may be about that day.
@@ -85,6 +85,8 @@ ELSEWHERE = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|yeste
                        r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? [0-9]{1,2}|earlier|previous(?:ly)?|before|ago)\b|:$")
 KIND_NOUNS = {"feeding": re.compile(r"\b(?:bottles?|(?:breast)?feed(?:ing)?s?|nurs(?:ed|ing))\b", re.I), "diaper": re.compile(r"\b(?:diapers?|poos?|poops?|pees?)\b", re.I),
               "spit_up": re.compile(r"\b(?:spit(?:s|ting)?[- ]ups?|vomit(?:s|ed|ing)?)\b", re.I), "sleep": re.compile(r"\b(?:sleeps?|naps?|slept|asleep)\b", re.I)}
+# "- **Feeds**: ", or "Feeds: " when the draft came through as plain text.
+ROW_LABEL = re.compile(rf"(?:[-•*] )?(?:\*\*)?({'|'.join(LABELS[:4])})(?:\*\*:|:\*\*|:)\s+")
 ROW_KINDS = {"Feeds": "feeding", "Diapers": "diaper", "Spit-up": "spit_up", "Sleep": "sleep"}
 KIND = re.compile(r"\b(?:bottles?|(?:breast)?feeds?|diapers?|poos?|spit-ups?|naps?|sleep)\b", re.I)  # "One bottle ... to finish it": not back.
 # Advice the model put before the totals stays there: it's never moved under them.
@@ -467,7 +469,7 @@ def stated(read):
         return group.get(key) or 0
 
     feeds, bottles, breast, formula, milk = (count(feeding, key) for key in ("count", "bottle_count", "breast_count", "formula_count", "breast_milk_count"))
-    contents = "formula" if bottles and formula == bottles else "(?:expressed )?breast milk" if bottles and milk == bottles else "bottles?"
+    contents = "formula" if bottles and formula == bottles else "(?:expressed )?breast[- ]milk" if bottles and milk == bottles else "bottles?"
     held = rf"(?: (?:total |logged )?(?:of|in|from|for) (?:logged )?(?:{contents}|bottles?))?"
     things = "(?: (?:diapers?|changes?|entries))?"
     kinds = [("Feeds", feeds, "feed(?:ing)?s?"),
@@ -480,7 +482,7 @@ def stated(read):
              ("Spit-up", count(spit_ups) - count(spit_ups, "vomits"), "spit-ups?"), ("Spit-up", count(spit_ups, "vomits"), "vomits?|vomiting"),
              ("Sleep", count(sleep, "sleeps"), "sleeps?(?: (?:sessions?|periods?|entries))?|naps?")]
     if formula and milk:
-        kinds += [("Feeds", formula, "formula(?: bottles?)?"), ("Feeds", milk, "breast milk(?: bottles?)?")]
+        kinds += [("Feeds", formula, "formula(?: bottles?)?"), ("Feeds", milk, "(?:expressed )?breast[- ]milk(?: bottles?)?")]
     lines = {label for label, _ in day_lines(read)}  # "No sleep" is said only when there's a Sleep line to say it.
     empty = "|".join(nouns for label, number, nouns in kinds if not number and label in lines)
     slept, longest, nursed = [count(sleep, "total_minutes")], [count(sleep, "longest_minutes")], [count(feeding, "breast_minutes")]
@@ -491,7 +493,7 @@ def stated(read):
              (rf"\b{hedge}{LENGTH} (?:(?:of|in) )?(?:total |logged )?sleep\b", slept),
              (rf"\b{hedge}{LENGTH}(?= (?:over|across|in|from) [0-9]+ (?:logged )?(?:sleeps?|naps?)\b)", slept),
              (rf"\bnursed {hedge}{LENGTH}", nursed),
-             (rf"\b(?:{breast} (?:logged )?)?breastfeeds?,? (?:were (?:logged|timed) )?(?:with )?{hedge}{LENGTH}(?: of (?:(?:logged|timed) )?(?:breastfeeding|nursing))?(?: (?:were )?(?:logged|timed|recorded))?", nursed),
+             (rf"\b(?:{breast} (?:logged )?)?breastfeeds?,? (?:(?:were )?(?:logged|timed) |time was )?(?:with )?{hedge}{LENGTH}(?: of (?:(?:logged|timed) )?(?:breastfeeding|nursing))?(?: (?:were )?(?:logged|timed|recorded))?", nursed),
              (rf"\b{hedge}{LENGTH}(?: of)?(?: (?:logged|timed|recorded))? (?:breastfeeding|nursing)\b", nursed),
              (rf"\b(?:total(?:ing|ed)|adding up to|(?:for|with) a total of) {hedge}{LENGTH}", slept + nursed)]
     facts += [(rf"\b0 (?:(?:logged|recorded) )?(?:{empty})\b(?:(?:,? or|,? and|,) (?:0 )?(?:{empty})\b)*", None)] if empty else []
@@ -500,17 +502,19 @@ def stated(read):
     facts += [(counted(number, nouns), None) for _, number, nouns in kinds if number]
     if count(diapers) == count(diapers, "pee") == count(diapers, "poo") == 1:
         facts.append((r"\b(?:with|as) (?:both )?pee and poo\b", None))
+    if count(diapers, "pee") + count(diapers, "poo") > count(diapers):  # The counts say so. How many had both, they don't.
+        facts.insert(0, (r"\b(?:some (?:diapers? |changes |of them )?(?:had|were|included|may have (?:been|had)|may include)|a diaper can (?:have|include)) both\b", None))
     if latest and latest.get("at"):
         side = latest.get("side") if latest.get("method") == "breast" else None
         what = "feed(?:ing)?|breastfeed" if latest.get("method") == "breast" else "feed(?:ing)?|bottle"
         of_it = [rf"at {re.escape(clock(latest['at']).lower())}", *([rf"(?:on )?(?:the |a )?{side}(?:[- ]side)?(?:[- ]breast)?(?: feed|(?: )?breastfeed(?:ing)?)?|breastfeed(?:ing)?|breast"] if side in ("left", "right") else [])]
         if latest.get("state") != "unknown_end" and (took := minutes(number(latest.get("duration_minutes")))):
             of_it.append(rf"(?:for |lasting )?{took}")
-        facts.insert(0, (rf"\blatest (?:logged )?(?:{what})\b(?:(?:,|:| was| is| as| a| on the| logged| recorded)* (?:{'|'.join(of_it)})\b)+", None))
+        facts.insert(0, (rf"\blatest(?: (?:logged )?(?:{what}))?\b(?:(?:,|:| was| is| as| a| on the| logged| recorded)* (?:{'|'.join(of_it)})\b)+", None))
     today = date.fromisoformat(read["today"])
     if read["sleeping"]:
         since = re.escape(clock(read["sleeping"][-1]).lower())
-        facts += [(rf"\b(?:1|a) sleep(?: period| session)? (?:is|was) (?:still )?in progress\b(?:,? (?:at|logged from) {CLOCK}(?: today| on {f'{today:%B} {today.day}'.lower()})?)?", None),
+        facts += [(rf"\b(?:(?:1|a) )?sleep(?: period| session)? (?:is|was) (?:still )?in progress\b(?:,? (?:at {CLOCK}|(?:logged )?(?:from|since) {since})(?: today| on {f'{today:%B} {today.day}'.lower()})?)?", None),
                   (rf"\b(?:still )?asleep(?: right now| now)?,? since {since}(?!\w)", None)]
     facts += [(rf"\b(?P<amount>[0-9][0-9,]*(?:\.[0-9]+)?) (?P<unit>ml|oz){held}\b", feeds_line(feeding, True))]
     days = [today, today - timedelta(days=1)] if rolling else [date.fromisoformat(read["date"])]
@@ -531,7 +535,7 @@ def left_over(sentence, listed, label=None):
     facts, name = listed
     said = human_numbers(name.sub(" ", sentence)).lower().replace("’", "'")
     if label:  # "**Spit-up**: None logged."
-        said = re.sub(r"^([0-9]+) (?=(?:logged|recorded)\b)", rf"\1 {label} ", re.sub(r"^(?:none|nothing)\b", f"0 {label}", said))
+        said = re.sub(r"^([0-9]+) (?=(?:logged|recorded|total)\b)", rf"\1 {label} ", re.sub(r"^(?:none|nothing)\b", f"0 {label}", said))
     said = DIGITS.sub(lambda word: NUMBER_WORDS[word[0]], said)
 
     def taken(values):
@@ -590,8 +594,9 @@ def rest_of_answer(text, read):
         return None  # A bracket that isn't a source's, even now: the app's grammar can't take it.
     listed, parts, count = stated(read), [], 0  # Each sentence, and each row the model labeled as the app does, whole.
     for row in filter(None, map(str.strip, text.split("\n"))):
-        label = next((label for label in LABELS[:4] if f"**{label}" in NOTE_MARK.match(row)[0]), None)
-        words = [sentence for sentence in sentences(words_of(row)) if not is_caveat(sentence)]
+        labeled = ROW_LABEL.match(row)
+        label = labeled and labeled[1]
+        words = [sentence for sentence in sentences(row[labeled.end():] if labeled else words_of(row)) if not is_caveat(sentence)]
         count += len(words)
         if count > SENTENCE_LIMIT or any(len(sentence) > SENTENCE_CHARS or URGENT.search(sentence) for sentence in words):
             return None
