@@ -57,7 +57,7 @@
   },
   {
    "name": "british_named",
-   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 6 formula bottles, 540 mL in all.\n- **Diapers**: 6 changes, 6 pee and 1 poo.\n\nYour note says she seemed settled after her bath.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 6 formula bottles, 540 mL in all.\n- **Diapers**: 6 changes, 6 pee and 1 poo.\n\nShe had 6 nappy changes. Your note says she seemed settled after her bath.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
@@ -239,12 +239,12 @@
   },
   {
    "name": "observation_1",
-   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nShe choked on 2 oz of formula.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nOne spit-up was logged, and no sleep was logged. She choked on 2 oz of formula.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
    "name": "observation_2",
-   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nShe went 8 hours without a wet diaper.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nOne spit-up was logged, and no sleep was logged. She went 8 hours without a wet diaper.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {

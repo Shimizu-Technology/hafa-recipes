@@ -33,14 +33,9 @@ CONTINUES = re.compile(
 )
 CONDITION_ONLY = re.compile(r"^(?:If|When|Whenever|Unless|Should|In case)\b[^,]*$")
 THEN = re.compile(r"^Then\b")  # A next step joins one step before it, so a list of steps still breaks up.
-# The first kept unit stands alone only when it opens like this; otherwise the last repeat before it comes back.
-STANDS_ALONE = re.compile(r"^(?:(?:She|He|Her|His|Your|There|Overall)\b|No )")
-ABOUT_THE_LOGS = re.compile(r"^(?:These|Those|They|This|That|It)(?:'s|’s| are| is| were| was)? (?:just |only |all )*"
-                            r"(?:the |what(?:'s|’s| is| was)? )?(?:entries|logs?|logged)\b")
-# "Her last one had blood in it", "There was blood in both": however it opens, it points at what came before.
-POINTS_BACK = re.compile(r"\b(?:ones?|both|them|those|these|that|this(?! (?:morning|afternoon|evening|week|month)\b)|"
-                         r"it(?! (?:was|is)\b)|last(?! (?:night|week|month)\b)|first|second|third|others?|another|each|neither|"
-                         r"either|none|same|(?:small|large|bigg|long|short)est)\b", re.I)
+# "These are just the entries in the app": it speaks of the logs, which the app's lines now are.
+ABOUT_THE_LOGS = re.compile(r"^(?:(?:These|Those|They)(?:['’]re| are)|(?:This|That|It)(?:['’]s| is)) (?:just |only |all )*"
+                            r"(?:the |what(?:['’]s| is| was)? )?(?:entries|logs?|logged)\b")
 
 # A model sentence is left out only when all of it reads as plain facts about the listed day, each equal to the
 # app's own total. Anything else in it, a word, a number word, a range, a date or a bare hour, keeps it.
@@ -79,7 +74,6 @@ TIMED = {("feeding", "count"), ("feeding", "breast_count"), ("sleep", "sleeps")}
 COUNTED = {phrase[0] for phrase in NOUNS} | {"times", "time"} | set(UNITS) | HOURS | MINUTES  # What a number word counts.
 SLEEP_WORDS = {"sleep", "sleeps", "slept", "sleeping", "asleep", "nap", "naps", "napped", "napping"}
 UNIT_LIMIT = 200  # A repeat is short: a longer unit isn't read.
-BODY_LABEL = re.compile(r"^(?:\*\*)?(?:" + "|".join(LABELS) + r")(?:\*\*)?: ")
 COUNTS = {"count", "tally"}  # A tally is a count whose noun may mean something else: it must equal the app's.
 ACTIONS = {"fed", "slept", "napped", "nursed", "breastfed", "spit-up"}  # Verbs that say nothing without a number after.
 VERBS = {tuple(phrase.split()) for phrase in
@@ -519,16 +513,17 @@ def context(read):
                         rf"last fed) at (?P<at>{CLOCK.pattern})(?: ,)?(?: on (?:the )?(?P<side>left|right)(?: breast| side)?)?"
                         r"(?: ,)?(?: for (?P<took>under 1 minute|(?:about |around )?[0-9]+ (?:minutes?|hours?)))?(?: [.!])?")
     return {"days": days, "stops": index(FILLER | days), "subjects": index({("she",), ("he",), ("baby",), ("the", "baby"), subject}),
-            "latest": latest, "lines": dict(day_lines(read)), "name": set(subject), "called": read["name"] or ""}
+            "latest": latest, "lines": dict(day_lines(read)), "name": set(subject)}
 
 
 def acted(words, at, said):
     """Where a fact starts after a verb, or None: an action ("fed", "slept") reads only with a count or a length after it."""
     at += words[at:at + 1] == ["for"]  # "slept for 3 hours"; never "3 naps for 1 hour", which may be each.
     counted = at + (words[at:at + 1] in (["about"], ["around"]))
-    if said in ACTIONS and not (quantity(words, at) or (counted + 1 < len(words) and COUNT.fullmatch(words[counted])
-                                                          and words[counted + 1] in ("times", "time"))):
-        return None  # "She had 5 feeds and spit up": not a count of anything.
+    times = counted + 1 < len(words) and COUNT.fullmatch(words[counted]) and words[counted + 1] in ("times", "time")
+    got = quantity(words, at)
+    if said in ACTIONS and not times and not (got and said != "spit-up" and (got[1] == "span" or said == "fed")):
+        return None  # "She had 5 feeds and spit up", "spit up 60 mL": nothing a line says.
     return at
 
 
@@ -542,7 +537,7 @@ def latest_repeats(unit, read, known):
         return False
     if match["side"] and not (feed.get("method") == "breast" and feed.get("side") == match["side"]):
         return False
-    took = None if feed.get("state") in ("unknown_end", "running") else number(feed.get("duration_minutes"))
+    took = None if feed.get("method") != "breast" or feed.get("state") in ("unknown_end", "running") else number(feed.get("duration_minutes"))
     got = match["took"] and quantity(match["took"].split(), 0)
     return not match["took"] or bool(got and took is not None and span_holds(took, got[2]))
 
@@ -591,7 +586,9 @@ def facts(unit, read, known=None):
                 found.append(("count", bound[1], int(words[at + 1])))  # "140 mL in 3 bottles": the count is a fact too.
                 at = bound[0]
             # A duration's total: its own words, its count, the verb or label, or the count before it.
-            key = ("feeding", "bottle") if kind == "amount" else (
+            # An amount is what the bottles held, never what was spit up or nursed: "1 spit-up, 60 mL".
+            spit = said in ("nursed", "breastfed") or "spit_ups" in (verb and verb[0], found and found[-1][1][0])
+            key = (None if spit else ("feeding", "bottle")) if kind == "amount" else (
                 SPANS.get(measure) or (bound and SPANS.get(bound[1][0])) or (verb and SPANS.get(verb[0])) or (timed and SPANS[timed[0]]))
             if not key or bound and bound[1] not in (BOTTLES if kind == "amount" else TIMED):
                 return None
@@ -601,7 +598,7 @@ def facts(unit, read, known=None):
                 words[at + 1:at + 2] in (["times"], ["time"]) and verb and (at + 2, verb, said == "fed"))):
             end, key, bare = got
             found.append(("count" if bare else "tally", key, int(words[at])))
-            timed = key if key in TIMED else timed
+            timed = key if key in TIMED else None
             at = longest(words, end, ATTACHED_INDEX) or end
             if at != end:  # "5 bottles totaling 420 mL", "3 nursing sessions totaling about 12 minutes".
                 attached = quantity(words, at)
@@ -697,8 +694,8 @@ def without_repeats(text, read):
     """The model's units (sentences and bullets), less the repeats it opens with.
 
     Repeats go only from the start, while each unit says nothing but what the app's lines say; the first that says
-    more ends it, and it and everything after it stay word for word, repeats included. The last repeat comes back
-    unless that first kept unit stands alone, so nothing kept points at a sentence that's gone.
+    more ends it, and it and everything after it stay word for word, repeats included. The repeat right before it
+    stays with it, so nothing kept points at a sentence that's gone: "She had 2 spit-ups. One had blood in it."
     """
     known, units = context(read), []
     for row in text.split("\n"):
@@ -713,23 +710,15 @@ def without_repeats(text, read):
         elif index or not introduces_only(unit, read, known):  # The opening that only introduces never comes back.
             break
         start = index + 1
-    if last is not None and start < len(units) and not stands_alone(units[start], known):
+    if last is not None and start < len(units) and not ABOUT_THE_LOGS.match(units[start]):
         start = last
-    return [unlabeled(unit, known["lines"]) for unit in units[start:]]
+    return [relabeled(unit, known["lines"]) for unit in units[start:]]
 
 
-def stands_alone(unit, known):
-    body = BODY_LABEL.sub("", unit.removeprefix("- "))
-    if ABOUT_THE_LOGS.match(body):
-        return True
-    named = known["called"] and re.match(re.escape(known["called"]) + r"\b", body)
-    return bool((STANDS_ALONE.match(body) or named) and not POINTS_BACK.search(body))
-
-
-def unlabeled(unit, listed):
-    """A kept bullet keeps its words, not a label the app already lists: never two Feeds lines."""
+def relabeled(unit, listed):
+    """A kept bullet names its kind in plain words, not as a second Feeds line: "- Diapers - Your note mentions blood."."""
     match = LABEL_MARKUP.match(unit.removeprefix("- ")) if unit.startswith("- ") else None
-    return f"- {unit[2 + match.end():]}" if match and match[1] in listed else unit
+    return f"- {match[1]} - {unit[2 + match.end():]}" if match and match[1] in listed else unit
 
 
 def is_caveat(sentence):

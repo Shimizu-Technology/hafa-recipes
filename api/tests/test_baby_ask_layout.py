@@ -341,7 +341,8 @@ def test_the_model_keeps_only_what_the_list_cant_say():
     _, question, draft, summary_day, tools = next(case for case in DRAFTS if case[0] == "british_named")
     message = answer(question, draft, tools(), summary_day).published["message"]
     assert "Your note says she seemed settled after her bath." in message
-    assert "540 millilitres" not in message and "6 nappy changes" not in message
+    # The repeat right before the kept note stays with it; the ones before that are gone.
+    assert "540 millilitres" not in message and message.count("6 nappy changes") == 1
     _, question, draft, summary_day, tools = next(case for case in DRAFTS if case[0] == "nothing_logged")
     message = answer(question, draft, tools(), summary_day).published["message"]
     assert message.startswith("Here's how Juniper's day went yesterday, March 3.\n\nFeeds: Nothing logged.")
@@ -685,15 +686,15 @@ def test_a_sentence_or_bullet_with_more_than_the_lines_say_stays(kept):
     assert reply["rich_message"].count(f"**{label[1]}**") == 1 if label else True
 
 
-def test_a_repeated_count_with_the_lines_own_times_is_left_out():
+def test_only_the_repeat_right_before_a_kept_sentence_stays():
     tools = with_today(tools_for(), totals(feeding(2, bottles=2, ml=120), sleep=(90, 60, 2)),
                        last_feed={"at": "2031-03-04T11:43:00+10:00", "method": "bottle", "amount": 60, "unit": "ml"},
                        sleeping=["2031-03-04T13:40:00+10:00"])
-    draft = "She had 2 bottles. She is asleep now, since 1:40 PM. She had 2 bottles, the latest at 11:43 AM."
+    draft = "She had 2 feeds. She is asleep now, since 1:40 PM. She had 2 bottles, the latest at 11:43 AM."
     assert "11:43 AM" not in words(answer(GOING_ON, draft, tools, "2031-03-04").published["rich_message"].split("\n\n")[0])
     # The sleep line's "since" is read; a time the Latest line shows is not, so that sentence stays.
     assert ask_layout.without_repeats(draft, ask_layout.named_day(tools, "2031-03-04")) == [
-        "She had 2 bottles, the latest at 11:43 AM."]
+        "She is asleep now, since 1:40 PM.", "She had 2 bottles, the latest at 11:43 AM."]
 
 
 def test_kept_model_words_read_numbers_as_people_say_them():
@@ -1158,9 +1159,14 @@ def test_a_kept_bullet_never_repeats_a_label_the_app_lists():  # Review round 5,
     draft = "Here's her day.\n\n- **Feeds**: 8 feeds, 420 mL from bottles.\n- **Feeds**: 8 feeds, mostly at night."
     rich = answer(GOING_ON, draft, lead_day(), "2031-03-04").published["rich_message"]
     assert rich.count("**Feeds**") == 1
-    # "8 feeds, 420 mL from bottles" repeats the Feeds line, but "8 feeds, mostly at night" doesn't stand alone, so the
-    # repeat comes back. Both keep their words, not the label the app lists.
-    assert "\n- 8 feeds, 420 mL from bottles.\n- 8 feeds, mostly at night.\n" in rich
+    # The first repeats the Feeds line and stays with the second. Both name their kind in plain words.
+    assert "\n- Feeds - 8 feeds, 420 mL from bottles.\n- Feeds - 8 feeds, mostly at night.\n" in rich
+
+
+def test_a_kept_bullet_still_says_what_it_is_about():  # Review of 5bc46815b: unlabelled, neither note says of what.
+    draft = "- **Feeds**: 8 feeds.\n- **Diapers**: Your note mentions streaks of blood.\n- **Sleep**: Your note mentions snoring."
+    rich = answer(GOING_ON, draft, lead_day(), "2031-03-04").published["rich_message"]
+    assert "\n- Diapers - Your note mentions streaks of blood.\n- Sleep - Your note mentions snoring.\n" in rich
 
 
 @pytest.mark.parametrize("opening", [
@@ -1178,12 +1184,12 @@ def test_a_lead_with_the_lines_own_numbers_gives_way_to_the_apps():
              "She slept 10 hours and 12 minutes. She seemed settled.")
     rich = answer(YESTERDAY_ASKED, draft, lead_day(YESTERDAY), "2031-03-03").published["rich_message"]
     assert rich.startswith("Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 feeds, 420 mL in 5 bottles")
-    assert "fed 8 times" not in rich and "10 hours and 12 minutes" not in rich and "She seemed settled." in rich
+    assert "fed 8 times" not in rich and "\n\nShe slept 10 hours and 12 minutes. She seemed settled.\n" in rich
 
 
 def test_a_24_hour_lead_that_repeats_the_feeds_line_gives_way_to_the_apps():  # Point 9.
     draft = ("In the last 24 hours, Juniper had 8 feeds totaling 420 mL from bottles plus 38 minutes nursing. "
-             "She seemed settled.")
+             "She slept 10 hours 12 minutes. She seemed settled.")
     rich = answer("Summarize the last 24 hours.", draft, lead_day("24h"), "24h").published["rich_message"]
     assert rich.startswith("Here are Juniper's last 24 hours.\n\n- **Feeds**: 8 feeds, 420 mL in 5 bottles and 38 minutes "
                            "nursing in 3 breastfeeds.\n")
@@ -1396,7 +1402,7 @@ def test_any_fact_that_differs_from_the_totals_keeps_the_sentence():
             # A count a line states, of a feed, bottle, change or wet or dirty diaper: alone, it gives way to the line.
             bare = true is not None and nouns[key] in ("feeds", "bottles", "diaper changes", "wet diapers", "dirty diapers")
         ml = read["totals"]["feeding"].get("bottle_ml", 0)
-        if ml and not read["totals"]["feeding"].get("bottle_oz") and rng.random() < 0.4:
+        if ml and not read["totals"]["feeding"].get("bottle_oz") and "spit-ups" not in items[-1] and rng.random() < 0.4:
             said = ml if rng.random() < 0.6 else ml + rng.choice((-30, -5, 5, 30))
             facts.append(said == ml)
             items.append(f"{said:g} mL in all")
@@ -1837,7 +1843,7 @@ def test_hostile_answers_take_little_of_the_apps_own_time(text, monkeypatch):  #
     assert worst < 0.1, worst
 
 
-# The lead's design: repeats go only from the start, and the last one comes back unless what follows stands alone.
+# The lead's design: repeats go only from the start, and the last one stays with whatever follows it.
 WHOLE = [
     ("She had 2 spit-ups. One had streaks of blood. Please call her doctor promptly.", "24h"),
     ("No diapers were logged today. If so, call her doctor right away.", "no_diapers_today"),
@@ -1845,12 +1851,14 @@ WHOLE = [
     ("She had 3 diapers, 3 poo. None were wet. If she has gone 8 hours without a wet diaper, call her doctor.",
      "today_mixed_breast_latest"),
     ("She had 5 diapers, 3 pee and 3 poo. Two were green and watery.", "yest_formula"),
-    # A safe opening that still points back, anywhere in it.
+    # However it points back.
     ("She had 2 spit-ups. Her last one had blood in it.", "24h"),
     ("She had 2 spit-ups. There was blood in both.", "24h"),
-    ("She had 2 spit-ups. She coughed after the second.", "24h"),
-    ("She had 2 spit-ups. Your note says the last was bloody.", "24h"),
-    ("She had 2 spit-ups. No others were logged.", "24h"),
+    ("She had 2 spit-ups. Your note says it was bright green, so please contact her pediatrician promptly.", "24h"),
+    ("She had 2 spit-ups. Your note says they were green and forceful.", "24h"),
+    ("She had 2 spit-ups. Your note says 1 had streaks of blood.", "24h"),
+    ("She had 2 spit-ups. That log says streaks of blood were seen.", "24h"),
+    ("She had 7 diapers. She had 2 fewer than Monday.", "24h"),
     # Another day first: nothing is removed at all.
     ("On Mar 2 she had 6 bottles. She had 2 diapers.", "yest_formula"),
     ("Two days ago she had 6 bottles. She had 5 diapers.", "yest_formula"),
@@ -1870,22 +1878,20 @@ def test_what_a_repeat_leads_into_comes_out_whole(draft, read):
 
 
 @pytest.mark.parametrize(("draft", "kept"), [
-    # The first kept unit stands alone, so the repeats before it stay gone.
-    ("She had 2 spit-ups. She seemed fine after.", ["She seemed fine after."]),
-    ("She had 2 spit-ups. Your note says she coughed after dinner.", ["Your note says she coughed after dinner."]),
-    ("She had 2 spit-ups. There was a cough this morning.", ["There was a cough this morning."]),
-    ("She had 2 spit-ups. Overall it was busier than Monday.", ["Overall it was busier than Monday."]),
-    ("She had 2 spit-ups. Juniper was calm all day.", ["Juniper was calm all day."]),
-    ("She had 2 spit-ups. These are just the entries in the app.", ["These are just the entries in the app."]),
-    ("Here's her day. She had 2 spit-ups.", []),  # The opening that only introduces never comes back.
-    # Anything else brings the last repeat back, and everything after it stays.
+    # Whatever is kept keeps the repeat right before it, however it opens; the repeats before that are gone.
+    ("She had 9 feeds. She had 2 spit-ups. She seemed fine after.", ["She had 2 spit-ups.", "She seemed fine after."]),
     ("She had 9 feeds. She had 2 spit-ups. Both were small.", ["She had 2 spit-ups.", "Both were small."]),
-    ("She had 2 spit-ups. That was all.", ["She had 2 spit-ups.", "That was all."]),
-    ("She had 2 spit-ups. Please call if it happens again.", ["She had 2 spit-ups.", "Please call if it happens again."]),
     ("She had 2 spit-ups. Otherwise she was fine. She had 9 feeds.",
      ["She had 2 spit-ups.", "Otherwise she was fine.", "She had 9 feeds."]),  # A repeat after the start stays.
+    ("She had 2 spit-ups. Those entries mention streaks of blood.",
+     ["She had 2 spit-ups.", "Those entries mention streaks of blood."]),
+    # Only the sentence about the logs themselves, which the app's lines now are, stands alone.
+    ("She had 2 spit-ups. These are just the entries in the app.", ["These are just the entries in the app."]),
+    ("Here's her day. She had 2 spit-ups.", []),  # The opening that only introduces never comes back.
+    ("Here's her day. She seemed fine.", ["She seemed fine."]),
+    ("She had 9 feeds. She had 2 spit-ups.", []),
 ])
-def test_the_join_brings_back_what_the_first_kept_unit_needs(draft, kept):
+def test_what_is_kept_keeps_the_repeat_right_before_it(draft, kept):
     assert ask_layout.without_repeats(draft, REVIEW_READS["24h"]()) == kept
 
 
@@ -1908,7 +1914,7 @@ def test_what_is_published_is_a_tail_of_the_models_units_and_only_true_repeats_g
         start = len(units) - len(kept)
         removed += start > 0
         listed = dict(ask_layout.day_lines(read))
-        assert kept == [ask_layout.unlabeled(unit, listed) for unit in units[start:]], units  # An exact tail.
+        assert kept == [ask_layout.relabeled(unit, listed) for unit in units[start:]], units  # An exact tail.
         for index, unit in enumerate(units[:start]):  # Everything removed is a repeat, or the opening.
             found = ask_layout.facts(unit, read)
             bare = found and len(found) == 1 and found[0][0] == "count" and ask_layout.stated(read, found[0][1]) is not None
@@ -1921,6 +1927,8 @@ def test_what_is_published_is_a_tail_of_the_models_units_and_only_true_repeats_g
 @pytest.mark.parametrize(("sentence", "read", "repeat"), [
     # An action verb reads only with a count or a length straight after it.
     ("She had 5 feeds and spit up.", "today_mixed_breast_latest", False),
+    ("She spit up 420 mL.", "24h", False), ("She had 2 spit-ups, 420 mL.", "24h", False), ("She nursed 420 mL.", "24h", False),
+    ("She had 3 breastfeeds and spit up 38 minutes.", "24h", False),
     ("She had 9 feeds and slept.", "24h", False), ("She napped.", "24h", False),
     ("She spit up 2 times.", "24h", True), ("She slept for 10 hours 12 minutes.", "24h", True),
     # "N times" must equal the app's count, except after "fed".
