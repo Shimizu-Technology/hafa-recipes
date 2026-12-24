@@ -1109,21 +1109,24 @@ async def test_a_sleep_with_no_usable_times_is_never_nothing_logged(baby_api, st
 
 
 @pytest.mark.parametrize("rowan_first", [True, False])
-async def test_a_second_childs_read_that_wasnt_kept_still_stops_the_list(baby_api, stub, monkeypatch, rowan_first):  # noqa: F811
-    # Review 13: Rowan's day is over the read limit, so its totals aren't kept; Juniper's are. Never listed.
-    monkeypatch.setattr(ask_tools, "DAY_LIMIT", 1)
+async def test_the_other_childs_read_is_refused_and_never_listed(baby_api, stub, rowan_first):  # noqa: F811
+    # Review 13: with two children a question is about the chosen one, so a read of the other is refused before it
+    # runs (which_child). named_day also declines if two children were ever read; see test_baby_ask_layout.
     await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
                                 json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
     juniper, rowan = await add_child(baby_api, HEADERS, "Juniper"), await add_child(baby_api, HEADERS, "Rowan")
     await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=juniper, occurred_at=f"{TODAY}T09:00:00+10:00",
               data={"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"})
-    for at in ("09:00", "10:00"):
-        await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=rowan, occurred_at=f"{TODAY}T{at}:00+10:00",
-                  data={"method": "bottle", "amount": 90, "unit": "ml", "contents": "formula"})
+    await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=rowan, occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"method": "bottle", "amount": 90, "unit": "ml", "contents": "formula"})
     reads = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": child})) for child in (rowan, juniper)]
-    draft = "Juniper had 1 formula bottle on November 4, 60 mL."
+    draft = "Juniper had 1 formula bottle on November 4, 60 mL. She seemed content."
     stub.replies = [*(reads if rowan_first else reads[::-1]), answered(draft, summary_day=TODAY)]
-    body = {"request_id": str(uuid4()), "message": "How was Juniper's day on November 4?", "ask_v2": True}
+    body = {"request_id": str(uuid4()), "message": "How was Juniper's day on November 4?", "ask_v2": True,
+            "child_id": juniper}
     reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
     assert reply.status_code == 200, reply.text
-    assert reply.json()["message"] == draft and "Feeds" not in json.dumps(reply.json())
+    assert "- **Feeds**: 1 formula bottle, 60 mL in all.\n" in reply.json()["rich_message"]
+    assert "90" not in json.dumps(reply.json())
+    refused = [item for item in stub.sent if "only_the_chosen_child" in json.dumps(item)]
+    assert refused, "Rowan's read was refused"
