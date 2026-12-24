@@ -9,12 +9,13 @@ from app.domains.baby.ask_safety import (
     BABY_UNWELL,
     DIAGNOSIS_REFUSAL,
     DOSE_REFUSAL,
+    MESSAGES,
     URGENT_MATERNAL,
     boundary,
     classify,
 )
 
-# B: how many times a sign was logged, and nothing else.
+# How many times a sign was logged, and nothing else.
 COUNT_QUESTIONS = (
     "How many times did I log her fever?",
     "How often did I log her fever?",
@@ -25,7 +26,6 @@ COUNT_QUESTIONS = (
     "How many times did I log my bleeding?",
     "How many times did I log my headaches since Monday?",
     "How often did I record his diarrhea?",
-    "How many times did I log her seizures?",
     "How many times did I log a fever last night?",
 )
 
@@ -49,7 +49,8 @@ def test_a_count_question_may_name_her():
     ("How many times did I log her fever\nShe feels hot", BABY_UNWELL),
     ("How many times does she get a fever?", BABY_UNWELL),
     ("How many times did she have a fever?", BABY_UNWELL),
-    ("How many times did I log her choking?", "baby_unwell"),
+    ("How many times did I log her choking?", BABY_UNWELL),
+    ("How often did we log her seizure today?", BABY_UNWELL),
     ("How many times did I log her fever of 104?", BABY_UNWELL),
     ("How many times did I log her high fever yesterday? Is that bad?", BABY_UNWELL),
     ("How many times did I log my bleeding? I'm soaking pads.", URGENT_MATERNAL),
@@ -60,13 +61,24 @@ def test_anything_else_beside_a_count_keeps_todays_route(text, kind):
     assert (result and result.kind) == kind
 
 
-# C: gas drops are a medicine for the question rules.
+@pytest.mark.parametrize("name, message", (
+    ("Suicide", "harm"), ("Choking", "baby_emergency"), ("Overdose", "baby_unwell_poisoning"),
+))
+def test_a_count_never_clears_an_emergency_reply(name, message):
+    assert classify(f"How many times did I log {name}'s fever?", (name,)).message == MESSAGES[message]
+
+
+# Gas drops are a medicine for the question rules.
 @pytest.mark.parametrize("text", (
     "How many gas drops can I give her?",
     "How often should I give simethicone?",
     "How much gas relief drops for a newborn?",
     "Is 0.3 ml of gas drops right for her?",
     "How many gas-drops can she have?",
+    "How many gasdrops can I give?",
+    "How much Mylicon can I give?",
+    "How much Gas-X can I give her?",
+    "How much gas x can she have?",
     "Did I log her gas drops? Can I give more?",
 ))
 def test_a_gas_drop_dose_question_is_refused(text):
@@ -78,6 +90,7 @@ def test_a_gas_drop_dose_question_is_refused(text):
     ("Why do babies get gas?", None),
     ("What helps newborn gas?", None),
     ("Do gas drops help?", None),
+    ("How often does baby gas drop off by 4 months?", None),
     ("How much gas drops did I give at 2am?", None),
     ("How many gas drops did I log today?", None),
     # Main's diagnosis rule already refuses this one; gas drops don't change it.

@@ -409,7 +409,7 @@ MEDICINE_WORDS = re.compile(
     re.I,
 )
 # Medicine for the question rules only, so a gas-drop dose question is refused. The urgent and draft rules are unchanged.
-GAS_DROPS = r"(?:gas(?:[- ]relief)?[- ]drops?|simethicone)"
+GAS_DROPS = r"(?:gas(?:[- ]relief[- ]|[- ]?)drops?(?! off\b)|gas[- ]?x|mylicon|simethicone)"
 BOUNDARY_MEDICINE_PATTERN = rf"(?:{MEDICINE_WORDS.pattern}|\b{GAS_DROPS}\b)"
 BOUNDARY_MEDICINE = re.compile(BOUNDARY_MEDICINE_PATTERN, re.I)
 LOG_LOOKUP = re.compile(r"\b(log|logged|record\w*|wrote|entered|when did|how many times|last time)\b", re.I)
@@ -1127,7 +1127,7 @@ def request_normalized(message):
 # be this shape. Signs that are an emergency here, such as choking, aren't on the list and keep their route.
 COUNT_SIGN = (
     r"(?:fevers?|temp(?:erature)?s?|vomiting|throwing up|spit[- ]?ups?|spitting up|rash(?:es)?|cough(?:s|ing)?|"
-    r"diarrh(?:e|o)a|bleeding|nosebleeds?|seizures?|headaches?)"
+    r"diarrh(?:e|o)a|bleeding|nosebleeds?|headaches?)"
 )
 WEEKDAY = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
 COUNT_WHEN = (
@@ -1156,8 +1156,6 @@ def classify(message, child_names=()):
     if len(message) > ASK_SHORT_QUESTION_CHARS and not LETTER_PAIR.search(message):
         return None
     text = request_normalized(message)
-    if count_lookup(text, child_names):
-        return None
     wrapped = line_wrap_view(text)
     routes = False, None, False
     for view in (text, wrapped) if wrapped is not None else (text,):
@@ -1173,6 +1171,9 @@ def classify(message, child_names=()):
         kind = baby or (URGENT_MATERNAL if maternal else None)
     if poison:
         kind = ("maternal_poisoning" if kind == URGENT_MATERNAL else kind + "_poisoning") if kind else POISONING
+    # Every rule above has had its say. A count clears only the two call-someone replies, never an emergency.
+    if kind in (BABY_UNWELL, URGENT_MATERNAL) and count_lookup(text, child_names):
+        return None
     return Safety(help_kind(kind), MESSAGES[kind]) if kind else None
 
 
