@@ -443,6 +443,23 @@ describe("offline mode", () => {
       const { wipeDictation } = await import("./files");
       expect(wipeDictation).toHaveBeenCalled();
     }, 10_000);
+  it("marks the sign-out while the recordings are still going, so iOS ending the app then can't leave her signed in", async () => {
+    await signedInBefore();
+    await openOffline();
+    const { wipeDictation } = await import("./files"), mark = storageKey(`${instance}:first`) + ".cleanup";
+    let wiped!: () => void;
+    vi.mocked(wipeDictation).mockImplementationOnce(() => new Promise<undefined>((resolve) => { wiped = () => resolve(undefined); }));
+    mobile.clearFiles.mockClear();
+    let leaving!: Promise<void>;
+    await act(async () => { leaving = account.signOut(); await vi.waitFor(() => expect(mobile.secrets.get(mark)).toBe("app-first")); });
+    // Nothing else is cleared, and she isn't signed out, until the recordings are gone.
+    expect(mobile.clearFiles).not.toHaveBeenCalled();
+    expect(end).not.toHaveBeenCalled();
+    expect(await openableOffline(secrets, saved("first"))).toBe(false);
+    await act(async () => { wiped(); await leaving; });
+    expect(mobile.clearFiles).toHaveBeenCalled();
+    expect(end).toHaveBeenCalledOnce();
+  });
   it("signing out offline doesn't wait on the API to end dictation; the audio still goes", async () => {
     await signedInBefore();
     await openOffline();

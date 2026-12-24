@@ -1820,13 +1820,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
     // Before anything that can fail: no picture, file type, token or voice recording of this person outlives her leaving.
     clearPhotoCaches();
     clearSearches(); clearStatsChoice();
-    await wipeDictation();
+    // Not waited on yet: the mark below must not wait for it (iOS ending the app meanwhile would leave her signed in).
+    const wiping = wipeDictation();
     // The API ends this sign-in's dictation too, push or no push: sent now, beside the cleanup, while the token works,
     // and over before Clerk's sign-out. It never holds her up past a moment, and a failure or an older API is ignored.
     const endingDictation = offlineRef.current ? Promise.resolve() : endDictationSession((signal) => api.endDictationSession(signal));
     const key = storageKey(binding) + ".cleanup";
     try {
-      await secret.setItemAsync(key, ownerRef.current || unknownOwner);
+      // The mark that finishes this sign-out at the next open goes first; the recordings are gone before anything else.
+      try { await secret.setItemAsync(key, ownerRef.current || unknownOwner); }
+      finally { await wiping; }
       if (!current()) return;
       await clean();
       await endingDictation;
