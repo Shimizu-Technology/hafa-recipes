@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { AppState, Modal, StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useEventListener } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useBaby } from "@/lib/context";
 import { Button, Loading, Notice } from "./ui";
 
 export default function FullscreenVideo({ id, onClose }: { id: string; onClose: () => void }) {
+  const { top, bottom, left, right } = useSafeAreaInsets();
   const b = useBaby(), [loading, setLoading] = useState(true), [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const expires = useRef(0), position = useRef(0), recovering = useRef(false);
@@ -56,7 +57,7 @@ export default function FullscreenVideo({ id, onClose }: { id: string; onClose: 
   }, [attempt, b.api, id, player]);
 
   return <Modal visible presentationStyle="fullScreen" onRequestClose={onClose}>
-    <SafeAreaView style={{ flex: 1, backgroundColor: "#000" }}>
+    <View style={{ flex: 1, backgroundColor: "#000", paddingTop: top, paddingBottom: bottom, paddingLeft: left, paddingRight: right }}>
       <View style={{ paddingHorizontal: 16, paddingVertical: 6, alignItems: "flex-end" }}>
         <Button title="Done" onPress={onClose} />
       </View>
@@ -68,6 +69,6 @@ export default function FullscreenVideo({ id, onClose }: { id: string; onClose: 
         <Notice error>{error}</Notice>
         <Button title="Retry playback" onPress={() => { recovering.current = true; setAttempt(n => n + 1); }} />
       </View>}
-    </SafeAreaView>
+    </View>
   </Modal>;
 }
