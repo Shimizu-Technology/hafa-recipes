@@ -86,10 +86,10 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
       if (found.lost) next.notify("lost");
     }).catch(() => undefined);
   }, [made, shown, resolved, consent, front]);
-  // Permission withdrawn, here or on another phone: what's held here goes, and so does everything kept on the phone.
+  // Permission withdrawn, here or on another phone: everything kept on the phone goes, and the wipe empties this screen
+  // with it (its microphone, parts and words), on the line every start waits on.
   const hadConsent = useRef(consent);
   useEffect(() => {
-    if (!consent) void controller.current?.discard();
     if (hadConsent.current && !consent) void wipeDictation();
     hadConsent.current = consent;
   }, [consent]);

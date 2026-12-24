@@ -348,7 +348,8 @@ export async function wipe(fs: DictationFs | null, audio: DictationAudioFiles | 
 }
 /**
  * The server says AI permission is off for this account: every recording it kept on this phone goes, with its words in
- * memory, whichever chat or enrollment it was for. A screen holding one now lets go of its own (lib/use-dictation.ts).
+ * memory, whichever chat or enrollment it was for. A screen holding one is emptied by the hook's wipe on the same change
+ * (lib/use-dictation.ts).
  */
 export function forgetOwner(fs: DictationFs | null, audio: DictationAudioFiles | null, owner: string) {
   if (!owner) return Promise.resolve();

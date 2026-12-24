@@ -57,8 +57,9 @@ const session = (id: string, takes: SavedSession["takes"], extra: Partial<SavedS
 
 beforeEach(async () => {
   resetDictationFiles();
-  resetDictationLine();
   await wipe(null, null);
+  // After the wipe, so the next test starts on an empty line.
+  resetDictationLine();
 });
 
 /** A screen over the real files layer: its saves go to `m`, its parts to `a`. */
@@ -566,26 +567,27 @@ describe("a phone that can't read its index (launched in the background before i
   });
 });
 
-describe("Neon's re-check at 47f14e72a: a wipe and a new recording never overlap, and no screen's session outlives a wipe", () => {
-  /** One phone: its recorder, its folder (whose wipe also stops the recorder, as the module's does) and its index. */
-  function phone() {
-    const m = memoryFs(), a = audioFolder(), recorder = new FakeRecorder(a.files);
-    a.audio.wipe = async () => { await recorder.discard(); a.files.clear(); };
-    const screen = (binding = juniper) => {
-      const fake = fakePorts(recorder);
-      Object.assign(fake.ports, { save: (one: SavedSession) => saveSession(m.fs, one), forget: (id: string) => forgetSession(m.fs, id), hold: holdFile, release: releaseFile });
-      return { screen: new DictationController(fake.ports, binding), fake };
-    };
-    return { m, a, recorder, screen };
-  }
-  const kai: Binding = { owner: "owner-b", generation: 1, child: "kai", place: "chat:kai" };
-  /** A recording really under way: the screen says so, and the phone is recording for that screen's session. */
-  const reallyRecording = (p: ReturnType<typeof phone>, screen: DictationController) => {
-    expect(screen.state.phase).toBe("recording");
-    expect(p.recorder.state()).toBe("recording");
-    expect(p.recorder.session).toBe(screen.id);
+/** One phone: its recorder, its folder (whose wipe also stops the recorder, as the module's does) and its index. */
+function phone() {
+  const m = memoryFs(), a = audioFolder(), recorder = new FakeRecorder(a.files), discard = recorder.discard.bind(recorder);
+  // The module's own discard, never a screen's port call a test holds up.
+  a.audio.wipe = async () => { await discard(); a.files.clear(); };
+  const screen = (binding = juniper) => {
+    const fake = fakePorts(recorder);
+    Object.assign(fake.ports, { save: (one: SavedSession) => saveSession(m.fs, one), forget: (id: string) => forgetSession(m.fs, id), hold: holdFile, release: releaseFile });
+    return { screen: new DictationController(fake.ports, binding), fake };
   };
+  return { m, a, recorder, screen };
+}
+const kai: Binding = { owner: "owner-b", generation: 1, child: "kai", place: "chat:kai" };
+/** A recording really under way: the screen says so, and the phone is recording for that screen's session. */
+const reallyRecording = (p: ReturnType<typeof phone>, screen: DictationController) => {
+  expect(screen.state.phase).toBe("recording");
+  expect(p.recorder.state()).toBe("recording");
+  expect(p.recorder.session).toBe(screen.id);
+};
 
+describe("Neon's re-check at 47f14e72a: a wipe and a new recording never overlap, and no screen's session outlives a wipe", () => {
   it("2: the screen's own discard on the wipe lands before any new recording starts, however late it answers", async () => {
     const p = phone(), { screen: a, fake } = p.screen();
     await a.start(); p.recorder.talk(20);
@@ -702,5 +704,266 @@ describe("Neon's re-check at 47f14e72a: a wipe and a new recording never overlap
     const found = await recover(p.m.fs, p.a.audio, juniper, now);
     expect(found.offer?.takes.map((one) => one.name)).toEqual(after);
     expect(p.a.files.has(before)).toBe(false);
+  });
+});
+
+describe("Neon's re-check at 0c4a5d5b9: every native call that can end a recording is on the line, and nothing after one reads what changed", () => {
+  type Call = "start" | "stop" | "pause" | "resume" | "discard";
+  /**
+   * A screen's next `call` reaches the phone only once the gate opens, behind calls made after it, as Expo's tasks can
+   * (`answer`: it reaches the phone at once, and only its answer comes late).
+   */
+  const late = (fake: ReturnType<typeof fakePorts>, call: Call, answer = false) => {
+    const held = gate(), port = fake.ports.recorder as unknown as Record<Call, (...args: unknown[]) => Promise<unknown>>, real = port[call].bind(port);
+    let first = true;
+    port[call] = async (...args) => {
+      if (!first) return real(...args);
+      first = false;
+      if (answer) { const value = await real(...args); await held.promise; return value; }
+      await held.promise;
+      return real(...args);
+    };
+    return held;
+  };
+
+  it.each([false, true])("1: Cancel, then the mic at once: the discard (answer only late %s) never lands on the new recording", async (answer) => {
+    const p = phone(), { screen: a, fake } = p.screen(), was = a.id;
+    await a.start(); p.recorder.talk(20); p.recorder.roll(); await settle(10);
+    const held = late(fake, "discard", answer);
+    const cancelling = a.cancel();
+    const starting = a.start();
+    await settle(10);
+    expect(a.state.phase).toBe("starting");
+    held.open();
+    await cancelling; await starting; await settle(10);
+    p.recorder.talk(30); p.recorder.roll(); await settle(10);
+    reallyRecording(p, a);
+    // The same session (no wipe came): only the new recording is saved under it.
+    expect(a.id).toBe(was);
+    expect(p.m.sessions()).toEqual([`dictation/${a.id}.json`]);
+    expect(a.state.takes).toHaveLength(1);
+    expect(p.a.files.has(a.state.takes[0].name)).toBe(true);
+    expect(p.m.read(a.id)?.takes.map((one) => one.name)).toEqual([a.state.takes[0].name]);
+  });
+  it.each([false, true])("1: Cancel, then a wipe, then the mic: the discard (answer only late %s) neither ends the new recording nor forgets its session", async (answer) => {
+    const p = phone(), { screen: a, fake } = p.screen(), was = a.id;
+    await a.start(); p.recorder.talk(20); p.recorder.roll(); await settle(10);
+    const held = late(fake, "discard", answer);
+    const cancelling = a.cancel();
+    await wipe(p.m.fs, p.a.audio);
+    expect(a.id).not.toBe(was);
+    const starting = a.start();
+    await settle(10);
+    expect(a.state.phase).toBe("starting");
+    held.open();
+    await cancelling; await starting; await settle(10);
+    p.recorder.talk(30); p.recorder.roll(); await settle(10);
+    reallyRecording(p, a);
+    const after = a.state.takes.map((one) => one.name);
+    expect(after).toHaveLength(1);
+    expect(p.a.files.has(after[0])).toBe(true);
+    expect(p.m.sessions()).toEqual([`dictation/${a.id}.json`]);
+  });
+  it.each([
+    ["a start answered without starting", false],
+    ["a start that did start", true],
+  ])("2: %s, after the next start gave up waiting on it, still holds up the one after that: its discard lands on nothing", async (_, started) => {
+    vi.useFakeTimers();
+    try {
+      const p = phone(), { screen: a, fake } = p.screen();
+      const held = gate(), port = fake.ports.recorder, real = port.start.bind(port);
+      let first = true;
+      port.start = async (session) => { if (!first) return real(session); first = false; await held.promise; if (started) await real(session); };
+      const one = a.start();
+      await vi.advanceTimersByTimeAsync(10);
+      a.leave();
+      const two = a.start();
+      await vi.advanceTimersByTimeAsync(HANDOVER_MS);
+      await two;
+      expect(a.state).toMatchObject({ phase: "idle", notice: "start_failed" });
+      const three = a.start();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(a.state.phase).toBe("starting");
+      expect(p.recorder.state()).toBe("idle");
+      held.open();
+      await vi.advanceTimersByTimeAsync(10); await one; await three;
+      p.recorder.talk(30);
+      reallyRecording(p, a);
+    } finally { vi.useRealTimers(); }
+  });
+  it("2: a start called off on its way (she left Ask) is on the line until it has let go: the mic in another chat waits, then records", async () => {
+    const p = phone(), { screen: a } = p.screen();
+    const held = p.recorder.hold("start");
+    const one = a.start();
+    await settle(5);
+    a.leave();
+    const { screen: b } = p.screen(kai);
+    const two = b.start();
+    await settle(10);
+    expect(b.state.phase).toBe("starting");
+    held.open();
+    await one; await two; await settle(10);
+    p.recorder.talk(30);
+    reallyRecording(p, b);
+    expect(a.state.phase).toBe("idle");
+  });
+  it("2: what joins the line while a start waits on it is waited for too: a screen that pauses late, then closes", async () => {
+    const p = phone(), { screen: c, fake } = p.screen(kai), { screen: a } = p.screen();
+    await c.start(); p.recorder.talk(20);
+    const pausing = late(fake, "pause");
+    void c.pause();
+    const starting = a.start();
+    await settle(5);
+    const stopping = late(fake, "stop");
+    const closing = c.dispose("keep");
+    pausing.open();
+    await settle(10);
+    expect(a.state.phase).toBe("starting");
+    stopping.open();
+    await closing; await starting; await settle(10);
+    p.recorder.talk(30);
+    reallyRecording(p, a);
+  });
+  it("2: what joins the line while she answers the microphone question is waited for too", async () => {
+    const p = phone(), { screen: c, fake } = p.screen(kai), { screen: a } = p.screen();
+    await c.start(); p.recorder.talk(20);
+    const asked = gate();
+    p.recorder.permissionValue = "undetermined";
+    p.recorder.requestPermission = async () => { await asked.promise; p.recorder.permissionValue = "granted"; return true; };
+    const starting = a.start();
+    await settle(5);
+    const stopping = late(fake, "stop");
+    const closing = c.dispose("keep");
+    asked.open();
+    await settle(10);
+    expect(a.state.phase).toBe("starting");
+    stopping.open();
+    await closing; await starting; await settle(10);
+    p.recorder.talk(30);
+    reallyRecording(p, a);
+  });
+  it("1: Cancel while the start hasn't reached the phone: the recording before it, kept for another chat, is untouched (walk seed 688)", async () => {
+    const p = phone(), { screen: x } = p.screen(kai);
+    await x.start(); p.recorder.talk(20); await x.stop("left");
+    const before = x.state.takes.map((one) => one.name);
+    await x.dispose("keep");
+    const { screen: a, fake } = p.screen();
+    const held = late(fake, "start");
+    const starting = a.start();
+    await settle(5);
+    expect(a.state.phase).toBe("starting");
+    const cancelling = a.cancel();
+    await settle(5);
+    held.open();
+    await cancelling; await starting; await settle(10);
+    expect(a.state.phase).toBe("idle");
+    expect(p.recorder.state()).toBe("idle");
+    expect(before.every((name) => p.a.files.has(name))).toBe(true);
+    expect(p.m.read(x.id)?.takes.map((one) => one.name)).toEqual(before);
+  });
+  it("1: a roll of the recording she cancelled, heard only as the next one starts, never joins it (walk seed 688)", async () => {
+    const p = phone(), { screen: a, fake } = p.screen();
+    await a.start(); p.recorder.talk(20);
+    const held = late(fake, "discard");
+    const cancelling = a.cancel();
+    const starting = a.start();
+    await settle(5);
+    // The cancelled recording rolls on the phone before its discard gets there; she hears of it after.
+    p.recorder.roll();
+    held.open();
+    await cancelling; await starting; await settle(10);
+    p.recorder.talk(30); await a.stop("left"); await settle(10);
+    const kept = a.state.takes.map((one) => one.name);
+    expect(kept).toHaveLength(1);
+    expect(kept.every((name) => p.a.files.has(name))).toBe(true);
+    expect(p.m.read(a.id)?.takes.map((one) => one.name)).toEqual(kept);
+  });
+  it.each(["a wipe", "the screen closing"])("2: %s while a start waits on the line: neither waits on that start's own wait, and the next start records at once", async (what) => {
+    const p = phone(), { screen: c, fake } = p.screen(kai), { screen: a } = p.screen();
+    await c.start(); p.recorder.talk(20);
+    const stopping = late(fake, "stop");
+    const closing = c.dispose("keep");
+    const waiting = a.start();
+    await settle(5);
+    expect(a.state.phase).toBe("starting");
+    let next = a;
+    if (what === "a wipe") await wipe(p.m.fs, p.a.audio);
+    else { void a.dispose("keep"); next = p.screen().screen; }
+    stopping.open();
+    await closing; await waiting; await settle(10);
+    const starting = next.start();
+    await settle(20);
+    await starting;
+    p.recorder.talk(30);
+    reallyRecording(p, next);
+  });
+  it.each([["rolls", false], ["stops it", true]])("1: a start that answers late, while the phone %s, then called off as she leaves the chat: nothing kept names a part it took (walk seed 587)", async (_, stops) => {
+    const p = phone(), { screen: a, fake } = p.screen();
+    const held = late(fake, "start", true);
+    const starting = a.start();
+    await settle(5);
+    expect(a.state.phase).toBe("starting");
+    p.recorder.talk(20);
+    if (stops) p.recorder.systemStop("interrupted"); else p.recorder.roll();
+    await settle(10);
+    const closing = a.dispose("keep");
+    held.open();
+    await starting; await closing; await settle(10);
+    for (const one of p.m.sessions()) for (const take of p.m.read(one.slice(10, -5))?.takes ?? []) expect(p.a.files.has(take.name)).toBe(true);
+    expect(p.recorder.state()).toBe("idle");
+  });
+  it("3: a save from before a wipe that lands after it never forgets what a recording adopted since replaced", async () => {
+    const p = phone(), { screen: a } = p.screen(), write = p.m.fs.write;
+    const slow = gate();
+    let writes = 0;
+    p.m.fs.write = async (uri, text) => { writes++; if (writes === 1) await slow.promise; if (writes === 2) throw new Error("busy"); return write(uri, text); };
+    await a.start(); await settle(5);
+    await wipe(p.m.fs, p.a.audio);
+    // Recorded since, on another run of this screen's chat, and kept on the phone under its own session.
+    const id = "c3c3c3c3-0000-4000-8000-000000000003", name = part("C", id);
+    const since: SavedSession = { v: 3, id, binding: juniper, started: now, takes: [{ requestId: "r-C", name, seconds: 15, index: 0, continues: false }] };
+    p.a.files.add(name);
+    await write(`${root}dictation/${id}.json`, JSON.stringify(since));
+    expect(a.adopt(since, (one) => `file:///${one}`)).toBe(true);
+    // The save from before the wipe answers; the adopted one's own save was refused.
+    slow.open();
+    await settle(20);
+    expect(p.m.read(id)).not.toBeNull();
+  });
+  it.each([
+    ["Done", (a: DictationController) => a.finish(false), "stop"],
+    ["leaving", (a: DictationController) => a.stop("left"), "stop"],
+    ["Pause", (a: DictationController) => a.pause(), "pause"],
+  ] as const)("4: %s on its way when the wipe comes: its late call never lands on the next screen's recording", async (_, act, call) => {
+    const p = phone(), { screen: a, fake } = p.screen();
+    await a.start(); p.recorder.talk(20);
+    const held = late(fake, call);
+    const acting = act(a);
+    await settle(5);
+    await wipe(p.m.fs, p.a.audio);
+    const { screen: b } = p.screen(kai);
+    const starting = b.start();
+    await settle(10);
+    expect(b.state.phase).toBe("starting");
+    held.open();
+    await acting; await starting; await settle(10);
+    p.recorder.talk(30);
+    reallyRecording(p, b);
+    expect(a.state).toMatchObject({ phase: "idle", takes: [] });
+  });
+  it("4: Resume on its way as the screen closes: the next screen's recording waits for it", async () => {
+    const p = phone(), { screen: a, fake } = p.screen();
+    await a.start(); p.recorder.talk(20); await a.pause(); await settle(5);
+    const held = late(fake, "resume");
+    const resuming = a.resume();
+    await a.dispose("discard");
+    const { screen: b } = p.screen(kai);
+    const starting = b.start();
+    await settle(10);
+    expect(b.state.phase).toBe("starting");
+    held.open();
+    await resuming; await starting; await settle(10);
+    p.recorder.talk(30);
+    reallyRecording(p, b);
   });
 });

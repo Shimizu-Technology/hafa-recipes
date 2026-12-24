@@ -1211,9 +1211,12 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   permission off while the index can't be read is owed too, and it spares what she recorded after saying yes again.
   Sign-out and erase read nothing: the module deletes its folder, index and audio together. A wipe the phone
   refuses is owed and done first by the next pass. It takes everything from before it, but not what was saved or
-  held after it, and a newer wipe refused while one is being settled stays owed. A wipe has the phone until its deletes
-  have answered, refused or not: no screen starts recording until then, and a start fails with the usual words after
-  10 seconds if the phone never answers. A screen open through a wipe drops what it holds, words included, and
+  held after it, and a newer wipe refused while one is being settled stays owed. Every call that can end or change
+  a recording holds the phone until it has answered, refused or not, and one turn more: a start (with what it
+  discards if called off), pause, resume, stop, discard, a screen closing, and a wipe until its deletes answer. No
+  screen starts recording until then, so a late answer (Cancel, then the mic at once) never lands on the next
+  recording, and a start fails with the usual words after 10 seconds if the phone never answers. A screen whose start
+  hasn't answered takes nothing from the phone yet. A screen open through a wipe drops what it holds, words included, and
   records again only as a new session, so no part from before can join it by name; what she records after it is kept
   as usual. Not covered: a wipe whose index delete the phone refuses, then iOS ending the app before any later pass.
   The index it couldn't delete is read again at the next launch, since only that same disk could say it was owed. Erased on another phone, or erased and started again there (a newer
@@ -1231,9 +1234,11 @@ notes) and `components/dictation-bar.tsx`; only Ask uses them so far.
   Leaving Ask while Send now works leaves the words in the box, not sent. `lib/dictation-model.test.ts` walks seeded
   sequences of taps, phone events, failures, chats, accounts, permission, the phone locking, refused deletes, a sweep
   listing mid-recording, a new enrollment, launch sweeps and iOS ending the app, over the real files layer, in the
-  app's own order (the next screen is made while the last lets go, and sync and sweep run side by side). It checks
-  the invariants after each step, false "cut off" notices included. 41 seeds of 60 steps and eight of 100 steps run
-  each time; 1000 seeds of 100 steps passed on Dec 24, after the fixes for seeds 54, 189, 353, 443 and 897.
+  app's own order (the next screen is made while the last lets go, and sync and sweep run side by side), with each
+  of the phone's answers to a start, pause, resume, stop or discard able to come steps late, or reach it behind later
+  calls. It checks the invariants after each step, false "cut off" notices included. 41 seeds of 60 steps and ten
+  of 100 steps run each time; 1000 seeds of 100 steps passed on Dec 24, after the fixes for seeds 54, 189, 353, 443
+  and 897, and again with the late answers, after the fixes for seeds 587, 688 and 915.
 - **Operator.** App Store privacy: add Audio Data (collected, used for app functionality, not linked to tracking).
   Ships in the next native build (the new module changes the fingerprint).
 

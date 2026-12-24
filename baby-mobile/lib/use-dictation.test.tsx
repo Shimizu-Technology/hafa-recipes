@@ -150,6 +150,8 @@ it("two children's recordings: each chat recovers only its own, the other stays,
 });
 
 it("AI permission withdrawn: what's held goes, and every recording on the phone is wiped", async () => {
+  // lib/dictation-fs.ts's own: the wipe, which empties every screen too (the hook no longer discards beside it).
+  scope.wipe.mockImplementationOnce(async () => { await wipe(disk.fs, scope.audio as DictationAudioFiles); });
   await show({ ...juniper, active: true });
   await act(async () => { await d.start(); });
   recorder.talk(5);

@@ -4,7 +4,9 @@
  * going off and on, the phone locking (its index then can't be read or written), the phone refusing to delete, a launch
  * sweep (as a background launch while locked does), a sweep listing while she starts, talks and rolls, sign-out and
  * erase-and-start-again (a new enrollment), each a wipe whose deletes may be refused or answered only steps later while
- * she starts, stops, resumes, rolls and moves on, and iOS ending the app, after which a new run sweeps and recovers. The
+ * she starts, stops, resumes, rolls and moves on, Cancel then the mic again at once, each of the phone's answers to a
+ * start, pause, resume, stop or discard coming steps late or reaching it behind later calls, and iOS ending the app,
+ * after which a new run sweeps and recovers. The
  * screen around the controller is played in the app's own order (lib/use-dictation.ts): the next screen is made while
  * the last one is still letting go, she may tap the mic at once, and only then does it take over what that one owes.
  * Back in front, the screen's sync and app/_layout.tsx's sweep run side by side, and the sweep writes owed saves first.
@@ -16,18 +18,19 @@
  *  - after a sweep that could read the index, no audio file is left without an owner;
  *  - nothing is delivered twice, out of the order she spoke, or into another chat;
  *  - Send now never sends words with a part missing;
- *  - the microphone is free whenever no screen is recording;
+ *  - the microphone is free whenever no screen is recording (once the phone has answered everything asked of it);
  *  - a recording nothing went wrong with is never marked, and a chat is told one was cut off only after iOS ended the app
  *    while one was under way there;
  *  - once a pass could do all it tried, nothing from another account or an older enrollment is kept;
  *  - nothing recorded before a wipe is on a screen, under a screen's session, or named by a session saved since, and once
  *    the wipe is done and a pass has run, none of it is on the phone;
- *  - a screen that says it's recording is: the phone is recording, for that screen's own session.
+ *  - a screen that says it's recording is (once the phone has answered everything asked of it): the phone is
+ *    recording, for that screen's own session.
  * A failing seed is printed with its steps, so it can be replayed by itself.
  */
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { ApiError } from "./api";
-import { DictationController, GAP, adoptOwed, owedSessions, resetDictationLine, sameBinding, type Binding, type NativeStop, type SavedSession } from "./dictation";
+import { DictationController, GAP, adoptOwed, owedSessions, resetDictationLine, sameBinding, type Binding, type NativeStop, type RecorderPort, type SavedSession } from "./dictation";
 import { forgetOwner, forgetSession, holdFile, liveSessions, liveTakes, recover, releaseFile, resetDictationFiles, saveSession, sweep, wipe,
   type DictationAudioFiles, type DictationFs } from "./dictation-files";
 import { apiError, fakePorts, gate, partOrder, settle, FakeRecorder, FakeServer, type Gate } from "./dictation-fixtures";
@@ -80,6 +83,30 @@ function lockableIndex() {
 
 async function walk(seed: number, steps: number) {
   const random = prng(seed), pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
+  /**
+   * The phone's answers, each on its own: a screen's start, stop, pause, resume or discard may reach the phone only some
+   * steps later, behind calls made after it (as Expo's tasks can), or reach it at once and answer late. Its own numbers,
+   * so a seed's taps are the same with it as without.
+   */
+  const slowly = { random: prng(seed * 7919 + 1), held: new Set<Gate>(), inflight: 0, off: false };
+  const answerAll = () => { for (const held of slowly.held) held.open(); slowly.held.clear(); };
+  function delaying(recorder: FakeRecorder): RecorderPort {
+    const call = <T>(work: () => Promise<T>): Promise<T> => {
+      if (slowly.off || slowly.random() >= 0.3) return work();
+      const held = gate();
+      slowly.held.add(held);
+      slowly.inflight++;
+      const answer = slowly.random() < 0.5 ? held.promise.then(work)
+        : work().then(async (value) => { await held.promise; return value; }, async (error) => { await held.promise; throw error; });
+      return answer.finally(() => { slowly.inflight--; });
+    };
+    return {
+      permission: () => recorder.permission(), requestPermission: () => recorder.requestPermission(), state: () => recorder.state(),
+      remove: (names) => recorder.remove(names), listen: (events) => recorder.listen(events),
+      start: (session) => call(() => recorder.start(session)), resume: () => call(() => recorder.resume()), pause: () => call(() => recorder.pause()),
+      stop: () => call(() => recorder.stop()), discard: () => call(() => recorder.discard()),
+    };
+  }
   const index = lockableIndex(), files = new Set<string>(), log: string[] = [];
   // DICTATION_WATCH=<part name> prints the step and the stack that deletes that part.
   const watch = process.env.DICTATION_WATCH, remove = files.delete.bind(files);
@@ -166,6 +193,7 @@ async function walk(seed: number, steps: number) {
   function launch(recorder: FakeRecorder) {
     const fake = fakePorts(recorder, server), alive = { value: true };
     Object.assign(fake.ports, {
+      recorder: delaying(recorder),
       save: (session: SavedSession) => alive.value ? saveSession(index.fs, session) : Promise.resolve(false),
       forget: (id: string) => alive.value ? forgetSession(index.fs, id) : Promise.resolve(),
       hold: (name: string) => { if (alive.value) holdFile(name); },
@@ -272,7 +300,7 @@ async function walk(seed: number, steps: number) {
       for (const session of index.sessions()) if (erasedSessions.has(session.id)) fail(`after ${step}: a session from before the wipe still saved`);
     }
     // A screen that says it's recording is: the phone is recording, for that screen's own session.
-    if (screen.state.phase === "recording" && (recorder.state() !== "recording" || recorder.session !== screen.id))
+    if (!slowly.inflight && screen.state.phase === "recording" && (recorder.state() !== "recording" || recorder.session !== screen.id))
       fail(`after ${step}: the screen says recording, the phone is ${recorder.state()} for ${recorder.session === screen.id ? "it" : "another session"}`);
     // A refused deletion is owed, and done by the next pass that can: until then what it was taking may still be there.
     if (!wipeOwed()) for (const session of index.sessions()) if (!revived.has(session.id)) {
@@ -280,7 +308,7 @@ async function walk(seed: number, steps: number) {
       if (session.binding.generation !== generation) fail(`after ${step}: a recording from before the erase kept`);
     }
     const { phase } = screen.state;
-    if (recorder.state() !== "idle" && !["starting", "recording", "paused", "closing"].includes(phase)) fail(`after ${step}: the mic is on with the screen ${phase}`);
+    if (!slowly.inflight && recorder.state() !== "idle" && !["starting", "recording", "paused", "closing"].includes(phase)) fail(`after ${step}: the mic is on with the screen ${phase}`);
     if (phase === "recording" && !damaged.has(key(screen.binding)) && (screen.state.lostSeconds || screen.state.takes.some((take) => take.gapBefore || take.gapAfter)))
       fail(`after ${step}: a clean recording shows a loss`);
   }
@@ -313,6 +341,15 @@ async function walk(seed: number, steps: number) {
       const takes = run.screen.state.takes.map((take) => take.name), was = run.screen.state.phase;
       if (was !== "sending") { takes.forEach((name) => kept.delete(name)); damaged.delete(key(run.screen.binding)); }
       await run.screen.cancel();
+    }],
+    [4, "cancel, and the mic again at once", () => {
+      const { screen } = run, was = screen.state.phase;
+      if (was === "sending") return;
+      screen.state.takes.forEach((take) => kept.delete(take.name)); damaged.delete(key(screen.binding));
+      const cancelling = screen.cancel();
+      if (!active || slowWipe.away) return cancelling;
+      world.consent = true; run.mic = key(screen.binding);
+      return Promise.all([cancelling, screen.start()]);
     }],
     [1, "discard", async () => {
       run.screen.state.takes.forEach((take) => kept.delete(take.name));
@@ -369,6 +406,8 @@ async function walk(seed: number, steps: number) {
     [1, "iOS ends the app, and it's opened again", async () => {
       // A wipe on its way finishes first: the module runs it under a background task.
       if (slowWipe.gate) slowWipe.gate.open();
+      // And so does every call the phone hadn't answered yet.
+      answerAll();
       await slowWipe.action; await settle(4);
       // A wipe refused and still owed is forgotten with this run: what its index still lists comes back. Nothing on disk
       // can say otherwise, since that's the disk that refused (the known gap). A part merely named for a session from
@@ -431,6 +470,8 @@ async function walk(seed: number, steps: number) {
   for (let step = 0; step < steps; step++) {
     let roll = random() * total, chosen = actions[0];
     for (const action of actions) { roll -= action[0]; if (roll < 0) { chosen = action; break; } }
+    // Each call held up answers at a step of its own.
+    for (const held of [...slowly.held]) if (slowly.random() < 0.35) { held.open(); slowly.held.delete(held); }
     log.push(`${step}: ${chosen[1]} [${run.screen.state.phase}${index.state.locked ? ", locked" : ""}]`);
     if (process.env.DICTATION_TRACE) console.log(seed, log.at(-1));
     swept = false;
@@ -443,6 +484,7 @@ async function walk(seed: number, steps: number) {
   }
   // At the end she unlocks and finishes in her own chat with everything fine: whatever is kept comes out once, in order.
   world.online = true; world.consent = true; active = true; index.state.locked = false; refusing.left = 0; slowWipe.gate?.open();
+  slowly.off = true; answerAll();
   server.fallback = (take) => `words of ${take.name}`;
   const until = async () => { for (let round = 0; round < 8; round++) { await vi.advanceTimersByTimeAsync(5000); await settle(4); } };
   await until();
@@ -477,14 +519,18 @@ afterEach(() => { vi.useRealTimers(); });
  *    pass called it cut off; 897 and 443, a refused delete bringing a recording she discarded or sent back to her chat;
  *    189 and 353, the same after iOS ended the app, when nothing remembered it was let go of (lib/dictation-files.test.ts);
  *  - once an erase on another phone closed Ask the way the hook does ("keep"), 189 again: a screen open through the wipe
- *    wrote its recording back after it (lib/use-dictation.test.tsx, B1).
+ *    wrote its recording back after it (lib/use-dictation.test.tsx, B1);
+ *  - once the phone's answers came late, at 100 steps: 688, a Cancel while the start hadn't reached the phone discarding
+ *    the parts the recording before still had there, then a roll of the cancelled recording joining the next; 915, its
+ *    stop stopping the next; 587, a part taken while a start that was then called off still hadn't answered
+ *    (lib/dictation-files.test.ts).
  * `DICTATION_SEEDS=1000 DICTATION_STEPS=100` walks seeds 1–1000 at 100 steps; `DICTATION_TRACE=1` prints each step and
  * `DICTATION_WATCH=<part name>` the step that deletes that part. A seed's part names depend on the walks run before it.
  */
 const SEEDS: [number, number][] = process.env.DICTATION_SEEDS
   ? Array.from({ length: Number(process.env.DICTATION_SEEDS) }, (_, at) => [at + 1, Number(process.env.DICTATION_STEPS ?? 60)])
   : [...Array.from({ length: 40 }, (_, at) => [at + 1, 60] as [number, number]), [74, 60], [273, 100], [590, 100], [688, 100],
-    [54, 100], [189, 100], [353, 100], [443, 100], [897, 100]];
+    [54, 100], [189, 100], [353, 100], [443, 100], [897, 100], [587, 100], [915, 100]];
 it.each(SEEDS)("holds every invariant on seeded walk %i (%i steps)", async (seed, steps) => {
   await walk(seed, steps);
 }, 10_000);

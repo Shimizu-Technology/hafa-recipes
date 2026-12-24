@@ -373,8 +373,34 @@ function inLine<T>(work: () => Promise<T>) {
 let owner: DictationController | null = null;
 /** The screen whose Done just let go of the phone: a `lost` from that last write still reaches it. */
 let released: DictationController | null = null;
-/** The last screen letting go (its dispose): a new start waits for it, so the phone is never still held by a closed screen. */
+/**
+ * The line every start waits on: every native call that can end or change what the phone records (a start and what it
+ * stops or discards if called off, a pause, a resume, a stop, a discard, a screen closing, a wipe), until it answers. So
+ * a late answer never lands on a recording begun after it.
+ */
 let handover: Promise<unknown> = Promise.resolve();
+/**
+ * On the line until it has answered, and one turn more: what the phone said before answering (a roll, a stop of the
+ * recording it was ending) reaches the screens while nothing new holds the phone, so no start hears it as its own.
+ */
+function join(...work: Promise<unknown>[]) {
+  handover = Promise.allSettled([handover, ...work]).then(() => new Promise((resolve) => setTimeout(resolve, 0)));
+}
+function onLine<T>(call: Promise<T>) { join(call); return call; }
+/**
+ * The line free: whatever was on it has answered, and nothing joined it meanwhile (else that's waited for too). False
+ * if it isn't within HANDOVER_MS: a phone that never answers fails the start, as a refusal does.
+ */
+async function lineFree() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), HANDOVER_MS); });
+  try {
+    for (let line = handover; ; line = handover) {
+      if (!(await Promise.race([line.then(() => true), late]))) return false;
+      if (line === handover) return true;
+    }
+  } finally { clearTimeout(timer); }
+}
 /**
  * Words already back, by request ID, in memory only, never on disk. A recording kept for a chat she left lands at once
  * when she's back there, with nothing sent again. Cleared on sign-out and erase (lib/dictation-files.ts `wipe`).
@@ -432,7 +458,7 @@ export function wipeScreens(files: () => Promise<void>) {
   for (const screen of [...screens]) { try { letting.push(screen.wiped()); } catch { /* The rest are still emptied. */ } }
   try { forgetOwed(); } catch { /* Nor does a screen that throws stop the files going. */ }
   const done = files();
-  handover = Promise.allSettled([handover, ...letting, done]);
+  join(...letting, done);
   return done;
 }
 /** For tests: forget the line, the wait, the owner, the words and what's owed. */
@@ -464,6 +490,8 @@ export class DictationController {
   readonly meter = new MeterStore();
   /** This recording's session, and the name of every part of it. A new one after a wipe. */
   id: string;
+  /** Why the phone said it stopped while this screen's start hadn't answered yet. */
+  private heard: NativeStop | undefined;
   private listeners = new Set<(state: DictationState) => void>();
   private epoch = 0;
   /** Which recording this is, in this controller: a save asked for one never writes once another has begun. */
@@ -489,6 +517,10 @@ export class DictationController {
   private halted: Failure | undefined;
   /** The phone writing out the last parts, for a screen closing meanwhile to wait on. */
   private closing: Promise<PartInfo[]> | null = null;
+  /**
+   * This screen's start the phone has been asked for, until it has answered (and let go of what it started, if called
+   * off): a wipe or the screen closing waits on it. Never a start still waiting on the line, which waits on it.
+   */
   private starting: Promise<void> = Promise.resolve();
   /** A stretch was lost before any part was kept: the next part kept is marked as coming after a gap. */
   private gapNext = false;
@@ -507,10 +539,14 @@ export class DictationController {
     screens.add(this);
     this.maxSeconds = sessionCeiling(maxSeconds);
     this.id = ports.uuid();
+    // Nothing is taken from the phone while its start hasn't answered: that start may yet be called off, and then
+    // discards all it recorded. Every part comes again with the next pause or stop, and a stop meanwhile (its reason
+    // heard) is found once it answers.
+    const hearing = () => this.mine() && this.state.phase !== "starting";
     this.unlisten = ports.recorder.listen({
-      rolled: (part) => { if (this.mine()) this.onRolled(part); },
+      rolled: (part) => { if (hearing()) this.onRolled(part); },
       level: (db, seconds) => { if (this.mine()) this.onLevel(db, seconds); },
-      stopped: (reason, parts) => { if (this.mine()) this.onStopped(reason, parts); },
+      stopped: (reason, parts) => { if (hearing()) this.onStopped(reason, parts); else if (this.mine()) this.heard = reason; },
       // Also once this screen has let go of the phone: Done, or the screen closing, writes the last part out after that.
       lost: (seconds) => { if ((this.mine() || (!owner && released === this)) && (!this.disposed || this.keeping)) this.onLost(seconds); },
     });
@@ -563,7 +599,8 @@ export class DictationController {
     }).catch(() => false).then((kept) => {
       // Only a save of this recording that didn't happen is owed; one skipped because it's over isn't.
       if (recording === this.recording) this.unsaved = !kept && this.ports.current();
-      if (kept) this.forgetReplaced();
+      // What it replaced goes only once this recording is on disk: never on a save of one before it (a wipe since).
+      if (kept && recording === this.recording) this.forgetReplaced();
       return kept;
     });
   }
@@ -602,12 +639,9 @@ export class DictationController {
     const { phase } = this.state;
     if (this.disposed || (phase !== "idle" && phase !== "stopped")) return Promise.resolve();
     if (totalSeconds(this.state) >= this.maxSeconds) { this.notify("full"); return Promise.resolve(); }
-    // A start called off a moment ago may still be letting go of its microphone: this one waits for that.
-    const before = this.starting, run = this.begin(before);
-    this.starting = run.catch(() => undefined);
-    return run;
+    return this.begin();
   }
-  private async begin(before: Promise<void>) {
+  private async begin() {
     // A new recording always starts from nothing; Continue keeps its parts, its marks and its clock.
     if (!this.state.takes.length) this.reset();
     const epoch = ++this.epoch, previous = this.state;
@@ -619,23 +653,36 @@ export class DictationController {
       this.replace({ ...previous, phase: previous.takes.length ? "stopped" : "idle", notice });
       this.ports.announce(noticeCopy[notice]);
     };
-    // The phone let go by the screen before and by a wipe; one that never answers fails the start, as a refusal does.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const free = await Promise.race([Promise.all([before, handover]).then(() => true),
-      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), HANDOVER_MS); })]);
-    clearTimeout(timer);
+    // The phone let go by everything on the line: a start of this screen's called off a moment ago included, until it
+    // has let go of its microphone, even past a start before this that gave up waiting on it.
+    const free = await lineFree();
     if (!this.alive(epoch) || this.state.phase !== "starting") return;
     if (!free) return back("start_failed");
     let permission = this.ports.recorder.permission();
-    if (permission === "undetermined") permission = (await this.ports.recorder.requestPermission().catch(() => false)) ? "granted" : "denied";
-    if (!this.alive(epoch) || this.state.phase !== "starting") return;
+    if (permission === "undetermined") {
+      permission = (await this.ports.recorder.requestPermission().catch(() => false)) ? "granted" : "denied";
+      if (!this.alive(epoch) || this.state.phase !== "starting") return;
+      if (permission !== "granted") return back("denied");
+      // Whatever let go of the phone while she was asked is waited for too.
+      const still = await lineFree();
+      if (!this.alive(epoch) || this.state.phase !== "starting") return;
+      if (!still) return back("start_failed");
+    }
     if (permission !== "granted") return back("denied");
     // Held by a screen that's gone (it can't let go any more): it's free.
     if (owner && owner !== this && !owner.disposed) return back("start_failed");
     owner = this;
     released = null;
+    this.heard = undefined;
     this.runFrom = this.state.takes.length;
     if (!this.state.takes.length) this.started = this.ports.now();
+    // From here the start is on the line, with whatever it stops or discards: nothing else starts until it's answered.
+    const taking = this.take(epoch, previous, back);
+    // One at a time, like every start on the line: none reaches the phone till the one before has answered.
+    this.starting = taking.catch(() => undefined);
+    return onLine(taking);
+  }
+  private async take(epoch: number, previous: DictationState, back: (notice: Notice) => void) {
     try { await this.ports.recorder.start(this.id); } catch (error) {
       return back((error as { code?: string } | null)?.code === "disk_full" ? "disk_full" : "start_failed");
     }
@@ -650,6 +697,8 @@ export class DictationController {
     // A call or a new microphone can stop it before this runs: its event may have come already, or still be on its way.
     if (this.state.phase !== "starting") return;
     if (this.ports.recorder.state() !== "recording") return this.reconcile();
+    // Still recording: a stop heard meanwhile was of a recording before this one.
+    this.heard = undefined;
     this.base = totalSeconds(this.state);
     this.quietSince = null;
     this.meter.set({ levels: [], seconds: this.base });
@@ -660,8 +709,9 @@ export class DictationController {
   }
   /** The phone stopped on its own while this screen waited on it, its event maybe not here yet: take what it kept. */
   private async reconcile() {
-    const epoch = this.epoch, parts = await this.ports.recorder.stop().catch(() => [] as PartInfo[]);
-    if (this.alive(epoch)) this.onStopped("error", parts);
+    const epoch = this.epoch, reason = this.heard ?? "error", parts = await onLine(this.ports.recorder.stop()).catch(() => [] as PartInfo[]);
+    this.heard = undefined;
+    if (this.alive(epoch)) this.onStopped(reason, parts);
   }
 
   private onLevel(db: number, seconds: number) {
@@ -723,7 +773,7 @@ export class DictationController {
     this.set({ phase: "paused", pauseReason: reason });
     this.ports.haptic("stop");
     this.ports.announce(reason === "silence" ? "Still there? Recording paused after a long quiet. Everything is kept." : "Recording paused.");
-    const parts = await this.ports.recorder.pause().catch(() => [] as PartInfo[]);
+    const parts = await onLine(this.ports.recorder.pause()).catch(() => [] as PartInfo[]);
     // The same recording: its parts are taken whatever she tapped since (they merge by name).
     if (!this.alive(epoch)) return;
     this.addParts(parts).forEach((take) => this.sendEarly(take));
@@ -735,12 +785,12 @@ export class DictationController {
     const epoch = this.epoch, still = () => this.alive(epoch) && (this.state.phase as Phase) === "recording";
     this.quietSince = null;
     this.set({ phase: "recording", pauseReason: undefined });
-    try { await this.ports.recorder.resume(); } catch (error) {
+    try { await onLine(this.ports.recorder.resume()); } catch (error) {
       // Done, Pause, a stop or a discard came while it tried: theirs wins, and they have the parts.
       if (!still()) return;
       // What was said before is written out and kept; the phone lets go of it so Continue can start afresh.
       const notice: Notice = (error as { code?: string } | null)?.code === "disk_full" ? "disk_full" : "start_failed",
-        parts = await this.ports.recorder.stop().catch(() => [] as PartInfo[]);
+        parts = await onLine(this.ports.recorder.stop()).catch(() => [] as PartInfo[]);
       if (!this.alive(epoch)) return;
       this.addParts(parts);
       if (!still()) return void this.persist();
@@ -763,7 +813,7 @@ export class DictationController {
     const was = this.state.phase, epoch = this.epoch;
     this.set({ phase: "closing", pauseReason: undefined });
     if (was !== "recording" && was !== "paused") return true;
-    const closing = this.closing = this.ports.recorder.stop().catch(() => [] as PartInfo[]), parts = await closing;
+    const closing = this.closing = onLine(this.ports.recorder.stop()).catch(() => [] as PartInfo[]), parts = await closing;
     if (owner === this) { owner = null; if (this.alive(epoch)) released = this; }
     // The module says `lost` before its stop answers; one turn more lets that event in before her words are put together.
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -974,19 +1024,24 @@ export class DictationController {
   /** Everything goes: the microphone, every part, every request still to go, and every word already back. */
   async discard() {
     if (this.state.phase === "idle" && !this.state.takes.length) return void this.reset();
-    const takes = this.state.takes, held = owner === this;
+    // A start still on its way discards what it started itself, once the phone has answered it: a discard sent now could
+    // reach the phone first, and take the parts the recording before still has there.
+    const takes = this.state.takes, held = owner === this && this.state.phase !== "starting";
     this.reset();
-    if (held) {
-      this.letGo();
-      await this.ports.recorder.discard().catch(() => undefined);
-    }
-    await this.clear(takes);
+    this.letGo();
+    // The phone's discard is on the line, so the mic tapped again at once waits for it; what's forgotten is this
+    // recording's, named now, never what this screen records after it (or after a wipe gave it a new session).
+    const discarding = held ? onLine(this.ports.recorder.discard()).catch(() => undefined) : undefined;
+    await Promise.all([discarding, this.clear(takes)]);
     this.ports.announce("Recording discarded.");
   }
-  /** A recording's files and saved index go: the index first, in the save queue, so no save of it can follow. */
-  private async clear(takes: Take[]) {
+  /**
+   * A recording's files and saved index go: the index first, in the save queue, so no save of it can follow. What it
+   * forgets (its session, what it replaced) is taken as it's called.
+   */
+  private async clear(takes: Take[], id = this.id) {
     takes.forEach((take) => { this.ports.release(take.name); words.delete(take.requestId); });
-    const id = this.id, forgetting = this.queued(() => this.ports.forget(id)).catch(() => undefined);
+    const forgetting = this.queued(() => this.ports.forget(id)).catch(() => undefined);
     this.forgetReplaced();
     if (takes.length) await this.ports.recorder.remove(takes.map((take) => take.name)).catch(() => undefined);
     await forgetting;
@@ -1007,7 +1062,8 @@ export class DictationController {
     const had = owner === this;
     this.letGo();
     this.id = this.ports.uuid();
-    // A start on its way first (it lets go of what it started), then whatever this screen still had on.
+    // A start on its way first (it lets go of what it started), then whatever this screen still had on. A stop or a
+    // pause on its way is on the line already.
     const letting = this.starting.then(() => had ? this.ports.recorder.discard() : undefined).catch(() => undefined);
     // Emptied even if one of its subscribers throws on hearing it.
     try { this.reset(); } catch { /* The state is already empty. */ }
@@ -1055,7 +1111,7 @@ export class DictationController {
     // Back in front: a save that didn't reach the disk goes again (nothing she sees changes; her parts are all held).
     if (this.unsaved && !this.disposed) void this.persist();
     if (!this.mine() || (this.state.phase !== "recording" && this.state.phase !== "paused") || this.ports.recorder.state() !== "idle") return;
-    const epoch = this.epoch, parts = await this.ports.recorder.stop().catch(() => [] as PartInfo[]);
+    const epoch = this.epoch, parts = await onLine(this.ports.recorder.stop()).catch(() => [] as PartInfo[]);
     if (this.mine() && this.alive(epoch)) this.onStopped("background", parts);
   }
 
@@ -1092,6 +1148,8 @@ export class DictationController {
     this.disposed = true;
     this.keeping = mode === "keep";
     if (released === this && mode === "discard") released = null;
+    // What a discard forgets is this session, named now: a wipe meanwhile gives the screen a new one.
+    const id = this.id;
     const done = (async () => {
       this.upload?.abort(); this.upload = undefined; this.dropEarly();
       const epoch = ++this.epoch;
@@ -1101,7 +1159,7 @@ export class DictationController {
         const takes = this.state.takes;
         if (owner === this) { this.letGo(); await this.ports.recorder.discard().catch(() => undefined); }
         this.reset();
-        await this.clear(takes);
+        await this.clear(takes, id);
       } else {
         const { phase } = this.state, closing = this.closing;
         if ((phase === "recording" || phase === "paused") && owner === this) {
@@ -1137,7 +1195,7 @@ export class DictationController {
       try { this.unlisten(); } catch { /* Already let go. */ }
     });
     // After whatever the phone was already letting go of (another closing screen, a wipe), never instead of it.
-    handover = Promise.allSettled([handover, done]);
+    join(done);
     return done;
   }
 }
