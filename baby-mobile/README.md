@@ -12,6 +12,11 @@ Clerk instance and isolated local API. `npm ci`, then `npm start -- --dev-client
 storage. TestFlight uses the production EAS environment. Never copy another
 app's bundle ID, project ID or App Store app ID.
 
+Before a local Release build (prebuild + `xcodebuild`), clear Metro's cache or
+use a fresh `TMPDIR` whenever an `EXPO_PUBLIC_*` value changes: its transform
+cache keeps the old inlined value, so a bundle can carry another build's API
+URL. Check `main.jsbundle` for the expected API URL before installing.
+
 `npm test`, `npm run typecheck`, `npm run doctor`, `npm run audit:runtime`,
 `npm run export:all`, and `npm run check:native-bundles` are the engineering gate.
 Native journey and physical-device results are recorded separately; exports do

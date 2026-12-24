@@ -699,6 +699,45 @@ describe("leaving the account or the screen", () => {
     expect(r.saved.size).toBe(0);
     expect(r.said.at(-1)).toBe("Recording discarded.");
   });
+
+  it("asked whether to delete: a call, a lock or the limit stopping it meanwhile deletes nothing, and Delete then takes that recording", async () => {
+    for (const stop of ["interrupted", "background", "limit"] as const) {
+      // Each pass as its own test: the phone's line is the app's, not one screen's.
+      resetDictationLine();
+      const r = rig();
+      await recording(r, 40);
+      r.recorder.roll(); await settle();
+      const asked = r.controller.which;
+      if (stop === "limit") await r.controller.stop("limit"); else r.recorder.systemStop(stop);
+      await settle();
+      expect(r.controller.state.phase).toBe("stopped");
+      expect(r.recorder.files.size).toBeGreaterThan(0);
+      // Same recording, still on screen: Delete does what she asked.
+      await r.controller.discardIf(asked);
+      expect(r.recorder.files.size).toBe(0);
+      expect(r.saved.size).toBe(0);
+    }
+  });
+  it("asked whether to delete, then that recording was over (discarded, used or wiped): Delete touches nothing of the next one", async () => {
+    for (const end of ["discard", "use", "wipe"] as const) {
+      resetDictationLine();
+      const r = rig();
+      await recording(r, 40);
+      const asked = r.controller.which;
+      if (end === "discard") await r.controller.discard();
+      else if (end === "use") { await r.controller.finish(false); await settle(); await r.controller.delivered(); }
+      else await r.controller.wiped();
+      await settle();
+      await recording(r, 40);
+      r.recorder.roll(); await settle();
+      const files = r.recorder.files.size;
+      await r.controller.discardIf(asked);
+      await settle();
+      expect(r.controller.state.phase).toBe("recording");
+      expect(r.recorder.files.size).toBe(files);
+      expect(r.recorder.calls.filter((call) => call === "discard").length).toBe(end === "use" ? 0 : 1);
+    }
+  });
 });
 
 describe("Neon's reproductions, and the rules that remove them", () => {

@@ -26,8 +26,11 @@ const fake = (state: Partial<DictationState>, seconds = 0) => {
   return {
     state: { ...idleState, ...state }, available: true, meter,
     start: vi.fn(async () => undefined), pause: vi.fn(), resume: vi.fn(), finish: vi.fn(), retry: vi.fn(), cancel: vi.fn(), discard: vi.fn(), dismiss: vi.fn(), openSettings: vi.fn(),
+    remove: vi.fn(), discardThis: vi.fn(),
   } as unknown as Dictation & Record<string, ReturnType<typeof vi.fn>> & { meter: MeterStore };
 };
+/** The bar's Delete is bound to the recording it asked about (lib/use-dictation.ts `discardThis`). */
+const deletable = (d: ReturnType<typeof fake>) => { vi.mocked(d.discardThis).mockReturnValue(d.remove as () => void); return d; };
 const take: Take = { requestId: "r", name: "part-1.m4a", uri: "file:///part-1.m4a", index: 0, seconds: 754, continues: false };
 async function show(dictation: Dictation) { await act(async () => { renderer = create(<DictationBar dictation={dictation} />, { createNodeMock: () => ({}) }); }); }
 const buttons = () => renderer!.root.findAll((n) => (n.type as unknown) === "PressTarget").map((n) => n.props.accessibilityLabel as string);
@@ -79,11 +82,44 @@ describe("the recording bar", () => {
     expect(short.discard).toHaveBeenCalled();
     expect(scope.alert).not.toHaveBeenCalled();
     act(() => renderer!.unmount());
-    const long = fake({ phase: "recording", takes: [take] }, 600);
+    const long = deletable(fake({ phase: "recording", takes: [take] }, 600));
     await show(long);
     await press("Cancel recording");
     expect(long.discard).not.toHaveBeenCalled();
-    expect(scope.alert.mock.calls[0][1]).toBe("12 minutes 34 seconds of recording will be deleted. Parts already sent to be turned into text can’t be called back.");
+    const [title, message, choices] = scope.alert.mock.calls[0];
+    expect(title).toBe("Delete this recording?");
+    expect(message).toBe("12 minutes 34 seconds of recording will be deleted. Parts already sent to be turned into text can’t be called back.");
+    expect(choices.map((choice: { text: string; style: string }) => [choice.text, choice.style])).toEqual([["Keep", "cancel"], ["Delete", "destructive"]]);
+    // Keep changes nothing: the recording goes on, nothing is stopped or deleted.
+    act(() => choices[0].onPress?.());
+    expect(long.remove).not.toHaveBeenCalled();
+    for (const call of [long.discard, long.cancel, long.pause, long.finish]) expect(vi.mocked(call)).not.toHaveBeenCalled();
+    // Delete goes through the answer bound to this recording when the question was asked, never "whatever is on now".
+    act(() => choices[1].onPress());
+    expect(long.remove).toHaveBeenCalledTimes(1);
+    expect(long.discard).not.toHaveBeenCalled();
+  });
+  it("Discard of a stopped, failed or paused recording asks the same way from 30 seconds, and is one tap below it", async () => {
+    const states: Partial<DictationState>[] = [
+      { phase: "stopped", stopReason: "recovered" }, { phase: "failed", failure: "server" }, { phase: "paused", pauseReason: "user" },
+    ];
+    for (const state of states) {
+      for (const seconds of [29, 30]) {
+        scope.alert.mockClear();
+        const d = deletable(fake({ ...state, takes: [{ ...take, seconds }] }));
+        await show(d);
+        await press("Discard recording");
+        if (seconds < 30) {
+          expect(scope.alert).not.toHaveBeenCalled();
+          expect(d.discard).toHaveBeenCalledTimes(1);
+        } else {
+          expect(d.discard).not.toHaveBeenCalled();
+          expect(scope.alert.mock.calls[0][0]).toBe("Delete this recording?");
+          expect(scope.alert.mock.calls[0][1]).toMatch(/^30 seconds of recording will be deleted\./);
+        }
+        act(() => renderer!.unmount()); renderer = undefined;
+      }
+    }
   });
   it("paused for quiet: asks if she's still there and offers Resume", async () => {
     await show(fake({ phase: "paused", pauseReason: "silence" }, 300));

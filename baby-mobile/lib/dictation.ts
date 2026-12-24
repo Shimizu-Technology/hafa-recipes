@@ -1021,6 +1021,16 @@ export class DictationController {
     }
     await this.discard();
   }
+  /** Which recording this is now: a question asked about it hands this to `discardIf`. */
+  get which() { return this.recording; }
+  /**
+   * Delete, answered to a question asked about recording `which`: only while it's still that one. A stop meanwhile (a
+   * call, a lock, the limit) keeps it the same recording; used, discarded or wiped since, it's over and nothing goes.
+   */
+  async discardIf(which: number) {
+    if (this.disposed || which !== this.recording) return;
+    await this.discard();
+  }
   /** Everything goes: the microphone, every part, every request still to go, and every word already back. */
   async discard() {
     if (this.state.phase === "idle" && !this.state.takes.length) return void this.reset();

@@ -282,3 +282,26 @@ describe("B1: erased, or erased and started again, on another phone while Ask is
     expect([...recorder.files]).toEqual(after);
   });
 });
+
+it("Delete answers only the screen and recording it asked about: once the chat under it has changed, it does nothing", async () => {
+  await show({ ...juniper, active: true });
+  await act(async () => { await d.start(); });
+  recorder.talk(40);
+  await act(async () => { await settle(); });
+  const remove = d.discardThis();
+  // The chat changes under the open question (another child here): Juniper's recording is kept for her.
+  await show({ ...kai, active: true });
+  await act(async () => { remove(); await settle(); });
+  expect(disk.sessions().map((session) => session.binding.child)).toEqual(["juniper"]);
+  expect(recorder.files.size).toBe(1);
+  // Back on Juniper's chat, a question asked there now and answered Delete takes that recording.
+  await show({ ...juniper, active: true });
+  expect(d.state).toMatchObject({ phase: "stopped" });
+  const now = d.discardThis();
+  await act(async () => { now(); await settle(); });
+  expect(disk.sessions()).toEqual([]);
+  expect(recorder.files.size).toBe(0);
+  // Asked with nothing on screen: nothing to bind, nothing happens.
+  await act(async () => { d.discardThis()(); await settle(); });
+  expect(d.state.phase).toBe("idle");
+});

@@ -3,10 +3,17 @@ import type { useBaby } from "./context";
 import type { Bootstrap } from "./models";
 
 export const AI_CONSENT_TITLE = "Allow optional AI processing?";
+/**
+ * How long a recording is kept, as lib/dictation-files.ts keeps it: on the phone until its words are in the box, or up
+ * to `KEEP_DAYS` (lib/dictation.ts, 7) when that couldn't finish; the API's temporary copy goes when its request ends.
+ */
+const DICTATION_KEPT =
+  "The recording stays on this phone only until its words are in the question box, or for up to 7 days if that couldn't " +
+  "finish. Our server doesn't keep it.";
 /** What happens to a recording, said the same way in consent, Privacy and at the first mic tap. */
 export const DICTATION_LINE =
   "When you use the mic in Ask, your recording is sent to OpenAI in parts as you talk, to turn it into text. Cancel " +
-  "stops what hasn't gone yet but can't call back what has. Håfa Baby doesn't keep the recording. ";
+  `stops what hasn't gone yet but can't call back what has. ${DICTATION_KEPT} `;
 export const AI_CONSENT_BODY =
   "When you process a post, OpenAI receives its text, images, audio or sampled video frames. " +
   "When you use Ask, OpenAI receives your question, relevant Baby records and recent conversation. " +
@@ -83,8 +90,8 @@ export async function acknowledgeAsk(b: ReturnType<typeof useBaby>) {
 export const DICTATION_NOTICE_TITLE = "Talk instead of typing";
 export const DICTATION_NOTICE_BODY =
   "Your recording is sent to OpenAI in parts while you talk, to turn it into text, so your words are ready soon after you " +
-  "finish. Cancel stops what hasn't gone yet, but it can't call back parts already sent. Håfa Baby doesn't keep the " +
-  "recording: it's deleted from this phone once your words are in the question box. You can read and change them before you send.";
+  `finish. Cancel stops what hasn't gone yet, but it can't call back parts already sent. ${DICTATION_KEPT} ` +
+  "You can read and change the words before you send.";
 /** Resolves true on Continue. Shown once per phone to someone who agreed to AI before the mic existed. */
 export function confirmDictation(): Promise<boolean> {
   return new Promise((resolve) =>

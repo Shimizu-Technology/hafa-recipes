@@ -10,6 +10,7 @@ vi.mock("react-native", () => ({
 }));
 
 import { AI_CONSENT_BODY, ASK_CONSENT_BODY, DICTATION_LINE, DICTATION_NOTICE_BODY, acknowledgeAsk, consentCopy, ensureAiConsent, ensureDictationConsent, needsAskAcknowledgment } from "./ai-consent";
+import { KEEP_DAYS } from "./dictation";
 
 function baby(consent: boolean, profileSave = vi.fn(async (value: { ai_consent: boolean }) => ({ ...value })), extra: Record<string, unknown> = {}) {
   const state = { bootstrap: { generation: 3, profile: { ai_consent: consent, display_name: "Kai" }, ...extra } };
@@ -120,12 +121,15 @@ it("turning AI on while the new Ask is on counts as seeing its words, and not be
 });
 
 const mic = { ai_available: true, dictation: { available: true } };
-it("says the mic only where it's offered: sent to OpenAI in parts as she talks, Cancel can't call back what's gone, not kept", () => {
+it("says the mic only where it's offered: sent to OpenAI in parts as she talks, Cancel can't call back what's gone, how long the phone keeps it", () => {
   for (const body of [DICTATION_LINE, DICTATION_NOTICE_BODY]) {
     expect(body).toMatch(/sent to OpenAI in parts (as|while) you talk/);
     expect(body).toMatch(/can't call back/);
+    // True to lib/dictation-files.ts: the phone holds it until its words land, or up to KEEP_DAYS when that couldn't
+    // finish; the API's temporary copy is gone when its request ends (api/app/domains/baby/dictation.py).
+    expect(body).toContain(`The recording stays on this phone only until its words are in the question box, or for up to ${KEEP_DAYS} days if that couldn't finish. Our server doesn't keep it.`);
+    expect(body).not.toMatch(/Håfa Baby doesn't keep/);
   }
-  expect(DICTATION_LINE).toMatch(/doesn't keep the recording/);
   // The everyday words don't mention a mic while dictation is off.
   for (const body of [AI_CONSENT_BODY, ASK_CONSENT_BODY]) expect(body).not.toMatch(/mic|recording/);
   expect(consentCopy({ ai_available: true } as never)).not.toContain(DICTATION_LINE);

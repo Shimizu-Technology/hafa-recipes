@@ -25,10 +25,10 @@ export default function Privacy() {
         {mic && <Copy>
           Voice typing (iPhone): when you tap the mic in Ask, your recording is saved in parts every few minutes and each
           part is sent to OpenAI while you talk, only to turn it into text. Cancel stops what hasn’t gone yet, but it
-          can’t call back parts already sent. Håfa Baby doesn’t keep the recording. It’s deleted from your phone once the
-          words are in your question box or you discard it. If the app closes or you leave that chat first, the finished
-          parts wait on your phone, for that chat only, for up to 7 days. Signing out, erasing your Baby data or
-          turning AI permission off deletes them at once.
+          can’t call back parts already sent. Our server doesn’t keep the recording. On your phone, it’s deleted once
+          the words are in your question box or you discard it. If the app closes, sending can’t finish or you leave
+          that chat first, the finished parts wait on your phone, for that chat only, for up to 7 days. Signing out,
+          erasing your Baby data or turning AI permission off deletes them at once.
         </Copy>}
         <Copy>
           Saved summaries and conversations remain until you delete them. AI may miss details or make mistakes. Original

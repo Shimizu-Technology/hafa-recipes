@@ -145,11 +145,14 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
   const kept = totalSeconds(state), time = formatElapsed(kept);
   function confirmCancel() {
     const total = Math.max(kept, dictation.meter?.get().seconds ?? 0);
-    // A long talk isn't lost to one stray tap.
+    // A long talk isn't lost to one stray tap. Recording goes on while she decides, and Keep changes nothing. Delete is
+    // bound to this recording now: a call, a lock or the limit stopping it meanwhile keeps it hers to delete, but once
+    // it's used, discarded, wiped or another chat is on screen, Delete does nothing. Sign-out and wipes never ask.
     if (total < 30) return dictation.discard();
-    Alert.alert("Discard this recording?", `${spokenElapsed(total)} of recording will be deleted. Parts already sent to be turned into text can’t be called back.`, [
+    const remove = dictation.discardThis();
+    Alert.alert("Delete this recording?", `${spokenElapsed(total)} of recording will be deleted. Parts already sent to be turned into text can’t be called back.`, [
       { text: "Keep", style: "cancel" },
-      { text: "Discard", style: "destructive", onPress: dictation.discard },
+      { text: "Delete", style: "destructive", onPress: remove },
     ]);
   }
   const frame = { gap: 10, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 24, backgroundColor: c.surface } as const,

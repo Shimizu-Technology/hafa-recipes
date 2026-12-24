@@ -145,6 +145,14 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
     retry: () => controller.current?.retry(),
     cancel: () => void controller.current?.cancel(),
     discard: () => void controller.current?.discard(),
+    /**
+     * For a question before deleting: a Delete bound to this screen and the recording on it now. Answered later (after
+     * a call, a lock, a chat change or a sign-out), it does nothing unless both are still the same.
+     */
+    discardThis: () => {
+      const asked = controller.current, which = asked?.which;
+      return () => { if (asked && controller.current === asked && which !== undefined) void asked.discardIf(which); };
+    },
     dismiss: () => controller.current?.dismissNotice(),
     openSettings: () => { controller.current?.dismissNotice(); void Linking.openSettings().catch(() => undefined); },
   };
