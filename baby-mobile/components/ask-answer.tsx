@@ -188,7 +188,8 @@ export function dayRowLayout(name: RichLabel, body: string, width: number, fontS
   const side = !full && counted > 0 && (counted <= words * 0.35 || beside(counted))
     && words - 12 - counted >= Math.max(setWidth(longestWord(name), 17, fontScale), setWidth(longestWord(detail), 14, fontScale));
   const text = side ? words - 12 - counted : words;
-  return { full, side, rooms: { name: text, detail: text, count: side ? counted : words },
+  // Only a noun set on two lines is held to its room: a number, a dash or one word never is.
+  return { full, side, wrap: side && counted < wide, rooms: { name: text, detail: text, count: side ? counted : words },
     limits: { name: wordFit(name, 17, text, fontScale), detail: wordFit(detail, 14, text, fontScale),
       // Beside the words the count already has the room it needs.
       count: side ? 0 : wordFit(count ?? "", 20, words, fontScale), noun: side ? 0 : wordFit(noun ?? "", 14, words, fontScale) } };
@@ -197,7 +198,7 @@ export function dayRowLayout(name: RichLabel, body: string, width: number, fontS
 /** One kind of the day: its glyph, its name, the line's words under it, and its count at the right. Read as one sentence. */
 function DayRow({ name, body, sources }: { name: RichLabel; body: string; sources?: WebSource[] }) {
   const c = useColors(), open = useOpenLink(), { fontScale, width } = useWindowDimensions();
-  const { empty, count, noun, detail } = dayRowParts(name, body), { full, side, rooms, limits } = dayRowLayout(name, body, width, fontScale);
+  const { empty, count, noun, detail } = dayRowParts(name, body), { full, side, wrap, rooms, limits } = dayRowLayout(name, body, width, fontScale);
   const parts = answerParts(body, sources, { allowBareLinks: false });
   const linked = parts.filter((part) => part.url);
   const words = detail ? answerParts(detail, sources, { allowBareLinks: false }).map((part, index) => part.url
@@ -223,12 +224,12 @@ function DayRow({ name, body, sources }: { name: RichLabel; body: string; source
       {!!words && <Copy kind="small" tone={quiet} limit={limits.detail}>{words}</Copy>}
     </View>
     {/* Under the words, "Nothing logged" already says it: no dash on a line of its own. */}
-    {(count || (empty && side)) && <View style={side ? { alignItems: "flex-end", maxWidth: rooms.count }
+    {(count || (empty && side)) && <View style={side ? { alignItems: "flex-end" }
       : { flexBasis: "100%", paddingStart: full ? 0 : 56, flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 6 }}>
       <Text key={fontScale} maxFontSizeMultiplier={limits.count} style={{ fontFamily: empty ? fonts.medium : fonts.semibold, fontSize: 20, lineHeight: 26, fontVariant: ["tabular-nums"], color: empty ? c.muted : c.text }}>
         {empty ? "–" : count}
       </Text>
-      {!!noun && <Text key={`noun:${fontScale}`} maxFontSizeMultiplier={limits.noun} style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 19, color: quiet ? c.muted : c.text, textAlign: side ? "right" : "left" }}>{noun}</Text>}
+      {!!noun && <Text key={`noun:${fontScale}`} maxFontSizeMultiplier={limits.noun} style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 19, color: quiet ? c.muted : c.text, textAlign: side ? "right" : "left", ...(wrap ? { maxWidth: rooms.count } : {}) }}>{noun}</Text>}
     </View>}
   </View>;
 }

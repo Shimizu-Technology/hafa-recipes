@@ -290,6 +290,15 @@ it("keeps a formula-only day's count at the right like every other row", () => {
   }
 });
 
+it("holds only a noun set on two lines to its room, never a number, a dash or one word", async () => {
+  const held = (row: number) => dayRows()[row].findAll((node) => (node.type as unknown) === "Text" || (node.type as unknown) === "View")
+    .filter((node) => [node.props.style].flat().some((style) => style?.maxWidth !== undefined)).map((node) => shown(node));
+  scope.width = 430;
+  await mount(<AnswerText text="Plain fallback" richText={day("- **Feeds**: 3 breast milk bottles, about 8.5 oz (255 mL) in all.\n- **Diapers**: 6 changes, 6 pee.\n- **Sleep**: Nothing logged.")} />);
+  expect(dayRowLayout("Feeds", "3 breast milk bottles, about 8.5 oz (255 mL) in all.", 430, 1)).toMatchObject({ side: true, wrap: true });
+  expect([held(0), held(1), held(2)]).toEqual([["breast milk bottles"], [], []]);
+});
+
 it("never sets a count smaller when it fits beside the words", () => {
   // 1.7x on an iPad: the noun's width rounds to just under its room, and still needs no cap.
   expect(dayRowLayout("Feeds", "8 feeds, 420 mL in 5 formula bottles.", 1024, 1.7)).toMatchObject({ side: true, limits: { name: 0, detail: 0, count: 0, noun: 0 } });
