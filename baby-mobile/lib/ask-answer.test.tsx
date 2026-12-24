@@ -283,6 +283,13 @@ it("puts the count under the words when it won't fit beside them, and the words 
   expect(counter().props.style).toMatchObject({ alignItems: "flex-end" });
 });
 
+it("keeps a formula-only day's count at the right like every other row", () => {
+  for (const width of [375, 390, 393, 402, 430]) {
+    expect(dayRowLayout("Feeds", "8 formula bottles, 215 mL in all.", width, 1)).toMatchObject({ side: true, limits: { name: 0, detail: 0, count: 0, noun: 0 } });
+    expect(dayRowLayout("Feeds", "12 breast milk bottles, 1,215 mL in all.", width, 1).side).toBe(true);
+  }
+});
+
 it("never sets a count smaller when it fits beside the words", () => {
   // 1.7x on an iPad: the noun's width rounds to just under its room, and still needs no cap.
   expect(dayRowLayout("Feeds", "8 feeds, 420 mL in 5 formula bottles.", 1024, 1.7)).toMatchObject({ side: true, limits: { name: 0, detail: 0, count: 0, noun: 0 } });

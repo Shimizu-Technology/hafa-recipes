@@ -153,6 +153,11 @@ export function dayRowParts(name: RichLabel, body: string): { empty: boolean; co
   return { empty: false, count, noun, detail: body === `${count} ${noun}.` ? undefined : rest.charAt(0).toUpperCase() + rest.slice(1) };
 }
 
+/** The letters in the longer line when `text` is set on two lines as evenly as its words allow. */
+const twoLines = (text: string) => {
+  const words = text.split(" ");
+  return Math.min(text.length, ...words.slice(1).map((_, at) => Math.max(words.slice(0, at + 1).join(" ").length, words.slice(at + 1).join(" ").length)));
+};
 const longestWord = (text: string) => Math.max(0, ...text.split(/\s+/).map((word) => word.length));
 /** Roughly how wide DM Sans sets `chars` letters at `size` points and this text size; on the generous side. */
 const setWidth = (chars: number, size: number, fontScale: number) => chars * size * 0.6 * fontScale;
@@ -170,13 +175,17 @@ const rowInner = (width: number) => Math.min(width, 720) - 64;
 /**
  * Where a day row's pieces go at this width and text size. At 2× and up the words take the whole width under the icon,
  * as Row does; the count sits at the right only when it and the longest words beside it both fit, and goes under the
- * words otherwise.
+ * words otherwise. It takes up to about a third of the row, or more when the words still fit on one line beside it
+ * ("8 formula bottles" next to "215 mL in all."); a long noun beside longer words goes on two lines.
  */
 export function dayRowLayout(name: RichLabel, body: string, width: number, fontScale: number) {
   const { empty, count, noun, detail = "" } = dayRowParts(name, body), inner = rowInner(width), full = fontScale >= 2;
   const words = full ? inner : inner - 56;
-  const counted = count ? Math.max(setWidth(count.length, 20, fontScale), setWidth((noun ?? "").length, 14, fontScale)) : empty ? setWidth(1, 20, fontScale) : 0;
-  const side = !full && counted > 0 && counted <= words * 0.35
+  const numbered = setWidth(count?.length ?? 1, 20, fontScale), oneLine = setWidth((noun ?? "").length, 14, fontScale);
+  const wide = Math.max(numbered, oneLine), beside = (taken: number) => words - 12 - taken >= setWidth(detail.length, 14, fontScale);
+  const counted = !count && !empty ? 0 : wide <= words * 0.35 || beside(wide) ? wide
+    : Math.max(numbered, setWidth(twoLines(noun ?? ""), 14, fontScale));
+  const side = !full && counted > 0 && (counted <= words * 0.35 || beside(counted))
     && words - 12 - counted >= Math.max(setWidth(longestWord(name), 17, fontScale), setWidth(longestWord(detail), 14, fontScale));
   const text = side ? words - 12 - counted : words;
   return { full, side, rooms: { name: text, detail: text, count: side ? counted : words },
@@ -188,7 +197,7 @@ export function dayRowLayout(name: RichLabel, body: string, width: number, fontS
 /** One kind of the day: its glyph, its name, the line's words under it, and its count at the right. Read as one sentence. */
 function DayRow({ name, body, sources }: { name: RichLabel; body: string; sources?: WebSource[] }) {
   const c = useColors(), open = useOpenLink(), { fontScale, width } = useWindowDimensions();
-  const { empty, count, noun, detail } = dayRowParts(name, body), { full, side, limits } = dayRowLayout(name, body, width, fontScale);
+  const { empty, count, noun, detail } = dayRowParts(name, body), { full, side, rooms, limits } = dayRowLayout(name, body, width, fontScale);
   const parts = answerParts(body, sources, { allowBareLinks: false });
   const linked = parts.filter((part) => part.url);
   const words = detail ? answerParts(detail, sources, { allowBareLinks: false }).map((part, index) => part.url
@@ -214,7 +223,7 @@ function DayRow({ name, body, sources }: { name: RichLabel; body: string; source
       {!!words && <Copy kind="small" tone={quiet} limit={limits.detail}>{words}</Copy>}
     </View>
     {/* Under the words, "Nothing logged" already says it: no dash on a line of its own. */}
-    {(count || (empty && side)) && <View style={side ? { alignItems: "flex-end" }
+    {(count || (empty && side)) && <View style={side ? { alignItems: "flex-end", maxWidth: rooms.count }
       : { flexBasis: "100%", paddingStart: full ? 0 : 56, flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 6 }}>
       <Text key={fontScale} maxFontSizeMultiplier={limits.count} style={{ fontFamily: empty ? fonts.medium : fonts.semibold, fontSize: 20, lineHeight: 26, fontVariant: ["tabular-nums"], color: empty ? c.muted : c.text }}>
         {empty ? "–" : count}

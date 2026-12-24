@@ -267,7 +267,7 @@ function AskChat({ back }: { back: boolean }) {
             accessibilityLabel={focused ? `Ask about ${focusName}` : "Your question"}
             value={turn ? "" : question}
             onChangeText={chat.setQuestion}
-            placeholder={available ? fontScale >= 1.5 ? "Question" : focused ? `Ask about ${focusName}…` : "Ask about your saved entries…"
+            placeholder={available ? fontScale >= 2.5 ? "Ask" : fontScale >= 1.5 ? "Question" : focused ? `Ask about ${focusName}…` : "Ask about your saved entries…"
               : unavailablePlaceholder(fontScale)}
             placeholderTextColor={c.muted}
             selectionColor={c.accentText}
