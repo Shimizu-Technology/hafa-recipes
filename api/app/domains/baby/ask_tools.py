@@ -1,6 +1,8 @@
 """What Ask's model may read. Read-only, argument-checked, and scoped on the server for every round."""
 
+import asyncio
 import json
+import logging
 import re
 from datetime import date, timedelta
 from typing import Literal, NamedTuple
@@ -59,6 +61,9 @@ from app.domains.baby.stats import (
     last_days,
     rolling_24h,
 )
+
+logger = logging.getLogger(__name__)
+TODAY_READ_SECONDS = 5  # The answer is written; the lines aren't worth a long wait.
 
 NOT_AVAILABLE = "not_available_for_this_question"
 NOT_THIS_CHILD = "only_the_chosen_child"
@@ -462,18 +467,31 @@ class AskTools:
         """Today, when the model named it from context_pack alone: read as day_log reads it, for the app's lines only.
         The same permission, child and counts as the tool, and nothing of it reaches the model or its citations."""
         from app.db.database import AsyncSessionLocal
+        from app.domains.baby.provider import ContextChanged
 
         today = now().astimezone(self.zone).date().isoformat()
         if summary_day != today or any(read["date"] == today for read in getattr(self, "days", ())):
             return
         kept = {name: dict(getattr(self, name)) for name in ("citable", "displays", "logged", "notes", "feeding_details")}
-        texts = list(self.read_texts)
-        async with AsyncSessionLocal() as db:
-            owner = await self.scope(db)
-            await self.call(db, owner, {"name": "day_log", "arguments": json.dumps({"date": today, "child_id": None})})
-        for name, value in kept.items():
-            setattr(self, name, value)
-        self.read_texts = texts
+        texts, days = list(self.read_texts), list(getattr(self, "days", ()))
+        access_changed = False
+        try:
+            async with asyncio.timeout(TODAY_READ_SECONDS), AsyncSessionLocal() as db:
+                try:
+                    owner = await self.scope(db)
+                except (HTTPException, ContextChanged):
+                    access_changed = True  # Consent or access changed while answering: discarded, as the gate does.
+                    raise
+                await self.call(db, owner, {"name": "day_log", "arguments": json.dumps({"date": today, "child_id": None})})
+        except Exception as failure:  # A failed read leaves the model's answer, without the lines.
+            if access_changed:
+                raise
+            self.days = days
+            logger.warning("baby_ask_today_read_failed", extra={"error": type(failure).__name__})
+        finally:
+            for name, value in kept.items():
+                setattr(self, name, value)
+            self.read_texts = texts
 
     async def call(self, db, owner, call):
         if self.focus.source_id and call.get("name") not in {"open_entry", "research_trusted"}:

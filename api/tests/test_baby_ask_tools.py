@@ -952,7 +952,7 @@ async def test_the_last_24_hours_the_model_names_are_listed_from_what_care_stats
     assert again["message"] == draft and "Feeds" not in json.dumps(again)
 
 
-async def ask_about_today(baby_api, stub, monkeypatch, draft, logs):  # noqa: F811
+async def ask_about_today(baby_api, stub, monkeypatch, draft, logs, *, expect_ok=True):  # noqa: F811
     """The model names today from context_pack alone; the server reads today as day_log does. The clock is 10 AM."""
     from tests.test_baby_care_kinds import allow_new_kinds
 
@@ -967,6 +967,8 @@ async def ask_about_today(baby_api, stub, monkeypatch, draft, logs):  # noqa: F8
     stub.replies = [answered(draft, summary_day=today.isoformat())]
     body = {"request_id": str(uuid4()), "message": "What's going on with Juniper", "ask_v2": True}
     reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
+    if not expect_ok:
+        return reply
     assert reply.status_code == 200, reply.text
     return reply.json()
 
@@ -998,3 +1000,84 @@ async def test_todays_latest_feed_is_not_one_logged_for_later(baby_api, stub, mo
     ])
     assert "- **Feeds**: 1 formula bottle, 60 mL in all.\n" in reply["rich_message"]
     assert "- **Latest**: 60 mL bottle at 9:00 AM.\n" in reply["rich_message"] and "8:00 PM" not in reply["rich_message"]
+
+
+TODAY_DRAFT = "Juniper had 1 formula bottle so far today, 60 mL in all. She seemed settled after it."
+ONE_BOTTLE = [("feeding", "09:00", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"})]
+
+
+@pytest.mark.parametrize("failure", ["database", "server", "timeout"])
+async def test_a_failed_read_of_today_keeps_the_models_answer(baby_api, stub, monkeypatch, failure):  # noqa: F811
+    # The read runs after the model has answered: if it fails, the answer is published as the model wrote it.
+    from fastapi import HTTPException
+    from sqlalchemy.exc import OperationalError
+
+    if failure == "timeout":
+        monkeypatch.setattr(ask_tools, "TODAY_READ_SECONDS", 0)
+    else:
+        error = OperationalError("SELECT", {}, Exception("gone")) if failure == "database" else HTTPException(500)
+
+        async def failing(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(ask_tools, "remember_day", failing)
+    reply = await ask_about_today(baby_api, stub, monkeypatch, TODAY_DRAFT, ONE_BOTTLE)
+    assert reply["message"] == TODAY_DRAFT and "Feeds" not in json.dumps(reply)
+    assert not reply["citations"]
+
+
+async def test_a_failed_read_of_today_leaves_nothing_behind(monkeypatch):
+    # The kept copies come back however the read ends, and a half-made day is dropped.
+    from app.db import database
+
+    class Session:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(database, "AsyncSessionLocal", Session)
+    monkeypatch.setattr(ask_tools, "now", lambda: datetime(2031, 3, 4, 10, tzinfo=GUAM))
+    tools = SimpleNamespace(zone=GUAM, citable={"a": 1}, displays={"a": "x"}, logged={}, notes={}, feeding_details={},
+                            read_texts=["seen"], days=[])
+
+    async def scope(db):
+        return "owner"
+
+    async def call(db, owner, request):
+        tools.citable["today"], tools.read_texts = 2, ["read", "today"]
+        tools.days.append({"date": "2031-03-04"})
+        raise RuntimeError("cut off")
+
+    tools.scope, tools.call = scope, call
+    await AskTools.read_named_today(tools, "2031-03-04")
+    assert tools.citable == {"a": 1} and tools.read_texts == ["seen"] and tools.days == []
+
+
+@pytest.mark.parametrize("how", ["during_the_read", "and_the_read_fails"])
+async def test_withdrawing_while_today_is_read_discards_the_answer(baby_api, stub, monkeypatch, how):  # noqa: F811
+    # The read's own access check refuses; if the read fails first, the save-time consent check in chat.py does.
+    from sqlalchemy import func, select
+
+    from app.domains.baby.models import BabyMessage
+
+    real = AskTools.scope
+
+    async def withdrawing(self, db):
+        await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": False})
+        if how == "and_the_read_fails":
+            raise RuntimeError("cut off")
+        return await real(self, db)
+
+    real_read = AskTools.read_named_today
+
+    async def late_read(self, summary_day):
+        self.scope = withdrawing.__get__(self)
+        return await real_read(self, summary_day)
+
+    monkeypatch.setattr(AskTools, "read_named_today", late_read)
+    reply = await ask_about_today(baby_api, stub, monkeypatch, TODAY_DRAFT, ONE_BOTTLE, expect_ok=False)
+    assert reply.status_code == 403, reply.text
+    async with baby_api.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(BabyMessage).where(BabyMessage.role == "assistant")) == 0
