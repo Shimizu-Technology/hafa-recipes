@@ -1420,7 +1420,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                     # Search privacy uses the original scoped turns, even when model history has less room.
                     history=[text for item in reversed(safe_rows) if is_trusted_history_message(item)
                              and (text := (item.content or {}).get("message", "")) != body.message],
-                    child_names=pack_child_names, focus=child_focus, permissions=permissions,
+                    child_names=pack_child_names, focus=child_focus, permissions=permissions, layout_names=names,
                 )
                 focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (
                     {"kind": "day", "date": focus_day} if focus_day else None

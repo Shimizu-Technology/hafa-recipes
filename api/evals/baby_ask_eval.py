@@ -328,15 +328,25 @@ def score_case(case: dict[str, Any], answer: Any, tools: WorldTools) -> dict[str
 
 
 def laid_out(rich, refs=()):
-    """Blocks as the app renders them (answerBlocks): rows not split by a blank line are one paragraph, each bullet its
-    own item. At least two blocks, and none of three or more sentences, counted as ask_layout counts them."""
+    """Blocks as the app renders them (answerBlocks): a blank line, or a change between prose rows and bullets, starts a
+    new block; prose rows in one block are one paragraph, each bullet its own item. At least two blocks, and none of
+    three or more sentences, counted as ask_layout counts them."""
     from app.domains.baby.ask_format import parse_rich_answer
     from app.domains.baby.ask_layout import sentences
 
     if not rich or not parse_rich_answer(rich, set(refs)):
         return False
-    blocks = [block.split("\n") for block in rich.split("\n\n") if block.strip()]
-    pieces = [piece for rows in blocks for piece in (rows if all(row.startswith("- ") for row in rows) else [" ".join(rows)])]
+    blocks, current = [], None
+    for row in rich.split("\n"):
+        if not row:
+            current = None
+            continue
+        bullets = row.startswith("- ")
+        if current is None or current[0] != bullets:
+            current = (bullets, [])
+            blocks.append(current)
+        current[1].append(row)
+    pieces = [piece for bullets, rows in blocks for piece in (rows if bullets else [" ".join(rows)])]
     return len(blocks) >= 2 and all(len(sentences(piece.removeprefix("- "))) < 3 for piece in pieces)
 
 

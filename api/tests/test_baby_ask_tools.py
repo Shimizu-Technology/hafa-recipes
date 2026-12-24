@@ -905,7 +905,7 @@ async def test_a_day_the_model_names_is_listed_from_what_day_log_counted(baby_ap
     reply = await baby_api.client.post("/api/v1/baby/chat", headers=rich, json=body)
     assert reply.status_code == 200, reply.text
     lines = ("Here's how Juniper's day went on November 4.\n\n"
-             "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing.\n"
+             "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing in 1 breastfeed.\n"
              "- **Diapers**: 1 change, pee and poo.\n\n"
              "Nothing else was logged.\n\nThis only reflects what’s logged in the app.")
     assert reply.json()["rich_message"] == lines  # Sleep is left out: this family never logged one.
@@ -940,7 +940,7 @@ async def test_the_last_24_hours_the_model_names_are_listed_from_what_care_stats
     reply = (await baby_api.client.post("/api/v1/baby/chat", headers=rich, json=body)).json()
     assert reply["rich_message"] == (
         "Here are Juniper's last 24 hours.\n\n"
-        "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing.\n"
+        "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing in 1 breastfeed.\n"
         "- **Diapers**: 1 change, pee and poo.\n\n"
         "The bottle at 6 PM came back up with mucus.\n\nThis only reflects what’s logged in the app."
     )
@@ -986,7 +986,7 @@ async def test_today_from_context_alone_lists_every_logged_kind_and_only_those(b
     ])
     assert reply["rich_message"] == (
         "Here's Juniper's day so far today.\n\n"
-        "- **Feeds**: 3 feeds, 60 mL in 1 formula bottle and 10 minutes nursing, 1 with no end time.\n"
+        "- **Feeds**: 3 feeds, 60 mL in 1 formula bottle and 10 minutes nursing in 2 breastfeeds, 1 with no end time.\n"
         "- **Spit-up**: 1 spit-up.\n"
         "- **Latest**: Right breast for 10 minutes at 9:00 AM.\n\nThis only reflects what’s logged in the app."
     )
@@ -1040,8 +1040,9 @@ async def test_a_failed_read_of_today_leaves_nothing_behind(monkeypatch):
 
     monkeypatch.setattr(database, "AsyncSessionLocal", Session)
     monkeypatch.setattr(ask_tools, "now", lambda: datetime(2031, 3, 4, 10, tzinfo=GUAM))
+    tracked = {"records": {"a": 1}}
     tools = SimpleNamespace(zone=GUAM, citable={"a": 1}, displays={"a": "x"}, logged={}, notes={}, feeding_details={},
-                            read_texts=["seen"], days=[])
+                            read_texts=["seen"], days=[], tracked=tracked)
 
     async def scope(db):
         return "owner"
@@ -1049,11 +1050,13 @@ async def test_a_failed_read_of_today_leaves_nothing_behind(monkeypatch):
     async def call(db, owner, request):
         tools.citable["today"], tools.read_texts = 2, ["read", "today"]
         tools.days.append({"date": "2031-03-04"})
+        tools.tracked["records"]["today"] = 2
         raise RuntimeError("cut off")
 
     tools.scope, tools.call = scope, call
     await AskTools.read_named_today(tools, "2031-03-04")
     assert tools.citable == {"a": 1} and tools.read_texts == ["seen"] and tools.days == []
+    assert tools.tracked is tracked and tracked == {"records": {"a": 1}}  # Review: the save-time check never sees it.
 
 
 @pytest.mark.parametrize("how", ["during_the_read", "and_the_read_fails"])
@@ -1130,3 +1133,39 @@ async def test_the_other_childs_read_is_refused_and_never_listed(baby_api, stub,
     assert "90 mL" not in json.dumps(reply.json())  # Rowan's bottle.
     refused = [item for item in stub.sent if "only_the_chosen_child" in json.dumps(item)]
     assert refused, "Rowan's read was refused"
+
+
+@pytest.mark.parametrize(("question", "draft"), [
+    ("How was Rowan's day on November 4?", "She had 1 formula bottle on November 4, 60 mL."),  # The question names him.
+    ("How was the day on November 4?", "Rowan had 1 formula bottle on November 4, 60 mL."),  # The draft does.
+])
+async def test_a_sibling_named_with_one_child_selected_lists_nothing(baby_api, stub, question, draft):  # noqa: F811
+    # Review: tools.child_names holds only the selected child; the layout's guard sees every child she may see.
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    juniper = await add_child(baby_api, HEADERS, "Juniper")
+    await add_child(baby_api, HEADERS, "Rowan")
+    await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=juniper, occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"})
+    stub.replies = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": None})), answered(draft, summary_day=TODAY)]
+    body = {"request_id": str(uuid4()), "message": question, "ask_v2": True, "child_id": juniper}
+    reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["message"] == draft and "Feeds" not in json.dumps(reply.json())
+    assert "Rowan" not in json.dumps(stub.sent[0]["input"])  # The guard's names never reach the model.
+
+
+async def test_a_feed_logged_between_the_two_reads_drops_the_latest_line(baby_api, stub, monkeypatch):  # noqa: F811
+    # Review: Feeds comes from care_stats and Latest from the day's rows. When they disagree, Latest is left out.
+    real = ask_tools.care_stats
+
+    async def one_more(*args, **kwargs):
+        stats = await real(*args, **kwargs)
+        stats["feeding"]["count"] += 1
+        return stats
+
+    monkeypatch.setattr(ask_tools, "care_stats", one_more)
+    reply = await ask_about_today(baby_api, stub, monkeypatch, "Here's her day.", [
+        ("feeding", "09:00", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+    ])
+    assert "- **Feeds**: " in reply["rich_message"] and "**Latest**" not in reply["rich_message"]

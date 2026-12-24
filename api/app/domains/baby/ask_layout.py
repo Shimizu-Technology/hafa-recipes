@@ -37,8 +37,8 @@ THEN = re.compile(r"^Then\b")  # A next step joins one step before it, so a list
 # A model sentence the app's lines already say: every word plain counting language. One other word keeps it.
 COUNTING = frozenset("""
 she her he him his they them their baby had has have was were is are logged recorded totaling totalling totaled total including
-included and also too or with no none nothing in all of for at on the a an about under over longest stretch across there to
-added adding up came app log logs entries entry shows still now both side sides been yet times
+included and also too or with no none nothing in all of for at on the a an about longest stretch across there to from
+added adding came app log logs entries entry shows still now both side sides been yet times
 ml oz milliliter milliliters millilitre millilitres ounce ounces minute minutes min mins hour hours hr hrs am pm
 """.split())
 # Which line a care word is about. A clause with none of them is about the one before it.
@@ -54,8 +54,25 @@ CONTENT = {word: tuple(alternatives.split("|")) for words, alternatives in (
     ("bottle bottles", "bottle"), ("formula", "formula"), ("milk", "milk"), ("breast-milk breastmilk", "breast milk"),
     ("breast", "breast"), ("breastfeed breastfeeds breastfeeding nursing nursed", "breast|nursing"),
     ("left", "left"), ("right", "right"), ("pee pees wee wet", "pee"), ("poo poos poop poops dirty", "poo"), ("dry", "dry"),
-    ("vomit vomits", "vomit"),
+    ("vomit vomits", "vomit"), ("asleep", "asleep"), ("side sides", "side"),
 ) for word in words.split()}
+# Whole amounts and durations, read the same way on both sides: "3 hours" is not "3 hours 5 minutes".
+QUANTITY = re.compile(
+    r"(?P<under>under )?(?:(?P<h>[0-9]+(?:\.[0-9]+)?) ?(?:hours?|hrs?)\b(?: (?:and )?(?P<hm>[0-9]+(?:\.[0-9]+)?) ?"
+    r"(?:minutes?|mins?)\b)?|(?P<m>[0-9]+(?:\.[0-9]+)?) ?(?:minutes?|mins?)\b|(?P<v>[0-9]+(?:\.[0-9]+)?) ?(?P<unit>ml|oz)\b)"
+)
+UNIT_WORDS = frozenset("ml oz milliliter milliliters millilitre millilitres ounce ounces minute minutes min mins hour hours "
+                       "hr hrs".split())
+# The thing a count counts, as the lines name it: "5 bottles" must be "5 ... bottles" in the line.
+NOUNS = {word: noun for words, noun in (
+    ("feed feeds feeding feedings", "feed"), ("bottle bottles", "bottle"), ("breastfeed breastfeeds nursing", "breastfeed"),
+    ("diaper diapers nappy nappies change changes", "change"), ("pee pees wee wet", "pee"),
+    ("poo poos poop poops dirty", "poo"), ("dry", "dry"), ("sleep sleeps nap naps", "sleep"),
+    ("spit-up spit-ups", "spit-up"), ("vomit vomits", "vomit"),
+) for word in words.split()}
+# An opening that only introduces: "Here's what's going on with Juniper today."
+INTRODUCING = frozenset("""here here's heres this is was what what's whats how how's hows going on with went goes go look
+quick a an the at her his their she he day days summary recap overview update of for it it's its let's take""".split())
 LABEL_KINDS = {"Feeds": "feeding", "Latest": "feeding", "Diapers": "diaper", "Sleep": "sleep", "Spit-up": "spit_up"}
 MONTHS = "january february march april may june july august september october november december".split()
 WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
@@ -64,6 +81,8 @@ ABSENT = frozenset("no none nothing zero 0".split())
 AMOUNT = re.compile(r"(?<![0-9.,])([0-9][0-9,]*(?:\.[0-9]+)?) ?(ml|oz|min(?:ute)?s?|h(?:ou)?rs?)\b")
 CLAUSE = re.compile(r"[,:](?![0-9])|[;()]|\b(?:and|but|while|plus)\b")
 NUMBER_WORDS = frozenset("zero one two three four five six seven eight nine ten eleven twelve".split())
+NUMBER_WORDS_VALUE = {word: str(value) for value, word in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve".split())}
 ALL_KIND_WORDS = frozenset().union(*KIND_WORDS.values())
 TIME = re.compile(r"\b(?P<hour>[0-9]{1,2})(?::(?P<minute>[0-9]{2}))?(?: ?(?P<half>[ap])m\b|(?<=:[0-9]{2}))")
 WORDS = re.compile(r"[0-9][0-9.,:]*(?:st|nd|rd|th)?|[^\W\d_]+(?:[-'’][^\W\d_]+)*")
@@ -187,7 +206,9 @@ def feeds_line(feeding, shows):
     if breast == count:
         return f"{plural(count, 'breastfeed')}{', ' + nursed + ' nursing' if nursed else ''}{ending}."
     parts = [f"{milk} in {plural(bottles, contents + 'bottle')}" if milk else plural(bottles, contents + "bottle")] if bottles else []
-    if nursed:
+    if nursed and breast:
+        parts.append(f"{nursed} nursing in {plural(breast, 'breastfeed')}")
+    elif nursed:
         parts.append(f"{nursed} nursing")
     elif breast:
         parts.append(plural(breast, "breastfeed"))
@@ -399,29 +420,71 @@ def clock_minutes(match):
     return (hour % 12 + (12 if half == "p" else 0) if half else hour) * 60 + minute
 
 
-def says_only(clause, kinds, lines):
-    """Whether every amount, time, "since" and absence in the clause is in the line for its own kind."""
+def quantities(text):
+    """Each amount ("ml"/"oz") and duration in minutes ("min", or "under" for "under 1 minute"), and the text without them."""
+    found = []
+    for match in QUANTITY.finditer(text):
+        if match["unit"]:
+            found.append((match["unit"], float(match["v"])))
+        else:
+            value = float(match["h"]) * 60 + float(match["hm"] or 0) if match["h"] else float(match["m"])
+            found.append(("under" if match["under"] else "min", round(value, 1)))
+    return found, QUANTITY.sub(" ", text)
+
+
+def counts(text):
+    """(count, what it counts or None) for each number left in the text."""
+    words = WORDS.findall(text)
+    found = []
+    for index, word in enumerate(words):
+        count = NUMBER_WORDS_VALUE.get(word, word if word.isdigit() else None)
+        if count is not None and count != "0":
+            noun = next((NOUNS[after] for after in words[index + 1:index + 4] if after in NOUNS), None)
+            found.append((count, noun))
+    return found
+
+
+def says_only(clause, kinds, lines, strict=False):
+    """Whether one line of the clause's own kind says all of it: every amount, time, care detail and, in a sentence with an
+    amount or time (strict), every count. Two lines together never do: the Feeds line's bottles and the Latest line's
+    breastfeed time are not "a bottle at 11:43 AM"."""
+    clause = re.sub(r"(?<=[0-9]),(?=[0-9]{3}\b)", "", clause)
+    said, rest = quantities(clause)
+    if UNIT_WORDS & set(WORDS.findall(rest)):
+        return False  # "over an ounce", "half an hour", "two hours": an amount it can't compare.
     if not kinds:  # "Nothing was logged": only when every line says so.
         absent = ABSENT & set(WORDS.findall(clause))
         empty = all(kind_lines == ["nothing logged."] for kind_lines in lines.values())
-        return not (AMOUNT.search(clause) or TIME.search(clause) or absent and not empty)
+        return not (said or TIME.search(clause) or absent and not empty)
     if any(kind not in lines for kind in kinds):
         return False  # A kind the lines leave out: nothing to check it against.
-    shown = " ".join(line for kind in kinds for line in lines[kind])
-    for number, unit in AMOUNT.findall(clause):
-        stem = "minute" if unit.startswith("min") else "hour" if unit.startswith("h") else unit
-        if not re.search(rf"\b{re.escape(number.replace(',', ''))} {stem}", shown):
-            return False  # "One bottle was 60 mL" when the line has only the day's total.
-    for word in WORDS.findall(clause):
-        if word in CONTENT and not any(re.search(rf"\b{alternative}", shown) for alternative in CONTENT[word]):
-            return False  # "Three were formula" when the line has only the bottles' total.
-    times = {clock_minutes(match) for match in TIME.finditer(shown)}
-    if any(clock_minutes(match) not in times for match in TIME.finditer(clause)):
-        return False  # A time this kind's line doesn't show.
+    if said and "asleep" in clause:
+        return False  # How long she has been asleep is in no line.
     if "since" in clause and (kinds != {"sleep"} or re.search(r"\bsince (?!" + TIME.pattern + ")", clause)):
         return False  # Only the sleep line's own "asleep since 1:40 PM".
     # "No wet diapers" says what "3 changes, 3 poo" never does. Only a line that is "Nothing logged" says none.
-    return not (ABSENT & set(WORDS.findall(clause))) or all(lines[kind] == ["nothing logged."] for kind in kinds)
+    if ABSENT & set(WORDS.findall(clause)) and not all(lines[kind] == ["nothing logged."] for kind in kinds):
+        return False
+    details = [word for word in WORDS.findall(clause) if word in CONTENT]
+    times = [clock_minutes(match) for match in TIME.finditer(clause)]
+    numbers = counts(TIME.sub(" ", rest)) if strict else []
+    return any(line_says(line, said, details, times, numbers) for kind in kinds for line in lines[kind])
+
+
+def line_says(line, said, details, times, numbers):
+    shown, rest = quantities(line)
+    rest = TIME.sub(" ", rest)
+    return (all(quantity in shown for quantity in said)  # "3 hours" is not "3 hours 5 minutes"; "60 mL" not "140 mL".
+            and all(any(re.search(rf"\b{alternative}", line) for alternative in CONTENT[word]) for word in details)
+            and all(time in {clock_minutes(match) for match in TIME.finditer(line)} for time in times)
+            # Beside an amount or time a count is a fact: "One bottle was 420 mL", "38 minutes at one feeding".
+            and all(noun and re.search(rf"\b{count}\s+(?:[a-z-]+\s+){{0,2}}{noun}", rest) for count, noun in numbers))
+
+
+def introduces_only(unit, read, days):
+    """An opening that says nothing: "Here's what's going on with Juniper today." The app's own lead says it."""
+    words = {re.sub(r"['’]s$", "", word) for word in WORDS.findall(unit.lower().replace("’", "'"))}
+    return bool(words) and words <= INTRODUCING | days | set(read["name"].lower().split()) | {"last", "past", "24", "hours"}
 
 
 def only_counts(unit, read, facts=None):
@@ -433,6 +496,9 @@ def only_counts(unit, read, facts=None):
     text = re.sub(r"\[S[0-9]+\]", " ", LABEL_MARKUP.sub(r"\1: ", STEP_LABEL.sub("", unit.removeprefix("- ")))).lower()
     text = re.sub(r"\bspit (?=ups?\b)", "spit-", re.sub(r"\b([ap])\.m\.?", r"\1m", text))
     text = re.sub(r"\bright now\b", "now", text)  # Not the right side.
+    text = re.sub(r"\badd(?:ed|ing|s)? up\b", "added", text)
+    if "sleep" in lines:  # "over 5 sleeps", as the sleep line says it; any other "over" is a comparison.
+        text = re.sub(r"\bover (?=[0-9]+ (?:sleeps?|naps?)\b)", "", text) if " over " in " ".join(lines["sleep"]) else text
     if re.search(r"[0-9]/[0-9]", text):
         return False  # "3/3": a date it can't read.
     for match in DATE.finditer(text):
@@ -443,13 +509,14 @@ def only_counts(unit, read, facts=None):
         text = re.sub(r"\b(?:in )?(?:the )?(?:last|past) 24 hours\b", " ", text)  # The lead's own range.
     elif read["latest"] and read["date"] == read["today"]:
         known |= {"latest", "last"}  # Today's lines have the latest feed.
+    strict = bool(quantities(re.sub(r"(?<=[0-9]),(?=[0-9]{3}\b)", "", text))[0] or TIME.search(text))
     kinds = set()
     for clause in CLAUSE.split(text):
-        words = [re.sub(r"['’]s$", "", word) for word in WORDS.findall(clause)]
+        words = [re.sub(r"['’]s$", "", word) for word in WORDS.findall(QUANTITY.sub(" 0 ", clause))]
         if any(not (word in known or word in ALL_KIND_WORDS or word == "since" or NUMBER.fullmatch(word)) for word in words):
             return False
         named = {kind for kind, names in KIND_WORDS.items() if names & set(words)} or kinds
-        if not says_only(clause, named, lines):
+        if not says_only(clause, named, lines, strict):
             return False
         kinds = named
     return bool(WORDS.search(text))
@@ -464,12 +531,20 @@ def without_repeats(text, read):
         elif row:
             units.extend(sentence for sentence in sentences(row) if not is_caveat(sentence))
     facts = app_facts(read)
-    dropped = [only_counts(unit, read, facts) for unit in units]
+    dropped = [only_counts(unit, read, facts) or (not index and introduces_only(unit, read, facts[1]))
+               for index, unit in enumerate(units)]
     for index, unit in enumerate(units):
         if index and dropped[index - 1] and not dropped[index] and POINTS_BACK.match(unit) and ADVICE.search(unit):
             dropped[index - 1] = False
-    kept = [unit for unit, gone in zip(units, dropped, strict=True) if not gone]
+    listed = {label for label, _ in day_lines(read)}
+    kept = [unlabeled(unit, listed) for unit, gone in zip(units, dropped, strict=True) if not gone]
     return kept, bool(units) and not dropped[0]
+
+
+def unlabeled(unit, listed):
+    """A kept bullet keeps its words, not a label the app already lists: never two Feeds lines."""
+    match = LABEL_MARKUP.match(unit.removeprefix("- ")) if unit.startswith("- ") else None
+    return f"- {unit[2 + match.end():]}" if match and match[1] in listed else unit
 
 
 def is_caveat(sentence):

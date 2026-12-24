@@ -992,6 +992,10 @@ async def test_research_reports_rejections_before_search(prompt, arguments, stat
     ("Here's the note.\n\nDr. Rivera wanted to see her again in 2 weeks. The note also says to keep feeding on demand.",
      (), True),
     ("One. Two. Three.\n\nFour.", (), False),
+    # A paragraph followed directly by a list is two blocks in the app.
+    ("Here's what to pack.\n- A charger.\n- A folder.", (), True),
+    ("- A charger.\n- A folder.\nThat's all.", (), True),
+    ("One. Two. Three.\n- A charger.", (), False),
 ])
 def test_the_layout_scorer_counts_blocks_as_the_app_renders_them(rich, refs, ok):
     assert evaluation.laid_out(rich, refs) is ok

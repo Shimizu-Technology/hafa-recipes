@@ -1,6 +1,7 @@
 """What Ask's model may read. Read-only, argument-checked, and scoped on the server for every round."""
 
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -429,7 +430,7 @@ class AskTools:
 
     def __init__(self, *, user_id, client, personal_space_id, family, generation, zone, tracked, child_id=None,
                  check=None, provider=None, question="", focus_id=None, history=(), child_names=(), focus=UNSCOPED,
-                 permissions=None):
+                 permissions=None, layout_names=()):
         self.user_id, self.client, self.personal_space_id = user_id, client, personal_space_id
         # Settled from her request before the first round. Nothing the model or a stored entry says can change it.
         self.focus = focus
@@ -437,6 +438,9 @@ class AskTools:
         self.child_id, self.check = child_id, check
         self.question, self.focus_id = question, focus_id
         self.child_names = tuple(child_names)
+        # Every child this reader may see, only for the layout's check that no other child is named. Never offered to
+        # a tool, the prompt or general_reads.
+        self.layout_names = tuple(layout_names)
         self.permissions = permissions_for(question) if permissions is None else set(permissions)
         self.permissions.update(general_reads(question, self.child_names, self.permissions))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
@@ -482,6 +486,7 @@ class AskTools:
             return
         kept = {name: dict(getattr(self, name)) for name in ("citable", "displays", "logged", "notes", "feeding_details")}
         texts, days = list(self.read_texts), list(getattr(self, "days", ()))
+        tracked = copy.deepcopy(self.tracked)  # The save-time check reads it: a read thrown away leaves no trace there.
         access_changed = False
         try:
             async with asyncio.timeout(TODAY_READ_SECONDS), AsyncSessionLocal() as db:
@@ -495,6 +500,9 @@ class AskTools:
             if access_changed:
                 raise
             self.days = days
+            if tracked is not None:
+                self.tracked.clear()
+                self.tracked.update(tracked)
             logger.warning("baby_ask_today_read_failed", extra={"error": type(failure).__name__})
         finally:
             for name, value in kept.items():
@@ -1002,9 +1010,11 @@ async def day_log(tools, db, owner, arguments):
         tools.tracked["records"].setdefault(key, stamp)
     if stats and child and len(rows) <= DAY_LIMIT:
         # As stats.last_feed: nothing logged for later today, ties broken the same way.
-        feeds = [row for row in rows if row.kind == "feeding" and isinstance(row.data, dict) and row.occurred_at <= at]
+        feeds = [row for row in rows if row.kind == "feeding" and row.occurred_at <= at]
         last = max(feeds, key=lambda row: (row.occurred_at, row.id), default=None)
-        latest = last and {**last.data, "at": last.occurred_at.astimezone(tools.zone).isoformat()}
+        latest = last and isinstance(last.data, dict) and {**last.data, "at": last.occurred_at.astimezone(tools.zone).isoformat()}
+        if len(feeds) != stats["feeding"]["count"]:
+            latest = None  # A feed logged or removed between the two reads: the Latest line could disagree with Feeds.
         await remember_day(tools, db, owner, child, arguments.date, at, day_totals(stats),
                            [item["started_at"] for item in stats["sleep"]["open"]], latest or None)
     return {
