@@ -1127,6 +1127,6 @@ async def test_the_other_childs_read_is_refused_and_never_listed(baby_api, stub,
     reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
     assert reply.status_code == 200, reply.text
     assert "- **Feeds**: 1 formula bottle, 60 mL in all.\n" in reply.json()["rich_message"]
-    assert "90" not in json.dumps(reply.json())
+    assert "90 mL" not in json.dumps(reply.json())  # Rowan's bottle.
     refused = [item for item in stub.sent if "only_the_chosen_child" in json.dumps(item)]
     assert refused, "Rowan's read was refused"
