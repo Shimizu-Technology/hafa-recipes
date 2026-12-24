@@ -923,6 +923,39 @@ async def test_a_day_the_model_names_is_listed_from_what_day_log_counted(baby_ap
     assert old["message"] == plain and "rich_message" not in old
 
 
+async def test_one_finished_day_from_care_stats_is_listed_as_day_log_lists_it(baby_api, stub):  # noqa: F811
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    child = await add_child(baby_api, HEADERS, "Juniper")
+    for at, data in (("00:05", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+                     ("23:55", {"method": "breast", "side": "right", "duration_minutes": 12})):
+        await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=child, occurred_at=f"{TODAY}T{at}:00+10:00", data=data)
+    await add(baby_api, HEADERS, kind="diaper", title="Diaper", child_id=child, occurred_at=f"{TODAY}T11:00:00+10:00",
+              data={"type": "both"})
+    # Just outside the day on either side: neither tool counts them.
+    for at in ("2026-11-03T23:59:00+10:00", "2026-11-05T00:00:00+10:00"):
+        await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=child, occurred_at=at,
+                  data={"method": "bottle", "amount": 90, "unit": "ml", "contents": "formula"})
+    rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
+
+    async def listed(call):
+        stub.replies = [tool_call(*call), answered("Juniper had 2 feeds and 1 diaper on November 4.", summary_day=TODAY)]
+        body = {"request_id": str(uuid4()), "message": "How was Juniper's day on November 4?", "ask_v2": True}
+        reply = await baby_api.client.post("/api/v1/baby/chat", headers=rich, json=body)
+        assert reply.status_code == 200, reply.text
+        return reply.json().get("rich_message")
+
+    day = await listed(("day_log", json.dumps({"date": TODAY, "child_id": None})))
+    assert day == ("Here's how Juniper's day went on November 4.\n\n"
+                   "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing in 1 breastfeed.\n"
+                   "- **Diapers**: 1 change, pee and poo.\n\nThis only reflects what’s logged in the app.")
+    one_day = {"range": "custom", "from_date": TODAY, "to_date": TODAY, "child_id": None}
+    assert await listed(("care_stats", json.dumps(one_day))) == day
+    # Two days are not one day: nothing is listed for either.
+    two_days = {**one_day, "from_date": "2026-11-03"}
+    assert "- **Feeds**" not in (await listed(("care_stats", json.dumps(two_days))) or "")
+
+
 async def test_the_last_24_hours_the_model_names_are_listed_from_what_care_stats_counted(baby_api, stub):  # noqa: F811
     await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
                                 json={"ai_consent": True, "acknowledge_ai_consent_version": 1})

@@ -271,6 +271,21 @@
    "name": "notes_plain_day",
    "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nThis only reflects what’s logged in the app.",
    "refs": []
+  },
+  {
+   "name": "notice_cant_tell",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n- The day before was 9 breastfeeds with no bottles, so the amounts can't be compared.\n\nIf this might be urgent, open Help or call 911.\n\nThis only reflects what’s logged in the app.",
+   "refs": []
+  },
+  {
+   "name": "notice_cant_tell_no_notes",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nIf this might be urgent, open Help or call 911.\n\nThis only reflects what’s logged in the app.",
+   "refs": []
+  },
+  {
+   "name": "notice_research_failed",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n- Grandma visited.\n\nI couldn't search trusted sources just now, so this comes from your entries.\n\nThis only reflects what’s logged in the app.",
+   "refs": []
   }
  ]
 }

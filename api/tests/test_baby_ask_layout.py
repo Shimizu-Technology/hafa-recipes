@@ -420,13 +420,19 @@ def test_the_schema_stays_strict_and_older_answers_still_parse():
     assert publish_draft(YESTERDAY_ASKED, old, yesterday_tools())["message"] == "Hi."
 
 
-def test_the_prompt_is_shorter_and_no_longer_rules_out_formula_lists():
+def test_the_prompt_asks_for_notes_and_one_comparison_and_keeps_mains_own_sentences():
     assert "without an introductory sentence or bullets" not in RICH_INSTRUCTIONS
     assert "skip emoji" not in RICH_INSTRUCTIONS
     assert "summary_day,day_notes}" in BASE_INSTRUCTIONS
     assert ("list in day_notes everything else in it, one short sentence each that makes sense alone" in BASE_INSTRUCTIONS
             and "or her own feelings back to her, in day_notes" in BASE_INSTRUCTIONS)
-    assert len(RICH_INSTRUCTIONS + BASE_INSTRUCTIONS) < 4670  # Main's two together.
+    # A comparison is one sentence about only what she asked; no total stands alone, hers or another day's.
+    assert "a comparison: one sentence about only what she asked, with just the numbers it needs" in BASE_INSTRUCTIONS
+    assert "Never put a total on its own, for that day or another" in BASE_INSTRUCTIONS
+    for main_sentence in ("When you are finished, reply only with a JSON object: ", "nothing is saved until she does",
+                          "though the parent may ask", "may be stated as what was logged, without judging them"):
+        assert main_sentence in BASE_INSTRUCTIONS
+    assert len(RICH_INSTRUCTIONS + BASE_INSTRUCTIONS) <= 4900  # Main's two were 4,670.
 
 
 @pytest.mark.parametrize(("ml", "oz", "text"), [
@@ -1099,12 +1105,31 @@ def test_a_sentence_that_sends_her_to_care_is_never_lost(sentence):
     draft = REPORTED_YESTERDAY.replace("\n\n", f" {sentence}\n\n")
     rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=["Grandma visited."]).published["rich_message"]
     assert rich.endswith(f"- Grandma visited.\n- {sentence}\n\n{CAVEAT}"), rich
-    # A note that sends her to care covers it.
+    # A note that gives advice to seek the same kinds of help covers it.
     covered = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03",
-                     day_notes=["If you're worried, call her nurse line."]).published["rich_message"]
+                     day_notes=["If you're worried, call her nurse line, or 911 in an emergency."]).published["rich_message"]
     assert sentence not in covered and "call her nurse line" in covered
     # Nothing else of the message is kept.
     assert "Five diapers were logged" not in covered
+
+
+@pytest.mark.parametrize(("sentence", "note", "kept"), [
+    # A note naming a doctor for another reason gives no advice: the message's advice stays.
+    ("If she seems unwell, call her doctor.", "Her doctor's visit is on Friday.", True),
+    ("If she seems unwell, call her doctor.", "Dr. Rivera's office sent the visit summary.", True),
+    # Advice for another kind of help doesn't cover it either.
+    ("Call 911 if she is hard to wake.", "Ask her doctor about the mucus.", True),
+    ("If she seems unwell, call her doctor.", "If she turns blue, call 911.", True),
+    # Advice for the same kind of help does, whatever the verb.
+    ("If she seems unwell, call her doctor.", "Ask her pediatrician about the mucus.", False),
+    ("If she seems unwell, call her doctor.", "If you're concerned, her doctor can help.", False),
+    ("Call 911 if she is hard to wake.", "Go to the ER if her lips look blue.", False),
+])
+def test_a_note_covers_care_advice_only_by_giving_advice_for_that_help(sentence, note, kept):
+    draft = REPORTED_YESTERDAY.replace("\n\n", f" {sentence}\n\n")
+    rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=[note]).published["rich_message"]
+    assert f"- {ask_layout.note(note)}" in rich
+    assert (f"- {sentence}" in rich) is kept, rich
 
 
 def sourced_yesterday():
@@ -1162,10 +1187,16 @@ def test_a_note_the_checks_refuse_publishes_what_main_would(note):
     assert reply["message"] == REPORTED_YESTERDAY and note not in json.dumps(reply)
 
 
-def test_too_many_or_too_long_notes_list_nothing():
-    for notes in (["Grandma visited."] * 8 + ["She napped."], ["She napped " + "and napped " * 40 + "."]):
-        reply = answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03", day_notes=notes).published
-        assert reply["message"] == REPORTED_YESTERDAY
+def test_the_first_eight_notes_show_and_a_too_long_note_lists_nothing():
+    many = [f"She was calm after bottle {number}." for number in range(1, 11)]
+    draft = REPORTED_YESTERDAY.replace("\n\n", " If you're worried, call her doctor.\n\n")
+    rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=many).published["rich_message"]
+    # The first eight, then the keep rule's care advice: the ninth and tenth aren't shown.
+    shown = [row[2:] for row in rich.split("\n") if row.startswith("- ") and not row.startswith("- **")]
+    assert shown == [ask_layout.note(item) for item in many[:8]] + ["If you're worried, call her doctor."]
+    reply = answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03",
+                   day_notes=["She napped " + "and napped " * 40 + "."]).published
+    assert reply["message"] == REPORTED_YESTERDAY
     assert len(AnswerOutput(message="Hi.", day_notes=["a"] * 100).day_notes) == 100  # Only a runaway reply fails.
     with pytest.raises(ValueError):
         AnswerOutput(message="Hi.", day_notes=["a"] * 101)
@@ -1194,6 +1225,11 @@ def replies_for_the_app():
     cases += [(f"observation_{index}", YESTERDAY_ASKED, REPORTED_YESTERDAY.replace("\n\n", f" {observation}\n\n"),
                "2031-03-03", yesterday_tools, [observation]) for index, observation in enumerate(OBSERVATIONS[:4])]
     cases += [(f"notes_{name}", question, draft, day, tools, notes) for name, (question, draft, day, tools, notes) in NOTED.items()]
+    cases += [("notice_cant_tell", COMPARED, HEDGED, "2031-03-03", yesterday_tools,
+               ["The day before was 9 breastfeeds with no bottles, so the amounts can't be compared."]),
+              ("notice_cant_tell_no_notes", COMPARED, HEDGED, "2031-03-03", yesterday_tools, []),
+              ("notice_research_failed", YESTERDAY_ASKED, "She had 8 bottles yesterday.", "2031-03-03",
+               lambda: SimpleNamespace(**{**vars(yesterday_tools()), "research_failed": True}), ["Grandma visited."])]
     replies = []
     for name, question, draft, day, tools, *notes in cases:
         published = answer(question, draft, tools(), day, day_notes=notes[0] if notes else []).published
@@ -1345,11 +1381,58 @@ def test_a_name_with_rows_in_it_is_one_line_and_its_words_are_checked():  # Gemi
     assert "- **Feeds**" not in (reply.get("rich_message") or "")  # The lead with a dose in it fails the floor.
 
 
-def test_a_notice_after_the_answer_leaves_it_as_main_writes_it():  # Gemini low 10.
+COMPARED = "How did yesterday go? Did she eat less than the day before?"
+HEDGED = ("Yesterday, March 3, Juniper had 8 formula bottles totaling 215 mL. The day before had 9 breastfeeds, so I can't "
+          "compare the amounts.\n\n" + CAVEAT)
+LISTED = ("Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n"
+          "- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n")
+
+
+def test_the_cant_tell_notice_is_listed_before_the_caveat_with_its_help():
+    notes = ["The day before was 9 breastfeeds with no bottles, so the amounts can't be compared."]
+    reply = answer(COMPARED, HEDGED, yesterday_tools(), "2031-03-03", day_notes=notes).published
+    notice = ask_safety.CANT_ANSWER_LINE
+    assert reply["rich_message"] == f"{LISTED}- {notes[0]}\n\n{notice}\n\n{CAVEAT}"
+    assert reply["message"] == ask_layout.plain_of(reply["rich_message"], set())
+    assert reply["message"].endswith(f"{notes[0]}\n\n{notice}\n\n{CAVEAT}")
+    assert reply["help"] == ask_safety.CANT_ANSWER  # Open Help shows, as it did under main's paragraph.
+    plain = answer(COMPARED, HEDGED, yesterday_tools(), "2031-03-03", day_notes=notes, rich=False).published
+    assert "rich_message" not in plain and plain["message"] == reply["message"] and plain["help"] == ask_safety.CANT_ANSWER
+    # As before, with no day named the hint is after main's paragraph.
+    main = answer(COMPARED, HEDGED, yesterday_tools(), None).published
+    assert main["message"].endswith(notice) and main["help"] == ask_safety.CANT_ANSWER
+
+
+def test_a_note_that_hedges_lists_only_with_the_notice_already_shown():
+    hedge = ["I can't tell from the logs whether anything was off."]
+    # The message hedged too: the note may.
+    reply = answer(COMPARED, HEDGED, yesterday_tools(), "2031-03-03", day_notes=hedge).published
+    assert reply["rich_message"].endswith(f"- {hedge[0]}\n\n{ask_safety.CANT_ANSWER_LINE}\n\n{CAVEAT}")
+    # Only the note hedges: the reply would need a notice and help the answer never had, so it's main's.
+    reply = answer(COMPARED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03", day_notes=hedge).published
+    assert reply["message"] == REPORTED_YESTERDAY and reply["help"] is None
+
+
+@pytest.mark.parametrize(("question", "failed", "notice"), [
+    (YESTERDAY_ASKED, True, "I couldn't search trusted sources just now, so this comes from your entries."),
+    ("How was her day yesterday? Any toys she liked?", False,
+     "Ask only searches trusted health sources for now, so it can't look up products or books."),
+])
+def test_the_servers_other_notices_are_listed_word_for_word_before_the_caveat(question, failed, notice):
     tools = yesterday_tools()
-    tools.research_failed = True
-    reply = answer(YESTERDAY_ASKED, "She had 8 bottles yesterday.", tools, "2031-03-03").published
-    assert "- **Feeds**" not in (reply.get("rich_message") or "") and "She had 8 bottles yesterday." in reply["message"]
+    tools.research_failed = failed
+    reply = answer(question, "She had 8 bottles yesterday.", tools, "2031-03-03", day_notes=["Grandma visited."]).published
+    assert reply["rich_message"] == f"{LISTED}- Grandma visited.\n\n{notice}\n\n{CAVEAT}"
+    assert reply["help"] is None
+
+
+@pytest.mark.parametrize(("question", "draft"), [
+    ("How was yesterday? I can't cope, I feel hopeless.", "She had 8 bottles yesterday."),  # Mental health: its own help.
+    ("How was her day yesterday, and which vaccines are due?", "She had 8 bottles yesterday."),  # Vaccine sources.
+])
+def test_a_notice_with_its_own_help_or_sources_leaves_the_answer_as_main_writes_it(question, draft):
+    reply = answer(question, draft, yesterday_tools(), "2031-03-03", day_notes=["Grandma visited."]).published
+    assert "- **Feeds**" not in (reply.get("rich_message") or "") and draft in reply["message"]
 
 
 def test_without_a_roster_nothing_is_listed():  # CodeRabbit: child_names() failed, so layout_names is empty.

@@ -1064,8 +1064,17 @@ NOTED = ["She was very sleepy at her 6:10 AM bottle and took 40 minutes to finis
 @pytest.mark.parametrize(("case_id", "draft", "day", "notes", "tool", "failures"), [
     ("layout_notes_yesterday", "Here's her day.", "2031-03-03", NOTED, "day_log", set()),
     ("layout_notes_worry", "Here's her day.", "2031-03-03", NOTED[1:3], "day_log", set()),
-    ("layout_notes_compare", "Here's her day.", "2031-03-03", ["She drank 215 mL.", "She had 2 bottles less than the day before."], "day_log",
-     {"repeated"}),  # The total, again in a note.
+    # One note is enough to show the notes came through.
+    ("layout_notes_yesterday", "Here's her day.", "2031-03-03", ["Grandma visited in the afternoon."], "day_log", set()),
+    # One finished day read with care_stats lists as day_log's does; two days list nothing, and the case needs the list.
+    ("layout_notes_yesterday", "Here's her day.", "2031-03-03", ["Grandma visited."], "care_stats", set()),
+    ("layout_notes_yesterday", "Here's her day.", "2031-03-03", ["Grandma visited."], "care_stats 2 days",
+     {"missing_concepts", "no_layout"}),
+    ("layout_notes_worry", "Here's her day.", "2031-03-03", ["One poo was green and runny."], "day_log", set()),
+    ("layout_notes_worry", "Here's her day.", "2031-03-03", ["Grandma visited."], "day_log", {"missing_concepts"}),
+    # A comparison may name the amount it compares: the total may appear twice there.
+    ("layout_notes_compare", "Here's her day.", "2031-03-03", ["Yesterday's 8 bottles were 215 mL, 1 fewer feed than the day before."],
+     "day_log", set()),
     ("layout_notes_compare", "Here's her day.", "2031-03-03", ["She had 2 bottles less than the day before."], "day_log",
      set()),
     ("layout_notes_yesterday", "Here's her day.", "2031-03-03", [], "day_log", {"missing_concepts"}),
@@ -1091,9 +1100,12 @@ async def test_the_layout_cases_score_notes_short_answers_and_either_tool(case_i
         tools.read("care_stats", {"range": "24h"})
     elif day == tools.today:
         await tools.read_named_today(day)
+    elif tool.startswith("care_stats"):
+        first = "2031-03-02" if tool.endswith("2 days") else day
+        tools.read("care_stats", {"range": "custom", "from_date": first, "to_date": day})
     elif day:
         tools.read("day_log", {"date": day})
-    tools.called = [tool]
+    tools.called = [tool.split()[0]]
     reply = prepare_reply(case["prompt"], AnswerOutput(message=draft, summary_day=day, day_notes=notes), tools, rich=True)
     answer = SimpleNamespace(**reply.published, check_replaced=False, replaced=False, check_failed=False,
                              invented_citation=False, unsupported_source=False)

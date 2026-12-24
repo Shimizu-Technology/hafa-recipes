@@ -1,9 +1,10 @@
 """Ask's answers laid out for a small phone, whatever the model wrote.
 
 A day the model names is listed from the totals the app counted for that child, never from the model's numbers: the
-app's lead, one line per kind, then what the model gave in day_notes as bullets, then the caveat. The model's whole
-answer (message) is never cut up; it's what main publishes whenever the day isn't listed. A sentence of it that sends
-her to care or carries a source, and that no note covers, is kept as a last bullet.
+app's lead, one line per kind, then the first eight of what the model gave in day_notes as bullets, then any of the
+server's own notices as paragraphs, then the caveat. The model's whole answer (message) is never cut up; it's what main
+publishes whenever the day isn't listed. A sentence of it that names care, unless a note gives advice to seek that
+kind of help too, or that carries a source no note carries, is kept as a last bullet.
 Any other long paragraph is split into a lead and short paragraphs, keeping every word.
 """
 
@@ -49,11 +50,13 @@ EMOJI_CHARACTER = r"[\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff\ufe0f\u200d
 # A run that starts after a space, or one that ends before one; possessive and anchored, so it stays linear.
 EMOJI = re.compile(rf"(?<!\S){EMOJI_CHARACTER}++|(?<!{EMOJI_CHARACTER}){EMOJI_CHARACTER}++(?!\S)")
 
-# A day's notes: at most this many, each at most this long, else the day isn't listed.
+# A day shows its first this many notes; a longer note, or a record ID or link in one, and the day isn't listed.
 NOTE_LIMIT, NOTE_CHARS = 8, 400
-# A sentence that sends her to care, kept from the message when no note sends her there.
-CARE = re.compile(r"\b(?i:doctors?|doctor['’]s|dr|pediatricians?|paediatricians?|nurses?|midwife|midwives|emergency|"
-                  r"urgent care)\b|\b911\b|\bER\b")
+# A sentence that names care, by its kind: kept from the message unless a note gives advice to seek that kind too.
+HELP = {"doctor": re.compile(r"\b(?i:doctors?|doctor['’]s|dr|pediatricians?|paediatricians?|nurses?|midwife|midwives)\b"),
+        "emergency": re.compile(r"\b(?i:emergency|urgent care)\b|\b911\b|\bER\b")}
+ADVICE = re.compile(r"\b(?:call|calling|contact|ask|see|go|tell|phone|reach out)\b|\bif (?:you['’]re|you are) (?:worried|concerned)\b",
+                    re.I)
 REF = re.compile(r"\[(S[0-9]+)\]")
 # A note shows no record ID and no link: app://, markdown links and web addresses decline the list.
 HIDDEN = re.compile(r"app://|\]\(|https?://|\bwww\.|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
@@ -393,46 +396,56 @@ def note(text):
 
 
 def day_notes(notes):
-    """The model's notes for the listed day, cleaned, or None when they can't be shown: too many or too long, or a
-    record ID or link in one."""
+    """The model's first notes for the listed day, cleaned, or None when they can't be shown: one too long, not text,
+    or with a record ID or link."""
     if notes is None:
         notes = []
-    if not isinstance(notes, list | tuple) or len(notes) > NOTE_LIMIT:
+    if not isinstance(notes, list | tuple):
         return None
+    notes = notes[:NOTE_LIMIT]  # Those past it aren't shown; the keep rule still saves care advice and sources.
     if any(not isinstance(item, str) or len(item) > NOTE_CHARS or HIDDEN.search(item) for item in notes):
         return None
     cleaned = [note(item) for item in notes]
     return [item for item in dict.fromkeys(cleaned) if any(char.isalnum() for char in item) and not is_caveat(item)]
 
 
+def helps(text):
+    return {kind for kind, pattern in HELP.items() if pattern.search(text)}
+
+
 def kept_sentences(text, notes):
-    """Sentences of the model's answer no note covers that send her to care or carry a source: never lost with it.
-    A note covers care if it names care too, and a source if it carries that ref."""
-    noted = " ".join(notes)
-    cared, cited = bool(CARE.search(noted)), set(REF.findall(noted))
+    """Sentences of the model's answer no note covers that name care or carry a source: never lost with it.
+
+    A note covers a care sentence only if it gives advice too: it names the same kind of help (a doctor or nurse, or
+    emergency care) with call, contact, ask, see, go or tell, or "if you're worried". A note covers a source if it
+    carries that ref. "Her doctor's visit is Friday" covers nothing."""
+    advised = set().union(*(helps(item) for item in notes if ADVICE.search(item)))
+    cited = set(REF.findall(" ".join(notes)))
     kept = []
     for row in text.split("\n"):
         for sentence in sentences(NOTE_MARK.sub("", row.strip(), count=1)):
             if is_caveat(sentence):
                 continue
-            if (CARE.search(sentence) and not cared) or set(REF.findall(sentence)) - cited:
+            if helps(sentence) - advised or set(REF.findall(sentence)) - cited:
                 kept.append(note(sentence))
     return [item for item in dict.fromkeys(kept) if item not in notes]
 
 
-def day_answer(read, text, refs, notes=()):
-    """(plain, rich or None, the published words without the app's lines: plain and marked).
+def day_answer(read, text, refs, notes=(), notices=()):
+    """(plain, rich or None, the published words without the app's own rows: plain and marked).
 
-    The app's lead, the app's lines, each note as a bullet, any kept sentence of the answer, the caveat.
+    The app's lead, the app's lines, each note as a bullet, any kept sentence of the answer, each of the server's
+    notices as its own paragraph, word for word, then the caveat: the app reads the caveat only as the last row.
     """
     items = [f"- {item}" for item in (*notes, *kept_sentences(text, notes))]
     lead, lines = day_lead(read), [f"- **{label}**: {line}" for label, line in day_lines(read)]
-    candidates = (joined([first, *lines, *items, CAVEAT]) for first in dict.fromkeys((lead, tidy(lead))))
+    rows = [*lines, *items, *notices, CAVEAT]
+    candidates = (joined([first, *rows]) for first in dict.fromkeys((lead, tidy(lead))))
     rich = next((candidate for candidate in candidates if parse_rich_answer(candidate, refs)), None)
-    marked = rich or joined([lead, *lines, *items, CAVEAT])
+    marked = rich or joined([lead, *rows])
     plain = plain_of(rich, refs) or unmarked(marked)
-    # The app's own lines are left out of the checked words by what they are, in either form.
-    own = {*lines, *(unmarked(line) for line in lines)}
+    # The app's own lines and the server's notices are left out of the checked words by what they are, in either form.
+    own = {*lines, *(unmarked(line) for line in lines), *notices}
     return plain, rich, tuple("\n".join(row for row in published.split("\n") if row not in own) for published in (plain, marked))
 
 

@@ -173,6 +173,8 @@ class WorldTools:
                 # One day as a custom range: the totals day_log counts, as care_stats counts them.
                 result = {"range": {"kind": "custom", "start": f"{day['date']}T00:00:00+10:00",
                                     "end": f"{day['date']}T23:59:59+10:00"}, "child_id": day.get("child_id"), **day["totals"]}
+                if self.today and day["date"] < self.today:  # As production: one finished day is day_log's day.
+                    self._remember(day.get("child_id"), day["date"], day["totals"], [])
             if arguments.get("range") == "24h":
                 self._remember(result.get("child_id"), "24h", "feeding" in result and result,
                                result.get("sleep", {}).get("in_progress_since", []))

@@ -164,7 +164,8 @@ TOOL_GUIDE = (
     "if one is marked partial and the question needs more of it, read it with open_entry. A tool returning an error "
     "field could not read that: say you couldn't check it, never that nothing was logged, and never guess. "
     "Never count entries yourself. Any total comes from care_stats or day_log's totals, which the app computes and "
-    "the Stats screen also shows. For 'this week' or 'the past week' use range 7d, which is what Stats calls a week, "
+    "the Stats screen also shows. For one calendar day use day_log, which also has every note logged that day; "
+    "care_stats is for 24h and for several days. For 'this week' or 'the past week' use range 7d, which is what Stats calls a week, "
     "and say which dates it covers. Report totals as what was logged. Today so far is partial. "
     "Spit-ups and vomits are counted apart in spit_ups and never taken off what was fed. "
     "Care logs keep their own notes: for anything written on a log, such as a formula or brand, a medicine, how a "
@@ -975,7 +976,8 @@ def day_totals(stats):
 
 @tool(
     "day_log",
-    "Everything recorded on one calendar day, oldest first, with that day's totals counted by the app. Not the journal.",
+    "Everything recorded on one calendar day, oldest first, with each log's notes and that day's totals counted by the app. "
+    "Use it, not care_stats, for one day. Not the journal.",
     DayArguments,
     {"date": {"type": "string", "description": "YYYY-MM-DD, the parent's own calendar day."}, "child_id": CHILD_PROPERTY},
     permission="logs",
@@ -1065,7 +1067,8 @@ def stats_range_for(arguments, zone, at):
     "care_stats",
     "Feeding, diaper, sleep and spit-up totals for a range, the same numbers as the Stats screen. In spit_ups, vomits, "
     "most (most of the feed) and flagged (bile or blood) are each part of count. "
-    "24h is rolling from now; 7d and 30d are that many finished days plus today; custom needs from_date and to_date.",
+    "24h is rolling from now; 7d and 30d are that many finished days plus today; custom needs from_date and to_date. "
+    "For one day use day_log, which also has its notes.",
     StatsArguments,
     {
         "range": {"type": "string", "enum": ["24h", "7d", "30d", "custom"]},
@@ -1082,6 +1085,11 @@ async def care_stats_tool(tools, db, owner, arguments):
     if arguments.range == ask_layout.LAST_24H:
         await remember_day(tools, db, owner, child, ask_layout.LAST_24H, at, day_totals(stats),
                            stats["sleep"]["in_progress_since"])
+    elif arguments.range == "custom" and arguments.from_date == arguments.to_date < at.astimezone(tools.zone).date():
+        # One finished day is what day_log counts for it: the same rows, local-day bounds and summary, so its lines are
+        # day_log's. Today is left to day_log, whose Latest line this read can't give.
+        await remember_day(tools, db, owner, child, arguments.from_date, at, day_totals(stats),
+                           stats["sleep"]["in_progress_since"])  # day_log's sleep "open" start times, as range_totals names them.
     return fitted({**stats, "child_id": str(child) if child else None})
 
 

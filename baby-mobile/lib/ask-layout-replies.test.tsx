@@ -34,4 +34,7 @@ it.each(published.replies)("lays out $name as the API published it", async ({ ri
   for (const row of rows.filter((row) => row.startsWith("- ") && !row.startsWith("- **"))) {
     expect(shown).toContain(JSON.stringify(row.slice(2).replace(/\[S[0-9]+\]/g, "")).slice(1, 20));
   }
+  // Every paragraph too, the server's notice before the caveat included.
+  for (const row of rows.filter((row) => row && !row.startsWith("- "))) expect(shown).toContain(JSON.stringify(row).slice(1, 20));
+  if (rich.includes("open Help or call 911.")) expect(shown).toContain('"If this might be urgent, open Help or call 911."');
 });
