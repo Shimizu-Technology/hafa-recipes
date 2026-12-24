@@ -29,6 +29,7 @@ import { ShareCapture } from "@/components/share-capture";
 import { OrganizeRunner } from "../components/organize-waiting";
 import { Button, Copy, Loading, Notice, Screen, ToastProvider, NativeHeaderContext, fonts, palettes, useColors, useToast } from "@/components/ui";
 import { fontFiles } from "@/lib/fonts";
+import { sweepDictation } from "../lib/dictation-fs";
 
 // The sand splash stays up until Newsreader and DM Sans are ready, so the first frame is already in Soft.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -219,6 +220,14 @@ export default function Root() {
     pace = useRef(createReconnectPace()).current;
   useEffect(() => { if (attempt.reloading) setAttempt((now) => ({ ...now, reloading: false })); }, [attempt.reloading]);
   useEffect(() => { if (ready) void SplashScreen.hideAsync().catch(() => undefined); }, [ready]);
+  // At launch, and again each time the app is really in front: unfinished and stray voice recordings go; finished ones
+  // wait for their own account (lib/dictation-files.ts). iOS also launches the app in the background while the phone is
+  // locked; a pass that can't read deletes nothing, so the one when she next opens it does the work.
+  useEffect(() => {
+    void sweepDictation();
+    const app = AppState.addEventListener("change", (status) => { if (status === "active") void sweepDictation(); });
+    return () => app.remove();
+  }, []);
   const error = checkAuthConfiguration(
     configuration.clerkKey,
     configuration.clerkEnvironment,

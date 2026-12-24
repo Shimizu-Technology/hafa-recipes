@@ -1,5 +1,12 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { File } from "expo-file-system";
+import { forgetDictationFor, wipeDictation } from "./dictation-fs";
+import { forgetWords as forgetDictationWords } from "./dictation";
+/**
+ * Every voice recording on this phone (lib/dictation-files.ts), for the sign-out and erase paths that start with it; one
+ * account's, when the server says its AI permission is off; and the words in memory, when the app's account goes away.
+ */
+export { forgetDictationFor, forgetDictationWords, wipeDictation };
 import * as Crypto from "expo-crypto";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as Print from "expo-print";
@@ -159,6 +166,10 @@ export function clearFiles(owner: string, staying?: () => ReadonlySet<string>, r
     justMade.clear();
     // Signed out or erased: any smaller photo made but never kept goes too.
     if (!staying) await FileSystem.deleteAsync(madeSmaller(), { idempotent: true }).catch(() => undefined);
+    // Signed out or erased: every voice recording on this phone went first, at sign-out's or erase's own start, while
+    // this was surely her account (lib/context.tsx). This can come later, once someone else may be signed in and
+    // recording: only this account's go here, any she made since included.
+    if (!staying) await forgetDictationFor(owner);
     for (const root of [directory(owner), nativeVideo()?.videoDirectory?.(storageKey(owner))]) {
       if (!root) continue;
       if (!keep.size) await FileSystem.deleteAsync(root, { idempotent: true });

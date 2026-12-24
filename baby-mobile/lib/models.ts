@@ -188,6 +188,10 @@ export interface Bootstrap {
   /** The personal space's. */
   generation: number;
   ai_available: boolean;
+  /** Voice typing in Ask (`POST /dictation`). Missing or `available: false` shows no mic at all. `max_seconds` caps a whole recording (every part, kept by the app); `max_bytes` caps one part's request. */
+  dictation?: { available?: boolean; max_seconds?: number; max_bytes?: number };
+  /** Ask's own limits. Missing `max_question_chars` means 4000 (lib/ask-limit.ts is the one place that reads it). */
+  ask?: { max_question_chars?: number };
   /** This API preserves reviewed visit imports and their original source spans. */
   visit_import_available?: boolean;
   /** Missing or false means the server does not accept new video uploads. */
@@ -992,6 +996,8 @@ export interface DeviceState {
   feedNotices?: string[];
   /** Ask has shown its reminder about sources on this device. */
   askNoticeSeen?: boolean;
+  /** She's been told, at her first mic tap, that a recording goes to OpenAI to become text and isn't kept. */
+  dictationNoticeSeen?: boolean;
   /** The contraction timer's list on this phone: by hour (the default, when unset) or one list, as she last chose. */
   contractionList?: "hours" | "one";
   /** Other symptoms typed on the hospital call sheet, kept locally by owner/child/space/generation so back and reload preserve authorized drafts. Excluded from backup. */

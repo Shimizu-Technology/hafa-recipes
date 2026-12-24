@@ -62,7 +62,9 @@ vi.mock("../components/row-menu", () => ({ RecordMenuRow: "RecordRow" }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("@/components/share-toggle", () => ({ ShareToggle: () => null }));
 vi.mock("@/components/source-content", async () => ({ ...(await import("../components/source-content")), SourceContent: "SourceContent" }));
-vi.mock("@/lib/use-ask-session", () => ({ useAskSession: (record_id: string) => ({
+vi.mock("./use-dictation", () => ({ useDictation: () => ({ state: { phase: "idle", takes: [], current: 0, levels: [], nearCeiling: false, sendAfter: false }, available: false }) }));
+vi.mock("../components/dictation-bar", () => ({ DictationBar: "DictationBar", MicButton: "MicButton" }));
+vi.mock("@/lib/use-ask-session", () => ({ askDraftKey: (context: unknown) => JSON.stringify(context), useAskSession: (record_id: string) => ({
   context: { scope: "all", record_id, child_id: null }, focusedTitle: "Saved source", question: "", messages: [],
   history: [], showHistory: false, resolving: false, busy: false, error: "", openHistory() {}, ...mock.ask,
 }) }));

@@ -2,8 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BabyApi } from "./api";
 import type { DeviceState } from "./models";
 
-const native = vi.hoisted(() => ({ list: vi.fn(), makeDirectory: vi.fn(), write: vi.fn(), download: vi.fn(), size: 3, copy: vi.fn(), remove: vi.fn(), move: vi.fn(), print: vi.fn(), share: vi.fn(), bytes: vi.fn(async () => new Uint8Array([65, 66, 67])) }));
+const native = vi.hoisted(() => ({ list: vi.fn(), makeDirectory: vi.fn(), write: vi.fn(), download: vi.fn(), size: 3, copy: vi.fn(), remove: vi.fn(), move: vi.fn(), print: vi.fn(), share: vi.fn(), bytes: vi.fn(async () => new Uint8Array([65, 66, 67])), wipeAudio: vi.fn(async () => undefined) }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+const dictation = vi.hoisted(() => ({ present: true, indexClear: vi.fn(async () => undefined), indexList: vi.fn(async () => [] as string[]) }));
+vi.mock("../modules/hafa-baby-dictation/src", () => ({
+  get dictationModule() {
+    return dictation.present ? { wipe: native.wipeAudio, sweep: vi.fn(), remove: vi.fn(), indexClear: dictation.indexClear,
+      indexList: dictation.indexList, indexRead: vi.fn(), indexWrite: vi.fn(), indexRemove: vi.fn() } : null;
+  },
+}));
 vi.mock("expo-file-system/legacy", () => ({ documentDirectory: "file:///private/", cacheDirectory: "file:///cache/", makeDirectoryAsync: native.makeDirectory, writeAsStringAsync: native.write, copyAsync: native.copy, deleteAsync: native.remove, moveAsync: native.move, readDirectoryAsync: native.list, downloadAsync: native.download, FileSystemSessionType: { BACKGROUND: 0, FOREGROUND: 1 } }));
 vi.mock("expo-file-system", () => ({
   File: class {
@@ -35,7 +42,7 @@ vi.mock("expo-image-manipulator", () => ({
 }));
 vi.mock("expo-print", () => ({ printToFileAsync: native.print }));
 import { readdirSync, readFileSync } from "node:fs";
-import { clearFiles, directory, dropTemporary, exportDeviceBackup, exportFile, exportOnePagePdf, fileDigest, fitOnePagePdf, openAttachment, preserveFile, sendablePhoto, shareOnePagePdf, uploadFile } from "./files";
+import { clearFiles, directory, wipeDictation, dropTemporary, exportDeviceBackup, exportFile, exportOnePagePdf, fileDigest, fitOnePagePdf, openAttachment, preserveFile, sendablePhoto, shareOnePagePdf, uploadFile } from "./files";
 
 it("writes nothing if family access is purged while preparing the backup directory", async () => {
   let finishDirectory!: () => void;
@@ -361,14 +368,41 @@ describe("private native upload compatibility", () => {
 
 describe("clearing what's retired", () => {
   beforeEach(() => { native.remove.mockReset().mockResolvedValue(undefined); native.list.mockReset(); });
-  it("takes the whole directory when nothing is staying", async () => {
+  const removed = () => new Set(native.remove.mock.calls.map(([uri]) => uri));
+  afterEach(() => { dictation.present = true; dictation.indexClear.mockReset().mockResolvedValue(undefined); native.wipeAudio.mockClear(); });
+  it("takes the whole directory when nothing is staying, and of the voice recordings only this account's", async () => {
+    dictation.indexList.mockClear();
     await clearFiles("owner");
-    // Signed out or erased: a smaller photo made but never kept goes too.
-    expect(native.remove.mock.calls).toEqual([["file:///cache/ImageManipulator", { idempotent: true }], [directory("owner"), { idempotent: true }]]);
-    native.remove.mockClear();
+    // Signed out or erased: a smaller photo made but never kept goes too. Every voice recording on the phone went first,
+    // at sign-out's or erase's own start, while this was surely her account (lib/context.tsx). This cleanup can come
+    // later, once someone else may be signed in and recording (CodeRabbit c): it forgets only this account's.
+    expect(removed()).toEqual(new Set(["file:///cache/ImageManipulator", directory("owner")]));
+    expect(native.wipeAudio).not.toHaveBeenCalled();
+    expect(dictation.indexClear).not.toHaveBeenCalled();
+    expect(dictation.indexList).toHaveBeenCalled();
+    native.remove.mockClear(); native.wipeAudio.mockClear(); dictation.indexClear.mockClear();
     // Only what's retired goes while she stays signed in, so a photo she's adding now isn't taken.
     await clearFiles("owner", () => new Set());
     expect(native.remove).toHaveBeenCalledExactlyOnceWith(directory("owner"), { idempotent: true });
+    expect(native.wipeAudio).not.toHaveBeenCalled();
+    expect(dictation.indexClear).not.toHaveBeenCalled();
+  });
+  it("takes every voice recording on a binary without the module, from here", async () => {
+    // An older binary given this JavaScript over the air: nothing native to ask, so both folders go by path.
+    dictation.present = false;
+    await wipeDictation();
+    expect(removed()).toEqual(new Set(["file:///cache/dictation/", "file:///cache/HafaBabyDictation/"]));
+    expect(native.wipeAudio).not.toHaveBeenCalled();
+  });
+  it("takes every voice recording on a locked phone, reading nothing", async () => {
+    // The index can't be cleared while the phone is locked: the module's wipe still takes its folder, index and all,
+    // and the rest of sign-out goes on.
+    dictation.indexClear.mockRejectedValue(Object.assign(new Error("locked"), { code: "unavailable" }));
+    native.list.mockClear();
+    await wipeDictation();
+    expect(native.wipeAudio).toHaveBeenCalledOnce();
+    expect(removed()).toEqual(new Set(["file:///cache/dictation/"]));
+    expect(native.list).not.toHaveBeenCalled();
   });
   it("keeps exactly what pending work still needs", async () => {
     native.list.mockResolvedValue(["family.jpg", "personal.jpg"]);
@@ -452,6 +486,7 @@ describe("nothing here can relaunch the app", () => {
       }
     };
     ["app", "components", "lib"].forEach(walk);
+    // Dictation uploads through its own module's URLSession (modules/hafa-baby-dictation), not expo-file-system.
     expect(found).toEqual(["lib/files.ts"]);
     expect(readFileSync(root + "lib/files.ts", "utf8").match(/sessionType: FileSystem\.FileSystemSessionType\.FOREGROUND/g)).toHaveLength(1);
   });

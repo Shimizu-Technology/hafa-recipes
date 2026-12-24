@@ -158,6 +158,20 @@ export const askWorking = "ask_working";
 // Ask saves nothing she wrote when it fails, so the "safe on this phone" wording for a failed save doesn't fit.
 export const askFailedMessage = "Ask couldn’t answer just now. Try again in a minute.";
 const askWorkingError = (status: number) => new ApiError("Ask is still working on your question.", status, false, undefined, askWorking);
+/** Sends one file as multipart and answers with the raw reply. Throws on no connection; a `TimeoutError` when out of time. */
+export type DictationSender = (url: string, name: string, form: { headers: Record<string, string>; parameters: Record<string, string> },
+  progress: (sent: number, total: number) => void, signal: AbortSignal, timeoutMs: number) => Promise<{ status: number; body: string; headers?: Record<string, string> }>;
+/** The dictation route's own codes (docs/hafa-baby/ROADMAP.md, "Voice typing in Ask"). Anything else is read by status. */
+const dictationCodes = new Set(["ai_consent_required", "dictation_unavailable", "dictation_too_long", "dictation_no_speech",
+  "dictation_unreadable", "dictation_request_conflict", "baby_ai_daily_limit", "RATE_LIMITED"]);
+/** A busy server's `Retry-After`, in seconds, held to 1–30 (5 when it doesn't say). */
+export function retryAfterSeconds(headers: Record<string, string> | undefined) {
+  const said = Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === "retry-after")?.[1], seconds = Number(said);
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(30, Math.max(1, Math.round(seconds))) : 5;
+}
+/** Ask's own guard on a question's request, in bytes. Dense emoji or other multibyte text reaches it before the character limit. */
+export const askBodyBytes = 120000;
+export const askTooLargeMessage = "This question is too long to send as written. It’s kept here. Shorten it a little, then try again.";
 /** The API's refusals of a new family baby (#1203): never answered by refreshing the list on her behalf. */
 export const rosterChanged = "roster_changed", rosterReviewRequired = "roster_review_required";
 export const rosterRefusal = (failure: unknown) =>
@@ -489,7 +503,7 @@ export function createBabyApi(
                 : response.status === 403
                   ? parentsVisit ? "Only parents can change their own visits." : "This action is unavailable. Check your account and AI permission."
                   : response.status === 413
-                    ? "This file is too large. Choose a smaller file."
+                    ? path === "/chat" ? askTooLargeMessage : "This file is too large. Choose a smaller file."
                     : response.status === 422
                       ? known === seriesLimit ? seriesLimitMessage : known ? `${known}.` : "Some details need review. Check your entries and try again."
                       : response.status === 429
@@ -633,6 +647,60 @@ export function createBabyApi(
     return { records, goneIds };
   }
 
+  /**
+   * One dictation take, `POST /dictation` (multipart `file` and `request_id`). The file goes through `send` (a native
+   * upload task with progress, lib/dictation-native.ts), so it isn't read into memory and a quick trip out of the app
+   * doesn't end it. The same `request_id` on a retry asks for the same words. Only the API's own codes pick a reason;
+   * nothing it says is shown as is.
+   */
+  async function dictate(take: { name: string; requestId: string }, send: DictationSender,
+    options: { progress: (sent: number, total: number) => void; signal: AbortSignal; timeoutMs: number }) {
+    check();
+    const captured = epoch;
+    let reportSignIn = signInReporter();
+    if (!base) throw new ApiError("This build needs its Håfa service configuration.", 0);
+    const url = `${base.replace(/\/$/, "")}/api/v1/baby/dictation`;
+    const attempt = async (skipCache: boolean) => {
+      let token: string | null;
+      try { token = await getToken(skipCache ? { skipCache } : undefined); } catch (error) {
+        check(); assertLease(captured);
+        if (clerkRefused(error)) { reportSignIn(true); throw new ApiError("Sign in again to continue.", 401); }
+        throw new ApiError("Could not connect.", 0, false, undefined, "dictation_offline");
+      }
+      check(); assertLease(captured);
+      if (token === null) { reportSignIn(true); throw new ApiError("Sign in again to continue.", 401); }
+      if (options.signal.aborted) throw new ApiError("This request was let go.", 0, true);
+      return send(url, take.name, {
+        headers: { Authorization: `Bearer ${token}`, "X-Baby-Client": String(spacesLive(known()) ? familyClient : babyClient) },
+        parameters: { request_id: take.requestId },
+      }, options.progress, options.signal, options.timeoutMs);
+    };
+    let reply: { status: number; body: string; headers?: Record<string, string> };
+    try {
+      reply = await attempt(false);
+      // As request() does: what the fresh token's answer says about her sign-in counts from now.
+      if (reply.status === 401) { reportSignIn = signInReporter(); reply = await attempt(true); }
+    } catch (failure) {
+      check(); assertLease(captured);
+      if (failure instanceof ApiError) throw failure;
+      if (failure instanceof Error && failure.name === "TimeoutError") throw new ApiError("Dictation timed out.", 0, false, undefined, "dictation_timeout");
+      throw new ApiError("Could not connect.", 0);
+    }
+    check(); assertLease(captured);
+    let body: { request_id?: unknown; text?: unknown; code?: unknown; detail?: unknown } | null = null;
+    try { body = JSON.parse(reply.body); } catch { body = null; }
+    if (reply.status === 200) {
+      reportSignIn(false);
+      if (body?.request_id !== take.requestId || typeof body.text !== "string") throw new ApiError("Håfa Baby returned an invalid dictation response.", 502);
+      return { text: body.text };
+    }
+    if (reply.status === 401) reportSignIn(true);
+    const detail = body?.detail as { code?: unknown } | string | undefined,
+      said = typeof body?.code === "string" ? body.code : typeof detail === "string" ? detail : typeof detail?.code === "string" ? detail.code : "",
+      code = dictationCodes.has(said) ? said : undefined;
+    throw new ApiError("Dictation failed.", reply.status, false, undefined, code,
+      code === "RATE_LIMITED" ? { retryAfter: retryAfterSeconds(reply.headers) } : undefined);
+  }
   return {
     request: <T>(
       path: string,
@@ -787,6 +855,7 @@ export function createBabyApi(
     job: (id: string) => request<ImportJob>(`/imports/${id}`),
     retryJob: (id: string, g: Fence) => request<ImportJob>(`/imports/${id}/retry`, "POST", {}, g),
     cancelJob: (id: string, g: Fence) => request<ImportJob>(`/imports/${id}/cancel`, "POST", {}, g),
+    dictate,
     upload: (body: FormData, g: Fence, id: string) => request<Attachment>("/attachments", "POST", body, g, id),
     canUploadVideo: () => current() && videoUploadEpoch === epoch,
     startVideo: (body: Pick<Attachment, "id" | "name" | "size" | "mime_type">, fence: Fence) =>
@@ -906,6 +975,9 @@ export function createBabyApi(
     /** A phone's push token, under the personal space's generation. What comes back is what its sign-out sends. */
     registerPushDevice: (installation: string, token: string, platform: "ios" | "android", generation: number) =>
       request<{ registration: string }>(`/push/devices/${encodeURIComponent(installation)}`, "PUT", { token, platform }, generation),
+    /** Ends this sign-in's dictation on the API, before Clerk's sign-out (`endDictationSession` in lib/dictation.ts). */
+    endDictationSession: (signal?: AbortSignal) =>
+      request<void>("/dictation/session", "DELETE", undefined, undefined, undefined, undefined, false, false, signal),
     unregisterPushDevice: (installation: string, registration: string) =>
       request<void>(`/push/devices/${encodeURIComponent(installation)}?` + query({ registration }), "DELETE"),
     dueReminders: () => request<{ items: DueReminder[] }>("/reminders/due"),

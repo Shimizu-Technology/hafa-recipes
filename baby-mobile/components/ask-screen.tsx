@@ -1,6 +1,7 @@
 import { HealthNote } from "./health-note";
-import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, ActivityIndicator, Linking, Text, TextInput, View, findNodeHandle, useWindowDimensions } from "react-native";
+import { afterSpeech } from "../lib/speech";
 import { Stack, router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { friendlyDate } from "@/lib/care-format";
 import { useBaby } from "@/lib/context";
@@ -11,7 +12,11 @@ import { AnswerText, WebSources } from "./ask-answer";
 import { AskHistory } from "./ask-history";
 import { AnswerActions, AskWorking, useAnswerAnnouncement } from "./ask-working";
 import { kindIcon } from "@/components/record-row";
-import { useAskSession } from "@/lib/use-ask-session";
+import { askDraftKey, useAskSession } from "@/lib/use-ask-session";
+import { useDictation } from "../lib/use-dictation";
+import { appendDictation, holdsAudio } from "../lib/dictation";
+import { questionLimit, questionLimitLine } from "../lib/ask-limit";
+import { DictationBar, MicButton } from "./dictation-bar";
 import { askStarters } from "../lib/ask-starters";
 import { profileToday, timingChild } from "../lib/timing";
 import { kindName, type Proposal } from "@/lib/models";
@@ -69,12 +74,21 @@ export function CantAnswer({ error, retry }: { error: string; retry?: () => void
   </>;
 }
 /** Her question, on the right. One she sent that wasn't answered says so under it, and stays until she retries or moves on. */
+/** A sent question longer than the old 4,000-character limit folds to its first lines, with Show more. */
+export const foldedLines = 10;
+export const isLongQuestion = (text: string) => text.length > 4000;
 function Question({ text, failed = false }: { text: string; failed?: boolean }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale } = useWindowDimensions(), long = isLongQuestion(text), [open, setOpen] = useState(false);
   return <View accessible accessibilityLabel={`You asked: ${text}${failed ? ". Not answered, kept on this phone." : ""}`}
     style={{ alignSelf: "flex-end", maxWidth: "86%", backgroundColor: c.action, opacity: failed ? 0.85 : 1, borderRadius: radii.bubble,
       borderBottomRightRadius: 6, paddingVertical: 12, paddingHorizontal: 16, gap: 4 }}>
-    <Text key={fontScale} maxFontSizeMultiplier={0} style={{ color: c.onAction, fontFamily: fonts.regular, fontSize: 17, lineHeight: 22 }}>{text}</Text>
+    <Text key={fontScale} maxFontSizeMultiplier={0} numberOfLines={long && !open ? foldedLines : undefined}
+      style={{ color: c.onAction, fontFamily: fonts.regular, fontSize: 17, lineHeight: 22 }}>{text}</Text>
+    {/* VoiceOver reads the whole question from the bubble's label, so this is for the eye. */}
+    {long && <PressTarget accessibilityRole="button" accessibilityLabel={open ? "Show less" : "Show all of your question"} onPress={() => setOpen(!open)}
+      style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-end" }}>
+      <Text key={`more:${fontScale}`} style={{ color: c.onAction, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, textDecorationLine: "underline" }}>{open ? "Show less" : "Show more"}</Text>
+    </PressTarget>}
     {failed && <Text key={`meta:${fontScale}`} style={{ color: c.onAction, fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, textAlign: "right" }}>Not answered · kept on this phone</Text>}
   </View>;
 }
@@ -129,24 +143,49 @@ function AskChat({ back }: { back: boolean }) {
   const latestAnswer = [...messages].reverse().find((message) => message.role === "assistant"),
     urgentReply = !showHistory && ["urgent_maternal", "harm", "baby_unwell"].includes(latestAnswer?.help ?? ""),
     needsHelp = !showHistory && (!!latestAnswer?.help || !!error);
+  const input = useRef<TextInput>(null), focusing = useRef(0), shownChat = askDraftKey(chat.context),
+    limit = questionLimit(b.state.bootstrap), limitLine = turn ? "" : questionLimitLine(question, limit), over = !!limitLine,
+    // A recording belongs to the chat it began in: its context, not its id, so an id that arrives a moment late
+    // doesn't end it. Its words go after what's typed there now; a question that wasn't answered is put aside, as typing would.
+    dictation = useDictation({ place: askDraftKey(chat.context), child: chat.context.child_id ?? null, active: screenFocused,
+      resolved: !chat.resolving, canDeliver: !busy && !chat.resolving,
+      here: () => { const now = chat.live(); return now.resolving ? null : askDraftKey(now.context); },
+      deliver: (text, sendAfter) => {
+        const next = appendDictation(turn ? "" : chat.live().question, text);
+        chat.setQuestion(next);
+        if (sendAfter && !questionLimitLine(next, limit)) return void send();
+        // After what VoiceOver is saying (a part left out, say), not over it; and only while this chat is still the one
+        // shown and these are the latest words (a blur, History, another chat or newer words let it go).
+        const asked = ++focusing.current;
+        void afterSpeech().then(() => {
+          const node = asked === focusing.current && input.current && findNodeHandle(input.current);
+          if (node) AccessibilityInfo.setAccessibilityFocus(node);
+        });
+      } }),
+    // A recording on its way locks the chat it's for: no new chat, History or switch until it lands or goes.
+    dictating = holdsAudio(dictation.state) || dictation.state.phase === "ready",
+    recordingBar = dictation.state.phase !== "idle" && dictation.state.phase !== "ready";
+  useEffect(() => () => { focusing.current++; }, [screenFocused, showHistory, shownChat]);
   const available = b.state.bootstrap!.ai_available && b.state.bootstrap!.profile.ai_consent,
-    canSend = !busy && !chat.resolving && !turn && !!question.trim(),
+    canSend = !busy && !chat.resolving && !turn && !!question.trim() && !over && !dictating,
     retrying = !!error && !!chat.requestId && !turn,
     c = useColors(), toast = useToast(),
     answered = answeredCalmly(messages),
     seen = !!b.state.askNoticeSeen,
     // New chat and History stay in the header from every state. Neither can interrupt an answer on its way.
-    locked = chat.resolving || busy,
+    locked = chat.resolving || busy || dictating,
     large = fontScale >= 1.5,
     historyTitle = showHistory ? "Done" : "History",
+    // History can't open over a held recording, but Done always closes it: a kept one can be offered while it's open.
+    historyLocked = chat.resolving || (dictating && !showHistory),
     // On the tab, the shared header actions already lead with Help. Beside New chat and History, Help is the circle at
     // every size: three pills and the initials don't fit an SE's bar.
     actions = <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       {back && <HelpButton icon />}
       {large ? <HeaderIconButton icon="add" label="New chat" disabled={locked} onPress={chat.startNew} />
         : <HeaderPill title="New chat" disabled={locked} onPress={chat.startNew} />}
-      {large ? <HeaderIconButton icon={showHistory ? "close" : "time-outline"} label={historyTitle} disabled={chat.resolving} onPress={() => void openHistory()} />
-        : <HeaderPill title={historyTitle} disabled={chat.resolving} onPress={() => void openHistory()} />}
+      {large ? <HeaderIconButton icon={showHistory ? "close" : "time-outline"} label={historyTitle} disabled={historyLocked} onPress={() => void openHistory()} />
+        : <HeaderPill title={historyTitle} disabled={historyLocked} onPress={() => void openHistory()} />}
     </View>;
   // The reminder about sources appears under her first answer, and stays out of every chat after that.
   const [showNotice, setShowNotice] = useState(false);
@@ -172,12 +211,15 @@ function AskChat({ back }: { back: boolean }) {
         {!available && !urgentReply && !(needsHelp && large) && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
         {available && !urgentReply && !(needsHelp && large) && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
         {/* Capped at 1.5× so, at the largest text sizes, the switch stays one short row above the question box. */}
-        {!!home && !showHistory && <FilterChips wrap maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
+        {!!home && !showHistory && <View style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap disabled={dictating} maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
           onChange={(value) => chat.switchFocus(value === "entry" ? "entry" : "all")}
           options={[{ label: homeLabel, value: "entry", icon: home.focus_date ? "calendar-outline" : homeKind === "collection" ? "folder-outline" : "bookmark-outline" },
-            { label: "Everything", value: "all", icon: "albums-outline" }]} />}
-        <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 10 }}>
+            { label: "Everything", value: "all", icon: "albums-outline" }]} /></View>}
+        {over && !recordingBar && <Copy kind="small" tone="error">{limitLine}</Copy>}
+        {recordingBar || dictation.state.notice ? <DictationBar dictation={dictation} /> : null}
+        {!recordingBar && <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 10 }}>
           <TextInput
+            ref={input}
             key={fontScale}
             accessibilityLabel={focused ? `Ask about ${focusName}` : "Your question"}
             value={turn ? "" : question}
@@ -189,7 +231,8 @@ function AskChat({ back }: { back: boolean }) {
             editable={!busy && !chat.resolving}
             multiline
             onContentSizeChange={(event) => setComposerContentHeight(Math.ceil(event.nativeEvent.contentSize.height))}
-            maxLength={4000}
+            // Typing stops at the limit. Words she dictated past it all stay: Send waits, and the line above says by how much.
+            maxLength={question.length > limit ? undefined : limit}
             maxFontSizeMultiplier={0}
             scrollEnabled
             style={{ flex: 1, ...(large ? { height: Math.max(composerMinimum, Math.min(composerContentHeight, height * 0.2)) } : {}), maxHeight: Math.max(composerMinimum, Math.min(height * 0.3, 132 * Math.max(1, fontScale))),
@@ -197,6 +240,7 @@ function AskChat({ back }: { back: boolean }) {
               backgroundColor: c.surface, color: c.text, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12,
               fontFamily: fonts.regular, fontSize: 17, lineHeight: 22 }}
           />
+          {dictation.available && <MicButton disabled={busy || chat.resolving || showHistory || (!!turn && turn.state !== "failed")} onPress={() => void dictation.start()} />}
           <PressTarget
             accessibilityRole="button"
             accessibilityLabel={retrying ? "Retry this question" : "Send question"}
@@ -208,7 +252,7 @@ function AskChat({ back }: { back: boolean }) {
           >
             {busy ? <ActivityIndicator color={c.onAction} /> : <Icon name={retrying ? "refresh" : "arrow-up"} color={c.onAction} size={24} />}
           </PressTarget>
-        </View>
+        </View>}
       </View>}
     >
       <Stack.Screen options={headerActions(back ? actions : <TabActions helpIcon action={actions} />)} />
@@ -216,7 +260,7 @@ function AskChat({ back }: { back: boolean }) {
         <>
           <Notice>{focusedDay ? "Questions start with this day’s log." : focusedCategory ? "Questions start with the posts in this category." : "Questions use this saved entry and its own child profile, including general entries."}</Notice>
           {/* A focused chat opened from History has no switch below, so it keeps its own way out. */}
-          {!home && <Button secondary title={focusedDay ? "Ask about everything" : "Ask without a specific entry"} onPress={() => chat.selectScope("all")} />}
+          {!home && <Button secondary disabled={dictating} title={focusedDay ? "Ask about everything" : "Ask without a specific entry"} onPress={() => chat.selectScope("all")} />}
         </>
       )}
       {/* Off its entry: say so plainly, beside the switch's way back. */}
@@ -244,6 +288,7 @@ function AskChat({ back }: { back: boolean }) {
           {!chat.resolving && <Grouped separatorInset={16}>{starters.map((text) => (
             <PressTarget key={text} accessibilityRole="button" accessibilityLabel={`Ask: ${text}`}
               accessibilityHint={available ? "Sends this question" : "Puts it in the question box. Sending needs AI permission."}
+              disabled={dictating}
               onPress={() => available ? void chat.ask(text) : chat.setQuestion(text)}
               style={{ minHeight: 52, paddingHorizontal: 16, paddingVertical: 14, flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: c.surface }}>
               <View style={{ flex: 1 }}><Copy>{text}</Copy></View>
