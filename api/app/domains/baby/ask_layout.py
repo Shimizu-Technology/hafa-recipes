@@ -53,31 +53,50 @@ EMOJI = re.compile(rf"(?<!\S){EMOJI_CHARACTER}++|(?<!{EMOJI_CHARACTER}){EMOJI_CH
 
 # A day shows its first this many notes; a longer note, or a record ID or link in one, and the day isn't listed.
 NOTE_LIMIT, NOTE_CHARS = 8, 400
-# Words that make a sentence care guidance: any of them, and the day is listed only if the sentence is one of the
-# few forms below that mean the same on their own. Too many words here cost a layout; too few could cost advice.
-CLINIC = re.compile(r"\b(?:doctors?|dr|pa?ediatricians?|clinicians?|physicians?|providers?|pharmacists?|nurses?|midwife|"
-                    r"midwives|consultants?|ob|obgyn|obstetricians?|care team|clinics?|check-?ups?)\b", re.I)
-SIGNS = re.compile(r"\b(?:signs?|symptoms?)\b", re.I)
+# The model's answer is left out on a listed day only when every sentence of it is known to lose nothing. Most state what
+# was logged: they open as a statement does ("Her", "One bottle", "Yesterday") and carry none of these words.
+STATES = re.compile(r"(?:The|Her|His|She|He|It|They|There|This|These|Those|That|You|Your|We|I|A|An|One|Two|Three|Four|Five|Six|"
+                    r"Seven|Eight|Nine|Ten|Yesterday|Today|Tonight|Overnight|Overall|So far|On|In|At|As|From|For|Over|Between|"
+                    r"During|After|Before|By|With|Within|No|None|Nothing|All|Both|Each|Every|Most|Some|Several|Another|Other|Also|"
+                    r"And|But|While|Although|Compared|Since|So|Because|What|Here|[0-9~]|January|February|March|April|May|June|July|"
+                    r"August|September|October|November|December|Feeds?|Feedings?|Diapers?|Sleep|Spit-ups?|Bottles?|"
+                    r"Breastfe\w+|Nursing|Nursed|Naps?|Formula|Breast milk|Milk|Total|Latest|Last|Longest|About|Around|Nearly|Roughly|Grandma|Grandpa|Mom|Dad)(?![\w])", re.I)
+CALLS_FOR = re.compile(r"\b(?:if|unless|should|needs?|must|have to|has to|had better|want to|try|worth(?! (?:flagging|noting|knowing|checking in on|a look)\b)|consider|recommend\w*|"
+                       r"suggest\w*|advise\w*|important|keep an?|keep (?:her|him|watch\w*|track\w*)|monitor\w*|be sure|make sure|"
+                       r"don['’]t (?:wait|give|hesitate)|do not|never|get (?:her|him|help)|(?:be|have (?:her|him)) (?:seen|checked)|"
+                       r"you (?:can|could|may|might)(?!['’]t|not| not| see)|you['’]ll|means|can (?:mean|be a sign|signal|indicate)|may (?:mean|need|be a sign)|could (?:mean|be a sign))\b", re.I)
+ADD_IT = re.compile(r"If you (?:tracked|logged|wrote|have|noted) [^.,;:]*,? you can add (?:it|them)(?: here| in the app)?\.")
+# Words of care. A sentence with one shows only in a plain form below, or when a note repeats it.
+CLINIC = re.compile(r"\b(?:doctors?|dr|pa?ediatric\w*|clinicians?|physicians?|providers?|pharmacists?|nurses?|midwife|midwives|"
+                    r"consultants?|specialists?|professionals?|gp|ob|obgyn|obstetricians?|care team|clinics?|after-hours|walk-in)\b", re.I)
+SIGNS = re.compile(r"\b(?:signs?|symptoms?|check-?ups?)\b", re.I)
 URGENT = re.compile(r"\b(?i:maternity|labor and delivery|triage|hospitals?|(?:urgent|immediate|medical|emergency) (?:care|help|"
                     r"advice|attention|evaluation)|emergency|emergencies|ambulance|paramedics?|poison\w*|(?:hot|help)lines?|seek|"
-                    r"right away|immediate(?:ly)?|urgent(?:ly)?|crisis|warning|danger\w*|serious|red flags?|watch (?:for|out)|look for|"
-                    r"evaluat\w+)\b|\b(?:911|988)\b|\bER\b")
-GRAVE = re.compile(r"\b(?:dehydrat\w+|(?:blue|pale|gr[ae]y) lips|lips (?:look|are|turn) blue|(?:trouble|difficulty) breathing|"
-                   r"limp\w*|hard to wake|swallowed)\b", re.I)
-CONTACT = re.compile(r"\b(?:call|contact|reach out|follow up|let \w+ know)\b", re.I)
+                    r"right away|immediate(?:ly)?|urgent(?:ly)?|crisis|warning|danger\w*|serious|red flags?|evaluat\w+|"
+                    r"watch (?:\w+ )?(?:for|out)|look (?:out )?for|keep an? (?:\w+ )?eye|monitor|(?:checked|seen) (?:out|today|now|soon)|"
+                    r"(?:have|get) (?:her|him) (?:checked|seen)|be (?:checked|seen)|(?:bring|take) (?:her|him) in|get help)\b|"
+                    r"\b(?:911|988)\b|\bER\b")
+GRAVE = re.compile(r"\b(?:dehydrat\w+|unresponsive|letharg\w*|seizures?|blue|breathing|limp\w*|hard to wake|won['’]t wake|swallowed)\b", re.I)
+CONTACT = re.compile(r"\b(?:call|contact|reach out|follow up|get in touch|check(?: in)? with|let \w+ know|patient portal)\b", re.I)
 WORRIED = re.compile(r"\bif (?:you(?:['’]re| are) )?(?:worried|concerned)\b", re.I)
-# "If you're worried, call her doctor.", "If she has a fever, call her doctor." and "Call her doctor if she has a fever."
-# A name may stand for "she", and "The logs alone can't tell whether anything was off;" may come first.
-ADVISED = re.compile(r"(?:[^;:]*\b(?i:can['’]t|cannot) (?i:tell|determine|show|say|confirm)\b[^;:]*; )?(?:"
-                     r"[Ii]f (?:(?i:you|she|he|her|his|anything|something)\b|[A-Z][\w-]+)[^,]*,.*|"
-                     r"(?:Please )?(?i:call|contact|check(?: in)? with|reach out to) (?:(?!to\b|even\b)[\w.'’/-]+ ){1,6}if "
-                     r"(?:(?i:you|she|he|her|his|anything|something)\b.*|(?:worried|concerned)\.|[A-Z][\w-]+ .*))")
-JUST_WORRIED = re.compile(WORRIED.pattern + r",[^,;]*", re.I)
+# The plain forms: "If you're worried, call her doctor.", "If she has a fever, contact Dr. Rivera's office." and "Call her
+# doctor if she has a fever." A name may stand for "she", and "The logs alone can't tell ...;" may come first.
+HER_DOCTOR = (r"(?:(?i:her|his|your|the baby['’]s|the|a|health ?care|dr\.)|[A-Z][\w-]*(?:['’]s)?)(?: (?:(?i:health ?care|dr\.)|[A-Z][\w-]*(?:['’]s)?)){0,3} "
+              r"(?i:doctor|pa?ediatrician|care team|clinician|provider|midwife|nurse|office)(?:['’]s office)?(?: about (?:it|them))?")
+REACH = r"(?i:call|contact|check(?: in)? with|reach out to|talk to)"
+WHO = r"(?:(?i:you|she|he|her|his|anything|something)\b|[A-Z][\w-]+)"
+ENOUGH = r"(?:you can |(?i:it|that)['’]s (?:a )?(?:good )?reason enough to |please )?"
+ADVISED = re.compile(rf"(?:[^;:]*\b(?i:can['’]t|cannot) (?i:tell|determine|show|say|confirm)\b[^;:]*; )?(?:"
+                     rf"[Ii]f {WHO}[^;]*, {ENOUGH}{REACH} {HER_DOCTOR}(?: for advice| today| promptly)?|"
+                     rf"(?:Please )?{REACH} {HER_DOCTOR} if (?:{WHO}[^,;]*|worried|concerned))\.")
+NO_CONDITION = re.compile(r"\bif \w+ (?:have(?:n['’]t| not)|can|can['’]t|cannot|could|want|wish|(?:woul)?['’]?d? ?like|prefer|are able|need)\b", re.I)
+JUST_WORRIED = re.compile(rf"(?i:if you(?:['’]re| are) (?:worried|concerned)), {ENOUGH}{REACH} {HER_DOCTOR}(?: for advice)?\.")
 # "Her doctor's visit is on Friday."
 VISIT = re.compile(r"(?:Her|His|She|He|The|There)\b[^.;:]*\b(?:doctor|pa?ediatrician|nurse|midwife|clinic|ob|dr)(?:['’]s)?"
-                   r"(?: office)? (?:visit|appointment|check-?up)\b[^;:]*", re.I)
+                   r"(?: office)? (?:visit|appointment)\b[^;:]*", re.I)
 REPORTED = re.compile(r"(?:(?:Your|Her|His|The|A|An|One|Another) )?(?:[\w-]+ ){0,3}notes? (?:says?|said|mentions?|mentioned|describes?|described)\b", re.I)
-NOT_A_FACT = re.compile(r"\b(?:if|should|needs?|must|ask|bring|mention|tell|before|until|when)\b", re.I)
+NOT_A_FACT = re.compile(r"\b(?:ask|bring|mention|tell|before|until|when|may|might|could|can|would|good|benefit|schedul\w+|book|discuss|"
+                        r"share|check|require|warrant|soon)\b", re.I)
 # Words that point at another sentence.
 LEANS = re.compile(r"\b(?:these|those|this|them|they|either|such|above|below|following|otherwise|it|that)\b", re.I)
 GOES_ON = re.compile(r"(?:These|Those|This|That|It|They|Such|Don['’]t|Do not|Or|And|But|Unless|Except|Until|Even|Also)\b")
@@ -164,7 +183,7 @@ def bottle_total(ml, oz):
 
 def minutes(value):
     """"under 1 minute", "about 12 minutes", "1 hour 20 minutes"."""
-    if not value or value <= 0:
+    if not value or value <= 0 or not math.isfinite(value):
         return None
     if value < 1:
         return "under 1 minute"
@@ -481,26 +500,26 @@ def is_guidance(sentence):
 def advised(sentence):
     """Whether care guidance is one of the forms that lose nothing on their own: "If ..., call her doctor.", with
     nothing urgent in it. With "if you're worried" it may also name "these symptoms": the advice holds without them."""
-    if URGENT.search(sentence) or not CLINIC.search(sentence) or not ADVISED.fullmatch(sentence):
+    if URGENT.search(sentence) or NO_CONDITION.search(sentence) or not ADVISED.fullmatch(sentence):
         return False
     return bool(WORRIED.search(sentence)) or not (LEANS.search(sentence) or SIGNS.search(sentence))
 
 
-def kept_sentences(text, notes):
+def kept_sentences(text, notes, name=None):
     """Sentences of the model's answer to show as bullets under its notes, so care guidance and sources are never lost
     with it. None when that can't be sure: then the day isn't listed, and the whole answer shows.
 
-    Guidance is never picked apart. The day is listed only when each sentence that touches care, in the answer or a
-    note, is in one of the plain forms of ``advised`` and ends the answer, is a visit that happened or is planned, or is
-    an observation a note repeats."""
+    Guidance is never picked apart. The day is listed only when each sentence of the answer states what was logged, is
+    in one of the plain forms of ``advised`` and ends the answer, is a visit that happened or is planned, or is an
+    observation a note repeats. A note may not carry other guidance either."""
     def plain(sentence):
         return advised(sentence) or bool(VISIT.fullmatch(sentence)) and not (
-            NOT_A_FACT.search(sentence) or URGENT.search(sentence) or SIGNS.search(sentence) or CONTACT.search(sentence))
+            CALLS_FOR.search(sentence) or NOT_A_FACT.search(sentence) or LEANS.search(sentence) or URGENT.search(sentence) or SIGNS.search(sentence) or CONTACT.search(sentence))
 
     noted = [REF.sub("", sentence).replace(" .", ".") for item in notes for sentence in sentences(item)]
     if any(is_guidance(sentence) and not plain(sentence) for sentence in noted):
         return None
-    said, reassured = {care_words(sentence) for sentence in noted}, any(map(JUST_WORRIED.match, noted))
+    said, reassured = {care_words(sentence) for sentence in noted}, any(map(JUST_WORRIED.fullmatch, noted))
     cited = set(REF.findall(" ".join(notes)))
     kept, ending = [], False
     rows = [row for row in map(str.strip, text.split("\n")) if row]
@@ -508,10 +527,12 @@ def kept_sentences(text, notes):
     for (sentence, prose), (after, after_prose) in zip(parts, [*parts[1:], ("", True)], strict=True):
         bare, uncited = REF.sub("", sentence).replace(" .", "."), set(REF.findall(sentence)) - cited
         care, covered = is_care(bare), care_words(sentence) in said or reassured and JUST_WORRIED.fullmatch(bare)
-        if ending and not advised(bare) or care and not (prose and plain(bare) or covered and not is_guidance(bare)):
+        told = not care and (STATES.match(bare) or name and bare.startswith(name)) and not CALLS_FOR.search(bare)
+        told = told or not care and (uncited or ADD_IT.fullmatch(bare))  # Its source keeps the sentence itself, below.
+        if ending and not advised(bare) or not (told or prose and plain(bare) or covered and not is_guidance(bare)):
             return None
         ending = ending or care and advised(bare)
-        if uncited and not care and (LEANS.search(bare) or GOES_ON.match(after) or not after_prose):
+        if uncited and not care and (LEANS.search(bare) or GOES_ON.match(after) or not prose or not after_prose):
             return None
         if uncited or care and not covered:
             kept.append(note(sentence))

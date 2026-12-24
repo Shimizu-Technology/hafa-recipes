@@ -1098,6 +1098,7 @@ PLAIN_ADVICE = [
     # As the real model wrote them.
     "If Juniper seems unwell or you’re worried, call her doctor.",
     "The logs alone can’t determine whether anything was medically off; contact Juniper’s doctor if concerned.",
+    "If you're worried, you can call Juniper's doctor.", "Call the baby’s doctor if you’re worried.",
 ]
 WHOLE_ONLY = [  # Guidance in any other form: the day isn't listed and the whole answer shows.
     "Watch for blue lips or trouble breathing. If you see any of these, call 911.",
@@ -1127,6 +1128,18 @@ WHOLE_ONLY = [  # Guidance in any other form: the day isn't listed and the whole
     "If possible, call her doctor.", "Call her doctor, even if she seems better.",
     "For any medical decision, check with her clinician.", "Her midwife can check the latch.",
     "Dry mouth can mean dehydration. If she has those symptoms, call her doctor.",
+    # Review: guidance with no word for a doctor or for calling one.
+    "Keep an eye out for blue lips.", "Keep an eye on her temperature.", "Monitor for fewer wet diapers.",
+    "Watch closely for fewer wet diapers.", "Look out for a sunken soft spot.", "Offer smaller feeds more often.",
+    "Hold her upright after each feed.", "Have her checked today.", "Get her checked out if it happens again.",
+    "She needs to be seen today.", "Bring her in today.", "Call the pediatric office.", "Talk to a healthcare professional.",
+    "Get help if she turns blue.", "She should be fed every 3 hours.", "Make sure she wakes for feeds.", "You can give her 2.5 mL of Tylenol.",
+    "A fever at her age means a same-day visit.",
+    # Review: advice that asks, narrows or turns on something else.
+    "Call her pediatrician and ask if she should be seen.", "Call her doctor if she has a fever, especially if she's sleepy.",
+    "If you haven't already, call her doctor.", "If you can't reach her pediatrician, go to a walk-in clinic.",
+    "Her doctor's visit on Friday is a good time to discuss this.", "She may benefit from a pediatrician checkup.",
+    "If you're worried, call her doctor today at 671-555-0100.",
 ]
 
 
@@ -1149,6 +1162,24 @@ def test_any_other_care_guidance_shows_the_whole_answer(advice, noted):
     whole = answer(YESTERDAY_ASKED, draft, yesterday_tools()).published["message"]
     shown = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=notes).published["message"]
     assert shown == whole and "Here's how" not in shown
+
+
+@pytest.mark.parametrize(("said", "noted"), [
+    ("If you're worried, call her pediatrician today.", "If you're worried, call her doctor."),
+    ("If you're worried, call Dr. Rivera's office at 671-555-0100.", "If you're worried, call her doctor."),
+    ("If you're worried, call her pediatrician.", "If you're worried, mention it at her next checkup."),
+])
+def test_advice_isnt_covered_by_a_note_that_says_less(said, noted):
+    # Review: a note's plainer or weaker advice must not stand in for what the answer says.
+    draft = REPORTED_YESTERDAY.replace("\n\n", f" {said}\n\n")
+    assert said in answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=[noted]).published["message"]
+
+
+@pytest.mark.parametrize("unit", ["minutes", "hours"])
+def test_an_absurdly_long_number_is_left_as_written(unit):
+    # Review: 309 digits read as infinity, which can't be rounded.
+    text = f"She slept {'9' * 309}.5 {unit}."
+    assert ask_layout.human_numbers(text) == text
 
 
 @pytest.mark.parametrize("note", ["Call 911 right away.", "**If she has a fever over 100.4 F**: Go to the ER.",
@@ -1275,7 +1306,8 @@ def test_a_sentence_with_a_source_is_kept_with_its_source():
     assert f"- {care}\n" in reply["rich_message"] and [source["ref"] for source in reply["sources"]] == ["S1"]
     noted = answer(YESTERDAY_ASKED, draft, sourced_yesterday(), "2031-03-03",
                    day_notes=["Back sleep is safest for every sleep [S1]."]).published
-    assert "Babies should sleep" not in noted["rich_message"] and "safest for every sleep [S1]." in noted["rich_message"]
+    # Told to do something, with its source shown by a note already: nothing would keep those words, so the whole answer shows.
+    assert "Babies should sleep on their backs [S1]." in noted["message"] and "**Feeds**" not in noted.get("rich_message", "")
 
 
 @pytest.mark.parametrize("note", [
