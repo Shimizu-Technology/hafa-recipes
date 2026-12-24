@@ -1,5 +1,6 @@
 """Ask's read tools, called the way the model calls them, against two real people's data."""
 
+import asyncio
 import json
 import sys
 from datetime import UTC, date, datetime, timedelta
@@ -1030,8 +1031,9 @@ async def test_a_failed_read_of_today_keeps_the_models_answer(baby_api, stub, mo
     assert not reply["citations"]
 
 
-async def test_a_failed_read_of_today_leaves_nothing_behind(monkeypatch):
-    # The kept copies come back however the read ends, and a half-made day is dropped.
+@pytest.mark.parametrize("failure", [RuntimeError("cut off"), asyncio.CancelledError()])
+async def test_a_failed_read_of_today_leaves_nothing_behind(monkeypatch, failure):
+    # The kept copies come back however the read ends, cancelled included, and a half-made day is dropped.
     from app.db import database
 
     class Session:
@@ -1045,7 +1047,7 @@ async def test_a_failed_read_of_today_leaves_nothing_behind(monkeypatch):
     monkeypatch.setattr(ask_tools, "now", lambda: datetime(2031, 3, 4, 10, tzinfo=GUAM))
     tracked = {"records": {"a": 1}}
     tools = SimpleNamespace(zone=GUAM, citable={"a": 1}, displays={"a": "x"}, logged={}, notes={}, feeding_details={},
-                            read_texts=["seen"], days=[], tracked=tracked)
+                            read_texts=["seen"], days=[], tracked=tracked, read_children={"juniper"})
 
     async def scope(db):
         return "owner"
@@ -1054,11 +1056,17 @@ async def test_a_failed_read_of_today_leaves_nothing_behind(monkeypatch):
         tools.citable["today"], tools.read_texts = 2, ["read", "today"]
         tools.days.append({"date": "2031-03-04"})
         tools.tracked["records"]["today"] = 2
-        raise RuntimeError("cut off")
+        tools.read_children = tools.read_children | {"rowan"}
+        raise failure
 
     tools.scope, tools.call = scope, call
-    await AskTools.read_named_today(tools, "2031-03-04")
+    if isinstance(failure, asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError):
+            await AskTools.read_named_today(tools, "2031-03-04")
+    else:
+        await AskTools.read_named_today(tools, "2031-03-04")
     assert tools.citable == {"a": 1} and tools.read_texts == ["seen"] and tools.days == []
+    assert tools.read_children == {"juniper"}
     assert tools.tracked is tracked and tracked == {"records": {"a": 1}}  # Review: the save-time check never sees it.
 
 
@@ -1163,6 +1171,29 @@ async def test_a_sibling_named_with_one_child_selected_lists_nothing(baby_api, s
     assert reply.json()["message"] == draft and "Feeds" not in json.dumps(reply.json())
     if sibling not in chosen and sibling not in question:  # Her own question reaches the model, as on main.
         assert sibling not in json.dumps(stub.sent[0]["input"])  # The guard's names never reach the model.
+
+
+async def test_a_roster_that_cant_be_read_lists_nothing(baby_api, stub, monkeypatch):  # noqa: F811
+    # CodeRabbit: child_names() failing returns no names. With no roster a sibling can't be checked, so the list
+    # declines rather than trust the selected child's name alone.
+    from app.domains.baby import chat
+
+    async def no_roster(db, access, user_id):
+        return []
+
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    juniper = await add_child(baby_api, HEADERS, "Juniper")
+    await add_child(baby_api, HEADERS, "Rowan")
+    await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=juniper, occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"})
+    monkeypatch.setattr(chat, "child_names", no_roster)
+    draft = "She had 1 formula bottle on November 4, 60 mL."
+    stub.replies = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": None})), answered(draft, summary_day=TODAY)]
+    body = {"request_id": str(uuid4()), "message": "How was the day on November 4?", "ask_v2": True, "child_id": juniper}
+    reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["message"] == draft and "Feeds" not in json.dumps(reply.json())
 
 
 async def test_a_feed_logged_between_the_two_reads_drops_the_latest_line(baby_api, stub, monkeypatch):  # noqa: F811

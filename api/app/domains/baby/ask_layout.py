@@ -34,7 +34,16 @@ CONTINUES = re.compile(
 CONDITION_ONLY = re.compile(r"^(?:If|When|Whenever|Unless|Should|In case)\b[^,]*$")
 THEN = re.compile(r"^Then\b")  # A next step joins one step before it, so a list of steps still breaks up.
 # "It smelled sour." "That's 2 fewer than Monday." Each keeps the sentence it points back to.
-POINTS_BACK = re.compile(r"^(?:This|That|These|Those|It|They|Which)\b")
+POINTS_BACK = re.compile(r"^(?:This|That|These|Those|It|They|Which|(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|"
+                         r"Eleven|Twelve|None|All|Both|Most|Some|Each|Half|[0-9]+) of (?:them|those|these))\b")
+# "These are just the entries in the app": it points at the logs, which the app's lines now are.
+ABOUT_THE_LOGS = re.compile(r"^(?:These|Those|They|This|That|It)(?:'s|’s| are| is| were| was)? (?:just |only |all )*"
+                            r"(?:the |what(?:'s|’s| is| was)? )?(?:entries|logs?|logged)\b")
+# A unit naming a day: another day than the listed one starts talk of that day.
+DAY_NAMED = re.compile(r"\b(?:today|tonight|yesterday|tomorrow|last night|this (?:morning|afternoon|evening)|"
+                       r"the (?:day|night) (?:before|after)|the (?:previous|next|other) day|(?:last|past) (?:24 hours|day)|"
+                       r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:january|february|march|april|may|june|july|august|"
+                       r"september|october|november|december)(?: [0-9]{1,2}(?:st|nd|rd|th)?)?|[0-9]{1,2}/[0-9]{1,2})\b")
 
 # A model sentence is left out only when all of it reads as plain facts about the listed day, each equal to the
 # app's own total. Anything else in it, a word, a number word, a range, a date or a bare hour, keeps it.
@@ -47,12 +56,18 @@ NOUNS = {(*phrase[:-1], last): key for key, phrases in {
     ("feeding", "count"): "feed|feeding", ("feeding", "bottle_count"): "bottle",
     ("feeding", "formula_count"): "formula bottle|bottle of formula",
     ("feeding", "breast_milk_count"): "breast milk bottle|bottle of breast milk",
-    ("feeding", "breast_count"): "breastfeed|breastfeeding|nursing|nursing session|breastfeeding session|session",
+    ("feeding", "breast_count"): "breastfeed|breastfeeding|nursing|nursing session|breastfeeding session",
     ("diapers", "count"): "diaper|change|diaper change|nappy|nappies|nappy change",
     ("diapers", "pee"): "pee|wee|wet|wet diaper|pee diaper", ("diapers", "dry"): "dry|dry diaper",
     ("diapers", "poo"): "poo|poop|dirty|dirty diaper|poo diaper|poop diaper|poopy diaper",
     ("sleep", "sleeps"): "sleep|nap", ("spit_ups", "spit-ups"): "spit-up", ("spit_ups", "vomits"): "vomit",
 }.items() for phrase in map(str.split, phrases.split("|")) for last in (phrase[-1], phrase[-1] + "s")}
+# A bare count in these gives way to the app's even when it differs; any other noun ("naps", "changes") only when equal.
+BARE = {(*phrase[:-1], last) for phrase in map(str.split, "feed|feeding|bottle|breastfeed|diaper|diaper change|wet|"
+        "wet diaper|pee|pee diaper|poo|poop|dirty|dirty diaper|poo diaper|poop diaper|poopy diaper|sleep".split("|"))
+        for last in (phrase[-1], phrase[-1] + "s")}
+NUMBER_WORDS = dict(zip("one two three four five six seven eight nine ten eleven twelve".split(), map(str, range(1, 13)),
+                        strict=True))
 UNITS = {"ml": "ml", "mls": "ml", "oz": "oz", "ounce": "oz", "ounces": "oz"}
 HOURS, MINUTES = {"hour", "hours", "hr", "hrs"}, {"minute", "minutes", "min", "mins"}
 # What a verb or a line's label counts with "times"; its group says what its durations are.
@@ -64,6 +79,11 @@ SPAN_WORDS = {("nursing",): "feeding", ("of", "nursing"): "feeding", ("breastfee
               ("of", "breastfeeding"): "feeding", ("of", "sleep"): "sleep", ("asleep",): "sleep"}
 BOTTLES = {("feeding", name) for name in ("count", "bottle_count", "formula_count", "breast_milk_count")}
 TIMED = {("feeding", "count"), ("feeding", "breast_count"), ("sleep", "sleeps")}  # Counts a duration can total.
+COUNTED = {phrase[0] for phrase in NOUNS} | {"times", "time"} | set(UNITS) | HOURS | MINUTES  # What a number word counts.
+SLEEP_WORDS = {"sleep", "sleeps", "slept", "sleeping", "asleep", "nap", "naps", "napped", "napping"}
+UNIT_LIMIT, UNIT_COUNT = 200, 60  # A repeat is short, and comes early: past these nothing more is read.
+BODY_LABEL = re.compile(r"^(?:\*\*)?(?:" + "|".join(LABELS) + r")(?:\*\*)?: ")
+COUNTS = {"count", "tally"}  # A tally is a count whose noun may mean something else: it must equal the app's.
 VERBS = {tuple(phrase.split()) for phrase in
          "had|has had|fed|slept|napped|nursed|breastfed|spit-up|is|'s|has been|'s been".split("|")}
 FILLER = {tuple(phrase.split()) for phrase in (
@@ -74,6 +94,8 @@ ATTACHED = {tuple(phrase.split()) for phrase in ("totaling", "totalling", "total
 SINCE = {("asleep", "since"), ("still", "asleep", "since"), ("asleep", "now", "since"), ("asleep", "now", ",", "since")}
 LONGEST = {(*her, "longest", *what, *was) for her in ((), ("the",), ("her",)) for what in ((), ("sleep",), ("nap",), ("stretch",))
            for was in ((), ("was",), ("of",), ("at",), ("lasting",))}
+SIDES = {("on", *the, side, *part): side for the in ((), ("the",)) for side in ("left", "right")
+         for part in ((), ("breast",), ("side",))} | {("on", "both", "sides"): "both"}
 LINE_LABELS = {"feeding": "Feeds", "diapers": "Diapers", "sleep": "Sleep", "spit_ups": "Spit-up"}
 # An opening that only introduces: "Here's what's going on with Juniper today."
 INTRODUCING = frozenset("""here here's heres this is was what what's whats how how's hows going on with went goes go look
@@ -104,8 +126,8 @@ GIVING = re.compile(r"\b(?:give|giving|feed (?:her|him|them)|take|taking|offer|d
 def remember_day(tools, *, child, name, day, today, totals, sleeping, kinds, latest):
     """What day_log (a date) or care_stats (LAST_24H) read for one child, kept for listing it. None is the model's."""
     tools.days = getattr(tools, "days", [])
-    tools.days.append({
-        "child": child, "name": name, "date": day if day == LAST_24H else day.isoformat(), "today": today.isoformat(),
+    tools.days.append({  # Her name as one line, wherever it's used here: no row of it can hide in the lines' place.
+        "child": child, "name": " ".join(name.split()) if isinstance(name, str) else name, "date": day if day == LAST_24H else day.isoformat(), "today": today.isoformat(),
         "totals": totals, "sleeping": sleeping, "kinds": kinds, "latest": latest,
     })
 
@@ -262,7 +284,7 @@ def spit_up_line(spit_ups):
 
 
 def number(value):
-    return value if isinstance(value, int | float) and not isinstance(value, bool) else None
+    return value if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) else None
 
 
 def latest_line(feed):
@@ -409,7 +431,10 @@ def tokens(text):
     text = LABEL_MARKUP.sub(r"\1: ", STEP_LABEL.sub("", text.removeprefix("- ")))
     text = re.sub(r" ?\[S[0-9]+\]", "", text).lower().replace("’", "'")
     text = re.sub(r"(?<=[0-9]),(?=[0-9]{3}\b)", "", re.sub(r"\b([ap])\.m\.?", r"\1m", text))
-    return TOKEN.findall(re.sub(r"\bbreast-?milk\b", "breast milk", re.sub(r"\bspit (?=ups?\b)", "spit-", text)))
+    words = TOKEN.findall(re.sub(r"\bbreast-?milk\b", "breast milk", re.sub(r"\bspit (?=ups?\b)", "spit-", text)))
+    # "Five diapers", "two times", "three ounces": a number word before what it counts is that number.
+    return [NUMBER_WORDS[word] if word in NUMBER_WORDS and nxt in COUNTED else word
+            for word, nxt in zip(words, [*words[1:], ""], strict=True)]
 
 
 def day_phrases(read):
@@ -426,15 +451,30 @@ def day_phrases(read):
     return names | {("on", *name) for name in names}
 
 
+def index(phrases):
+    """Phrases by their first word, longest first, so a lookup reads only those that could start there."""
+    by_first = {}
+    for phrase in sorted(phrases, key=len, reverse=True):
+        by_first.setdefault(phrase[0], []).append(phrase)
+    return by_first
+
+
 def longest(words, at, phrases):
-    """Where the longest of these phrases ends if one starts at `at`, else None."""
-    return max((at + len(phrase) for phrase in phrases if tuple(words[at:at + len(phrase)]) == phrase), default=None)
+    """Where the longest of these indexed phrases ends if one starts at `at`, else None."""
+    for phrase in phrases.get(words[at], ()) if at < len(words) else ():
+        if tuple(words[at:at + len(phrase)]) == phrase:
+            return at + len(phrase)
+    return None
+
+
+NOUN_INDEX, VERB_INDEX, SINCE_INDEX, LONGEST_INDEX = index(NOUNS), index(VERBS), index(SINCE), index(LONGEST)
+SPAN_INDEX, ATTACHED_INDEX, SIDE_INDEX = index(SPAN_WORDS), index(ATTACHED), index(SIDES)
 
 
 def noun(words, at):
-    """(where it ends, the total it counts) for a noun at `at`: "nursing sessions", "wet diapers", "naps"."""
-    end = longest(words, at, NOUNS)
-    return end and (end, NOUNS[tuple(words[at:end])])
+    """(where it ends, the total it counts, whether a bare count of it gives way) for a noun at `at`."""
+    end = longest(words, at, NOUN_INDEX)
+    return end and (end, NOUNS[tuple(words[at:end])], tuple(words[at:end]) in BARE)
 
 
 def quantity(words, at):
@@ -454,7 +494,7 @@ def quantity(words, at):
     value, rest = float(words[at]) * (60 if unit in HOURS else 1), at + 2 + (words[at + 2:at + 3] == ["and"])
     if unit in HOURS and rest + 1 < len(words) and DECIMAL.fullmatch(words[rest]) and words[rest + 1] in MINUTES:
         return rest + 2, "span", value + float(words[rest])
-    step = (60 if unit in HOURS else 10) if about and value % (60 if unit in HOURS else 10) == 0 else None
+    step = (60 if unit in HOURS else 10) if about and value > 0 and value % (60 if unit in HOURS else 10) == 0 else None
     return at + 2, "span", ("about", step, value) if step else value
 
 
@@ -467,40 +507,72 @@ def from_bottles(words, at):
     return got[0], ("count", got[1], int(words[at + 1])) if counted else ("every", got[1], None)
 
 
-def facts(unit, read):
+def clock_at(words, at):
+    """Minutes past midnight for "11:43 am" at `at`, else None."""
+    time = CLOCK.fullmatch(" ".join(words[at:at + 2]))
+    return time and int(time[1]) % 12 * 60 + int(time[2]) + 720 * (time[3] == "p")
+
+
+def context(read):
+    """What every unit of one answer is read against, worked out once."""
+    days, subject = day_phrases(read), tuple(tokens(read["name"] or "")) or ("she",)
+    whose = ((), ("her",), ("his",), ("the",), (*subject, "'s"))
+    latest = {(*who, *which, noun_, *was) for who in whose for which in (("latest",), ("last",), ("most", "recent"))
+              for noun_ in ("feed", "feeding") for was in ((), ("was",))}
+    latest |= {(who, "last", "fed") for who in ("she", "he")} | {(*subject, "last", "fed"), ("most", "recently")}
+    return {"days": days, "stops": index(FILLER | days), "subjects": index({("she",), ("he",), ("baby",), ("the", "baby"), subject}),
+            "latest": index(latest), "lines": dict(day_lines(read)), "name": set(subject)}
+
+
+def facts(unit, read, known=None):
     """What a sentence says, as (kind, total, value) facts, if all of it reads as plain facts about the listed day.
 
-    None when any of it doesn't: another word, a number word, a range, a date, a bare hour, a question.
+    None when any of it doesn't: another word, a range, a date, a bare hour, a question, or more than a repeat's length.
     """
+    if len(unit) > UNIT_LIMIT:
+        return None
+    known = known or context(read)
     words = tokens(unit)
     words = words[:-1] if words[-1:] in (["."], ["!"]) else words
-    days, subject = day_phrases(read), tuple(tokens(read["name"] or "")) or ("she",)
     verb = VERB_COUNTS.get(words[0]) if words[1:2] == [":"] and words[0] in ("feeds", "diapers", "sleep", "spit-up") else None
-    at, found = 2 if verb else 0, []
-
-    def span(kind, key):  # A duration's total: its own words, its count, the verb or label, or the count before it.
-        counted = [fact[1] for fact in found if fact[0] == "count" and fact[1] in TIMED]
-        return SPANS.get(kind) or (key and SPANS.get(key[0])) or (verb and SPANS.get(verb[0])) or (counted and SPANS[counted[-1][0]])
+    at, found, timed, latest = 2 if verb else 0, [], None, False
 
     while at < len(words):
-        if end := longest(words, at, FILLER | days):
+        if end := longest(words, at, known["stops"]):
             at = end
-        elif end := longest(words, at, {("she",), ("he",), ("baby",), ("the", "baby"), subject}):
-            if not (at := longest(words, end, VERBS)):
+        elif end := longest(words, at, known["latest"]):  # "Her latest feed was at 11:43 AM, on the right breast".
+            at, latest = end, True
+        elif latest and words[at] == "at" and (minute := clock_at(words, at + 1)) is not None:
+            at = at + 3
+            found.append(("latest", "at", minute))
+        elif latest and (end := longest(words, at, SIDE_INDEX)):
+            found.append(("latest", "side", SIDES[tuple(words[at:end])]))
+            at = end
+        elif latest and words[at] in ("nursing", "breastfeeding"):
+            at += 1
+            found.append(("latest", "method", "breast"))
+        elif latest and words[at] == "for" and (got := quantity(words, at + 1)) and got[1] == "span":
+            at = got[0]
+            found.append(("latest", "span", got[2]))
+        elif end := longest(words, at, known["subjects"]):
+            if not (at := longest(words, end, VERB_INDEX)):
                 return None  # "Juniper is 3 months": no verb a fact goes with.
             # "slept for 3 hours"; never "3 naps for 1 hour", which may be each.
             verb, at = VERB_COUNTS.get(words[at - 1], verb), at + (words[at:at + 1] == ["for"])
-        elif at and (end := longest(words, at, VERBS)):  # "... and slept 3 hours": the same subject.
+        elif at and (end := longest(words, at, VERB_INDEX)):  # "... and slept 3 hours": the same subject.
             verb, at = VERB_COUNTS.get(words[end - 1], verb), end + (words[end:end + 1] == ["for"])
-        elif (end := longest(words, at, SINCE)) and (time := CLOCK.fullmatch(" ".join(words[end:end + 2]))):
-            at, found = end + 2, [*found, ("since", ("sleep", "since"), int(time[1]) % 12 * 60 + int(time[2]) + 720 * (time[3] == "p"))]
-        elif (end := longest(words, at, LONGEST)) and (got := quantity(words, end)) and got[1] == "span":
-            at, found = got[0], [*found, ("span", ("sleep", "longest_minutes"), got[2])]
+        elif (end := longest(words, at, SINCE_INDEX)) and (minute := clock_at(words, end)) is not None:
+            at = end + 2
+            found.append(("since", ("sleep", "since"), minute))
+        elif (end := longest(words, at, LONGEST_INDEX)) and (got := quantity(words, end)) and got[1] == "span":
+            at = got[0]
+            found.append(("span", ("sleep", "longest_minutes"), got[2]))
         elif words[at] in ("no", "0") and (got := noun(words, at + 1)):
-            at, found = got[0], [*found, ("absent", got[1], 0)]
+            at = got[0]
+            found.append(("absent", got[1], 0))
         elif got := quantity(words, at):
             at, kind, value = got
-            end = longest(words, at, SPAN_WORDS)  # "38 minutes nursing", "2 hours of sleep".
+            end = longest(words, at, SPAN_INDEX)  # "38 minutes nursing", "2 hours of sleep".
             measure, at = (SPAN_WORDS[tuple(words[at:end])], end) if end else (None, at)
             bound = None
             if words[at:at + 1] in (["in"], ["over"], ["across"]) and COUNT.fullmatch(words[min(at + 1, len(words) - 1)]):
@@ -508,16 +580,19 @@ def facts(unit, read):
                     return None
                 found.append(("count", bound[1], int(words[at + 1])))  # "140 mL in 3 bottles": the count is a fact too.
                 at = bound[0]
-            key = ("feeding", "bottle") if kind == "amount" else span(measure, bound and bound[1])
+            # A duration's total: its own words, its count, the verb or label, or the count before it.
+            key = ("feeding", "bottle") if kind == "amount" else (
+                SPANS.get(measure) or (bound and SPANS.get(bound[1][0])) or (verb and SPANS.get(verb[0])) or (timed and SPANS[timed[0]]))
             if not key or bound and bound[1] not in (BOTTLES if kind == "amount" else TIMED):
                 return None
             at, source = from_bottles(words, at) if kind == "amount" and not bound else (at, None)
             found += [(kind, key, value), *filter(None, [source])]
         elif COUNT.fullmatch(words[at]) and (got := noun(words, at + 1) or (
-                words[at + 1:at + 2] in (["times"], ["time"]) and verb and (at + 2, verb))):
-            end, key = got
-            found.append(("count", key, int(words[at])))
-            at = longest(words, end, ATTACHED) or end
+                words[at + 1:at + 2] in (["times"], ["time"]) and verb and (at + 2, verb, words[at - 1:at] != ["napped"]))):
+            end, key, bare = got
+            found.append(("count" if bare else "tally", key, int(words[at])))
+            timed = key if key in TIMED else timed
+            at = longest(words, end, ATTACHED_INDEX) or end
             if at != end:  # "5 bottles totaling 420 mL", "3 nursing sessions totaling about 12 minutes".
                 attached = quantity(words, at)
                 total = attached and (("feeding", "bottle") if attached[1] == "amount" and key in BOTTLES
@@ -526,11 +601,18 @@ def facts(unit, read):
                     return None
                 at, source = from_bottles(words, attached[0]) if attached[1] == "amount" else (attached[0], None)
                 found += [(attached[1], total, attached[2]), *filter(None, [source])]
-        elif words[at] == "all" and found[-1:] and found[-1][:2] == ("count", ("diapers", "count")) and (
+        elif found and found[-1][0] in COUNTS and found[-1][1] == ("diapers", "count") and (
+                words[at:at + 4] == ["both", "pee", "and", "poo"] or words[at:at + 3] == ["pee", "and", "poo"]):
+            at += 4 if words[at] == "both" else 3  # "1 change, with both pee and poo": each was both.
+            found += [("count", ("diapers", "pee"), found[-1][2]), ("count", ("diapers", "poo"), found[-1][2])]
+        elif words[at] == "all" and found and found[-1][0] in COUNTS and found[-1][1] == ("diapers", "count") and (
                 got := noun(words, at + 1)) and got[1][0] == "diapers" != got[1][1] != "count":  # "3 changes, all poo".
-            at, found = got[0], [*found, ("all", got[1], found[-1][2])]
+            at = got[0]
+            found.append(("all", got[1], found[-1][2]))
         else:
             return None
+    if any(fact[1] == ("sleep", "longest_minutes") for fact in found) and not SLEEP_WORDS & set(words):
+        return None  # "The longest was 3 hours": of what, only a sleep word says.
     return found or None
 
 
@@ -550,11 +632,37 @@ def stated(read, key):
     return None if name == "longest_minutes" and data.get("sleeps", 0) < 2 else value or None
 
 
-def holds(fact, read):
+def span_holds(have, value):
+    if value == "under":
+        return 0 < have < 1
+    if isinstance(value, tuple):  # "About 10 hours": the total rounds to that hour.
+        return have >= 1 and js_round(have / value[1]) * value[1] == value[2]
+    return have >= 1 and js_round(have) == value
+
+
+def latest_holds(key, value, read):
+    """Whether a fact about the latest feed is what the Latest line says."""
+    feed = read["date"] == read["today"] and read["latest"]
+    if not feed or not feed.get("at"):
+        return False
+    if key == "at":
+        moment = datetime.fromisoformat(str(feed["at"]))
+        return moment.hour * 60 + moment.minute == value
+    if key == "side":
+        return feed.get("method") == "breast" and feed.get("side") == value
+    if key == "method":
+        return feed.get("method") == value
+    took = None if feed.get("state") in ("unknown_end", "running") else number(feed.get("duration_minutes"))
+    return took is not None and span_holds(took, value)
+
+
+def holds(fact, read, known=None):
     """Whether one fact is what the app's own lines say."""
     kind, key, value = fact
     if kind == "absent":  # "No sleep was logged" only beside "Sleep: Nothing logged.", which none of that kind makes.
-        return dict(day_lines(read)).get(LINE_LABELS[key[0]]) == "Nothing logged."
+        return (known or context(read))["lines"].get(LINE_LABELS[key[0]]) == "Nothing logged."
+    if kind == "latest":
+        return latest_holds(key, value, read)
     if (have := stated(read, key)) is None:
         return False
     if kind == "every":  # "from formula bottles": a line says every bottle was that.
@@ -565,46 +673,56 @@ def holds(fact, read):
     if kind == "amount":
         (said, unit), (ml, oz) = value, have
         return abs(said - (ml + oz * OZ_TO_ML if unit == "ml" else oz + ml / OZ_TO_ML)) < (0.5 if unit == "ml" else 0.05)
-    if kind == "span" and isinstance(value, tuple):
-        return have >= 1 and js_round(have / value[1]) * value[1] == value[2]
     if kind == "span":
-        return 0 < have < 1 if value == "under" else have >= 1 and js_round(have) == value
+        return span_holds(have, value)
     return have == value
 
 
-def repeats(unit, read):
+def repeats(unit, read, known=None):
     """Whether the unit only says what the app's lines say: all of it read, every fact equal to the app's own total.
 
-    One bare count of something a line counts gives way to the line even when it differs: one total, the true one.
-    When unsure, it stays: a repeat is harmless, a lost fact is not.
+    One bare count of a feed, bottle, breastfeed, diaper, change of diaper, pee, poo or sleep gives way to the line
+    even when it differs: one total, the true one. When unsure, it stays: a repeat is harmless, a lost fact is not.
     """
-    found = facts(unit, read)
+    known = known or context(read)
+    found = facts(unit, read, known)
     if found and len(found) == 1 and found[0][0] == "count" and stated(read, found[0][1]) is not None:
         return True
-    return bool(found) and all(holds(fact, read) for fact in found)
+    return bool(found) and all(holds(fact, read, known) for fact in found)
 
 
-def introduces_only(unit, read):
+def introduces_only(unit, read, known=None):
     """An opening that says nothing: "Here's what's going on with Juniper today." The app's own lead says it."""
-    days = {word for phrase in day_phrases(read) for word in phrase}
+    known = known or context(read)
+    days = {word for phrase in known["days"] for word in phrase}
     words = {re.sub(r"['’]s$", "", word) for word in re.findall(r"[\w'’-]+", unit.lower().replace("’", "'"))}
-    return bool(words) and words <= INTRODUCING | days | set(tokens(read["name"] or ""))
+    return bool(words) and words <= INTRODUCING | days | known["name"]
 
 
 def without_repeats(text, read):
-    """The model's units (sentences and bullets) without those that only restate the app's lines."""
-    units = []
+    """The model's units (sentences and bullets) without those that only restate the app's lines.
+
+    Units are walked in order: one naming another day starts talk of that day, and nothing of it is dropped until a
+    unit names the listed day again. Past UNIT_COUNT units nothing more is dropped.
+    """
+    known, units = context(read), []
     for row in text.split("\n"):
         if row.startswith("- "):
             units.append(row)
         elif row:
             units.extend(sentence for sentence in sentences(row) if not is_caveat(sentence))
-    dropped = [repeats(unit, read) or (not index and introduces_only(unit, read)) for index, unit in enumerate(units)]
+    dropped, listed_day = [], True
     for index, unit in enumerate(units):
-        if index and not dropped[index] and POINTS_BACK.match(unit):
+        named = DAY_NAMED.findall(unit.lower()) if index < UNIT_COUNT else []
+        if named:
+            listed_day = all(tuple(tokens(day)) in known["days"] for day in named)
+        dropped.append(index < UNIT_COUNT and listed_day and (
+            repeats(unit, read, known) or (not index and introduces_only(unit, read, known))))
+    for index, unit in enumerate(units):
+        body = BODY_LABEL.sub("", unit.removeprefix("- "))
+        if index and not dropped[index] and POINTS_BACK.match(body) and not ABOUT_THE_LOGS.match(body):
             dropped[index - 1] = False
-    listed = {label for label, _ in day_lines(read)}
-    return [unlabeled(unit, listed) for unit, gone in zip(units, dropped, strict=True) if not gone]
+    return [unlabeled(unit, known["lines"]) for unit, gone in zip(units, dropped, strict=True) if not gone]
 
 
 def unlabeled(unit, listed):
@@ -645,9 +763,9 @@ def day_answer(read, text, refs):
     rich = next((candidate for candidate in candidates if parse_rich_answer(candidate, refs)), None)
     marked = rich or joined([lead, *lines, *filter(None, [rest]), CAVEAT])
     plain = plain_of(rich, refs) or unmarked(marked)
-    # Row for row in both: the lead, a blank row, then the app's lines, which are left out.
-    return plain, rich, tuple("\n".join(row for index, row in enumerate(published.split("\n")) if not 2 <= index < 2 + len(lines))
-                              for published in (plain, marked))
+    # The app's own lines are left out of the checked words by what they are, in either form.
+    own = {*lines, *(unmarked(line) for line in lines)}
+    return plain, rich, tuple("\n".join(row for row in published.split("\n") if row not in own) for published in (plain, marked))
 
 
 def laid_out(text, refs):
@@ -671,23 +789,28 @@ def unmarked(text):
 
 
 def name_words(text):
-    """A name's or a text's words without punctuation or possessives: "L.J.'s" is "lj"."""
-    return re.sub(r"[^\w\s]", "", re.sub(r"['’]s\b", "", text.lower())).split()
+    """A name's or a text's words, read both ways punctuation reads: "Mary-Jane" is maryjane, mary and jane;
+    "L.J.", "L. J." and "LJ" are lj. No possessives."""
+    text = re.sub(r"['’]s\b", "", text.lower())
+    words = set(re.sub(r"[^\w\s]", "", text).split()) | {word for word in re.split(r"\W+", text) if len(word) > 1}
+    return words | {re.sub(r"\W", "", run) for run in re.findall(r"(?<!\w)\w(?:\W{1,3}\w(?!\w))+", text)}
 
 
 def lays_out_day(question, read, text="", child_names=()):
     """Whether to list the day: a whole-day question, about the child the lines are for and no other of hers.
 
-    Any word of another child's name in the question or answer declines it, even one this child's name shares.
+    Any word of another child's name in the question or answer declines it, even one this child's name shares, and
+    so does a missing roster: child_names is every child this reader may see, never only the chosen one.
     """
-    if read is None or not read["name"] or ONE_FACT.search(question) or GIVING.search(question):
-        return False
-    others, own = [name_words(name or "") for name in child_names], name_words(read["name"])
-    if others:
-        if own not in others:
-            return False  # Not a name she has now: renamed, or not hers.
-        others.remove(own)
-    return not any(set(name_words(f"{question} {text}")) & set(name) for name in others)
+    own = name_words(read["name"]) if read and isinstance(read["name"], str) else set()
+    if not own or not child_names or ONE_FACT.search(question) or GIVING.search(question):
+        return False  # No name to say, or no roster to check her siblings against.
+    others = [name_words(" ".join(name.split())) if isinstance(name, str) else set() for name in child_names]
+    if own not in others:
+        return False  # Not a name she has now: renamed, or not hers.
+    others.remove(own)
+    said = name_words(f"{question} {text}")
+    return not any(said & name for name in others)
 
 
 def plain_of(rich, refs):

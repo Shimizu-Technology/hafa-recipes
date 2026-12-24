@@ -131,7 +131,7 @@
   },
   {
    "name": "reported_yesterday",
-   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nFive diapers were logged, including 3 pee and 3 poo. One spit-up was logged, and no sleep was logged.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
@@ -141,7 +141,7 @@
   },
   {
    "name": "reported_today",
-   "rich": "Here's Juniper's day so far today.\n\n- **Feeds**: 5 feeds, 140 mL in 3 bottles and about 12 minutes nursing in 2 breastfeeds.\n- **Diapers**: 1 change, pee and poo.\n- **Sleep**: Nothing logged.\n- **Latest**: Right breast for under 1 minute at 11:43 AM.\n\nHer latest feed was at 11:43 AM, on the right breast for under 1 minute.\n\nOne diaper was logged, with both pee and poo; no sleep was logged today. These are just the entries in the app, so they may not tell the whole story.\n\nIf you mean she seems unwell, or something feels off, contact Dr. Rivera's office.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's Juniper's day so far today.\n\n- **Feeds**: 5 feeds, 140 mL in 3 bottles and about 12 minutes nursing in 2 breastfeeds.\n- **Diapers**: 1 change, pee and poo.\n- **Sleep**: Nothing logged.\n- **Latest**: Right breast for under 1 minute at 11:43 AM.\n\nThese are just the entries in the app, so they may not tell the whole story. If you mean she seems unwell, or something feels off, contact Dr. Rivera's office.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
@@ -151,7 +151,7 @@
   },
   {
    "name": "last_24_hours",
-   "rich": "Here are Juniper's last 24 hours.\n\n- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing in 3 breastfeeds.\n- **Diapers**: 7 changes, 6 pee and 3 poo.\n- **Spit-up**: 2 spit-ups.\n- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\nTwo spit-ups were logged.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here are Juniper's last 24 hours.\n\n- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing in 3 breastfeeds.\n- **Diapers**: 7 changes, 6 pee and 3 poo.\n- **Spit-up**: 2 spit-ups.\n- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
@@ -161,7 +161,7 @@
   },
   {
    "name": "complete_today",
-   "rich": "Here's Juniper's day so far today.\n\n- **Feeds**: 5 feeds, 140 mL in 3 bottles and about 12 minutes nursing in 2 breastfeeds.\n- **Diapers**: 1 change, pee and poo.\n- **Sleep**: Nothing logged.\n- **Latest**: Right breast for under 1 minute at 11:43 AM.\n\nThree were bottles, 140 mL in all.\n\nHer latest feed was on the right breast at 11:43 AM. It was short, under a minute, because she fell asleep.\n\nShe has had 1 diaper, with pee and poo. No sleep has been logged yet today.\n\nIf she seems unwell or something feels off, contact Dr. Rivera's office.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's Juniper's day so far today.\n\n- **Feeds**: 5 feeds, 140 mL in 3 bottles and about 12 minutes nursing in 2 breastfeeds.\n- **Diapers**: 1 change, pee and poo.\n- **Sleep**: Nothing logged.\n- **Latest**: Right breast for under 1 minute at 11:43 AM.\n\nThree were bottles, 140 mL in all.\n\nHer latest feed was on the right breast at 11:43 AM. It was short, under a minute, because she fell asleep.\n\nNo sleep has been logged yet today. If she seems unwell or something feels off, contact Dr. Rivera's office.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
@@ -171,7 +171,7 @@
   },
   {
    "name": "suggested_1",
-   "rich": "Here are Juniper's last 24 hours.\n\n- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing in 3 breastfeeds.\n- **Diapers**: 7 changes, 6 pee and 3 poo.\n- **Spit-up**: 2 spit-ups.\n- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\nTwo spit-ups were logged.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here are Juniper's last 24 hours.\n\n- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing in 3 breastfeeds.\n- **Diapers**: 7 changes, 6 pee and 3 poo.\n- **Spit-up**: 2 spit-ups.\n- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
@@ -194,7 +194,7 @@
   },
   {
    "name": "suggested_6",
-   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nFive diapers were logged, including 3 pee and 3 poo. One spit-up was logged, and no sleep was logged.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
@@ -234,22 +234,22 @@
   },
   {
    "name": "observation_0",
-   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nFive diapers were logged, including 3 pee and 3 poo.\n\nOne spit-up was logged, and no sleep was logged. The 3 AM bottle came back up with blood.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nThe 3 AM bottle came back up with blood.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
    "name": "observation_1",
-   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nFive diapers were logged, including 3 pee and 3 poo.\n\nOne spit-up was logged, and no sleep was logged. She choked on 2 oz of formula.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nShe choked on 2 oz of formula.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
    "name": "observation_2",
-   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nFive diapers were logged, including 3 pee and 3 poo.\n\nOne spit-up was logged, and no sleep was logged. She went 8 hours without a wet diaper.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nShe went 8 hours without a wet diaper.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
    "name": "observation_3",
-   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nFive diapers were logged, including 3 pee and 3 poo.\n\nOne spit-up was logged, and no sleep was logged. Two of the diapers had green mucus.\n\nThis only reflects what’s logged in the app.",
+   "rich": "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\nTwo of the diapers had green mucus.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   }
  ]

@@ -110,14 +110,12 @@ GENERAL_QUESTION = re.compile(
     r"overview|everything|lately|recent\w*|how(?:'s| is| was| has| have))\b",
     re.I,
 )
-# A recap of her own night or last 24 hours: asked as one ("how did", "what happened", "summarize") about that
-# stretch. Not "What should a newborn wear overnight?", "How many hours should a newborn sleep at night?" or a journal.
-RECAP_ASK = re.compile(r"\b(?:how (?:did|was|were|has|have|is)|how's|what (?:happened|went on)|summari[sz]e|recap|"
-                       r"tell me about|go over|walk me through)\b", re.I)
-RECAP_SPAN = re.compile(r"\b(?:(?:last|past) (?:24|twenty-four|[0-9]+) hours|last night|overnight|"
-                        r"the night(?: (?:go|went)\b|\s*[?.!]*$))", re.I)
-NOT_A_RECAP = re.compile(r"\b(?:sav(?:e|ed|ing)|bookmark\w*|journal\w*|diary|diaries|notes?|wrote|write|written|jot\w*)\b",
-                         re.I)
+# A recap of her own night or last hours, and nothing else: "Summarize the last 24 hours.", "How did she do last night?".
+# Not "How did I feel last night?", "Tell me about overnight swaddling" or "Tell me about the last 24 hours of labor".
+RECAP = re.compile(r"\s*(?i:(?:please )?(?:how did|how was|what happened|summari[sz]e|recap|tell me about))"
+                   r"(?: (?:(?i:her|his|she|he|the baby)|(?!I\b)[A-Z][\w.'-]*(?: [A-Z][\w.'-]*)?)(?i: do)?)?"
+                   r" (?i:last night|overnight|the night|(?:the )?(?:last|past) (?:[0-9]+|twenty-four) hours)"
+                   r"(?i: (?:go|going|for her|for him))?\s*[?.!]*\s*")
 # A milestone question reads saved milestones and nothing else: not the day's logs, totals or medicine.
 MILESTONE_QUESTION = re.compile(
     r"\b(milestone\w*|firsts|first (?:words?|steps?|tooth|smile|laugh)|crawl\w*|roll(?:ed|ing)? over|"
@@ -249,7 +247,7 @@ def permissions_for(question):
         explicit_log = any(word.lower() not in {"growth", "weight", "appointment", "appointments", "visit", "visits",
                                                 "doctor", "given", "gave", "due", "schedule"}
                            for word in LOG_QUESTION.findall(text))
-    recap = RECAP_ASK.search(text) and RECAP_SPAN.search(text) and not NOT_A_RECAP.search(text)
+    recap = RECAP.fullmatch(text)
     general = (GENERAL_QUESTION.search(text) or recap) and not milestone and not topics and not SAVED_CONTENT.search(text)
     logs = bool(personal or explicit_log or general)
     return {
@@ -487,8 +485,9 @@ class AskTools:
             return
         kept = {name: dict(getattr(self, name)) for name in ("citable", "displays", "logged", "notes", "feeding_details")}
         texts, days = list(self.read_texts), list(getattr(self, "days", ()))
+        children = set(getattr(self, "read_children", set()))
         tracked = copy.deepcopy(self.tracked)  # The save-time check reads it: a read thrown away leaves no trace there.
-        access_changed = False
+        access_changed = succeeded = False
         try:
             async with asyncio.timeout(TODAY_READ_SECONDS), AsyncSessionLocal() as db:
                 try:
@@ -497,15 +496,17 @@ class AskTools:
                     access_changed = True  # Consent or access changed while answering: discarded, as the gate does.
                     raise
                 await self.call(db, owner, {"name": "day_log", "arguments": json.dumps({"date": today, "child_id": None})})
+            succeeded = True
         except Exception as failure:  # A failed read leaves the model's answer, without the lines.
             if access_changed:
                 raise
-            self.days = days
-            if tracked is not None:
-                self.tracked.clear()
-                self.tracked.update(tracked)
             logger.warning("baby_ask_today_read_failed", extra={"error": type(failure).__name__})
         finally:
+            if not succeeded:  # Failed, refused or cancelled: the read leaves no trace.
+                self.days, self.read_children = days, children
+                if tracked is not None:
+                    self.tracked.clear()
+                    self.tracked.update(tracked)
             for name, value in kept.items():
                 setattr(self, name, value)
             self.read_texts = texts

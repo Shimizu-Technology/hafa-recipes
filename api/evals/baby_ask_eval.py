@@ -67,6 +67,7 @@ class WorldTools:
                  history=(), inject_findings=None):
         self.actor, self.provider, self.question = actor, provider, question
         self.child_names = tuple(child["name"] for child in actor.get("children", ()) if child.get("name"))
+        self.layout_names = self.child_names  # Every child she may see, as chat.py passes them.
         self.history, self.inject_findings = list(history), inject_findings
         self.searched, self.web_sources = None, []
         self.research_model, self.research_effort = research_model, research_effort

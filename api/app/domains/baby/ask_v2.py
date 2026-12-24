@@ -450,7 +450,8 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
 def arrange(question, checked, message, layout, result, tools, refs, help_kind, floor):
     """The checked words laid out: (message, rich text or None, what the model check reads), or None as they are.
 
-    A day the model named is listed from the app's own totals for that child. Every word to be published, tidied as
+    A day the model named is listed from the app's own totals for that child, when nothing follows the answer: a
+    notice after it would land after the caveat, so that answer stays as main writes it. Every word to be published, tidied as
     it will be and with the app's lead, passes the same checks again in both message and rich_message; only the app's
     own lines, what was logged, are left out of them, like the records block. Any refusal there publishes what main
     would have: the checked words as they were.
@@ -460,8 +461,8 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
     suffix = message[len(checked):]
     text = layout.text if layout and checked == layout.plain else checked
     read = ask_layout.named_day(tools, getattr(result, "summary_day", None))
-    names = tuple(getattr(tools, "layout_names", ()) or getattr(tools, "child_names", ()))  # Every child she may see.
-    if not help_kind and ask_layout.lays_out_day(question, read, text, names):
+    names = tuple(getattr(tools, "layout_names", ()) or ())  # Every child she may see; none known lists nothing.
+    if not help_kind and not suffix and ask_layout.lays_out_day(question, read, text, names):
         plain, rich_text, words = ask_layout.day_answer(read, text, refs)
     elif laid := ask_layout.laid_out(text, refs):
         plain, rich_text, marked = laid

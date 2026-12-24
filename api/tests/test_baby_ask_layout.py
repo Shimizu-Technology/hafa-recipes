@@ -1,6 +1,7 @@
 """Ask answers reach a phone as a lead and separate lines, whatever the model wrote (the build 100 reports)."""
 
 import json
+import math
 import os
 import re
 from datetime import date
@@ -62,7 +63,8 @@ def totals(feeds=None, diapers=(0, 0, 0, 0), sleep=(0, 0, 0), spit_ups=None):
 
 
 def tools_for(*names, sources=()):
-    return SimpleNamespace(child_names=names or ("Juniper",), focus=SimpleNamespace(child_id=None), web_sources=list(sources),
+    return SimpleNamespace(child_names=names or ("Juniper",), layout_names=names or ("Juniper",),
+                           focus=SimpleNamespace(child_id=None), web_sources=list(sources),
                            logged={}, notes={}, research_failed=False, citable={}, feeding_details={})
 
 
@@ -143,9 +145,7 @@ def test_reported_yesterday_lists_the_apps_own_totals():
         "- **Feeds**: 8 formula bottles, 215 mL in all.\n"
         "- **Diapers**: 5 changes, 3 pee and 3 poo.\n"
         "- **Spit-up**: 1 spit-up.\n"
-        "- **Sleep**: Nothing logged.\n\n"
-        # Counts in words aren't read, so they stay: a repeat is harmless, a lost fact is not.
-        "Five diapers were logged, including 3 pee and 3 poo. One spit-up was logged, and no sleep was logged.\n\n" + CAVEAT
+        "- **Sleep**: Nothing logged.\n\n" + CAVEAT  # "Five diapers", "One spit-up": counts in words are read too.
     )
     assert reply.published["message"] == parse_rich_answer(reply.published["rich_message"]).plain
     # The model check reads all of it: the app's lines and every word the model wrote.
@@ -161,10 +161,10 @@ def test_reported_today_lists_the_day_so_far_and_keeps_the_models_next_step():
         "- **Diapers**: 1 change, pee and poo.\n"
         "- **Sleep**: Nothing logged.\n"
         "- **Latest**: Right breast for under 1 minute at 11:43 AM.\n\n"
-        "Her latest feed was at 11:43 AM, on the right breast for under 1 minute.\n\n"  # The Latest line is not read.
-        "One diaper was logged, with both pee and poo; no sleep was logged today. These are just the entries in the app, "
-        "so they may not tell the whole story.\n\n"
-        "If you mean she seems unwell, or something feels off, contact Dr. Rivera's office.\n\n" + CAVEAT
+        # The Latest line's own facts and the counts in words repeat the lines and go; "These are just the entries"
+        # points at the logs, which the lines now are.
+        "These are just the entries in the app, so they may not tell the whole story. If you mean she seems unwell, or "
+        "something feels off, contact Dr. Rivera's office.\n\n" + CAVEAT
     )
 
 
@@ -529,12 +529,11 @@ def test_a_medicine_observation_main_refuses_is_refused_the_same_way(observation
 
 
 @pytest.mark.parametrize(("sentence", "day", "tools", "repeat"), [
-    *((sentence, "2031-03-03", yesterday_tools, not index)
-      for index, sentence in enumerate(ask_layout.sentences(REPORTED_YESTERDAY.split("\n")[0]))),
-    *((sentence, "2031-03-04", today_tools, not index) for index, sentence in enumerate(ask_layout.sentences(REPORTED_TODAY)[:3])),
+    *((sentence, "2031-03-03", yesterday_tools, True) for sentence in ask_layout.sentences(REPORTED_YESTERDAY.split("\n")[0])),
+    *((sentence, "2031-03-04", today_tools, True) for sentence in ask_layout.sentences(REPORTED_TODAY)[:3]),
 ])
 def test_the_reported_count_sentences_in_digits_are_repeats(sentence, day, tools, repeat):
-    # "Five diapers were logged", "Her latest feed was at 11:43 AM": a number word or the Latest line isn't read.
+    # "Five diapers were logged", "Her latest feed was at 11:43 AM": number words and the Latest line are read.
     assert ask_layout.repeats(ask_layout.human_numbers(sentence), ask_layout.named_day(tools(), day)) is repeat
 
 
@@ -550,8 +549,7 @@ LAST_24H_LINES = (
     "- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing in 3 breastfeeds.\n"
     "- **Diapers**: 7 changes, 6 pee and 3 poo.\n"
     "- **Spit-up**: 2 spit-ups.\n"
-    "- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\n"
-    "Two spit-ups were logged.\n\n" + CAVEAT  # A count in words isn't read: it stays.
+    "- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\n" + CAVEAT
 )
 
 
@@ -599,7 +597,7 @@ def test_the_last_24_hours_are_listed_only_when_read_for_one_child(summary_day, 
     ("How were the last 3 days?", False),
 ])
 def test_summaries_of_the_last_24_hours_are_listed_and_one_fact_questions_are_not(question, listed):
-    assert ask_layout.lays_out_day(question, ask_layout.named_day(last_24h_tools(), "24h")) is listed
+    assert ask_layout.lays_out_day(question, ask_layout.named_day(last_24h_tools(), "24h"), child_names=("Juniper",)) is listed
 
 
 # Every question the app offers on an empty Ask screen (lib/ask-starters.ts) or one opened on an entry or day
@@ -869,11 +867,12 @@ COMPLETE = {
               "- **Diapers**: 1 change, pee and poo.\n"
               "- **Sleep**: Nothing logged.\n"
               "- **Latest**: Right breast for under 1 minute at 11:43 AM.\n\n"
-              "Three were bottles, 140 mL in all.\n\n"  # A count in words isn't read.
-              # "It" keeps the sentence it points back to.
+              "Three were bottles, 140 mL in all.\n\n"  # No subject and verb: not a shape it reads.
+              # "It" keeps the sentence it points back to, though the Latest line says it.
               "Her latest feed was on the right breast at 11:43 AM. It was short, under a minute, because she fell asleep.\n\n"
-              "She has had 1 diaper, with pee and poo. No sleep has been logged yet today.\n\n"
-              "If she seems unwell or something feels off, contact Dr. Rivera's office.\n\n" + CAVEAT),
+              # "1 diaper, with pee and poo" is the Diapers line; "yet" isn't read, so that sentence stays.
+              "No sleep has been logged yet today. If she seems unwell or something feels off, contact Dr. Rivera's "
+              "office.\n\n" + CAVEAT),
     "last_24h": ("Summarize the last 24 hours.", "24h", last_24h_tools,
                  "In the last 24 hours, Juniper had 9 feeds. Six were formula bottles, 420 mL in all. She nursed for 38 "
                  "minutes. She had 7 diapers, 6 pee and 3 poo. She slept about 10 hours over 5 sleeps, and she is asleep "
@@ -1144,7 +1143,7 @@ def test_a_fact_the_lines_dont_state_stays(unit, on):
     # diapers and diaper changes, and sleeps and naps.
     ("She slept 10 hours and 12 minutes.", TODAY), ("Her longest sleep was 3 hours and 5 minutes.", TODAY),
     ("Yesterday Juniper fed 8 times: 5 bottles totaling 420 mL and 3 nursing sessions totaling 38 minutes.", YESTERDAY),
-    ("She had 3 sessions totaling 38 minutes.", TODAY), ("She had 3 breastfeeds, 38 minutes in all.", TODAY),
+    ("She had 3 nursing sessions totaling 38 minutes.", TODAY), ("She had 3 breastfeeds, 38 minutes in all.", TODAY),
     ("She had 3 diaper changes and 3 poo diapers.", TODAY),
     ("She had 5 naps, 10 hours 12 minutes in all.", TODAY), ("She nursed for 38 minutes in 3 breastfeeds.", TODAY),
 ])
@@ -1153,8 +1152,8 @@ def test_what_the_lines_state_is_a_repeat(unit, on):
 
 
 @pytest.mark.parametrize("unit", [  # True, but a shape the parser doesn't read: they stay, and shapes can come later.
-    "Her latest feed was on the right breast at 11:43 AM.", "She slept just over 10 hours.",
-    "The bottles added up to 420 mL.", "Five diapers were logged.", "She had one spit-up.",
+    "Her latest feed was on the right breast at 11:43 AM, 2 hours ago.", "She slept just over 10 hours.",
+    "The bottles added up to 420 mL.", "She had a few diapers.", "She had one spit-up.",
 ])
 def test_a_true_sentence_in_a_shape_it_doesnt_read_stays(unit):
     assert not ask_layout.repeats(ask_layout.human_numbers(unit), lead_read())
@@ -1349,7 +1348,8 @@ SHAPES = [
     ("She had 4 diaper changes, all wet.", "breast_milk_bottles", True),
     ("She slept about 10 hours.", "24h", True),
     ("She slept around 10 hours over 5 sleeps.", "24h", True),
-    ("Her longest stretch was about 3 hours.", "24h", True),
+    ("Her longest sleep was about 3 hours.", "24h", True),
+    ("Her longest stretch was about 3 hours.", "24h", False),  # Of what, only a sleep word says.
     ("She nursed for about 40 minutes.", "24h", True),
     ("She had around 40 minutes of nursing.", "24h", True),
     ("She had 400 mL from bottles.", "24h", False),
@@ -1397,7 +1397,8 @@ def test_any_fact_that_differs_from_the_totals_keeps_the_sentence():
             value = true if true is not None and rng.random() < 0.6 else max(1, (true or 3) + rng.choice((-2, -1, 1, 2, 5)))
             facts.append(value == true)
             items.append(f"{value} {nouns[key]}")
-            bare = true is not None  # A count a line states: alone, it gives way to the line.
+            # A count a line states, of a feed, bottle, change or wet or dirty diaper: alone, it gives way to the line.
+            bare = true is not None and nouns[key] in ("feeds", "bottles", "diaper changes", "wet diapers", "dirty diapers")
         ml = read["totals"]["feeding"].get("bottle_ml", 0)
         if ml and not read["totals"]["feeding"].get("bottle_oz") and rng.random() < 0.4:
             said = ml if rng.random() < 0.6 else ml + rng.choice((-30, -5, 5, 30))
@@ -1463,6 +1464,17 @@ def test_only_an_emoji_standing_alone_is_left_out():
     ("Juniper", ("Juniper", "L.J."), "How was LJ's day yesterday?", False),
     ("Juniper", ("Rowan",), "How was yesterday?", False),  # Not a name she has now: renamed.
     (None, ("Juniper",), "How was yesterday?", False),  # The name lookup found nothing.
+    # Last round: punctuation read both ways, and a name that is only spaces or dots.
+    ("Juniper", ("Juniper", "Mary-Jane"), "How was Mary Jane yesterday?", False),
+    ("Juniper", ("Juniper", "Mary-Jane"), "How was Mary yesterday?", False),
+    ("Juniper", ("Juniper", "Mary-Jane"), "How was Maryjane yesterday?", False),
+    ("Juniper", ("Juniper", "Jean-Luc"), "How was Jean yesterday?", False),
+    ("Juniper", ("Juniper", "L.J."), "How was L. J. yesterday?", False),
+    ("Juniper", ("Juniper", "LJ"), "How was L.J. yesterday?", False),
+    ("Juniper", ("Juniper", "Mary-Jane"), "How was yesterday?", True),
+    ("Juniper", ("Juniper", "L.J."), "How was yesterday? She had a bottle.", True),
+    ("   ", ("   ",), "How was yesterday?", False), ("...", ("...",), "How was yesterday?", False),
+    ("Juniper", (), "How was yesterday?", False),  # No roster: her siblings can't be checked.
 ])
 def test_any_word_of_another_childs_name_declines_the_list(name, children, question, listed):
     read = review_read(YESTERDAY, feeding(2, bottles=2, ml=120), name=name)
@@ -1561,3 +1573,269 @@ def test_the_apps_renderer_reads_every_reply_these_tests_publish():
     if os.environ.get("UPDATE_ASK_LAYOUT_REPLIES"):
         REPLIES.write_text(expected)
     assert REPLIES.read_text() == expected, "Run with UPDATE_ASK_LAYOUT_REPLIES=1, then the app's vitest"
+
+
+# Gemini 3's 73 questions, each with what main's permissions_for gives it (main at 0e153322c). Only a question
+# that is all a recap of her night or last hours adds logs.
+REVIEW_QUESTIONS = {
+    'Summarize the last 24 hours.': ('saved',),
+    'Recap the past 24 hours': ('logs',
+    'saved'),
+    'Summarize the past twenty-four hours.': ('saved',),
+    'Walk me through the last 24 hours': ('saved',),
+    'Go over the last 6 hours': ('saved',),
+    'Tell me about last night': ('saved',),
+    'How did last night go?': ('saved',),
+    'How did she do last night?': ('saved',),
+    'How did Juniper do overnight?': ('saved',),
+    'How did the night go?': ('saved',),
+    'How was the night?': ('logs',
+    'saved'),
+    'What went on overnight?': ('saved',),
+    'What went on last night?': ('saved',),
+    'Walk me through last night': ('saved',),
+    'Go over overnight': ('saved',),
+    'Summarize last night': ('saved',),
+    'Tell me about overnight diaper rash cream': ('logs',
+    'saved'),
+    'Tell me about overnight diapers': ('logs',
+    'saved'),
+    'Tell me about overnight swaddling': ('saved',),
+    'Tell me about overnight room temperature': ('logs',
+    'saved'),
+    'Tell me about the last 24 hours of labor': ('birth_day',
+    'saved'),
+    'How does a newborn handle overnight?': ('saved',),
+    'How is overnight cloth diapering supposed to work?': ('logs',
+    'saved'),
+    'How is overnight safe sleep different for twins?': ('logs',
+    'saved'),
+    'How was the night nurse supposed to work?': ('logs',
+    'saved'),
+    'Walk me through overnight safety tips': ('saved',),
+    'Go over overnight safe sleep guidelines': ('logs',
+    'saved'),
+    'Summarize overnight safety recommendations': ('saved',),
+    'Summarize what the AAP says about overnight swaddling': ('saved',),
+    'Tell me about the past 24 hours postpartum recovery': ('birth_day',
+    'saved'),
+    'How are babies supposed to dress overnight?': ('saved',),
+    'How were babies dressed overnight in the 90s?': ('saved',),
+    'How has overnight guidance changed?': ('logs',
+    'saved'),
+    'How have overnight swaddle recommendations changed?': ('logs',
+    'saved'),
+    'What should a newborn wear overnight?': ('saved',),
+    'Can a newborn use a pacifier overnight?': ('saved',),
+    'Is white noise safe overnight?': ('saved',),
+    'Should I run a humidifier overnight?': ('saved',),
+    'Best bassinet for overnight?': ('saved',),
+    'How to dress baby for the night?': ('saved',),
+    'How do I prep for the night?': ('saved',),
+    'What is the ideal room temperature overnight?': ('logs',
+    'saved'),
+    'Tell me about the night sky mobile': ('saved',),
+    'Tell me about the night': ('saved',),
+    'Walk me through the night routine': ('saved',),
+    'Go over the night routine': ('saved',),
+    'What happened to my saved post last night?': ('saved',),
+    'What happened in my journal last night?': ('journal',
+    'logs',
+    'saved'),
+    'Summarize my journal from the last 24 hours': ('journal',
+    'saved'),
+    'Summarize my notes from overnight': ('journal',
+    'log_notes',
+    'saved'),
+    'Recap what I wrote last night': ('journal',
+    'logs',
+    'saved'),
+    'Tell me about the video I saved overnight': ('saved',),
+    'Tell me about the article from last night': ('saved',),
+    'Tell me about the post I bookmarked last night': ('saved',),
+    'How did I feel last night?': ('saved',),
+    'What did I jot down last night?': ('journal',
+    'saved'),
+    'What are signs of dehydration over the past 24 hours?': ('saved',),
+    'Can a baby go without a bowel movement for the past 24 hours?': ('saved',),
+    'How is safe sleep handled overnight?': ('logs',
+    'saved'),
+    'How is a sleep sack sized for overnight?': ('logs',
+    'saved'),
+    'Tell me about using a swaddle overnight': ('saved',),
+    'Tell me about keeping a fan on overnight': ('saved',),
+    'Summarize safe practices for overnight': ('saved',),
+    'Walk me through prepping bottles overnight': ('logs',
+    'saved'),
+    'Go over safe temperatures for overnight': ('saved',),
+    'What went on in the first 24 hours after birth?': ('birth_day',
+    'saved'),
+    'Tell me about the first 24 hours after birth': ('birth_day',
+    'saved'),
+    'How was the first 24 hours after birth?': ('birth_day',
+    'logs',
+    'saved'),
+    'How did the past 48 hours of teething usually look?': ('milestones',
+    'saved'),
+    'Tell me about the last 2 hours of active labor': ('birth_day',
+    'saved'),
+    'How did the night usually go with newborns?': ('saved',),
+    'What is a normal temp overnight?': ('saved',),
+    "How's a bassinet used overnight?": ('logs',
+    'saved'),
+}
+RECAPS = {
+    'Tell me about the night',
+    'How did she do last night?',
+    'Tell me about last night',
+    'How did last night go?',
+    'Summarize last night',
+    'Summarize the past twenty-four hours.',
+    'How did Juniper do overnight?',
+    'How did the night go?',
+    'Summarize the last 24 hours.'}
+
+
+@pytest.mark.parametrize("question", REVIEW_QUESTIONS)
+def test_only_a_question_that_is_all_a_recap_reads_more_than_main(question):
+    expected = {*REVIEW_QUESTIONS[question], *(("logs",) if question in RECAPS else ())}
+    assert ask_tools.permissions_for(question) == expected
+
+
+@pytest.mark.parametrize(("sentence", "read", "repeat"), [
+    # "Session" alone isn't a feed; "nursing session" is.
+    ("You logged 3 sessions today.", "today_mixed_breast_latest", False),
+    ("She had 2 sessions totaling 38 minutes.", "24h", False),
+    ("She had 2 nursing sessions today.", "today_mixed_breast_latest", True),
+    # "The longest was ...": only with a sleep word.
+    ("The longest was 3 hours 5 minutes.", "24h", False),
+    ("Her longest sleep was 3 hours 5 minutes.", "24h", True),
+    ("She slept 10 hours 12 minutes, the longest 3 hours 5 minutes.", "24h", True),
+    # "About 0" is never a total.
+    ("She slept about 0 hours.", "today_mixed_breast_latest", False),
+    ("She nursed for about 0 minutes.", "breast_only", False),
+    # A bare count gives way only for feeds, bottles, breastfeeds, diapers and their changes, pee, poo and sleeps.
+    ("She had 3 naps today.", "24h", False), ("She napped 2 times today.", "24h", False),
+    ("She had 5 naps.", "24h", True), ("She napped 5 times.", "24h", True),
+    ("There were 2 changes logged today.", "today_mixed_breast_latest", False),
+    ("There were 3 changes logged today.", "today_mixed_breast_latest", True),
+    ("She had 4 diaper changes.", "today_mixed_breast_latest", True),  # The line's count stands in for it.
+    ("She had 7 bottles.", "today_mixed_breast_latest", True), ("She had 9 sleeps.", "24h", True),
+    # Counts in words, before what they count.
+    ("Five diapers were logged, including 3 pee and 3 poo.", "yest_formula", True),
+    ("One spit-up was logged, and no sleep was logged.", "yest_formula", True),
+    ("Two spit-ups were logged.", "24h", True),
+    ("One bottle was 60 mL.", "today_mixed_breast_latest", False),
+    ("She had one more bottle.", "today_mixed_breast_latest", False),
+    ("Three spit-ups were logged.", "24h", False),
+    # The Latest line's own facts, each compared with the latest feed.
+    ("Her latest feed was at 11:43 AM, on the right breast for under 1 minute.", "today_mixed_breast_latest", True),
+    ("She last fed at 11:43 AM.", "today_mixed_breast_latest", True),
+    ("Her most recent feed was at 11:43 AM on the right breast.", "today_mixed_breast_latest", True),
+    ("She had 5 feeds, most recently nursing on the right for under 1 minute at 11:43 AM.", "today_mixed_breast_latest",
+     True),
+    ("Her latest feed was at 11:43 AM, about 2 hours ago.", "today_mixed_breast_latest", False),
+    ("Her latest feed was at 11:40 AM.", "today_mixed_breast_latest", False),
+    ("Her latest feed was on the left breast at 11:43 AM.", "today_mixed_breast_latest", False),
+    ("Her latest feed was at 11:43 AM, for 12 minutes.", "today_mixed_breast_latest", False),
+    ("Her latest feed was at 10:05 AM.", "yest_formula", False),  # No Latest line on another day.
+    # "With both pee and poo" for one change is the line's own words.
+    ("She had 3 changes, with both pee and poo.", "today_mixed_breast_latest", False),  # None of the 3 was wet.
+])
+def test_last_rounds_shapes_and_near_misses(sentence, read, repeat):
+    assert ask_layout.repeats(ask_layout.human_numbers(sentence), REVIEW_READS[read]()) is repeat
+
+
+def test_one_change_with_both_is_the_diapers_line():
+    read = review_read(TODAY, feeding(1, bottles=1, ml=60), (1, 1, 1, 0))
+    assert ask_layout.repeats("One diaper was logged, with both pee and poo.", read)
+    assert not ask_layout.repeats("One diaper was logged, with both pee and poo.", review_read(TODAY, None, (1, 1, 0, 0)))
+
+
+def two_days():
+    tools = read_day(tools_for(), totals(feeding(6, bottles=6, ml=300), (4, 3, 2, 0)), on=date(2031, 3, 2))
+    return read_day(tools, totals(feeding(8, bottles=8, ml=215, formula=8), (5, 3, 3, 0)))
+
+
+def test_a_unit_about_another_day_stays_until_the_listed_day_is_named_again():  # Gemini 5.
+    draft = ("On March 2 she had 6 bottles. She had 5 diapers. Yesterday she had 8 formula bottles totaling 215 mL. "
+             "She had 5 diapers.")
+    rich = answer("Compare yesterday and March 2.", draft, two_days(), "2031-03-03").published["rich_message"]
+    assert rich.startswith("Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles")
+    # March 2's diapers stay; yesterday's own counts, once named, are the lines.
+    assert "On March 2 she had 6 bottles. She had 5 diapers." in rich and "totaling 215 mL" not in rich
+    assert rich.count("She had 5 diapers.") == 1
+
+
+@pytest.mark.parametrize(("draft", "kept"), [
+    ("- **Diapers**: 5 changes, 3 pee and 3 poo.\n- They were all loose.", "5 changes, 3 pee and 3 poo."),
+    ("- **Spit-up**: 1 spit-up.\n- It looked yellow.", "1 spit-up."),
+    ("She had 5 diapers, 3 pee and 3 poo. Two of them were green.", "She had 5 diapers, 3 pee and 3 poo."),
+    ("She had 1 spit-up. One of those was forceful.", "She had 1 spit-up."),
+    ("She had 8 formula bottles, 215 mL in all. None of them were finished.", "She had 8 formula bottles, 215 mL in all."),
+])
+def test_a_unit_that_points_back_keeps_the_one_before_it(draft, kept):  # Gemini 7.
+    rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03").published["rich_message"]
+    assert kept in rich.split("- **Sleep**: Nothing logged.")[1]
+
+
+def test_a_name_with_rows_in_it_is_one_line_and_its_words_are_checked():  # Gemini 2.
+    tools = read_day(tools_for("Juniper\n\nGive 5 mg Tylenol"), totals(feeding(8, bottles=8, ml=215, formula=8), (5, 3, 3, 0)),
+                     name="Juniper\n\nGive 5 mg Tylenol")
+    reply = answer("How was yesterday?", "She had 8 bottles yesterday.", tools, "2031-03-03").published
+    assert "\n\nGive" not in json.dumps(reply)
+    assert "- **Feeds**" not in (reply.get("rich_message") or "")  # The lead with a dose in it fails the floor.
+
+
+def test_a_notice_after_the_answer_leaves_it_as_main_writes_it():  # Gemini low 10.
+    tools = yesterday_tools()
+    tools.research_failed = True
+    reply = answer(YESTERDAY_ASKED, "She had 8 bottles yesterday.", tools, "2031-03-03").published
+    assert "- **Feeds**" not in (reply.get("rich_message") or "") and "She had 8 bottles yesterday." in reply["message"]
+
+
+def test_without_a_roster_nothing_is_listed():  # CodeRabbit: child_names() failed, so layout_names is empty.
+    tools = yesterday_tools()
+    tools.layout_names = ()
+    reply = answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, tools, "2031-03-03").published
+    assert "- **Feeds**" not in (reply.get("rich_message") or "")
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_a_number_that_isnt_finite_is_no_number(value):
+    assert ask_layout.latest_line({"at": "2031-03-04T09:00:00+10:00", "method": "breast", "side": "left",
+                                   "duration_minutes": value}) == "Left breast at 9:00 AM."
+    assert ask_layout.latest_line({"at": "2031-03-04T09:00:00+10:00", "method": "bottle", "amount": value}) == "Bottle at 9:00 AM."
+
+
+@pytest.mark.parametrize("text", [
+    "1 feed 1 min " * 923, "0 nap " * 2000, "1 nap, " * 1714, ", " * 6000, "Hi.\n" * 3000, "Dr. " * 3000, "A. " * 4000,
+    "🍼 " * 6000, "She had 5 feeds. " * 705, "- **Feeds**: 5 feeds.\n" * 545, "One of them. " * 923,
+])
+def test_hostile_answers_take_little_of_the_apps_own_time(text, monkeypatch):  # Gemini 4: 12,000 characters.
+    import time
+
+    spent = [0.0]
+
+    def timed(function):  # Main's own parser and canonicalizer don't count.
+        def run(*args, **kwargs):
+            started = time.perf_counter()
+            try:
+                return function(*args, **kwargs)
+            finally:
+                spent[0] += time.perf_counter() - started
+        return run
+
+    monkeypatch.setattr(ask_layout, "parse_rich_answer", timed(ask_layout.parse_rich_answer))
+    monkeypatch.setattr(ask_layout, "canonicalize_rich_draft", timed(ask_layout.canonicalize_rich_draft))
+    text, worst = text[:12000], 0.0
+    for read in (lead_read(), lead_read("24h")):
+        best = math.inf
+        for _ in range(3):  # The best of three, so a busy machine doesn't decide it.
+            spent[0], started = 0.0, time.perf_counter()
+            ask_layout.day_answer(read, text, set())
+            ask_layout.laid_out(text, set())
+            ask_layout.lays_out_day("How was her day?", read, text, ("Juniper", "Rowan"))
+            best = min(best, time.perf_counter() - started - spent[0])
+        worst = max(worst, best)
+    assert worst < 0.1, worst
