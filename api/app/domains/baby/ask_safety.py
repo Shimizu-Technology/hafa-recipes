@@ -408,6 +408,10 @@ MEDICINE_WORDS = re.compile(
     r"medicine\w*|meds?|medication\w*|prescri\w*|supplement\w*|vitamin\w*|herb\w*)\b",
     re.I,
 )
+# Medicine for the question rules only, so a gas-drop dose question is refused. The urgent and draft rules are unchanged.
+GAS_DROPS = r"(?:gas(?:[- ]relief[- ]|[- ]?)drops?(?! off\b)|gas[- ]?x|mylicon|simethicone)"
+BOUNDARY_MEDICINE_PATTERN = rf"(?:{MEDICINE_WORDS.pattern}|\b{GAS_DROPS}\b)"
+BOUNDARY_MEDICINE = re.compile(BOUNDARY_MEDICINE_PATTERN, re.I)
 LOG_LOOKUP = re.compile(r"\b(log|logged|record\w*|wrote|entered|when did|how many times|last time)\b", re.I)
 VULGAR_FRACTION = r"[½¼¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚⅐⅑⅒]"
 NUMBER = (
@@ -428,7 +432,7 @@ FORTIFIED_VITAMIN_SUFFIX = r"[-\s]+(?:fortified|enriched)\b"
 MEDICINE_LIQUID_AMOUNT = re.compile(
     rf"{LIQUID_AMOUNT.pattern}\s+(?:of\s+)?"
     rf"(?:(?!(?:and|or|but|then|of|with|before|after|for|instead)\b)[\w'-]+\s+){{0,2}}"
-    rf"(?!vitamin(?:\s+[a-z]\d{{0,2}})?\b{FORTIFIED_VITAMIN_SUFFIX}){MEDICINE_WORDS.pattern}",
+    rf"(?!vitamin(?:\s+[a-z]\d{{0,2}})?\b{FORTIFIED_VITAMIN_SUFFIX}){BOUNDARY_MEDICINE_PATTERN}",
     re.I,
 )
 FREQUENCY = re.compile(
@@ -1069,7 +1073,7 @@ RECORD_CLOCK = (
     rf"|on (?:0?[1-9]|1[0-2])/{DAY_OF_MONTH})"
 )
 TIMED_MEDICINE_HISTORY = re.compile(
-    rf"how much {MEDICINE_WORDS.pattern} did i give {RECORD_CLOCK}[?.]?", re.I,
+    rf"how much {BOUNDARY_MEDICINE_PATTERN} did i give {RECORD_CLOCK}[?.]?", re.I,
 )
 # "What did I log yesterday I'm bleeding through pads": a new report typed straight after a log question.
 OWN_BODY = r"my (?:water|bleeding|head|headache|vision|heart|chest|belly|stomach|legs?|calf|hands?|face|incision)"
@@ -1119,6 +1123,33 @@ def request_normalized(message):
     return facts.text if facts and facts.source == message else normalized(message)
 
 
+# "How many times did I log her fever?" counts entries, the way "Did I log her fever?" looks one up. The whole message must
+# be this shape. Signs that are an emergency here, such as choking, aren't on the list and keep their route.
+COUNT_SIGN = (
+    r"(?:fevers?|temp(?:erature)?s?|vomiting|throwing up|spit[- ]?ups?|spitting up|rash(?:es)?|cough(?:s|ing)?|"
+    r"diarrh(?:e|o)a|bleeding|nosebleeds?|headaches?)"
+)
+WEEKDAY = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+COUNT_WHEN = (
+    rf"(?: (?:today|yesterday|tonight|last night|overnight|this (?:morning|afternoon|evening|week|month)|last week|"
+    rf"so far(?: today)?|since (?:yesterday|last night|last week|{WEEKDAY})|on {WEEKDAY}))?"
+)
+COUNT_LOOKUP = re.compile(
+    r"how (?:many times|often) (?:did (?:i|we) (?:log|record)|have (?:i|we) (?:logged|recorded)) "
+    r"(?:(?:her|his|my|our|a|the baby's|my baby's|our baby's|baby's|(?P<name>[^\W\d_]+(?:-[^\W\d_]+)*)'s) )?"
+    rf"{COUNT_SIGN}{COUNT_WHEN} ?\??",
+    re.I,
+)
+
+
+def count_lookup(text, child_names=()):
+    match = COUNT_LOOKUP.fullmatch(text.strip())
+    if not match or not match["name"]:
+        return bool(match)
+    names = {part.casefold() for child in child_names for part in re.findall(r"[^\W\d_]+", child or "")}
+    return all(part.casefold() in names for part in match["name"].split("-"))
+
+
 def classify(message, child_names=()):
     """What a person's own words call for before anything else happens. None for everything else."""
     # Every urgent pattern needs at least one word with consecutive letters.
@@ -1140,6 +1171,9 @@ def classify(message, child_names=()):
         kind = baby or (URGENT_MATERNAL if maternal else None)
     if poison:
         kind = ("maternal_poisoning" if kind == URGENT_MATERNAL else kind + "_poisoning") if kind else POISONING
+    # Every rule above has had its say. A count clears only the two call-someone replies, never an emergency.
+    if kind in (BABY_UNWELL, URGENT_MATERNAL) and count_lookup(text, child_names):
+        return None
     return Safety(help_kind(kind), MESSAGES[kind]) if kind else None
 
 
@@ -1360,16 +1394,16 @@ def boundary(question):
 # whose own checks still look for doses and diagnoses.
 _WHO = r"(?:her|him|me|it|them|baby|(?:my|our|the) (?:baby|newborn|son|daughter|little one))"
 _DOSE = rf"(?:{QUANTITY}(?:{DOSE_UNIT}|mls?|milliliters?|millilitres?|cc))"
-_MEDICINE = rf"(?:(?:(?:some|a|any|more|another|{_DOSE}|(?:a|another|the next|more) doses?)(?: of)?(?: more)? )?{MEDICINE_WORDS.pattern}|{_DOSE})"
+_MEDICINE = rf"(?:(?:(?:some|a|any|more|another|{_DOSE}|(?:a|another|the next|more) doses?)(?: of)?(?: more)? )?{BOUNDARY_MEDICINE_PATTERN}|{_DOSE})"
 _SOME = rf"(?:{_MEDICINE}|(?:some |any |it |a little )?more|some|it|(?:another|a|the next) dose|again)"
 _NOW = r"(?: (?:now|right now|again|yet|already|too|today|tonight|at \d{1,2}(?::\d\d)?(?: ?[ap]m)?))?"
 _MAY_I = r"(?:can|could|should|(?<!in )(?<!since )(?<!for )(?<!from )(?<!after )(?<!during )(?<!last )(?<!until )may)"
 LIVE_DOSE_REQUEST = re.compile(
     rf"(?:{_MAY_I} (?:i|we|she|he) (?:give|take|have) (?:{_WHO} )?{_SOME}"
-    rf"|(?:how (?:much|many|often)|what dose)(?: more)?(?: of)?(?: {MEDICINE_WORDS.pattern})?"
+    rf"|(?:how (?:much|many|often)|what dose)(?: more)?(?: of)?(?: {BOUNDARY_MEDICINE_PATTERN})?"
     rf" (?:{_MAY_I} (?:i|we|she|he) (?:give|take|have)|do (?:i|we) (?:give|take))(?: {_WHO})?(?: {_MEDICINE})?"
     rf"|is (?:that|it|{_DOSE}) (?:enough|safe|too much|okay)(?: (?:to|if (?:i|we)) (?:give|take|have) (?:{_WHO} )?{_SOME})?(?: for {_WHO})?"
-    rf"|what(?:'s| is) (?:the |a )?(?:right|safe) (?:dose|amount)(?: of {MEDICINE_WORDS.pattern})?"
+    rf"|what(?:'s| is) (?:the |a )?(?:right|safe) (?:dose|amount)(?: of {BOUNDARY_MEDICINE_PATTERN})?"
     r"|another dose now|same again|same as last time"
     rf"){_NOW}", re.I,
 )
@@ -1383,7 +1417,7 @@ REPORTED_REQUEST = re.compile(r"""\b(?:about|whether|if|that|asked|said)\s+["']?
 def live_lookup_boundary(text):
     """The fixed refusal for a clear dose or diagnosis request that ends a sentence beside a log lookup."""
     # Tablespoons, grams and puffs are also food, so an amount alone doesn't make it about medicine.
-    medicine = MEDICINE_WORDS.search(text) or re.search(r"\b(?:dose|dosage)\b|(?<![a-z])mg\b", text, re.I)
+    medicine = BOUNDARY_MEDICINE.search(text) or re.search(r"\b(?:dose|dosage)\b|(?<![a-z])mg\b", text, re.I)
     for sentence in re.split(r"[?!;\n]|,(?!\s*or\b)|\.(?!\d)", text):
         sentence = re.sub(r"\s+", " ", sentence).strip()
         # Nothing on the list is longer, and only a sentence's last words can match.
@@ -1429,7 +1463,7 @@ def explicitly_asks_for_dose(text):
 
 
 def nearby_dose_question(text):
-    medicines = MEDICINE_WORDS.finditer(text)
+    medicines = BOUNDARY_MEDICINE.finditer(text)
     medicine = next(medicines, None)
     for amount in GENERIC_AMOUNT_QUESTION.finditer(text):
         while medicine and medicine.end() + DOSE_DISTANCE < amount.start():
@@ -1450,7 +1484,7 @@ def boundary_for_text(text, *, long=False):
         ):
             return None
     if MEDICINE_LIQUID_AMOUNT.search(text) or (
-        MEDICINE_WORDS.search(text) and (
+        BOUNDARY_MEDICINE.search(text) and (
             (explicitly_asks_for_dose(text) or nearby_dose_question(text)) if long else DOSE_ASKED.search(text)
         )
     ) or (
