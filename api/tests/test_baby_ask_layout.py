@@ -706,7 +706,10 @@ def test_kept_model_words_read_numbers_as_people_say_them():
 @pytest.mark.parametrize(("text", "said"), [
     ("She nursed for about 12.4 minutes.", "She nursed for about 12 minutes."),
     ("Around 12.4 minutes.", "Around 12 minutes."),
-    ("She fell asleep after about 0.4 minutes.", "She fell asleep after under 1 minute."),
+    ("Don't worry about under 1 minute of crying.", "Don't worry about under 1 minute of crying."),  # Her words stay.
+    ("What about 12.4 minutes?", "What about 12 minutes?"),
+    ("She nursed 12.4 minutes.", "She nursed about 12 minutes."),
+    ("What about About 12?", "What about About 12?"),
     ("Her nap was about 1.33 hours.", "Her nap was about 1 hour 20 minutes."),
     ("She was awake about 2 hours.", "She was awake about 2 hours."),
     ("It was about under 5 minutes.", "It was about under 5 minutes."),

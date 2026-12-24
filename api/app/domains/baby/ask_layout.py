@@ -101,7 +101,7 @@ WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 NOT_IN_RANGE = r"(?<![0-9.,])(?<![0-9][-–—])(?<![0-9] [-–—])(?<![0-9][-–—] )(?<![0-9] [-–—] )(?<![0-9] (?:to|or) )(?<![0-9] and )"
 DECIMAL_MINUTES = re.compile(NOT_IN_RANGE + r"([0-9]+\.[0-9]+) ?(?:minutes?|mins?)\b", re.I)
 DECIMAL_HOURS = re.compile(NOT_IN_RANGE + r"([0-9]+\.[0-9]+) ?(?:hours?|hrs?)\b", re.I)
-HEDGED_TWICE = re.compile(r"\b((?:about|around|approximately|roughly) )(about (?=[0-9])|(?=under 1 minute\b))", re.I)
+HEDGED = re.compile(r"\b(?:about|around|approximately|roughly) $", re.I)
 MILLILITERS = re.compile(r"(?<=[0-9]) ?(?:milliliters?|millilitres?|mls?)\b", re.I)
 OUNCES = re.compile(r"(?<=[0-9]) ?(?:ounces?|ozs)\b", re.I)
 # An emoji with a space or an end on one side: left out. One inside a word ("5🍼mg") stays, never joining its sides.
@@ -332,12 +332,13 @@ def day_lead(read):
 
 def human_numbers(text):
     """Model numbers as a person writes them: 'about 12 minutes', 'under 1 minute', '215 mL'."""
-    def spoken(match):
-        return minutes(float(match[1])) or match[0]
+    def spoken(match, scale=1):
+        said = minutes(float(match[1]) * scale)
+        if said and HEDGED.search(match.string[max(0, match.start() - 15):match.start()]):
+            return said.removeprefix("about ")  # "about 12.4 minutes" says "about" already.
+        return said or match[0]
 
-    text = DECIMAL_MINUTES.sub(spoken, text)
-    text = DECIMAL_HOURS.sub(lambda match: minutes(float(match[1]) * 60) or match[0], text)
-    text = HEDGED_TWICE.sub(lambda match: match[1] if match[2] == "about " else "", text)  # "about about 12 minutes".
+    text = DECIMAL_HOURS.sub(lambda match: spoken(match, 60), DECIMAL_MINUTES.sub(spoken, text))
     return OUNCES.sub(" oz", MILLILITERS.sub(" mL", text))
 
 
