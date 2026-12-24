@@ -18,24 +18,25 @@ const labelIcon: Record<RichLabel, IconName> = {
   Pumping: "water-outline", Growth: "trending-up-outline", Latest: "time-outline", Next: "notifications-outline", Logged: "list-outline",
 };
 /**
- * The nouns that can stand for a kind's whole day, and when they can't: a row shows a count only for one of these. A
- * bottle or breastfeed count is every feed only when the rest names no other kind of feed; a spit-up or vomit count is
- * every event only when the rest counts no other. Sleep, Latest, Growth, Next and Logged never get one.
+ * The day lines our API writes (feeds_line, diapers_line and spit_up_line in api/app/domains/baby/ask_layout.py): one
+ * pattern per shape, the whole line consumed, the count and its noun first. Only a line of one of these shapes shows a
+ * count; any other line, a model's included, is all detail.
  */
-const wholeDay: Partial<Record<RichLabel, { noun: RegExp; unless?: RegExp }[]>> = {
+const n = "[1-9][0-9]*", amount = "[0-9][0-9,]*(?:\\.[0-9])? (?:mL|oz)", milk = `(?:${amount}|about ${amount} \\(${amount}\\))`,
+  time = `(?:under 1 minute|(?:about )?(?:${n} hours?(?: ${n} minutes?)?|${n} minutes?))`,
+  bottles = `${n} (?:formula |breast milk )?bottles?`, nursed = `(?:${time} nursing|${n} breastfeeds?)`, unended = `(?:, ${n} with no end time)?`;
+const shapes: Partial<Record<RichLabel, RegExp[]>> = Object.fromEntries(Object.entries({
   Feeds: [
-    { noun: /^feeds?$/ },
-    { noun: /^breastfeeds?$/, unless: /\b(?:feeds?|breastfeeds?|bottles?|formula|solids?|meals?|snacks?|pump\w*)\b/i },
-    { noun: /^(?:formula |breast milk )?bottles?$/, unless: /\b(?:feeds?|breastfe\w*|nurs\w*|bottles?|solids?|meals?|snacks?|pump\w*)\b/i },
+    `(${n}) ((?:formula |breast milk )?bottles?), (?:${milk} in all|no amounts logged)`,
+    `(${n}) (breastfeeds?)(?:, ${time} nursing)?${unended}`,
+    `(${n}) (feeds?)(?:, (?:(?:${milk} in )?${bottles}(?: and ${nursed})?|${nursed}))?${unended}`,
   ],
-  Diapers: [{ noun: /^(?:diaper )?changes?$|^diapers?$/ }],
-  "Spit-up": [{ noun: /^(?:spit-ups?|vomits?)$/, unless: /\b(?:spit-?ups?|spits?|vomit\w*|threw up|throw\w* up)\b/i }],
-  Pumping: [{ noun: /^(?:sessions?|pumps?)$/ }],
-};
-/** A whole number from 1, a plain noun, then the rest after a comma, or the end. "10 hours 12 minutes over…" isn't one. */
-const tally = /^([1-9][0-9]*) ([a-z]+(?:[ -][a-z]+){0,2})(?:, (.+)|\.)?$/;
-/** A rest that carries on the count ("3 feeds, and 2 snacks") isn't split from it. */
-const joined = /^(?:and|plus|but|or)\b/i;
+  Diapers: [
+    "(1) (change)(?:, (?:pee and poo|pee|poo|dry))?",
+    `(${n}) (changes)(?:, (?:(?:${n} pee and ${n} poo(?: \\(${n} with both\\))?|${n} pee|${n} poo)(?:, ${n} dry)?|${n} dry))?`,
+  ],
+  "Spit-up": [`(${n}) (spit-ups?|vomits?)(?:, ${n} most of a feed)?(?:, ${n} with blood or green/yellow)?`],
+}).map(([kind, list]) => [kind, list.map((shape) => new RegExp(`^${shape}\\.$`))]));
 /** Never quieter than the rest of the answer. */
 const alarming = /\b(?:blood\w*|green|yellow|vomit\w*)\b/i;
 const citation = /\[(S[0-9]+)\]/g;
@@ -140,18 +141,16 @@ export function AnswerText({ text, richText, sources }: { text: string; richText
 }
 
 /**
- * How a labelled line splits for its row: a count only when the line starts with a whole number and a noun that is that
- * kind's whole day ("8 feeds, 420 mL…"); the number and noun then move to the right and the rest is the detail. Anything
- * else, or anything in doubt, is all detail with no count.
+ * How a labelled line splits for its row: a count only for a line of one of the API's own shapes ("8 feeds, 420 mL…"),
+ * whose number and noun then move to the right, the rest staying as the detail. Anything else is all detail.
  */
 export function dayRowParts(name: RichLabel, body: string): { empty: boolean; count?: string; noun?: string; detail?: string } {
   if (/^Nothing logged\.?$/.test(body)) return { empty: true, detail: body };
-  const matched = tally.exec(body), rest = matched?.[3];
-  const whole = matched && (!rest || !joined.test(rest))
-    && wholeDay[name]?.some(({ noun, unless }) => noun.test(matched[2]) && !(rest && unless?.test(rest)));
-  if (!whole) return { empty: false, detail: body };
-  // A first word in lower case starts with a capital ("about" to "About"), never a unit's ("mL" stays).
-  return { empty: false, count: matched[1], noun: matched[2], detail: rest?.replace(/^[a-z](?=[a-z]*(?![A-Za-z]))/, (first) => first.toUpperCase()) };
+  const matched = shapes[name]?.map((shape) => shape.exec(body)).find(Boolean);
+  if (!matched) return { empty: false, detail: body };
+  const [, count, noun] = matched, rest = body.slice(`${count} ${noun}, `.length);
+  // Its first word gets a capital: "about", "no", "under", "pee", "poo" or "dry"; a number stays as it is.
+  return { empty: false, count, noun, detail: body === `${count} ${noun}.` ? undefined : rest.charAt(0).toUpperCase() + rest.slice(1) };
 }
 
 const longestWord = (text: string) => Math.max(0, ...text.split(/\s+/).map((word) => word.length));
@@ -161,9 +160,9 @@ const setWidth = (chars: number, size: number, fontScale: number) => chars * siz
  * The largest text size at which `text`'s longest word still fits in `room` points, as a font-size cap; 0 when it fits
  * as she has it set. A word is never broken in the middle: it gets a little smaller instead.
  */
-export function wordFit(text: string, size: number, room: number, fontScale: number) {
+function wordFit(text: string, size: number, room: number, fontScale: number) {
   const most = room / setWidth(longestWord(text), size, 1);
-  return most < fontScale ? Math.max(1, Math.floor(most * 100) / 100) : 0;
+  return most + 1e-9 < fontScale ? Math.max(1, Math.floor(most * 100) / 100) : 0;
 }
 /** The page's side gutters and the row's own padding, out of the window's width (the page stops at 720). */
 const rowInner = (width: number) => Math.min(width, 720) - 64;
@@ -182,7 +181,8 @@ export function dayRowLayout(name: RichLabel, body: string, width: number, fontS
   const text = side ? words - 12 - counted : words;
   return { full, side, rooms: { name: text, detail: text, count: side ? counted : words },
     limits: { name: wordFit(name, 17, text, fontScale), detail: wordFit(detail, 14, text, fontScale),
-      count: wordFit(count ?? "", 20, side ? counted : words, fontScale), noun: wordFit(noun ?? "", 14, side ? counted : words, fontScale) } };
+      // Beside the words the count already has the room it needs.
+      count: side ? 0 : wordFit(count ?? "", 20, words, fontScale), noun: side ? 0 : wordFit(noun ?? "", 14, words, fontScale) } };
 }
 
 /** One kind of the day: its glyph, its name, the line's words under it, and its count at the right. Read as one sentence. */
@@ -200,7 +200,7 @@ function DayRow({ name, body, sources }: { name: RichLabel; body: string; source
   return <View accessible accessibilityRole="text" accessibilityLabel={`${name}: ${parts.map((part) => part.text).join("")}`}
     accessibilityActions={linked.length ? linked.map((part, index) => ({ name: `link${index}`, label: `Open reference ${part.text.replace(/[[\]]/g, "")}` })) : undefined}
     onAccessibilityAction={({ nativeEvent }) => {
-      const part = nativeEvent.actionName.startsWith("link") ? linked[Number(nativeEvent.actionName.slice(4))] : undefined;
+      const part = linked.find((_, index) => nativeEvent.actionName === `link${index}`);
       if (part) open(part.url!);
     }}
     style={{ minHeight: 68, paddingVertical: 14, paddingHorizontal: 16, flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 12, backgroundColor: c.surface }}>

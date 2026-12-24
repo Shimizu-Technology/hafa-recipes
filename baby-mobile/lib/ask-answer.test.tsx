@@ -169,15 +169,22 @@ it.each([
   ["Feeds", "4 bottles, about 10 oz (300 mL) in all.", { count: "4", noun: "bottles", detail: "About 10 oz (300 mL) in all." }],
   ["Spit-up", "2 spit-ups.", { count: "2", noun: "spit-ups", detail: undefined }],
   ["Diapers", "1 change, pee and poo.", { count: "1", noun: "change", detail: "Pee and poo." }],
-  // A unit that starts in lower case keeps its own case.
-  ["Feeds", "8 feeds, mL not recorded.", { count: "8", noun: "feeds", detail: "mL not recorded." }],
+  ["Spit-up", "2 vomits, 1 with blood or green/yellow.", { count: "2", noun: "vomits", detail: "1 with blood or green/yellow." }],
   ["Feeds", "Nothing logged.", { empty: true, detail: "Nothing logged." }],
 ] as const)("splits %s: %s", (name, body, parts) => {
   expect(dayRowParts(name, body)).toEqual({ empty: false, ...parts });
 });
 
-// Lines a model wrote (older servers, or the review's examples): none of these is a kind's whole day, so none gets a count.
+// Lines a model wrote (older servers, or the reviews' examples): none is one of the API's own shapes, so none gets a count,
+// even where it might be the whole day.
 it.each([
+  ["Feeds", "8 feeds, mL not recorded."], ["Feeds", "4 bottles, oz not recorded."], ["Feeds", "9 breastfeeds, about 2 hours nursing [S1]."],
+  ["Feeds", "3 formula bottles, 120 mL of breast milk."], ["Feeds", "3 breast milk bottles, 120 mL of formula."],
+  ["Feeds", "3 bottles, 20 minutes on the left breast."], ["Feeds", "3 breastfeeds, 120 mL of expressed milk."],
+  ["Feeds", "3 feeds, 200 mL, plus 2 snacks."], ["Feeds", "3 feeds, morning only."], ["Feeds", "3 feeds, maybe 4."],
+  ["Diapers", "3 diapers, excluding overnight."], ["Diapers", "3 changes, 2 wet, plus 2 overnight."], ["Diapers", "6 diaper changes, 5 wet."],
+  ["Spit-up", "2 spit-ups, 1 forceful emesis."], ["Spit-up", "2 spit-ups, both small, 1 more after bath."],
+  ["Pumping", "2 pumps, left side only, 60 mL."], ["Pumping", "3 sessions, 240 mL."],
   ["Diapers", "0 wet, 2 dry."], ["Diapers", "3 wet, 2 poo."], ["Diapers", "3 of 5 were wet, 2 poo."],
   ["Spit-up", "1 vomit, 2 spit-ups."], ["Spit-up", "2 spit-ups, 1 vomit."], ["Spit-up", "1 spit-up, 2 vomits, 1 with blood or green/yellow."],
   ["Feeds", "0 bottles, 6 breastfeeds."], ["Feeds", "5 bottles and nursing, 300 mL total."], ["Feeds", "3 feeds, and 2 snacks."],
@@ -191,13 +198,6 @@ it.each([
   expect(dayRowParts(name, body)).toEqual({ empty: false, detail: body });
 });
 
-it("counts a model's line only when it's the whole day", () => {
-  expect(dayRowParts("Feeds", "9 breastfeeds, about 2 hours nursing [S1].")).toMatchObject({ count: "9", noun: "breastfeeds" });
-  expect(dayRowParts("Diapers", "6 diaper changes, 5 wet.")).toMatchObject({ count: "6", noun: "diaper changes" });
-  expect(dayRowParts("Pumping", "3 sessions, 240 mL.")).toMatchObject({ count: "3", noun: "sessions" });
-  expect(dayRowParts("Spit-up", "2 vomits, 1 with blood or green/yellow.")).toMatchObject({ count: "2", noun: "vomits" });
-});
-
 it.each(apiLines.lines as [string, string, number | null][])("counts the API's %s line by the day's total: %s", (name, body, total) => {
   const parts = dayRowParts(name as never, body);
   expect(parts.count).toBe(total === null ? undefined : String(total));
@@ -206,6 +206,16 @@ it.each(apiLines.lines as [string, string, number | null][])("counts the API's %
     // The rest is every other word, and repeats neither the number nor its noun.
     expect(`${parts.count} ${parts.noun}${parts.detail ? `, ${parts.detail}` : "."}`.toLowerCase()).toBe(body.toLowerCase());
   } else expect(parts.detail).toBe(body);
+});
+
+it("offers VoiceOver a link action only for a row with a link, and does nothing for any other action", async () => {
+  await mount(<AnswerText text="Plain fallback" sources={[cdc]} richText={day("- **Feeds**: 5 bottles, 150 mL in all [S1].\n- **Diapers**: 4 changes, 4 pee.")} />);
+  const [feeds, diapers] = dayRows();
+  expect(diapers.props.accessibilityActions).toBeUndefined();
+  await act(async () => feeds.props.onAccessibilityAction({ nativeEvent: { actionName: "activate" } }));
+  await act(async () => feeds.props.onAccessibilityAction({ nativeEvent: { actionName: "link9" } }));
+  await act(async () => feeds.props.onAccessibilityAction({ nativeEvent: { actionName: "zoom0" } }));
+  expect(scope.opened).toEqual([]);
 });
 
 it("never puts blood, green or yellow, or vomit in the quieter colour", async () => {
@@ -268,6 +278,11 @@ it("puts the count under the words when it won't fit beside them, and the words 
   scope.width = 430;
   await mount(<AnswerText text="Plain fallback" richText={day("- **Feeds**: 4 breastfeeds, 38 minutes nursing.\n- **Diapers**: 6 changes, 6 pee.")} />);
   expect(counter().props.style).toMatchObject({ alignItems: "flex-end" });
+});
+
+it("never sets a count smaller when it fits beside the words", () => {
+  // 1.7x on an iPad: the noun's width rounds to just under its room, and still needs no cap.
+  expect(dayRowLayout("Feeds", "8 feeds, 420 mL in 5 formula bottles.", 1024, 1.7)).toMatchObject({ side: true, limits: { name: 0, detail: 0, count: 0, noun: 0 } });
 });
 
 /** Every labelled line the API writes or published, for the layout checks. */

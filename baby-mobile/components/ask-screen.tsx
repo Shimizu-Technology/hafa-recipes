@@ -8,7 +8,7 @@ import { useBaby } from "@/lib/context";
 import { ASK_UPDATE_TITLE, acknowledgeAsk, needsAskAcknowledgment } from "@/lib/ai-consent";
 import { CANT_ANSWER_LINE, answeredCalmly, unavailablePlaceholder } from "../lib/ask-sources";
 import { citationExcerpt, readableCitations } from "@/lib/chat-citations";
-import { AnswerText, WebSources, wordFit } from "./ask-answer";
+import { AnswerText, WebSources } from "./ask-answer";
 import { AskHistory } from "./ask-history";
 import { AnswerActions, AskWorking, useAnswerAnnouncement } from "./ask-working";
 import { kindIcon } from "@/components/record-row";
@@ -99,9 +99,10 @@ function Question({ text, failed = false }: { text: string; failed?: boolean }) 
 function FromYourEntries({ citations, onToggle }: { citations: Citation[];
   /** Told before it opens or closes, so the chat holds still rather than following its end. */
   onToggle: () => void }) {
-  const c = useColors(), { fontScale, width } = useWindowDimensions(), [open, setOpen] = useState(false), count = citations.length;
-  // At 2× and up the words take the whole width, with the count and chevron under them, as Row does.
-  const full = fontScale >= 2, room = Math.min(width, 720) - 64 - (full ? 0 : 53 + String(count).length * 17 * 0.6 * fontScale);
+  const c = useColors(), { fontScale } = useWindowDimensions(), [open, setOpen] = useState(false), count = citations.length;
+  // At 2× and up the words take the whole width, with the count and chevron under them, as Row does. "entries", its
+  // longest word, then fits even on a 320pt phone at the largest size, so it never needs to be set smaller.
+  const full = fontScale >= 2;
   const toggle = () => { onToggle(); setOpen(!open); };
   return <View style={{ gap: 8 }}>
     <Grouped>
@@ -109,7 +110,7 @@ function FromYourEntries({ citations, onToggle }: { citations: Citation[];
         accessibilityHint={open ? "Hides the list" : "Shows the entries this answer used"}
         accessibilityState={{ expanded: open }} onPress={toggle}
         style={{ minHeight: 52, paddingHorizontal: 16, paddingVertical: 14, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, backgroundColor: c.surface }}>
-        <View style={full ? { flexBasis: "100%" } : { flex: 1 }}><Copy limit={wordFit("From your entries", 17, room, fontScale)}>From your entries</Copy></View>
+        <View style={full ? { flexBasis: "100%" } : { flex: 1, minWidth: 0 }}><Copy>From your entries</Copy></View>
         <Copy numeric tone="muted">{count}</Copy>
         {full && <View style={{ flex: 1 }} />}
         <Icon name={open ? "chevron-up" : "chevron-down"} size={17} color={c.muted} />
@@ -158,11 +159,13 @@ function AskChat({ back }: { back: boolean }) {
     chat = useAskSession(params.record_id, screenFocused, params.date),
     { question, messages, history, showHistory, busy, error, send, openHistory, load, turn } = chat;
   useAnswerAnnouncement(turn, messages);
-  // The chat follows its end as messages come. Opening or closing an answer's entries holds it still until the next
-  // change in the chat (a question, an answer, another chat), so the list she opened stays where she tapped.
+  // The chat follows its end as messages come. Opening or closing an answer's entries holds it still, so the list she
+  // opened stays where she tapped, until anything adds to the chat or changes it: a message, the turn, Ask working, an
+  // error, another chat, or History. Remounted, it holds nothing.
   const thisChat = askDraftKey(chat.context, chat.conversation),
-    following = `${thisChat}:${messages.length}:${turn?.state ?? ""}:${busy}`,
-    [stillAt, setStillAt] = useState<string | null>(null);
+    changes = [messages.length, messages.at(-1), turn?.state, busy, error, thisChat, showHistory],
+    [held, setHeld] = useState(false), [lastSeen, setLastSeen] = useState(changes);
+  if (changes.some((value, at) => value !== lastSeen[at])) { setLastSeen(changes); if (held) setHeld(false); }
   const [composerContentHeight, setComposerContentHeight] = useState(composerMinimum);
   const focusedDay = chat.context.focus_date, focused = !!chat.context.record_id || !!focusedDay,
     askedAbout = b.state.bootstrap!.children.find((child) => child.id === chat.context.child_id),
@@ -242,7 +245,7 @@ function AskChat({ back }: { back: boolean }) {
       back={back}
       title={focused ? "Ask about this" : "Ask"}
       subtitle={focusedDay ? friendlyDate(focusedDay) : focused ? chat.focusedTitle ?? "Your selected saved entry" : "Find what you saved and make sense of your notes."}
-      followEnd={!showHistory && (messages.length > 0 || !!turn || (busy && !chat.resolving)) && stillAt !== following}
+      followEnd={!showHistory && (messages.length > 0 || !!turn || (busy && !chat.resolving)) && !held}
       footer={<View style={{ gap: 10 }}>
         {needsHelp && large && <>
           {latestAnswer?.help === "baby_unwell" && latestAnswer.content.startsWith("Call 911 now.") && <Button title="Call 911 now" onPress={() => void Linking.openURL("tel:911").catch(() => toast("Call 911 from your phone."))} />}
@@ -344,7 +347,7 @@ function AskChat({ back }: { back: boolean }) {
             <AnswerText text={readableCitations(m.content, m.citations)} sources={m.sources}
               richText={m.rich_message && readableCitations(m.rich_message, m.citations)} />
             {/* Open or shut for this answer in this chat only: another chat's answer in the same place starts shut. */}
-            {!!m.citations?.length && <FromYourEntries key={`${thisChat}:${m.id ?? index}`} citations={m.citations} onToggle={() => setStillAt(following)} />}
+            {!!m.citations?.length && <FromYourEntries key={`${thisChat}:${m.id ?? index}`} citations={m.citations} onToggle={() => setHeld(true)} />}
             <WebSources sources={m.sources} />
             {m.proposal && (
               <Card tone="soft">
