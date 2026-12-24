@@ -1295,6 +1295,15 @@ def test_todays_and_24_hour_totals_are_left_out(said, tools, day):
      ["She had 5 diapers. Two were green and runny.", "She had 1 spit-up. Your note says this had mucus."]),
     ("She had 5 diapers. You noted that's fewer than usual. No sleep was logged.", ["She had 5 diapers. You noted that's fewer than usual."]),
     ("One spit-up was logged. After her 6 PM bottle, it looked yellow.", ["One spit-up was logged. After her 6 PM bottle, it looked yellow."]),
+    # Reviews: a time that names another kind isn't what "it" is about.
+    ("One spit-up was logged. Right after her 6 PM bottle, you noted mucus in it.", ["One spit-up was logged. Right after her 6 PM bottle, you noted mucus in it."]),
+    ("One spit-up was logged. Right after her 6 PM bottle, she had a small one.", ["One spit-up was logged. Right after her 6 PM bottle, she had a small one."]),
+    ("One spit-up was logged. You noted its color was yellow.", ["One spit-up was logged. You noted its color was yellow."]),
+    ("She had 5 diapers. The last was green.", ["She had 5 diapers. The last was green."]),
+    ("She had 5 diapers. A few were green.", ["She had 5 diapers. A few were green."]),
+    ("- **Diapers**: 5 changes.\n- **Spit-Up**: Your note says it had mucus.", ["Spit-up - Your note says it had mucus."]),
+    ("- **Diapers**: 5 changes.\n- **Pumping**: It was 120 mL at noon.", ["Pumping, It was 120 mL at noon."]),
+    ("She had 8 bottles. On 3/2 you noted she seemed tired. No sleep was logged that day.", ["On 3/2 you noted she seemed tired.", "No sleep was logged that day."]),
     # Review: after another day is named, "no sleep" may be about that day.
     ("She had 8 bottles. On Sunday, March 2, you noted she seemed tired. No sleep was logged that day.",
      ["On Sunday, March 2, you noted she seemed tired.", "No sleep was logged that day."]),
@@ -1318,6 +1327,13 @@ def test_a_kind_the_answer_mentions_gets_the_apps_own_line():
     assert "- **Spit-up**: Nothing logged.\n- **Sleep**: Nothing logged.\n\n" + CAVEAT in rich
     assert ask_layout.rest_of_answer("No sleep was logged.", ask_layout.named_day(tools, "2031-03-03")) == ["No sleep was logged."]
     assert "Spit-up" not in answer("How was Juniper yesterday?", "Juniper had 8 bottles yesterday.", tools, "2031-03-03").published["rich_message"]
+
+
+def test_no_wet_diapers_is_kept_when_the_line_only_counts_changes():
+    # Review: changes logged with no type read "5 changes.", which doesn't say that none were wet.
+    tools = read_day(tools_for(), totals(feeding(8, bottles=8, ml=215, formula=8), (5, 0, 0, 0)))
+    rich = answer(YESTERDAY_ASKED, "Juniper had 8 bottles and 5 diapers. No wet diapers were logged. No sleep was logged.", tools, "2031-03-03").published["rich_message"]
+    assert "- **Diapers**: 5 changes.\n" in rich and "- No wet diapers were logged.\n" in rich and "- No sleep was" not in rich
 
 
 def test_a_latest_feed_with_no_end_keeps_the_answers_length():
