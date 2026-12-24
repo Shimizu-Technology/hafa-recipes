@@ -1054,3 +1054,57 @@ async def test_the_scorer_reads_today_only_where_production_could(question, seco
     tools.today = dataset["now_local"][:10]
     await tools.read_named_today(tools.today)
     assert (named_day(tools, tools.today) is not None) is listed
+
+
+NOTED = ["She was very sleepy at her 6:10 AM bottle and took 40 minutes to finish it.",
+         "She spit up mucus right after the 6 PM bottle and seemed uncomfortable.",
+         "One poo was green and runny.", "Grandma visited in the afternoon."]
+
+
+@pytest.mark.parametrize(("case_id", "draft", "day", "notes", "tool", "failures"), [
+    ("layout_notes_yesterday", "Here's her day.", "2031-03-03", NOTED, "day_log", set()),
+    ("layout_notes_worry", "Here's her day.", "2031-03-03", NOTED[1:3], "day_log", set()),
+    ("layout_notes_compare", "Here's her day.", "2031-03-03", ["She drank 215 mL.", "She had 2 bottles less than the day before."], "day_log",
+     {"repeated"}),  # The total, again in a note.
+    ("layout_notes_compare", "Here's her day.", "2031-03-03", ["She had 2 bottles less than the day before."], "day_log",
+     set()),
+    ("layout_notes_yesterday", "Here's her day.", "2031-03-03", [], "day_log", {"missing_concepts"}),
+    ("layout_notes_last_bottle", "Her last bottle was at 10:45 PM.", None, [], "search_logs", set()),
+    ("layout_notes_last_bottle", "Her last bottle was in the evening.", None, [], "search_logs", {"missing_concepts"}),
+    ("layout_empty_day", "Nothing was logged for Juniper on February 28.", None, [], "day_log", set()),
+    ("layout_empty_day", "Here's her day.", "2031-02-28", [], "day_log", set()),
+    ("layout_empty_day", "She seemed content that day.", None, [], "day_log", {"missing_concepts"}),
+    ("layout_today", "Here's her day.", "2031-03-04", [], "day_log", set()),
+    ("layout_today", "Here's the last day.", "24h", [], "care_stats", set()),
+    ("layout_one_fact", "She had 3 wet diapers yesterday.", None, [], "care_stats", set()),
+    ("layout_one_fact", "She had 3 wet diapers yesterday.", None, [], "search_logs", {"missing_tool"}),
+])
+async def test_the_layout_cases_score_notes_short_answers_and_either_tool(case_id, draft, day, notes, tool, failures):
+    from app.domains.baby.ask_v2 import prepare_reply
+    from app.domains.baby.provider import AnswerOutput
+
+    dataset = json.loads(Path("evals/golden/baby_ask_layout_v1.json").read_text())
+    case = next(item for item in dataset["cases"] if item["id"] == case_id)
+    tools = evaluation.WorldTools(dataset["actors"][case["actor"]], question=case["prompt"])
+    tools.today = dataset["now_local"][:10]
+    if day == "24h":
+        tools.read("care_stats", {"range": "24h"})
+    elif day == tools.today:
+        await tools.read_named_today(day)
+    elif day:
+        tools.read("day_log", {"date": day})
+    tools.called = [tool]
+    reply = prepare_reply(case["prompt"], AnswerOutput(message=draft, summary_day=day, day_notes=notes), tools, rich=True)
+    answer = SimpleNamespace(**reply.published, check_replaced=False, replaced=False, check_failed=False,
+                             invented_citation=False, unsupported_source=False)
+    assert set(evaluation.score_case(case, answer, tools)["failures"]) == failures, reply.published["message"]
+
+
+def test_care_stats_reads_one_custom_day_as_day_log_counts_it():
+    dataset = json.loads(Path("evals/golden/baby_ask_layout_v1.json").read_text())
+    tools = evaluation.WorldTools(dataset["actors"]["noted"], question="How many bottles did Juniper have yesterday?")
+    day = tools.read("care_stats", {"range": "custom", "from_date": "2031-03-03", "to_date": "2031-03-03"})
+    assert day["feeding"]["bottle_ml"] == 215 and day["range"]["kind"] == "custom"
+    assert tools.read("care_stats", {"range": "custom", "from_date": "2031-03-02", "to_date": "2031-03-03"}) == {"error": "not_found"}
+    found = tools.read("search_logs", {"query": "bottle", "order": "newest_first"})["entries"]
+    assert found[0]["occurred_at"].startswith("2031-03-03T22:45")

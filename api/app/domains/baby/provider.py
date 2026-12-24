@@ -337,6 +337,8 @@ class ExtractionOutput(DomainModel):
 MAX_CITATIONS = 100
 # Only a bound on a runaway reply: past it the reply fails, never a check.
 MAX_CITATIONS_READ = 1000
+# Only a bound on a runaway reply, as above; the layout shows at most ask_layout.NOTE_LIMIT.
+MAX_DAY_NOTES = 100
 
 
 class AnswerOutput(DomainModel):
@@ -346,6 +348,7 @@ class AnswerOutput(DomainModel):
     proposal: dict | None = None
     quotes: list[dict] = Field(default_factory=list)
     summary_day: str | None = None  # The day the app lists from its own totals. Older answers have none.
+    day_notes: list[str] = Field(default_factory=list, max_length=MAX_DAY_NOTES)  # What those totals leave out.
 
     @field_validator("citation_ids", mode="before")
     @classmethod
@@ -354,6 +357,12 @@ class AnswerOutput(DomainModel):
         if isinstance(value, list) and all(isinstance(item, str) for item in value):
             return list(dict.fromkeys(value))
         return value
+
+    @field_validator("day_notes", mode="before")
+    @classmethod
+    def listed_notes(cls, value):
+        """Null, as from an older answer or a lenient model, is no notes. The layout bounds what it shows."""
+        return [] if value is None else value
 
     @field_validator("safety", mode="before")
     @classmethod

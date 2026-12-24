@@ -900,19 +900,20 @@ async def test_a_day_the_model_names_is_listed_from_what_day_log_counted(baby_ap
     await add(baby_api, OTHER, kind="feeding", title="Theirs", occurred_at=f"{TODAY}T09:00:00+10:00",
               data={"method": "bottle", "amount": 90, "unit": "ml"})
     draft = "Juniper had 2 feeds and 1 diaper on November 4. She had a 60 mL bottle and a 12 minute nursing session. Nothing else was logged."
-    stub.replies = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": None})), answered(draft, summary_day=TODAY)]
+    notes = ["She had a 60 mL bottle and a 12 minute nursing session."]  # What the totals don't say.
+    stub.replies = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": None})),
+                    answered(draft, summary_day=TODAY, day_notes=notes)]
     rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
     body = {"request_id": str(uuid4()), "message": "How was Juniper's day on November 4?", "ask_v2": True}
     reply = await baby_api.client.post("/api/v1/baby/chat", headers=rich, json=body)
     assert reply.status_code == 200, reply.text
     lines = ("Here's how Juniper's day went on November 4.\n\n"
              "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing in 1 breastfeed.\n"
-             "- **Diapers**: 1 change, pee and poo.\n\n"
-             "Juniper had 2 feeds and 1 diaper on November 4. She had a 60 mL bottle and a 12 minute nursing session.\n\n"
-             "Nothing else was logged.\n\n"
+             "- **Diapers**: 1 change, pee and poo.\n"
+             "- She had a 60 mL bottle and a 12 minute nursing session.\n\n"
              "This only reflects what’s logged in the app.")
-    # Sleep is left out: this family never logged one. "a 60 mL bottle" isn't a shape the reader reads, so the model's
-    # words stay from there, and the counts sentence right before it stays with it.
+    # Sleep is left out: this family never logged one. The note is a bullet under the lines; the rest of the model's
+    # answer isn't shown, but the model check reads all of it.
     assert reply.json()["rich_message"] == lines
     plain = lines.replace("- **", "").replace("**", "")
     assert reply.json()["message"] == plain
@@ -937,23 +938,22 @@ async def test_the_last_24_hours_the_model_names_are_listed_from_what_care_stats
               occurred_at=(at - timedelta(hours=30)).isoformat(), data={"type": "wet"})
     await add(baby_api, OTHER, kind="feeding", title="Theirs", occurred_at=(at - timedelta(hours=1)).isoformat(),
               data={"method": "bottle", "amount": 90, "unit": "ml"})
-    # The first sentence repeats the lines and goes; the second stays with the one that points at it.
     draft = "In the last 24 hours Juniper had 1 diaper. She had 2 feeds. One of them came back up with mucus."
     read = tool_call("care_stats", json.dumps({"range": "24h", "from_date": None, "to_date": None, "child_id": None}))
-    stub.replies = [read, answered(draft, summary_day="24h")]
+    stub.replies = [read, answered(draft, summary_day="24h", day_notes=["One of her feeds came back up with mucus."])]
     rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
     body = {"request_id": str(uuid4()), "message": "Summarize the last 24 hours.", "ask_v2": True}
     reply = (await baby_api.client.post("/api/v1/baby/chat", headers=rich, json=body)).json()
     assert reply["rich_message"] == (
         "Here are Juniper's last 24 hours.\n\n"
         "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing in 1 breastfeed.\n"
-        "- **Diapers**: 1 change, pee and poo.\n\n"
-        "She had 2 feeds. One of them came back up with mucus.\n\nThis only reflects what’s logged in the app."
+        "- **Diapers**: 1 change, pee and poo.\n"
+        "- One of her feeds came back up with mucus.\n\nThis only reflects what’s logged in the app."
     )
     checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
     assert checked.startswith(reply["message"]) and draft in checked
-    # Named without reading care_stats this turn: no lines, the model's words laid out as any other answer is.
-    stub.replies = [answered(draft, summary_day="24h")]
+    # Named without reading care_stats this turn: no lines and no notes, the model's words laid out as any other answer is.
+    stub.replies = [answered(draft, summary_day="24h", day_notes=["One of her feeds came back up with mucus."])]
     again = (await baby_api.client.post("/api/v1/baby/chat", headers=rich,
                                         json={**body, "request_id": str(uuid4())})).json()
     assert again["message"] == ("In the last 24 hours Juniper had 1 diaper.\n\n"
