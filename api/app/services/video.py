@@ -247,7 +247,8 @@ def get_friendly_video_error(raw_error: str, platform: str = "video") -> tuple[s
     Returns:
         Tuple of (error_code, friendly_message)
     """
-    error_lower = raw_error.lower()
+    # Providers write apostrophes as U+2019 ("you’re not a bot"); match on ASCII.
+    error_lower = raw_error.lower().replace("\u2019", "'")
 
     if platform == "instagram" and any(value in error_lower for value in ("http error 401", "status code 401", "401: unauthorized")):
         return "INSTAGRAM_AUTH_REQUIRED", "Håfa could not authenticate with Instagram. You can keep the link and add recipe text or screenshots."

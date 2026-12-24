@@ -380,9 +380,11 @@ async def delete_account(
             detail="Failed to delete account. Please try again.",
         ) from error
 
+    from app.domains.baby.dictation_cache import clear_retry_cache
     from app.domains.workouts.coach import workout_coach
     from app.domains.workouts.imports import workout_import_worker
 
+    clear_retry_cache(user_id)
     workout_coach.cancel_owner(user_id)
     workout_import_worker.cancel_owner(user_id)
     deletion_cleanup_worker.wake()

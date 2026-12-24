@@ -22,3 +22,14 @@ it("can't check only when the native client predates feedTaps; a current build a
   // No widget module at all (Android, web): nothing could have stopped it.
   expect((await load(null))("feed")).toBe(false);
 });
+
+it("reports unreadable pending taps, session status and feed changes as unknown", async () => {
+  const unavailable = () => { throw Error("Unavailable"); };
+  await load({ pendingTaps: unavailable, sessionState: unavailable, feedChanges: unavailable });
+  const bridge = await import("../modules/hafa-baby-care/src");
+  expect(bridge.pendingCareTaps("fixture-owner")).toBeNull();
+  expect(bridge.careSessionState()).toBeNull();
+  expect(bridge.feedChanges("fixture-owner", false)).toBeNull();
+  await load(null);
+  expect((await import("../modules/hafa-baby-care/src")).feedChanges("fixture-owner")).toEqual([]);
+});

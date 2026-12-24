@@ -293,11 +293,12 @@ export function createCareWidget(env: CareWidgetEnvironment) {
   async function purgeLost(bootstrap: Bootstrap, owner: string, live: () => boolean) {
     const saved = await readSaved();
     // Another account configured, or erase or sign-out happened, while that was read: none of theirs is purged here.
-    if (!live()) return;
-    const state = native.careSessionState(), session = state?.owner === owner ? state : null, taps = native.pendingCareTaps(owner),
+    if (!live()) return false;
+    const state = native.careSessionState();
+    const session = state?.owner === owner ? state : null, taps = native.pendingCareTaps(owner),
       held = new Map<string, number[]>(), children = new Set(bootstrap.children.map((child) => child.id));
     // The queue couldn't be read: nothing is purged this time, rather than purging on a guess.
-    if (taps === null) return;
+    if (taps === null) return false;
     const hold = (space?: string, generation?: number) => {
       if (space && generation !== undefined) held.set(space, [...(held.get(space) ?? []), generation]);
     };
@@ -310,18 +311,22 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       native.purgeCareSpace(space, live, owner);
     }
     // A baby removed from a space that's still here: its taps would be refused, and wait forever otherwise.
-    const gone = (native.pendingCareTaps(owner) ?? []).filter((tap) => !children.has(tap.child_id)).map((tap) => tap.id);
+    const gone = taps.filter(tap => careSpaceLive(bootstrap, tap.space_id, tap.generation) && !children.has(tap.child_id)).map(tap => tap.id);
     if (gone.length) native.discardCareTaps(gone, owner);
     // The widget's own baby removed: its snapshot and token go, so nothing of that baby stays on the Lock Screen.
-    if (session?.child_id && careSpaceLive(bootstrap, session.space_id!, session.generation!) && !children.has(session.child_id))
+    // An erased account has no further sync passes. Drop its owner-fenced session even if
+    // status was unreadable and neither saved metadata nor queued taps named its space.
+    if ((!state && bootstrap.active === false) ||
+        (session?.child_id && careSpaceLive(bootstrap, session.space_id!, session.generation!) && !children.has(session.child_id)))
       native.dropCareSession(owner);
     if (saved.token && (!careSpaceLive(bootstrap, saved.token.space_id, saved.token.generation) || !children.has(saved.token.child_id))) {
-      if (!live()) return;
+      if (!live()) return false;
       // The API revoked it already when the membership ended, the generation moved or the baby went. Saying so again
       // costs nothing.
       await env.revoke(await installation()).catch(() => undefined);
       await writeSaved({});
     }
+    return state !== null;
   }
 
   /**
@@ -344,12 +349,19 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     return !evicted.failed;
   }
 
+  let knownFeedChanges: { owner: string; changes: Native.FeedChange[] } | undefined;
+  function readFeedChanges(owner: string, wait = true) {
+    const changes = native.feedChanges(owner, wait);
+    if (changes !== null) knownFeedChanges = { owner, changes };
+    return changes;
+  }
+
   // Display only. Never move native taps into the JS outbox or write them back to the vault.
   function visibleFeeds(state: Pick<DeviceState, "bootstrap">, rows: BabyRecord[], owner: string, incoming?: Native.FeedChange[]) {
     const boot = state.bootstrap;
     if (!native.nativeCareAvailable || retired || !owner || !boot?.active || !rows.some(row => row.kind === "feeding")) return rows;
-    const changes = incoming ?? native.feedChanges(owner);
-    if (!changes.length) return rows;
+    const changes = incoming ?? readFeedChanges(owner, false) ?? (knownFeedChanges?.owner === owner ? knownFeedChanges.changes : null);
+    if (!changes?.length) return rows;
     return rows.map(row => {
       if (row.kind !== "feeding" || !row.data.actions?.length) return row;
       return changes.reduce((current, change) => {
@@ -371,18 +383,20 @@ export function createCareWidget(env: CareWidgetEnvironment) {
    * isn't set up for yet waits; the publish queues another call once it has set the session up.
    */
   function queueActivities(state: ActivityState, rows: BabyRecord[], owner: string) {
-    if (!native.nativeCareAvailable || retired || !owner) return Promise.resolve();
+    if (!native.nativeCareAvailable || retired || !owner) return Promise.resolve(true);
     const at = epoch, live = () => !retired && epoch === at;
     const next = activityChain.catch(() => undefined).then(async () => {
-      if (!live()) return;
+      if (!live()) return true;
       const showChildName = (await env.secret.getItemAsync(nameKey)) === "on";
-      if (!live()) return;
+      if (!live()) return true;
       // The native queue flushes before the app outbox. Even if nothing on the
       // card changes, publish the transition from provisional to accepted Start.
       const binding = careBinding(state);
       const local = rows.filter((row) => binding && row.kind === "feeding" && row.revision === 0 &&
         row.child_id === binding.child_id && row.data.actions?.some((tap) => tap.action === "start")).map((row) => row.id).sort();
-      const changes = native.feedChanges(owner), merged = visibleFeeds(state, rows, owner, changes), now = clock();
+      const changes = readFeedChanges(owner);
+      if (changes === null) return false;
+      const merged = visibleFeeds(state, rows, owner, changes), now = clock();
       // Only a server row can retire a native receipt. A display merge never acknowledges itself.
       const observed = changes.filter(c => state.records?.some(r => r.id === c.record_id &&
         r.data.actions?.some(a => a.id === c.id))).map(c => c.id);
@@ -402,17 +416,19 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       // A card for a baby the native session isn't set up for yet (the widget moving to another baby, as the publish
       // waits for): its Switch and Stop would be refused, so it waits. A revoked session goes through, so its cards end.
       const card = desired.feeds[0], session = native.careSessionState();
-      const revoked = !!session?.requires_reconnect && !session.has_snapshot;
-      if (card && !revoked && !(session?.has_token && sameBinding(session, card))) return;
+      if (!session) return false;
+      const revoked = session.requires_reconnect && !session.has_snapshot;
+      if (card && !revoked && !(session.has_token && sameBinding(session, card))) return false;
       // A revoked session ended its cards natively, so its list is never taken as sent: once a renewed token is set up,
       // the same running feed gets its card back (#954).
-      if (sent === activitiesSent && !revoked) return;
+      if (sent === activitiesSent && !revoked) return true;
       activitiesSent = revoked ? "" : sent;
       const started = await native.reconcileFeedActivities(desired).catch(() => false);
       if (!started && activitiesSent === sent) activitiesSent = "";
+      return started;
     });
     activityChain = next;
-    return next.catch(() => undefined);
+    return next.catch(() => false);
   }
 
   async function reconcile(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null, started: number) {
@@ -424,26 +440,30 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     const bootstrap = state.bootstrap;
     // Unknown is never loss: with no confirmed spaces (#923's rule), nothing is purged, issued or published.
     if (!native.nativeCareAvailable || retired || !bootstrap || !owner || !accessConfirmed(bootstrap)) return;
-    await purgeLost(bootstrap, owner, live);
-    if (!live()) return;
+    if (!await purgeLost(bootstrap, owner, live) || !live()) return;
     // The API answered: a feed card's push token it hasn't taken yet goes again (each card waits its own turn natively),
     // whether or not the card has changed since the last list. After the purge, so a lost family's cards have ended first.
     native.registerFeedCards();
     const binding = careBinding(state);
     if (!binding || !live()) return;
     let session = native.careSessionState();
+    if (!session) return;
     // Another baby, in this space or another she still holds: the first one's taps go first, under the token they were
     // queued with. While they can't go, the widget waits rather than stranding them behind another baby's token.
-    const previous = session?.has_token && session.owner === owner && session.space_id && session.child_id && session.generation !== undefined
+    const previous = session.has_token && session.owner === owner && session.space_id && session.child_id && session.generation !== undefined
       ? { space_id: session.space_id, child_id: session.child_id, generation: session.generation } : null;
     if (previous && !sameBinding(previous, binding) && careSpaceLive(bootstrap, previous.space_id, previous.generation)
       && bootstrap.children.some((child) => child.id === previous.child_id)) {
-      const waiting = () => (native.pendingCareTaps(owner) ?? []).some((tap) => sameBinding(tap, previous));
-      if (waiting()) await native.flushCareTaps(owner).catch(() => null);
-      if (waiting() || !live()) return;
+      const waiting = () => native.pendingCareTaps(owner)?.some(tap => sameBinding(tap, previous));
+      const before = waiting();
+      if (before === undefined) return;
+      if (before) await native.flushCareTaps(owner).catch(() => null);
+      if (waiting() !== false || !live()) return;
     }
+    const changes = readFeedChanges(owner);
+    if (changes === null) return;
     const now = clock(), saved = await readSaved(),
-      snapshot = buildCareSnapshot(state, visibleFeeds(state, rows, owner), binding, { owner, now, confirmedAt, showChildName: (await env.secret.getItemAsync(nameKey)) === "on" }),
+      snapshot = buildCareSnapshot(state, visibleFeeds(state, rows, owner, changes), binding, { owner, now, confirmedAt, showChildName: (await env.secret.getItemAsync(nameKey)) === "on" }),
       phone = await installation(),
       // "As of" and the confirmation move every sync; only a change in what the widget shows writes before republishAfter.
       { as_of: _, access_confirmed_at: __, ...content } = snapshot, contentKey = JSON.stringify(content),
@@ -478,7 +498,6 @@ export function createCareWidget(env: CareWidgetEnvironment) {
         else await failing();
         return;
       }
-      // Signed out, erased, or the account changed while the request was out: nothing is written for it.
       if (!live() || !sameBinding(issued, binding)) return;
       try {
         native.configureCareSession(issued.token, env.apiBase, snapshot, owner, phone);
@@ -502,6 +521,7 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     };
     // Read again just before deciding: the flush above may have changed it.
     session = native.careSessionState();
+    if (!session) return;
     if (renewalDue(saved.token, binding, session, now, { owner, installation: phone })) {
       // Due though this baby's token is current: the one on this phone isn't usable (another account's, a stranger, refused).
       const unhealthy = !!saved.token && sameBinding(saved.token, binding) && Date.parse(saved.token.expires_at) - now.getTime() > renewalWindow;
@@ -531,12 +551,13 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     // Sign-out and erase end the activities natively; the next list is sent afresh.
     activitiesSent = "";
     latest = null;
+    knownFeedChanges = undefined;
     const pending = issuing, written = configured;
     let saved: Saved = {}, failure: unknown, held: string | null = null;
     try { saved = await readSaved(); } catch { /* Revoke anyway below: a token may exist. */ }
-    const had = !!saved.token || !!native.careSessionState()?.has_token;
     // The server revocation runs even if local cleanup fails part-way; the local failure is still reported after it.
-    try { held = native.clearCareSession(); } catch (error) { failure = error; }
+    let clearFailed = false;
+    try { held = native.clearCareSession(); } catch (error) { failure = error; clearFailed = true; }
     published = { content: "", at: 0 };
     try { await env.secret.deleteItemAsync(key); } catch (error) { failure ??= error; }
     // A token request still out is waited for (up to `issueWait`): nothing was written for it, so its token is revoked
@@ -568,7 +589,7 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     });
     // A token this phone had but couldn't hand over (the clear failed, or the extension had lost it): by installation, as
     // before #936.
-    if (had && !held && !byInstallation) await env.revoke(await installation()).catch(() => undefined);
+    if ((saved.token || clearFailed) && !held && !byInstallation) await env.revoke(await installation()).catch(() => undefined);
     if (failure) throw failure;
   }
 

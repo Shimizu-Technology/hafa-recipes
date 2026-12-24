@@ -27,6 +27,7 @@ def legacy_feed_reader():
 
 class BabyRoute(PrivateFailureRoute):
     max_body_bytes = 512 * 1024
+    buffer_body = True
 
     def get_route_handler(self):
         original = super().get_route_handler()
@@ -34,7 +35,7 @@ class BabyRoute(PrivateFailureRoute):
         async def handler(request: Request):
             if not getattr(get_settings(), "baby_api_enabled", False):
                 raise HTTPException(404, "Not found")
-            if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
+            if self.buffer_body and request.method in {"POST", "PATCH", "PUT", "DELETE"}:
                 length = request.headers.get("content-length")
                 if length and (
                     not length.isdecimal() or len(length) > 10 or int(length) > self.max_body_bytes

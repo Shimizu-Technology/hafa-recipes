@@ -237,7 +237,7 @@ async def test_a_care_token_authenticates_only_care_token_routes(widget, privacy
         app.dependency_overrides[get_current_user] = override
     assert accepted == {("GET", CARE + "/probe/glance"), ("POST", CARE + "/probe/log"), revoke}
     assert {("POST", CARE + "/credentials"), ("DELETE", CARE + "/credentials/{installation_id}"),
-            ("POST", API + "/share/captures"), ("DELETE", "/api/users/me")} <= swept
+            ("POST", API + "/share/captures"), ("POST", API + "/dictation"), ("DELETE", "/api/users/me")} <= swept
     assert not any(path == CARE + "/session" for _, path in swept)
     assert len(swept) > 60, len(swept)
 

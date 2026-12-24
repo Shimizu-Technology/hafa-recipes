@@ -31,6 +31,8 @@ ERROR_CODES = frozenset({
     "workouts_ai_budget_unconfigured", "workouts_ai_capability_unsupported",
     "workouts_ai_diagnostics_invalid", "workouts_ai_envelope_unsupported",
     "workouts_ai_model_unpriced", "workouts_ai_usage_invalid",
+    "ai_consent_required", "dictation_unavailable", "dictation_too_long",
+    "dictation_no_speech", "dictation_unreadable", "baby_ai_daily_limit",
 })
 
 

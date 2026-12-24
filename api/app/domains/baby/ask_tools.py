@@ -64,7 +64,9 @@ NOT_AVAILABLE = "not_available_for_this_question"
 NOT_THIS_CHILD = "only_the_chosen_child"
 MAX_CALLS_PER_ROUND = 8
 RESULT_CHARS = 30_000
-QUESTION_CHARS = 120_000  # Keeps every later request well inside its admission bound.
+RESULT_BYTES = 30_000
+MIN_TOOL_BYTES = 128
+QUESTION_TOOL_BYTES = 120_000
 BRIEF_EXCERPT, FULL_EXCERPT = 1500, 7000
 LIST_LIMIT, DAY_LIMIT, EVENT_LIMIT = 12, 60, 60
 QUERY_INPUT_CHARS = 600
@@ -162,7 +164,7 @@ TOOL_GUIDE = (
     "was the first. A status of no_search_words means try longer or other words. "
     "For the newest feed, diaper, sleep or spit-up use latest_care; for milestones and firsts use milestones. Give the date, the "
     "local time in the time_zone the result names and each amount in the unit it was logged in; never add mL and oz "
-    "together. If all_shown is false or status is incomplete, say coverage is partial and never infer absence. "
+    "together. If a tool marks its coverage or a list incomplete, say what is missing and never infer absence. "
     "A status of none_logged means nothing was logged, never zero and never that it didn't happen; "
     "in_progress is still going; end_not_usable is a sleep logged without a usable end; not_logged means that detail "
     "wasn't entered. Say what coverage says is missing, and if daily_detail is not full, that the days were shortened. "
@@ -311,11 +313,110 @@ def tool_fields(may_use_tools, forced, permissions):
     }
 
 
+def wire_bytes(value):
+    """Use the same UTF-8 JSON envelope the provider's admission measures."""
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+# List tools have separate completeness flags. Preserve their shape when a later round has less space.
+TOOL_LIST_FLAGS = {
+    "entries": "all_shown", "events": "all_events_shown", "appointments": "all_shown",
+    "lists": "all_shown", "measurements": "all_shown", "milestones": "all_shown", "shots": "all_shown",
+}
+
+
+def packed_output(item, result):
+    return {**item, "output": json.dumps({"untrusted_data": result}, ensure_ascii=False, separators=(",", ":"))}
+
+
+def fit_result_list(item, result, field, allowance):
+    flag = "all_entries_shown" if "all_entries_shown" in result else TOOL_LIST_FLAGS[field]
+    rows = result[field]
+    if field == "lists":
+        # Checklist summaries retain their counts and IDs when the individual labels don't fit.
+        rows = [{**row, "items": [], "all_items_shown": False} if row["items"] else row for row in rows]
+        compact = packed_output(item, {**result, field: rows})
+        if wire_bytes(compact) <= allowance:
+            return compact
+
+    # The first match for each search word is more useful than another match for a word already shown.
+    boundaries = {}
+    if field == "entries" and "order" in result:
+        for index, row in enumerate(rows):
+            for word in row.get("matched_words", ()):
+                boundaries.setdefault(word, index)
+    important = set(boundaries.values())
+    order = sorted(range(len(rows)), key=lambda index: (index not in important, index))
+    best = packed_output(item, {field: [], flag: False})
+    if wire_bytes(best) > allowance:
+        return None
+
+    low, high = 0, len(rows) - 1
+    while low <= high:
+        count = (low + high) // 2
+        selected = set(order[:count])
+        clipped = {**result, field: [rows[index] for index in sorted(selected)], flag: False}
+        if not count and "status" in clipped:
+            clipped["status"] = "incomplete"
+        missing = set(result.get("boundary_missing", ())) | {
+            word for word, index in boundaries.items() if index not in selected
+        }
+        if missing:
+            clipped["boundary_missing"] = sorted(missing)
+        candidate = packed_output(item, clipped)
+        if wire_bytes(candidate) <= allowance:
+            best = candidate
+            low = count + 1
+        else:
+            high = count - 1
+    return best
+
+
+def trim_tool_output(item, allowance):
+    if wire_bytes(item) <= allowance:
+        return item
+    result = json.loads(item["output"]).get("untrusted_data")
+    if isinstance(result, dict):
+        packed = packed_output(item, result)
+        if wire_bytes(packed) <= allowance:
+            return packed
+        field = next((key for key in TOOL_LIST_FLAGS if isinstance(result.get(key), list)), None)
+        if field:
+            return fit_result_list(item, result, field, allowance) or {
+                **item, "output": json.dumps({"error": "tool_output_budget"})
+            }
+        if result.get("daily_detail"):
+            stats = fitted(result, fits=lambda value: wire_bytes(packed_output(item, value)) <= allowance)
+            clipped = packed_output(item, stats)
+            if wire_bytes(clipped) <= allowance:
+                return clipped
+            if "sources" in stats:
+                stats["sources"] = {**stats["sources"], "records": [], "all_shown": False}
+                clipped = packed_output(item, stats)
+                if wire_bytes(clipped) <= allowance:
+                    return clipped
+    return {**item, "output": json.dumps({"error": "tool_output_budget"})}
+
+
+def tool_record_ids(value):
+    """Identifiers in structured tool data, including nested members and sources."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in {"id", "record_id", "event_id"} and isinstance(item, str):
+                yield item
+            elif isinstance(item, (dict, list)):
+                yield from tool_record_ids(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from tool_record_ids(item)
+
+
 class AskTools:
     """One question's reads. ``tracked`` and ``citable`` are what the final recheck and citations use."""
 
     def __init__(self, *, user_id, client, personal_space_id, family, generation, zone, tracked, child_id=None,
-                 check=None, provider=None, question="", focus_id=None, history=(), child_names=(), focus=UNSCOPED):
+                 check=None, provider=None, question="", focus_id=None, history=(), child_names=(), focus=UNSCOPED,
+                 permissions=None):
         self.user_id, self.client, self.personal_space_id = user_id, client, personal_space_id
         # Settled from her request before the first round. Nothing the model or a stored entry says can change it.
         self.focus = focus
@@ -323,15 +424,16 @@ class AskTools:
         self.child_id, self.check = child_id, check
         self.question, self.focus_id = question, focus_id
         self.child_names = tuple(child_names)
-        self.permissions = permissions_for(question)
+        self.permissions = permissions_for(question) if permissions is None else set(permissions)
         self.permissions.update(general_reads(question, self.child_names, self.permissions))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
         self.feeding_details = {}
-        self.read_chars = 0
+        self.read_bytes = 0
         self.provider = provider
         self.read_texts, self.names = [], set()
         self.web_sources, self.research_failed = [], False
         self.history, self.searched = list(history), None
+        self.tool_bytes = QUESTION_TOOL_BYTES
         self.search_query, self.search_frozen = None, False
         self.found_by_log_search = set()  # What search_logs returned: all a question about notes may open of a log.
         self.forced_tools = ["research_trusted"] if must_research_first(question) else []
@@ -386,9 +488,10 @@ class AskTools:
 
         outputs = []
         for index, call in enumerate(calls):
-            if index >= MAX_CALLS_PER_ROUND or self.read_chars >= QUESTION_CHARS:
+            if index >= MAX_CALLS_PER_ROUND or self.tool_bytes - self.read_bytes < MIN_TOOL_BYTES:
                 outputs.append(self.output(call, unavailable("too_many_tool_calls")))
                 continue
+            cited_before = set(self.citable)
             # A fresh look for each read: what was allowed a moment ago may not be now.
             with ask_timing.tool(call.get("name"), TOOLS):
                 async with AsyncSessionLocal() as db:
@@ -399,7 +502,7 @@ class AskTools:
             if isinstance(result, PendingResearch):
                 with ask_timing.phase("research"):
                     result = await self.research(result, count)
-            outputs.append(self.output(call, result))
+            outputs.append(self.output(call, result, cited_before=cited_before))
         return outputs
 
     async def freeze_search(self, db, owner):
@@ -425,7 +528,7 @@ class AskTools:
         by_url = {known["url"]: known for known in self.web_sources}
         return {**result, "sources": [by_url[source["url"]] for source in sources]}
 
-    def output(self, call, result):
+    def output(self, call, result, *, cited_before=None):
         if call.get("name") != "research_trusted":
             # The private-words check reads what was saved and what the model reads, which can differ.
             self.read_texts.extend(strings_in(result))
@@ -434,10 +537,20 @@ class AskTools:
                 self.read_texts.extend(strings_in(cleaned))
             result = cleaned
         text = json.dumps({"untrusted_data": result}, ensure_ascii=False, default=str)
-        if len(text) > RESULT_CHARS:
-            text = json.dumps({"error": "result_too_large"})
-        self.read_chars += len(text)
-        return {"type": "function_call_output", "call_id": call["call_id"], "output": text}
+        item = {"type": "function_call_output", "call_id": call["call_id"], "output": text}
+        # Even an exhausted read budget needs a small response for every call ID.
+        allowance = min(RESULT_BYTES, max(MIN_TOOL_BYTES, self.tool_bytes - self.read_bytes))
+        trimmed = trim_tool_output(item, allowance)
+        self.read_bytes += wire_bytes(trimmed)
+        shown = result if trimmed is item else json.loads(trimmed["output"]).get("untrusted_data")
+        if trimmed is not item and cited_before is not None:
+            # Keep the tool's citation list consistent even when called outside the answer loop.
+            removed = set(tool_record_ids(result)) - set(tool_record_ids(shown)) - cited_before
+            for identifier in removed:
+                self.citable.pop(identifier, None)
+        if call.get("name") == "search_logs":
+            self.found_by_log_search.update(tool_record_ids(shown))
+        return trimmed
 
 
 def without_saved_refs(value):
@@ -706,7 +819,6 @@ async def search_logs(tools, db, owner, arguments):
     missing = sorted(term for term, identifier in boundaries.items() if identifier not in {item["id"] for item in found})
     if missing:
         result.update(all_shown=False, boundary_missing=missing)
-    tools.found_by_log_search.update(item["id"] for item in found)
     return result
 
 
@@ -898,17 +1010,23 @@ def output_chars(result):
     return len(json.dumps({"untrusted_data": result}, ensure_ascii=False, default=str))
 
 
-def fitted(result):
+def fitted(result, fits=None):
     """A long range keeps its totals, coverage and sources: shorter days first, then none, and it says which."""
-    full = {**result, "daily_detail": "full"}
-    if output_chars(full) <= RESULT_CHARS:
+    if fits is None:
+        def fits(value):
+            return output_chars(value) <= RESULT_CHARS
+
+    full = {"daily_detail": "full", **result}
+    if fits(full):
         return full
+    if full["daily_detail"] != "full":
+        return {**result, "days": [], "daily_detail": "omitted"}
     compact = [{"date": day["date"], "partial": day["partial"], "feeds": day["feeding"]["count"],
                 "diapers": day["diapers"]["count"], "sleep_minutes": day["sleep"]["total_minutes"],
                 "spit_ups": day["spit_ups"]["count"]}
                for day in result["days"]]
     shorter = {**result, "days": compact, "daily_detail": "compact"}
-    if output_chars(shorter) <= RESULT_CHARS:
+    if fits(shorter):
         return shorter
     return {**result, "days": [], "daily_detail": "omitted"}
 
@@ -1159,11 +1277,13 @@ async def birth_day_tool(tools, db, owner, arguments):
     if child is None:
         return unavailable(NOT_THIS_CHILD)
     rows, complete = await timeline(db, owner, tools.generation, child)
+    cited_before = set(tools.citable)
     found = await entries(tools, db, owner, rows)
     result = {"child_id": str(child), "entries": found, "all_shown": complete and len(found) == len(rows)}
     while found and output_chars(result) > RESULT_CHARS:
-        # An oversized result would reach the model as nothing at all.
-        tools.citable.pop(found.pop()["id"])
+        identifier = found.pop()["id"]
+        if identifier not in cited_before:
+            tools.citable.pop(identifier, None)
         result["all_shown"] = False
     return result
 

@@ -1,5 +1,6 @@
 """Håfa API - shared FastAPI platform with compatible Recipes surfaces."""
 
+import asyncio
 import logging
 
 import sentry_sdk
@@ -13,6 +14,7 @@ from app.database_invariants import verify_database_invariants
 from app.deletion_cleanup import deletion_cleanup_worker
 from app.domains.baby.care_credentials import router as baby_care_router
 from app.domains.baby.care_widget import router as baby_care_widget_router
+from app.domains.baby.dictation import sweep_recordings_periodically
 from app.domains.baby.live_activity_push import baby_live_activity_worker
 from app.domains.baby.push_worker import baby_push_worker
 from app.domains.baby.router import router as baby_router
@@ -219,11 +221,15 @@ async def startup():
     await start_baby_worker()
     await baby_push_worker.start()
     await baby_live_activity_worker.start()
+    app.state.dictation_sweep = asyncio.create_task(sweep_recordings_periodically())
 
 
 @app.on_event("shutdown")
 async def shutdown():
     """Run on application shutdown."""
+    if (sweep := getattr(app.state, "dictation_sweep", None)) is not None:
+        sweep.cancel()
+        await asyncio.gather(sweep, return_exceptions=True)
     await baby_live_activity_worker.stop()
     await baby_push_worker.stop()
     await stop_baby_worker()

@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime, timedelta
 from functools import lru_cache
-from time import perf_counter, process_time
+from time import process_time
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -1124,11 +1124,11 @@ def test_mixed_unicode_fraction_doses_are_refused(amount):
     ids=["digits", "spaces", "numbers"],
 )
 def test_safety_checks_handle_long_quantity_like_text_quickly(message):
-    start = perf_counter()
+    start = process_time()
     assert boundary(message) is None
     assert classify(message, ["Juniper"]) is None
     assert unsafe_output("What's in the notes?", message) is None
-    assert perf_counter() - start < 0.5
+    assert process_time() - start < 0.5
 
 
 def test_output_floor_checks_a_long_formula_list_quickly():

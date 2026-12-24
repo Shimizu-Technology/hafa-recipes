@@ -10,13 +10,16 @@ import asyncio
 import json
 import logging
 import math
+import re
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from itertools import islice
 from pathlib import Path
 from typing import Annotated, Any
+from uuid import uuid4
 
 import anyio
 import anyio.lowlevel
@@ -39,6 +42,9 @@ from app.domains.baby.ask_safety import (
     REDUCED_MOVEMENT_RULE,
 )
 from app.domains.baby.budget import (
+    DICTATION_AUDIO_PRICES,
+    DICTATION_CAPABILITY,
+    DICTATION_MAX_BYTES,
     SEARCH_CALL_MICROUSD,
     AskCall,
     NoRoomBeside,
@@ -58,6 +64,116 @@ IMAGE_READING_DISCLOSURE = "AI read the images; text may be missed or condensed.
 logger = logging.getLogger(__name__)
 
 RESPONSES_URL = "https://api.openai.com/v1/responses"
+DICTATION_PROMPT = "Verbatim speech with punctuation. Preserve spoken numbers, units, and medicine names."
+DICTATION_WORDS = (
+    "feeding", "diaper", "pumping", "breast milk", "milliliters", "medicine",
+    "acetaminophen", "Guam", "CHamoru", "Håfa Adai",
+)
+DICTATION_ECHO_WORDS = re.compile(r"\w+")
+DICTATION_ECHO_DELIMITER = re.compile(r"^[.,!?;:…\]}]+(?=\D|$)")
+DICTATION_ECHOES = tuple(
+    DICTATION_ECHO_WORDS.findall(phrase.casefold()) for phrase in (
+        DICTATION_PROMPT,
+        "Vocabulary: " + " ".join(DICTATION_WORDS),
+        "Keywords: " + " ".join(DICTATION_WORDS),
+        " ".join(DICTATION_WORDS),
+    )
+)
+
+
+def strip_dictation_echo(transcript):
+    while transcript:
+        tokens = list(islice(DICTATION_ECHO_WORDS.finditer(transcript), max(map(len, DICTATION_ECHOES))))
+        words = [token[0].casefold() for token in tokens]
+        echo = next((phrase for phrase in DICTATION_ECHOES if words[:len(phrase)] == phrase), None)
+        if echo is None:
+            return transcript
+        transcript = DICTATION_ECHO_DELIMITER.sub("", transcript[tokens[len(echo) - 1].end():]).lstrip()
+    return transcript
+
+
+# The route supplies a duration-based deadline for the full call. HTTPX only
+# applies separate connection and pool limits so it can't race that deadline.
+DICTATION_HTTP_TIMEOUT = httpx.Timeout(None, connect=8, pool=8)
+
+
+async def request_dictation(client, path, *, key, model, use_hint, duration=None, on_dispatch=None, before_send=None):
+    size = (await anyio.Path(path).stat()).st_size
+    if not 0 < size <= DICTATION_MAX_BYTES:
+        raise ProviderUnavailable()
+    boundary = uuid4().hex
+    fields = [("model", model), ("response_format", "json"), ("chunking_strategy", "auto"), ("temperature", "0")]
+    if use_hint:
+        fields.extend([("prompt", DICTATION_PROMPT), *(("keywords[]", word) for word in DICTATION_WORDS)])
+    prefix = "".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+                     for name, value in fields).encode()
+    prefix += (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="dictation.m4a"\r\n'
+        "Content-Type: audio/mp4\r\n\r\n"
+    ).encode()
+    suffix = f"\r\n--{boundary}--\r\n".encode()
+
+    async def stream():
+        yield prefix
+        async with await anyio.open_file(path, "rb") as audio:
+            while block := await audio.read(65536):
+                yield block
+        yield suffix
+
+    request = client.build_request(
+        "POST", "https://api.openai.com/v1/audio/transcriptions", content=stream(),
+        headers={
+            "Authorization": f"Bearer {key}", "Accept-Encoding": "identity",
+            "Content-Type": f"multipart/form-data; boundary={boundary}", "Content-Length": str(len(prefix) + size + len(suffix)),
+        },
+    )
+    if before_send:
+        await before_send()
+    may_have_dispatched = True
+    try:
+        response = await client.send(request, stream=True)
+        try:
+            response.raise_for_status()
+            payload = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(payload) + len(chunk) > 128 * 1024:
+                    raise ProviderUnavailable()
+                payload.extend(chunk)
+        finally:
+            await response.aclose()
+        def transcript():
+            result = json.loads(payload)
+            text = result["text"].strip()
+            usage = result.get("usage")
+            billed = usage.get("seconds") if isinstance(usage, dict) and usage.get("type") == "duration" else None
+            if duration and any(
+                type(value) in (int, float) and 0 <= value < duration - max(2, duration * 0.10)
+                for value in (result.get("duration"), billed)
+            ):
+                logger.warning("baby_dictation_provider_duration_short")
+            return strip_dictation_echo(text) if use_hint else text
+
+        return await asyncio.to_thread(transcript)
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code in {429, 500, 502, 503}:
+            raise ProviderBusy() from None
+        raise ProviderUnavailable() from None
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        may_have_dispatched = False
+        raise ProviderBusy() from None
+    except (httpx.LocalProtocolError, httpx.UnsupportedProtocol):
+        may_have_dispatched = False
+        raise ProviderUnavailable() from None
+    except (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError):
+        # A slow or interrupted response can still be billed. Don't send it again automatically.
+        raise ProviderUnavailable() from None
+    except (httpx.RequestError, ValueError, KeyError, TypeError, AttributeError):
+        raise ProviderUnavailable() from None
+    finally:
+        if may_have_dispatched and on_dispatch:
+            on_dispatch()
+
+
 DAILY_LIMIT_CODE = "baby_ai_daily_limit"
 DAILY_LIMIT_MESSAGE = (
     "Daily AI limit reached. Your originals and available text are saved. Try again later."
@@ -307,11 +423,17 @@ async def with_retries(capability, attempt):
         _verdict_waited.reset(token)
 
 
+def responses_request_body(model, body):
+    return {**body, "model": model, "store": False, "service_tier": "default"}
+
+
 class BabyProvider:
     def __init__(self, *, gate=None):
         self.gate = gate
         self.budget_error: BudgetError | None = None
         self.old_path = False
+        self._dictation_http = None
+        self._dictation_seconds = None
 
     def _key(self, settings):
         if settings.environment == "production":
@@ -333,10 +455,26 @@ class BabyProvider:
         )
 
     async def admitted(self, capability):
-        if not self.enabled or not get_settings().is_ai_capability_enabled(capability):
+        if (not self.enabled or not get_settings().is_ai_capability_enabled(capability)
+                or (capability == DICTATION_CAPABILITY and not self.dictation_available)):
             raise ProviderUnavailable("AI processing is unavailable")
         if self.gate:
             await self.gate()
+
+    @property
+    def dictation_available(self):
+        settings = get_settings()
+        return (
+            bool(getattr(settings, "baby_dictation_enabled", False))
+            and self.enabled
+            and settings.baby_dictation_model in DICTATION_AUDIO_PRICES
+            and settings.is_ai_capability_enabled("transcription")
+            and settings.is_ai_capability_enabled(DICTATION_CAPABILITY)
+        )
+
+    @property
+    def dictation_model(self):
+        return get_settings().baby_dictation_model
 
     async def _reserve(self, capability, model, **kwargs):
         try:
@@ -382,7 +520,7 @@ class BabyProvider:
 
     async def responses_attempt(self, *, capability, model, prompt_version, body, searches=0):
         """One Responses request: admitted first, tracked, and never stored by the provider."""
-        body = {**body, "model": model, "store": False, "service_tier": "default"}
+        body = responses_request_body(model, body)
         if (body.get("prompt_cache_options", {}).get("ttl") not in {None, "30m"}
                 or body.get("prompt_cache_retention") not in {None, "in_memory"}):
             raise BudgetError("workouts_ai_envelope_unsupported")
@@ -713,10 +851,64 @@ class BabyProvider:
                     "requested_range": requested_range,
                     "retrieved_records": context,
                     "recent_conversation": history,
-                }
+                },
+                ensure_ascii=False,
             ),
             output_model=AnswerOutput,
         )
+
+    @asynccontextmanager
+    async def dictation_transport(self, duration=None):
+        async with httpx.AsyncClient(
+            timeout=DICTATION_HTTP_TIMEOUT, transport=httpx.AsyncHTTPTransport(retries=0, trust_env=False), trust_env=False,
+        ) as client:
+            self._dictation_http = client
+            self._dictation_seconds = duration
+            try:
+                yield
+            finally:
+                self._dictation_http = None
+                self._dictation_seconds = None
+
+    async def dictate(self, path, *, use_hint=True, on_text=None, on_dispatch=None):
+        settings = get_settings()
+        model = settings.baby_dictation_model
+        async with _RecordedEvenIfCancelled(AIInvocationTracker(
+            capability=DICTATION_CAPABILITY, primary_model=model, prompt_version="baby-dictation-v1",
+            allow_canary=False, rollout_variant="primary", require_dispatch=True,
+        )) as invocation:
+            sent = False
+
+            def dispatched():
+                nonlocal sent
+                sent = True
+                if on_dispatch:
+                    on_dispatch()
+
+            try:
+                transport = nullcontext() if self._dictation_http else self.dictation_transport()
+                async with transport:
+                    transcript = await request_dictation(
+                        self._dictation_http, path, key=self._key(settings), model=model, use_hint=use_hint,
+                        duration=self._dictation_seconds, on_dispatch=dispatched,
+                        before_send=lambda: self.admitted(DICTATION_CAPABILITY),
+                    )
+                if on_text:
+                    on_text(transcript)
+                if not transcript:
+                    invocation.fail("dictation_no_speech")
+                    return ""
+                invocation.succeed()
+                return transcript
+            except asyncio.CancelledError:
+                invocation.fail("cancelled")
+                raise
+            except (ProviderUnavailable, OSError):
+                invocation.fail("dictation_unavailable")
+                raise
+            finally:
+                if sent:
+                    await invocation.mark_dispatched(None)
 
     async def transcribe(self, path):
         await self.admitted("baby_transcription")

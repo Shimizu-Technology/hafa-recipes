@@ -95,7 +95,7 @@ const care = vi.hoisted(() => ({ order: [] as string[], publish: vi.fn<(state: D
   beginLeaveBackgroundTask: vi.fn(async () => "background-task"),
   endLeaveBackgroundTask: vi.fn(async (_id: string | null) => {}),
   flush: vi.fn(async (_online?: boolean, _owner?: string) => null), clear: vi.fn(async () => {}), erase: vi.fn(async () => {}),
-  adopt: vi.fn(async (_owner: string) => {}), activities: vi.fn(async (_state: DeviceState, _rows: BabyRecord[], _owner: string) => {}),
+  adopt: vi.fn(async (_owner: string) => {}), activities: vi.fn(async (_state: DeviceState, _rows: BabyRecord[], _owner: string) => true),
   visibleFeeds: (_state: unknown, rows: unknown) => rows, stopped: vi.fn((_recordId: string) => false) }));
 vi.mock("./care-widget", () => ({ createCareWidget: () => care }));
 vi.mock("./files", () => ({ wipeDictation: vi.fn(async () => undefined), clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));
@@ -2456,6 +2456,63 @@ describe("feed actions in the sync loop", () => {
   const queued = () => baby.state.outbox.map((m) => m.id);
   const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); });
 
+  it.each([true, false])("awaits an accepted feed Start and publication before ending the leave assertion (activities finish: %s)", async (completed) => {
+    await mount(); await flush();
+    const app = AppState as { currentState: string };
+    const originalActivities = care.activities.getMockImplementation()!;
+    let finishActivities!: (complete: boolean) => void, finishPublish!: () => void;
+    const activities = new Promise<boolean>(resolve => { finishActivities = resolve; });
+    const publishing = new Promise<void>(resolve => { finishPublish = resolve; });
+    onTestFinished(() => {
+      app.currentState = "active";
+      care.activities.mockImplementation(originalActivities);
+      finishActivities(true);
+      finishPublish();
+    });
+    const startNow = { ...start, at: new Date().toISOString() };
+    const record = { ...write, occurred_at: startNow.at, data: { ...write.data, actions: [startNow] } };
+    let accept!: (row: BabyRecord) => void;
+    mock.api.save.mockImplementationOnce(() => new Promise(resolve => { accept = resolve; }));
+    await act(async () => { await baby.commit(s => addMutation(s, { ...create, record })); });
+    expect(care.activities.mock.calls.at(-1)?.[1]).toContainEqual(expect.objectContaining({ id: record.id, revision: 0 }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); await settle(); });
+
+    care.activities.mockClear();
+    care.publish.mockClear();
+    care.endLeaveBackgroundTask.mockClear();
+    const acceptedRow = (row: BabyRecord) => row.id === record.id && row.revision === 1;
+    care.activities.mockImplementation((_state, rows) => rows.some(acceptedRow) ? activities : Promise.resolve(true));
+    care.publish.mockImplementationOnce(() => publishing);
+    app.currentState = "background";
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    expect(accept).toBeTypeOf("function");
+    expect(care.publish).not.toHaveBeenCalled();
+    await act(async () => { accept({ ...optimisticRecord(record), revision: 1 }); await settle(); });
+    await flush();
+    const acceptedCalls = () => care.activities.mock.calls.filter(([, rows]) => rows.some(acceptedRow)).length;
+    const before = acceptedCalls();
+    expect(before).toBeGreaterThan(0);
+    expect(care.publish).not.toHaveBeenCalled();
+    expect(care.endLeaveBackgroundTask).not.toHaveBeenCalled();
+
+    await act(async () => { finishActivities(completed); await settle(); });
+    await flush();
+    expect(acceptedCalls()).toBe(before + (completed ? 0 : 1));
+    expect(care.publish.mock.calls[0]?.[1]).toContainEqual(expect.objectContaining({ id: record.id, revision: 1 }));
+    expect(care.endLeaveBackgroundTask).not.toHaveBeenCalled();
+
+    await act(async () => { finishPublish(); await settle(); });
+    expect(care.endLeaveBackgroundTask).toHaveBeenCalled();
+    if (!completed) {
+      app.currentState = "active";
+      care.activities.mockClear().mockResolvedValue(true);
+      care.publish.mockClear();
+      await act(async () => { await baby.sync(); await settle(); });
+      expect(acceptedCalls()).toBeGreaterThan(0);
+      expect(care.activities.mock.invocationCallOrder[0]).toBeLessThan(care.publish.mock.invocationCallOrder[0]);
+    }
+  });
+
   it("keeps Juniper's Stop off the wire when Undo is writing as the app backgrounds", async () => {
     mock.saved = { ...mock.saved!, records: [optimisticRecord({ ...write, title: "Juniper" })] };
     await mount(); await flush();
@@ -4594,7 +4651,10 @@ describe("the care widgets' hooks", () => {
     await mount();
     // The erase empties the state while it runs: a card sent for that would end or start activities mid-erase.
     const emptied: unknown[] = [];
-    care.activities.mockReset().mockImplementation(async (state: DeviceState) => { if (!state.bootstrap) emptied.push(state); });
+    care.activities.mockReset().mockImplementation(async (state: DeviceState) => {
+      if (!state.bootstrap) emptied.push(state);
+      return true;
+    });
     mock.api.bootstrap.mockResolvedValue({ ...bootstrap, generation: 2, active: false });
     await act(async () => { await baby.erase(); });
     expect(care.erase).toHaveBeenCalled();

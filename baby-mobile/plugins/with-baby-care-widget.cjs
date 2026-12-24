@@ -14,7 +14,7 @@ const KEYCHAIN_GROUP = "$(AppIdentifierPrefix)com.shimizutechnology.hafababy.car
 const ENTITLEMENTS_FILE = `${TARGET_NAME}.entitlements`;
 const SHARED_SOURCE = "BabyCareShared.swift";
 // Compiled into the module (app process) and copied into the extension, so both name the same types.
-const SHARED_SOURCES = [SHARED_SOURCE, "BabyTimerAttributes.swift", "TimerIntents.swift"];
+const SHARED_SOURCES = [SHARED_SOURCE, "BabyAppGroupLock.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"];
 const SOURCE_FILES = ["HafaBabyCareBundle.swift", "BabyCareWidgetBundle.swift", "BabyCareWidget.swift", "BabyCareGlance.swift",
   "BabyCarePalette.swift", "LogDiaperIntent.swift", "BabyTimerWidgetBundle.swift", "BabyTimerActivity.swift", "BabyTimerWords.swift",
   ...SHARED_SOURCES];

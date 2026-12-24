@@ -295,6 +295,8 @@ async def unregister_device(installation_id: InstallationId, registration: Regis
 
     No generation fence: stopping pushes to a phone is right whatever else changed.
     """
+    from app.domains.baby.dictation_cache import clear_retry_cache
+
     await db.execute(
         delete(BabyPushDevice).where(
             BabyPushDevice.app_user_id == user.id,
@@ -303,6 +305,10 @@ async def unregister_device(installation_id: InstallationId, registration: Regis
         )
     )
     await db.commit()
+    # Registrations do not identify a Clerk session. Session-bearing clients
+    # clear their state with the dedicated sign-out call.
+    if user.clerk_session_id is None:
+        clear_retry_cache(user.id, session=None)
     return Response(status_code=204)
 
 

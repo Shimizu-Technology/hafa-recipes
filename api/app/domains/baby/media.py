@@ -7,6 +7,8 @@ import os
 
 from app.services.video import _terminate_process
 
+MONO_AAC_SAMPLE_RATES = frozenset({8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000})
+
 EXTENSIONS = {
     "audio/mpeg": ".mp3",
     "audio/mp4": ".m4a",
@@ -54,44 +56,64 @@ def is_video(head, mime, size):
             and head[8:12] in VIDEO_BRANDS.get(mime, ()))
 
 
-async def command(program, args, *, timeout=20):
+async def command(program, args, *, timeout=20, max_output_bytes=65536, diagnostics=False):
     process = None
     try:
         process = await asyncio.create_subprocess_exec(
             program,
             *args,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.STDOUT if diagnostics else asyncio.subprocess.DEVNULL,
             start_new_session=os.name == "posix",
         )
-        output, _ = await asyncio.wait_for(process.communicate(), timeout)
-        if process.returncode or len(output) > 65536:
+        async def capture():
+            output = bytearray()
+            while block := await process.stdout.read(65_536):
+                output.extend(block)
+                if len(output) > max_output_bytes:
+                    if not diagnostics:
+                        raise ValueError("Media tool output exceeded its limit")
+                    # Keep the final decoder report; tags printed earlier are not needed.
+                    del output[:-max_output_bytes]
+            await process.wait()
+            return output
+
+        output = await asyncio.wait_for(capture(), timeout)
+        if process.returncode:
             raise ValueError("Media tool failed")
-        return output
+        return bytes(output)
     finally:
         await _terminate_process(process)
 
 
-async def probe(path, *, mime=None):
-    result = json.loads(
-        await command(
-            "ffprobe",
-            [
-                "-v",
-                "error",
-                "-protocol_whitelist",
-                "file,pipe",
-                "-show_entries",
-                "format=duration:stream=codec_type",
-                "-of",
-                "json",
-                str(path),
-            ],
-            timeout=10,
-        )
+MOV_INPUT = ["-f", "mov", "-enable_drefs", "0"]
+
+
+async def probe(path, *, mime=None, mono_aac=False):
+    output = await command(
+        "nice" if mono_aac else "ffprobe",
+        [
+            *(["-n", "10", "ffprobe"] if mono_aac else []),
+            "-v", "error", "-protocol_whitelist", "file,pipe",
+            *(MOV_INPUT if mono_aac else []),
+            "-show_entries", "format=duration:stream=codec_type,codec_name,channels,duration,sample_rate",
+            "-of", "json", str(path),
+        ],
+        timeout=10,
     )
+    result = await asyncio.to_thread(json.loads, output) if mono_aac else json.loads(output)
     duration = float(result["format"]["duration"])
-    if not math.isfinite(duration) or not 0 < duration <= 1800:
+    if mono_aac:
+        tracks = result.get("streams", [])
+        if (len(tracks) != 1 or tracks[0].get("codec_name") != "aac"
+                or tracks[0].get("channels") != 1):
+            raise ValueError("Expected one mono AAC track")
+        track_duration = float(tracks[0]["duration"])
+        sample_rate = int(tracks[0]["sample_rate"])
+        if not math.isfinite(track_duration) or track_duration <= 0 or sample_rate not in MONO_AAC_SAMPLE_RATES:
+            raise ValueError("Unsupported track duration")
+        duration = max(duration, track_duration)
+    if not math.isfinite(duration) or not 0 < duration or (not mono_aac and duration > 1800):
         raise ValueError("Unsupported media duration")
     streams = {stream.get("codec_type") for stream in result.get("streams", [])}
     if mime and (
@@ -99,7 +121,7 @@ async def probe(path, *, mime=None):
         or (mime.startswith("audio/") and "audio" not in streams)
     ):
         raise ValueError("Media content does not match its type")
-    return duration
+    return (duration, sample_rate) if mono_aac else duration
 
 
 async def audio_track(path, output):
