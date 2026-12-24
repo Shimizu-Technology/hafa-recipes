@@ -791,7 +791,11 @@ it("groups conversation history and saved references while keeping their navigat
     { id: "second", title: "Another saved tip", excerpt: "More details", kind: "source" },
   ] }] };
   await act(async () => renderer!.update(<AskEntry />));
+  // The entries fold to one row with how many; a tap opens the same list under it.
   expect(renderer!.root.findAllByType(Grouped)).toHaveLength(1);
+  expect(renderer!.root.findAll(n => n.props.title === "2. Another saved tip")).toHaveLength(0);
+  await press("From your entries, 2");
+  expect(renderer!.root.findAllByType(Grouped)).toHaveLength(2);
   await press("2. Another saved tip");
   expect(mock.stack.at(-1)).toEqual({ pathname: "/record/[id]", params: { id: "second" } });
 });

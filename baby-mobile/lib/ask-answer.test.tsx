@@ -2,9 +2,9 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const scope = vi.hoisted(() => ({ opened: [] as string[], alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[], fail: false, toasts: [] as string[] }));
+const scope = vi.hoisted(() => ({ opened: [] as string[], alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[], fail: false, toasts: [] as string[], fontScale: 1 }));
 vi.mock("react-native", () => ({
-  Text: "Text", View: "View",
+  Text: "Text", View: "View", useWindowDimensions: () => ({ fontScale: scope.fontScale, width: 320 }),
   Linking: { openURL: async (url: string) => { if (scope.fail) throw Error("no"); scope.opened.push(url); } },
   Alert: { alert: (title: string, _body: unknown, buttons: { text: string; onPress?: () => void }[]) => { scope.alerts.push({ title, buttons }); } },
 }));
@@ -15,9 +15,11 @@ vi.mock("../components/ui", () => ({
   fonts: { semibold: "semibold" }, useColors: () => ({ accentText: "clay", surface: "surface", muted: "muted" }),
   useToast: () => (message: string) => scope.toasts.push(message),
 }));
-import { AnswerText, RICH_ANSWER_LABELS, WebSources } from "../components/ask-answer";
+import { AnswerText, RICH_ANSWER_LABELS, WebSources, dayRowParts } from "../components/ask-answer";
 import { AskHistory } from "../components/ask-history";
 import richContract from "./ask-rich-vectors.json";
+// Every rich reply the API's layout tests publish (the same file as the API's layout PR).
+import published from "./ask-layout-replies.json";
 import { answerParts, askV2Active, openableSources, openableUrl } from "./ask-sources";
 import type { WebSource } from "./models";
 
@@ -27,7 +29,7 @@ let renderer: ReactTestRenderer | undefined;
 const mount = async (element: React.ReactElement) => { await act(async () => { renderer = create(element); }); };
 const labels = () => renderer!.root.findAll((n) => (n.type as unknown) === "Copy").map((n) => n.props.children);
 const rows = () => renderer!.root.findAll((n) => (n.type as unknown) === "Row");
-beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.opened = []; scope.alerts = []; scope.fail = false; scope.toasts = []; });
+beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.opened = []; scope.alerts = []; scope.fail = false; scope.toasts = []; scope.fontScale = 1; });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("only opens real web links", () => {
@@ -68,7 +70,7 @@ it("tapping a reference in the answer opens its page", async () => {
 it("lays out paragraphs, indented bullets, bold labels and a quiet caveat", async () => {
   const caveat = "This only reflects what’s logged in the app.";
   await mount(<AnswerText text="Plain fallback" sources={[cdc]} richText={
-    `Here’s what’s logged for Juniper.\n\n- **Feeds**: Two bottles.\n- **Sleep**: Nothing logged [S1].\n\n${caveat}`
+    `Here’s what’s logged for Juniper.\n\n- **Feeds**: Two bottles.\n- Nothing logged for sleep [S1].\n\n${caveat}`
   } />);
   const rendered = JSON.stringify(renderer!.toJSON());
   const bulletRows = renderer!.root.findAll((node) => node.props.style?.flexDirection === "row");
@@ -132,6 +134,98 @@ it.each(richContract.vectors)("matches the API grammar for $draft", async ({ dra
   expect(richContract.offered).toEqual([cdc.ref]);
   await mount(<AnswerText text="Plain fallback" richText={draft} sources={[cdc]} />);
   expect(JSON.stringify(renderer!.toJSON()).includes("Plain fallback")).toBe(plain === null);
+});
+
+const dayRows = () => renderer!.root.findAll((node) => (node.type as unknown) === "View" && node.props.accessible && node.props.accessibilityRole === "text");
+/** Everything a node draws, as words: what's on screen. */
+const shown = (node: ReactTestRenderer["root"] | string): string => typeof node === "string" ? node
+  : node.props.accessibilityElementsHidden ? "" : node.children.map(shown).join(" ").replace(/\s+/g, " ").trim();
+const words = (text: string) => text.toLowerCase().replace(/\*\*/g, "").split(/\s+/).map((word) => word.replace(/^[(“"'‘]+|[.,;:)”"'’!?]+$/g, "")).filter(Boolean);
+const day = (lines: string) => `Here’s Juniper’s day.\n\n${lines}\n\nThis only reflects what’s logged in the app.`;
+
+it("draws a day's labelled lines as one card, a row per kind, read as one sentence", async () => {
+  await mount(<AnswerText text="Plain fallback" richText={day("- **Feeds**: 8 feeds, 420 mL in 5 formula bottles and 38 minutes nursing.\n- **Diapers**: 6 changes, 5 pee.\n- **Sleep**: Nothing logged.")} />);
+  expect(renderer!.root.findAll((node) => (node.type as unknown) === "Grouped")).toHaveLength(1);
+  const [feeds, diapers, sleep] = dayRows();
+  expect(dayRows()).toHaveLength(3);
+  expect(feeds.props.accessibilityLabel).toBe("Feeds: 8 feeds, 420 mL in 5 formula bottles and 38 minutes nursing.");
+  expect(diapers.props.accessibilityLabel).toBe("Diapers: 6 changes, 5 pee.");
+  expect(sleep.props.accessibilityLabel).toBe("Sleep: Nothing logged.");
+  // The count and its noun sit at the right, in tabular figures, and the words under the name don't repeat them.
+  const count = feeds.findAll((node) => node.props.style?.fontVariant?.includes("tabular-nums"))[0];
+  expect(count.props.children).toBe("8");
+  expect(shown(feeds)).toBe("Feeds 420 mL in 5 formula bottles and 38 minutes nursing. 8 feeds");
+  expect(shown(sleep)).toContain("–");
+  expect(sleep.findAll((node) => node.props.style?.color === "muted").length).toBeGreaterThan(0);
+  // The lead above and the caveat below are unchanged.
+  expect(shown(renderer!.root.findAll((node) => (node.type as unknown) === "Copy")[0])).toBe("Here’s Juniper’s day.");
+  expect(renderer!.root.findAll((node) => node.props.tone === "muted" && node.props.kind === "small").at(-1)!.props.children).toBe("This only reflects what’s logged in the app.");
+});
+
+it.each([
+  ["Feeds", "8 feeds, 420 mL in 5 formula bottles.", { count: "8", noun: "feeds", detail: "420 mL in 5 formula bottles." }],
+  ["Feeds", "6 formula bottles, 18 oz in all.", { count: "6", noun: "formula bottles", detail: "18 oz in all." }],
+  ["Feeds", "4 bottles, about 10 oz (300 mL) in all.", { count: "4", noun: "bottles", detail: "About 10 oz (300 mL) in all." }],
+  ["Spit-up", "2 spit-ups.", { count: "2", noun: "spit-ups", detail: undefined }],
+  ["Diapers", "1 change, pee and poo.", { count: "1", noun: "change", detail: "Pee and poo." }],
+  // Not a tally: the whole line is the detail, with no count.
+  ["Sleep", "10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes.", { detail: "10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes." }],
+  ["Sleep", "About 10 hours 13 minutes over 5 sleeps.", { detail: "About 10 hours 13 minutes over 5 sleeps." }],
+  ["Feeds", "2 oz, then nothing.", { detail: "2 oz, then nothing." }],
+  ["Feeds", "12.5 oz in all.", { detail: "12.5 oz in all." }],
+  ["Latest", "60 mL bottle at 10:05 AM.", { detail: "60 mL bottle at 10:05 AM." }],
+  ["Next", "3 bottles before bed.", { detail: "3 bottles before bed." }],
+  ["Feeds", "Nothing logged.", { empty: true, detail: "Nothing logged." }],
+] as const)("splits %s: %s", (name, body, parts) => {
+  expect(dayRowParts(name, body)).toEqual({ empty: false, ...parts });
+});
+
+it("keeps one labelled line, and an unlabelled bullet in a card's block, as plain bullets", async () => {
+  await mount(<AnswerText text="Plain fallback" richText={day("- **Feeds**: 9 breastfeeds, about 2 hours 48 minutes nursing.")} />);
+  expect(dayRows()).toHaveLength(0);
+  expect(renderer!.root.findAll((node) => (node.type as unknown) === "Grouped")).toHaveLength(0);
+  await mount(<AnswerText text="Plain fallback" richText={day("- **Feeds**: 5 bottles, 150 mL in all.\n- Two were in the night.\n- **Diapers**: 4 changes, 4 pee.")} />);
+  expect(dayRows().map((row) => row.props.accessibilityLabel)).toEqual(["Feeds: 5 bottles, 150 mL in all.", "Diapers: 4 changes, 4 pee."]);
+  const bullets = renderer!.root.findAll((node) => node.props.style?.flexDirection === "row" && node.props.style?.paddingStart === 4);
+  expect(bullets.map(shown)).toEqual(["Two were in the night."]);
+});
+
+it("still opens a web reference inside a row, by touch and by VoiceOver", async () => {
+  await mount(<AnswerText text="Plain fallback" sources={[cdc]} richText={day("- **Feeds**: 5 bottles, 150 mL in all [S1].\n- **Diapers**: 4 changes, 4 pee.")} />);
+  const [feeds] = dayRows();
+  expect(feeds.props.accessibilityLabel).toBe("Feeds: 5 bottles, 150 mL in all [1].");
+  await act(async () => feeds.findAll((node) => node.props.accessibilityRole === "link")[0].props.onPress());
+  expect(feeds.props.accessibilityActions).toEqual([{ name: "link0", label: "Open reference 1" }]);
+  await act(async () => feeds.props.onAccessibilityAction({ nativeEvent: { actionName: "link0" } }));
+  expect(scope.opened).toEqual([cdc.url, cdc.url]);
+});
+
+it("puts the count under the words at the larger text sizes", async () => {
+  const rich = day("- **Feeds**: 6 formula bottles, 540 mL in all.\n- **Diapers**: 6 changes, 6 pee.");
+  await mount(<AnswerText text="Plain fallback" richText={rich} />);
+  const counter = () => dayRows()[0].children.at(-1) as ReactTestRenderer["root"];
+  expect(counter().props.style).toMatchObject({ alignItems: "flex-end" });
+  scope.fontScale = 2;
+  await mount(<AnswerText text="Plain fallback" richText={rich} />);
+  expect(counter().props.style).toMatchObject({ flexBasis: "100%" });
+});
+
+it.each(published.replies)("loses no word of $name", async ({ rich, refs }) => {
+  const sources = refs.map((ref) => ({ ref, url: `https://www.cdc.gov/${ref}`, title: ref, domain: "www.cdc.gov" }));
+  await mount(<AnswerText text="Plain fallback" richText={rich} sources={sources} />);
+  const onScreen = new Set(words(shown(renderer!.root)));
+  expect(onScreen.has("plain")).toBe(false);
+  for (const line of rich.split("\n").filter(Boolean)) {
+    const text = answerParts(line.replace(/^- /, ""), sources, { allowBareLinks: false }).map((part) => part.text).join("");
+    for (const word of words(text)) expect(onScreen, `${word} of “${line}”`).toContain(word);
+  }
+  for (const row of dayRows()) {
+    const [name, body] = row.props.accessibilityLabel.split(/: (.*)/s);
+    const line = rich.split("\n").find((each) => each.startsWith(`- **${name}**: `))!;
+    expect(`- **${name}**: ${body}`).toBe(line);
+    const inRow = new Set(words(shown(row)));
+    for (const word of words(`${name} ${body}`)) expect(inRow, `${word} of “${line}”`).toContain(word);
+  }
 });
 
 it("says plainly when a link can't open", async () => {

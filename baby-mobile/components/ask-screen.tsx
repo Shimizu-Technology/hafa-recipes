@@ -19,7 +19,7 @@ import { questionLimit, questionLimitLine } from "../lib/ask-limit";
 import { DictationBar, MicButton } from "./dictation-bar";
 import { askStarters } from "../lib/ask-starters";
 import { profileToday, timingChild } from "../lib/timing";
-import { kindName, type Proposal } from "@/lib/models";
+import { kindName, type Citation, type Proposal } from "@/lib/models";
 import { babyLabel, isCaregiver } from "../lib/spaces";
 import { Button, Card, Copy, FilterChips, Grouped, Icon, Loading, Notice, PressTarget, Row, Screen, Section, fonts, radii, useColors, useToast } from "@/components/ui";
 import { HeaderIconButton, HeaderPill, HelpButton, TabActions, headerActions } from "./tab-stack";
@@ -90,6 +90,35 @@ function Question({ text, failed = false }: { text: string; failed?: boolean }) 
       <Text key={`more:${fontScale}`} style={{ color: c.onAction, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, textDecorationLine: "underline" }}>{open ? "Show less" : "Show more"}</Text>
     </PressTarget>}
     {failed && <Text key={`meta:${fontScale}`} style={{ color: c.onAction, fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, textAlign: "right" }}>Not answered · kept on this phone</Text>}
+  </View>;
+}
+
+/**
+ * The entries an answer used, folded to one row with how many. A tap opens the same list under it, and closes it again.
+ */
+function FromYourEntries({ citations }: { citations: Citation[] }) {
+  const c = useColors(), [open, setOpen] = useState(false), count = citations.length;
+  return <View style={{ gap: 8 }}>
+    <Grouped separatorInset={16}>
+      <PressTarget accessibilityRole="button" accessibilityLabel={`From your entries, ${count}`}
+        accessibilityHint={open ? "Hides the list" : "Shows the entries this answer used"}
+        accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}
+        style={{ minHeight: 52, paddingHorizontal: 16, paddingVertical: 14, flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: c.surface }}>
+        <View style={{ flex: 1 }}><Copy>From your entries</Copy></View>
+        <Copy numeric tone="muted">{count}</Copy>
+        <Icon name={open ? "chevron-up" : "chevron-down"} size={17} color={c.muted} />
+      </PressTarget>
+    </Grouped>
+    {open && <Grouped>{citations.map((citation, sourceIndex) => (
+      <Row
+        key={citation.id}
+        title={`${sourceIndex + 1}. ${citation.title}`}
+        detail={citationExcerpt(citation) || undefined}
+        icon={(citation.kind && kindIcon[citation.kind]) || "bookmark-outline"}
+        hint="Opens this entry"
+        onPress={() => router.push({ pathname: "/record/[id]", params: { id: citation.id } })}
+      />
+    ))}</Grouped>}
   </View>;
 }
 
@@ -303,23 +332,7 @@ function AskChat({ back }: { back: boolean }) {
             {!!m.help && <Button title="Open Help" onPress={() => router.push("/help")} />}
             <AnswerText text={readableCitations(m.content, m.citations)} sources={m.sources}
               richText={m.rich_message && readableCitations(m.rich_message, m.citations)} />
-            {!!m.citations?.length && (
-              <View style={{ gap: 8 }}>
-                <Copy kind="small" tone="muted">
-                  From your entries
-                </Copy>
-                <Grouped>{m.citations.map((citation, sourceIndex) => (
-                  <Row
-                    key={citation.id}
-                    title={`${sourceIndex + 1}. ${citation.title}`}
-                    detail={citationExcerpt(citation) || undefined}
-                    icon={(citation.kind && kindIcon[citation.kind]) || "bookmark-outline"}
-                    hint="Opens this entry"
-                    onPress={() => router.push({ pathname: "/record/[id]", params: { id: citation.id } })}
-                  />
-                ))}</Grouped>
-              </View>
-            )}
+            {!!m.citations?.length && <FromYourEntries citations={m.citations} />}
             <WebSources sources={m.sources} />
             {m.proposal && (
               <Card tone="soft">
