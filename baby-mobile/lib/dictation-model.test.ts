@@ -281,6 +281,8 @@ async function walk(seed: number, steps: number) {
       if (whose.get(name) !== key(screen.binding)) fail(`${name} delivered into ${key(screen.binding)}, recorded in ${whose.get(name)}`);
       delivered.add(name);
     }
+    // A name with no part number can't be ordered, and would pass the check below unseen.
+    if (heard.some((name) => !Number.isInteger(order(name)))) fail(`no part number to order by: ${heard.join(", ")}`);
     if (heard.some((name, at) => at > 0 && order(name) < order(heard[at - 1]))) fail(`out of order: ${heard.join(", ")}`);
     if (state.sendAfter && (state.text.includes(GAP) || state.partial)) fail("Send now with a part missing");
     if (state.text.includes(GAP) && !damaged.has(key(screen.binding))) fail(`a clean recording marked: ${state.text}`);
@@ -532,7 +534,7 @@ async function walk(seed: number, steps: number) {
       if (native.open) { unfinished.add(native.open.name); kept.delete(native.open.name); }
       // Now and then two recordings kept from an earlier run wait in the chat she's in: offered one at a time, each once.
       if (pair() < 0.2 && !index.state.locked) for (let one = 0; one < 2; one++) {
-        const id = `eeee0000-0000-4000-8000-${(++earlier).toString(16).padStart(12, "0")}`, name = `part-${id.toUpperCase()}-AAAAAAAA-AAAA-4AAA-8AAA-${earlier.toString(16).toUpperCase().padStart(12, "0")}.m4a`;
+        const id = `eeee0000-0000-4000-8000-${(++earlier).toString(16).padStart(12, "0")}`, name = `part-${id.toUpperCase()}-00000000-AAAA-4AAA-8AAA-${earlier.toString(16).toUpperCase().padStart(12, "0")}.m4a`;
         files.add(name); kept.add(name); whose.set(name, key(bindingFor(owner, place)));
         index.files.set(`${index.fs.root}dictation/${id}.json`, JSON.stringify({ v: 3, id, binding: bindingFor(owner, place), started: Date.now(), takes: [{ requestId: `${id}-r`, name, seconds: 20, index: 0, continues: false }] }));
       }

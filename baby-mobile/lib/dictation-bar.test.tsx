@@ -263,6 +263,15 @@ describe("the recording bar", () => {
     expect(words()).not.toContain("No words came through");
     expect(buttons()).toContain("Record again");
   });
+  it("a notice about the recording before the one offered says so, beside it and with its own length", async () => {
+    await show(fake({ phase: "stopped", stopReason: "recovered", takes: [take], notice: "unsaved", earlier: { lostSeconds: 40 } }));
+    expect(words()).toContain("Your last recording: About 40 seconds of what you said couldn’t be saved on the phone");
+    expect(buttons()).toContain("Use this recording");
+    // Held words of the one offered: the notice is there, and "Record again" isn't, as this one is still hers to use.
+    await show(fake({ phase: "ready", takes: [take], text: "Hello", notice: "no_speech", earlier: {} }));
+    expect(words()).toContain("Your last recording: No words came through.");
+    expect(buttons()).toEqual(["Close"]);
+  });
   it("a part left out says so, and the notice is the only live region", async () => {
     await show(fake({ notice: "partial" }));
     expect(words()).toContain("Part of your recording couldn’t be read");
