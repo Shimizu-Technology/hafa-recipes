@@ -4,7 +4,7 @@ A day the model names is listed from the totals the app counted for that child, 
 app's lead, one line per kind, then the first eight of what the model gave in day_notes as bullets, then any of the
 server's own notices as paragraphs, then the caveat. The model's whole answer (message) is never cut up; it's what main
 publishes whenever the day isn't listed. The day is listed only when that costs her nothing: each sentence of the answer
-is made of logging words and the notes' own words, or is kept as a last bullet ("If you're worried, call her doctor.", a
+gives totals the app's lines give, repeats one note, or is kept as a last bullet ("If you're worried, call her doctor.", a
 sentence with a source).
 Any other long paragraph is split into a lead and short paragraphs, keeping every word.
 """
@@ -12,6 +12,7 @@ Any other long paragraph is split into a lead and short paragraphs, keeping ever
 import math
 import re
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 
 from app.domains.baby.ask_format import (
     CAVEAT,
@@ -54,43 +55,59 @@ EMOJI = re.compile(rf"(?<!\S){EMOJI_CHARACTER}++|(?<!{EMOJI_CHARACTER}){EMOJI_CH
 
 # A day shows its first this many notes; a longer note, or a record ID or link in one, and the day isn't listed.
 NOTE_LIMIT, NOTE_CHARS = 8, 400
-# The model's answer is left out on a listed day only when every sentence of it is known to lose nothing. Most state what
-# was logged: every word is one of these, or is in a note the list shows ("She was very sleepy"). An instruction, a limit or
-# a warning always has some other word: "wake", "upright", "shouldn't", "low", "avoid", "fewer than".
-LOG_WORDS = frozenset("""
-    a an the and or but with of in on at from to for by as so over between during after afterward afterwards before through
-    across into plus also along both either all each because since while where what how here
-    she her he his they their i you your there it its this that those these which another other some most any
-    is are was were had has have been did does them looked seemed seeming seems so far still yet
-    yesterday today tonight overnight morning afternoon evening night noon midnight day days date last previous earlier later
-    early late then first latest right january february march april may june july august september october november december
-    monday tuesday wednesday thursday friday saturday sunday am pm
-    one two three four five six seven eight nine ten eleven twelve once twice zero no none nothing entire whole
-    hour hours minute minutes ml oz ounce ounces milliliters millilitres total totals totaling totaled amount amounts volume count counts
-    counted number time times duration about around approximately roughly nearly under longest longer shortest average combined
-    overall altogether add adds added adding together too now else full steady busy quiet small large week weeks old
-    log logs logged logging record recorded records entry entries app data note notes noted say says said mention mentions
-    mentioned describe describes described listed show shows showed details observation observations caregiver tracked
-    marked marks complete reports coverage care reflects period periods activity asked happened
-    feed feeds feeding feedings bottle bottles formula breast milk expressed pumped breastfeed breastfeeds breastfeeding
-    nursing nursed session sessions side sides left right ate intake method methods type types kind kinds different differ differed
-    differently measured unit units
-    diaper diapers nappy nappies change changes pee pees poo poos wet dirty dry poop poops stool
-    sleep sleeps slept asleep nap naps napped stretch stretches progress ongoing running open spit up ups spits spitting vomit vomits
-    came come went lasted lasting took finish finished finishing taken included including include includes started ended began
+SENTENCE_LIMIT = 60  # An answer longer than any recap of a day shows whole, and so does one with a sentence over 800 characters.
+# The model's answer is left out on a listed day only when the list says the same: every part of it either gives totals the
+# app's own lines give, or repeats one note. A part that gives totals has only these words, and only the lines' numbers.
+TOTAL_WORDS = frozenset("""
+    a an the and or but with of in on at from to for by as so over across through plus also along both each since while where what here how
+    she her he his they their i you your there it its this that those these which one ones no none nothing zero
+    is are was were had has have been did does them looked so far still yet too now else any happened because other ate full steady busy quiet overall altogether
+    today day days date january february march april may june july august september october november december
+    monday tuesday wednesday thursday friday saturday sunday am pm earlier either
+    hour minute ml oz ounce milliliter millilitre total totals totaling totaled totalling amount volume count counted number time times
+    duration about around approximately roughly nearly under longest latest combined add adds added adding together
+    log logs logged logging record recorded records entry entries app data note noted show shows showed detail observation caregiver
+    say says said list listed include included includes including marked marks complete reports coverage care reflects period activity
+    feed feeds feeding bottle formula breast milk expressed breastfeed breastfeeding nursing nursed session side left right intake
+    method type kind different differ differed differently measured unit
+    diaper nappy nappie change pee poo wet dirty dry poop stool
+    sleep sleeps slept asleep nap napped stretch progress ongoing spit vomit lasted lasting
 """.split())
+# What may join a note's words together when a part repeats it. Everything else has to be in that note: its numbers and times,
+# and the bottle, diaper or spit-up it's about.
+GLUE = frozenset("""
+    a an the and or but with of in on at to for by as so also another other which that it one was were is are had has been there
+    she her he his your i you while note entry log logged noted recorded describe describes described say says said mention mentions
+    mentioned include included including show shows showed seemed seeming seems came up right during after then later
+""".split())
+KIND_WORDS = frozenset("diaper nappy pee poo poop stool bottle feed feeding breastfeed nursing spit vomit sleep nap".split())
+NEGATIONS = frozenset("no none nothing without never".split())
+POINTS = frozenset("it that this they those these other another".split())  # "It was green." is only as clear as the sentence before it.
+PARTS = re.compile(r"[;:](?![0-9])|, and |, (?=(?:an?|one|the|another) )")
+LATER = re.compile(r"\b(?:a|the) (?:later|last) (?=[\w-]+ (?:note|entry)\b|(?:note|entry)\b)", re.I)
+OTHER_DAY = re.compile(r"\b(?:the day before|previous day|(?:january|february|march|april|may|june|july|august|september|october|november|december) [0-9])", re.I)
+FAMILY = dict.fromkeys(("bottle", "breastfeed", "nursing", "feeding"), "feed") | dict.fromkeys(("pee", "poo", "poop", "stool", "nappy"), "diaper")
+SUBJECT = re.compile(r" ?(?:and )?(?:she|he|your notes?|[A-Z]\w+)\b")
+MONTH_DAY = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day, )?(january|february|march|april|may|june|july|august|september|october|"
+                       r"november|december) ([0-9]{1,2})(?:, [0-9]{4})?\b", re.I)
+CLOCK = re.compile(r"\b([0-9]{1,2})(?::([0-9]{2}))? ?([ap])\.?m\b\.?", re.I)
+NUMBER_WORDS = {word: str(number) for number, word in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve".split()) if number > 1}
 # What the logs can't say, or that sleep wasn't logged: closed phrases that ask nothing of her.
 LIMITS = re.compile(r"\b(?:(?:ca|could|do|does|did)(?:n['’]t|nnot| not) (?:tell|say|determine|judge|establish|see|find|show|compare|let (?:me|us) compare)\b|"
                     r"cannot (?:tell|say|determine|judge|compare)\b|whether anything was (?:medically )?(?:off|wrong)\b|anything was off\b|"
                     r"(?:not|isn['’]t) (?:a|an) (?:medical |clinical )?(?:assessment|diagnosis)\b|(?:was|were)(?:n['’]t| not) (?:logged|recorded)\b|"
                     r"(?:are|is)(?:n['’]t| not) (?:directly )?comparable\b|whether she ate less\b|(?:logs?|entries|records|totals) alone\b|"
-                    r"notes worth (?:flagging|noting|checking in on)(?= ?:)|(?:stand|stood|stands) out\b|you can see in the app|"
-                    r"may (?:be incomplete|not (?:capture|include|tell|show) (?:everything|the (?:whole|full) (?:story|day)))\b|(?:only|just) (?:the|what|logged)\b|"
+                    r"notes worth (?:flagging|noting|checking in on)(?= ?[:,])|(?:the )?last (?=(?:24 hours|day)\b)|just the entries\b|in all\b|came to\b|add(?:s|ed|ing)? up\b|"
+                    r"all (?=(?:on the (?:left|right)|logged|recorded|formula|bottles|breast milk)\b)|what stood out in the notes(?= ?[:,])|"
+                    r"(?:those|these) entries stand out in the (?:notes?|logs?)\b|you asked\b|right now\b|(?:between|across) (?:the|those|these) (?:two )?days\b|"
+                    r"no (?:bottle|milk|breast milk) (?:volume|amount)s? (?:was|were|is|are) (?=logged|recorded)|is [0-9]+ (?:days?|weeks?|months?) old\b|(?:that['’]s all )?you can see in the app|"
+                    r"may (?:be incomplete|not (?:capture|include|tell|show) (?:everything|the (?:whole|full) (?:story|day)))\b|"
                     r"how much she ate\b|not (?:by )?(?:milk|bottle) volume\b|what (?:else )?(?:was going on|happened) beyond (?:those|these) (?:entries|logs)\b|"
                     r"no (?:logged )?(?:spit-ups? or )?vomiting\b)", re.I)
-# The log words that are also things to do: "feed her every 2 hours".
-TO_DO = re.compile(r"\b(?:feed|change|log|record|count|note|pump|start) "
-                   r"(?:her|him|it|them|each|every|all|any|both|the|your|at least|only|another|one|\d)\b", re.I)
+# A total can't open as something to do: "Log wet diapers.", "Then feed Juniper."
+TO_DO = re.compile(r"(?:(?:then|also|and|so|now|today|for now),? )*(?:feed|breastfeed|change|log|record|count|note|nurse|pump|add|list|include|show|say)\b"
+                   r"(?!.*\b(?:was|were|had|has|is|are|shows?|totaled|came)\b)", re.I)
 CALLS_FOR = re.compile(r"\b(?:if|unless|until|should(?:n['’]t)?|needs?|must(?:n['’]t)?|have to|has to|never|not|\w+n['’]t|every|try|consider|"
                        r"recommend\w*|suggest\w*|important|sure|keep|worth|better|best|safe\w*|avoid|watch|monitor|means?|too \w+)\b", re.I)
 ADD_IT = re.compile(r"If you (?:tracked|logged|wrote|have|noted) [^.,;:]*,? you can add (?:it|them)(?: here| in the app)?\.")
@@ -144,8 +161,8 @@ KIND_LABEL = re.compile(rf"\*\*(?:{'|'.join(LABELS)}|Feedings?|Bottles?|Diaper|N
 # "The last 24 hours", "the last day" and "last night" are summaries; "when was the last feed" is one fact.
 ONE_FACT = re.compile(r"\b(?:how (?:many|much|long|often)|what times?|when|last(?! (?:24 hours|twenty-four hours|day|night)\b)|latest|"
                       r"first|weeks?|months?|days)\b", re.I)
-ROLLING = re.compile(r"\b(?:24|twenty-four) ?(?:hours|hrs|h)\b", re.I)
-NAMED_DAY = re.compile(r"(?<!before )\b(yesterday|today)\b", re.I)
+SPAN = re.compile(r"\b(\d+|two|three|four|six|eight|ten|twelve|twenty-four|few|couple(?: of)?) ?(?:hours?|hrs?|h)\b", re.I)
+NAMED_DAY = re.compile(r"\b(day before yesterday|yesterday|today)\b", re.I)
 GIVING = re.compile(r"\b(?:give|giving|feed (?:her|him|them)|take|taking|offer|dose\w*|dosage|should)\b", re.I)
 
 
@@ -530,28 +547,146 @@ def is_guidance(sentence):
 def advised(sentence):
     """Whether care guidance is one of the forms that lose nothing on their own: "If ..., call her doctor.", when its
     condition is made only of CONDITION's words, so it points at nothing else."""
+    if URGENT.search(sentence):  # "Call the ER doctor" is more than "call her doctor".
+        return False
     form = ADVISED.fullmatch(sentence)
     said = re.findall(r"[^\W_]+(?:'[^\W_]+)*", (form[1] or form[2] or "").replace("’", "'")) if form else ()
-    return bool(said) and all(word in CONDITION or word.lower() in CONDITION or word[0].isupper() for word in said)
+    return bool(said) and all(word in CONDITION or word.lower() in CONDITION or word.istitle() for word in said)
 
 
-def only_logged(sentence, name_said, shown):
-    """Whether a sentence only states what was logged: each word is a log word, a number, her name, or in a shown note."""
-    if TO_DO.search(sentence):
+def what_the_list_says(read, notes):
+    """The app's lines and the notes, ready to compare sentences with."""
+    lines = "\n".join([*(line for _, line in day_lines(read)), *bottle_mix(read, ())])
+    given, rolling, totals = numbers(lines), read["date"] == LAST_24H, read["totals"]
+    for value in (totals.get("feeding", {}).get("breast_minutes"), *(totals.get("sleep", {}).get(key) for key in ("total_minutes", "longest_minutes"))):
+        for whole in {math.floor(value), math.ceil(value)} if number(value) else ():  # "2 hours 48 minutes" or "168 minutes".
+            given |= {str(whole), *map(str, divmod(whole, 60))}
+    day = date.fromisoformat(read["today"] if rolling else read["date"])
+    name = plain_words(read["name"])
+    return SimpleNamespace(
+        name=name, rolling=rolling, counts=kind_counts(totals), given=given | {"24"} if rolling else given, clocks=clock_times(lines),
+        dates={(f"{one:%B}".lower(), str(one.day)) for one in ((day, day - timedelta(days=1)) if rolling else (day,))},
+        totals=TOTALS | name | (set() if read["date"] == read["today"] else {"yesterday"}),
+        notes=[families(part_words(item)) for item in notes],
+        compared=[part_words(item) for item in notes if OTHER_DAY.search(item)],
+    )
+
+
+def restated(sentence, listed):
+    """Whether the list says all of this sentence: each part of it is totals the app's lines give, or repeats one note."""
+    rest = LATER.sub("a ", human_numbers(LIMITS.sub(" ", sentence)))
+    if CALLS_FOR.search(rest) or TO_DO.match(rest):
         return False
-    rest = LIMITS.sub(" ", sentence)
-    return not CALLS_FOR.search(rest) and all(word[0].isdigit() or word in LOG_WORDS or word in name_said or word in shown for word in plain_words(rest))
+    before = None
+    for position, part in enumerate(PARTS.split(rest)):
+        words = part_words(part)
+        if gives_totals(part, words, listed) or compares(part, words, listed):
+            before = None
+            continue
+        said = words - JOINING - listed.name
+        # "There was blood" doesn't repeat "No blood was seen."
+        repeats = next((index for index, item in enumerate(listed.notes) if families(said) <= item and item & NEGATIONS <= words), None)
+        if repeats is None:
+            return False
+        # "And it was green" is only as clear as what comes before it, so it has to name what it's about.
+        if not said & KIND_WORDS and repeats != before and (words & POINTS or position and not SUBJECT.match(part)):
+            return False
+        before = repeats
+    return True
+
+
+def kind_counts(totals):
+    """How many of each kind the app counted, by every word for it."""
+    feeding, diapers, spit_ups = totals.get("feeding", {}), totals.get("diapers", {}), totals.get("spit_ups") or {}
+    vomits, spits = spit_ups.get("vomits", 0), spit_ups.get("count", 0)
+    counted = {
+        "feed feeding": {feeding.get("count", 0)}, "bottle": {feeding.get("bottle_count", 0)}, "breastfeed nursing": {feeding.get("breast_count", 0)},
+        "diaper nappy": {diapers.get("count", 0)}, "pee wet": {diapers.get("pee", 0)}, "poo poop stool dirty": {diapers.get("poo", 0)},
+        "dry": {diapers.get("dry", 0)}, "spit": {spits, spits - vomits}, "vomit": {vomits}, "sleep nap": {totals.get("sleep", {}).get("sleeps", 0)},
+    }
+    return {word: counts for words, counts in counted.items() for word in words.split()}
+
+
+def counts_match(part, listed):
+    """Whether each "5 spit-ups", "no wet diapers" or "one vomit" in a part is the app's own count of that kind."""
+    pending, open_none = None, False  # "One" may be one of them: "one diaper had both".
+    for word in part_list(part):
+        if word in {"no", "zero"} or word.isdigit() or word == "one":
+            pending, open_none = {"no": 0, "zero": 0, "one": "one"}.get(word, int(word) if word.isdigit() else 0), word in {"no", "zero"}
+        elif word in listed.counts:
+            counts = listed.counts[word]
+            if pending is None and word in {"dry", "vomit"} or pending == "one" and not max(counts) or isinstance(pending, int) and pending not in counts:
+                return False
+            pending = 0 if open_none else None  # "No spit-ups or vomits."
+        elif word in {"ml", "oz", "ounce", "milliliter", "millilitre", "hour", "minute", "time"}:
+            pending, open_none = None, False  # "215 mL in bottles": the number was an amount.
+        elif open_none and word != "or" and pending == 0 and word in {"and", "with", "but"}:
+            pending, open_none = None, False
+    return True
+
+
+def gives_totals(part, words, listed):
+    """Whether a part has only the words of totals, and only numbers, times and dates the app's own lines give."""
+    if not all(word in listed.totals or word[0].isdigit() for word in words) or (
+            words & {"side", "left", "right"} and not words & {"feed", "feeding", "breastfeed", "nursing", "nursed", "breast"}):
+        return False
+    times, undated = clock_times(part), MONTH_DAY.sub(lambda found: " " if (found[1].lower(), found[2]) in listed.dates else found[0], part)
+    # "From 3 PM to 3 PM", and "still in progress at 3 PM": the time she asked. The Sleep line says since when.
+    now = "progress" in words or listed.rolling and len(times) == 1 and len(CLOCK.findall(part)) == 2
+    return counts_match(undated, listed) and numbers(undated) <= listed.given and (now or times <= listed.clocks)
+
+
+def compares(part, words, listed):
+    """Whether a part gives another day's totals, or which day had fewer, for something a note already compares: "The day
+    before, March 2, she had 9 breastfeeds." The note has to be about the same kind of log and say the same direction."""
+    more = {word for word, said in (("fewer", {"fewer", "lower"}), ("more", {"more"})) if words & said}
+    if not listed.compared or CLOCK.search(part) or not (more or OTHER_DAY.search(part)):
+        return False
+    if not all(word in COMPARING or word in listed.name or word[0].isdigit() for word in words):
+        return False
+    return any(families(words & KIND_WORDS) <= families(item) and more <= item for item in listed.compared)
+
+
+def families(words):
+    return {FAMILY.get(word, word) for word in words}
+
+
+def numbers(text):
+    """The numbers in a text but its clock times, words as digits. "One" is left out: it's as often a pronoun."""
+    found = re.findall(r"[0-9]+(?:\.[0-9]+)?", CLOCK.sub(" ", text.replace(",", "")))
+    return {number for number in found if number != "1"} | {NUMBER_WORDS[word] for word in plain_words(text) if word in NUMBER_WORDS}
+
+
+def clock_times(text):
+    return {(int(hour), int(minute or 0), half.lower()) for hour, minute, half in CLOCK.findall(text)}
+
+
+def part_words(text):
+    return set(part_list(text))
+
+
+def part_list(text):
+    """A text's words in order, plurals and number words read one way, and a clock time as one word."""
+    text = re.sub(r"(?i)\bspit(?:ting)?[- ]ups?\b|\bspitting up\b", "spit", text)
+    text = CLOCK.sub(lambda at: f" {int(at[1])}_{int(at[2] or 0)}{at[3].lower()}m ", text)
+    words = [NUMBER_WORDS.get(word, word) for word in word_list(text.replace("fterwards", "fter").replace("fterward", "fter"))]
+    words = [word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word for word in words]
+    return ["uncomfortable" if word == "discomfort" else word for word in words]
+
+
+def word_list(text):
+    return [re.sub(r"'s$", "", word) for word in re.findall(r"[^\W]+(?:['.][^\W]+)*", text.lower().replace("’", "'"))]
 
 
 def plain_words(text):
-    return {re.sub(r"'s$", "", word) for word in re.findall(r"[^\W_]+(?:'[^\W_]+)*", text.lower().replace("’", "'"))}
+    return set(word_list(text))
 
 
-def kept_sentences(text, notes, name=None):
+def kept_sentences(text, notes, read):
     """Sentences of the model's answer to show as bullets under its notes, so care guidance and sources are never lost
     with it. None when that can't be sure: then the day isn't listed, and the whole answer shows.
 
-    Guidance is never picked apart. The day is listed only when each sentence of the answer is ``only_logged``, is
+    Guidance is never picked apart. The day is listed only when each sentence of the answer is ``restated``, is
     in one of the plain forms of ``advised`` and ends the answer, is a visit that happened or is planned, or is an
     observation a note repeats. A note may not carry other guidance either."""
     def plain(sentence):
@@ -563,18 +698,18 @@ def kept_sentences(text, notes, name=None):
         return None
     said, reassured = {care_words(sentence) for sentence in noted}, any(
         JUST_WORRIED.fullmatch(sentence) and DOCTOR.search(sentence) for sentence in noted)
-    shown = {word for item in notes for word in plain_words(item)}
-    shown |= {"discomfort"} if "uncomfortable" in shown else set()
-    name_said = plain_words(name or "")
+    listed = what_the_list_says(read, notes)
     cited = set(REF.findall(" ".join(notes)))
     kept, ending = [], False
     rows = [row for row in map(str.strip, text.split("\n")) if row]
     parts = [(sentence, prose_row(row)) for row in rows for sentence in sentences(words_of(row)) if not is_caveat(sentence)]
+    if len(parts) > SENTENCE_LIMIT or any(len(sentence) > 2 * NOTE_CHARS for sentence, _ in parts):
+        return None
     for (sentence, prose), (after, after_prose) in zip(parts, [*parts, ("", True)][1:], strict=True):
         bare, uncited = REF.sub("", sentence).replace(" .", "."), set(REF.findall(sentence)) - cited
         care, covered = is_care(bare), care_words(sentence) in said or reassured and JUST_WORRIED.fullmatch(bare)
         # An uncited one's source keeps the sentence itself, below.
-        told = not care and (uncited or ADD_IT.fullmatch(bare) or only_logged(bare, name_said, shown))
+        told = not care and (uncited or ADD_IT.fullmatch(bare) or restated(bare, listed))
         if ending and not advised(bare) or not (told or prose and plain(bare) or covered and not is_guidance(bare)):
             return None
         ending = ending or advised(bare)
@@ -597,6 +732,10 @@ def bottle_mix(read, notes):
     if any(all(kind.search(item) for kind in counted) for item in notes):
         return []
     return [f"{plural(formula, 'formula bottle')} and {plural(milk, 'breast milk bottle')}."] if formula and milk else []
+
+
+TOTALS, JOINING = part_words(" ".join(TOTAL_WORDS)), part_words(" ".join(GLUE))
+COMPARING = TOTALS | {"before", "previou", "compared", "yesterday", "fewer", "lower", "more"}
 
 
 def day_answer(read, refs, notes=(), kept=(), notices=()):
@@ -647,13 +786,12 @@ def name_words(text):
 
 def asked_period(question, read):
     """Whether the day read is the one the question names, when it names one: "24 hours", "yesterday" or "today"."""
-    if ROLLING.search(question):
-        return read["date"] == LAST_24H
-    named = {word.lower() for word in NAMED_DAY.findall(question)}
-    if len(named) != 1:
-        return True  # None named, or two compared: the lead says which day is listed.
-    day = date.fromisoformat(read["today"]) - timedelta(days="yesterday" in named)
-    return read["date"] == day.isoformat()
+    if span := SPAN.search(question):
+        return read["date"] == LAST_24H and span[1].lower() in {"24", "twenty-four"}
+    today = date.fromisoformat(read["today"])
+    back = {"today": 0, "yesterday": 1, "day before yesterday": 2}
+    named = {(today - timedelta(days=back[found.lower()])).isoformat() for found in NAMED_DAY.findall(question)}
+    return not named or read["date"] in named  # With two named, the lead says which is listed.
 
 
 def lays_out_day(question, read, text="", child_names=()):

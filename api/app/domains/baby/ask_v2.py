@@ -499,7 +499,7 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
         notes = ask_layout.day_notes(getattr(result, "day_notes", None))
         if notes is None or set(ask_layout.REF.findall(" ".join(notes))) - refs:
             return None  # One too long, a link or record ID, or a ref no source of this answer holds.
-        kept = ask_layout.kept_sentences(ask_layout.no_asides(text), notes, read["name"])  # None: care guidance, so all of it shows.
+        kept = ask_layout.kept_sentences(ask_layout.no_asides(text), notes, read)  # None: care guidance, so all of it shows.
     if kept is not None:
         plain, rich_text, words = ask_layout.day_answer(read, refs, notes, kept, notices)
         read_listed, suffix = True, ""  # The notices are in place.

@@ -82,9 +82,9 @@ def with_today(tools, day_totals, *, name="Juniper", last_feed=None, sleeping=()
     return read_day(tools, day_totals, on=TODAY, name=name, latest=last_feed, sleeping=sleeping, kinds=kinds)
 
 
-def yesterday_tools():
-    return read_day(tools_for(), totals(feeding(8, bottles=8, ml=215, formula=8), (5, 3, 3, 0),
-                                        spit_ups={"count": 1, "vomits": 0, "most": 0, "flagged": 0}))
+def yesterday_tools(name="Juniper", *siblings):
+    return read_day(tools_for(name, *siblings), totals(feeding(8, bottles=8, ml=215, formula=8), (5, 3, 3, 0),
+                                                       spit_ups={"count": 1, "vomits": 0, "most": 0, "flagged": 0}), name=name)
 
 
 def today_tools():
@@ -244,11 +244,11 @@ DRAFTS = [
      "overall.", "2031-03-03",
      lambda: read_day(tools_for(), totals(feeding(6, bottles=6, ml=540, formula=6), (6, 6, 1, 0)), kinds={"feeding", "diaper"})),
     ("us_units", "What did Juniper have yesterday?",
-     "Juniper had 6 bottles yesterday for 18 ounces total. That's 6 bottles of 3 ounces each by the log. She also had 5 "
+     "Juniper had 6 bottles yesterday for 18 ounces total. That's 6 bottles in all by the log. She also had 5 "
      "diapers.", "2031-03-03",
      lambda: read_day(tools_for(), totals(feeding(6, bottles=6, oz=18, formula=6), (5, 5, 0, 0)))),
     ("mixed_units", "How was yesterday for Juniper?",
-     "Juniper had 4 bottles yesterday. Two were in ounces and two in milliliters. She had 4 diapers too.", "2031-03-03",
+     "Juniper had 4 bottles yesterday. They were logged in ounces and milliliters. She had 4 diapers too.", "2031-03-03",
      lambda: read_day(tools_for(), totals(feeding(4, bottles=4, ml=120, oz=6), (4, 4, 1, 0)))),
     ("nothing_logged", "How was Juniper's day yesterday?",
      "Nothing was logged for Juniper yesterday. There are no feeds, diapers or sleep entries for March 3. If you tracked "
@@ -363,7 +363,7 @@ def test_an_incomplete_count_is_not_listed():
 def test_the_newest_read_of_a_day_wins_and_day_log_beats_context_pack():
     tools = today_tools()
     read_day(tools, totals(feeding(6, bottles=6, ml=200, formula=6), (2, 2, 0, 0)), on=TODAY)
-    message = answer(GOING_ON, REPORTED_TODAY, tools, "2031-03-04").published["message"]
+    message = answer(GOING_ON, "Juniper has had 6 bottles today.", tools, "2031-03-04").published["message"]
     assert "Feeds: 6 formula bottles, 200 mL in all." in message
 
 
@@ -738,7 +738,7 @@ COMPLETE = {
                   "- The spit-up was a small one after her evening bottle.\n\n" + CAVEAT),
     "today": (GOING_ON, "2031-03-04", today_tools,
               "So far today Juniper has had 5 feeds. Three were bottles, 140 mL in all. She nursed for about 12 minutes. "
-              "Her latest feed was on the right breast at 11:43 AM. It was short, under a minute, because she fell asleep. "
+              "Her latest feed was on the right breast at 11:43 AM. Her latest feed was short because she fell asleep. "
               "She has had 1 diaper, with pee and poo. No sleep has been logged yet today. "
               "If she seems unwell or something feels off, contact Dr. Rivera's office.",
               ["Her latest feed was short because she fell asleep.",
@@ -932,7 +932,9 @@ def lead_read(on=TODAY):
     ("How was she yesterday?", TODAY, False), ("How was she yesterday?", TODAY - timedelta(days=1), True),
     ("How is she doing today?", TODAY, True), ("How is she doing today?", TODAY - timedelta(days=1), False),
     ("How is she doing today?", "24h", False), ("How was the day before yesterday?", TODAY - timedelta(days=2), True),
-    ("How was yesterday next to today?", TODAY, True), ("What's going on with Juniper", "24h", True),
+    ("How was the day before yesterday?", TODAY, False), ("Summarize the past 24 hr.", TODAY, False), ("Summarize the past 24hr.", "24h", True),
+    ("What happened in the past 6 hours?", TODAY, False), ("What happened in the past 6 hours?", "24h", False),
+    ("Recap yesterday for our visit today.", "24h", False), ("How was yesterday next to today?", TODAY, True), ("What's going on with Juniper", "24h", True),
 ])
 def test_a_named_period_lists_only_that_period(question, on, listed):  # Review: the model may name another day than she asked for.
     read = {**lead_read(), "today": TODAY.isoformat(), "date": on if on == "24h" else on.isoformat()}
@@ -1212,39 +1214,95 @@ def test_advice_isnt_covered_by_a_note_that_says_less(said, noted):
     assert said in answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=[noted]).published["message"]
 
 
+YESTERDAY_READ = ask_layout.named_day(yesterday_tools(), "2031-03-03")  # 8 formula bottles, 215 mL, 5 diapers (3 pee, 3 poo), 1 spit-up.
+
+
+@pytest.mark.parametrize("said", [  # Reviews: observations and instructions made of logging words, with nothing in the notes.
+    "It's been 8 hours since her last wet diaper.", "She went 8 hours with no wet diaper.", "She had no wet diapers after 2 PM.",
+    "Her last 3 diapers were dry.", "Only the morning diapers were wet.", "Her 6 PM bottle took 45 minutes to finish.",
+    "She went 6 hours between feeds overnight.", "Her afternoon bottles were small, under 1 oz each.",
+    "Only the 6 AM bottle was finished.", "She had a large vomit after the 6 PM bottle.", "Two wet diapers in 24 hours stands out.",
+    "The 8 hour stretch between feeds stood out.", "Notes worth flagging: She had no wet diapers after noon.",
+    "Her last 3 diapers were dry. If you're worried about her diapers, call her doctor.", "She had 2 wet diapers.",
+    "Feed Juniper after 3 hours.", "Add another bottle overnight.", "Add 1 oz of formula to each bottle.",
+    "Breastfeed on both sides at each feed.", "Log wet diapers.", "Log wet diapers overnight.", "Count wet diapers in 24 hours.",
+    "Change diapers before each feed.", "Today, she had 8 bottles on March 4.", "Her latest feed was at 9 PM.",
+    "If you're worried, call the ER doctor.",
+    # Numbers belong to their own kind, and none is a count too.
+    "She had 5 vomits.", "She had 5 spit-ups.", "She had 3 wet diapers and 3 dry ones.", "Her diapers were dry.", "Her poo was dry.",
+    "No wet diapers were logged.", "She still had no poo.", "She slept all day.", "She was up all day.", "She slept on her side.",
+])
+def test_a_total_the_apps_lines_dont_give_shows_the_whole_answer(said):
+    assert ask_layout.kept_sentences(f"Juniper had 8 bottles yesterday. {said}", [], YESTERDAY_READ) is None
+
+
+@pytest.mark.parametrize(("said", "notes"), [  # Review: a word in one note isn't a fact about something else.
+    ("The 6 PM vomit was green.", ["One diaper was green and runny."]),
+    ("She had 1 spit-up, and it was green.", ["One diaper was green and runny."]),
+    ("She had 1 spit-up. It was green.", ["One diaper was green and runny."]),
+    ("She had 1 spit-up, a green one.", ["One diaper was green and runny."]),
+    ("She had 1 spit-up, and one was green.", ["One diaper was green and runny."]),
+    ("One spit-up had blood too.", ["One diaper had blood."]),
+    ("She also had 4 fewer wet diapers than the day before.", ["She had 1 fewer feed than the day before."]),
+    ("She was also very sleepy at the 9 PM bottle and took 45 minutes to finish it.",
+     ["She was very sleepy at her 6:10 AM bottle and took 40 minutes to finish it."]),
+    ("Wake her after 3 hours for a feed.", ["Your note says she was hard to wake at 2 AM."]),
+    ("Mention the 6 PM vomit at her next visit.", ["Her next visit is on Tuesday."]),
+    ("Fewer than 6 wet diapers in 24 hours is low for a 2 week old.",
+     ["She had 2 fewer feeds than the day before.", "Your note says your supply felt low."]),
+    ("There was blood in the spit-up.", ["No blood was noted in the spit-up."]),
+    ("The day before, March 2, she had 9 wet diapers.", ["She had 1 fewer feed than the day before."]),
+    ("She was sleepy at the 6 AM bottle, and seemed uncomfortable.", ["She was sleepy at the 6 AM bottle.", "She seemed uncomfortable after a diaper."]),
+])
+def test_what_no_single_note_says_shows_the_whole_answer(said, notes):
+    assert ask_layout.kept_sentences(f"Juniper had 8 bottles yesterday. {said}", notes, YESTERDAY_READ) is None
+
+
+@pytest.mark.parametrize(("said", "notes"), [  # As the real model wrote them.
+    ("Yesterday, March 3, Juniper had 8 logged formula feeds totaling 215 mL, 5 diaper changes (3 wet and 3 dirty), and 1 spit-up.", []),
+    ("One bottle note says she was very sleepy and took 40 minutes to finish; a later note says she seemed uncomfortable after a spit-up.",
+     ["A bottle note at 6:10 AM says Juniper was very sleepy and took 40 minutes to finish.",
+      "A spit-up note at 6:25 PM says there was mucus and Juniper seemed uncomfortable."]),
+    ("The day before, March 2, she had 9 logged breastfeeds totaling 168.25 minutes, so I can’t compare how much she ate.",
+     ["Compared with March 2, March 3 had one fewer logged feed, but the amounts can’t be compared."]),
+    ("One diaper was described as green and runny.", ["One poo was described as green and runny."]),
+])
+def test_a_repeat_of_the_lines_or_a_note_is_left_out(said, notes):
+    assert ask_layout.kept_sentences(said, notes, YESTERDAY_READ) == []
+
+
 def test_an_observation_the_notes_leave_out_shows_the_whole_answer():
     # What she'd lose is any word that isn't a logging word and isn't in a note.
     draft = "Juniper had 8 bottles yesterday. She was very sleepy at her 6 AM bottle."
-    assert ask_layout.kept_sentences(draft, ["She was very sleepy at 6 AM."], "Juniper") == []
-    assert ask_layout.kept_sentences(draft, ["Grandma visited."], "Juniper") is None
+    assert ask_layout.kept_sentences(draft, ["She was very sleepy at her 6 AM bottle."], YESTERDAY_READ) == []
+    assert ask_layout.kept_sentences(draft, ["Grandma visited."], YESTERDAY_READ) is None
     # An exception to a sourced sentence stays with it.
     draft = "Juniper had 4 naps. Babies should be swaddled on their backs [S1]. After she starts rolling, swaddling is no longer safe."
-    assert ask_layout.kept_sentences(draft, [], "Juniper") is None
+    assert ask_layout.kept_sentences(draft, [], YESTERDAY_READ) is None
 
 
 def test_an_answer_with_nothing_but_the_caveat_keeps_nothing():
-    assert ask_layout.kept_sentences(CAVEAT, ["She slept well."], "Juniper") == []  # Review: this raised.
+    assert ask_layout.kept_sentences(CAVEAT, ["She slept well."], YESTERDAY_READ) == []  # Review: this raised.
 
 
 @pytest.mark.parametrize("said", [  # As the real model wrote them.
     "No sleep was logged, so I can’t tell from the app what was going on beyond those entries.",
-    "The day before, March 2, she had 9 logged breastfeeds; those were recorded by duration (168.25 minutes), not milk "
-    "volume, so I can’t compare how much she ate between the two days.",
     "Yesterday also included 5 diaper changes and 1 spit-up; the app logged no sleep for either day.",
     "The app’s totals don’t say whether anything was off; they may be incomplete.",
 ])
 def test_what_the_logs_cant_say_is_a_plain_statement(said):
-    assert ask_layout.kept_sentences(said, [], "Juniper") == []
+    assert ask_layout.kept_sentences(said, [], YESTERDAY_READ) == []
 
 
 def test_advice_to_talk_to_her_office_is_kept():
     advice = "If she has a fever, talk to her office."  # Review: plain, but with no care word, so it was dropped.
-    assert ask_layout.kept_sentences(f"Juniper had 8 bottles yesterday. {advice}", [], "Juniper") == [advice]
+    assert ask_layout.kept_sentences(f"Juniper had 8 bottles yesterday. {advice}", [], YESTERDAY_READ) == [advice]
 
 
 @pytest.mark.parametrize("count", [10, 12, 15])
 def test_two_digit_counts_are_plain_statements(count):
-    assert ask_layout.kept_sentences(f"{count} bottles were logged yesterday, totaling 360 mL.", [], "Juniper") == []
+    read = ask_layout.named_day(read_day(tools_for(), totals(feeding(count, bottles=count, ml=360))), "2031-03-03")
+    assert ask_layout.kept_sentences(f"{count} bottles were logged yesterday, totaling 360 mL.", [], read) == []
 
 
 @pytest.mark.parametrize("unit", ["minutes", "hours"])
@@ -1300,12 +1358,12 @@ def test_nothing_hidden_in_a_note_passes_the_checks(note):
 
 
 def test_a_hidden_sibling_or_marks_in_her_name_list_nothing():
-    tools = read_day(tools_for("Juniper", "Rowan"), totals(feeding(3, bottles=3, ml=90)))
+    tools = yesterday_tools("Juniper", "Rowan")
     reply = answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, tools, "2031-03-03",
                    day_notes=["Ro\ue200cite\ue202turn0\ue201wan had 3 bottles too."]).published
     assert reply["message"] == REPORTED_YESTERDAY
     name = "Juniper\ue200 5\ue200mg"
-    tools = read_day(tools_for(name), totals(feeding(3, bottles=3, ml=90)), name=name)
+    tools = yesterday_tools(name)
     assert "Here's how" not in answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, tools, "2031-03-03").published["message"]
 
 
@@ -1319,7 +1377,7 @@ def test_a_child_with_no_care_logged_yet_keeps_the_answer(kinds):
 @pytest.mark.parametrize("name", ["Juniper\u200b 5\u200bmg", "Juniper [S9]", "Juniper www .evil.com", "Juniper app ://baby/123",
                                   "Juniper 5 https ://x.co mg", "Juniper\x00", "Juniper\u202e"])
 def test_a_name_the_cleanup_would_change_lists_nothing(name):
-    tools = read_day(tools_for(name), totals(feeding(3, bottles=3, ml=90)), name=name)
+    tools = yesterday_tools(name)
     assert answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, tools, "2031-03-03").published["message"] == REPORTED_YESTERDAY
 
 
@@ -1464,7 +1522,7 @@ def replies_for_the_app():
     cases += [(f"notes_{name}", question, draft, day, tools, notes) for name, (question, draft, day, tools, notes) in NOTED.items()]
     cases += [("notice_cant_tell", COMPARED, HEDGED, "2031-03-03", yesterday_tools,
                ["The day before was 9 breastfeeds with no bottles, so the amounts can't be compared."]),
-              ("notice_cant_tell_no_notes", COMPARED, HEDGED, "2031-03-03", yesterday_tools, []),
+              ("notice_cant_tell_one_note", COMPARED, HEDGED, "2031-03-03", yesterday_tools, ["The day before had 9 breastfeeds."]),
               ("notice_research_failed", YESTERDAY_ASKED, "She had 8 bottles yesterday.", "2031-03-03",
                lambda: SimpleNamespace(**{**vars(yesterday_tools()), "research_failed": True}), ["Grandma visited."])]
     replies = []
@@ -1643,7 +1701,7 @@ def test_the_cant_tell_notice_is_listed_before_the_caveat_with_its_help():
 def test_a_note_that_hedges_lists_only_with_the_notice_already_shown():
     hedge = ["I can't tell from the logs whether anything was off."]
     # The message hedged too: the note may.
-    reply = answer(COMPARED, HEDGED, yesterday_tools(), "2031-03-03", day_notes=hedge).published
+    reply = answer(COMPARED, HEDGED, yesterday_tools(), "2031-03-03", day_notes=["The day before had 9 breastfeeds.", *hedge]).published
     assert reply["rich_message"].endswith(f"- {hedge[0]}\n\n{ask_safety.CANT_ANSWER_LINE}\n\n{CAVEAT}")
     # Only the note hedges: the reply would need a notice and help the answer never had, so it's main's.
     reply = answer(COMPARED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03", day_notes=hedge).published
@@ -1714,7 +1772,7 @@ def test_hostile_answers_take_little_of_the_apps_own_time(text, monkeypatch):  #
         best = math.inf
         for _ in range(3):  # The best of three, so a busy machine doesn't decide it.
             spent[0], started = 0.0, time.perf_counter()
-            kept = ask_layout.kept_sentences(ask_layout.no_asides(text), [text[:400]], read["name"])
+            kept = ask_layout.kept_sentences(ask_layout.no_asides(text), [text[:400]], read)
             ask_layout.day_answer(read, set(), ask_layout.day_notes([text[:400]] * 8) or (), [text, *(kept or ())])
             ask_layout.laid_out(text, set())
             ask_layout.lays_out_day("How was her day?", read, text, ("Juniper", "Rowan"))
