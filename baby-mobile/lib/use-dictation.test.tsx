@@ -182,6 +182,41 @@ it("HIGH-1: with AI permission off when the chat opens, nothing kept is offered;
   expect(d.state).toMatchObject({ phase: "stopped", stopReason: "recovered", takes: [{ requestId: "r-juniper" }] });
 });
 
+it("Greptile: two kept recordings in one chat: once she's used the one offered the other is offered, each once, the cut-off warning once", async () => {
+  for (const [id, requestId, session] of [["s-one", "r-one", SESSION], ["s-two", "r-two", "5E5E5E5E-0000-4000-8000-000000000002"]]) {
+    const name = `part-${session}-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
+    recorder.files.add(name);
+    await saveSession(disk.fs, { v: 3, id, binding: binding("juniper"), started: Date.now(), takes: [{ requestId, name, seconds: 20, index: 0, continues: false }] });
+  }
+  disk.files.set(`${disk.fs.root}dictation/s-cut.json`, JSON.stringify({ v: 3, id: "s-cut", binding: binding("juniper"), started: Date.now(), lost: true, takes: [] }));
+  let passes = 0;
+  const list = disk.fs.list;
+  disk.fs.list = (uri) => { if (uri.endsWith("dictation/")) passes++; return list(uri); };
+  await show({ ...juniper, active: true });
+  expect(d.state).toMatchObject({ phase: "stopped", stopReason: "recovered", notice: "lost" });
+  const first = d.state.takes[0].requestId;
+  await act(async () => { d.dismiss(); await settle(); });
+  // She uses it: its words go into the box, and the other one is offered, the warning not told again.
+  await act(async () => { d.finish(false); await settle(); });
+  await act(async () => { await settle(); });
+  expect(deliver).toHaveBeenCalledOnce();
+  expect(d.state).toMatchObject({ phase: "stopped", stopReason: "recovered" });
+  expect(d.state.notice).toBeUndefined();
+  expect(d.state.takes[0].requestId).not.toBe(first);
+  // She discards that one: nothing more is offered, nothing asks again by itself, and neither comes back in this chat.
+  await act(async () => { d.discard(); await settle(); });
+  await act(async () => { await settle(); });
+  expect(d.state).toMatchObject({ phase: "idle", takes: [] });
+  const settled = passes;
+  await act(async () => { await settle(); });
+  expect(passes).toBe(settled);
+  await show({ ...kai, active: true });
+  await show({ ...juniper, active: true });
+  expect(d.state).toMatchObject({ phase: "idle", takes: [] });
+  expect(d.state.notice).toBeUndefined();
+  expect(deliver).toHaveBeenCalledOnce();
+});
+
 it("LOW: she leaves Ask while Send now is still working: back in the same chat, the words wait in the box, not sent", async () => {
   await show({ ...juniper, active: true });
   await act(async () => { await d.start(); });

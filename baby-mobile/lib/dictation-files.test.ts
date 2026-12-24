@@ -1024,6 +1024,21 @@ describe("Neon's re-check at 960c53281: a recording let go of is finished, its s
     await sweeping; await wiping;
     expect(m.sessions()).toEqual([]);
   });
+  it("model seed 186: that take-back refused by the phone is remembered: nothing from before the wipe is offered or told", async () => {
+    const m = memoryFs({ "dictation/s1.json": session("s1", [take("A", 0)], { recording: true }) }), a = audioFolder(part("A"));
+    const held = gate(), write = m.fs.write, remove = m.fs.remove;
+    m.fs.write = async (uri, text) => { await held.promise; return write(uri, text); };
+    const sweeping = sweep(m.fs, a.audio, now);
+    await settle(4);
+    const wiping = wipe(m.fs, a.audio);
+    await wiping;
+    // The wipe is done; the mark lands after it, and the phone won't delete one file.
+    m.fs.remove = async (uri) => { if (!uri.endsWith("/")) throw new Error("refused"); return remove(uri); };
+    held.open(); m.fs.write = write;
+    await sweeping;
+    const found = await recover(m.fs, a.audio, juniper, now);
+    expect(found).toMatchObject({ offer: null, lost: false });
+  });
   it("model seed 1518: a recording stopped before anything was kept leaves no session behind once the next one starts", async () => {
     const p = phone(), { screen: a } = p.screen();
     // Its start's save is slow to reach the index; the phone stops it before anything is kept.

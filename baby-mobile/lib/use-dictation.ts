@@ -90,7 +90,9 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
       const found = await recover(fs, audio, next.binding);
       if (!allowed()) return;
       if (found.unreadable || !free()) return again();
-      if (found.offer) next.adopt(found.offer, partUri);
+      // Taken: once she's done with it (idle again), the next pass offers the chat's next kept recording, if any. It
+      // never asks by itself: only idle coming back runs it, and a refused or empty offer doesn't ask again.
+      if (found.offer && next.adopt(found.offer, partUri)) again();
       if (found.lost) { next.notify("lost"); found.told?.forEach((id) => void forgetSession(fs, id).catch(() => undefined)); }
       if (owedLater) { if (free()) adoptOwed(next, partUri); else again(); }
     }).catch(() => undefined);

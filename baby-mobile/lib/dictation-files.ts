@@ -280,8 +280,9 @@ async function sweepNow(fs: DictationFs, audio: DictationAudioFiles, now: number
     orphans.forEach((file) => named.add(file.name));
     // Not written, and its parts would look like nobody's: nothing goes this time.
     try { await fs.write(at(fs, sessionsDir + name), JSON.stringify({ ...rest, takes, ...(recording ? { lost: true } : {}) })); } catch { return false; }
-    // Signed out or erased while that write was on its way (a wipe doesn't wait on the queue): taken back, as a save is.
-    if (startedWipes !== wipes) { await fs.remove(at(fs, sessionsDir + name)).catch(() => undefined); return false; }
+    // Signed out or erased while that write was on its way (a wipe doesn't wait on the queue): taken back, as a save is,
+    // and a delete the phone refuses is remembered.
+    if (startedWipes !== wipes) { await forget(fs, session.id); return false; }
   }
   // Everything this pass needed is written: only now does anything go.
   for (const name of gone) await fs.remove(at(fs, sessionsDir + name)).then(() => { unforgotten.delete(name.replace(/\.json$/, "")); }, () => undefined);

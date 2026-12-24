@@ -7,8 +7,9 @@
  * she starts, stops, resumes, rolls and moves on, Cancel then the mic again at once, each of the phone's answers to a
  * start, pause, resume, stop or discard coming steps late or reaching it behind later calls, and iOS ending the app,
  * after which a new run sweeps and recovers; index writes and deletes answered steps late, so saves, forgets and offers
- * interleave; an early upload holding a part so no delete or sweep takes it for a while; a start that fails; and an
- * offer refused because she had started recording, offered again once she's done. The
+ * interleave; an early upload holding a part so no delete or sweep takes it for a while; a start that fails; an
+ * offer refused because she had started recording, offered again once she's done; and, now and then after iOS ends the
+ * app, two recordings kept from an earlier run waiting in the chat she's in. The
  * screen around the controller is played in the app's own order (lib/use-dictation.ts): the next screen is made while
  * the last one is still letting go, she may tap the mic at once, and only then does it take over what that one owes.
  * Back in front, the screen's sync and app/_layout.tsx's sweep run side by side, and the sweep writes owed saves first.
@@ -18,7 +19,8 @@
  *  - no recording disappears unless she discarded it, it was delivered, wiped, AI permission went off, or iOS itself
  *    cleared a part; nor one only this run of the app knew (its index couldn't be written) when iOS ended the app;
  *  - after a sweep that could read the index, no audio file is left without an owner;
- *  - nothing is delivered twice, out of the order she spoke, or into another chat;
+ *  - nothing is delivered twice, out of the order she spoke, or into another chat, and at the end every recording kept
+ *    in her chat has come out, one at a time, each offered again only once she's used the one before;
  *  - nothing of a recording she discarded or used is ever on a screen, offered, or named by another recording's session,
  *    and no recording is on two screens, offered while on one, or named by two sessions. The one exception is iOS ending
  *    the app before the phone answered that recording's index delete: then it's still on the phone, and its own parts
@@ -102,11 +104,11 @@ function lockableIndex() {
     },
   };
   const sessions = () => [...files.values()].map((text) => JSON.parse(text) as SavedSession);
-  return { fs, state, sessions };
+  return { fs, state, sessions, files };
 }
 
 async function walk(seed: number, steps: number) {
-  const random = prng(seed), pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
+  const random = prng(seed), pair = prng(seed * 7919 + 11), pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
   /**
    * The phone's answers, each on its own: a screen's start, stop, pause, resume or discard may reach the phone only some
    * steps later, behind calls made after it (as Expo's tasks can), or reach it at once and answer late. Its own numbers,
@@ -184,7 +186,7 @@ async function walk(seed: number, steps: number) {
    * whose delete hasn't been done. */
   const unanswered = new Set<string>(), untold = new Map<string, string>();
   /** The hook offers again once the screen is idle, after an offer refused because she was busy (lib/use-dictation.ts). */
-  let retry: DictationController | null = null, relaunching: Promise<unknown> = Promise.resolve();
+  let earlier = 0, retry: DictationController | null = null, relaunching: Promise<unknown> = Promise.resolve();
   /** Parts she has and may get back: none of them may disappear unless something in the rule above says so. */
   const kept = new Set<string>();
   /** Parts iOS itself cleared: a screen still lists them, but they're never hers to keep again. */
@@ -314,7 +316,8 @@ async function walk(seed: number, steps: number) {
         if (over.has(name)) fail(`${name}, of a recording she let go of, offered again`);
         for (const one of run.screens) if (one !== made && isOpen(one) && one.state.takes.some((take) => take.name === name)) fail(`${name} offered while on another screen`);
       }
-      made.adopt(found.offer, uri);
+      // Taken: once she's done with it, the chat's next kept recording is offered (the hook asks again as idle comes back).
+      if (made.adopt(found.offer, uri)) retry = made;
     }
     if (found.lost) {
       if (!cutOff.has(key(made.binding))) fail(`${key(made.binding)} told a recording was cut off when none was`);
@@ -527,6 +530,12 @@ async function walk(seed: number, steps: number) {
       for (const screen of old.screens) for (const { name } of screen.state.takes) if (!named.has(name)) kept.delete(name);
       const native = old.recorder as unknown as { open: { name: string } | null };
       if (native.open) { unfinished.add(native.open.name); kept.delete(native.open.name); }
+      // Now and then two recordings kept from an earlier run wait in the chat she's in: offered one at a time, each once.
+      if (pair() < 0.2 && !index.state.locked) for (let one = 0; one < 2; one++) {
+        const id = `eeee0000-0000-4000-8000-${(++earlier).toString(16).padStart(12, "0")}`, name = `part-${id.toUpperCase()}-AAAAAAAA-AAAA-4AAA-8AAA-${earlier.toString(16).toUpperCase().padStart(12, "0")}.m4a`;
+        files.add(name); kept.add(name); whose.set(name, key(bindingFor(owner, place)));
+        index.files.set(`${index.fs.root}dictation/${id}.json`, JSON.stringify({ v: 3, id, binding: bindingFor(owner, place), started: Date.now(), takes: [{ requestId: `${id}-r`, name, seconds: 20, index: 0, continues: false }] }));
+      }
       resetDictationLine(); resetDictationFiles();
       const mine = run = launch(old.recorder.launch());
       // app/_layout.tsx sweeps as the screen mounts: before it, or beside it. The screen launch() made is Ask's: it
@@ -597,9 +606,15 @@ async function walk(seed: number, steps: number) {
   const until = async () => { for (let round = 0; round < 8; round++) { await vi.advanceTimersByTimeAsync(5000); await settle(4); } };
   await until();
   track(moveTo(owner, place, "keep")); await until();
-  track(run.screen.finish(false)); await until();
-  if (run.screen.state.phase === "failed") { run.screen.retry(); await until(); }
-  await deliverIfReady(); await until();
+  // Every recording kept in her chat comes out, one at a time as each is offered once she's used the one before.
+  for (let round = 0; round < 4; round++) {
+    if (round && (retry as DictationController | null) === run.screen && !run.screen.state.takes.length) { retry = null; track(offer(run.screen)); await until(); }
+    if (!run.screen.state.takes.length) break;
+    track(run.screen.finish(false)); await until();
+    if (run.screen.state.phase === "failed") { run.screen.retry(); await until(); }
+    await deliverIfReady(); await until();
+  }
+  for (const name of kept) if (whose.get(name) === key(run.screen.binding) && !delivered.has(name)) fail(`${name}, kept in her chat, never offered`);
   swept = false; track(launchSweep()); await until();
   check("the end", swept);
   track(run.screen.dispose("discard")); await until();
@@ -631,7 +646,10 @@ afterEach(() => { vi.useRealTimers(); });
  *  - once the phone's answers came late, at 100 steps: 688, a Cancel while the start hadn't reached the phone discarding
  *    the parts the recording before still had there, then a roll of the cancelled recording joining the next; 915, its
  *    stop stopping the next; 587, a part taken while a start that was then called off still hadn't answered
- *    (lib/dictation-files.test.ts).
+ *    (lib/dictation-files.test.ts);
+ *  - once a recording let go of finished its session, at 100 steps: 321, 512 and 761 (with 32, 33, 35, 74 and 189),
+ *    adopt() carrying a kept recording into the screen's session, so a part a discard left joined it (H1); 151, 172 and
+ *    185, the second of two kept recordings in one chat never offered once she'd used the first (Greptile).
  * `DICTATION_SEEDS=1000 DICTATION_STEPS=100` walks seeds 1–1000 at 100 steps, `DICTATION_FROM=n` starts after seed n, `DICTATION_ONLY=<seed>` walks one; `DICTATION_TRACE=1` prints each step and
  * `DICTATION_WATCH=<part name>` the step that deletes that part. A seed's part names depend on the walks run before it.
  */
@@ -639,7 +657,8 @@ const SEEDS: [number, number][] = process.env.DICTATION_ONLY ? [[Number(process.
   : process.env.DICTATION_SEEDS
   ? Array.from({ length: Number(process.env.DICTATION_SEEDS) }, (_, at) => [at + 1 + Number(process.env.DICTATION_FROM ?? 0), Number(process.env.DICTATION_STEPS ?? 60)])
   : [...Array.from({ length: 40 }, (_, at) => [at + 1, 60] as [number, number]), [74, 60], [273, 100], [590, 100], [688, 100],
-    [54, 100], [189, 100], [353, 100], [443, 100], [897, 100], [587, 100], [915, 100]];
+    [54, 100], [189, 100], [353, 100], [443, 100], [897, 100], [587, 100], [915, 100],
+    [321, 100], [512, 100], [761, 100], [151, 100], [172, 100], [185, 100]];
 it.each(SEEDS)("holds every invariant on seeded walk %i (%i steps)", async (seed, steps) => {
   await walk(seed, steps);
 }, 10_000);
