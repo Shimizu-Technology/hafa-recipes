@@ -910,7 +910,8 @@ async def test_a_day_the_model_names_is_listed_from_what_day_log_counted(baby_ap
     lines = ("Here's how Juniper's day went on November 4.\n\n"
              "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing in 1 breastfeed.\n"
              "- **Diapers**: 1 change, pee and poo.\n"
-             "- She had a 60 mL bottle, then a long cuddle.\n\n"
+             "- She had a 60 mL bottle, then a long cuddle.\n"
+             "- Nothing else was logged.\n\n"
              "This only reflects what’s logged in the app.")
     # Sleep is left out: this family never logged one. What isn't only totals is a bullet under the lines; the
     # model check reads the whole answer.

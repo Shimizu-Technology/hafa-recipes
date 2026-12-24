@@ -63,7 +63,7 @@ NUMBER_WORDS = {word: str(number) for number, word in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve".split())} | {"no": "0"}
 DIGITS = re.compile(rf"\b(?:{'|'.join(NUMBER_WORDS)})\b")
 CLOCK = r"[0-9]{1,2}(?::[0-9]{2})? ?[ap]\.?m\b\.?"
-LENGTH = r"(?:(?P<hours>[0-9]+) hours?)?(?:(?: and)? ?(?P<minutes>[0-9]+) minutes?)?(?<=[sre])\b"
+LENGTH = r"(?:(?P<hours>[0-9]{1,3}) hours?)?(?:(?: and)? ?(?P<minutes>[0-9]{1,4}) minutes?)?(?<=[sre])\b"
 URGENT = re.compile(r"\b(?i:maternity|labor and delivery|triage|hospitals?|(?:urgent|immediate|medical|emergency) (?:care|help|"
                     r"advice|attention|evaluation)|emergency|emergencies|ambulance|paramedics?|poison\w*|(?:hot|help)lines?|seek|"
                     r"right away|immediate(?:ly)?|urgent(?:ly)?|crisis|warning|danger\w*|serious|red flags?|evaluat\w+|"
@@ -76,6 +76,16 @@ OPENS_BACK = re.compile(r"(?:that|this|it|they|these|those|but|and|or|so(?! far)
                         r"(?:one|some|both|another|each|most|all|none)(?! (?:[a-z-]+ )?(?:bottle|feed|breastfeed|diaper|poo|spit-up|nap|sleep|note|entry)s?\b))\b", re.I)
 POINTS_BACK = re.compile(r"\b(?:it|them|they|such|above|either|these|those)\b(?! (?:entries|logs?|records|totals|notes?|observations|days)\b)|"
                          r"\b(?:this|that)\b(?= (?:to|if|when|with|at|today|change|was|is|were|may|might|could|can|would|means)\b| ?[.,;]|$)", re.I)
+# Any word the first bullet may use for something in the totals left out just before it takes those totals along.
+REFERS = re.compile(r"^(?:its|their)\b|\b(?:it|they|them|this|that|these|those|such|both|either|neither|others|same|half|[0-9]+ (?:were|was|had|of)|"
+                    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|each|some|most|all|none|another|other)(?! (?:of (?:the|her) )?(?:[a-z-]+ )?"
+                    r"(?:bottle|feed|breastfeed|diaper|poo|spit-up|nap|sleep|note|entry)s?\b))\b", re.I)
+# Another day or night, once the listed day's own names are taken out: after one, "no sleep" may be about that day.
+ELSEWHERE = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|yesterday|today|tonight|tomorrow|nights?|weekend|(?:last|this|next|past|other|the|every|each|first) (?:week|month|day|time)s?|days|"
+                       r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? [0-9]{1,2}|earlier|previous(?:ly)?|before|ago)\b|:$")
+KIND_NOUNS = {"feeding": re.compile(r"\b(?:bottles?|(?:breast)?feed(?:ing)?s?|nurs(?:ed|ing))\b", re.I), "diaper": re.compile(r"\b(?:diapers?|poos?|poops?|pees?)\b", re.I),
+              "spit_up": re.compile(r"\b(?:spit(?:s|ting)?[- ]ups?|vomit(?:s|ed|ing)?)\b", re.I), "sleep": re.compile(r"\b(?:sleeps?|naps?|slept|asleep)\b", re.I)}
+ROW_KINDS = {"Feeds": "feeding", "Diapers": "diaper", "Spit-up": "spit_up", "Sleep": "sleep"}
 KIND = re.compile(r"\b(?:bottles?|(?:breast)?feeds?|diapers?|poos?|spit-ups?|naps?|sleep)\b", re.I)  # "One bottle ... to finish it": not back.
 # Advice the model put before the totals stays there: it's never moved under them.
 CARE = re.compile(r"\b(?:call|contact|doctors?|dr|pa?ediatric\w*|nurses?|midwife|clinics?|checked|seen)\b", re.I)
@@ -86,7 +96,7 @@ MARKUP = re.compile(r"[`*_\u0300-\u036f\u2800\ue200-\ue2ff]")
 HIDDEN = re.compile(r"<|~~|&#?\w+;|app://|\]\(|https?://|\bwww\.|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
 ASIDE = re.compile(r"\[(?!S[0-9]+\])([^\[\]\n]*)\]")  # "[not a doctor instruction]": the app's grammar takes no brackets but refs.
 NOTE_MARK = re.compile(r"^(?:(?:[-+•–]|\*(?!\*)|(?:Step )?[0-9]{1,3}[.)])\s+)*(?:\*\*[^*\n]{1,40}?(?::\*\*|\*\*:)\s*)?")  # "- ", "1. ", "**Feeds**: "
-KIND_LABEL = re.compile(rf"\*\*(?:{'|'.join(LABELS)}|Feedings?|Bottles?|Diaper|Notes?|Other)(?:\*\*:|:\*\*)", re.I)
+KIND_LABEL = re.compile(rf"\*\*(?:{'|'.join(LABELS[:4])}|Notes?|Other)(?:\*\*:|:\*\*)", re.I)
 
 # Questions answered as they are today: one fact or time, a span of days, or how much to give.
 # "The last 24 hours", "the last day" and "last night" are summaries; "when was the last feed" is one fact.
@@ -94,6 +104,9 @@ ONE_FACT = re.compile(r"\b(?:how (?:many|much|long|often)|what times?|when|last(
                       r"first|weeks?|months?|days)\b", re.I)
 SPAN = re.compile(r"\b(\d+|two|three|four|six|eight|ten|twelve|twenty-four|few|couple(?: of)?) ?(?:hours?|hrs?|h)\b", re.I)
 NAMED_DAY = re.compile(r"\b(day before yesterday|yesterday|today)\b", re.I)
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+CALENDAR_DAY = re.compile(r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|"
+                          r"dec(?:ember)?)\.? ([0-9]{1,2})(?:st|nd|rd|th)?\b", re.I)
 GIVING = re.compile(r"\b(?:give|giving|feed (?:her|him|them)|take|taking|offer|dose\w*|dosage|should)\b", re.I)
 
 
@@ -245,10 +258,10 @@ def sleep_line(sleep, sleeping, ongoing, day, shows):
     return text[0].upper() + text[1:] + "."
 
 
-def spit_up_line(spit_ups):
+def spit_up_line(spit_ups, shows=False):
     """The app's spitUpCountsLine(), with commas."""
     if not spit_ups or not spit_ups.get("count"):
-        return None
+        return "Nothing logged." if shows and spit_ups else None
     vomits = spit_ups.get("vomits", 0)
     parts = [plural(spit_ups["count"] - vomits, "spit-up") if spit_ups["count"] > vomits else "",
              plural(vomits, "vomit") if vomits else "",
@@ -281,23 +294,29 @@ def latest_line(feed):
 
 
 def day_lines(read):
-    """The day as logged, one labeled line per kind. A kind this family never logs is left out."""
-    totals, kinds = read["totals"], read["kinds"]
+    """The day as logged, one labeled line per kind. A kind this family never logs is left out, and so is a day without
+    spit-ups, unless the answer mentions it (``mentioned``)."""
+    totals, kinds, said = read["totals"], read["kinds"], read.get("said", ())
     today = read["date"] == read["today"]
     ongoing = today or read["date"] == LAST_24H  # A sleep with no end is still going.
     day = date.fromisoformat(read["today"] if read["date"] == LAST_24H else read["date"])
 
     def shows(kind):
-        return kinds is None or kind in kinds
+        return kinds is None or kind in kinds or kind in said
 
     lines = [
         ("Feeds", feeds_line(totals.get("feeding", {}), shows("feeding"))),
         ("Diapers", diapers_line(totals.get("diapers", {}), shows("diaper"))),
-        ("Spit-up", spit_up_line(totals.get("spit_ups"))),
+        ("Spit-up", spit_up_line(totals.get("spit_ups"), "spit_up" in said)),
         ("Sleep", sleep_line(totals.get("sleep", {}), read["sleeping"], ongoing, day, shows("sleep"))),
         ("Latest", latest_line(read["latest"]) if today else None),
     ]
     return [(label, text) for label, text in lines if text]
+
+
+def mentioned(read, text):
+    """The read, with the kinds of care the answer mentions: "no spit-ups" gets a line of the app's own to say so."""
+    return {**read, "said": {kind for kind, noun in KIND_NOUNS.items() if noun.search(text)}}
 
 
 def day_lead(read):
@@ -449,60 +468,70 @@ def stated(read):
 
     feeds, bottles, breast, formula, milk = (count(feeding, key) for key in ("count", "bottle_count", "breast_count", "formula_count", "breast_milk_count"))
     contents = "formula" if bottles and formula == bottles else "(?:expressed )?breast milk" if bottles and milk == bottles else "bottles?"
-    held = rf"(?: (?:total |logged )?(?:of|in|from) (?:logged )?(?:{contents}|bottles?))?"
+    held = rf"(?: (?:total |logged )?(?:of|in|from|for) (?:logged )?(?:{contents}|bottles?))?"
     things = "(?: (?:diapers?|changes?|entries))?"
-    kinds = [(feeds, "feed(?:ing)?s?"), (bottles, rf"(?:{contents} )?(?:bottle[- ]feed(?:ing)?s?|bottles?|{'feeds?' if bottles == feeds else 'bottles?'}){held}"),
-             (breast, "breastfeed(?:ing)?s?(?: sessions?)?|nursing sessions?"), (count(diapers), "(?:diaper|nappy) (?:changes?|entries)|diapers?|nappies|changes?"),
-             (count(diapers, "pee"), f"(?:with )?(?:pees?|wet){things}"), (count(diapers, "poo"), f"(?:with )?(?:poos?|poops?|stools?|dirty){things}"),
-             (count(diapers, "dry"), f"dry{things}"), (count(spit_ups), "spit-ups?"), (count(spit_ups) - count(spit_ups, "vomits"), "spit-ups?"),
-             (count(spit_ups, "vomits"), "vomits?|vomiting"), (count(sleep, "sleeps"), "sleeps?(?: (?:sessions?|periods?|entries))?|naps?")]
+    kinds = [("Feeds", feeds, "feed(?:ing)?s?"),
+             ("Feeds", bottles, rf"(?:{contents} )?(?:bottle[- ]feed(?:ing)?s?|bottles?|{'feeds?' if bottles == feeds else 'bottles?'}){held}"),
+             ("Feeds", breast, "breastfeed(?:ing)?s?(?: sessions?)?|nursing sessions?"),
+             ("Diapers", count(diapers), "(?:diaper|nappy) (?:changes?|entries)|diapers?|nappies|changes?"),
+             ("Diapers", count(diapers, "pee"), f"(?:with )?(?:pees?|wet){things}"),
+             ("Diapers", count(diapers, "poo"), f"(?:with )?(?:poos?|poops?|stools?|dirty){things}"),
+             ("Diapers", count(diapers, "dry"), f"dry{things}"), ("Spit-up", count(spit_ups), "spit-ups?"),
+             ("Spit-up", count(spit_ups) - count(spit_ups, "vomits"), "spit-ups?"), ("Spit-up", count(spit_ups, "vomits"), "vomits?|vomiting"),
+             ("Sleep", count(sleep, "sleeps"), "sleeps?(?: (?:sessions?|periods?|entries))?|naps?")]
     if formula and milk:
-        kinds += [(formula, "formula(?: bottles?)?"), (milk, "breast milk(?: bottles?)?")]
-    empty = "|".join(nouns for number, nouns in kinds if not number)
-    facts = [(rf"\b0 (?:(?:logged|recorded) )?(?:{empty})\b(?:(?:,? or|,? and|,) (?:0 )?(?:{empty})\b)*", None)] if empty else []
+        kinds += [("Feeds", formula, "formula(?: bottles?)?"), ("Feeds", milk, "breast milk(?: bottles?)?")]
+    lines = {label for label, _ in day_lines(read)}  # "No sleep" is said only when there's a Sleep line to say it.
+    empty = "|".join(nouns for label, number, nouns in kinds if not number and label in lines)
+    slept, longest, nursed = [count(sleep, "total_minutes")], [count(sleep, "longest_minutes")], [count(feeding, "breast_minutes")]
+    hedge = r"(?:(?:for|lasting|at|was) )?(?:(?P<about>about|around|approximately|roughly|nearly) )?"
+    # A length counts only beside the word it measures: "3 bottles in 2 hours" isn't her 2 hours of sleep.
+    facts = [(rf"\blongest(?: logged)?(?: sleep)?(?: (?:stretch|session|period|nap|1))? {hedge}{LENGTH}", longest),
+             (rf"\b(?:slept|sleep (?:totaled|was)) {hedge}{LENGTH}(?: (?:of|in) (?:total |logged )?sleep)?", slept),
+             (rf"\b{hedge}{LENGTH} (?:(?:of|in) )?(?:total |logged )?sleep\b", slept),
+             (rf"\b{hedge}{LENGTH}(?= (?:over|across|in|from) [0-9]+ (?:logged )?(?:sleeps?|naps?)\b)", slept),
+             (rf"\bnursed {hedge}{LENGTH}", nursed),
+             (rf"\b(?:{breast} (?:logged )?)?breastfeeds?,? (?:were (?:logged|timed) )?(?:with )?{hedge}{LENGTH}(?: of (?:(?:logged|timed) )?(?:breastfeeding|nursing))?(?: (?:were )?(?:logged|timed|recorded))?", nursed),
+             (rf"\b{hedge}{LENGTH}(?: of)?(?: (?:logged|timed|recorded))? (?:breastfeeding|nursing)\b", nursed),
+             (rf"\b(?:total(?:ing|ed)|adding up to|(?:for|with) a total of) {hedge}{LENGTH}", slept + nursed)]
+    facts += [(rf"\b0 (?:(?:logged|recorded) )?(?:{empty})\b(?:(?:,? or|,? and|,) (?:0 )?(?:{empty})\b)*", None)] if empty else []
     if bottles and bottles == feeds:
         facts.append((rf"\ball (?:{contents} )?bottles?{held}\b", None))
-    facts += [(counted(number, nouns), None) for number, nouns in kinds if number]
+    facts += [(counted(number, nouns), None) for _, number, nouns in kinds if number]
     if count(diapers) == count(diapers, "pee") == count(diapers, "poo") == 1:
         facts.append((r"\b(?:with|as) (?:both )?pee and poo\b", None))
     if latest and latest.get("at"):
         side = latest.get("side") if latest.get("method") == "breast" else None
         what = "feed(?:ing)?|breastfeed" if latest.get("method") == "breast" else "feed(?:ing)?|bottle"
         of_it = [rf"at {re.escape(clock(latest['at']).lower())}", *([rf"(?:on )?(?:the |a )?{side}(?:[- ]side)?(?:[- ]breast)?(?: feed|(?: )?breastfeed(?:ing)?)?|breastfeed(?:ing)?|breast"] if side in ("left", "right") else [])]
-        if took := minutes(number(latest.get("duration_minutes"))):
+        if latest.get("state") != "unknown_end" and (took := minutes(number(latest.get("duration_minutes")))):
             of_it.append(rf"(?:for |lasting )?{took}")
         facts.insert(0, (rf"\blatest (?:logged )?(?:{what})\b(?:(?:,|:| was| is| as| a| on the| logged| recorded)* (?:{'|'.join(of_it)})\b)+", None))
     today = date.fromisoformat(read["today"])
     if read["sleeping"]:
         since = re.escape(clock(read["sleeping"][-1]).lower())
         facts += [(rf"\b(?:1|a) sleep(?: period| session)? (?:is|was) (?:still )?in progress\b(?:,? (?:at|logged from) {CLOCK}(?: today| on {f'{today:%B} {today.day}'.lower()})?)?", None),
-                  (rf"\b(?:still )?asleep(?: right)?(?: now)?(?:,? since {since})?(?!\w)", None)]
-    lengths = [value for value in (count(sleep, "total_minutes"), count(sleep, "longest_minutes")) if number(value)]
-    hedge = r"(?:(?:for|lasting|at|was) )?(?:(?P<about>about|around|approximately|roughly|nearly) )?"
-    facts += [(rf"\blongest(?: logged)?(?: sleep)?(?: (?:stretch|session|period|nap|1))? {hedge}{LENGTH}", lengths[1:]),
-              (rf"(?:\bslept |\bsleep (?:totaled |was ))?{hedge}\b{LENGTH}(?: (?:of|in) (?:total |logged )?sleep)?", lengths[:1]),
-              (rf"(?:\bnursed )?{hedge}\b{LENGTH}(?: of)?(?: (?:logged|timed|recorded))?(?: (?:breastfeeding|nursing))?", [count(feeding, "breast_minutes")]),
-              (rf"\b(?P<amount>[0-9][0-9,]*(?:\.[0-9]+)?) (?P<unit>ml|oz){held}\b", feeds_line(feeding, True))]
+                  (rf"\b(?:still )?asleep(?: right now| now)?,? since {since}(?!\w)", None)]
+    facts += [(rf"\b(?P<amount>[0-9][0-9,]*(?:\.[0-9]+)?) (?P<unit>ml|oz){held}\b", feeds_line(feeding, True))]
     days = [today, today - timedelta(days=1)] if rolling else [date.fromisoformat(read["date"])]
     dated = "|".join(rf"{day:%B} {day.day}(?:, {day.year})?".lower() for day in days)
     if rolling:
-        facts += [(rf"\b(?P<at>{CLOCK}) yesterday (?:to|through) (?P=at) today\b|\b(?:{dated}) at (?P<from>{CLOCK}) (?:to|through) (?:{dated}) at (?P=from)|\b(?P<since>{CLOCK}) on (?:{dated}) (?:to|through) (?P=since) on (?:{dated})", None),
+        facts += [(rf"\b(?P<at>{CLOCK}) yesterday (?:to|through) (?P=at) today\b|\b(?:{dated}) at (?P<from>{CLOCK}) (?:to|through) (?:{dated}) at (?P=from)|\b(?P<since>{CLOCK}) on (?:{dated}) (?:to|through) (?P=since) on (?:{dated})|(?:{dated}),? (?P<start>{CLOCK}) ?(?:to|through|[-–—]) ?(?:{dated}),? (?P=start)", None),
+                  (r"^this covers\b", None),
                   (r"\b(?:the )?(?:(?:last|past) (?:24 hours|day)|24 hours(?= from))\b", None)]
     else:
         named = {today: "|today", today - timedelta(days=1): "|yesterday"}.get(days[0], "")
         facts.append((rf"\b(?:(?:{days[0]:%A},? )?(?:{dated})|{days[0]:%A}{named})\b(?:'s)?".lower(), None))
     facts.append((r"\b(?:in all|altogether|overall|adding up|that day)\b|^it (?:also )?logged\b", None))
-    return [(re.compile(pattern), values) for pattern, values in facts], JOINING | {word for part in plain_words(read["name"]) for word in (part, f"{part}'s")}
+    return [(re.compile(pattern), values) for pattern, values in facts], name_of(read["name"])
 
 
-def only_totals(sentence, listed, label=None):
-    """Whether a sentence only states what the app's own lines do."""
-    facts, joining = listed
-    if REF.search(sentence) or TO_DO.match(sentence):
-        return False
-    said = human_numbers(sentence).lower().replace("’", "'")
+def left_over(sentence, listed, label=None):
+    """A sentence without what the app's own lines state."""
+    facts, name = listed
+    said = human_numbers(name.sub(" ", sentence)).lower().replace("’", "'")
     if label:  # "**Spit-up**: None logged."
-        said = re.sub(r"^(?:none|nothing)\b", f"0 {label}", said)
+        said = re.sub(r"^([0-9]+) (?=(?:logged|recorded)\b)", rf"\1 {label} ", re.sub(r"^(?:none|nothing)\b", f"0 {label}", said))
     said = DIGITS.sub(lambda word: NUMBER_WORDS[word[0]], said)
 
     def taken(values):
@@ -519,7 +548,14 @@ def only_totals(sentence, listed, label=None):
 
     for pattern, values in facts:
         said = pattern.sub(taken(values), said)
-    return all(word in joining for word in re.findall(r"[^\W_]+(?:'[^\W_]+)*", said))
+    return said
+
+
+def only_totals(sentence, listed, label=None):
+    """Whether a sentence only states what the app's own lines do."""
+    if REF.search(sentence) or TO_DO.match(sentence):
+        return False
+    return all(word in JOINING for word in re.findall(r"[^\W_]+(?:'[^\W_]+)*", left_over(sentence, listed, label)))
 
 
 def points_back(sentence):
@@ -528,54 +564,60 @@ def points_back(sentence):
     return not THESE_LOGS.match(sentence) and bool(OPENS_BACK.match(sentence) or CONTINUES.match(sentence) or found and not KIND.search(sentence[:found.start()]))
 
 
-def without_totals(sentence, listed):
-    """A sentence without its clauses between semicolons that give only totals: "9 breastfeeds, all on the right; 7
-    diapers; 6 sleeps." keeps the first. One that points at another clause keeps them all."""
-    clauses = sentence.split("; ")
-    kept = [clause for clause in clauses if not only_totals(clause, listed)]
-    if not 0 < len(kept) < len(clauses) or REF.search(sentence) or any(map(points_back, kept)):
-        return sentence
-    text = "; ".join(kept).removeprefix("and ")
-    return text[0].upper() + text[1:] + ("" if text[-1] in ".!?\"”’)" else ".")
+def refers(sentence):
+    """Whether a sentence may be about something in the totals just before it, not something it names itself: "her 6:10
+    AM bottle ... to finish it", "2 spit-ups, and the second one", "a small one", "one note says ..., and another"."""
+    def its_own(found):
+        word, before, after = found[0].lower(), sentence[:found.start()], sentence[found.end():]
+        return (word in {"it", "them"} and re.match(r" ?[.,;!?)]|$", after) and KIND.search(before)
+                or word == "one" and re.search(r"\b(?:first|second|third|last|other|an? [a-z-]+) $", before) and KIND.search(before)
+                or word == "another" and re.search(r"\bnotes?\b", before))
+
+    return not THESE_LOGS.match(sentence) and not all(map(its_own, REFERS.finditer(sentence)))
 
 
-def plain_words(text):
-    return {re.sub(r"'s$", "", word) for word in re.findall(r"[^\W]+(?:['.][^\W]+)*", text.lower().replace("’", "'"))}
+def name_of(name):
+    """The child's name as it's written, never the plain word: "May had 8 bottles", not "she may have"."""
+    words = "|".join(re.escape(word[0].upper() + word[1:]) for word in re.findall(r"[^\W_]+", name))
+    return re.compile(rf"\b(?:{words})\b(?:['’]s\b)?") if words else re.compile(r"(?!)")
 
 
 def rest_of_answer(text, read):
-    """The model's answer as bullets, in its own words and order, without the sentences the app's lines already say.
+    """The model's answer as bullets, in its own words and order, without the sentences that give only the totals the
+    app's lines give. One the next sentence may be about stays, and so does every sentence after another day is named.
     None when it should show whole: urgent advice comes first, not under the totals, and a long answer isn't a list."""
-    said = []  # Each sentence, and the label of its row when it isn't the first there: "**Diapers**: 5 changes. One was green."
-    for row in filter(None, map(str.strip, text.split("\n"))):
-        label = next((label for label in LABELS[:4] if f"**{label}" in NOTE_MARK.match(row)[0]), None)
-        said += [(sentence, label, bool(index)) for index, sentence in enumerate(sentences(words_of(row))) if not is_caveat(sentence)]
-    if len(said) > SENTENCE_LIMIT or any(len(sentence) > SENTENCE_CHARS or URGENT.search(sentence) for sentence, *_ in said):
-        return None
     if "[" in REF.sub("", text):
         return None  # A bracket that isn't a source's, even now: the app's grammar can't take it.
-    listed = stated(read)
-    totals = [only_totals(sentence, listed, label and label.lower().removesuffix("s") + ("s" if label != "Sleep" else "")) for sentence, label, _ in said]
-    first = next((index for index, (sentence, *_) in enumerate(said) if any(only_totals(clause, listed) for clause in sentence.split("; "))), len(said))
-    if any(CARE.search(sentence) for sentence, *_ in said[:first]):
-        return None
-    leans = [points_back(sentence) or bool(label and later and not KIND.search(sentence)) for sentence, label, later in said]
-    rest, before = [], None  # The sentence just left out.
-    for index, (sentence, label, _) in enumerate(said):
-        if totals[index]:
-            before = sentence
-            continue
-        if not (index + 1 < len(said) and leans[index + 1]):
-            sentence = without_totals(sentence, listed)
-        if before and leans[index]:
-            rest.append([before, sentence])
-        elif rest and not before and (leans[index] and (label or not POINTS_BACK.search(sentence) or OPENS_BACK.match(sentence))
-                                      or rest[-1][-1].endswith(":") or CONDITION_ONLY.match(rest[-1][-1])):
-            rest[-1].append(sentence)
+    listed, parts, count = stated(read), [], 0  # Each sentence, and each row the model labeled as the app does, whole.
+    for row in filter(None, map(str.strip, text.split("\n"))):
+        label = next((label for label in LABELS[:4] if f"**{label}" in NOTE_MARK.match(row)[0]), None)
+        words = [sentence for sentence in sentences(words_of(row)) if not is_caveat(sentence)]
+        count += len(words)
+        if count > SENTENCE_LIMIT or any(len(sentence) > SENTENCE_CHARS or URGENT.search(sentence) for sentence in words):
+            return None
+        if label and words:
+            noun = label.lower().removesuffix("s") + ("s" if label != "Sleep" else "")  # "**Spit-up**: None logged."
+            totals = [only_totals(sentence, listed, noun) for sentence in words]
+            opens = totals.index(False) if False in totals else 0  # The totals its other sentences follow.
+            kept = " ".join(words[0 if opens and refers(words[opens]) else opens:])
+            parts.append((kept if KIND_NOUNS[ROW_KINDS[label]].search(kept) else f"{label} - {kept}", all(totals), True))
         else:
-            rest.append([sentence])
-        if label and not KIND.search(" ".join(rest[-1])):
-            rest[-1].insert(0, f"{label}:")
+            parts += [(sentence, only_totals(sentence, listed), False) for sentence in words]
+    first = next((index for index, (words, totals, _) in enumerate(parts) if totals or any(only_totals(clause, listed) for clause in words.split("; "))), len(parts))
+    if any(CARE.search(words) for words, *_ in parts[:first]):
+        return None
+    rest, this_day, before = [], True, None  # The part just left out.
+    for words, totals, labeled in parts:
+        if totals and this_day:
+            before = words
+            continue
+        this_day = this_day and not ELSEWHERE.search(left_over(words, listed))
+        if before and not labeled and refers(words):
+            rest.append([before, words])
+        elif rest and not before and not labeled and (points_back(words) or rest[-1][-1].endswith(":") or CONDITION_ONLY.match(rest[-1][-1])):
+            rest[-1].append(words)
+        else:
+            rest.append([words])
         before = None
     bullets = list(dict.fromkeys(note(" ".join(together)) for together in rest))
     return None if len(bullets) > REST_LIMIT or any(len(bullet) > REST_CHARS for bullet in bullets) else bullets
@@ -642,13 +684,14 @@ def name_words(text):
 
 
 def asked_period(question, read):
-    """Whether the day read is the one the question names, when it names one: "24 hours", "yesterday" or "today"."""
+    """Whether the day read is the one the question names, when it names one: "24 hours", "yesterday", "today" or "March 3"."""
     if span := SPAN.search(question):
         return read["date"] == LAST_24H and span[1].lower() in {"24", "twenty-four"}
     today = date.fromisoformat(read["today"])
     back = {"today": 0, "yesterday": 1, "day before yesterday": 2}
-    named = {(today - timedelta(days=back[found.lower()])).isoformat() for found in NAMED_DAY.findall(question)}
-    return not named or read["date"] in named  # With two named, the lead says which is listed.
+    named = {(today - timedelta(days=back[found.lower()])).isoformat()[5:] for found in NAMED_DAY.findall(question)}
+    named |= {f"{MONTHS.index(month[:3].lower()) + 1:02d}-{int(day):02d}" for month, day in CALENDAR_DAY.findall(question)}
+    return not named or read["date"][5:] in named  # With two named, the lead says which is listed.
 
 
 def lays_out_day(question, read, text="", child_names=()):

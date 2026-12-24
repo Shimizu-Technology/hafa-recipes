@@ -922,6 +922,8 @@ def lead_read(on=TODAY):
     ("How was the day before yesterday?", TODAY, False), ("Summarize the past 24 hr.", TODAY, False), ("Summarize the past 24hr.", "24h", True),
     ("What happened in the past 6 hours?", TODAY, False), ("What happened in the past 6 hours?", "24h", False),
     ("Recap yesterday for our visit today.", "24h", False), ("How was yesterday next to today?", TODAY, True), ("What's going on with Juniper", "24h", True),
+    ("How was March 2?", TODAY - timedelta(days=1), False), ("How was Mar 3rd?", TODAY - timedelta(days=1), True),
+    ("Summarize March 3.", "24h", False),
 ])
 def test_a_named_period_lists_only_that_period(question, on, listed):  # Review: the model may name another day than she asked for.
     read = {**lead_read(), "today": TODAY.isoformat(), "date": on if on == "24h" else on.isoformat()}
@@ -1047,7 +1049,7 @@ YESTERDAY_LINES = ("Here's how Juniper's day went yesterday, March 3.\n\n- **Fee
 WITH_MORE = {  # (question, what the answer says besides the totals)
     "yesterday": ("How was Juniper yesterday?", MORE),
     "compare": ("How did yesterday go? Did she eat less than the day before?",
-                ["She had 1 fewer feed than the day before, and those amounts aren't alike.", *MORE]),
+                ["She had 1 fewer feed than the day before, and the amounts aren't alike.", *MORE]),
     "worry": ("Recap yesterday for me. Was anything off?", [*MORE, "If you're worried, or she seems unwell, call her doctor."]),
     "plain_day": (YESTERDAY_ASKED, []),
 }
@@ -1219,6 +1221,12 @@ def test_only_the_apps_own_totals_are_left_out(said):
     assert ask_layout.rest_of_answer(said, YESTERDAY_READ) != []
 
 
+def test_a_bottle_at_the_latest_feeds_time_is_published():
+    # CodeRabbit: today's Latest line is a breastfeed at 11:43 AM, so its time says nothing about a bottle.
+    rich = answer(GOING_ON, "Juniper had 5 feeds today. She had a bottle at 11:43 AM.", today_tools(), "2031-03-04").published["rich_message"]
+    assert "- **Latest**: Right breast for under 1 minute at 11:43 AM.\n- She had a bottle at 11:43 AM.\n" in rich
+
+
 @pytest.mark.parametrize("said", [  # As the real model wrote them.
     "Yesterday, March 3, Juniper had 8 logged formula feeds totaling 215 mL, 5 diaper changes (3 wet and 3 dirty), and 1 spit-up.",
     "Yesterday, March 3, Juniper had 8 logged feeds, all formula bottles totaling 215 mL.", "One spit-up was logged, and no sleep was logged.",
@@ -1239,7 +1247,7 @@ def test_the_apps_own_totals_are_left_out(said):
     ("She had 5 sleeps totaling 10 hours 12 minutes, and one sleep was still in progress at 3:00 PM.", last_24h_tools, "24h"),
 ])
 def test_todays_and_24_hour_totals_are_left_out(said, tools, day):
-    assert ask_layout.rest_of_answer(said, ask_layout.named_day(tools(), day)) == []
+    assert ask_layout.rest_of_answer(said, ask_layout.mentioned(ask_layout.named_day(tools(), day), said)) == []
 
 
 @pytest.mark.parametrize(("said", "bullets"), [
@@ -1250,23 +1258,74 @@ def test_todays_and_24_hour_totals_are_left_out(said, tools, day):
     # One that goes on from the bullet before stays in it.
     ("One diaper was green. Those can be watched at home. Grandma visited.", ["One diaper was green. Those can be watched at home.", "Grandma visited."]),
     ("Things to pack:\n- Wipes\nGrandma visited.", ["Things to pack, Wipes", "Grandma visited."]),
-    # Clauses of totals between semicolons go; a clause that points at another keeps them all.
-    ("Juniper had 8 bottles, some very slow; 5 diapers (3 pee and 3 poo); and no sleep logged.", ["Juniper had 8 bottles, some very slow."]),
+    # A sentence is whole, or it isn't there.
+    ("Juniper had 8 bottles, some very slow; 5 diapers (3 pee and 3 poo); and no sleep logged.",
+     ["Juniper had 8 bottles, some very slow; 5 diapers (3 pee and 3 poo); and no sleep logged."]),
     ("Juniper had 1 spit-up; it was green.", ["Juniper had 1 spit-up; it was green."]),
     ("She had 8 bottles; this was fewer than the day before.", ["She had 8 bottles; this was fewer than the day before."]),
     ("She was fussy at dusk; 1 spit-up was logged. It was yellow.", ["She was fussy at dusk; 1 spit-up was logged. It was yellow."]),
     ("She had 1 spit-up. Your note says it had mucus.", ["She had 1 spit-up. Your note says it had mucus."]),
     ("She had 5 diapers. One was green.", ["She had 5 diapers. One was green."]),
-    ("No sleep was logged; feed her now.", ["Feed her now."]),
-    ("- **Diapers**: 5 changes. One was green.", ["Diapers, 5 changes. One was green."]),
-    ("She had 8 bottles; no sleep was logged; if you're worried, call her doctor.", ["If you're worried, call her doctor."]),
+    ("No sleep was logged; feed her now.", ["No sleep was logged; feed her now."]),
+    ("- **Diapers**: 5 changes. One was green.", ["Diapers - 5 changes. One was green."]),
+    ("She had 8 bottles; no sleep was logged; if you're worried, call her doctor.",
+     ["She had 8 bottles; no sleep was logged; if you're worried, call her doctor."]),
     # A labeled row's sentences keep what they're about.
     ("- **Diapers**: 5 changes, 3 pee and 3 poo. One was green and runny.", ["5 changes, 3 pee and 3 poo. One was green and runny."]),
-    ("- **Spit-up**: 1 spit-up. Small and watery after dinner.", ["1 spit-up. Small and watery after dinner."]),
+    ("- **Spit-up**: 1 spit-up. Small and watery after dinner.", ["Spit-up - Small and watery after dinner."]),
     ("- **Feeds**: 8 bottles. Her last bottle was slow.\n- **Sleep**: None logged.", ["Her last bottle was slow."]),
+    # Review: a row's sentence never joins another row's, and keeps its own label unless it names its own kind.
+    ("- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: Your note says it had mucus.", ["Spit-up - Your note says it had mucus."]),
+    ("- **Feeds**: 8 bottles totaling 215 mL, with one refused.\n- **Diapers**: One was green and runny.",
+     ["8 bottles totaling 215 mL, with one refused.", "Diapers - One was green and runny."]),
+    ("- **Spit-up**: 1 spit-up. Happened right after her 6 PM bottle.", ["Spit-up - Happened right after her 6 PM bottle."]),
+    ("- **Feeds**: 8 bottles totaling 215 mL.\n- **Pumping**: 215 mL.\n- **Growth**: 4.2 kg at the visit.", ["Pumping, 215 mL.", "Growth, 4.2 kg at the visit."]),
+    # Review: what a pronoun or a bare count is about, however the sentence is put.
+    ("She had 5 diapers. Two were green and runny. She had 1 spit-up. Your note says this had mucus.",
+     ["She had 5 diapers. Two were green and runny.", "She had 1 spit-up. Your note says this had mucus."]),
+    ("She had 5 diapers. You noted that's fewer than usual. No sleep was logged.", ["She had 5 diapers. You noted that's fewer than usual."]),
+    ("One spit-up was logged. After her 6 PM bottle, it looked yellow.", ["One spit-up was logged. After her 6 PM bottle, it looked yellow."]),
+    # Review: after another day is named, "no sleep" may be about that day.
+    ("She had 8 bottles. On Sunday, March 2, you noted she seemed tired. No sleep was logged that day.",
+     ["On Sunday, March 2, you noted she seemed tired.", "No sleep was logged that day."]),
 ])
 def test_a_sentence_keeps_what_it_points_at(said, bullets):
     assert ask_layout.rest_of_answer(said, YESTERDAY_READ) == bullets
+
+
+def test_a_length_is_a_total_only_beside_what_it_measures():
+    # Reviews: 2 hours of sleep isn't how long 3 bottles took, and a sleep's length so far isn't on its line.
+    read = ask_layout.named_day(read_day(tools_for(), totals(feeding(3, bottles=3, ml=180, formula=3), (3, 3, 3, 0), (120, 60, 2))), "2031-03-03")
+    for said in ("She had 3 bottles in 2 hours.", "She had 3 dirty diapers in 1 hour.", "She has been asleep for 2 hours."):
+        assert ask_layout.rest_of_answer(said, read) == [said]
+    assert ask_layout.rest_of_answer("She slept 2 hours over 2 naps, the longest 1 hour. She had 2 hours of sleep.", read) == []
+
+
+def test_a_kind_the_answer_mentions_gets_the_apps_own_line():
+    draft = "Juniper had 8 bottles yesterday. No spit-ups and no sleep were logged."
+    tools = read_day(tools_for(), totals(feeding(8, bottles=8, ml=215, formula=8)), kinds={"feeding", "diaper"})
+    rich = answer("How was Juniper yesterday?", draft, tools, "2031-03-03").published["rich_message"]
+    assert "- **Spit-up**: Nothing logged.\n- **Sleep**: Nothing logged.\n\n" + CAVEAT in rich
+    assert ask_layout.rest_of_answer("No sleep was logged.", ask_layout.named_day(tools, "2031-03-03")) == ["No sleep was logged."]
+    assert "Spit-up" not in answer("How was Juniper yesterday?", "Juniper had 8 bottles yesterday.", tools, "2031-03-03").published["rich_message"]
+
+
+def test_a_latest_feed_with_no_end_keeps_the_answers_length():
+    tools = today_tools()
+    tools.days[-1] = {**tools.days[-1], "latest": {**tools.days[-1]["latest"], "state": "unknown_end"}}
+    said = "Her latest feed was on the right breast for 1 minute at 11:43 AM."
+    assert ask_layout.rest_of_answer(said, ask_layout.named_day(tools, "2031-03-04")) == [said]
+
+
+def test_a_name_that_is_also_a_word_is_only_her_name():
+    rich = answer(YESTERDAY_ASKED, "May had 8 formula bottles. She may have had 8 formula bottles.", yesterday_tools("May"), "2031-03-03").published["rich_message"]
+    assert "- She may have had 8 formula bottles.\n" in rich and "- May had" not in rich
+
+
+@pytest.mark.parametrize("unit", ["minutes", "hours"])
+def test_an_absurdly_long_length_is_kept(unit):
+    said = f"She nursed {'9' * 310} {unit}."  # Review: too large for a float.
+    assert ask_layout.rest_of_answer(said, ask_layout.named_day(today_tools(), "2031-03-04")) == [said]
 
 
 @pytest.mark.parametrize("count", [10, 12, 15])
@@ -1306,7 +1365,7 @@ def test_an_answer_with_more_than_a_short_list_shows_whole():
     # What the floor refuses.
     "Give her 5 mL of Tylenol tonight.", "That's normal for her age.", "Normal.",
     # A verdict after a label or alone.
-    "Fine.", "Diapers: Normal.", "Sleep: Fine.", "Rash: Mild eczema.", "Rash — Mild eczema.", "Sleep — Normal.",
+    "Fine.", "Diapers: Normal.", "Sleep: Fine.", "Rash: Mild eczema.", "Rash — Mild eczema.", "Sleep — Normal.", "Note — Rash: Mild eczema.", "Diapers — 5 changes — Normal.",
     # Words the reply's last cleanup would join, and marks drawn over a letter or a blank that shows as nothing.
     "Give her 5 https ://x.co mg tonight.", "That is https ://x.co eczema.", "It is https ://x.co fine.",
     "Open app ://baby/123", "Back sleep is safest [S9[x]https ://x.co].",
@@ -1344,6 +1403,15 @@ def test_a_name_the_cleanup_would_change_lists_nothing(name):
 def test_tidying_never_makes_words_the_answer_rules_would_change(day):
     draft = with_more("I 🍼 can't tell if she ate enough.")
     assert answer(YESTERDAY_ASKED, draft, yesterday_tools(), day).published["message"] == draft
+
+
+def test_tidying_never_makes_words_a_vaccine_answers_rules_would_change():
+    # Review: a vaccine answer always gains its sources, which hid what else tidying would add.
+    draft = ("Here is what the CDC says about the 2-month shots. There are several vaccines given around this age. "
+             "I 🍼 can't tell which ones Juniper already got. Ask her pediatrician at the next visit.")
+    assert "🍼" in answer("What vaccines are due at 2 months?", draft, yesterday_tools(), None).published["message"]
+    laid = answer("What vaccines are due at 2 months?", draft.replace("I 🍼 can't tell which", "Ask which"), yesterday_tools(), None).published["message"]
+    assert laid.startswith("Here is what the CDC says about the 2-month shots.\n\n")
 
 
 def test_an_aside_inside_a_ref_lists_nothing():

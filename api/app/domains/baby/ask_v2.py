@@ -427,16 +427,16 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
             return replaced_answer(refusal, records, citations)
     refs = {source["ref"] for source in sources}
 
-    def passes(text, notices=(), kind=None):
-        """The code-enforced answer rules leave these words as they are, but for adding notices already shown."""
+    def rules_add(text):
+        """What the code-enforced answer rules add to these words: help kind, notices and sources. None: they replace them."""
         checked_text, checked_kind, extra = answer_checks(
             question, result.model_copy(update={"message": text}), child_names=names, feeding_evidence=feeding_evidence,
             prepared=prepared)
-        added = checked_text[len(text):].split("\n\n")[1:] if checked_text.startswith(f"{text}\n\n") else []
-        return (not extra and checked_kind in (None, kind) and set(added) <= set(notices)
-                and checked_text == "\n\n".join([text, *added]))
+        if checked_text != text and not checked_text.startswith(f"{text}\n\n"):
+            return None
+        return {checked_kind} - {None}, set(checked_text[len(text):].split("\n\n")[1:]), {item["url"] for item in extra}
 
-    arranged = arrange(question, checked, message, layout, result, tools, refs, help_kind, floor, passes,
+    arranged = arrange(question, checked, message, layout, result, tools, refs, help_kind, floor, rules_add,
                        lambda text: settled_links(normalize_text(text), shown))
     if arranged:
         message, rich_text, body = arranged
@@ -461,7 +461,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     return reply
 
 
-def arrange(question, checked, message, layout, result, tools, refs, help_kind, floor, passes, settle):
+def arrange(question, checked, message, layout, result, tools, refs, help_kind, floor, rules_add, settle):
     """The checked words laid out: (message, rich text or None, what the model check reads), or None as they are.
 
     A day the model named is listed from the app's own totals for that child, with the rest of its answer under them.
@@ -493,22 +493,27 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
     # A child with no kind of care ever logged has no lines: the model's answer says so.
     rest = None
     if read and ask_layout.day_lines(read) and notices is not None and ask_layout.lays_out_day(question, read, text, names):
+        read = ask_layout.mentioned(read, text)
         rest = ask_layout.rest_of_answer(ask_layout.no_brackets(text), read)
     if rest is not None:
         plain, rich_text, words = ask_layout.day_answer(read, refs, rest, notices)
         # Read as published, so nothing the bullets or her name became along the way is missed: no ref this answer has no
         # source for, no name of her other child, no link and no mark inside a word.
         if not (set(ask_layout.REF.findall(plain)) - refs or not ask_layout.lays_out_day(question, read, f"{text}\n{words[0]}", names)
-                or ask_layout.HIDDEN.search(words[0]) or ask_layout.MARKUP.search(words[0]) or not passes(words[0], notices, help_kind)
+                or ask_layout.HIDDEN.search(words[0]) or ask_layout.MARKUP.search(words[0]) or not within(rules_add(words[0]), ({help_kind}, set(notices), set()))
                 or refused(words, plain, rich_text, settle, floor, listed=True)):
             return plain, rich_text, plain  # The notices are in place.
     if laid := ask_layout.laid_out(text, refs):
         plain, rich_text, marked = laid
-        shown = suffix.split("\n\n")
-        # Tidying may not make words the answer rules would add a notice to: "I 🍼 can't tell".
-        if (passes(plain, shown, help_kind) or not passes(text, shown, help_kind)) and not refused((plain, marked), plain, rich_text, settle, floor):
+        # Tidying may not make words the answer rules would add anything more to: "I 🍼 can't tell".
+        if within(rules_add(plain), rules_add(checked)) and not refused((plain, marked), plain, rich_text, settle, floor):
             return plain + suffix, rich_text and rich_text + suffix, plain
     return None
+
+
+def within(added, allowed):
+    """Whether the answer rules leave these words as they are, but for what they already add."""
+    return added is not None and allowed is not None and all(new <= old for new, old in zip(added, allowed, strict=True))
 
 
 def refused(words, plain, rich_text, settle, floor, listed=False):
@@ -519,7 +524,7 @@ def refused(words, plain, rich_text, settle, floor, listed=False):
     bullets = [(label[1] if (label := ask_layout.LABEL_MARKUP.match(row[2:])) else listed and "Note", row[2 + (label.end() if label else 0):])
                for row in words[1].split("\n") if row.startswith("- ")]
     if listed:  # "Sleep: Fine." in a bullet is a verdict on sleep, however its label is written.
-        bullets += [("Note", tail[1]) for _, body in bullets if len(tail := re.split(r"(?:[:,]| -) +", body, maxsplit=1)) == 2]
+        bullets += [("Note", tail) for _, body in bullets for tail in re.split(r"(?:[:,]| -) +", body)[1:]]
     # Every published word, and with the day listed the whole reply too: a bullet beside the app's lines is read with them.
     every = (*words, *((plain, rich_text) if listed else ()))
     views = dict.fromkeys(view for shown in every if shown for view in (shown, " ".join(shown.split())))
