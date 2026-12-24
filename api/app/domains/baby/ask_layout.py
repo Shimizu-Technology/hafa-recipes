@@ -33,24 +33,16 @@ CONTINUES = re.compile(
 )
 CONDITION_ONLY = re.compile(r"^(?:If|When|Whenever|Unless|Should|In case)\b[^,]*$")
 THEN = re.compile(r"^Then\b")  # A next step joins one step before it, so a list of steps still breaks up.
-# "It smelled sour." "That's 2 fewer than Monday." Each keeps the sentence it points back to.
-POINTS_BACK = re.compile(r"^(?:This|That|These|Those|It|They|Which|(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|"
-                         r"Eleven|Twelve|None|All|Both|Most|Some|Each|Half|[0-9]+) of (?:them|those|these))\b")
-# "These are just the entries in the app": it points at the logs, which the app's lines now are.
-ABOUT_THE_LOGS = re.compile(r"^(?:These|Those|They|This|That|It)(?:'s|’s| are| is| were| was)? (?:just |only |all )*"
-                            r"(?:the |what(?:'s|’s| is| was)? )?(?:entries|logs?|logged)\b")
-# A unit naming a day: another day than the listed one starts talk of that day.
-DAY_NAMED = re.compile(r"\b(?:today|tonight|yesterday|tomorrow|last night|this (?:morning|afternoon|evening)|"
-                       r"the (?:day|night) (?:before|after)|the (?:previous|next|other) day|(?:last|past) (?:24 hours|day)|"
-                       r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:january|february|march|april|may|june|july|august|"
-                       r"september|october|november|december)(?: [0-9]{1,2}(?:st|nd|rd|th)?)?|[0-9]{1,2}/[0-9]{1,2})\b")
+# The first kept unit stands alone only when it opens like this; otherwise the last repeat before it comes back.
+STANDS_ALONE = re.compile(r"^(?:(?:She|He|Her|His|Your|There|Overall)\b|No |(?:These|Those|They|This|That|It)(?:'s|’s| are|"
+                          r" is| were| was)? (?:just |only |all )*(?:the |what(?:'s|’s| is| was)? )?(?:entries|logs?|logged)\b)")
 
 # A model sentence is left out only when all of it reads as plain facts about the listed day, each equal to the
 # app's own total. Anything else in it, a word, a number word, a range, a date or a bare hour, keeps it.
 TOKEN = re.compile(r"[0-9]+(?:\.[0-9]+)?(?::[0-9]{2})?|[a-z]+(?:-[a-z]+)*|'[a-z]+|\S")
 COUNT = re.compile(r"[1-9][0-9]*")
 DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?")
-CLOCK = re.compile(r"([0-9]{1,2}):([0-9]{2}) ([ap])m")
+CLOCK = re.compile(r"(1[0-2]|[1-9]):([0-5][0-9]) ([ap])m")
 # What a count counts, by the total that counts it; a phrase's last word may be plural.
 NOUNS = {(*phrase[:-1], last): key for key, phrases in {
     ("feeding", "count"): "feed|feeding", ("feeding", "bottle_count"): "bottle",
@@ -81,9 +73,10 @@ BOTTLES = {("feeding", name) for name in ("count", "bottle_count", "formula_coun
 TIMED = {("feeding", "count"), ("feeding", "breast_count"), ("sleep", "sleeps")}  # Counts a duration can total.
 COUNTED = {phrase[0] for phrase in NOUNS} | {"times", "time"} | set(UNITS) | HOURS | MINUTES  # What a number word counts.
 SLEEP_WORDS = {"sleep", "sleeps", "slept", "sleeping", "asleep", "nap", "naps", "napped", "napping"}
-UNIT_LIMIT, UNIT_COUNT = 200, 60  # A repeat is short, and comes early: past these nothing more is read.
+UNIT_LIMIT = 200  # A repeat is short: a longer unit isn't read.
 BODY_LABEL = re.compile(r"^(?:\*\*)?(?:" + "|".join(LABELS) + r")(?:\*\*)?: ")
-COUNTS = {"count", "tally"}  # A tally is a count whose noun may mean something else: it must equal the app's.
+COUNTS = {"count", "tally"}
+ACTIONS = {"fed", "slept", "napped", "nursed", "breastfed", "spit-up"}  # Verbs that say nothing without a number after.  # A tally is a count whose noun may mean something else: it must equal the app's.
 VERBS = {tuple(phrase.split()) for phrase in
          "had|has had|fed|slept|napped|nursed|breastfed|spit-up|is|'s|has been|'s been".split("|")}
 FILLER = {tuple(phrase.split()) for phrase in (
@@ -94,8 +87,6 @@ ATTACHED = {tuple(phrase.split()) for phrase in ("totaling", "totalling", "total
 SINCE = {("asleep", "since"), ("still", "asleep", "since"), ("asleep", "now", "since"), ("asleep", "now", ",", "since")}
 LONGEST = {(*her, "longest", *what, *was) for her in ((), ("the",), ("her",)) for what in ((), ("sleep",), ("nap",), ("stretch",))
            for was in ((), ("was",), ("of",), ("at",), ("lasting",))}
-SIDES = {("on", *the, side, *part): side for the in ((), ("the",)) for side in ("left", "right")
-         for part in ((), ("breast",), ("side",))} | {("on", "both", "sides"): "both"}
 LINE_LABELS = {"feeding": "Feeds", "diapers": "Diapers", "sleep": "Sleep", "spit_ups": "Spit-up"}
 # An opening that only introduces: "Here's what's going on with Juniper today."
 INTRODUCING = frozenset("""here here's heres this is was what what's whats how how's hows going on with went goes go look
@@ -113,8 +104,9 @@ DECIMAL_HOURS = re.compile(NOT_IN_RANGE + r"([0-9]+\.[0-9]+) ?(?:hours?|hrs?)\b"
 MILLILITERS = re.compile(r"(?<=[0-9]) ?(?:milliliters?|millilitres?|mls?)\b", re.I)
 OUNCES = re.compile(r"(?<=[0-9]) ?(?:ounces?|ozs)\b", re.I)
 # An emoji with a space or an end on one side: left out. One inside a word ("5🍼mg") stays, never joining its sides.
-EMOJI = re.compile(r"(?<!\S)[\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff\ufe0f\u200d]+|"
-                   r"[\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff\ufe0f\u200d]+(?!\S)")
+EMOJI_CHARACTER = r"[\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff\ufe0f\u200d]"
+# A run that starts after a space, or one that ends before one; possessive and anchored, so it stays linear.
+EMOJI = re.compile(rf"(?<!\S){EMOJI_CHARACTER}++|(?<!{EMOJI_CHARACTER}){EMOJI_CHARACTER}++(?!\S)")
 
 # Questions answered as they are today: one fact or time, a span of days, or how much to give.
 # "The last 24 hours", "the last day" and "last night" are summaries; "when was the last feed" is one fact.
@@ -468,7 +460,7 @@ def longest(words, at, phrases):
 
 
 NOUN_INDEX, VERB_INDEX, SINCE_INDEX, LONGEST_INDEX = index(NOUNS), index(VERBS), index(SINCE), index(LONGEST)
-SPAN_INDEX, ATTACHED_INDEX, SIDE_INDEX = index(SPAN_WORDS), index(ATTACHED), index(SIDES)
+SPAN_INDEX, ATTACHED_INDEX = index(SPAN_WORDS), index(ATTACHED)
 
 
 def noun(words, at):
@@ -516,12 +508,38 @@ def clock_at(words, at):
 def context(read):
     """What every unit of one answer is read against, worked out once."""
     days, subject = day_phrases(read), tuple(tokens(read["name"] or "")) or ("she",)
-    whose = ((), ("her",), ("his",), ("the",), (*subject, "'s"))
-    latest = {(*who, *which, noun_, *was) for who in whose for which in (("latest",), ("last",), ("most", "recent"))
-              for noun_ in ("feed", "feeding") for was in ((), ("was",))}
-    latest |= {(who, "last", "fed") for who in ("she", "he")} | {(*subject, "last", "fed"), ("most", "recently")}
+    name = re.escape(" ".join(subject))
+    # The one sentence about the latest feed that is read: all of it, against the Latest line.
+    latest = re.compile(rf"(?:(?:(?:her|his|the|{name} 's) )?(?:latest|last|most recent) feed(?:ing)? was|(?:she|he|{name}) "
+                        rf"last fed) at (?P<at>{CLOCK.pattern})(?: ,)?(?: on (?:the )?(?P<side>left|right)(?: breast| side)?)?"
+                        r"(?: ,)?(?: for (?P<took>under 1 minute|(?:about |around )?[0-9]+ (?:minutes?|hours?)))?(?: [.!])?")
     return {"days": days, "stops": index(FILLER | days), "subjects": index({("she",), ("he",), ("baby",), ("the", "baby"), subject}),
-            "latest": index(latest), "lines": dict(day_lines(read)), "name": set(subject)}
+            "latest": latest, "lines": dict(day_lines(read)), "name": set(subject), "called": read["name"] or ""}
+
+
+def acted(words, at, said):
+    """Where a fact starts after a verb, or None: an action ("fed", "slept") reads only with a count or a length after it."""
+    at += words[at:at + 1] == ["for"]  # "slept for 3 hours"; never "3 naps for 1 hour", which may be each.
+    counted = at + (words[at:at + 1] in (["about"], ["around"]))
+    if said in ACTIONS and not (quantity(words, at) or (counted + 1 < len(words) and COUNT.fullmatch(words[counted])
+                                                          and words[counted + 1] in ("times", "time"))):
+        return None  # "She had 5 feeds and spit up": not a count of anything.
+    return at
+
+
+def latest_repeats(unit, read, known):
+    """Whether the unit is the Latest line in words: when, and the side and length if it says them, all as logged."""
+    feed, match = read["latest"], len(unit) <= UNIT_LIMIT and known["latest"].fullmatch(" ".join(tokens(unit)))
+    if not (match and feed and feed.get("at") and known["lines"].get("Latest")):
+        return False
+    moment, said = datetime.fromisoformat(str(feed["at"])), match["at"].split()
+    if clock_at(said, 0) != moment.hour * 60 + moment.minute:
+        return False
+    if match["side"] and not (feed.get("method") == "breast" and feed.get("side") == match["side"]):
+        return False
+    took = None if feed.get("state") in ("unknown_end", "running") else number(feed.get("duration_minutes"))
+    got = match["took"] and quantity(match["took"].split(), 0)
+    return not match["took"] or bool(got and took is not None and span_holds(took, got[2]))
 
 
 def facts(unit, read, known=None):
@@ -535,32 +553,19 @@ def facts(unit, read, known=None):
     words = tokens(unit)
     words = words[:-1] if words[-1:] in (["."], ["!"]) else words
     verb = VERB_COUNTS.get(words[0]) if words[1:2] == [":"] and words[0] in ("feeds", "diapers", "sleep", "spit-up") else None
-    at, found, timed, latest = 2 if verb else 0, [], None, False
+    at, found, timed, said = 2 if verb else 0, [], None, None
 
     while at < len(words):
         if end := longest(words, at, known["stops"]):
             at = end
-        elif end := longest(words, at, known["latest"]):  # "Her latest feed was at 11:43 AM, on the right breast".
-            at, latest = end, True
-        elif latest and words[at] == "at" and (minute := clock_at(words, at + 1)) is not None:
-            at = at + 3
-            found.append(("latest", "at", minute))
-        elif latest and (end := longest(words, at, SIDE_INDEX)):
-            found.append(("latest", "side", SIDES[tuple(words[at:end])]))
-            at = end
-        elif latest and words[at] in ("nursing", "breastfeeding"):
-            at += 1
-            found.append(("latest", "method", "breast"))
-        elif latest and words[at] == "for" and (got := quantity(words, at + 1)) and got[1] == "span":
-            at = got[0]
-            found.append(("latest", "span", got[2]))
         elif end := longest(words, at, known["subjects"]):
-            if not (at := longest(words, end, VERB_INDEX)):
+            if not (end := longest(words, end, VERB_INDEX)) or (at := acted(words, end, words[end - 1])) is None:
                 return None  # "Juniper is 3 months": no verb a fact goes with.
-            # "slept for 3 hours"; never "3 naps for 1 hour", which may be each.
-            verb, at = VERB_COUNTS.get(words[at - 1], verb), at + (words[at:at + 1] == ["for"])
+            verb, said = VERB_COUNTS.get(words[end - 1], verb), words[end - 1]
         elif at and (end := longest(words, at, VERB_INDEX)):  # "... and slept 3 hours": the same subject.
-            verb, at = VERB_COUNTS.get(words[end - 1], verb), end + (words[end:end + 1] == ["for"])
+            if (at := acted(words, end, words[end - 1])) is None:
+                return None
+            verb, said = VERB_COUNTS.get(words[end - 1], verb), words[end - 1]
         elif (end := longest(words, at, SINCE_INDEX)) and (minute := clock_at(words, end)) is not None:
             at = end + 2
             found.append(("since", ("sleep", "since"), minute))
@@ -588,7 +593,7 @@ def facts(unit, read, known=None):
             at, source = from_bottles(words, at) if kind == "amount" and not bound else (at, None)
             found += [(kind, key, value), *filter(None, [source])]
         elif COUNT.fullmatch(words[at]) and (got := noun(words, at + 1) or (
-                words[at + 1:at + 2] in (["times"], ["time"]) and verb and (at + 2, verb, words[at - 1:at] != ["napped"]))):
+                words[at + 1:at + 2] in (["times"], ["time"]) and verb and (at + 2, verb, said == "fed"))):
             end, key, bare = got
             found.append(("count" if bare else "tally", key, int(words[at])))
             timed = key if key in TIMED else timed
@@ -640,29 +645,11 @@ def span_holds(have, value):
     return have >= 1 and js_round(have) == value
 
 
-def latest_holds(key, value, read):
-    """Whether a fact about the latest feed is what the Latest line says."""
-    feed = read["date"] == read["today"] and read["latest"]
-    if not feed or not feed.get("at"):
-        return False
-    if key == "at":
-        moment = datetime.fromisoformat(str(feed["at"]))
-        return moment.hour * 60 + moment.minute == value
-    if key == "side":
-        return feed.get("method") == "breast" and feed.get("side") == value
-    if key == "method":
-        return feed.get("method") == value
-    took = None if feed.get("state") in ("unknown_end", "running") else number(feed.get("duration_minutes"))
-    return took is not None and span_holds(took, value)
-
-
 def holds(fact, read, known=None):
     """Whether one fact is what the app's own lines say."""
     kind, key, value = fact
     if kind == "absent":  # "No sleep was logged" only beside "Sleep: Nothing logged.", which none of that kind makes.
         return (known or context(read))["lines"].get(LINE_LABELS[key[0]]) == "Nothing logged."
-    if kind == "latest":
-        return latest_holds(key, value, read)
     if (have := stated(read, key)) is None:
         return False
     if kind == "every":  # "from formula bottles": a line says every bottle was that.
@@ -685,6 +672,8 @@ def repeats(unit, read, known=None):
     even when it differs: one total, the true one. When unsure, it stays: a repeat is harmless, a lost fact is not.
     """
     known = known or context(read)
+    if latest_repeats(unit, read, known):
+        return True
     found = facts(unit, read, known)
     if found and len(found) == 1 and found[0][0] == "count" and stated(read, found[0][1]) is not None:
         return True
@@ -700,10 +689,11 @@ def introduces_only(unit, read, known=None):
 
 
 def without_repeats(text, read):
-    """The model's units (sentences and bullets) without those that only restate the app's lines.
+    """The model's units (sentences and bullets), less the repeats it opens with.
 
-    Units are walked in order: one naming another day starts talk of that day, and nothing of it is dropped until a
-    unit names the listed day again. Past UNIT_COUNT units nothing more is dropped.
+    Repeats go only from the start, while each unit says nothing but what the app's lines say; the first that says
+    more ends it, and it and everything after it stay word for word, repeats included. The last repeat comes back
+    unless that first kept unit stands alone, so nothing kept points at a sentence that's gone.
     """
     known, units = context(read), []
     for row in text.split("\n"):
@@ -711,18 +701,21 @@ def without_repeats(text, read):
             units.append(row)
         elif row:
             units.extend(sentence for sentence in sentences(row) if not is_caveat(sentence))
-    dropped, listed_day = [], True
+    start, last = 0, None
     for index, unit in enumerate(units):
-        named = DAY_NAMED.findall(unit.lower()) if index < UNIT_COUNT else []
-        if named:
-            listed_day = all(tuple(tokens(day)) in known["days"] for day in named)
-        dropped.append(index < UNIT_COUNT and listed_day and (
-            repeats(unit, read, known) or (not index and introduces_only(unit, read, known))))
-    for index, unit in enumerate(units):
-        body = BODY_LABEL.sub("", unit.removeprefix("- "))
-        if index and not dropped[index] and POINTS_BACK.match(body) and not ABOUT_THE_LOGS.match(body):
-            dropped[index - 1] = False
-    return [unlabeled(unit, known["lines"]) for unit, gone in zip(units, dropped, strict=True) if not gone]
+        if repeats(unit, read, known):
+            last = index
+        elif index or not introduces_only(unit, read, known):  # The opening that only introduces never comes back.
+            break
+        start = index + 1
+    if last is not None and start < len(units) and not stands_alone(units[start], known):
+        start = last
+    return [unlabeled(unit, known["lines"]) for unit in units[start:]]
+
+
+def stands_alone(unit, known):
+    body = BODY_LABEL.sub("", unit.removeprefix("- "))
+    return bool(STANDS_ALONE.match(body) or known["called"] and re.match(re.escape(known["called"]) + r"\b", body))
 
 
 def unlabeled(unit, listed):
@@ -750,13 +743,13 @@ def day_answer(read, text, refs):
 
     The app's lead, the app's lines, the model's other words in order, the caveat.
     """
-    rest = []
+    rest = []  # Prose units run on together, as one row; each bullet is its own.
     for unit in without_repeats(human_numbers(text), read):
-        if rest and not unit.startswith("- ") and not rest[-1].startswith("- "):
-            rest[-1] += " " + unit
+        if rest and not unit.startswith("- ") and not rest[-1][0].startswith("- "):
+            rest[-1].append(unit)
         else:
-            rest.append(unit)
-    rest = joined([unit if unit.startswith("- ") else split_rows(unit) for unit in rest])
+            rest.append([unit])
+    rest = joined([run[0] if run[0].startswith("- ") else split_rows(" ".join(run)) for run in rest])
     lead, lines = day_lead(read), [f"- **{label}**: {line}" for label, line in day_lines(read)]
     candidates = (joined([first, *lines, *filter(None, [then]), CAVEAT])  # As written, then tidied.
                   for first, then in dict.fromkeys(((lead, rest), (tidy(lead), tidy(rest)))))

@@ -1031,9 +1031,10 @@ async def test_a_failed_read_of_today_keeps_the_models_answer(baby_api, stub, mo
     assert not reply["citations"]
 
 
-@pytest.mark.parametrize("failure", [RuntimeError("cut off"), asyncio.CancelledError()])
+@pytest.mark.parametrize("failure", [RuntimeError("cut off"), asyncio.CancelledError(), "choose_child", "truncated"])
 async def test_a_failed_read_of_today_leaves_nothing_behind(monkeypatch, failure):
-    # The kept copies come back however the read ends, cancelled included, and a half-made day is dropped.
+    # The kept copies come back however the read ends, cancelled included, and a half-made day is dropped. A refusal
+    # returned as {"error": ...}, and a cut-off day_log that remembers no day, are not reads of today either.
     from app.db import database
 
     class Session:
@@ -1054,9 +1055,14 @@ async def test_a_failed_read_of_today_leaves_nothing_behind(monkeypatch, failure
 
     async def call(db, owner, request):
         tools.citable["today"], tools.read_texts = 2, ["read", "today"]
-        tools.days.append({"date": "2031-03-04"})
+        if failure != "truncated":
+            tools.days.append({"date": "2031-03-04"})
         tools.tracked["records"]["today"] = 2
         tools.read_children = tools.read_children | {"rowan"}
+        if failure == "choose_child":
+            return {"error": "choose_child"}
+        if failure == "truncated":
+            return {"date": "2031-03-04", "truncated": True}
         raise failure
 
     tools.scope, tools.call = scope, call

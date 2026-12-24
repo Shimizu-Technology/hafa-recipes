@@ -113,7 +113,7 @@ GENERAL_QUESTION = re.compile(
 # A recap of her own night or last hours, and nothing else: "Summarize the last 24 hours.", "How did she do last night?".
 # Not "How did I feel last night?", "Tell me about overnight swaddling" or "Tell me about the last 24 hours of labor".
 RECAP = re.compile(r"\s*(?i:(?:please )?(?:how did|how was|what happened|summari[sz]e|recap|tell me about))"
-                   r"(?: (?:(?i:her|his|she|he|the baby)|(?!I\b)[A-Z][\w.'-]*(?: [A-Z][\w.'-]*)?)(?i: do)?)?"
+                   r"(?: (?:(?i:her|his|she|he|the baby)|(?!I\b)[A-Z][\w.'-]*(?= do\b))(?i: do)?)?"
                    r" (?i:last night|overnight|the night|(?:the )?(?:last|past) (?:[0-9]+|twenty-four) hours)"
                    r"(?i: (?:go|going|for her|for him))?\s*[?.!]*\s*")
 # A milestone question reads saved milestones and nothing else: not the day's logs, totals or medicine.
@@ -495,8 +495,9 @@ class AskTools:
                 except (HTTPException, ContextChanged):
                     access_changed = True  # Consent or access changed while answering: discarded, as the gate does.
                     raise
-                await self.call(db, owner, {"name": "day_log", "arguments": json.dumps({"date": today, "child_id": None})})
-            succeeded = True
+                result = await self.call(db, owner, {"name": "day_log", "arguments": json.dumps({"date": today, "child_id": None})})
+            # A refusal comes back as {"error": ...}, and a cut-off day remembers none: neither is a read of today.
+            succeeded = not (isinstance(result, dict) and "error" in result) and len(getattr(self, "days", ())) > len(days)
         except Exception as failure:  # A failed read leaves the model's answer, without the lines.
             if access_changed:
                 raise
