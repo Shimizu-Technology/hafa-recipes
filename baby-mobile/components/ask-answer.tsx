@@ -142,15 +142,15 @@ function DayRow({ name, body, sources }: { name: RichLabel; body: string; source
       </View>
     </View>
     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-      <Text style={{ fontFamily: empty ? fonts.medium : fonts.semibold, fontSize: 17, lineHeight: 23, color: empty ? c.muted : c.text }}>{name}</Text>
+      <Copy kind="label" tone={empty ? "muted" : undefined}>{name}</Copy>
       {!!words && <Copy kind="small" tone="muted">{words}</Copy>}
     </View>
     {(count || empty) && <View style={stacked ? { flexBasis: "100%", paddingStart: 56, flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 6 }
       : { maxWidth: "38%", alignItems: "flex-end" }}>
-      <Text style={{ fontFamily: empty ? fonts.medium : fonts.semibold, fontSize: 20, lineHeight: 26, fontVariant: ["tabular-nums"], color: empty ? c.muted : c.text }}>
+      <Text key={fontScale} style={{ fontFamily: empty ? fonts.medium : fonts.semibold, fontSize: 20, lineHeight: 26, fontVariant: ["tabular-nums"], color: empty ? c.muted : c.text }}>
         {empty ? "–" : count}
       </Text>
-      {!!noun && <Text style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 19, color: c.muted, textAlign: stacked ? "left" : "right" }}>{noun}</Text>}
+      {!!noun && <Text key={`noun:${fontScale}`} style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 19, color: c.muted, textAlign: stacked ? "left" : "right" }}>{noun}</Text>}
     </View>}
   </View>;
 }
