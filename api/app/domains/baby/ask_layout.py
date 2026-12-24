@@ -117,6 +117,8 @@ KIND_LABEL = re.compile(rf"\*\*(?:{'|'.join(LABELS)}|Feedings?|Bottles?|Diaper|N
 # "The last 24 hours", "the last day" and "last night" are summaries; "when was the last feed" is one fact.
 ONE_FACT = re.compile(r"\b(?:how (?:many|much|long|often)|what times?|when|last(?! (?:24 hours|twenty-four hours|day|night)\b)|latest|"
                       r"first|weeks?|months?|days)\b", re.I)
+ROLLING = re.compile(r"\b(?:24|twenty-four) ?(?:hours|hrs|h)\b", re.I)
+NAMED_DAY = re.compile(r"(?<!before )\b(yesterday|today)\b", re.I)
 GIVING = re.compile(r"\b(?:give|giving|feed (?:her|him|them)|take|taking|offer|dose\w*|dosage|should)\b", re.I)
 
 
@@ -600,6 +602,17 @@ def name_words(text):
     return words | {re.sub(r"\W", "", run) for run in re.findall(r"(?<!\w)\w(?:\W{1,3}\w(?!\w))+", text)}
 
 
+def asked_period(question, read):
+    """Whether the day read is the one the question names, when it names one: "24 hours", "yesterday" or "today"."""
+    if ROLLING.search(question):
+        return read["date"] == LAST_24H
+    named = {word.lower() for word in NAMED_DAY.findall(question)}
+    if len(named) != 1:
+        return True  # None named, or two compared: the lead says which day is listed.
+    day = date.fromisoformat(read["today"]) - timedelta(days="yesterday" in named)
+    return read["date"] == day.isoformat()
+
+
 def lays_out_day(question, read, text="", child_names=()):
     """Whether to list the day: a whole-day question, about the child the lines are for and no other of hers.
 
@@ -607,7 +620,7 @@ def lays_out_day(question, read, text="", child_names=()):
     so does a missing roster: child_names is every child this reader may see, never only the chosen one.
     """
     own = name_words(read["name"]) if read and isinstance(read["name"], str) else set()
-    if not own or not child_names or ONE_FACT.search(question) or GIVING.search(question):
+    if not own or not child_names or not asked_period(question, read) or ONE_FACT.search(question) or GIVING.search(question):
         return False  # No name to say, or no roster to check her siblings against.
     others = [name_words(" ".join(name.split())) if isinstance(name, str) else set() for name in child_names]
     if own not in others:

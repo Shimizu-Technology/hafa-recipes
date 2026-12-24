@@ -7,7 +7,7 @@ import json
 import math
 import os
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -926,6 +926,18 @@ def lead_day(on=TODAY):
 
 def lead_read(on=TODAY):
     return ask_layout.named_day(lead_day(on), on.isoformat() if hasattr(on, "isoformat") else on)
+
+
+@pytest.mark.parametrize(("question", "on", "listed"), [
+    ("Summarize the last 24 hours.", "24h", True), ("Summarize the last 24 hours.", TODAY, False),
+    ("How was she yesterday?", TODAY, False), ("How was she yesterday?", TODAY - timedelta(days=1), True),
+    ("How is she doing today?", TODAY, True), ("How is she doing today?", TODAY - timedelta(days=1), False),
+    ("How is she doing today?", "24h", False), ("How was the day before yesterday?", TODAY - timedelta(days=2), True),
+    ("How was yesterday next to today?", TODAY, True), ("What's going on with Juniper", "24h", True),
+])
+def test_a_named_period_lists_only_that_period(question, on, listed):  # Review: the model may name another day than she asked for.
+    read = {**lead_read(), "today": TODAY.isoformat(), "date": on if on == "24h" else on.isoformat()}
+    assert ask_layout.lays_out_day(question, read, "", ("Juniper",)) is listed
 
 
 def test_adjacent_prose_rows_are_published_as_short_paragraphs():  # Review: the published message, not only laid_out.
