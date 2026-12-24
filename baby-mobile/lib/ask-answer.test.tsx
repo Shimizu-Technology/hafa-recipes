@@ -20,6 +20,7 @@ import { AskHistory } from "../components/ask-history";
 import richContract from "./ask-rich-vectors.json";
 // Every rich reply the API's layout tests publish (the same file as the API's layout PR).
 import published from "./ask-layout-replies.json";
+// Regenerate after a change to the API's day lines: python3 -I scripts/ask-day-lines.py ../api/app/domains/baby/ask_layout.py > lib/ask-day-lines.json
 import apiLines from "./ask-day-lines.json";
 import { answerParts, askV2Active, openableSources, openableUrl } from "./ask-sources";
 import type { WebSource } from "./models";
@@ -170,6 +171,9 @@ it.each([
   ["Spit-up", "2 spit-ups.", { count: "2", noun: "spit-ups", detail: undefined }],
   ["Diapers", "1 change, pee and poo.", { count: "1", noun: "change", detail: "Pee and poo." }],
   ["Spit-up", "2 vomits, 1 with blood or green/yellow.", { count: "2", noun: "vomits", detail: "1 with blood or green/yellow." }],
+  // Saved by an older API, which said how many had both.
+  ["Diapers", "6 changes, 5 pee and 2 poo (1 with both).", { count: "6", noun: "changes", detail: "5 pee and 2 poo (1 with both)." }],
+  ["Feeds", "8 feeds, 420 mL in 5 formula bottles and 38 minutes nursing in 3 breastfeeds.", { count: "8", noun: "feeds", detail: "420 mL in 5 formula bottles and 38 minutes nursing in 3 breastfeeds." }],
   ["Feeds", "Nothing logged.", { empty: true, detail: "Nothing logged." }],
 ] as const)("splits %s: %s", (name, body, parts) => {
   expect(dayRowParts(name, body)).toEqual({ empty: false, ...parts });
@@ -213,8 +217,7 @@ it("offers VoiceOver a link action only for a row with a link, and does nothing 
   const [feeds, diapers] = dayRows();
   expect(diapers.props.accessibilityActions).toBeUndefined();
   await act(async () => feeds.props.onAccessibilityAction({ nativeEvent: { actionName: "activate" } }));
-  await act(async () => feeds.props.onAccessibilityAction({ nativeEvent: { actionName: "link9" } }));
-  await act(async () => feeds.props.onAccessibilityAction({ nativeEvent: { actionName: "zoom0" } }));
+  for (const actionName of ["link", "link00", "link9", "zoom0"]) await act(async () => feeds.props.onAccessibilityAction({ nativeEvent: { actionName } }));
   expect(scope.opened).toEqual([]);
 });
 

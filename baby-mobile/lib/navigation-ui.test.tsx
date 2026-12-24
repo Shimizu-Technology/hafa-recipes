@@ -841,10 +841,20 @@ it("a question asked, failed, retried, failed again or stopped after she opened 
   const failed = { ...chat, busy: false, error: "Not answered yet.", turn: { text: "Q2", state: "failed", started: Date.now() } };
   mock.ask = chat;
   await mount(<AskEntry />);
+  // Opened once: each step after it follows the end, with no tap in between to hold it again.
+  await press("From your entries, 1");
+  expect(following()).toBe(false);
   for (const [step, next] of [["asked", working], ["failed", failed], ["retried", working], ["failed again", failed], ["stopped", chat]] as const) {
+    await showAsk(next);
+    expect(following(), step).toBe(true);
+  }
+  // Each on its own: the turn slowing, Ask working with no question (opening a conversation), an error with no turn.
+  for (const [step, from, to] of [["slow", working, { ...working, turn: { ...working.turn, state: "slow" } }],
+    ["busy", chat, { ...chat, busy: true }], ["error", chat, { ...chat, error: "Could not save this question draft. Try again." }]] as const) {
+    await showAsk(from);
     await press("From your entries, 1");
     expect(following(), step).toBe(false);
-    await showAsk(next);
+    await showAsk(to);
     expect(following(), step).toBe(true);
   }
 });

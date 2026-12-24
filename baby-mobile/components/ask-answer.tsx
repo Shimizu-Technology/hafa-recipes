@@ -24,7 +24,7 @@ const labelIcon: Record<RichLabel, IconName> = {
  */
 const n = "[1-9][0-9]*", amount = "[0-9][0-9,]*(?:\\.[0-9])? (?:mL|oz)", milk = `(?:${amount}|about ${amount} \\(${amount}\\))`,
   time = `(?:under 1 minute|(?:about )?(?:${n} hours?(?: ${n} minutes?)?|${n} minutes?))`,
-  bottles = `${n} (?:formula |breast milk )?bottles?`, nursed = `(?:${time} nursing|${n} breastfeeds?)`, unended = `(?:, ${n} with no end time)?`;
+  bottles = `${n} (?:formula |breast milk )?bottles?`, nursed = `(?:${time} nursing(?: in ${n} breastfeeds?)?|${n} breastfeeds?)`, unended = `(?:, ${n} with no end time)?`;
 const shapes: Partial<Record<RichLabel, RegExp[]>> = Object.fromEntries(Object.entries({
   Feeds: [
     `(${n}) ((?:formula |breast milk )?bottles?), (?:${milk} in all|no amounts logged)`,
