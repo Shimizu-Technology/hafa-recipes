@@ -170,6 +170,13 @@ export function noticeText(notice: Notice, lostSeconds?: number) {
   return notice === "unsaved" ? `${amount} of what you said couldn’t be saved on the phone, so there’s nothing to add. Please say it again.`
     : `${amount} of what you said couldn’t be saved on the phone. The rest is kept, and ${GAP} marks where it was.`;
 }
+/** What happened to a recording she's done with, still worth saying once the next kept one is offered. */
+const outcomes = new Set<Notice>(["partial", "no_speech", "dropped", "unsaved"]);
+/** The notice line for this state. One about the recording before the one on screen says so. */
+export function noticeLine(state: Pick<DictationState, "notice" | "lostSeconds" | "earlier">) {
+  if (!state.notice) return "";
+  return state.earlier ? `Your last recording: ${noticeText(state.notice, state.earlier.lostSeconds)}` : noticeText(state.notice, state.lostSeconds);
+}
 
 /**
  * A finished part on disk, as the module reports it. `sequence` restarts at every launch of the app, so it orders the
@@ -240,6 +247,11 @@ export interface DictationState {
   /** Close to the whole recording's ceiling (`max_seconds`): told once, and the bar says so while it records. */
   nearLimit?: boolean;
   notice?: Notice;
+  /**
+   * `notice` is about the recording before this one (she used it, and this one was offered after it), with that
+   * recording's lost seconds; this one's own `lostSeconds` stay its own. Any new notice clears it.
+   */
+  earlier?: { lostSeconds?: number };
   /** No signal when she started. Recording still works; the words come when it's back. */
   offlineStart?: boolean;
   /** Recovered after the app closed mid-talk: the last bit may be missing. */
@@ -555,7 +567,10 @@ export class DictationController {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   }
-  private set(next: Partial<DictationState>) { this.replace({ ...this.state, ...next }); }
+  private set(next: Partial<DictationState>) {
+    // A new notice (or none) is about this recording, never the one before.
+    this.replace({ ...this.state, ...("notice" in next && !("earlier" in next) ? { earlier: undefined } : {}), ...next });
+  }
   private replace(next: DictationState) {
     this.state = next;
     for (const listener of this.listeners) listener(this.state);
@@ -645,7 +660,7 @@ export class DictationController {
     const back = (notice: Notice) => {
       this.letGo();
       if (!this.alive(epoch)) return;
-      this.replace({ ...previous, phase: previous.takes.length ? "stopped" : "idle", notice });
+      this.replace({ ...previous, phase: previous.takes.length ? "stopped" : "idle", notice, earlier: undefined });
       this.ports.announce(noticeCopy[notice]);
     };
     // The phone let go by everything on the line: a start of this screen's called off a moment ago included, until it
@@ -1148,13 +1163,16 @@ export class DictationController {
     // the mark is saved with the take, so it outlives this screen.
     const cut = !!(saved.lost || saved.recording);
     if (cut) takes[takes.length - 1] = { ...takes[takes.length - 1], gapAfter: true };
+    // What she was just told about the recording she used stays on screen beside this one, marked as about that one.
+    const { notice, lostSeconds, earlier } = this.state,
+      told = notice && outcomes.has(notice) ? { notice, earlier: earlier ?? (lostSeconds ? { lostSeconds } : {}) } : {};
     this.reset();
     if (saved.id !== this.id) this.renew(saved.id);
     takes.forEach((take) => this.ports.hold(take.name));
     this.started = saved.started;
     const text = takes.every((take) => take.text !== undefined) ? assemble(takes) : "";
-    if (text) this.replace({ ...idleState, phase: "ready", takes, text, ...(incomplete(takes) ? { partial: true } : {}) });
-    else this.replace({ ...idleState, phase: "stopped", stopReason: "recovered", takes, ...(cut ? { cut: true } : {}) });
+    if (text) this.replace({ ...idleState, ...told, phase: "ready", takes, text, ...(incomplete(takes) ? { partial: true } : {}) });
+    else this.replace({ ...idleState, ...told, phase: "stopped", stopReason: "recovered", takes, ...(cut ? { cut: true } : {}) });
     void this.persist().catch(() => undefined);
     return true;
   }

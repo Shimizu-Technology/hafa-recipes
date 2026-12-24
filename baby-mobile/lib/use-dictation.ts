@@ -94,7 +94,8 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
       // never asks by itself: only idle coming back runs it, and a refused or empty offer doesn't ask again.
       if (found.offer && next.adopt(found.offer, partUri)) again();
       if (found.lost) { next.notify("lost"); found.told?.forEach((id) => void forgetSession(fs, id).catch(() => undefined)); }
-      if (owedLater) { if (free()) adoptOwed(next, partUri); else again(); }
+      // Taken over now, like an offer above: once she's done with it, the next pass offers whatever else is kept.
+      if (owedLater) { if (!free() || adoptOwed(next, partUri)) again(); }
     }).catch(() => undefined);
   }, [made, shown, resolved, consent, front, idle]);
   // Permission withdrawn, here or on another phone: everything kept on the phone goes, and the wipe empties this screen
