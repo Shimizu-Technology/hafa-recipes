@@ -34,8 +34,13 @@ CONTINUES = re.compile(
 CONDITION_ONLY = re.compile(r"^(?:If|When|Whenever|Unless|Should|In case)\b[^,]*$")
 THEN = re.compile(r"^Then\b")  # A next step joins one step before it, so a list of steps still breaks up.
 # The first kept unit stands alone only when it opens like this; otherwise the last repeat before it comes back.
-STANDS_ALONE = re.compile(r"^(?:(?:She|He|Her|His|Your|There|Overall)\b|No |(?:These|Those|They|This|That|It)(?:'s|’s| are|"
-                          r" is| were| was)? (?:just |only |all )*(?:the |what(?:'s|’s| is| was)? )?(?:entries|logs?|logged)\b)")
+STANDS_ALONE = re.compile(r"^(?:(?:She|He|Her|His|Your|There|Overall)\b|No )")
+ABOUT_THE_LOGS = re.compile(r"^(?:These|Those|They|This|That|It)(?:'s|’s| are| is| were| was)? (?:just |only |all )*"
+                            r"(?:the |what(?:'s|’s| is| was)? )?(?:entries|logs?|logged)\b")
+# "Her last one had blood in it", "There was blood in both": however it opens, it points at what came before.
+POINTS_BACK = re.compile(r"\b(?:ones?|both|them|those|these|that|this(?! (?:morning|afternoon|evening|week|month)\b)|"
+                         r"it(?! (?:was|is)\b)|last(?! (?:night|week|month)\b)|first|second|third|others?|another|each|neither|"
+                         r"either|none|same|(?:small|large|bigg|long|short)est)\b", re.I)
 
 # A model sentence is left out only when all of it reads as plain facts about the listed day, each equal to the
 # app's own total. Anything else in it, a word, a number word, a range, a date or a bare hour, keeps it.
@@ -75,8 +80,8 @@ COUNTED = {phrase[0] for phrase in NOUNS} | {"times", "time"} | set(UNITS) | HOU
 SLEEP_WORDS = {"sleep", "sleeps", "slept", "sleeping", "asleep", "nap", "naps", "napped", "napping"}
 UNIT_LIMIT = 200  # A repeat is short: a longer unit isn't read.
 BODY_LABEL = re.compile(r"^(?:\*\*)?(?:" + "|".join(LABELS) + r")(?:\*\*)?: ")
-COUNTS = {"count", "tally"}
-ACTIONS = {"fed", "slept", "napped", "nursed", "breastfed", "spit-up"}  # Verbs that say nothing without a number after.  # A tally is a count whose noun may mean something else: it must equal the app's.
+COUNTS = {"count", "tally"}  # A tally is a count whose noun may mean something else: it must equal the app's.
+ACTIONS = {"fed", "slept", "napped", "nursed", "breastfed", "spit-up"}  # Verbs that say nothing without a number after.
 VERBS = {tuple(phrase.split()) for phrase in
          "had|has had|fed|slept|napped|nursed|breastfed|spit-up|is|'s|has been|'s been".split("|")}
 FILLER = {tuple(phrase.split()) for phrase in (
@@ -715,7 +720,10 @@ def without_repeats(text, read):
 
 def stands_alone(unit, known):
     body = BODY_LABEL.sub("", unit.removeprefix("- "))
-    return bool(STANDS_ALONE.match(body) or known["called"] and re.match(re.escape(known["called"]) + r"\b", body))
+    if ABOUT_THE_LOGS.match(body):
+        return True
+    named = known["called"] and re.match(re.escape(known["called"]) + r"\b", body)
+    return bool((STANDS_ALONE.match(body) or named) and not POINTS_BACK.search(body))
 
 
 def unlabeled(unit, listed):

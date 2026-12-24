@@ -1845,6 +1845,12 @@ WHOLE = [
     ("She had 3 diapers, 3 poo. None were wet. If she has gone 8 hours without a wet diaper, call her doctor.",
      "today_mixed_breast_latest"),
     ("She had 5 diapers, 3 pee and 3 poo. Two were green and watery.", "yest_formula"),
+    # A safe opening that still points back, anywhere in it.
+    ("She had 2 spit-ups. Her last one had blood in it.", "24h"),
+    ("She had 2 spit-ups. There was blood in both.", "24h"),
+    ("She had 2 spit-ups. She coughed after the second.", "24h"),
+    ("She had 2 spit-ups. Your note says the last was bloody.", "24h"),
+    ("She had 2 spit-ups. No others were logged.", "24h"),
     # Another day first: nothing is removed at all.
     ("On Mar 2 she had 6 bottles. She had 2 diapers.", "yest_formula"),
     ("Two days ago she had 6 bottles. She had 5 diapers.", "yest_formula"),
@@ -1866,8 +1872,9 @@ def test_what_a_repeat_leads_into_comes_out_whole(draft, read):
 @pytest.mark.parametrize(("draft", "kept"), [
     # The first kept unit stands alone, so the repeats before it stay gone.
     ("She had 2 spit-ups. She seemed fine after.", ["She seemed fine after."]),
-    ("She had 2 spit-ups. Your note says the second came with a cough.", ["Your note says the second came with a cough."]),
-    ("She had 2 spit-ups. There was a cough with the second.", ["There was a cough with the second."]),
+    ("She had 2 spit-ups. Your note says she coughed after dinner.", ["Your note says she coughed after dinner."]),
+    ("She had 2 spit-ups. There was a cough this morning.", ["There was a cough this morning."]),
+    ("She had 2 spit-ups. Overall it was busier than Monday.", ["Overall it was busier than Monday."]),
     ("She had 2 spit-ups. Juniper was calm all day.", ["Juniper was calm all day."]),
     ("She had 2 spit-ups. These are just the entries in the app.", ["These are just the entries in the app."]),
     ("Here's her day. She had 2 spit-ups.", []),  # The opening that only introduces never comes back.
