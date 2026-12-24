@@ -113,7 +113,7 @@ import CareHistory from "../app/care-history";
 import CareLogs from "../app/care-logs";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import RecordDetail from "../app/record/[id]";
-import { Grouped, Notice, Screen } from "../components/ui";
+import { Grouped, Notice, Row, Screen } from "../components/ui";
 import AskEntry from "../app/ask-entry";
 import AskTab from "../app/(tabs)/ask/index";
 import { ApiError } from "./api";
@@ -798,6 +798,39 @@ it("groups conversation history and saved references while keeping their navigat
   expect(renderer!.root.findAllByType(Grouped)).toHaveLength(2);
   await press("2. Another saved tip");
   expect(mock.stack.at(-1)).toEqual({ pathname: "/record/[id]", params: { id: "second" } });
+});
+it("opening an answer's entries holds the chat still, and only that answer in that chat", async () => {
+  const cited = { role: "assistant", content: "Here are your sources.", citations: [{ id: "first", title: "A saved tip", excerpt: "Details", kind: "source" }] };
+  mock.ask = { conversation: "chat-a", messages: [{ role: "user", content: "Q" }, cited] };
+  await mount(<AskEntry />);
+  const following = () => renderer!.root.findByType(Screen).props.followEnd;
+  const shownRows = () => renderer!.root.findAll(n => n.props.title === "1. A saved tip" && (n.type as unknown) === Row);
+  expect(following()).toBe(true);
+  // She opens it, and closes it: the chat stays where she is reading, rather than jumping to its end.
+  await press("From your entries, 1");
+  expect(shownRows()).toHaveLength(1);
+  expect(following()).toBe(false);
+  await press("From your entries, 1");
+  expect(following()).toBe(false);
+  await press("From your entries, 1");
+  // A new question and answer: the chat follows its end again, and the list she opened stays open.
+  mock.ask = { conversation: "chat-a", messages: [{ role: "user", content: "Q" }, cited, { role: "user", content: "Q2" }, { role: "assistant", content: "A2", citations: [] }] };
+  await act(async () => renderer!.update(<AskEntry />));
+  expect(following()).toBe(true);
+  expect(shownRows()).toHaveLength(1);
+  // Another chat (here the other side of the switch; a different conversation id keys it the same way) with an answer
+  // in the same place starts shut.
+  mock.ask = { context: { scope: "all", record_id: null, child_id: "kai" }, conversation: "chat-b", messages: [{ role: "user", content: "Q" }, cited] };
+  await act(async () => renderer!.update(<AskEntry />));
+  expect(shownRows()).toHaveLength(0);
+  expect(following()).toBe(true);
+});
+it("lays the folded entries row out full width at the largest text sizes", async () => {
+  mock.fontScale = 3.1;
+  mock.ask = { messages: [{ role: "assistant", content: "A", citations: [{ id: "first", title: "A saved tip", excerpt: "", kind: "source" }] }] };
+  await mount(<AskEntry />);
+  const fold = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).find(n => n.props.accessibilityLabel === "From your entries, 1")!;
+  expect(fold.findAll(n => n.props.style?.flexBasis === "100%").length).toBeGreaterThan(0);
 });
 it("reserves the measured Ask composer, lifts toasts above it, adjusts for keyboard, and removes both subscriptions", async () => {
   await mount(<AskEntry />);
