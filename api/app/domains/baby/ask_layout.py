@@ -1,11 +1,9 @@
 """Ask's answers laid out for a small phone, whatever the model wrote.
 
 A day the model names is listed from the totals the app counted for that child, never from the model's numbers: the
-app's lead, one line per kind, then the first eight of what the model gave in day_notes as bullets, then any of the
-server's own notices as paragraphs, then the caveat. The model's whole answer (message) is never cut up; it's what main
-publishes whenever the day isn't listed. The day is listed only when that costs her nothing: each sentence of the answer
-gives totals the app's lines give, repeats one note, or is kept as a last bullet ("If you're worried, call her doctor.", a
-sentence with a source).
+app's lead, one line per kind, then the rest of the model's answer as bullets, in its own words and order, then any of
+the server's own notices as paragraphs, then the caveat. The only sentences left out are those that give nothing but
+totals the app's lines give. An answer with urgent advice, or with more to say than a short list, isn't listed.
 Any other long paragraph is split into a lead and short paragraphs, keeping every word.
 """
 
@@ -18,7 +16,6 @@ from app.domains.baby.ask_format import (
     CAVEAT,
     LABELS,
     canonicalize_rich_draft,
-    normalize_text,
     parse_rich_answer,
 )
 
@@ -53,105 +50,51 @@ EMOJI_CHARACTER = r"[\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff\ufe0f\u200d
 # A run that starts after a space, or one that ends before one; possessive and anchored, so it stays linear.
 EMOJI = re.compile(rf"(?<!\S){EMOJI_CHARACTER}++|(?<!{EMOJI_CHARACTER}){EMOJI_CHARACTER}++(?!\S)")
 
-# A day shows its first this many notes; a longer note, or a record ID or link in one, and the day isn't listed.
-NOTE_LIMIT, NOTE_CHARS = 8, 400
-SENTENCE_LIMIT = 60  # An answer longer than any recap of a day shows whole, and so does one with a sentence over 800 characters.
-# The model's answer is left out on a listed day only when the list says the same: every part of it either gives totals the
-# app's own lines give, or repeats one note. A part that gives totals has only these words, and only the lines' numbers.
+REST_LIMIT, REST_CHARS = 10, 600  # With more bullets, or a longer one, than this the answer reads better as paragraphs.
+SENTENCE_LIMIT, SENTENCE_CHARS = 60, 800  # Longer than any recap of a day: not listed.
+# A sentence is left out only when each part of it has just these words, and just the numbers, times and dates the app's
+# own lines give for that kind of log. Any other word keeps the whole sentence.
 TOTAL_WORDS = frozenset("""
     a an the and or but with of in on at from to for by as so over across through plus also along both each since while where what here how
     she her he his they their i you your there it its this that those these which one ones no none nothing zero
-    is are was were had has have been did does them looked so far still yet too now else any happened because other ate full steady busy quiet overall altogether
+    is are was were had has have been did does so far still yet now else any other overall altogether
     today day days date january february march april may june july august september october november december
     monday tuesday wednesday thursday friday saturday sunday am pm earlier either
     hour minute ml oz ounce milliliter millilitre total totals totaling totaled totalling amount volume count counted number time times
     duration about around approximately roughly nearly under longest latest combined add adds added adding together
-    log logs logged logging record recorded records entry entries app data note noted show shows showed detail observation caregiver
-    say says said list listed include included includes including marked marks complete reports coverage care reflects period activity
+    log logs logged logging record recorded records entry entries app data note noted show shows showed
+    say says said list listed include included includes including marked marks complete period
     feed feeds feeding bottle formula breast milk expressed breastfeed breastfeeding nursing nursed session side left right intake
-    method type kind different differ differed differently measured unit
     diaper nappy nappie change pee poo wet dirty dry poop stool
-    sleep sleeps slept asleep nap napped stretch progress ongoing spit vomit lasted lasting
+    sleep sleeps slept asleep nap napped stretch progress ongoing spit vomit vomiting lasted lasting timed
 """.split())
-# What may join a note's words together when a part repeats it. Everything else has to be in that note: its numbers and times,
-# and the bottle, diaper or spit-up it's about.
-GLUE = frozenset("""
-    a an the and or but with of in on at to for by as so also another other which that it one was were is are had has been there
-    she her he his your i you while note entry log logged noted recorded describe describes described say says said mention mentions
-    mentioned include included including show shows showed seemed seeming seems came up right during after then later
-""".split())
-KIND_WORDS = frozenset("diaper nappy pee poo poop stool bottle feed feeding breastfeed nursing spit vomit sleep nap".split())
-NEGATIONS = frozenset("no none nothing without never".split())
-POINTS = frozenset("it that this they those these other another".split())  # "It was green." is only as clear as the sentence before it.
+SAID = frozenset({"left", "right", "formula", "milk"})  # No count of its own: the app's lines have to say it.
 PARTS = re.compile(r"[;:](?![0-9])|, and |, (?=(?:an?|one|the|another) )")
-LATER = re.compile(r"\b(?:a|the) (?:later|last) (?=[\w-]+ (?:note|entry)\b|(?:note|entry)\b)", re.I)
-OTHER_DAY = re.compile(r"\b(?:the day before|previous day|(?:january|february|march|april|may|june|july|august|september|october|november|december) [0-9])", re.I)
-FAMILY = dict.fromkeys(("bottle", "breastfeed", "nursing", "feeding"), "feed") | dict.fromkeys(("pee", "poo", "poop", "stool", "nappy"), "diaper")
-SUBJECT = re.compile(r" ?(?:and )?(?:she|he|your notes?|[A-Z]\w+)\b")
 MONTH_DAY = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day, )?(january|february|march|april|may|june|july|august|september|october|"
                        r"november|december) ([0-9]{1,2})(?:, [0-9]{4})?\b", re.I)
 CLOCK = re.compile(r"\b([0-9]{1,2})(?::([0-9]{2}))? ?([ap])\.?m\b\.?", re.I)
 NUMBER_WORDS = {word: str(number) for number, word in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve".split()) if number > 1}
-# What the logs can't say, or that sleep wasn't logged: closed phrases that ask nothing of her.
-LIMITS = re.compile(r"\b(?:(?:ca|could|do|does|did)(?:n['’]t|nnot| not) (?:tell|say|determine|judge|establish|see|find|show|compare|let (?:me|us) compare)\b|"
-                    r"cannot (?:tell|say|determine|judge|compare)\b|whether anything was (?:medically )?(?:off|wrong)\b|anything was off\b|"
-                    r"(?:not|isn['’]t) (?:a|an) (?:medical |clinical )?(?:assessment|diagnosis)\b|(?:was|were)(?:n['’]t| not) (?:logged|recorded)\b|"
-                    r"(?:are|is)(?:n['’]t| not) (?:directly )?comparable\b|whether she ate less\b|(?:logs?|entries|records|totals) alone\b|"
-                    r"notes worth (?:flagging|noting|checking in on)(?= ?[:,])|(?:the )?last (?=(?:24 hours|day)\b)|just the entries\b|in all\b|came to\b|add(?:s|ed|ing)? up\b|"
-                    r"all (?=(?:on the (?:left|right)|logged|recorded|formula|bottles|breast milk)\b)|what stood out in the notes(?= ?[:,])|"
-                    r"(?:those|these) entries stand out in the (?:notes?|logs?)\b|you asked\b|right now\b|(?:between|across) (?:the|those|these) (?:two )?days\b|"
-                    r"no (?:bottle|milk|breast milk) (?:volume|amount)s? (?:was|were|is|are) (?=logged|recorded)|is [0-9]+ (?:days?|weeks?|months?) old\b|(?:that['’]s all )?you can see in the app|"
-                    r"may (?:be incomplete|not (?:capture|include|tell|show) (?:everything|the (?:whole|full) (?:story|day)))\b|"
-                    r"how much she ate\b|not (?:by )?(?:milk|bottle) volume\b|what (?:else )?(?:was going on|happened) beyond (?:those|these) (?:entries|logs)\b|"
-                    r"no (?:logged )?(?:spit-ups? or )?vomiting\b)", re.I)
 # A total can't open as something to do: "Log wet diapers.", "Then feed Juniper."
 TO_DO = re.compile(r"(?:(?:then|also|and|so|now|today|for now),? )*(?:feed|breastfeed|change|log|record|count|note|nurse|pump|add|list|include|show|say)\b"
                    r"(?!.*\b(?:was|were|had|has|is|are|shows?|totaled|came)\b)", re.I)
-CALLS_FOR = re.compile(r"\b(?:if|unless|until|should(?:n['’]t)?|needs?|must(?:n['’]t)?|have to|has to|never|not|\w+n['’]t|every|try|consider|"
-                       r"recommend\w*|suggest\w*|important|sure|keep|worth|better|best|safe\w*|avoid|watch|monitor|means?|too \w+)\b", re.I)
-ADD_IT = re.compile(r"If you (?:tracked|logged|wrote|have|noted) [^.,;:]*,? you can add (?:it|them)(?: here| in the app)?\.")
-# Words of care. A sentence with one shows only in a plain form below, or when a note repeats it.
-CLINIC = re.compile(r"\b(?:doctors?|dr|pa?ediatric\w*|clinicians?|physicians?|providers?|pharmacists?|nurses?|midwife|midwives|"
-                    r"consultants?|specialists?|professionals?|gp|ob|obgyn|obstetricians?|care team|clinics?|after-hours|walk-in)\b", re.I)
-SIGNS = re.compile(r"\b(?:signs?|symptoms?|check-?ups?)\b", re.I)
+EXTRA = re.compile(r"\b(?:the )?last (?=(?:24 hours|day)\b)|\bin all\b", re.I)
 URGENT = re.compile(r"\b(?i:maternity|labor and delivery|triage|hospitals?|(?:urgent|immediate|medical|emergency) (?:care|help|"
                     r"advice|attention|evaluation)|emergency|emergencies|ambulance|paramedics?|poison\w*|(?:hot|help)lines?|seek|"
                     r"right away|immediate(?:ly)?|urgent(?:ly)?|crisis|warning|danger\w*|serious|red flags?|evaluat\w+|"
                     r"watch (?:\w+ )?(?:for|out)|look (?:out )?for|keep an? (?:\w+ )?eye|monitor|(?:checked|seen) (?:out|today|now|soon)|"
                     r"(?:have|get) (?:her|him) (?:checked|seen)|be (?:checked|seen)|(?:bring|take) (?:her|him) in|get help)\b|"
                     r"\b(?:911|988)\b|\bER\b")
-GRAVE = re.compile(r"\b(?:dehydrat\w+|unresponsive|letharg\w*|seizures?|blue|breathing|limp\w*|hard to wake|won['’]t wake|swallowed)\b", re.I)
-CONTACT = re.compile(r"\b(?:call|contact|reach out|follow up|get in touch|check(?: in)? with|let \w+ know|patient portal)\b", re.I)
-# The plain forms: "If you're worried, call her doctor.", "If she has a fever, contact Dr. Rivera's office." and "Call her
-# doctor if she has a fever." The condition is only these words or a name; "The logs alone can't tell ...;" may come first.
-HER_DOCTOR = (r"(?:(?i:her|his|your|the baby['’]s|the|a|health ?care|dr\.)|[A-Z][\w-]*(?:['’]s)?)(?: (?:(?i:health ?care|dr\.)|[A-Z][\w-]*(?:['’]s)?)){0,3} "
-              r"(?i:doctor|pa?ediatrician|care team|clinician|provider|midwife|nurse|office)(?:['’]s office)?")
-REACH = r"(?i:call|contact|check(?: in)? with|reach out to|talk to)"
-ENOUGH = r"(?:you can |(?i:it|that)['’]s (?:a )?(?:good )?reason enough to |please )?"
-CONDITION = frozenset("if you're you are mean worried concerned she she's he he's is has a fever seems seem looks feels unwell sick ill not feeding "
-                      "eating well currently anything something off wrong or and about her the spit up diapers sleep discomfort".split())
-CANT_TELL = (r"(?:I|(?:The|These|Those) (?:app(?:['’]s)? )?(?:logs?|entries|records|notes|totals)(?: alone)?) (?:can['’]t|cannot) (?:tell|determine|show|say|confirm) "
-             r"(?:from (?:the|these) logs? (?:alone )?)?(?:whether|if) (?:anything|something) was (?:medically )?(?:off|wrong); ")
-ADVISED = re.compile(rf"(?:{CANT_TELL})?(?:[Ii]f ([^;.]*), {ENOUGH}{REACH} {HER_DOCTOR}(?: for advice| today| promptly)?|"
-                     rf"(?:Please )?{REACH} {HER_DOCTOR} if ([^;.]*))\.")
-JUST_WORRIED = re.compile(rf"(?i:if you(?:['’]re| are) (?:worried|concerned)), {ENOUGH}{REACH} {HER_DOCTOR}(?: for advice)?\.")
-# "Her doctor's visit is on Friday."
-VISIT = re.compile(r"(?:Her|His|She|He|The|There)\b[^.;:]*\b(?:doctor|pa?ediatrician|nurse|midwife|clinic|ob|dr)(?:['’]s)?"
-                   r"(?: office)? (?:visit|appointment)\b[^;:]*", re.I)
-REPORTED = re.compile(r"(?:(?:Your|Her|His|The|A|An|One|Another) )?(?:[\w-]+ ){0,3}notes? (?:says?|said|mentions?|mentioned|describes?|described)\b", re.I)
-NOT_A_FACT = re.compile(r"\b(?:ask|bring|mention|tell|before|until|when|may|might|could|can|would|good|benefit|schedul\w+|book|discuss|"
-                        r"share|check|require|warrant|soon)\b", re.I)
-# Words that point at another sentence.
-LEANS = re.compile(r"\b(?:these|those|this|them|they|either|such|above|below|following|otherwise|it|that)\b", re.I)
-GOES_ON = re.compile(r"(?:These|Those|This|That|It|They|Such|Don['’]t|Do not|Or|And|But|Unless|Except|Until|Even|Also)\b")
-DOCTOR = re.compile(r"\b(?:doctor|dr|pa?ediatrician)\b", re.I)  # One person, however named.
-# Words that don't change what a care sentence asks for; every other one ("not", "right", "blue", "100.4") has to match.
-SMALL_WORDS = {"a", "an", "the"}
+# A sentence that points at the one before it takes that one along: "She vomited twice. Call her doctor if it goes on."
+OPENS_BACK = re.compile(r"(?!(?:These|Those) (?:are|were) (?:just |only )?(?:the |logged )?(?:entries|logs|observations|records|totals)\b)"
+                        r"(?:That|This|It|They|These|Those|But|And|Or|So(?! far)|Also|Even|Unless|Except|Until|Then)\b")
+POINTS_BACK = re.compile(r"\b(?:it|them|they|such|above|either|these|those)\b(?! (?:entries|logs?|records|totals|notes?|observations|days)\b)|"
+                         r"\b(?:this|that)\b(?= (?:to|if|when|with|at|today|change)\b| ?[.,;]|$)")
+KIND = re.compile(r"\b(?:entries|logs|records|totals|bottles?|(?:breast)?feeds?|diapers?|poos?|spit-ups?|naps?|notes?)\b", re.I)  # "One bottle ... to finish it": not back.
 REF = re.compile(r"\[(S[0-9]+)\]")
-# Markup, or a mark drawn over a letter, left once a note is cleaned: it could join or split words after the checks read them, so the list declines.
+# Markup, or a mark drawn over a letter: it could join or split words after the checks read them, so the list declines.
 MARKUP = re.compile(r"[`*_\u0300-\u036f\u2800\ue200-\ue2ff]")
-# A note shows no record ID and no link: app://, markdown links and web addresses decline the list. So do HTML and "~~".
+# A bullet shows no record ID and no link: app://, markdown links and web addresses decline the list. So do HTML and "~~".
 HIDDEN = re.compile(r"<|~~|&#?\w+;|app://|\]\(|https?://|\bwww\.|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
 ASIDE = re.compile(r"\[(?!S[0-9]+\])([^\[\]\n]*)\]")  # "[not a doctor instruction]": the app's grammar takes no brackets but refs.
 NOTE_MARK = re.compile(r"^(?:(?:[-+•–]|\*(?!\*)|(?:Step )?[0-9]{1,3}[.)])\s+)*(?:\*\*[^*\n]{1,40}?(?::\*\*|\*\*:)\s*)?")  # "- ", "1. ", "**Feeds**: "
@@ -493,106 +436,37 @@ def words_of(row):
 
 
 def note(text):
-    """One note as a bullet's words: one row, no bullet mark or bold label of its own, numbers as people say them."""
+    """Sentences as a bullet's words: one row, no bullet mark or bold label of its own, numbers as people say them."""
     text = words_of(" ".join(str(text).split()))
     return tidy(human_numbers(re.sub(r"\*\*([^*]+)\*\*", r"\1", text)))
 
 
-def day_notes(notes):
-    """The model's first notes for the listed day, cleaned, or None when they can't be shown: one too long, not text,
-    or with a record ID or link."""
-    if notes is None:
-        notes = []
-    if not isinstance(notes, list | tuple):
-        return None
-    notes = notes[:NOTE_LIMIT]  # Those past it aren't shown; the keep rule still saves care advice and sources.
-    if any(not isinstance(item, str) or len(item) > NOTE_CHARS for item in notes):
-        return None
-    notes = [shown_words(item) for item in notes]
-    if any(HIDDEN.search(item) for item in notes):
-        return None
-    cleaned = [note(no_asides(item)) for item in notes]
-    return [item for item in dict.fromkeys(cleaned) if any(char.isalnum() for char in item) and not is_caveat(item)]
+def no_brackets(text):
+    """Bracketed asides in parentheses: the app's grammar takes no brackets but a source's."""
+    return ASIDE.sub(r"(\1)", text)
 
 
-def shown_words(text):
-    """The words as they'll be published, as answer_draft reads message: invisible characters and the provider's
-    control marks go before any check reads a note."""
-    from app.domains.baby.chat import strip_assistant_control_markers
-
-    return strip_assistant_control_markers(normalize_text(text))
-
-
-def no_asides(text):
-    """Bracketed asides left out, so they can't cost the whole layout; one about care keeps its words."""
-    return ASIDE.sub(lambda aside: aside[1] if is_care(aside[1]) and not aside[1].lower().startswith("not a ") else "", text)
-
-
-def care_words(sentence):
-    """What a care sentence says: its words in order but the small ones, any word for her doctor as one."""
-    text = DOCTOR.sub("doctor", REF.sub("", sentence)).lower().replace("’", "'").replace("n't", " not").replace("'re", " are")
-    return tuple(word for word in re.findall(r"[^\W_]+(?:[.'][^\W_]+)*", text) if word not in SMALL_WORDS)
-
-
-def is_care(sentence):
-    return any(words.search(sentence) for words in (CLINIC, SIGNS, URGENT, GRAVE, CONTACT))
-
-
-def is_guidance(sentence):
-    """Care words that aren't only what her logs or notes say happened: "She was hard to wake for the 2 AM feed"."""
-    return bool(URGENT.search(sentence)) or not REPORTED.match(sentence) and any(
-        words.search(sentence) for words in (CLINIC, SIGNS, CONTACT))
-
-
-def advised(sentence):
-    """Whether care guidance is one of the forms that lose nothing on their own: "If ..., call her doctor.", when its
-    condition is made only of CONDITION's words, so it points at nothing else."""
-    if URGENT.search(sentence):  # "Call the ER doctor" is more than "call her doctor".
-        return False
-    form = ADVISED.fullmatch(sentence)
-    said = re.findall(r"[^\W_]+(?:'[^\W_]+)*", (form[1] or form[2] or "").replace("’", "'")) if form else ()
-    return bool(said) and all(word in CONDITION or word.lower() in CONDITION or word.istitle() for word in said)
-
-
-def what_the_list_says(read, notes):
-    """The app's lines and the notes, ready to compare sentences with."""
+def app_totals(read):
+    """What the app's lines say, ready to compare sentences with."""
     lines = "\n".join([*(line for _, line in day_lines(read)), *bottle_mix(read, ())])
     given, rolling, totals = numbers(lines), read["date"] == LAST_24H, read["totals"]
     for value in (totals.get("feeding", {}).get("breast_minutes"), *(totals.get("sleep", {}).get(key) for key in ("total_minutes", "longest_minutes"))):
         for whole in {math.floor(value), math.ceil(value)} if number(value) else ():  # "2 hours 48 minutes" or "168 minutes".
             given |= {str(whole), *map(str, divmod(whole, 60))}
     day = date.fromisoformat(read["today"] if rolling else read["date"])
-    name = plain_words(read["name"])
+    alike = re.search(r"^[0-9]+ (formula|breast milk) bottles?, ", lines)  # Every feed: "8 feeds, all formula bottles".
     return SimpleNamespace(
-        name=name, rolling=rolling, counts=kind_counts(totals), given=given | {"24"} if rolling else given, clocks=clock_times(lines),
+        rolling=rolling, one_kind=re.compile(rf"\ball (?={alike[1]}\b)", re.I) if alike else None, counts=kind_counts(totals), given=given | {"24"} if rolling else given, clocks=clock_times(lines),
         dates={(f"{one:%B}".lower(), str(one.day)) for one in ((day, day - timedelta(days=1)) if rolling else (day,))},
-        totals=TOTALS | name | (set() if read["date"] == read["today"] else {"yesterday"}),
-        notes=[families(part_words(item)) for item in notes],
-        compared=[part_words(item) for item in notes if OTHER_DAY.search(item)],
+        said=part_words(lines), words=TOTALS | plain_words(read["name"]) | (set() if read["date"] == read["today"] else {"yesterday"}),
     )
 
 
-def restated(sentence, listed):
-    """Whether the list says all of this sentence: each part of it is totals the app's lines give, or repeats one note."""
-    rest = LATER.sub("a ", human_numbers(LIMITS.sub(" ", sentence)))
-    if CALLS_FOR.search(rest) or TO_DO.match(rest):
-        return False
-    before = None
-    for position, part in enumerate(PARTS.split(rest)):
-        words = part_words(part)
-        if gives_totals(part, words, listed) or compares(part, words, listed):
-            before = None
-            continue
-        said = words - JOINING - listed.name
-        # "There was blood" doesn't repeat "No blood was seen."
-        repeats = next((index for index, item in enumerate(listed.notes) if families(said) <= item and item & NEGATIONS <= words), None)
-        if repeats is None:
-            return False
-        # "And it was green" is only as clear as what comes before it, so it has to name what it's about.
-        if not said & KIND_WORDS and repeats != before and (words & POINTS or position and not SUBJECT.match(part)):
-            return False
-        before = repeats
-    return True
+def only_totals(sentence, listed):
+    """Whether a sentence gives nothing but totals the app's own lines give."""
+    said = EXTRA.sub("", human_numbers(sentence))
+    said = listed.one_kind.sub("", said) if listed.one_kind else said
+    return not (REF.search(sentence) or TO_DO.match(said)) and all(gives_totals(part, listed) for part in PARTS.split(said))
 
 
 def kind_counts(totals):
@@ -625,30 +499,33 @@ def counts_match(part, listed):
     return True
 
 
-def gives_totals(part, words, listed):
+def points_back(sentence):
+    """Whether a sentence needs the one before it."""
+    found = POINTS_BACK.search(sentence)
+    return bool(OPENS_BACK.match(sentence) or CONTINUES.match(sentence) or found and not KIND.search(sentence[:found.start()]))
+
+
+def without_totals(sentence, listed):
+    """A sentence without its clauses between semicolons that give only totals: "9 breastfeeds, all on the right; 7
+    diapers; 6 sleeps." keeps the first. One that points at another clause keeps them all."""
+    clauses = re.split(r"; ", sentence)
+    kept = [clause for clause in clauses if not only_totals(clause, listed)]
+    if len(kept) == len(clauses) or REF.search(sentence) or any(map(points_back, kept)):
+        return sentence
+    text = "; ".join(kept).removeprefix("and ")
+    return text[0].upper() + text[1:] + ("" if text[-1] in ".!?\"”’)" else ".")
+
+
+def gives_totals(part, listed):
     """Whether a part has only the words of totals, and only numbers, times and dates the app's own lines give."""
-    if not all(word in listed.totals or word[0].isdigit() for word in words) or (
-            words & {"side", "left", "right"} and not words & {"feed", "feeding", "breastfeed", "nursing", "nursed", "breast"}):
+    words = part_words(part)
+    if not all(word in listed.words or word[0].isdigit() for word in words) or words & SAID - listed.said or (
+            words & {"side", "left", "right"} and not words & {"feed", "feeding", "breastfeed", "breastfeeding", "nursing", "nursed", "breast"}):
         return False
     times, undated = clock_times(part), MONTH_DAY.sub(lambda found: " " if (found[1].lower(), found[2]) in listed.dates else found[0], part)
     # "From 3 PM to 3 PM", and "still in progress at 3 PM": the time she asked. The Sleep line says since when.
     now = "progress" in words or listed.rolling and len(times) == 1 and len(CLOCK.findall(part)) == 2
     return counts_match(undated, listed) and numbers(undated) <= listed.given and (now or times <= listed.clocks)
-
-
-def compares(part, words, listed):
-    """Whether a part gives another day's totals, or which day had fewer, for something a note already compares: "The day
-    before, March 2, she had 9 breastfeeds." The note has to be about the same kind of log and say the same direction."""
-    more = {word for word, said in (("fewer", {"fewer", "lower"}), ("more", {"more"})) if words & said}
-    if not listed.compared or CLOCK.search(part) or not (more or OTHER_DAY.search(part)):
-        return False
-    if not all(word in COMPARING or word in listed.name or word[0].isdigit() for word in words):
-        return False
-    return any(families(words & KIND_WORDS) <= families(item) and more <= item for item in listed.compared)
-
-
-def families(words):
-    return {FAMILY.get(word, word) for word in words}
 
 
 def numbers(text):
@@ -669,9 +546,9 @@ def part_list(text):
     """A text's words in order, plurals and number words read one way, and a clock time as one word."""
     text = re.sub(r"(?i)\bspit(?:ting)?[- ]ups?\b|\bspitting up\b", "spit", text)
     text = CLOCK.sub(lambda at: f" {int(at[1])}_{int(at[2] or 0)}{at[3].lower()}m ", text)
-    words = [NUMBER_WORDS.get(word, word) for word in word_list(text.replace("fterwards", "fter").replace("fterward", "fter"))]
+    words = [NUMBER_WORDS.get(word, word) for word in word_list(text)]
     words = [word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word for word in words]
-    return ["uncomfortable" if word == "discomfort" else word for word in words]
+    return ["vomit" if word == "vomiting" else word for word in words]
 
 
 def word_list(text):
@@ -682,69 +559,57 @@ def plain_words(text):
     return set(word_list(text))
 
 
-def kept_sentences(text, notes, read):
-    """Sentences of the model's answer to show as bullets under its notes, so care guidance and sources are never lost
-    with it. None when that can't be sure: then the day isn't listed, and the whole answer shows.
-
-    Guidance is never picked apart. The day is listed only when each sentence of the answer is ``restated``, is
-    in one of the plain forms of ``advised`` and ends the answer, is a visit that happened or is planned, or is an
-    observation a note repeats. A note may not carry other guidance either."""
-    def plain(sentence):
-        return advised(sentence) or bool(VISIT.fullmatch(sentence)) and not (
-            CALLS_FOR.search(sentence) or NOT_A_FACT.search(sentence) or LEANS.search(sentence) or URGENT.search(sentence) or SIGNS.search(sentence) or CONTACT.search(sentence))
-
-    noted = [REF.sub("", sentence).replace(" .", ".") for item in notes for sentence in sentences(item)]
-    if any(is_guidance(sentence) and not plain(sentence) for sentence in noted):
-        return None
-    said, reassured = {care_words(sentence) for sentence in noted}, any(
-        JUST_WORRIED.fullmatch(sentence) and DOCTOR.search(sentence) for sentence in noted)
-    listed = what_the_list_says(read, notes)
-    cited = set(REF.findall(" ".join(notes)))
-    kept, ending = [], False
+def rest_of_answer(text, read):
+    """The model's answer as bullets, in its own words and order, without the sentences the app's lines already say.
+    None when it should show whole: urgent advice comes first, not under the totals, and a long answer isn't a list."""
     rows = [row for row in map(str.strip, text.split("\n")) if row]
-    parts = [(sentence, prose_row(row)) for row in rows for sentence in sentences(words_of(row)) if not is_caveat(sentence)]
-    if len(parts) > SENTENCE_LIMIT or any(len(sentence) > 2 * NOTE_CHARS for sentence, _ in parts):
+    said = [sentence for row in rows for sentence in sentences(words_of(row)) if not is_caveat(sentence)]
+    if len(said) > SENTENCE_LIMIT or any(len(sentence) > SENTENCE_CHARS or URGENT.search(sentence) for sentence in said):
         return None
-    for (sentence, prose), (after, after_prose) in zip(parts, [*parts, ("", True)][1:], strict=True):
-        bare, uncited = REF.sub("", sentence).replace(" .", "."), set(REF.findall(sentence)) - cited
-        care, covered = is_care(bare), care_words(sentence) in said or reassured and JUST_WORRIED.fullmatch(bare)
-        # An uncited one's source keeps the sentence itself, below.
-        told = not care and (uncited or ADD_IT.fullmatch(bare) or restated(bare, listed))
-        if ending and not advised(bare) or not (told or prose and plain(bare) or covered and not is_guidance(bare)):
-            return None
-        ending = ending or advised(bare)
-        if uncited and not care and (LEANS.search(bare) or GOES_ON.match(after) or not prose or not after_prose):
-            return None
-        if uncited or (care or plain(bare)) and not covered:
-            kept.append(note(sentence))
-    return [item for item in dict.fromkeys(kept) if item not in notes]
+    if "[" in REF.sub("", text):
+        return None  # A bracket that isn't a source's, even now: the app's grammar can't take it.
+    listed, rest, left_out = app_totals(read), [], None
+    for sentence in said:
+        if only_totals(sentence, listed):
+            left_out = sentence
+            continue
+        sentence = without_totals(sentence, listed)
+        if left_out and points_back(sentence):
+            rest.append([left_out, sentence])
+        elif rest and not left_out and (CONTINUES.match(sentence) or OPENS_BACK.match(sentence) or rest[-1][-1].endswith(":")
+                                        or CONDITION_ONLY.match(rest[-1][-1])):
+            rest[-1].append(sentence)
+        else:
+            rest.append([sentence])
+        left_out = None
+    bullets = list(dict.fromkeys(note(" ".join(together)) for together in rest))
+    return None if len(bullets) > REST_LIMIT or any(len(bullet) > REST_CHARS for bullet in bullets) else bullets
 
 
 COUNTS = ("none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 
 
-def bottle_mix(read, notes):
+def bottle_mix(read, rest):
     """What the Feeds line leaves out: how many bottles were formula and how many breast milk, when there were both and
-    no note gives those counts."""
+    no bullet gives those counts."""
     formula, milk = (read["totals"].get("feeding", {}).get(key) or 0 for key in ("formula_count", "breast_milk_count"))
     counted = [re.compile(rf"\b(?:{'|'.join((str(count), *COUNTS[count:count + 1]))}) (?:(?:bottles?|were|was|of) ){{0,3}}{kind}\b", re.I)
                for count, kind in ((formula, "formula"), (milk, "breast ?milk"))]
-    if any(all(kind.search(item) for kind in counted) for item in notes):
+    if any(all(kind.search(item) for kind in counted) for item in rest):
         return []
     return [f"{plural(formula, 'formula bottle')} and {plural(milk, 'breast milk bottle')}."] if formula and milk else []
 
 
-TOTALS, JOINING = part_words(" ".join(TOTAL_WORDS)), part_words(" ".join(GLUE))
-COMPARING = TOTALS | {"before", "previou", "compared", "yesterday", "fewer", "lower", "more"}
+TOTALS = part_words(" ".join(TOTAL_WORDS))
 
 
-def day_answer(read, refs, notes=(), kept=(), notices=()):
+def day_answer(read, refs, rest=(), notices=()):
     """(plain, rich or None, the published words without the app's own rows: plain and marked).
 
-    The app's lead, the app's lines, each note as a bullet, any kept sentence of the answer, each of the server's
-    notices as its own paragraph, word for word, then the caveat: the app reads the caveat only as the last row.
+    The app's lead, the app's lines, the rest of the answer as bullets, each of the server's notices as its own
+    paragraph, word for word, then the caveat: the app reads the caveat only as the last row.
     """
-    items = [f"- {item}" for item in (*bottle_mix(read, notes), *notes, *kept)]
+    items = [f"- {item}" for item in (*bottle_mix(read, rest), *rest)]
     lead, lines = day_lead(read), [f"- **{label}**: {line}" for label, line in day_lines(read)]
     rows = [*lines, *items, *notices, CAVEAT]
     candidates = (joined([first, *rows]) for first in dict.fromkeys((lead, tidy(lead))))

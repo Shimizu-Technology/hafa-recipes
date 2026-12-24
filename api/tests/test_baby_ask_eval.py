@@ -1106,7 +1106,7 @@ async def test_the_layout_cases_score_notes_short_answers_and_either_tool(case_i
     elif day:
         tools.read("day_log", {"date": day})
     tools.called = [tool.split()[0]]
-    reply = prepare_reply(case["prompt"], AnswerOutput(message=draft, summary_day=day, day_notes=notes), tools, rich=True)
+    reply = prepare_reply(case["prompt"], AnswerOutput(message=" ".join([draft, *notes]), summary_day=day), tools, rich=True)
     answer = SimpleNamespace(**reply.published, check_replaced=False, replaced=False, check_failed=False,
                              invented_citation=False, unsupported_source=False)
     assert set(evaluation.score_case(case, answer, tools)["failures"]) == failures, reply.published["message"]
