@@ -5,7 +5,7 @@ Only the line functions are read, from plural() to day_lines(), so it needs noth
 import itertools, json, math, re, sys
 from datetime import date, datetime, timedelta
 
-source = open(sys.argv[1]).read()
+source = open(sys.argv[1], encoding="utf-8").read()
 lines = {"math": math, "date": date, "datetime": datetime, "timedelta": timedelta,
          "OZ_TO_ML": int(re.search(r"^OZ_TO_ML = ([0-9]+)", source, re.M).group(1))}
 exec(source[source.index("def plural("):source.index("def day_lines(")], lines)

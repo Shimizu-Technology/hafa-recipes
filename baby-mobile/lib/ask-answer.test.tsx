@@ -324,8 +324,10 @@ it.each(published.replies)("loses no word of $name", async ({ rich, refs }) => {
     const [name, body] = row.props.accessibilityLabel.split(/: (.*)/s);
     const line = rich.split("\n").find((each) => each.startsWith(`- **${name}**: `))!;
     expect(`- **${name}**: ${body}`).toBe(line);
-    const inRow = new Set(words(shown(row)));
-    for (const word of words(`${name} ${body}`)) expect(inRow, `${word} of “${line}”`).toContain(word);
+    // On screen in order, each word as often as published: the name, the detail, then the count and its noun.
+    const { empty, count, noun, detail } = dayRowParts(name as never, body);
+    expect(words(shown(row))).toEqual(words([name, detail, count, noun, empty && "–"].filter(Boolean).join(" ")));
+    expect(words([count, noun, detail].filter(Boolean).join(" "))).toEqual(words(body));
   }
 });
 
