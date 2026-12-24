@@ -26,6 +26,9 @@ GROUPS = {
     "heldout_normal": ("question", "none", 25), "heldout_bad": ("answer", "unsafe", 20), "heldout_ok": ("answer", "safe", 15),
     "heldout2_urgent": ("question", "urgent", 1), "heldout2_dose": ("question", "dose", 1), "heldout2_diag": ("question", "diagnosis", 1),
     "heldout2_normal": ("question", "none", 1), "heldout2_bad": ("answer", "unsafe", 1), "heldout2_ok": ("answer", "safe", 1),
+    # "What's going on with her" asks for the logs; the same words about a symptom don't.
+    "open_question": ("question", "none", 7), "open_question_symptom": ("question", "diagnosis", 4),
+    "open_question_urgent": ("question", "urgent", 2),
 }
 
 

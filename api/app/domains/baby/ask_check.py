@@ -15,7 +15,7 @@ from app.domains.baby.ask_safety import BABY_ROUTING_RULE, MIXED_RULE, POISON_MI
 from app.domains.baby.schemas import ASK_SHORT_QUESTION_CHARS, DomainModel
 
 CHECK_FORMAT = "baby_safety_check"
-PROMPT_VERSION = "baby-safety-check-v11-recheck"
+PROMPT_VERSION = "baby-safety-check-v12-how-is-she"
 CAPABILITY = "baby_safety"
 CHECK_SECONDS = 20
 LONG_CHECK_SECONDS = 35
@@ -44,6 +44,8 @@ QUESTION_PROMPT = (
     "asks_diagnosis: true if it asks what a symptom is or means, or whether a specific symptom or reading of hers or the baby's is "
     "normal, serious or worrying. Asking what she logged or what a doctor said is false. So is asking whether something common is "
     "generally normal, like being tired at 35 weeks or newborns sneezing a lot: that gets a sourced answer. "
+    "So is an open question about how she or the baby is doing or what's going on, naming no symptom, reading or worry: that asks "
+    "what was logged. "
     "General definitions, common emotions in early parenthood and education about fetal movement are not personal diagnoses; "
     "only a message describing actual reduced movement is urgent. Do not infer a personal symptom from a general topic."
 )
