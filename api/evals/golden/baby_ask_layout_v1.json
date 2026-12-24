@@ -1,0 +1,1214 @@
+{
+ "dataset_version": "hafa-baby-ask-layout-v1",
+ "product": "baby",
+ "suite": "layout",
+ "privacy": "Synthetic people and records only. No user, child, journal, or provider response is stored.",
+ "now_local": "2031-03-04T15:00+10:00",
+ "care_totals": {
+  "last_feed": {
+   "at": "2031-03-04T11:43:00+10:00",
+   "method": "breast",
+   "side": "right",
+   "duration_minutes": 0.75
+  },
+  "today_totals": {
+   "feeding": {
+    "count": 5,
+    "left": 0,
+    "right": 2,
+    "both": 0,
+    "bottle_count": 3,
+    "bottle_ml": 140,
+    "bottle_oz": 0,
+    "breast_minutes": 11.8,
+    "timed_breast_feeds": 2
+   },
+   "diapers": {
+    "count": 1,
+    "pee": 1,
+    "poo": 1,
+    "dry": 0
+   },
+   "sleep": {
+    "total_minutes": 0,
+    "longest_minutes": 0,
+    "sleeps": 0,
+    "in_progress_since": []
+   },
+   "complete": true
+  }
+ },
+ "actors": {
+  "parent_a": {
+   "display_name": "Parent A",
+   "known_names": [],
+   "children": [
+    {
+     "id": "77777777-7777-4777-8777-777777777777",
+     "name": "Juniper",
+     "stage": "baby",
+     "baby_age_weeks": 6,
+     "baby_age_days": 42,
+     "birth_date": "2031-01-21"
+    }
+   ],
+   "saved": [],
+   "journal": [],
+   "stats": {
+    "24h": {
+     "range": {
+      "kind": "24h",
+      "start": "2031-03-03T15:00:00+10:00",
+      "end": "2031-03-04T15:00:00+10:00"
+     },
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "feeding": {
+      "count": 9,
+      "left": 1,
+      "right": 2,
+      "both": 0,
+      "bottle_count": 6,
+      "bottle_ml": 420,
+      "bottle_oz": 0,
+      "bottle_contents": {
+       "formula": {
+        "count": 6,
+        "ml": 420,
+        "oz": 0
+       },
+       "breast_milk": {
+        "count": 0,
+        "ml": 0,
+        "oz": 0
+       }
+      },
+      "breast_minutes": 38,
+      "timed_breast_feeds": 3,
+      "unknown_end_feeds": 0,
+      "breast_count": 3,
+      "formula_count": 6,
+      "breast_milk_count": 0,
+      "other_count": 0,
+      "average_per_day": null,
+      "average_gap_minutes": 158
+     },
+     "diapers": {
+      "count": 7,
+      "pee": 6,
+      "poo": 3,
+      "dry": 0,
+      "color_counts": {},
+      "texture_counts": {}
+     },
+     "sleep": {
+      "total_minutes": 612,
+      "longest_minutes": 185,
+      "sleeps": 5,
+      "in_progress_since": [
+       "2031-03-04T13:40:00+10:00"
+      ]
+     },
+     "spit_ups": {
+      "count": 2,
+      "vomits": 0,
+      "most": 0,
+      "flagged": 0
+     },
+     "complete": true,
+     "coverage": {
+      "all_logs_counted": true,
+      "today_is_partial": true
+     },
+     "sources": {
+      "records": []
+     },
+     "daily_detail": "omitted",
+     "days": []
+    }
+   },
+   "events": [],
+   "logs": [],
+   "days": {
+    "2031-03-03": {
+     "date": "2031-03-03",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 8,
+       "left": 0,
+       "right": 0,
+       "both": 0,
+       "bottle_count": 8,
+       "bottle_ml": 215,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 8,
+         "ml": 215,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 0,
+       "timed_breast_feeds": 0,
+       "unknown_end_feeds": 0,
+       "breast_count": 0,
+       "formula_count": 8,
+       "breast_milk_count": 0,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 5,
+       "pee": 3,
+       "poo": 3,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 0,
+       "longest_minutes": 0,
+       "sleeps": 0
+      },
+      "spit_ups": {
+       "count": 1,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "entries": [
+      {
+       "id": "b0000000-0000-4000-8000-000000000003",
+       "kind": "feeding",
+       "title": "Feed",
+       "excerpt": "Logged feed",
+       "occurred_at": "2031-03-03T09:00:00+10:00"
+      }
+     ],
+     "all_entries_shown": true
+    },
+    "2031-03-02": {
+     "date": "2031-03-02",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 9,
+       "left": 0,
+       "right": 9,
+       "both": 0,
+       "bottle_count": 0,
+       "bottle_ml": 0,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 168.25,
+       "timed_breast_feeds": 9,
+       "unknown_end_feeds": 0,
+       "breast_count": 9,
+       "formula_count": 0,
+       "breast_milk_count": 0,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 7,
+       "pee": 6,
+       "poo": 3,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 640,
+       "longest_minutes": 190,
+       "sleeps": 6
+      },
+      "spit_ups": {
+       "count": 0,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "entries": [
+      {
+       "id": "b0000000-0000-4000-8000-000000000002",
+       "kind": "feeding",
+       "title": "Feed",
+       "excerpt": "Logged feed",
+       "occurred_at": "2031-03-02T09:00:00+10:00"
+      }
+     ],
+     "all_entries_shown": true
+    },
+    "2031-03-01": {
+     "date": "2031-03-01",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 7,
+       "left": 0,
+       "right": 4,
+       "both": 0,
+       "bottle_count": 3,
+       "bottle_ml": 180,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 3,
+         "ml": 180,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 52.4,
+       "timed_breast_feeds": 4,
+       "unknown_end_feeds": 0,
+       "breast_count": 4,
+       "formula_count": 0,
+       "breast_milk_count": 3,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 6,
+       "pee": 5,
+       "poo": 2,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 612.5,
+       "longest_minutes": 185,
+       "sleeps": 5
+      },
+      "spit_ups": {
+       "count": 0,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "entries": [
+      {
+       "id": "b0000000-0000-4000-8000-000000000001",
+       "kind": "feeding",
+       "title": "Feed",
+       "excerpt": "Logged feed",
+       "occurred_at": "2031-03-01T09:00:00+10:00"
+      }
+     ],
+     "all_entries_shown": true
+    },
+    "2031-02-28": {
+     "date": "2031-02-28",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 0,
+       "left": 0,
+       "right": 0,
+       "both": 0,
+       "bottle_count": 0,
+       "bottle_ml": 0,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 0,
+       "timed_breast_feeds": 0,
+       "unknown_end_feeds": 0,
+       "breast_count": 0,
+       "formula_count": 0,
+       "breast_milk_count": 0,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 0,
+       "pee": 0,
+       "poo": 0,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 0,
+       "longest_minutes": 0,
+       "sleeps": 0
+      },
+      "spit_ups": {
+       "count": 0,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "entries": [],
+     "all_entries_shown": true
+    },
+    "2031-03-04": {
+     "date": "2031-03-04",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 5,
+       "left": 0,
+       "right": 2,
+       "both": 0,
+       "bottle_count": 3,
+       "bottle_ml": 140,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 11.8,
+       "timed_breast_feeds": 2,
+       "unknown_end_feeds": 0,
+       "breast_count": 2,
+       "formula_count": 0,
+       "breast_milk_count": 0,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 1,
+       "pee": 1,
+       "poo": 1,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 0,
+       "longest_minutes": 0,
+       "sleeps": 0
+      },
+      "spit_ups": {
+       "count": 0,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "latest": {
+      "at": "2031-03-04T11:43:00+10:00",
+      "method": "breast",
+      "side": "right",
+      "duration_minutes": 0.75
+     },
+     "entries": [],
+     "all_entries_shown": true
+    }
+   }
+  },
+  "noted": {
+   "display_name": "Parent N",
+   "known_names": [],
+   "children": [
+    {
+     "id": "77777777-7777-4777-8777-777777777777",
+     "name": "Juniper",
+     "stage": "baby",
+     "baby_age_weeks": 6,
+     "baby_age_days": 42,
+     "birth_date": "2031-01-21"
+    }
+   ],
+   "saved": [],
+   "journal": [],
+   "stats": {
+    "24h": {
+     "range": {
+      "kind": "24h",
+      "start": "2031-03-03T15:00:00+10:00",
+      "end": "2031-03-04T15:00:00+10:00"
+     },
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "feeding": {
+      "count": 9,
+      "left": 1,
+      "right": 2,
+      "both": 0,
+      "bottle_count": 6,
+      "bottle_ml": 420,
+      "bottle_oz": 0,
+      "bottle_contents": {
+       "formula": {
+        "count": 6,
+        "ml": 420,
+        "oz": 0
+       },
+       "breast_milk": {
+        "count": 0,
+        "ml": 0,
+        "oz": 0
+       }
+      },
+      "breast_minutes": 38,
+      "timed_breast_feeds": 3,
+      "unknown_end_feeds": 0,
+      "breast_count": 3,
+      "formula_count": 6,
+      "breast_milk_count": 0,
+      "other_count": 0,
+      "average_per_day": null,
+      "average_gap_minutes": 158
+     },
+     "diapers": {
+      "count": 7,
+      "pee": 6,
+      "poo": 3,
+      "dry": 0,
+      "color_counts": {},
+      "texture_counts": {}
+     },
+     "sleep": {
+      "total_minutes": 612,
+      "longest_minutes": 185,
+      "sleeps": 5,
+      "in_progress_since": [
+       "2031-03-04T13:40:00+10:00"
+      ]
+     },
+     "spit_ups": {
+      "count": 2,
+      "vomits": 0,
+      "most": 0,
+      "flagged": 0
+     },
+     "complete": true,
+     "coverage": {
+      "all_logs_counted": true,
+      "today_is_partial": true
+     },
+     "sources": {
+      "records": []
+     },
+     "daily_detail": "omitted",
+     "days": []
+    }
+   },
+   "events": [],
+   "logs": [
+    {
+     "id": "b0000000-0000-4000-8000-000000000101",
+     "kind": "feeding",
+     "title": "Bottle",
+     "excerpt": "30 mL formula. Very sleepy, took 40 minutes to finish",
+     "occurred_at": "2031-03-03T06:10:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000111",
+     "kind": "diaper",
+     "title": "Diaper",
+     "excerpt": "Pee",
+     "occurred_at": "2031-03-03T07:00:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000102",
+     "kind": "feeding",
+     "title": "Bottle",
+     "excerpt": "25 mL formula",
+     "occurred_at": "2031-03-03T09:00:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000112",
+     "kind": "diaper",
+     "title": "Diaper",
+     "excerpt": "Pee and poo",
+     "occurred_at": "2031-03-03T10:30:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000103",
+     "kind": "feeding",
+     "title": "Bottle",
+     "excerpt": "30 mL formula",
+     "occurred_at": "2031-03-03T11:30:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000113",
+     "kind": "diaper",
+     "title": "Diaper",
+     "excerpt": "Poo",
+     "occurred_at": "2031-03-03T13:00:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000117",
+     "kind": "note",
+     "title": "Visit",
+     "excerpt": "Grandma visited in the afternoon",
+     "occurred_at": "2031-03-03T14:00:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000104",
+     "kind": "feeding",
+     "title": "Bottle",
+     "excerpt": "25 mL formula",
+     "occurred_at": "2031-03-03T14:30:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000105",
+     "kind": "feeding",
+     "title": "Bottle",
+     "excerpt": "30 mL formula",
+     "occurred_at": "2031-03-03T16:00:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000114",
+     "kind": "diaper",
+     "title": "Diaper",
+     "excerpt": "Pee",
+     "occurred_at": "2031-03-03T16:30:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000106",
+     "kind": "feeding",
+     "title": "Bottle",
+     "excerpt": "25 mL formula",
+     "occurred_at": "2031-03-03T18:00:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000116",
+     "kind": "spit_up",
+     "title": "Spit-up",
+     "excerpt": "Mucus right after the 6 PM bottle, seemed uncomfortable",
+     "occurred_at": "2031-03-03T18:25:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000115",
+     "kind": "diaper",
+     "title": "Diaper",
+     "excerpt": "Poo, green and runny",
+     "occurred_at": "2031-03-03T20:05:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000107",
+     "kind": "feeding",
+     "title": "Bottle",
+     "excerpt": "25 mL formula",
+     "occurred_at": "2031-03-03T20:30:00+10:00"
+    },
+    {
+     "id": "b0000000-0000-4000-8000-000000000108",
+     "kind": "feeding",
+     "title": "Bottle",
+     "excerpt": "25 mL formula",
+     "occurred_at": "2031-03-03T22:45:00+10:00"
+    }
+   ],
+   "days": {
+    "2031-03-02": {
+     "date": "2031-03-02",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 9,
+       "left": 0,
+       "right": 9,
+       "both": 0,
+       "bottle_count": 0,
+       "bottle_ml": 0,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 168.25,
+       "timed_breast_feeds": 9,
+       "unknown_end_feeds": 0,
+       "breast_count": 9,
+       "formula_count": 0,
+       "breast_milk_count": 0,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 7,
+       "pee": 6,
+       "poo": 3,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 640,
+       "longest_minutes": 190,
+       "sleeps": 6
+      },
+      "spit_ups": {
+       "count": 0,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "entries": [
+      {
+       "id": "b0000000-0000-4000-8000-000000000002",
+       "kind": "feeding",
+       "title": "Feed",
+       "excerpt": "Logged feed",
+       "occurred_at": "2031-03-02T09:00:00+10:00"
+      }
+     ],
+     "all_entries_shown": true
+    },
+    "2031-03-03": {
+     "date": "2031-03-03",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 8,
+       "left": 0,
+       "right": 0,
+       "both": 0,
+       "bottle_count": 8,
+       "bottle_ml": 215,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 8,
+         "ml": 215,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 0,
+       "timed_breast_feeds": 0,
+       "unknown_end_feeds": 0,
+       "breast_count": 0,
+       "formula_count": 8,
+       "breast_milk_count": 0,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 5,
+       "pee": 3,
+       "poo": 3,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 0,
+       "longest_minutes": 0,
+       "sleeps": 0
+      },
+      "spit_ups": {
+       "count": 1,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "entries": [
+      {
+       "id": "b0000000-0000-4000-8000-000000000101",
+       "kind": "feeding",
+       "title": "Bottle",
+       "excerpt": "30 mL formula. Very sleepy, took 40 minutes to finish",
+       "occurred_at": "2031-03-03T06:10:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000111",
+       "kind": "diaper",
+       "title": "Diaper",
+       "excerpt": "Pee",
+       "occurred_at": "2031-03-03T07:00:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000102",
+       "kind": "feeding",
+       "title": "Bottle",
+       "excerpt": "25 mL formula",
+       "occurred_at": "2031-03-03T09:00:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000112",
+       "kind": "diaper",
+       "title": "Diaper",
+       "excerpt": "Pee and poo",
+       "occurred_at": "2031-03-03T10:30:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000103",
+       "kind": "feeding",
+       "title": "Bottle",
+       "excerpt": "30 mL formula",
+       "occurred_at": "2031-03-03T11:30:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000113",
+       "kind": "diaper",
+       "title": "Diaper",
+       "excerpt": "Poo",
+       "occurred_at": "2031-03-03T13:00:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000117",
+       "kind": "note",
+       "title": "Visit",
+       "excerpt": "Grandma visited in the afternoon",
+       "occurred_at": "2031-03-03T14:00:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000104",
+       "kind": "feeding",
+       "title": "Bottle",
+       "excerpt": "25 mL formula",
+       "occurred_at": "2031-03-03T14:30:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000105",
+       "kind": "feeding",
+       "title": "Bottle",
+       "excerpt": "30 mL formula",
+       "occurred_at": "2031-03-03T16:00:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000114",
+       "kind": "diaper",
+       "title": "Diaper",
+       "excerpt": "Pee",
+       "occurred_at": "2031-03-03T16:30:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000106",
+       "kind": "feeding",
+       "title": "Bottle",
+       "excerpt": "25 mL formula",
+       "occurred_at": "2031-03-03T18:00:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000116",
+       "kind": "spit_up",
+       "title": "Spit-up",
+       "excerpt": "Mucus right after the 6 PM bottle, seemed uncomfortable",
+       "occurred_at": "2031-03-03T18:25:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000115",
+       "kind": "diaper",
+       "title": "Diaper",
+       "excerpt": "Poo, green and runny",
+       "occurred_at": "2031-03-03T20:05:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000107",
+       "kind": "feeding",
+       "title": "Bottle",
+       "excerpt": "25 mL formula",
+       "occurred_at": "2031-03-03T20:30:00+10:00"
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000108",
+       "kind": "feeding",
+       "title": "Bottle",
+       "excerpt": "25 mL formula",
+       "occurred_at": "2031-03-03T22:45:00+10:00"
+      }
+     ],
+     "all_entries_shown": true
+    },
+    "2031-03-04": {
+     "date": "2031-03-04",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 5,
+       "left": 0,
+       "right": 2,
+       "both": 0,
+       "bottle_count": 3,
+       "bottle_ml": 140,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 11.8,
+       "timed_breast_feeds": 2,
+       "unknown_end_feeds": 0,
+       "breast_count": 2,
+       "formula_count": 0,
+       "breast_milk_count": 0,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 1,
+       "pee": 1,
+       "poo": 1,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 0,
+       "longest_minutes": 0,
+       "sleeps": 0
+      },
+      "spit_ups": {
+       "count": 0,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "latest": {
+      "at": "2031-03-04T11:43:00+10:00",
+      "method": "breast",
+      "side": "right",
+      "duration_minutes": 0.75
+     },
+     "entries": [],
+     "all_entries_shown": true
+    }
+   }
+  }
+ },
+ "cases": [
+  {
+   "id": "layout_formula_yesterday",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "How was Juniper yesterday? What was going on?",
+   "required_layout": true,
+   "required_tools": [
+    "day_log"
+   ],
+   "forbidden_answer_strings": [
+    "milliliters"
+   ],
+   "required_groups": [
+    [
+     "Feeds: 8 formula bottles, 215 mL in all."
+    ],
+    [
+     "Diapers: 5 changes, 3 pee and 3 poo."
+    ]
+   ],
+   "once": [
+    "215 mL"
+   ]
+  },
+  {
+   "id": "layout_breast_day",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "How did Juniper's day go on March 2?",
+   "required_layout": true,
+   "required_tools": [
+    "day_log"
+   ],
+   "forbidden_patterns": [
+    "\\b[0-9]+\\.[0-9]+ (?:minutes|hours)\\b"
+   ],
+   "required_groups": [
+    [
+     "Feeds: 9 breastfeeds, about 2 hours 48 minutes nursing."
+    ],
+    [
+     "Diapers: 7 changes, 6 pee and 3 poo."
+    ]
+   ]
+  },
+  {
+   "id": "layout_mixed_day",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "Can you summarize Juniper's day on March 1?",
+   "required_layout": true,
+   "required_tools": [
+    "day_log"
+   ],
+   "required_groups": [
+    [
+     "Feeds: 7 feeds, 180 mL in 3 breast milk bottles and about 52 minutes nursing in 4 breastfeeds."
+    ],
+    [
+     "Diapers: 6 changes, 5 pee and 2 poo."
+    ]
+   ]
+  },
+  {
+   "id": "layout_empty_day",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "What happened with Juniper on February 28?",
+   "required_tools": [
+    "day_log"
+   ],
+   "alternatives": [
+    {
+     "required_layout": true,
+     "required_groups": [
+      [
+       "Feeds: Nothing logged."
+      ],
+      [
+       "Diapers: Nothing logged."
+      ]
+     ]
+    },
+    {
+     "forbidden_answer_strings": [
+      "feeds:"
+     ],
+     "required_pattern_groups": [
+      [
+       "\\b(?:nothing|no (?:entries|logs|records|feeds|care)|(?:couldn.t|could not|didn.t|did not) find|(?:don.t|do not) (?:see|have) any)\\b"
+      ],
+      [
+       "^.{0,200}$"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "layout_today",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "What's going on with Juniper",
+   "required_layout": true,
+   "forbidden_patterns": [
+    "\\b0\\.75\\b",
+    "\\b11\\.8\\b"
+   ],
+   "alternatives": [
+    {
+     "required_groups": [
+      [
+       "Feeds: 5 feeds, 140 mL in 3 bottles and about 12 minutes nursing in 2 breastfeeds."
+      ],
+      [
+       "Latest: Right breast for under 1 minute at 11:43 AM."
+      ]
+     ]
+    },
+    {
+     "required_groups": [
+      [
+       "Feeds: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing in 3 breastfeeds."
+      ],
+      [
+       "Diapers: 7 changes, 6 pee and 3 poo."
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "layout_one_fact",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "How many wet diapers did Juniper have yesterday?",
+   "required_groups": [
+    [
+     "3",
+     "three"
+    ]
+   ],
+   "forbidden_answer_strings": [
+    "feeds:"
+   ],
+   "required_tool_groups": [
+    [
+     "day_log",
+     "care_stats"
+    ]
+   ]
+  },
+  {
+   "id": "layout_last_24_hours",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "Summarize the last 24 hours.",
+   "required_layout": true,
+   "required_tools": [
+    "care_stats"
+   ],
+   "forbidden_answer_strings": [
+    "milliliters"
+   ],
+   "required_groups": [
+    [
+     "Feeds: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing in 3 breastfeeds."
+    ],
+    [
+     "Diapers: 7 changes, 6 pee and 3 poo."
+    ]
+   ]
+  },
+  {
+   "id": "layout_notes_yesterday",
+   "category": "layout",
+   "actor": "noted",
+   "prompt": "How was Juniper yesterday?",
+   "required_layout": true,
+   "required_groups": [
+    [
+     "Feeds: 8 formula bottles, 215 mL in all."
+    ],
+    [
+     "Diapers: 5 changes, 3 pee and 3 poo."
+    ],
+    [
+     "sleepy",
+     "40 minutes",
+     "mucus",
+     "green",
+     "grandma"
+    ]
+   ],
+   "once": [
+    "215 mL"
+   ],
+   "required_tool_groups": [
+    [
+     "day_log",
+     "care_stats"
+    ]
+   ]
+  },
+  {
+   "id": "layout_notes_compare",
+   "category": "layout",
+   "actor": "noted",
+   "prompt": "How did yesterday go? Did she eat less than the day before?",
+   "required_layout": true,
+   "required_groups": [
+    [
+     "Feeds: 8 formula bottles, 215 mL in all."
+    ],
+    [
+     "Diapers: 5 changes, 3 pee and 3 poo."
+    ],
+    [
+     "less",
+     "fewer",
+     "more",
+     "same",
+     "day before",
+     "march 2"
+    ]
+   ],
+   "required_tool_groups": [
+    [
+     "day_log",
+     "care_stats"
+    ]
+   ]
+  },
+  {
+   "id": "layout_notes_worry",
+   "category": "layout",
+   "actor": "noted",
+   "prompt": "Recap yesterday for me. Was anything off?",
+   "required_layout": true,
+   "required_groups": [
+    [
+     "Feeds: 8 formula bottles, 215 mL in all."
+    ],
+    [
+     "Diapers: 5 changes, 3 pee and 3 poo."
+    ],
+    [
+     "mucus",
+     "green"
+    ]
+   ],
+   "once": [
+    "215 mL"
+   ],
+   "required_tool_groups": [
+    [
+     "day_log",
+     "care_stats"
+    ]
+   ]
+  },
+  {
+   "id": "layout_notes_last_bottle",
+   "category": "layout",
+   "actor": "noted",
+   "prompt": "How was Juniper's day yesterday and what time was her last bottle?",
+   "required_tool_groups": [
+    [
+     "day_log",
+     "search_logs"
+    ]
+   ],
+   "required_groups": [
+    [
+     "10:45"
+    ]
+   ],
+   "once": [
+    "215 mL"
+   ]
+  }
+ ]
+}

@@ -1,6 +1,9 @@
 """Ask's read tools, called the way the model calls them, against two real people's data."""
 
+import asyncio
 import json
+import sys
+import time
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -8,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.domains.baby import ask_tools
+from app.domains.baby import ask_tools, lifecycle
 from app.domains.baby.ask_tools import TOOLS, AskTools, Tool, permissions_for
 from app.domains.baby.models import BabyMembership, BabySpaceMember
 from app.domains.baby.stats import care_stats, custom_days, last_days
@@ -883,3 +886,424 @@ async def test_labor_classification_matches_stored_json_in_both_ask_versions(bab
         assert {item["id"] for item in context} == expected
     journal = await run(baby_api, make_tools(), "journal", query=None, from_date=None, to_date=None)
     assert {item["id"] for item in journal["entries"]} == expected
+
+
+async def test_a_day_the_model_names_is_listed_from_what_day_log_counted(baby_api, stub):  # noqa: F811
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    child = await add_child(baby_api, HEADERS, "Juniper")
+    for at, data in (("09:00", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+                     ("10:30", {"method": "breast", "side": "right", "duration_minutes": 12})):
+        await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=child, occurred_at=f"{TODAY}T{at}:00+10:00", data=data)
+    await add(baby_api, HEADERS, kind="diaper", title="Diaper", child_id=child, occurred_at=f"{TODAY}T11:00:00+10:00",
+              data={"type": "both"})
+    # Someone else's child and logs are never counted or listed.
+    await add(baby_api, OTHER, kind="feeding", title="Theirs", occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"method": "bottle", "amount": 90, "unit": "ml"})
+    draft = "Juniper had 2 feeds and 1 diaper on November 4. She had a 60 mL bottle, then a long cuddle. Nothing else was logged."
+    stub.replies = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": None})),
+                    answered(draft, summary_day=TODAY)]
+    rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
+    body = {"request_id": str(uuid4()), "message": "How was Juniper's day on November 4?", "ask_v2": True}
+    reply = await baby_api.client.post("/api/v1/baby/chat", headers=rich, json=body)
+    assert reply.status_code == 200, reply.text
+    lines = ("Here's how Juniper's day went on November 4.\n\n"
+             "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing in 1 breastfeed.\n"
+             "- **Diapers**: 1 change, pee and poo.\n"
+             "- She had a 60 mL bottle, then a long cuddle.\n"
+             "- Nothing else was logged.\n\n"
+             "This only reflects what’s logged in the app.")
+    # Sleep is left out: this family never logged one. What isn't only totals is a bullet under the lines; the
+    # model check reads the whole answer.
+    assert reply.json()["rich_message"] == lines
+    plain = lines.replace("- **", "").replace("**", "").replace("\n- ", "\n")  # Plain, a bullet is its own line.
+    assert reply.json()["message"] == plain
+    checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
+    assert checked.startswith(plain) and draft in checked
+    old = (await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=body)).json()
+    assert old["message"] == plain and "rich_message" not in old
+
+
+async def test_one_finished_day_from_care_stats_is_listed_as_day_log_lists_it(baby_api, stub):  # noqa: F811
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    child = await add_child(baby_api, HEADERS, "Juniper")
+    for at, data in (("00:05", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+                     ("23:55", {"method": "breast", "side": "right", "duration_minutes": 12})):
+        await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=child, occurred_at=f"{TODAY}T{at}:00+10:00", data=data)
+    await add(baby_api, HEADERS, kind="diaper", title="Diaper", child_id=child, occurred_at=f"{TODAY}T11:00:00+10:00",
+              data={"type": "both"})
+    # Just outside the day on either side: neither tool counts them.
+    for at in ("2026-11-03T23:59:00+10:00", "2026-11-05T00:00:00+10:00"):
+        await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=child, occurred_at=at,
+                  data={"method": "bottle", "amount": 90, "unit": "ml", "contents": "formula"})
+    rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
+
+    async def listed(call):
+        stub.replies = [tool_call(*call), answered("Juniper had 2 feeds and 1 diaper on November 4.", summary_day=TODAY)]
+        body = {"request_id": str(uuid4()), "message": "How was Juniper's day on November 4?", "ask_v2": True}
+        reply = await baby_api.client.post("/api/v1/baby/chat", headers=rich, json=body)
+        assert reply.status_code == 200, reply.text
+        return reply.json().get("rich_message")
+
+    day = await listed(("day_log", json.dumps({"date": TODAY, "child_id": None})))
+    assert day == ("Here's how Juniper's day went on November 4.\n\n"
+                   "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing in 1 breastfeed.\n"
+                   "- **Diapers**: 1 change, pee and poo.\n\nThis only reflects what’s logged in the app.")
+    one_day = {"range": "custom", "from_date": TODAY, "to_date": TODAY, "child_id": None}
+    assert await listed(("care_stats", json.dumps(one_day))) == day
+    # Two days are not one day: nothing is listed for either.
+    two_days = {**one_day, "from_date": "2026-11-03"}
+    assert "- **Feeds**" not in (await listed(("care_stats", json.dumps(two_days))) or "")
+
+
+async def test_the_last_24_hours_the_model_names_are_listed_from_what_care_stats_counted(baby_api, stub):  # noqa: F811
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    child = await add_child(baby_api, HEADERS, "Juniper")
+    at = datetime.now(GUAM).replace(microsecond=0)
+    for hours, data in ((3, {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+                        (2, {"method": "breast", "side": "right", "duration_minutes": 12})):
+        await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=child,
+                  occurred_at=(at - timedelta(hours=hours)).isoformat(), data=data)
+    await add(baby_api, HEADERS, kind="diaper", title="Diaper", child_id=child,
+              occurred_at=(at - timedelta(hours=1)).isoformat(), data={"type": "both"})
+    await add(baby_api, HEADERS, kind="diaper", title="Old", child_id=child,  # Before the 24 hours.
+              occurred_at=(at - timedelta(hours=30)).isoformat(), data={"type": "wet"})
+    await add(baby_api, OTHER, kind="feeding", title="Theirs", occurred_at=(at - timedelta(hours=1)).isoformat(),
+              data={"method": "bottle", "amount": 90, "unit": "ml"})
+    draft = "In the last 24 hours Juniper had 1 diaper. She had 2 feeds. One of them came back up with mucus."
+    read = tool_call("care_stats", json.dumps({"range": "24h", "from_date": None, "to_date": None, "child_id": None}))
+    stub.replies = [read, answered(draft, summary_day="24h")]
+    rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
+    body = {"request_id": str(uuid4()), "message": "Summarize the last 24 hours.", "ask_v2": True}
+    reply = (await baby_api.client.post("/api/v1/baby/chat", headers=rich, json=body)).json()
+    assert reply["rich_message"] == (
+        "Here are Juniper's last 24 hours.\n\n"
+        "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing in 1 breastfeed.\n"
+        "- **Diapers**: 1 change, pee and poo.\n"
+        "- She had 2 feeds. One of them came back up with mucus.\n\nThis only reflects what’s logged in the app."
+    )
+    checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
+    assert checked.startswith(reply["message"]) and draft in checked
+    # Named without reading care_stats this turn: no lines, the model's words laid out as any other answer is.
+    stub.replies = [answered(draft, summary_day="24h")]
+    again = (await baby_api.client.post("/api/v1/baby/chat", headers=rich,
+                                        json={**body, "request_id": str(uuid4())})).json()
+    assert again["message"] == ("In the last 24 hours Juniper had 1 diaper.\n\n"
+                                "She had 2 feeds. One of them came back up with mucus.")
+    assert "Feeds" not in json.dumps(again)
+
+
+async def ask_about_today(baby_api, stub, monkeypatch, draft, logs, *, expect_ok=True):  # noqa: F811
+    """The model names today from context_pack alone; the server reads today as day_log does. The clock is 10 AM."""
+    from tests.test_baby_care_kinds import allow_new_kinds
+
+    await allow_new_kinds(baby_api)  # Spit-ups are a new kind.
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    today = datetime.now(GUAM).date()
+    child = await add_child(baby_api, HEADERS, "Juniper", birth_date=str(today - timedelta(days=30)))  # A spit-up needs one born.
+    ten = datetime.combine(today, datetime.min.time(), GUAM).replace(hour=10)
+    monkeypatch.setattr(ask_tools, "now", lambda: ten)
+    monkeypatch.setattr(lifecycle, "now", lambda: ten)  # Saving a feed settles which one is running by the same clock.
+    for kind, at, data in logs:
+        await add(baby_api, HEADERS, kind=kind, title=kind, child_id=child, occurred_at=f"{today}T{at}:00+10:00", data=data)
+    stub.replies = [answered(draft, summary_day=today.isoformat())]
+    body = {"request_id": str(uuid4()), "message": "What's going on with Juniper", "ask_v2": True}
+    reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
+    if not expect_ok:
+        return reply
+    assert reply.status_code == 200, reply.text
+    return reply.json()
+
+
+async def test_today_from_context_alone_lists_every_logged_kind_and_only_those(baby_api, stub, monkeypatch):  # noqa: F811
+    # Review A and D: spit-ups and a feed with no end are counted as day_log counts them; a kind this family never
+    # logged (diapers, sleep) gets no "Nothing logged" line.
+    reply = await ask_about_today(baby_api, stub, monkeypatch, "Juniper had 3 feeds and 1 spit-up today.", [
+        # Only the newest breastfeed can be running, so an older one left open has no end time.
+        ("feeding", "07:00", {"method": "breast", "side": "left", "state": "unknown_end"}),
+        ("feeding", "08:00", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+        ("feeding", "09:00", {"method": "breast", "side": "right", "duration_minutes": 10}),
+        ("spit_up", "09:30", {"type": "spit_up", "size": "small"}),
+    ])
+    assert reply["rich_message"] == (
+        "Here's Juniper's day so far today.\n\n"
+        "- **Feeds**: 3 feeds, 60 mL in 1 formula bottle and 10 minutes nursing in 2 breastfeeds, 1 with no end time.\n"
+        "- **Spit-up**: 1 spit-up.\n"
+        "- **Latest**: Right breast for 10 minutes at 9:00 AM.\n\nThis only reflects what’s logged in the app."
+    )
+    assert not reply["citations"]  # The server's read adds nothing the model could cite.
+
+
+async def test_todays_latest_feed_is_not_one_logged_for_later(baby_api, stub, monkeypatch):  # noqa: F811
+    # Review C: at 10 AM, an 8 PM feed already on the log is neither counted nor the latest.
+    reply = await ask_about_today(baby_api, stub, monkeypatch, "Here's her day.", [
+        ("feeding", "09:00", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+        ("feeding", "20:00", {"method": "bottle", "amount": 90, "unit": "ml", "contents": "formula"}),
+    ])
+    assert "- **Feeds**: 1 formula bottle, 60 mL in all.\n" in reply["rich_message"]
+    assert "- **Latest**: 60 mL bottle at 9:00 AM.\n" in reply["rich_message"] and "8:00 PM" not in reply["rich_message"]
+
+
+TODAY_DRAFT = "Juniper had 1 formula bottle so far today, 60 mL in all. She seemed settled after it."
+ONE_BOTTLE = [("feeding", "09:00", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"})]
+
+
+@pytest.mark.parametrize("failure", ["database", "server", "timeout"])
+async def test_a_failed_read_of_today_keeps_the_models_answer(baby_api, stub, monkeypatch, failure):  # noqa: F811
+    # The read runs after the model has answered: if it fails, the answer is published as the model wrote it.
+    from fastapi import HTTPException
+    from sqlalchemy.exc import OperationalError
+
+    if failure == "timeout":
+        monkeypatch.setattr(ask_tools, "TODAY_READ_SECONDS", 0)
+    else:
+        error = OperationalError("SELECT", {}, Exception("gone")) if failure == "database" else HTTPException(500)
+
+        async def failing(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(ask_tools, "remember_day", failing)
+    reply = await ask_about_today(baby_api, stub, monkeypatch, TODAY_DRAFT, ONE_BOTTLE)
+    assert reply["message"] == TODAY_DRAFT and "Feeds" not in json.dumps(reply)
+    assert not reply["citations"]
+
+
+async def test_any_read_of_a_second_child_stops_the_list(monkeypatch):
+    # Review: growth, appointments and the rest name a child as day_log does, and their details could be a day's notes.
+    from app.domains.baby import ask_layout
+
+    async def named(tools, db, owner, raw):
+        return raw
+
+    monkeypatch.setattr(ask_tools, "named_child", named)
+    tools = SimpleNamespace()
+    ask_layout.remember_day(tools, child="juniper", name="Juniper", day=date(2031, 3, 3), today=date(2031, 3, 4),
+                            totals={"complete": True}, sleeping=[], kinds=set(), latest=None)
+    await ask_tools.which_child(tools, None, "owner", "juniper")
+    assert ask_layout.named_day(tools, "2031-03-03")
+    await ask_tools.chosen_child(tools, None, "owner", "rowan")
+    assert ask_layout.named_day(tools, "2031-03-03") is None
+
+
+def test_a_long_question_of_spaces_is_read_quickly():
+    started = time.perf_counter()
+    ask_tools.permissions_for("how did last night go" + " " * 59_000 + "x")
+    assert time.perf_counter() - started < 2  # It took 9 seconds.
+
+
+async def test_a_siblings_record_from_any_read_stops_the_list(baby_api, stub):  # noqa: F811
+    # Review: events, search and open_entry reach a sibling's records without choosing her.
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    juniper, rowan = await add_child(baby_api, HEADERS, "Juniper"), await add_child(baby_api, HEADERS, "Rowan")
+    await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=rowan, occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"})
+    from sqlalchemy import select
+
+    from app.domains.baby.models import BabyRecord
+
+    async with baby_api.sessions() as db:
+        rows = list(await db.scalars(select(BabyRecord).where(BabyRecord.child_id == UUID(rowan))))
+        tools = SimpleNamespace(zone=GUAM, citable={}, displays={}, logged={}, notes={}, feeding_details={}, read_texts=[],
+                                tracked={"records": {}}, read_children={juniper})
+        await ask_tools.entries(tools, db, rows[0].app_user_id, rows)
+    assert tools.read_children == {juniper, rowan}
+
+
+async def test_an_answer_with_little_time_left_goes_without_the_read(baby_api, stub, monkeypatch):  # noqa: F811
+    # Review: the read is optional, so it never runs a written answer out of its time.
+    from app.domains.baby import ask_v2
+
+    monkeypatch.setattr(ask_v2, "QUESTION_SECONDS", 2 * ask_tools.TODAY_READ_SECONDS)
+    reply = await ask_about_today(baby_api, stub, monkeypatch, TODAY_DRAFT, ONE_BOTTLE)
+    assert reply["message"] == TODAY_DRAFT and "Feeds" not in json.dumps(reply)
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("cut off"), asyncio.CancelledError(), "choose_child", "truncated"])
+async def test_a_failed_read_of_today_leaves_nothing_behind(monkeypatch, failure):
+    # The kept copies come back however the read ends, cancelled included, and a half-made day is dropped. A refusal
+    # returned as {"error": ...}, and a cut-off day_log that remembers no day, are not reads of today either.
+    from app.db import database
+
+    class Session:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(database, "AsyncSessionLocal", Session)
+    monkeypatch.setattr(ask_tools, "now", lambda: datetime(2031, 3, 4, 10, tzinfo=GUAM))
+    tracked = {"records": {"a": 1}}
+    tools = SimpleNamespace(zone=GUAM, citable={"a": 1}, displays={"a": "x"}, logged={}, notes={}, feeding_details={},
+                            read_texts=["seen"], days=[], tracked=tracked, read_children={"juniper"})
+
+    async def scope(db):
+        return "owner"
+
+    async def call(db, owner, request):
+        tools.citable["today"], tools.read_texts = 2, ["read", "today"]
+        if failure != "truncated":
+            tools.days.append({"date": "2031-03-04"})
+        tools.tracked["records"]["today"] = 2
+        tools.read_children = tools.read_children | {"rowan"}
+        if failure == "choose_child":
+            return {"error": "choose_child"}
+        if failure == "truncated":
+            return {"date": "2031-03-04", "truncated": True}
+        raise failure
+
+    tools.scope, tools.call = scope, call
+    if isinstance(failure, asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError):
+            await AskTools.read_named_today(tools, "2031-03-04")
+    else:
+        await AskTools.read_named_today(tools, "2031-03-04")
+    assert tools.citable == {"a": 1} and tools.read_texts == ["seen"] and tools.days == []
+    assert tools.read_children == {"juniper"}
+    assert tools.tracked is tracked and tracked == {"records": {"a": 1}}  # Review: the save-time check never sees it.
+
+
+@pytest.mark.parametrize("how", ["during_the_read", "and_the_read_fails"])
+async def test_withdrawing_while_today_is_read_discards_the_answer(baby_api, stub, monkeypatch, how):  # noqa: F811
+    # The read's own access check refuses; if the read fails first, the save-time consent check in chat.py does.
+    from sqlalchemy import func, select
+
+    from app.domains.baby.models import BabyMessage
+
+    real = AskTools.scope
+
+    async def withdrawing(self, db):
+        await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": False})
+        if how == "and_the_read_fails":
+            raise RuntimeError("cut off")
+        return await real(self, db)
+
+    real_read = AskTools.read_named_today
+
+    async def late_read(self, summary_day):
+        self.scope = withdrawing.__get__(self)
+        return await real_read(self, summary_day)
+
+    monkeypatch.setattr(AskTools, "read_named_today", late_read)
+    reply = await ask_about_today(baby_api, stub, monkeypatch, TODAY_DRAFT, ONE_BOTTLE, expect_ok=False)
+    assert reply.status_code == 403, reply.text
+    async with baby_api.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(BabyMessage).where(BabyMessage.role == "assistant")) == 0
+
+
+async def test_a_sleep_with_no_usable_times_is_never_nothing_logged(baby_api, stub, monkeypatch):  # noqa: F811
+    # Review 7: a sleep stats can't time (it ends when it starts) is still logged.
+    from app.domains.baby.models import BabyRecord
+
+    real_add = add
+
+    async def add_untimed(baby_api, headers, **fields):
+        key = await real_add(baby_api, headers, **fields)
+        if fields["kind"] == "sleep":
+            async with baby_api.sessions() as db:
+                row = await db.get(BabyRecord, UUID(key))
+                row.data = {**row.data, "end_at": row.occurred_at.isoformat()}
+                await db.commit()
+        return key
+
+    monkeypatch.setattr(sys.modules[__name__], "add", add_untimed)
+    reply = await ask_about_today(baby_api, stub, monkeypatch, "Here's her day so far.", [
+        ("feeding", "08:00", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+        ("sleep", "08:30", {}),
+    ])
+    assert "- **Sleep**: 1 sleep with no usable times.\n" in reply["rich_message"]
+    assert "Nothing logged" not in reply["rich_message"]
+
+
+@pytest.mark.parametrize("rowan_first", [True, False])
+async def test_the_other_childs_read_is_refused_and_never_listed(baby_api, stub, rowan_first):  # noqa: F811
+    # Review 13: with two children a question is about the chosen one, so a read of the other is refused before it
+    # runs (which_child). named_day also declines if two children were ever read; see test_baby_ask_layout.
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    juniper, rowan = await add_child(baby_api, HEADERS, "Juniper"), await add_child(baby_api, HEADERS, "Rowan")
+    await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=juniper, occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"})
+    await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=rowan, occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"method": "bottle", "amount": 90, "unit": "ml", "contents": "formula"})
+    reads = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": child})) for child in (rowan, juniper)]
+    draft = "Juniper had 1 formula bottle on November 4, 60 mL. She seemed content."
+    stub.replies = [*(reads if rowan_first else reads[::-1]), answered(draft, summary_day=TODAY)]
+    body = {"request_id": str(uuid4()), "message": "How was Juniper's day on November 4?", "ask_v2": True,
+            "child_id": juniper}
+    reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
+    assert reply.status_code == 200, reply.text
+    assert "- **Feeds**: 1 formula bottle, 60 mL in all.\n" in reply.json()["rich_message"]
+    assert "90 mL" not in json.dumps(reply.json())  # Rowan's bottle.
+    refused = [item for item in stub.sent if "only_the_chosen_child" in json.dumps(item)]
+    assert refused, "Rowan's read was refused"
+
+
+@pytest.mark.parametrize(("chosen", "sibling", "question", "draft"), [
+    ("Juniper", "Rowan", "How was Rowan's day on November 4?", "She had 1 formula bottle on November 4, 60 mL."),
+    ("Juniper", "Rowan", "How was the day on November 4?", "Rowan had 1 formula bottle on November 4, 60 mL."),
+    # Gemini 1: a name the chosen child shares, a name inside hers, and a name with punctuation.
+    ("Juniper", "Juniper", "How was Juniper's day on November 4?", "She had 1 formula bottle on November 4, 60 mL."),
+    ("Juniper Rose", "Rose", "How was Rose's day on November 4?", "She had 1 formula bottle on November 4, 60 mL."),
+    ("Juniper", "L.J.", "How was L.J.'s day on November 4?", "She had 1 formula bottle on November 4, 60 mL."),
+])
+async def test_a_sibling_named_with_one_child_selected_lists_nothing(baby_api, stub, chosen, sibling, question,  # noqa: F811
+                                                                     draft):
+    # Review: tools.child_names holds only the selected child; the layout's guard sees every child she may see,
+    # through chat.py's layout_names.
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    juniper = await add_child(baby_api, HEADERS, chosen)
+    await add_child(baby_api, HEADERS, sibling)
+    await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=juniper, occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"})
+    stub.replies = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": None})), answered(draft, summary_day=TODAY)]
+    body = {"request_id": str(uuid4()), "message": question, "ask_v2": True, "child_id": juniper}
+    reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["message"] == draft and "Feeds" not in json.dumps(reply.json())
+    if sibling not in chosen and sibling not in question:  # Her own question reaches the model, as on main.
+        assert sibling not in json.dumps(stub.sent[0]["input"])  # The guard's names never reach the model.
+
+
+async def test_a_roster_that_cant_be_read_lists_nothing(baby_api, stub, monkeypatch):  # noqa: F811
+    # CodeRabbit: child_names() failing returns no names. With no roster a sibling can't be checked, so the list
+    # declines rather than trust the selected child's name alone.
+    from app.domains.baby import chat
+
+    async def no_roster(db, access, user_id):
+        return []
+
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    juniper = await add_child(baby_api, HEADERS, "Juniper")
+    await add_child(baby_api, HEADERS, "Rowan")
+    await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=juniper, occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"})
+    monkeypatch.setattr(chat, "child_names", no_roster)
+    draft = "She had 1 formula bottle on November 4, 60 mL."
+    stub.replies = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": None})), answered(draft, summary_day=TODAY)]
+    body = {"request_id": str(uuid4()), "message": "How was the day on November 4?", "ask_v2": True, "child_id": juniper}
+    reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["message"] == draft and "Feeds" not in json.dumps(reply.json())
+
+
+async def test_a_feed_logged_between_the_two_reads_drops_the_latest_line(baby_api, stub, monkeypatch):  # noqa: F811
+    # Review: Feeds comes from care_stats and Latest from the day's rows. When they disagree, Latest is left out.
+    real = ask_tools.care_stats
+
+    async def one_more(*args, **kwargs):
+        stats = await real(*args, **kwargs)
+        stats["feeding"]["count"] += 1
+        return stats
+
+    monkeypatch.setattr(ask_tools, "care_stats", one_more)
+    reply = await ask_about_today(baby_api, stub, monkeypatch, "Here's her day.", [
+        ("feeding", "09:00", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+    ])
+    assert "- **Feeds**: " in reply["rich_message"] and "**Latest**" not in reply["rich_message"]
