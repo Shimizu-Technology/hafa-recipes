@@ -4,16 +4,20 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import func, select
 
+from app.domains.baby.ask_child import CHILD_SCOPE_KEY
+from app.domains.baby.ask_gate import ASK_CONSENT_VERSION
 from app.domains.baby.ask_safety import classify
 from app.domains.baby.models import BabyConversation, BabyMembership, BabyMessage, BabySpaceMember
 from app.domains.baby.provider import AnswerOutput
 from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
 from tests import test_baby_integration as shared
+from tests.test_baby_ask_v2 import answered, stub  # noqa: F401
 
 baby_api, family, pytestmark = foundation.baby_api, foundation.family, foundation.pytestmark
 
 URGENT = "My baby is not breathing"
+DAY = "2026-10-20"
 
 
 class Provider:
@@ -24,20 +28,27 @@ class Provider:
 
 
 @pytest.fixture
-async def mine(baby_api, family, monkeypatch):
+async def home(baby_api, family):
     """Her personal space, with Ask on and two children of her own."""
     c = baby_api.client
     async with baby_api.sessions() as db:
         personal = (await db.get(BabyMembership, "owner")).personal_space_id
     h = records.headers(personal, generation=1)
-    assert (await c.patch("/api/v1/baby/profile", headers=h, json={"ai_consent": True})).status_code == 200
+    body = {"ai_consent": True, "acknowledge_ai_consent_version": ASK_CONSENT_VERSION}
+    assert (await c.patch("/api/v1/baby/profile", headers=h, json=body)).status_code == 200
     children = []
     for name in ("Juniper", "Sibling"):
         child = {"id": str(uuid4()), "name": name}
         assert (await c.post("/api/v1/baby/children", headers=h, json=child)).status_code == 200
         children.append(child["id"])
-    monkeypatch.setattr("app.domains.baby.chat.BabyProvider", Provider)
     return h, children
+
+
+@pytest.fixture
+def mine(home, monkeypatch):
+    """The old path, answered locally."""
+    monkeypatch.setattr("app.domains.baby.chat.BabyProvider", Provider)
+    return home
 
 
 async def record(baby_api, h, kind="source", **fields):
@@ -128,12 +139,47 @@ async def test_a_new_chat_is_never_about_a_child_she_cannot_read(baby_api, mine)
     assert reply["conversation_id"] is None
 
 
-async def test_the_day_she_picked_stays_with_a_fixed_reply(baby_api, mine):
-    h, (juniper, _) = mine
-    reply = await chat(baby_api, h, URGENT, child_id=juniper, ask_v2=True, focus_date="2026-10-20")
+async def focus_date_in(baby_api, h, reply):
+    response = await baby_api.client.get(f"/api/v1/baby/conversations/{reply['conversation_id']}", headers=h)
+    assert response.status_code == 200, response.text
+    return response.json()["focus_date"]
+
+
+@pytest.mark.parametrize(("fields", "kept"), [
+    ({"ask_v2": True}, True), ({}, False), ({"ask_v2": True, "scope": "journal"}, False)])
+async def test_the_day_she_picked_stays_with_a_fixed_reply_as_with_an_answer(baby_api, home, stub, fields, kept):  # noqa: F811
+    h, (juniper, _) = home
+    reply = await chat(baby_api, h, URGENT, child_id=juniper, focus_date=DAY, **fields)
     assert_urgent(reply)
-    saved = (await baby_api.client.get(f"/api/v1/baby/conversations/{reply['conversation_id']}", headers=h)).json()
-    assert saved["focus_date"] == "2026-10-20"
+    assert await focus_date_in(baby_api, h, reply) == (DAY if kept else None)
+
+
+async def test_the_day_stays_with_a_which_child_reply(baby_api, home, stub):  # noqa: F811
+    h, _ = home
+    reply = await chat(baby_api, h, "Overview", ask_v2=True, focus_date=DAY)
+    assert reply["message"].startswith("Which child is this about?")
+    assert await focus_date_in(baby_api, h, reply) == DAY
+
+
+@pytest.mark.parametrize("about", ["her", "sibling"])
+async def test_a_follow_up_keeps_the_day_of_a_fixed_reply_about_her_only(baby_api, home, stub, about):  # noqa: F811
+    h, (juniper, sibling) = home
+    first = await chat(baby_api, h, URGENT, child_id=juniper, ask_v2=True, focus_date=DAY)
+    if about == "sibling":
+        # A turn in this chat recorded under another child: its day must not carry over.
+        async with baby_api.sessions() as db:
+            row = await db.scalar(select(BabyMessage).where(
+                BabyMessage.conversation_id == UUID(first["conversation_id"]), BabyMessage.role == "user"))
+            row.content = {**row.content, CHILD_SCOPE_KEY: sibling}
+            await db.commit()
+    stub.replies = [answered("Juniper napped.")]
+    request_id = str(uuid4())
+    await baby_api.client.post("/api/v1/baby/chat", headers=h, json={
+        "request_id": request_id, "message": "What else did she do?", "scope": "all", "child_id": juniper,
+        "ask_v2": True, "conversation_id": first["conversation_id"]})
+    async with baby_api.sessions() as db:
+        follow_up = await db.get(BabyMessage, UUID(request_id))
+        assert follow_up.content.get("focus_date") == (DAY if about == "her" else None)
 
 
 async def test_a_fixed_reply_never_settles_a_different_question(baby_api, mine):
@@ -157,3 +203,33 @@ async def test_a_fixed_reply_never_settles_a_different_question(baby_api, mine):
         prior = await db.get(BabyMessage, UUID(request_id))
         assert prior.content["status"] == "failed" and prior.content["message"] == "Overview"
         assert await messages_in(baby_api, first.json()["conversation_id"]) == 1
+
+
+async def test_a_refused_chat_never_hands_its_stale_child_to_a_new_one(baby_api, mine):
+    h, (juniper, sibling) = mine
+    first = await chat(baby_api, h, "Overview", child_id=sibling)
+    assert (await baby_api.client.delete(f"/api/v1/baby/children/{sibling}?revision=1", headers=h)).status_code == 204
+    reply = await chat(baby_api, h, URGENT, conversation_id=first["conversation_id"], child_id=sibling, scope="journal")
+    assert_urgent(reply)
+    assert reply["conversation_id"] is None
+    async with baby_api.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(BabyConversation)) == 1
+
+
+async def test_a_new_chat_keeps_only_a_record_its_scope_can_read(baby_api, mine):
+    h, (juniper, _) = mine
+    diaper = await record(baby_api, h, "diaper", child_id=juniper, data={"type": "wet"})
+    reply = await chat(baby_api, h, URGENT, child_id=juniper, record_id=diaper, scope="journal")
+    assert_urgent(reply)
+    assert reply["conversation_id"] is None
+    reply = await chat(baby_api, h, URGENT, child_id=juniper, record_id=diaper, scope="care")
+    assert reply["conversation_id"] is not None
+
+
+async def test_with_no_child_chosen_a_family_journal_is_not_general(baby_api, family, mine):
+    h, _ = mine
+    journal = shared.payload("journal")
+    assert (await baby_api.client.post("/api/v1/baby/records", headers=records.headers(family), json=journal)).status_code == 200
+    reply = await chat(baby_api, h, URGENT, record_id=journal["id"])
+    assert_urgent(reply)
+    assert reply["conversation_id"] is None
