@@ -486,7 +486,8 @@ def stated(read):
     # "No sleep" is said only by a Sleep line that says so. "5 changes" doesn't say none were wet, so that stays.
     lines = dict(day_lines(read))
     nothing = {label for label, line in lines.items() if line == "Nothing logged."}
-    empty = "|".join(nouns for label, number, nouns in kinds if not number and (label in nothing or label in lines and label in ("Feeds", "Spit-up")))
+    empty = "|".join(nouns for label, number, nouns in kinds if not number and (
+        label in nothing or label in lines and (label == "Spit-up" or label == "Feeds" and bottles + breast == feeds)))
     slept, longest, nursed = [count(sleep, "total_minutes")], [count(sleep, "longest_minutes")], [count(feeding, "breast_minutes")]
     hedge = r"(?:(?:for|lasting|at|was) )?(?:(?P<about>about|around|approximately|roughly|nearly) )?"
     # A length counts only beside the word it measures: "3 bottles in 2 hours" isn't her 2 hours of sleep.
@@ -505,14 +506,20 @@ def stated(read):
     if count(diapers) == count(diapers, "pee") == count(diapers, "poo") == 1:
         facts.append((r"\b(?:with|as) (?:both )?pee and poo\b", None))
     if count(diapers, "pee") + count(diapers, "poo") > count(diapers):  # The counts say so. How many had both, they don't.
-        facts.insert(0, (r"\b(?:some (?:diapers? |changes |of them )?(?:had|were|included|may have (?:been|had)|may include)|a diaper can (?:have|include)) both\b", None))
+        # Only beside pee and poo: "You noted mucus or blood in a few. Some had both" is about something else.
+        facts.insert(0, (r"\b(?:some (?:diapers? |changes |of them )?(?:had|were|included|may have (?:been|had)|may include)|a diaper can (?:have|include)) both\b",
+                         lambda found: re.search(r"\b(?:poos?|poops?|stools?|dirty)\b", found.string[:found.start()])))
     if latest and latest.get("at"):
         side = latest.get("side") if latest.get("method") == "breast" else None
         what = "feed(?:ing)?|breastfeed" if latest.get("method") == "breast" else "feed(?:ing)?|bottle"
         of_it = [rf"at {re.escape(clock(latest['at']).lower())}", *([rf"(?:on )?(?:the |a )?{side}(?:[- ]side)?(?:[- ]breast)?(?: feed|(?: )?breastfeed(?:ing)?)?|breastfeed(?:ing)?|breast"] if side in ("left", "right") else [])]
         if latest.get("state") not in ("unknown_end", "running") and (took := minutes(number(latest.get("duration_minutes")))):
             of_it.append(rf"(?:for |lasting )?{took}")
-        facts.insert(0, (rf"\blatest(?: (?:logged )?(?:{what}))?\b(?:(?:,|:| was| is| as| a| on the| logged| recorded)* (?:{'|'.join(of_it)})\b)+", None))
+        # "The latest was at 11:43 AM" may be about a spit-up: without the word feed, it takes the feed's side to say which.
+        joins = r"(?:,|:| was| is| as| a| on the| logged| recorded)*"
+        facts.insert(0, (rf"\blatest (?:logged )?(?:{what})\b(?:{joins} (?:{'|'.join(of_it)})\b)+", None))
+        if side in ("left", "right"):
+            facts.insert(0, (rf"\blatest{joins} (?:{of_it[1]})\b(?:{joins} (?:{'|'.join(of_it)})\b)*", None))
     today = date.fromisoformat(read["today"])
     if read["sleeping"]:
         since = re.escape(clock(read["sleeping"][-1]).lower())
@@ -542,8 +549,8 @@ def left_over(sentence, listed, label=None):
 
     def taken(values):
         def take(found):
-            if values is None:
-                return " , "
+            if values is None or callable(values):
+                return " , " if values is None or values(found) else found[0]
             groups = found.groupdict()
             if groups.get("amount"):
                 return " , " if re.search(rf"(?<![0-9,.]){re.escape(groups['amount'])} {groups['unit']}\b", values.lower()) else found[0]
@@ -570,7 +577,7 @@ def points_back(sentence):
     return not THESE_LOGS.match(sentence) and bool(OPENS_BACK.match(sentence) or CONTINUES.match(sentence) or found and not KIND.search(sentence[:found.start()]))
 
 
-WHEN = re.compile(r"^(?:[a-z]+ ){0,2}(?:after|before|during|following|with|at|around|by|since|until)\b[^,]*, ?", re.I)
+WHEN = re.compile(r"^(?:notes?, )?(?:[a-z0-9]+ ){0,3}(?:after|before|during|following|with|at|around|by|since|until)\b[^,]*, ?", re.I)
 
 
 def refers(sentence):

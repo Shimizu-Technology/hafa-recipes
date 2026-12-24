@@ -1235,7 +1235,7 @@ def test_a_bottle_at_the_latest_feeds_time_is_published():
     # The formatter hands a draft that opens this way on as plain text.
     "Juniper’s logged totals for yesterday (March 3):\nFeeds: 8 formula bottles, 215 mL total.\n"
     "Diapers: 5 changes—3 pee and 3 poo; some diapers had both.\nSleep: No sleep was logged.\nSpit-up: 1 spit-up was logged; no vomits.",
-    "- **Diapers**: 5 total—3 pee and 3 poo (some diapers included both).", "5 diapers were logged. Some may have been both.",
+    "- **Diapers**: 5 total—3 pee and 3 poo (some diapers included both).",
 ])
 def test_the_apps_own_totals_are_left_out(said):
     assert ask_layout.rest_of_answer(said, YESTERDAY_READ) == []
@@ -1304,6 +1304,10 @@ def test_todays_and_24_hour_totals_are_left_out(said, tools, day):
     ("- **Diapers**: 5 changes.\n- **Spit-Up**: Your note says it had mucus.", ["Spit-up - Your note says it had mucus."]),
     ("- **Diapers**: 5 changes.\n- **Pumping**: It was 120 mL at noon.", ["Pumping, It was 120 mL at noon."]),
     ("She had 8 bottles. On 3/2 you noted she seemed tired. No sleep was logged that day.", ["On 3/2 you noted she seemed tired.", "No sleep was logged that day."]),
+    ("One spit-up was logged. 10 minutes after her 6 PM bottle, you noted mucus in it.", ["One spit-up was logged. 10 minutes after her 6 PM bottle, you noted mucus in it."]),
+    # Review: "both" is pee and poo only beside them.
+    ("She had 5 diapers (3 pee, 3 poo). You noted mucus or blood in a few diapers. Some diapers had both.",
+     ["She had 5 diapers (3 pee, 3 poo). You noted mucus or blood in a few diapers.", "Some diapers had both."]),
     # Review: after another day is named, "no sleep" may be about that day.
     ("She had 8 bottles. On Sunday, March 2, you noted she seemed tired. No sleep was logged that day.",
      ["On Sunday, March 2, you noted she seemed tired.", "No sleep was logged that day."]),
@@ -1327,6 +1331,19 @@ def test_a_kind_the_answer_mentions_gets_the_apps_own_line():
     assert "- **Spit-up**: Nothing logged.\n- **Sleep**: Nothing logged.\n\n" + CAVEAT in rich
     assert ask_layout.rest_of_answer("No sleep was logged.", ask_layout.named_day(tools, "2031-03-03")) == ["No sleep was logged."]
     assert "Spit-up" not in answer("How was Juniper yesterday?", "Juniper had 8 bottles yesterday.", tools, "2031-03-03").published["rich_message"]
+
+
+@pytest.mark.parametrize("draft", ["- **Spit-up**: 2 spit-ups. The latest was at 11:43 AM.", "- **Diapers**: 1 change. The latest was at 11:43 AM.",
+                                   "Today Juniper had 3 bottles totaling 140 mL. The latest was at 11:43 AM."])
+def test_the_latest_of_anything_but_a_feed_is_kept(draft):
+    # Review: a spit-up, a diaper or a bottle at the latest feed's minute isn't on the Latest line.
+    rest = ask_layout.rest_of_answer(draft, ask_layout.named_day(today_tools(), "2031-03-04"))
+    assert "The latest was at 11:43 AM." in " ".join(rest)
+
+
+def test_no_bottles_is_kept_when_a_feed_has_no_method():
+    read = ask_layout.named_day(read_day(tools_for(), totals(feeding(5))), "2031-03-03")
+    assert ask_layout.rest_of_answer("No bottles were logged.", read) == ["No bottles were logged."]
 
 
 def test_no_wet_diapers_is_kept_when_the_line_only_counts_changes():
