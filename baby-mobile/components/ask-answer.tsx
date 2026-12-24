@@ -224,12 +224,13 @@ function DayRow({ name, body, sources }: { name: RichLabel; body: string; source
       {!!words && <Copy kind="small" tone={quiet} limit={limits.detail}>{words}</Copy>}
     </View>
     {/* Under the words, "Nothing logged" already says it: no dash on a line of its own. */}
-    {(count || (empty && side)) && <View style={side ? { alignItems: "flex-end" }
+    {/* A new view when it moves or its noun wraps: iOS keeps a width that a style no longer sets. */}
+    {(count || (empty && side)) && <View key={`${side}:${wrap}`} style={side ? { alignItems: "flex-end" }
       : { flexBasis: "100%", paddingStart: full ? 0 : 56, flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 6 }}>
       <Text key={fontScale} maxFontSizeMultiplier={limits.count} style={{ fontFamily: empty ? fonts.medium : fonts.semibold, fontSize: 20, lineHeight: 26, fontVariant: ["tabular-nums"], color: empty ? c.muted : c.text }}>
         {empty ? "–" : count}
       </Text>
-      {!!noun && <Text key={`noun:${fontScale}`} maxFontSizeMultiplier={limits.noun} style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 19, color: quiet ? c.muted : c.text, textAlign: side ? "right" : "left", ...(wrap ? { maxWidth: rooms.count } : {}) }}>{noun}</Text>}
+      {!!noun && <Text key={`noun:${fontScale}:${wrap}`} maxFontSizeMultiplier={limits.noun} style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 19, color: quiet ? c.muted : c.text, textAlign: side ? "right" : "left", ...(wrap ? { maxWidth: rooms.count } : {}) }}>{noun}</Text>}
     </View>}
   </View>;
 }

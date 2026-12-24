@@ -299,6 +299,21 @@ it("holds only a noun set on two lines to its room, never a number, a dash or on
   expect([held(0), held(1), held(2)]).toEqual([["breast milk bottles"], [], []]);
 });
 
+it("makes a new count when a text size change moves it, keeping no old width", async () => {
+  const rich = day("- **Feeds**: 12 breast milk bottles, 1,215 mL in all.\n- **Diapers**: 6 changes, 6 pee.");
+  const counter = () => dayRows()[0].children.at(-1) as ReactTestRenderer["root"];
+  scope.width = 402;
+  await mount(<AnswerText text="Plain fallback" richText={rich} />);
+  expect(counter().props.style).toMatchObject({ alignItems: "flex-end" });
+  const before = counter();
+  scope.fontScale = 1.35;
+  await act(async () => { renderer!.update(<AnswerText text="Plain fallback" richText={rich} />); });
+  expect(counter().props.style).toMatchObject({ flexBasis: "100%", paddingStart: 56 });
+  expect(before).not.toBe(counter());
+  expect(dayRowLayout("Feeds", "12 breast milk bottles, 1,215 mL in all.", 402, 1)).toMatchObject({ side: true, wrap: true });
+  expect(dayRowLayout("Feeds", "12 breast milk bottles, 1,215 mL in all.", 402, 1.35)).toMatchObject({ side: false, wrap: false });
+});
+
 it("never sets a count smaller when it fits beside the words", () => {
   // 1.7x on an iPad: the noun's width rounds to just under its room, and still needs no cap.
   expect(dayRowLayout("Feeds", "8 feeds, 420 mL in 5 formula bottles.", 1024, 1.7)).toMatchObject({ side: true, limits: { name: 0, detail: 0, count: 0, noun: 0 } });
