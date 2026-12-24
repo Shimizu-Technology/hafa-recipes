@@ -435,9 +435,9 @@ def no_asides(text):
 
 
 def care_words(sentence):
-    """What a care sentence says, whatever its word order: its words but the small ones, any word for her doctor as one."""
+    """What a care sentence says: its words in order but the small ones, any word for her doctor as one."""
     text = DOCTOR.sub("doctor", REF.sub("", sentence)).lower().replace("’", "'").replace("'s", "").replace("'re", " re")
-    return frozenset(re.findall(r"[^\W_]+(?:[.'][^\W_]+)*", text)) - SMALL_WORDS
+    return tuple(word for word in re.findall(r"[^\W_]+(?:[.'][^\W_]+)*", text) if word not in SMALL_WORDS)
 
 
 def kept_sentences(text, notes):

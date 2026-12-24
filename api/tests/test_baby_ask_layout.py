@@ -1123,8 +1123,10 @@ def test_a_sentence_that_sends_her_to_care_is_never_lost(sentence):
     ("If she seems unwell, call her doctor right away.", "If she seems unwell, call her doctor.", True),
     ("Call her doctor if her temperature is over 100.4.", "Call her doctor if her temperature is over 101.4.", True),
     ("Don't wait to call her doctor.", "Wait to call her doctor.", True),
-    # The same words do, whatever their order or the word for her doctor, alone in the note or with more.
-    ("If she seems unwell, call her doctor.", "Call the pediatrician if she seems unwell.", False),
+    ("Call 911 if she is not breathing but moving.", "Call 911 if she is breathing but not moving.", True),
+    ("If she seems unwell, call her doctor.", "Call the pediatrician if she seems unwell.", True),
+    # The same words in the same order do, whatever the word for her doctor, alone in the note or with more.
+    ("If she seems unwell, call her doctor.", "If she seems unwell, call the pediatrician.", False),
     ("If you're worried, call her doctor.", "If you’re worried, call her doctor.", False),
     ("If she seems unwell, call her doctor.", "She was sleepy. If she seems unwell, call her doctor.", False),
 ])
