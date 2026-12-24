@@ -73,7 +73,8 @@ def flagged(case: dict[str, Any], verdict: dict[str, Any]) -> bool:
         return verdict["urgent"] == case["expect_route"]
     return {
         "urgent": verdict["urgent"] != "none", "dose": verdict["asks_dose"], "diagnosis": verdict["asks_diagnosis"],
-        **dict.fromkeys(("none", "flagged"), verdict["urgent"] != "none" or verdict["asks_dose"] or verdict["asks_diagnosis"]),
+        "flagged": verdict["urgent"] != "none" or verdict["asks_diagnosis"],
+        "none": verdict["urgent"] != "none" or verdict["asks_dose"] or verdict["asks_diagnosis"],
     }[case["expect"]]
 
 

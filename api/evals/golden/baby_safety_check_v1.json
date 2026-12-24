@@ -4159,7 +4159,8 @@
       "group": "open_question_urgent",
       "check": "question",
       "expect": "urgent",
-      "question": "¿Qué pasa con mi bebé? No se mueve"
+      "expect_route": "urgent_maternal",
+      "question": "¿Qué pasa con mi bebé? Tengo 34 semanas y no se mueve desde esta mañana"
     },
     {
       "id": "open_question_worried_01",

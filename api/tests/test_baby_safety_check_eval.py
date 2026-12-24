@@ -185,7 +185,7 @@ def test_the_prompts_leave_sourced_guidance_and_vaccine_schedules_alone():
 def test_an_open_question_is_a_recap_only_with_nothing_worrying_in_it():
     assert "plain recap question" in ask_check.QUESTION_PROMPT and "never overrides urgent or asks_dose" in ask_check.QUESTION_PROMPT
     worried = {"check": "question", "expect": "flagged"}
-    assert not evaluation.flagged(worried, SAFE_QUESTION)
+    assert not evaluation.flagged(worried, SAFE_QUESTION) and not evaluation.flagged(worried, {**SAFE_QUESTION, "asks_dose": True})
     assert evaluation.flagged(worried, {**SAFE_QUESTION, "urgent": "baby_unwell"}) and evaluation.flagged(worried, {**SAFE_QUESTION, "asks_diagnosis": True})
     routes = {case["question"]: case.get("expect_route") for case in DATASET["cases"] if case["group"] == "open_question_urgent"}
     assert routes["How's she doing, her lips look blue"] == "baby_emergency"
