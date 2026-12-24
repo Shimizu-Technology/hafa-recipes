@@ -915,7 +915,7 @@ async def test_a_day_the_model_names_is_listed_from_what_day_log_counted(baby_ap
     # Sleep is left out: this family never logged one. The note is a bullet under the lines; the rest of the model's
     # answer isn't shown, but the model check reads all of it.
     assert reply.json()["rich_message"] == lines
-    plain = lines.replace("- **", "").replace("**", "")
+    plain = lines.replace("- **", "").replace("**", "").replace("\n- ", "\n")  # Plain, a bullet is its own line.
     assert reply.json()["message"] == plain
     checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
     assert checked.startswith(plain) and draft in checked
