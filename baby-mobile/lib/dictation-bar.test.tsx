@@ -172,6 +172,25 @@ describe("the recording bar", () => {
     expect(words()).toContain("The app closed while you were talking, so the last bit may be missing.");
     expect(buttons()).toEqual(["Discard recording", "Continue recording", "Send now", "Use this recording"]);
   });
+  it("i: with a part already known missing, Send now is off and says so, and Done still adds the words to check", async () => {
+    const target = (label: string) => renderer!.root.findAll((n) => (n.type as unknown) === "PressTarget" && n.props.accessibilityLabel === label)[0];
+    for (const state of [
+      { phase: "stopped", stopReason: "recovered", cut: true, takes: [take, { ...take, requestId: "r2", gapAfter: true }] },
+      { phase: "recording", takes: [{ ...take, gapAfter: true }] },
+      { phase: "paused", takes: [take, { ...take, requestId: "r2", unusable: "unreadable" }] },
+    ] as Partial<DictationState>[]) {
+      const d = fake(state);
+      await show(d);
+      expect(target("Send now").props).toMatchObject({ disabled: true, accessibilityState: { disabled: true } });
+      const finish = target(state.phase === "stopped" ? "Use this recording" : "Done, add to my question");
+      expect(finish.props.disabled).toBeFalsy();
+      finish.props.onPress(); expect(d.finish).toHaveBeenCalledWith(false);
+      act(() => renderer?.unmount()); renderer = undefined;
+    }
+    // Nothing known missing: Send now is on.
+    await show(fake({ phase: "stopped", stopReason: "interrupted", takes: [take] }));
+    expect(target("Send now").props.disabled).toBeFalsy();
+  });
   it("sending shows real progress, then an honest transcribing line that moves, with Stop always reachable", async () => {
     await show(fake({ phase: "sending", takes: [take], sending: { part: 1, parts: 2, stage: "uploading", fraction: 0.3, started: Date.now(), seconds: 754 } }));
     expect(words()).toContain("Sending your recording · 30% Part 1 of 2.");

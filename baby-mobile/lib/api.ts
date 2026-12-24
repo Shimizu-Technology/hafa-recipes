@@ -656,7 +656,8 @@ export function createBabyApi(
   async function dictate(take: { name: string; requestId: string }, send: DictationSender,
     options: { progress: (sent: number, total: number) => void; signal: AbortSignal; timeoutMs: number }) {
     check();
-    const captured = epoch, reportSignIn = signInReporter();
+    const captured = epoch;
+    let reportSignIn = signInReporter();
     if (!base) throw new ApiError("This build needs its Håfa service configuration.", 0);
     const url = `${base.replace(/\/$/, "")}/api/v1/baby/dictation`;
     const attempt = async (skipCache: boolean) => {
@@ -677,7 +678,8 @@ export function createBabyApi(
     let reply: { status: number; body: string; headers?: Record<string, string> };
     try {
       reply = await attempt(false);
-      if (reply.status === 401) reply = await attempt(true);
+      // As request() does: what the fresh token's answer says about her sign-in counts from now.
+      if (reply.status === 401) { reportSignIn = signInReporter(); reply = await attempt(true); }
     } catch (failure) {
       check(); assertLease(captured);
       if (failure instanceof ApiError) throw failure;

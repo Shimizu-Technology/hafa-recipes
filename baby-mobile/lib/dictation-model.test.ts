@@ -266,6 +266,8 @@ async function walk(seed: number, steps: number) {
       if (!cutOff.has(key(made.binding))) fail(`${key(made.binding)} told a recording was cut off when none was`);
       cutOff.delete(key(made.binding));
       made.notify("lost");
+      // Shown: used up now, as the hook does (CodeRabbit h), never before its chat has it on screen.
+      for (const id of found.told ?? []) await forgetSession(index.fs, id).catch(() => undefined);
     }
   }
   /** The screen closing, as the hook's cleanup does: not waited on before the next one is made. */

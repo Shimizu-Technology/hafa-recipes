@@ -143,7 +143,7 @@ function AskChat({ back }: { back: boolean }) {
   const latestAnswer = [...messages].reverse().find((message) => message.role === "assistant"),
     urgentReply = !showHistory && ["urgent_maternal", "harm", "baby_unwell"].includes(latestAnswer?.help ?? ""),
     needsHelp = !showHistory && (!!latestAnswer?.help || !!error);
-  const input = useRef<TextInput>(null),
+  const input = useRef<TextInput>(null), focusing = useRef(0), shownChat = askDraftKey(chat.context),
     limit = questionLimit(b.state.bootstrap), limitLine = turn ? "" : questionLimitLine(question, limit), over = !!limitLine,
     // A recording belongs to the chat it began in: its context, not its id, so an id that arrives a moment late
     // doesn't end it. Its words go after what's typed there now; a question that wasn't answered is put aside, as typing would.
@@ -154,15 +154,18 @@ function AskChat({ back }: { back: boolean }) {
         const next = appendDictation(turn ? "" : chat.live().question, text);
         chat.setQuestion(next);
         if (sendAfter && !questionLimitLine(next, limit)) return void send();
-        // After what VoiceOver is saying (a part left out, say), not over it.
+        // After what VoiceOver is saying (a part left out, say), not over it; and only while this chat is still the one
+        // shown and these are the latest words (a blur, History, another chat or newer words let it go).
+        const asked = ++focusing.current;
         void afterSpeech().then(() => {
-          const node = input.current && findNodeHandle(input.current);
+          const node = asked === focusing.current && input.current && findNodeHandle(input.current);
           if (node) AccessibilityInfo.setAccessibilityFocus(node);
         });
       } }),
     // A recording on its way locks the chat it's for: no new chat, History or switch until it lands or goes.
     dictating = holdsAudio(dictation.state) || dictation.state.phase === "ready",
     recordingBar = dictation.state.phase !== "idle" && dictation.state.phase !== "ready";
+  useEffect(() => () => { focusing.current++; }, [screenFocused, showHistory, shownChat]);
   const available = b.state.bootstrap!.ai_available && b.state.bootstrap!.profile.ai_consent,
     canSend = !busy && !chat.resolving && !turn && !!question.trim() && !over && !dictating,
     retrying = !!error && !!chat.requestId && !turn,

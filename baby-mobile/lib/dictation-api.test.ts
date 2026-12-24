@@ -36,6 +36,21 @@ describe("POST /dictation", () => {
     await expect(api.dictate(take, send, options())).resolves.toEqual({ text: "ok" });
     expect(getToken).toHaveBeenLastCalledWith({ skipCache: true });
   });
+  it("j: a fresh token that works after a 401 says she's signed in, even when another request was refused meanwhile", async () => {
+    const signIn = vi.fn(), api = createBabyApi("https://service.example/", async () => "token", () => true, vi.fn(), undefined, signIn);
+    const other = vi.fn<DictationSender>(async () => ({ status: 401, body: "{}" }));
+    let first = true;
+    const send = vi.fn<DictationSender>(async () => {
+      if (!first) return { status: 200, body: JSON.stringify({ request_id: take.requestId, text: "ok" }) };
+      first = false;
+      // Another part, refused twice while this one waited: sign-in is asked for.
+      await api.dictate({ ...take, requestId: "other" }, other, options()).catch(() => undefined);
+      return { status: 401, body: "{}" };
+    });
+    await expect(api.dictate(take, send, options())).resolves.toEqual({ text: "ok" });
+    expect(signIn).toHaveBeenNthCalledWith(1, true);
+    expect(signIn).toHaveBeenLastCalledWith(false);
+  });
   it.each([
     [403, { detail: { code: "ai_consent_required" } }, "ai_consent_required"],
     [503, { detail: { code: "dictation_unavailable" } }, "dictation_unavailable"],

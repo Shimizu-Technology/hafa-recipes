@@ -642,8 +642,10 @@ export class DictationController {
     return this.begin();
   }
   private async begin() {
-    // A new recording always starts from nothing; Continue keeps its parts, its marks and its clock.
-    if (!this.state.takes.length) this.reset();
+    // A new recording always starts from nothing, as a new session: a part some earlier recording left behind (one a
+    // discard couldn't delete yet) is named for that session, so it can never join this one. Continue keeps its parts,
+    // its marks, its clock and its session. What the earlier one still had to forget was named when it was asked.
+    if (!this.state.takes.length) { this.reset(); this.id = this.ports.uuid(); }
     const epoch = ++this.epoch, previous = this.state;
     this.set({ phase: "starting", notice: undefined, failure: undefined, stopReason: undefined, pauseReason: undefined, cut: undefined, sendAfter: false, text: undefined, partial: undefined });
     // The mic goes back, whatever happened meanwhile; only a start still its own says why.
@@ -855,15 +857,17 @@ export class DictationController {
   /**
    * One part's request, in the account's line, waiting out a busy server as it asks. Null when cancelled. AI permission
    * is looked at as its turn comes, not when it was queued. An ID the API says was used for other audio (409, a bug
-   * guard) is renewed once, and that goes again; a second 409 is shown like any server failure, with Try again.
+   * guard) is renewed once, and that goes again; a second 409 is shown like any server failure, with Try again. An early
+   * send also looks again at its turn whether one before it stopped them all (a limit, sign-in or permission), and is
+   * then left for Done.
    */
-  private async request(name: string, signal: AbortSignal, report: Report) {
+  private async request(name: string, signal: AbortSignal, report: Report, early = false) {
     for (let busy = 0; ; busy++) {
       try {
         return await inLine(async () => {
           if (!(await rest(notBefore - this.ports.now(), signal))) return null;
           const take = this.now(name);
-          if (!take) return null;
+          if (!take || (early && this.halted)) return null;
           if (!this.ports.consented()) throw new ApiError("AI permission is off for this account.", 403, true, undefined, "ai_consent_required");
           return this.ports.transcribe(take, (sent, total) => {
             if (!signal.aborted) report(total && sent >= total ? "transcribing" : "uploading", total ? Math.min(1, sent / total) : 0);
@@ -909,7 +913,7 @@ export class DictationController {
         const text = await this.request(name, signal, (...report) => {
           this.reported.set(name, report);
           this.reporters.get(name)?.(...report);
-        });
+        }, true);
         if (text !== null && this.alive(epoch) && !signal.aborted) this.setTake(name, { text });
       } catch (error) {
         if (!this.alive(epoch) || signal.aborted) return;
@@ -1136,12 +1140,16 @@ export class DictationController {
     const takes: Take[] = [...saved.takes].sort((a, b) => a.index - b.index).map((take, index) => ({
       ...take, index, uri: uri(take.name), ...(words.has(take.requestId) ? { text: words.get(take.requestId) } : {}),
     }));
+    // Cut off by the app closing: its end is a known gap, like any other ([part missing], never sent by itself), and
+    // the mark is saved with the take, so it outlives this screen.
+    const cut = !!(saved.lost || saved.recording);
+    if (cut) takes[takes.length - 1] = { ...takes[takes.length - 1], gapAfter: true };
     this.reset();
     takes.forEach((take) => this.ports.hold(take.name));
     this.started = saved.started;
     const text = takes.every((take) => take.text !== undefined) ? assemble(takes) : "";
     if (text) this.replace({ ...idleState, phase: "ready", takes, text, ...(incomplete(takes) ? { partial: true } : {}) });
-    else this.replace({ ...idleState, phase: "stopped", stopReason: "recovered", takes, ...(saved.lost || saved.recording ? { cut: true } : {}) });
+    else this.replace({ ...idleState, phase: "stopped", stopReason: "recovered", takes, ...(cut ? { cut: true } : {}) });
     if (saved.id !== this.id) this.replacing.add(saved.id);
     void this.persist().catch(() => undefined);
     return true;

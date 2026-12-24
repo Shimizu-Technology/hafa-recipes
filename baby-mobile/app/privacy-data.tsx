@@ -8,7 +8,7 @@ import { useBaby } from "@/lib/context";
 import { ASK_CONSENT_BODY, DICTATION_LINE, micOffered, withMic } from "@/lib/ai-consent";
 import { messageFor } from "@/lib/models";
 import { confirmAccountDeletion } from "@/lib/account-deletion";
-import { exportFile, wipeDictation } from "@/lib/files";
+import { exportFile, forgetDictationFor, wipeDictation } from "@/lib/files";
 import { Button, Card, Choice, Copy, Row, Screen, Section, useToast } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings-group";
 
@@ -34,13 +34,16 @@ export default function PrivacyData() {
     }
   }
   async function consent(value: boolean) {
+    // Whose permission this is, and whether it's still the account signed in when the answer comes.
+    const owner = b.owner, mine = b.current;
     await run(async () => {
       const version = b.state.bootstrap!.ask_consent_version;
       const result = await b.api.profile({ ai_consent: value,
         ...(!value ? { auto_process_shares: false } : version ? { acknowledge_ai_consent_version: version } : {}) }, b.state.bootstrap!.generation);
-      // Withdrawn: every voice recording kept on this phone goes, whether or not saving the change here works.
+      // Withdrawn: every voice recording kept on this phone goes, whether or not saving the change here works. Once
+      // another account is signed in, only hers do: the other's recordings aren't hers to take.
       try { await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } })); }
-      finally { if (!value) await wipeDictation(); }
+      finally { if (!value) await (mine() ? wipeDictation() : forgetDictationFor(owner)); }
       toast(value ? "AI processing enabled." : "AI permission removed.");
     });
   }

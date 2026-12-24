@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
 const scope = vi.hoisted(() => ({
+  focus: vi.fn(), spoken: [] as (() => void)[],
   fontScale: 1, dictation: undefined as unknown as Record<string, unknown>, hook: undefined as unknown as { deliver: (text: string, sendAfter: boolean) => void; canDeliver: boolean; place: string; child: string | null; resolved: boolean; here: () => string | null },
   baby: { state: { bootstrap: { ai_available: true, children: [], profile: { ai_consent: true }, dictation: { available: true, max_seconds: 7200 }, ask: { max_question_chars: 50 } } }, records: [], commit: vi.fn(async () => undefined), sync: vi.fn() },
   chat: { question: "", messages: [] as { role: string; content: string }[], context: { scope: "all", record_id: null, child_id: "juniper" } as Record<string, unknown>, conversation: undefined as string | undefined, history: [], showHistory: false, busy: false, resolving: false, error: "",
@@ -11,13 +12,15 @@ const scope = vi.hoisted(() => ({
     selectScope: vi.fn(), switchFocus: vi.fn(), focusContext: null as unknown, live: () => scope.chat },
 }));
 vi.mock("react-native", () => ({
-  AccessibilityInfo: { setAccessibilityFocus: vi.fn() }, findNodeHandle: () => null,
+  AccessibilityInfo: { setAccessibilityFocus: scope.focus }, findNodeHandle: (node: unknown) => node ? 7 : null,
   ActivityIndicator: "ActivityIndicator", Linking: { openURL: vi.fn() }, Text: "Text", TextInput: "TextInput", View: "View",
   useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 800 }),
 }));
 // The header's actions are drawn into the tree (tab-stack's `headerActions` below hands them over as `node`).
 vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: { options?: { node?: React.ReactNode } }) => options?.node ?? null }, router: { push: vi.fn() }, useFocusEffect: () => undefined, useLocalSearchParams: () => ({}) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.baby }));
+// Each wait for VoiceOver ends when the test says it does.
+vi.mock("./speech", () => ({ afterSpeech: () => new Promise<void>((resolve) => scope.spoken.push(resolve)) }));
 vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSources: "WebSources" }));
 vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
 vi.mock("../components/ask-working", () => ({ AnswerActions: "AnswerActions", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));
@@ -132,6 +135,38 @@ it("records for the chat's own child and its context, so an id that arrives late
   await act(async () => { renderer!.update(<AskScreen />); });
   expect(scope.hook.place).toBe(before);
   scope.chat.conversation = undefined;
+});
+it("k: after Done, focus moves to the box only in the chat the words went to, and only for the latest words", async () => {
+  const shown = scope.chat.context, settled = async () => act(async () => { scope.spoken.splice(0).forEach((done) => done()); await Promise.resolve(); });
+  await act(async () => { renderer = create(<AskScreen />, { createNodeMock: () => ({}) }); });
+  try {
+  scope.focus.mockClear();
+  // Plain: once VoiceOver is done, the box.
+  act(() => scope.hook.deliver("first.", false));
+  await settled();
+  expect(scope.focus).toHaveBeenCalledOnce();
+  // Another chat comes on screen while VoiceOver is still talking: focus stays where she is.
+  scope.focus.mockClear();
+  act(() => scope.hook.deliver("second.", false));
+  scope.chat.context = { ...shown, child_id: "kai" };
+  await act(async () => { renderer!.update(<AskScreen />); });
+  await settled();
+  expect(scope.focus).not.toHaveBeenCalled();
+  // History opened meanwhile: the same.
+  scope.chat.context = shown;
+  await act(async () => { renderer!.update(<AskScreen />); });
+  act(() => scope.hook.deliver("third.", false));
+  scope.chat.showHistory = true;
+  await act(async () => { renderer!.update(<AskScreen />); });
+  await settled();
+  expect(scope.focus).not.toHaveBeenCalled();
+  scope.chat.showHistory = false;
+  await act(async () => { renderer!.update(<AskScreen />); });
+  // Two deliveries: one move, for the latest.
+  act(() => { scope.hook.deliver("fourth.", false); scope.hook.deliver("fifth.", false); });
+  await settled();
+  expect(scope.focus).toHaveBeenCalledOnce();
+  } finally { scope.chat.showHistory = false; scope.chat.context = shown; scope.spoken.length = 0; }
 });
 it("says which chat is on screen from the live session, not this render, and nothing while an entry resolves", async () => {
   await show();

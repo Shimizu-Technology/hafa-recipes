@@ -4,7 +4,7 @@ import { useBaby } from "./context";
 import { ensureDictationConsent } from "./ai-consent";
 import { nativePorts, nativeSender } from "./dictation-native";
 import { DictationController, adoptOwed, dictationConfig, idleState, sameBinding, type Binding, type DictationState } from "./dictation";
-import { recover } from "./dictation-files";
+import { forgetSession, recover } from "./dictation-files";
 import { indexFs, nativeAudio, partUri, wipeDictation } from "./dictation-fs";
 import { dictationModule } from "../modules/hafa-baby-dictation/src";
 
@@ -68,11 +68,12 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
   }, [key, on]);
   // A tab mounted behind another (Ask is) does nothing with the phone's kept recordings until she first opens it.
   useEffect(() => { if (active) setShown(true); }, [active]);
-  const recovered = useRef<DictationController | null>(null);
+  const recovered = useRef<DictationController | null>(null), idle = state.phase === "idle" && !state.takes.length;
   useEffect(() => {
     const next = made, fs = indexFs(), audio = nativeAudio();
-    // Nothing kept is offered without AI permission: on at the moment it's offered, not only when this chat opened.
-    if (!next || !shown || !resolved || !consent || recovered.current === next || !fs || !audio) return;
+    // Nothing kept is offered without AI permission: on at the moment it's offered, not only when this chat opened. Nor
+    // while she has a recording of her own on screen: it's offered once she's done with that.
+    if (!next || !shown || !resolved || !consent || !idle || recovered.current === next || !fs || !audio) return;
     recovered.current = next;
     const allowed = () => controller.current === next && !!live.current.b.state.bootstrap?.profile.ai_consent && keeps();
     // Kept by this chat's last screen but not on disk yet (the phone refused the write): taken over from memory, and
@@ -82,10 +83,11 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
       if (!found || !allowed()) return;
       // The phone couldn't read its index (before its first unlock, say): nothing is offered, or deleted, until it can.
       if (found.unreadable) { if (recovered.current === next) recovered.current = null; return; }
-      if (found.offer) next.adopt(found.offer, partUri);
-      if (found.lost) next.notify("lost");
+      // She tapped the mic before it came: offered again once she's done with that recording.
+      if (found.offer && !next.adopt(found.offer, partUri) && recovered.current === next) recovered.current = null;
+      if (found.lost) { next.notify("lost"); found.told?.forEach((id) => void forgetSession(fs, id).catch(() => undefined)); }
     }).catch(() => undefined);
-  }, [made, shown, resolved, consent, front]);
+  }, [made, shown, resolved, consent, front, idle]);
   // Permission withdrawn, here or on another phone: everything kept on the phone goes, and the wipe empties this screen
   // with it (its microphone, parts and words), on the line every start waits on.
   const hadConsent = useRef(consent);
@@ -105,15 +107,17 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
     return () => subscription.remove();
   }, []);
   useEffect(() => {
-    const current = controller.current;
-    if (state.phase !== "ready" || !canDeliver || !active || !current || state.text === undefined) return;
+    // The words come from the controller on screen now, never from this render's state: in the commit that swaps in
+    // another chat's controller, the state rendered is still the old chat's.
+    const current = controller.current, ready = current?.state;
+    if (!canDeliver || !active || !current || ready?.phase !== "ready" || ready.text === undefined) return;
     // The chat on screen right now, from the live session: in the commit where she comes back to another child's
     // chat, this render still names the old one.
     const account = live.current.b, there: Binding = {
       owner: account.owner, generation: account.state.bootstrap?.generation ?? null, child: current.binding.child, place: live.current.here() ?? "",
     };
     if (!sameBinding(current.binding, there) || !keeps(account)) return current.hold();
-    live.current.deliver(state.text, state.sendAfter);
+    live.current.deliver(ready.text, ready.sendAfter);
     void current.delivered();
   }, [state.phase, canDeliver, active]);
   const starting = useRef(false);

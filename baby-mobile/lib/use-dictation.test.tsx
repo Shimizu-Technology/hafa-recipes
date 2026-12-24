@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fakePorts, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
+import { fakePorts, gate, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
 import type { DictationAudioFiles, DictationFs } from "./dictation-files";
 
 const scope = vi.hoisted(() => ({
@@ -44,14 +44,15 @@ function memoryFs() {
 let recorder: FakeRecorder, server: FakeServer, disk: ReturnType<typeof memoryFs>, renderer: ReactTestRenderer | undefined, d: Dictation;
 const deliver = vi.fn();
 let here = "chat:juniper";
-function Harness(props: { place: string; child: string; active: boolean; resolved?: boolean }) {
-  d = useDictation({ ...props, resolved: props.resolved ?? true, canDeliver: true, here: () => here, deliver });
+type Props = { place: string; child: string; active: boolean; resolved?: boolean; canDeliver?: boolean };
+function Harness(props: Props) {
+  d = useDictation({ ...props, resolved: props.resolved ?? true, canDeliver: props.canDeliver ?? true, here: () => here, deliver });
   return null;
 }
 const juniper = { place: "chat:juniper", child: "juniper" }, kai = { place: "chat:kai", child: "kai" };
 /** The session the module named a kept part for (parts are `part-<SESSION>-<PART>.m4a`). */
 const SESSION = "5E5E5E5E-0000-4000-8000-000000000001";
-async function show(props: { place: string; child: string; active: boolean; resolved?: boolean }) {
+async function show(props: Props) {
   await act(async () => { if (renderer) renderer.update(<Harness {...props} />); else renderer = create(<Harness {...props} />); });
   await act(async () => { await settle(); });
 }
@@ -196,6 +197,41 @@ it("LOW: she leaves Ask while Send now is still working: back in the same chat, 
   expect(deliver.mock.calls[0][1]).toBe(false);
 });
 
+it("g, h: a kept recording found while she'd started a new one is offered once that one is done, its cut-off end still marked", async () => {
+  const name = `part-${SESSION}-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
+  recorder.files.add(name);
+  // As a sweep leaves it once the app was cut off (saveSession itself never writes `lost`).
+  disk.files.set(`${disk.fs.root}dictation/s-juniper.json`, JSON.stringify({ v: 3, id: "s-juniper", binding: binding("juniper"), started: Date.now(), lost: true, takes: [{ requestId: "r-juniper", name, seconds: 30, index: 0, continues: false }] }));
+  // The phone is slow to read its index: she taps the mic before the answer.
+  const held = gate(), list = disk.fs.list;
+  disk.fs.list = async (uri) => { await held.promise; return list(uri); };
+  await show({ ...juniper, active: true });
+  await act(async () => { void d.start(); await settle(); });
+  recorder.talk(10);
+  disk.fs.list = list; held.open();
+  await act(async () => { await settle(); });
+  expect(d.state.phase).toBe("recording");
+  // She lets her new one go: the kept one is offered now, its end still a known gap.
+  await act(async () => { d.discard(); await settle(); });
+  await act(async () => { await settle(); });
+  expect(d.state).toMatchObject({ phase: "stopped", stopReason: "recovered", cut: true, takes: [{ requestId: "r-juniper", gapAfter: true }] });
+});
+it("h: a cut-off warning found as she changes chat waits for her in the chat it's about", async () => {
+  disk.files.set(`${disk.fs.root}dictation/s-juniper.json`, JSON.stringify({ v: 3, id: "s-juniper", binding: binding("juniper"), started: Date.now(), lost: true, takes: [] }));
+  const held = gate(), list = disk.fs.list;
+  disk.fs.list = async (uri) => { await held.promise; return list(uri); };
+  await show({ ...juniper, active: true });
+  await show({ ...kai, active: true });
+  disk.fs.list = list; held.open();
+  await act(async () => { await settle(); });
+  expect(d.state.notice).toBeUndefined();
+  await show({ ...juniper, active: true });
+  expect(d.state.notice).toBe("lost");
+  // Told once: not again on the next visit.
+  await show({ ...kai, active: true });
+  await show({ ...juniper, active: true });
+  expect(d.state.notice).toBeUndefined();
+});
 it("a launch that couldn't read the phone's index offers nothing and deletes nothing, then offers it once the app is in front", async () => {
   const name = `part-${SESSION}-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
   recorder.files.add(name);
@@ -304,4 +340,24 @@ it("Delete answers only the screen and recording it asked about: once the chat u
   // Asked with nothing on screen: nothing to bind, nothing happens.
   await act(async () => { d.discardThis()(); await settle(); });
   expect(d.state.phase).toBe("idle");
+});
+
+it("a: words ready in Juniper's chat never land in Kai's, even when Kai's controller comes in the same commit that lets delivery run", async () => {
+  // Juniper's chat is busy (it can't take words yet) when her recording turns ready.
+  await show({ ...juniper, active: true, canDeliver: false });
+  await act(async () => { await d.start(); });
+  recorder.talk(8);
+  await act(async () => { d.finish(false); await settle(); });
+  expect(d.state.phase).toBe("ready");
+  expect(deliver).not.toHaveBeenCalled();
+  // One commit: the screen is Kai's chat now, and it can take words.
+  here = "chat:kai";
+  await show({ ...kai, active: true, canDeliver: true });
+  expect(deliver).not.toHaveBeenCalled();
+  // Juniper's words wait for Juniper, and go into her box when she's back.
+  expect(disk.sessions().map((session) => session.binding.child)).toEqual(["juniper"]);
+  here = "chat:juniper";
+  await show({ ...juniper, active: true, canDeliver: true });
+  expect(deliver).toHaveBeenCalledOnce();
+  expect(deliver.mock.calls[0][0]).toMatch(/^words of part-/);
 });

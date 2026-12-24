@@ -687,6 +687,43 @@ describe("leaving the account or the screen", () => {
     expect(r.server.requests.map((request) => request.requestId)).toEqual(["r1", "r2"]);
   });
 
+  it("b: a recording cut off by the app closing comes back with its end marked missing: [part missing], never sent by itself, and kept marked", async () => {
+    for (const cutOff of [{ recording: true }, { lost: true }] as const) {
+      resetDictationLine();
+      const r = rig(), saved: SavedSession = {
+        v: 3, id: "earlier", binding: here, started: Date.now(), ...cutOff,
+        takes: [{ requestId: "r1", name: "part-a.m4a", seconds: 40, index: 0, continues: false }],
+      };
+      r.recorder.files.add("part-a.m4a");
+      expect(r.controller.adopt(saved, (name) => `file:///${name}`)).toBe(true);
+      await settle();
+      expect(r.controller.state.takes.at(-1)?.gapAfter).toBe(true);
+      // Saved with its mark: reopened later, the gap is still known.
+      expect([...r.saved.values()].at(-1)?.takes.at(-1)?.gapAfter).toBe(true);
+      await r.controller.finish(true);
+      await settle();
+      expect(r.controller.state).toMatchObject({ phase: "ready", sendAfter: false, partial: true });
+      expect(r.controller.state.text).toMatch(/\[part missing\]$/);
+    }
+  });
+  it("d: each new recording has its own session, so a part left by a discarded or used one can't join it; Continue keeps its session", async () => {
+    for (const end of ["discard", "use"] as const) {
+      resetDictationLine();
+      const r = rig();
+      await recording(r, 10);
+      const first = r.controller.id;
+      if (end === "discard") await r.controller.discard();
+      else { await r.controller.finish(false); await settle(); await r.controller.delivered(); }
+      await recording(r, 10);
+      const second = r.controller.id;
+      expect(second).not.toBe(first);
+      expect(r.recorder.calls.filter((call) => call === "start")).toHaveLength(2);
+      // Stopped, then Continue: the same recording, the same session.
+      await r.controller.stop("left");
+      await recording(r, 10);
+      expect(r.controller.id).toBe(second);
+    }
+  });
   it("a long recording discarded on purpose goes completely", async () => {
     const r = rig();
     await recording(r, 180);
@@ -864,6 +901,27 @@ describe("Neon's reproductions, and the rules that remove them", () => {
     expect(r.server.requests).toHaveLength(5);
   });
 
+  it.each([
+    ["daily limit", 429, "baby_ai_daily_limit"],
+    ["sign-in", 401, undefined],
+    ["AI permission", 403, "ai_consent_required"],
+  ] as const)("f: early sends already queued behind one that hit the %s stop there too, until she taps Done", async (_, status, code) => {
+    const r = rig();
+    await recording(r, 180);
+    r.server.hold();
+    r.server.fallback = apiError(status, code);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(180); r.recorder.roll(); await settle();
+    r.recorder.talk(180); r.recorder.roll(); await settle();
+    expect(r.server.requests).toHaveLength(1);
+    r.server.release(); await settle();
+    expect(r.server.requests).toHaveLength(1);
+    r.server.fallback = (take) => `words of ${take.name}`;
+    r.recorder.talk(10);
+    await r.controller.finish(false);
+    expect(r.controller.state.phase).toBe("ready");
+    expect(r.server.requests).toHaveLength(5);
+  });
   it("M4: Done waiting on an early send shows its wait, and doesn't send it again the moment it gives up", async () => {
     clock();
     const r = rig(), stages: string[] = [];

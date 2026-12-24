@@ -126,12 +126,13 @@ describe("on launch", () => {
 });
 
 describe("offering it again", () => {
-  it("offers this chat's recording once, with the cut-off mark, and clears the mark on disk", async () => {
+  it("offers this chat's recording with the cut-off mark, and keeps the mark on disk until a screen takes it (h)", async () => {
     const m = memoryFs({ "dictation/s1.json": session("s1", [take("A", 0)], { lost: true }) }), a = audioFolder(part("A"));
     const found = await recover(m.fs, a.audio, juniper, now);
     expect(found.offer).toMatchObject({ id: "s1", lost: true });
     expect(found.lost).toBe(false);
-    expect(m.read("s1")?.lost).toBeUndefined();
+    // Its screen saves it again as its own, end marked (lib/dictation.ts adopt); one that couldn't take it gets it again.
+    expect(m.read("s1")?.lost).toBe(true);
     expect(a.files.has(part("A"))).toBe(true);
   });
 
@@ -167,7 +168,10 @@ describe("offering it again", () => {
     const m = memoryFs({ "dictation/s1.json": session("s1", [], { recording: true }) }), a = audioFolder();
     await sweep(m.fs, a.audio, now);
     expect(await recover(m.fs, a.audio, { ...juniper, place: "chat:entry" }, now)).toEqual({ offer: null, lost: false });
-    expect(await recover(m.fs, a.audio, juniper, now)).toEqual({ offer: null, lost: true });
+    // Told only once its chat has shown it (h): until then it's said again.
+    expect(await recover(m.fs, a.audio, juniper, now)).toEqual({ offer: null, lost: true, told: ["s1"] });
+    expect(await recover(m.fs, a.audio, juniper, now)).toEqual({ offer: null, lost: true, told: ["s1"] });
+    await forgetSession(m.fs, "s1");
     expect(await recover(m.fs, a.audio, juniper, now)).toEqual({ offer: null, lost: false });
   });
 });
@@ -557,6 +561,17 @@ describe("a phone that can't read its index (launched in the background before i
     expect(a.files.size).toBe(0);
   });
 
+  it("e: a wipe the phone answered without deleting a part is still owed: the next pass takes that part first, so it joins nothing", async () => {
+    const m = memoryFs(), a = audioFolder(part("A"));
+    // The module's delete failed and said nothing (Swift's `try?`).
+    a.audio.wipe = async () => { a.wiped.count++; };
+    await wipe(m.fs, a.audio);
+    await saveSession(m.fs, { v: 3, id: CUT, binding: juniper, started: now, takes: [take("C", 0)] });
+    a.files.add(part("C"));
+    await sweep(m.fs, a.audio, now);
+    expect([...a.files]).toEqual([part("C")]);
+    expect(m.read(CUT)?.takes.map((one) => one.name)).toEqual([part("C")]);
+  });
   it("a wipe whose remove was refused is owed: the next pass does it first, and offers nothing", async () => {
     const m = kept(), a = audioFolder(part("A"), part("B")), remove = m.fs.remove;
     m.fs.remove = async () => { throw new Error("busy"); };
@@ -738,9 +753,10 @@ describe("Neon's re-check at 0c4a5d5b9: every native call that can end a recordi
     await cancelling; await starting; await settle(10);
     p.recorder.talk(30); p.recorder.roll(); await settle(10);
     reallyRecording(p, a);
-    // The same session (no wipe came): only the new recording is saved under it.
-    expect(a.id).toBe(was);
+    // A new recording is a new session (CodeRabbit d): only it is saved, and nothing of the discarded one is named for it.
+    expect(a.id).not.toBe(was);
     expect(p.m.sessions()).toEqual([`dictation/${a.id}.json`]);
+    expect([...p.a.files].some((name) => name.includes(was.toUpperCase()))).toBe(false);
     expect(a.state.takes).toHaveLength(1);
     expect(p.a.files.has(a.state.takes[0].name)).toBe(true);
     expect(p.m.read(a.id)?.takes.map((one) => one.name)).toEqual([a.state.takes[0].name]);

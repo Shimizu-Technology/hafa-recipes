@@ -297,7 +297,7 @@ async function sweepNow(fs: DictationFs, audio: DictationAudioFiles, now: number
  * recordings was cut off with nothing kept. Another chat's or child's recording is left on disk for when she's there.
  * Another account's (a sign-out that couldn't finish) and an older enrollment's go.
  */
-export async function recover(fs: DictationFs, audio: DictationAudioFiles, binding: Binding, now = Date.now()): Promise<{ offer: SavedSession | null; lost: boolean; unreadable?: boolean }> {
+export async function recover(fs: DictationFs, audio: DictationAudioFiles, binding: Binding, now = Date.now()): Promise<{ offer: SavedSession | null; lost: boolean; told?: string[]; unreadable?: boolean }> {
   await settleOwedSaves().catch(() => undefined);
   return serial(() => recoverNow(fs, audio, binding, now));
 }
@@ -308,7 +308,10 @@ async function recoverNow(fs: DictationFs, audio: DictationAudioFiles, binding: 
   if (startedWipes !== wipes) return none();
   const found = await sessions(fs);
   if (!found) return none(true);
+  // Nothing is used up here: the chat may have changed by the time this answers. A kept recording keeps its `lost` (its
+  // screen saves it again as its own, its end marked); a cut-off warning goes only once its chat has shown it (`told`).
   let offer: SavedSession | null = null, lost = false;
+  const told: string[] = [];
   for (const { name, session } of found) {
     if (!session || isLive(session.id) || unforgotten.has(session.id)) continue;
     if (session.binding.owner !== binding.owner || session.binding.generation !== binding.generation) {
@@ -317,16 +320,14 @@ async function recoverNow(fs: DictationFs, audio: DictationAudioFiles, binding: 
     }
     if (!sameBinding(binding, session.binding)) continue;
     if (!session.takes.length) {
-      if (session.lost) lost = true;
-      await fs.remove(at(fs, sessionsDir + name)).catch(() => undefined);
+      if (session.lost) { lost = true; told.push(session.id); }
+      else await fs.remove(at(fs, sessionsDir + name)).catch(() => undefined);
       continue;
     }
-    if (offer) continue;
-    offer = session;
-    if (session.lost && startedWipes === wipes) await fs.write(at(fs, sessionsDir + name), JSON.stringify({ ...session, lost: undefined })).catch(() => undefined);
+    if (!offer) offer = session;
   }
   // Signed out while it looked: nothing is offered.
-  return startedWipes === wipes ? { offer, lost } : none();
+  return startedWipes === wipes ? { offer, lost, ...(told.length ? { told } : {}) } : none();
 }
 /** Sign-out, erase and AI permission withdrawn: every recording, every saved session and every word in memory, whoever's. */
 export async function wipe(fs: DictationFs | null, audio: DictationAudioFiles | null) {
@@ -343,6 +344,8 @@ export async function wipe(fs: DictationFs | null, audio: DictationAudioFiles | 
     let done = true;
     if (fs) await fs.remove(at(fs, sessionsDir)).catch(() => { done = false; });
     await audio?.wipe().catch(() => { done = false; });
+    // The module's delete doesn't say when it fails: done only once no part is left to list (none can start meanwhile).
+    if (done && audio) done = await audio.list().then((left) => !left.length, () => false);
     if (done && pendingWipe === owed) pendingWipe = null;
   });
 }

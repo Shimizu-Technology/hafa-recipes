@@ -13,7 +13,11 @@ export function announce(text: string) {
     function done() { clearTimeout(cap); finished?.remove(); resolve(); }
   });
 }
-/** Resolves once the last announcement is over, and at least `ms` from now: then focus can move without cutting in. */
-export function afterSpeech(ms = 350) {
-  return Promise.all([speaking, new Promise((resolve) => setTimeout(resolve, ms))]).then(() => undefined);
+/**
+ * Resolves once the last announcement is over, and at least `ms` from now: then focus can move without cutting in. One
+ * that starts while it waits (Ask's "Added to your question", said just after it asked) is waited for too.
+ */
+export async function afterSpeech(ms = 350) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  for (let said = speaking; ; said = speaking) { await said; if (said === speaking) return; }
 }

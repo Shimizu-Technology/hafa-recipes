@@ -166,8 +166,10 @@ export function clearFiles(owner: string, staying?: () => ReadonlySet<string>, r
     justMade.clear();
     // Signed out or erased: any smaller photo made but never kept goes too.
     if (!staying) await FileSystem.deleteAsync(madeSmaller(), { idempotent: true }).catch(() => undefined);
-    // Signed out or erased: every voice recording on this phone, whoever's, with its saved session (lib/dictation-files.ts).
-    if (!staying) await wipeDictation();
+    // Signed out or erased: every voice recording on this phone went first, at sign-out's or erase's own start, while
+    // this was surely her account (lib/context.tsx). This can come later, once someone else may be signed in and
+    // recording: only this account's go here, any she made since included.
+    if (!staying) await forgetDictationFor(owner);
     for (const root of [directory(owner), nativeVideo()?.videoDirectory?.(storageKey(owner))]) {
       if (!root) continue;
       if (!keep.size) await FileSystem.deleteAsync(root, { idempotent: true });

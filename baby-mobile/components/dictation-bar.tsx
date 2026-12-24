@@ -10,7 +10,7 @@ import { AccessibilityInfo, Alert, Animated, Easing, Platform, Text, View, findN
 import { useReducedMotion } from "./motion";
 import { Icon, PressTarget, fonts, useColors, type IconName } from "./ui";
 import {
-  failureCopy, formatElapsed, nearLimitCopy, noticeText, retryable, speechLength, spokenElapsed, totalSeconds,
+  failureCopy, formatElapsed, incomplete, nearLimitCopy, noticeText, retryable, speechLength, spokenElapsed, totalSeconds,
   type DictationState, type MeterStore, type StopReason,
 } from "../lib/dictation";
 import type { Dictation } from "../lib/use-dictation";
@@ -29,12 +29,13 @@ export function MicButton({ onPress, disabled }: { onPress: () => void; disabled
   </PressTarget>;
 }
 
-function Round({ icon, label, onPress, filled = false, outlined = false, refTo }: {
-  icon: IconName; label: string; onPress: () => void; filled?: boolean; outlined?: boolean; refTo?: React.Ref<View>;
+function Round({ icon, label, onPress, filled = false, outlined = false, refTo, disabled = false }: {
+  icon: IconName; label: string; onPress: () => void; filled?: boolean; outlined?: boolean; refTo?: React.Ref<View>; disabled?: boolean;
 }) {
   const c = useColors();
   return <PressTarget ref={refTo} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={4}
-    style={{ width: control, height: control, borderRadius: control / 2, alignItems: "center", justifyContent: "center",
+    disabled={disabled} accessibilityState={disabled ? { disabled } : undefined}
+    style={{ width: control, height: control, borderRadius: control / 2, alignItems: "center", justifyContent: "center", opacity: disabled ? 0.4 : 1,
       backgroundColor: filled ? c.action : outlined ? "transparent" : c.soft, ...(outlined ? { borderWidth: 1.5, borderColor: c.action } : {}) }}>
     <Icon name={icon} size={22} color={filled ? c.onAction : c.action} />
   </PressTarget>;
@@ -160,7 +161,8 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
   const actions = (left: React.ReactNode, finish = true) => <View style={row}>
     {left}
     <View style={{ flex: 1, minWidth: 0 }} />
-    {finish && <Round icon="arrow-up" outlined label="Send now" onPress={() => dictation.finish(true)} />}
+    {/* A part already known missing: the words wait in the box to be checked, never sent by themselves. */}
+    {finish && <Round icon="arrow-up" outlined label="Send now" disabled={incomplete(state.takes)} onPress={() => dictation.finish(true)} />}
     {finish && <Pill refTo={done} title={state.phase === "stopped" ? "Use this" : "Done"}
       label={state.phase === "stopped" ? "Use this recording" : "Done, add to my question"} onPress={() => dictation.finish(false)} />}
   </View>;
