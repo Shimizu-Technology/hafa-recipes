@@ -1287,8 +1287,9 @@ def test_bottles_of_both_kinds_are_counted_by_the_app():
     assert "- 3 formula bottles and 2 breast milk bottles.\n" in rich
     noted = answer(YESTERDAY_ASKED, draft, tools, "2031-03-03", day_notes=["Three were formula and two were breast milk."])
     assert noted.published["rich_message"].count("ormula") == 1  # Said once.
-    named = answer(YESTERDAY_ASKED, draft, tools, "2031-03-03", day_notes=["She tried breast milk after formula."])
-    assert "- 3 formula bottles and 2 breast milk bottles.\n" in named.published["rich_message"]  # Named, not counted.
+    for named in ("She tried breast milk after formula.", "She had 2 oz of breast milk at 3 PM after formula."):  # Not counted.
+        named = answer(YESTERDAY_ASKED, draft, tools, "2031-03-03", day_notes=[named])
+        assert "- 3 formula bottles and 2 breast milk bottles.\n" in named.published["rich_message"]
     assert "breast milk bottle" not in answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03").published["rich_message"]
 
 

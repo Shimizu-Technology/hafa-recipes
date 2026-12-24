@@ -550,9 +550,10 @@ def bottle_mix(read, notes):
     """What the Feeds line leaves out: how many bottles were formula and how many breast milk, when there were both and
     no note gives those counts."""
     formula, milk = (read["totals"].get("feeding", {}).get(key) or 0 for key in ("formula_count", "breast_milk_count"))
-    for words in (set(re.findall(r"\w+", item.lower())) for item in notes):
-        if {"formula", "milk"} <= words and all({str(count), *COUNTS[count:count + 1]} & words for count in (formula, milk)):
-            return []
+    counted = [re.compile(rf"\b(?:{'|'.join((str(count), *COUNTS[count:count + 1]))}) (?:(?:bottles?|were|was|of) ){{0,3}}{kind}\b", re.I)
+               for count, kind in ((formula, "formula"), (milk, "breast ?milk"))]
+    if any(all(kind.search(item) for kind in counted) for item in notes):
+        return []
     return [f"{plural(formula, 'formula bottle')} and {plural(milk, 'breast milk bottle')}."] if formula and milk else []
 
 
