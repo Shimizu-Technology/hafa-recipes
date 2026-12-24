@@ -1331,6 +1331,11 @@ def test_a_sentence_with_a_source_is_kept_with_its_source():
     reply = answer(YESTERDAY_ASKED, draft, sourced_yesterday(), "2031-03-03", day_notes=[]).published
     assert reply["rich_message"].endswith("- Babies should sleep on their backs [S1].\n\n" + CAVEAT)
     assert [source["ref"] for source in reply["sources"]] == ["S1"]
+    # Review: a care sentence noted without its source keeps the source.
+    care = "Call her doctor if she has a fever [S1]."
+    reply = answer(YESTERDAY_ASKED, REPORTED_YESTERDAY.replace("\n\n", f" {care}\n\n"), sourced_yesterday(), "2031-03-03",
+                   day_notes=["Call her doctor if she has a fever."]).published
+    assert f"- {care}\n" in reply["rich_message"] and [source["ref"] for source in reply["sources"]] == ["S1"]
     noted = answer(YESTERDAY_ASKED, draft, sourced_yesterday(), "2031-03-03",
                    day_notes=["Back sleep is safest for every sleep [S1]."]).published
     assert "Babies should sleep" not in noted["rich_message"] and "safest for every sleep [S1]." in noted["rich_message"]

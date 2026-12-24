@@ -488,8 +488,8 @@ def kept_sentences(text, notes):
         parts += [(sentence, kind) for sentence in sentences(words_of(row)) if not is_caveat(sentence)]
     kept = []
     for index, (sentence, kind) in enumerate(parts):
-        care = HELP.search(sentence)
-        if not care and not set(REF.findall(sentence)) - cited:
+        care, uncited = HELP.search(sentence), set(REF.findall(sentence)) - cited
+        if not care and not uncited:
             continue
         back = index - 1
         while back > 0 and LOGS_CANT_TELL.search(parts[back][0]) and not HELP.search(parts[back][0]):
@@ -501,7 +501,7 @@ def kept_sentences(text, notes):
         after, after_kind = parts[index + 1] if index + 1 < len(parts) else ("", "")
         if sentence.endswith(":") or GOES_ON.match(after) or kind == "prose" and after_kind == "list":
             return None
-        covered = care_words(sentence) in said if care else False
+        covered = care_words(sentence) in said and not uncited
         if whole(sentence) or not care and not LEANS.search(sentence):
             shown = sentence
         elif care and not EMERGENCY.search(sentence) and before and all(
