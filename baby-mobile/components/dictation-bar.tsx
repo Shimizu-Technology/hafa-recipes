@@ -10,7 +10,7 @@ import { AccessibilityInfo, Alert, Animated, Easing, Platform, Text, View, findN
 import { useReducedMotion } from "./motion";
 import { Icon, PressTarget, fonts, useColors, type IconName } from "./ui";
 import {
-  failureCopy, formatElapsed, incomplete, nearLimitCopy, noticeText, retryable, speechLength, spokenElapsed, totalSeconds,
+  failureCopy, formatElapsed, incomplete, nearLimitCopy, noticeLine, noticeText, retryable, speechLength, spokenElapsed, totalSeconds,
   type DictationState, type MeterStore, type StopReason,
 } from "../lib/dictation";
 import type { Dictation } from "../lib/use-dictation";
@@ -189,7 +189,7 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
   if (state.phase === "stopped") return <View style={frame}>
     <Line>{`${stopped[state.stopReason ?? "interrupted"]} ${state.takes.length ? `${time} kept.` : "Nothing was recorded yet."}`}</Line>
     {state.cut && <Line tone="muted">The app closed while you were talking, so the last bit may be missing.</Line>}
-    {!!state.notice && <Line tone="muted">{noticeText(state.notice, state.lostSeconds)}</Line>}
+    {!!state.notice && <Line tone="muted">{noticeLine(state)}</Line>}
     {actions(<>
       <Round icon="trash-outline" label="Discard recording" onPress={confirmCancel} />
       {state.stopReason !== "limit" && <Round refTo={again} icon="mic" label="Continue recording" onPress={() => void dictation.start()} />}
@@ -224,11 +224,12 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
 function NoticeBar({ state, dictation }: { state: DictationState; dictation: Dictation }) {
   const c = useColors(), notice = state.notice!;
   return <View style={{ gap: 10, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 24, backgroundColor: c.tile }}>
-    <Line live>{noticeText(notice, state.lostSeconds)}</Line>
+    <Line live>{noticeLine(state)}</Line>
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, justifyContent: "flex-end" }}>
       <Round icon="close" label="Close" onPress={dictation.dismiss} />
       {notice === "denied" && <Pill title="Open Settings" onPress={dictation.openSettings} />}
-      {(notice === "no_speech" || notice === "start_failed" || notice === "unsaved") && <Pill title="Record again" onPress={() => void dictation.start()} />}
+      {/* About the recording before this one: the one on screen is still hers to use. */}
+      {!state.earlier && (notice === "no_speech" || notice === "start_failed" || notice === "unsaved") && <Pill title="Record again" onPress={() => void dictation.start()} />}
       {/* Nothing was recorded: AI permission didn't save, so this tries that again. */}
       {notice === "consent_failed" && <Pill title="Try again" onPress={() => void dictation.start()} />}
     </View>

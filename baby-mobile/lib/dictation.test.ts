@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
   BUSY_RETRIES, DictationController, GAP, MIN_REQUEST_SECONDS, SILENCE_SECONDS, appendDictation, assemble, dictationConfig, dictationTimeoutMs, failureCopy, failureOf,
-  END_SESSION_MS, endDictationSession, formatElapsed, joinTakes, levelFromDb, nearLimitCopy, noticeCopy, noticeText, resetDictationLine, sessionCeiling, retryable, spokenElapsed, adoptOwed, forgetOwed, owedSessions, settleOwedSaves, type Binding, type Phase, type SavedSession,
+  END_SESSION_MS, endDictationSession, formatElapsed, joinTakes, levelFromDb, nearLimitCopy, noticeCopy, noticeLine, noticeText, resetDictationLine, sessionCeiling, retryable, spokenElapsed, adoptOwed, forgetOwed, owedSessions, settleOwedSaves, type Binding, type Phase, type SavedSession,
 } from "./dictation";
 import { apiError, busy, fakePorts, gate, missing, settle, FakeRecorder, FakeServer } from "./dictation-fixtures";
 import { overLimitLine, questionBytes, questionLimit, questionLimitLine } from "./ask-limit";
@@ -1077,6 +1077,26 @@ describe("a stretch the phone couldn't save (the module's lost)", () => {
     // The loss was said as it happened: once, not again with her words.
     expect(r.said.at(-1)).toBe("Added to your question. Check it, then send it yourself.");
     expect(r.said.filter((line) => line.includes("couldn’t be saved"))).toHaveLength(1);
+  });
+
+  it("offered the chat's next kept recording, her used one's loss stays beside it with its own length, and this one's stays its own", async () => {
+    const r = rig();
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(40);
+    r.recorder.breakNextClose = true;
+    await r.controller.finish(false);
+    await r.controller.delivered();
+    const next: SavedSession = { v: 3, id: "next", binding: here, started: Date.now(), takes: [{ requestId: "r9", name: "part-z.m4a", seconds: 30, index: 0, continues: false }] };
+    r.recorder.files.add("part-z.m4a");
+    expect(r.controller.adopt(next, (name) => name)).toBe(true);
+    expect(r.controller.state).toMatchObject({ phase: "stopped", notice: "dropped", earlier: { lostSeconds: 40 } });
+    expect(r.controller.state.lostSeconds).toBeUndefined();
+    expect(noticeLine(r.controller.state)).toBe(`Your last recording: ${noticeText("dropped", 40)}`);
+    // A notice about this one is about this one.
+    await r.controller.start();
+    expect(r.controller.state.earlier).toBeUndefined();
+    expect(noticeLine(r.controller.state)).toBe("");
   });
 
   it("as her own Pause writes out the part: she's told how much while paused, the rest is kept, and Resume carries on after the mark", async () => {

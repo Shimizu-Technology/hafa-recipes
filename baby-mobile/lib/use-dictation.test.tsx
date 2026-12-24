@@ -27,7 +27,7 @@ vi.mock("./dictation-fs", () => ({ indexFs: () => scope.fs, nativeAudio: () => s
 vi.mock("../modules/hafa-baby-dictation/src", () => ({ get dictationModule() { return scope.module; } }));
 import { useDictation, type Dictation } from "./use-dictation";
 import { forgetSession, holdFile, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe } from "./dictation-files";
-import { resetDictationLine, type Binding, type SavedSession } from "./dictation";
+import { noticeCopy, noticeLine, resetDictationLine, type Binding, type SavedSession } from "./dictation";
 
 /** Session files in memory. */
 function memoryFs() {
@@ -215,6 +215,74 @@ it("Greptile: two kept recordings in one chat: once she's used the one offered t
   expect(d.state).toMatchObject({ phase: "idle", takes: [] });
   expect(d.state.notice).toBeUndefined();
   expect(deliver).toHaveBeenCalledOnce();
+});
+
+it("two kept recordings in one chat: what she was told about the one she used stays beside the next, marked as about that one", async () => {
+  for (const [id, requestId, session] of [["s-one", "r-one", SESSION], ["s-two", "r-two", "5E5E5E5E-0000-4000-8000-000000000002"]]) {
+    const name = `part-${session}-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA.m4a`;
+    recorder.files.add(name);
+    await saveSession(disk.fs, { v: 3, id, binding: binding("juniper"), started: Date.now(), takes: [{ requestId, name, seconds: 20, index: 0, continues: false }] });
+  }
+  await show({ ...juniper, active: true });
+  const first = d.state.takes[0];
+  // No words come back for the first: she's told so, and the second is offered at once.
+  server.answer(first.name, "");
+  await act(async () => { d.finish(false); await settle(); });
+  await act(async () => { await settle(); });
+  expect(deliver).not.toHaveBeenCalled();
+  expect(d.state).toMatchObject({ phase: "stopped", stopReason: "recovered", notice: "no_speech", earlier: {} });
+  expect(d.state.takes[0].requestId).not.toBe(first.requestId);
+  expect(noticeLine(d.state)).toBe(`Your last recording: ${noticeCopy.no_speech}`);
+  // Anything that happens to this one is about this one.
+  await act(async () => { d.dismiss(); await settle(); });
+  expect(d.state.notice).toBeUndefined();
+  expect(d.state.earlier).toBeUndefined();
+});
+
+it("an owed recording taken over once she's free still lets the chat's next kept one be offered after it", async () => {
+  // Parts held in the files layer, as the native ports hold them, so a pass's sweep spares what's owed.
+  scope.ports = () => ({ ...fakePorts(recorder, server).ports, save: (session: SavedSession) => saveSession(disk.fs, session),
+    forget: (id: string) => forgetSession(disk.fs, id), hold: holdFile, release: releaseFile });
+  // Juniper's recording, kept as she leaves while the phone refuses every write: owed, held in memory only.
+  await show({ ...juniper, active: true });
+  await act(async () => { await d.start(); });
+  recorder.talk(30);
+  await act(async () => { await settle(); });
+  disk.fs.write = async () => { throw new Error("locked"); };
+  // Back in her chat she starts another before the kept one could be offered, and leaves with it: owed too.
+  await show({ ...kai, active: true });
+  await act(async () => { await d.start(); });
+  recorder.talk(10);
+  let stopping = recorder.hold("stop");
+  await show({ ...juniper, active: true });
+  await act(async () => { void d.start(); await settle(); });
+  stopping.open();
+  await act(async () => { await settle(); });
+  await act(async () => { await settle(); });
+  expect(d.state.phase).toBe("recording");
+  recorder.talk(20);
+  await act(async () => { await settle(); });
+  await show({ ...kai, active: true });
+  // Once more she starts one at once, and lets it go before the phone has read its index: one owed one is taken over.
+  await act(async () => { await d.start(); });
+  recorder.talk(5);
+  stopping = recorder.hold("stop");
+  const held = gate(), list = disk.fs.list;
+  disk.fs.list = async (uri) => { await held.promise; return list(uri); };
+  await show({ ...juniper, active: true });
+  await act(async () => { void d.start(); await settle(); });
+  stopping.open();
+  await act(async () => { await settle(); });
+  await act(async () => { d.discard(); await settle(); });
+  disk.fs.list = list; held.open();
+  await act(async () => { await settle(); });
+  await act(async () => { await settle(); });
+  expect(d.state).toMatchObject({ phase: "stopped", takes: [{ seconds: 30 }] });
+  // She uses it; the other owed one is offered next.
+  await act(async () => { d.finish(false); await settle(); });
+  await act(async () => { await settle(); });
+  expect(deliver).toHaveBeenCalledOnce();
+  expect(d.state).toMatchObject({ phase: "stopped", takes: [{ seconds: 20 }] });
 });
 
 it("LOW: she leaves Ask while Send now is still working: back in the same chat, the words wait in the box, not sent", async () => {
