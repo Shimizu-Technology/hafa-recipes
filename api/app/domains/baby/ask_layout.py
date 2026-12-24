@@ -58,18 +58,21 @@ HELP = re.compile(r"\b(?i:doctors?|dr|pa?ediatricians?|clinicians?|physicians?|p
                   r"consultants?|ob|obgyn|obstetricians?|care team|maternity|labor and delivery|triage|hospitals?|clinics?|"
                   r"(?:urgent|immediate|medical|emergency) (?:care|help|advice|attention)|emergency|emergencies|ambulance|"
                   r"paramedics?|poison (?:control|cent(?:er|re))|(?:hot|help)lines?|seek|call|contact|right away|"
-                  r"immediately|crisis)\b|\b(?:911|988)\b|\bER\b")
+                  r"immediately|crisis|watch (?:for|out)|(?:warning|danger) signs?|red flags?)\b|\b(?:911|988)\b|\bER\b")
 EMERGENCY = re.compile(r"\b(?i:emergency|ambulance|right away|immediately)\b|\b(?:911|988)\b|\bER\b")
 # Words that point at another sentence: such a one is never shown without it.
 LEANS = re.compile(r"\b(?:these|those|this|them|either|such|above|below|following|otherwise|mentioned|(?:it|that)(?!['’]s (?:reason|okay|ok|fine)\b))\b|"
                    r"\bif (?:so|not|any)\b", re.I)
-THOSE = re.compile(r"(?:These|Those|This|That)\b")
 GOES_ON = re.compile(r"(?:These|Those|This|That|It|They|Such|Signs|Don['’]t|Do not|Especially|Or|And|But|Unless|Except|Until|Even|Also)\b")
-WHEN = re.compile(r"\b(?:if|when|whenever|unless|for|about)\b", re.I)
+# What makes care advice whole on its own: its condition. "If needed" isn't one.
+WHEN = re.compile(r"\b(?:if|when|whenever|unless|watch (?:for|out for))\b(?! (?:needed|necessary|possible|in doubt|you (?:want|like|wish)))", re.I)
+# "The logs alone can't tell whether anything was wrong.": what's said next is about the sentence before it.
+LOGS_CANT_TELL = re.compile(r"\b(?:logs?|notes?|observations?|app)\b.*(?:\bnot\b|n['’]t\b|\bcannot\b)", re.I)
+ALSO = re.compile(r"\b(?:also|another|too|as well)\b", re.I)
 DAY_ROW = re.compile(rf"(?:- )?(?:\*\*)?(?:{'|'.join(LABELS)})\b")  # The model's own "- **Feeds**: ...".
 DOCTOR = re.compile(r"\b(?:doctor|dr|pa?ediatrician)\b", re.I)  # One person, however named.
-ADVICE = re.compile(r"\b(?:call|calling|contact|ask|see|go|tell|phone|reach out)\b|\bif (?:you['’]re|you are) (?:worried|concerned)\b",
-                    re.I)
+ADVICE = re.compile(r"\b(?:call|calling|contact|ask|see|go|tell|phone|reach|seek|head|take|bring|get|check|checking|mention|"
+                    r"mentioning|watch|consider|worth|should|needs?)\b|\bif (?:you['’]re|you are) (?:worried|concerned)\b", re.I)
 # Words that don't change what a care sentence asks for; every other one ("not", "right", "blue", "100.4") has to match.
 SMALL_WORDS = {"a", "an", "the"}
 REF = re.compile(r"\[(S[0-9]+)\]")
@@ -407,9 +410,15 @@ def joined(rows):
     return text
 
 
+def words_of(row):
+    """A row without its bullet mark or bold label. A label that says what to watch for is part of the words."""
+    mark = NOTE_MARK.match(row)[0]
+    return row.removeprefix(mark.split("**")[0] if HELP.search(mark) else mark)
+
+
 def note(text):
     """One note as a bullet's words: one row, no bullet mark or bold label of its own, numbers as people say them."""
-    text = NOTE_MARK.sub("", " ".join(str(text).split()), count=1)
+    text = words_of(" ".join(str(text).split()))
     return tidy(human_numbers(re.sub(r"\*\*([^*]+)\*\*", r"\1", text)))
 
 
@@ -450,49 +459,64 @@ def care_words(sentence):
 
 
 def recapped(sentence, notes):
-    """Whether the notes already say most of this sentence: seven in ten of its longer words."""
-    words = {word for word in care_words(sentence) if len(word) > 3}
-    return len(words & {word for item in notes for word in care_words(item)}) >= 0.7 * len(words)
+    """Whether the notes already say most of this sentence: seven in ten of its words of three letters or more."""
+    words = {word for word in care_words(sentence) if len(word) > 2}
+    return len(words) > 2 and len(words & {word for item in notes for word in care_words(item)}) >= 0.7 * len(words)
 
 
-def stands_alone(sentence, following, after):
-    """Whether a sentence of the answer means the same as a bullet of its own: it leans on no other words, nothing
-    after it goes on from it, and care advice says when ("if", "when", "for")."""
-    if LEANS.search(sentence) or GOES_ON.match(after) and not is_caveat(after):
-        return False
-    if not after and (sentence.endswith(":") or following and not prose_row(following) and not DAY_ROW.match(following)):
-        return False  # It introduces a list.
-    return bool(WHEN.search(sentence)) or not ADVICE.search(sentence)
+def whole(sentence):
+    """Whether a care sentence means the same alone: it points at no other words, and advice carries its condition."""
+    return not LEANS.search(sentence) and bool(WHEN.search(sentence) or not (ADVICE.search(sentence) or EMERGENCY.search(sentence)))
 
 
 def kept_sentences(text, notes):
-    """Sentences of the model's answer that name care or carry a source and no note covers, to show as bullets: never
-    lost with it. None when one doesn't stand alone, so the whole answer stays as written.
+    """Sentences of the model's answer to show as bullets under its notes, so the ones that name care or carry a source
+    are never lost with it. None when one could lose what it's about: then the whole answer stays as written.
 
-    A note covers a care sentence only by saying the same words in the same order: "Go to the ER if her lips look blue"
-    never stands in for "Call 911 if she is hard to wake", and "Call 911 if you see any of these" never for the signs it
-    leans on. When in doubt both show. A note covers a source if it carries that ref."""
+    A care sentence, in a note or not, is shown alone only when it's whole and nothing after it goes on from it.
+    "Call 911 if you see any of these", "Call 911 right away" and one that introduces a list aren't. Only advice to ask
+    a doctor may lean on what's above it: on the sentence before it (and the one before an "also"), which comes along
+    unless the notes say it.
+    A note covers a care sentence only by saying the same words in the same order, and a source by carrying its ref."""
     said = {care_words(sentence) for item in notes for sentence in sentences(item)}
+    if any(EMERGENCY.search(sentence) and not whole(sentence) for item in notes for sentence in sentences(item)):
+        return None
     cited = set(REF.findall(" ".join(notes)))
+    parts = []  # Every sentence, and what its row is: "day" for the model's own totals, "list" or "prose".
+    for row in filter(None, (row.strip() for row in text.split("\n"))):
+        kind = "day" if DAY_ROW.match(row) else "prose" if prose_row(row) else "list"
+        parts += [(sentence, kind) for sentence in sentences(words_of(row)) if not is_caveat(sentence)]
     kept = []
-    rows = [row for row in text.split("\n") if row.strip()]
-    for row, following in zip(rows, [*rows[1:], ""], strict=True):
-        parts = sentences(NOTE_MARK.sub("", row.strip(), count=1))
-        for before, sentence, after in zip(["", *parts], parts, [*parts[1:], ""], strict=False):
-            if is_caveat(sentence):
-                continue
-            covered = care_words(sentence) in said and not (EMERGENCY.search(sentence) and LEANS.search(sentence))
-            if HELP.search(sentence) and not covered or set(REF.findall(sentence)) - cited:
-                whole = sentence
-                if HELP.search(sentence) and not EMERGENCY.search(sentence) and THOSE.match(sentence) and before:
-                    # "Those are worth checking with her doctor.": the notes above say what, or the sentence before it does.
-                    whole = sentence if recapped(before, notes) else f"{before} {sentence}"
-                    if not stands_alone(THOSE.sub("", sentence), following, after) or LEANS.search(before):
-                        return None
-                elif not stands_alone(sentence, following, after):
-                    return None
-                kept.append(note(whole))
-    return [item for item in dict.fromkeys(kept) if item not in notes]
+    for index, (sentence, kind) in enumerate(parts):
+        care = HELP.search(sentence)
+        if not care and not set(REF.findall(sentence)) - cited:
+            continue
+        back = index - 1
+        while back > 0 and LOGS_CANT_TELL.search(parts[back][0]) and not HELP.search(parts[back][0]):
+            back -= 1
+        end = back + 1
+        while back > 0 and ALSO.search(parts[back][0]):  # "She also had a rash." is one of the things "those" are.
+            back -= 1
+        before = parts[max(back, 0):end]
+        after, after_kind = parts[index + 1] if index + 1 < len(parts) else ("", "")
+        if sentence.endswith(":") or GOES_ON.match(after) or kind == "prose" and after_kind == "list":
+            return None
+        covered = care_words(sentence) in said if care else False
+        if whole(sentence) or not care and not LEANS.search(sentence):
+            shown = sentence
+        elif care and not EMERGENCY.search(sentence) and before and all(
+                row == "prose" and not LEANS.search(said_before) for said_before, row in [*before, ("", kind)]):
+            missing = [said_before for said_before, _ in before if not recapped(said_before, notes)]
+            if covered and missing and LEANS.search(sentence):
+                return None
+            shown = " ".join([*missing, sentence])
+        else:
+            return None
+        if not covered:
+            if kept and shown.startswith(kept[-1]):
+                kept.pop()  # The sentence before it was kept too.
+            kept.append(shown)
+    return [item for item in dict.fromkeys(map(note, kept)) if item not in notes]
 
 
 def bottle_mix(read, notes):

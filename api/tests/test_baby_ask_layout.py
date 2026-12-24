@@ -1098,11 +1098,11 @@ def test_empty_repeated_and_caveat_notes_are_left_out_and_null_is_none():
 def test_a_sentence_that_sends_her_to_care_is_never_lost(sentence):
     draft = REPORTED_YESTERDAY.replace("\n\n", f" {sentence}\n\n")
     rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=["Grandma visited."]).published["rich_message"]
-    assert rich.endswith(f"- Grandma visited.\n- {sentence}\n\n{CAVEAT}"), rich
+    assert "- Grandma visited.\n- " in rich and rich.endswith(f"{sentence}\n\n{CAVEAT}"), rich
     # A note with other advice never stands in for it.
     both = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03",
                   day_notes=["If you're worried, call her nurse line, or 911 in an emergency."]).published["rich_message"]
-    assert f"- {sentence}\n" in both and "call her nurse line" in both
+    assert f"{sentence}\n" in both and "call her nurse line" in both
     # The same words as a note show once, and nothing else of the message is kept.
     once = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=[sentence]).published["rich_message"]
     assert once.count(sentence) == 1 and "Five diapers were logged" not in once
@@ -1189,14 +1189,15 @@ def test_a_child_with_no_care_logged_yet_keeps_the_answer(kinds):
 @pytest.mark.parametrize("sentence", [
     "If you're worried, contact her healthcare provider.", "For any medical decision, check with her clinician.",
     "Contact the maternity unit if anything changes.", "Go to the hospital if she seems hard to wake.",
-    "Call Poison Control if you think she swallowed something.", "Ask her pharmacist about the drops.",
+    "Call Poison Control if you think she swallowed something.", "Ask her pharmacist if the drops run out.",
     "Contact her care team if she seems unwell.", "Call your OB/GYN if you notice bleeding.",
     "Check with Juniper's provider if you're worried.", "Seek immediate care if she has trouble breathing.",
     "Call labor and delivery triage if anything changes.", "Call 988 if you are in crisis.",
 ])
 def test_every_word_for_care_the_prompt_uses_is_kept(sentence):
     draft = REPORTED_YESTERDAY.replace("\n\n", f" {sentence}\n\n")
-    assert f"- {sentence}\n" in answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03").published["rich_message"]
+    rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03").published["rich_message"]
+    assert rich.startswith("Here's how") and f"{sentence}\n" in rich
 
 
 @pytest.mark.parametrize("advice", [
@@ -1208,12 +1209,18 @@ def test_every_word_for_care_the_prompt_uses_is_kept(sentence):
     "Watch for:\n- Blue lips\n- Trouble breathing\n\nCall 911 if you see any of these.",
     "Call 911 for:\n- Blue lips\n- Trouble breathing",
     "Call 911 for:\n- Blue lips\n- Temp >= 100.4",
-    "She had mucus in two diapers. Mention this to her doctor.",
     "Call 911 right away for warning signs. These include blue lips or limpness.",
     "Call her doctor if she has a fever. Don't wait to see if it passes.",
+    "Call her doctor if she has a fever.\n\nDon't wait to see if it passes.",
+    "Call 911 right away for warning signs.\n\nThese include blue lips or limpness.",
+    "Watch for blue lips. Seek medical care right away.", "Watch for blue lips. Head to the ER immediately.",
+    "Watch for blue lips. Call 911 for help.", "Watch for blue lips. Call 911 if needed.",
+    "Watch for:\n- Fewer wet diapers\n- Limpness\n\nCall her doctor if you see any of these.",
 ])
-@pytest.mark.parametrize("notes", [[], ["Call 911 if you see any of these."]])
-def test_care_advice_that_leans_on_other_words_keeps_the_whole_answer(advice, notes):
+@pytest.mark.parametrize("noted", [False, True])
+def test_care_advice_that_leans_on_other_words_keeps_the_whole_answer(advice, noted):
+    # The prompt asks for the advice word for word in day_notes, so each of its sentences may be a note too.
+    notes = [row for row in re.split(r"\n+|(?<=\.) ", advice) if ask_layout.HELP.search(row)] if noted else []
     # Review: a sentence cut from its signs, its condition or what follows it. The whole answer shows, as on main.
     draft = f"Juniper had 8 bottles yesterday.\n\n{advice}"
     whole = answer(YESTERDAY_ASKED, draft, yesterday_tools()).published["message"]
@@ -1230,6 +1237,36 @@ def test_doctor_advice_about_the_notes_stays_under_them():
               for notes in ([said], ["Grandma visited."])]
     assert listed[0].endswith(f"- {said}\n- {advice}\n\n{CAVEAT}")
     assert listed[1].endswith(f"- Grandma visited.\n- {said} {advice}\n\n{CAVEAT}")  # Not in the notes: it comes along.
+
+
+@pytest.mark.parametrize(("before", "advice", "notes"), [
+    ("She had a red eye.", "That is worth checking with her doctor if you're worried.", []),
+    ("Her diapers were dry.", "That is worth checking with her doctor.", ["Five diapers were logged with no special notes."]),
+    ("She had a red eye. She also had a rash.", "Those are worth checking with her doctor.", []),
+    ("She had mucus in two diapers.", "Mention this to her doctor.", []),
+    ("Watch for signs of dehydration like fewer wet diapers.", "Call her doctor for advice.", []),
+])
+def test_doctor_advice_brings_the_sentence_it_is_about(before, advice, notes):
+    draft = f"Juniper had 8 bottles yesterday. {before} {advice}"
+    rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=notes).published["rich_message"]
+    assert rich.endswith(f"- {before} {advice}\n\n{CAVEAT}") and rich.count(before) == 1
+    # Noted without what it's about: the whole answer, or the warning sign beside it.
+    noted = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=[advice]).published["message"]
+    assert before in noted and advice in noted
+
+
+def test_doctor_advice_after_the_logs_cant_tell_is_about_the_notes():
+    # As the real model wrote it, the advice in day_notes too.
+    notes = ["One bottle note says she was very sleepy.", "If you’re worried, or these signs are continuing, contact her doctor."]
+    draft = f"{notes[0]} The app logs alone can’t show whether anything was wrong. {notes[1]}"
+    rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=notes).published["rich_message"]
+    assert f"- {notes[0]}\n- {notes[1]}\n\n" in rich and "logs alone" not in rich
+
+
+def test_a_label_that_says_what_to_watch_for_stays():
+    rich = answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03",
+                  day_notes=["**Warning signs to watch for**: Blue lips or limpness."]).published["message"]
+    assert "Warning signs to watch for" in rich or "Blue lips" not in rich
 
 
 def test_care_advice_above_the_models_own_day_rows_still_lists():
