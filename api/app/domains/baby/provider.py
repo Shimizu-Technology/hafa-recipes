@@ -345,6 +345,7 @@ class AnswerOutput(DomainModel):
     safety: str | None = None
     proposal: dict | None = None
     quotes: list[dict] = Field(default_factory=list)
+    summary_day: str | None = None  # The day the app lists from its own totals. Older answers have none.
 
     @field_validator("citation_ids", mode="before")
     @classmethod

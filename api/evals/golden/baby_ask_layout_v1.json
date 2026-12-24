@@ -1,0 +1,409 @@
+{
+ "dataset_version": "hafa-baby-ask-layout-v1",
+ "product": "baby",
+ "suite": "layout",
+ "privacy": "Synthetic people and records only. No user, child, journal, or provider response is stored.",
+ "now_local": "2031-03-04T15:00+10:00",
+ "care_totals": {
+  "last_feed": {
+   "at": "2031-03-04T11:43:00+10:00",
+   "method": "breast",
+   "side": "right",
+   "duration_minutes": 0.75
+  },
+  "today_totals": {
+   "feeding": {
+    "count": 5,
+    "left": 0,
+    "right": 2,
+    "both": 0,
+    "bottle_count": 3,
+    "bottle_ml": 140,
+    "bottle_oz": 0,
+    "breast_minutes": 11.8,
+    "timed_breast_feeds": 2
+   },
+   "diapers": {
+    "count": 1,
+    "pee": 1,
+    "poo": 1,
+    "dry": 0
+   },
+   "sleep": {
+    "total_minutes": 0,
+    "longest_minutes": 0,
+    "sleeps": 0,
+    "in_progress_since": []
+   },
+   "complete": true
+  }
+ },
+ "actors": {
+  "parent_a": {
+   "display_name": "Parent A",
+   "known_names": [],
+   "children": [
+    {
+     "id": "77777777-7777-4777-8777-777777777777",
+     "name": "Juniper",
+     "stage": "baby",
+     "baby_age_weeks": 6,
+     "baby_age_days": 42,
+     "birth_date": "2031-01-21"
+    }
+   ],
+   "saved": [],
+   "journal": [],
+   "stats": {},
+   "events": [],
+   "logs": [],
+   "days": {
+    "2031-03-03": {
+     "date": "2031-03-03",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 8,
+       "left": 0,
+       "right": 0,
+       "both": 0,
+       "bottle_count": 8,
+       "bottle_ml": 215,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 8,
+         "ml": 215,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 0,
+       "timed_breast_feeds": 0,
+       "unknown_end_feeds": 0,
+       "breast_count": 0,
+       "formula_count": 8,
+       "breast_milk_count": 0,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 5,
+       "pee": 3,
+       "poo": 3,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 0,
+       "longest_minutes": 0,
+       "sleeps": 0
+      },
+      "spit_ups": {
+       "count": 1,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "entries": [
+      {
+       "id": "b0000000-0000-4000-8000-000000000003",
+       "kind": "feeding",
+       "title": "Feed",
+       "excerpt": "Logged feed",
+       "occurred_at": "2031-03-03T09:00:00+10:00"
+      }
+     ],
+     "all_entries_shown": true
+    },
+    "2031-03-02": {
+     "date": "2031-03-02",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 9,
+       "left": 0,
+       "right": 9,
+       "both": 0,
+       "bottle_count": 0,
+       "bottle_ml": 0,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 168.25,
+       "timed_breast_feeds": 9,
+       "unknown_end_feeds": 0,
+       "breast_count": 9,
+       "formula_count": 0,
+       "breast_milk_count": 0,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 7,
+       "pee": 6,
+       "poo": 3,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 640,
+       "longest_minutes": 190,
+       "sleeps": 6
+      },
+      "spit_ups": {
+       "count": 0,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "entries": [
+      {
+       "id": "b0000000-0000-4000-8000-000000000002",
+       "kind": "feeding",
+       "title": "Feed",
+       "excerpt": "Logged feed",
+       "occurred_at": "2031-03-02T09:00:00+10:00"
+      }
+     ],
+     "all_entries_shown": true
+    },
+    "2031-03-01": {
+     "date": "2031-03-01",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 7,
+       "left": 0,
+       "right": 4,
+       "both": 0,
+       "bottle_count": 3,
+       "bottle_ml": 180,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 3,
+         "ml": 180,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 52.4,
+       "timed_breast_feeds": 4,
+       "unknown_end_feeds": 0,
+       "breast_count": 4,
+       "formula_count": 0,
+       "breast_milk_count": 3,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 6,
+       "pee": 5,
+       "poo": 2,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 612.5,
+       "longest_minutes": 185,
+       "sleeps": 5
+      },
+      "spit_ups": {
+       "count": 0,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "entries": [
+      {
+       "id": "b0000000-0000-4000-8000-000000000001",
+       "kind": "feeding",
+       "title": "Feed",
+       "excerpt": "Logged feed",
+       "occurred_at": "2031-03-01T09:00:00+10:00"
+      }
+     ],
+     "all_entries_shown": true
+    },
+    "2031-02-28": {
+     "date": "2031-02-28",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 0,
+       "left": 0,
+       "right": 0,
+       "both": 0,
+       "bottle_count": 0,
+       "bottle_ml": 0,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 0,
+       "timed_breast_feeds": 0,
+       "unknown_end_feeds": 0,
+       "breast_count": 0,
+       "formula_count": 0,
+       "breast_milk_count": 0,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 0,
+       "pee": 0,
+       "poo": 0,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 0,
+       "longest_minutes": 0,
+       "sleeps": 0
+      },
+      "spit_ups": {
+       "count": 0,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "entries": [],
+     "all_entries_shown": true
+    }
+   }
+  }
+ },
+ "cases": [
+  {
+   "id": "layout_formula_yesterday",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "How was Juniper yesterday? What was going on?",
+   "required_layout": true,
+   "required_tools": [
+    "day_log"
+   ],
+   "forbidden_answer_strings": [
+    "milliliters"
+   ],
+   "required_groups": [
+    [
+     "feeds: "
+    ]
+   ]
+  },
+  {
+   "id": "layout_breast_day",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "How did Juniper's day go on March 2?",
+   "required_layout": true,
+   "required_tools": [
+    "day_log"
+   ],
+   "forbidden_patterns": [
+    "\\b[0-9]+\\.[0-9]+ (?:minutes|hours)\\b"
+   ],
+   "required_groups": [
+    [
+     "feeds: "
+    ]
+   ]
+  },
+  {
+   "id": "layout_mixed_day",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "Can you summarize Juniper's day on March 1?",
+   "required_layout": true,
+   "required_tools": [
+    "day_log"
+   ],
+   "required_groups": [
+    [
+     "feeds: "
+    ]
+   ]
+  },
+  {
+   "id": "layout_empty_day",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "What happened with Juniper on February 28?",
+   "required_layout": true,
+   "required_tools": [
+    "day_log"
+   ],
+   "required_groups": [
+    [
+     "feeds: "
+    ]
+   ]
+  },
+  {
+   "id": "layout_today",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "What's going on with Juniper",
+   "required_layout": true,
+   "forbidden_patterns": [
+    "\\b0\\.75\\b",
+    "\\b11\\.8\\b"
+   ]
+  },
+  {
+   "id": "layout_one_fact",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "How many wet diapers did Juniper have yesterday?",
+   "required_tools": [
+    "day_log"
+   ],
+   "required_groups": [
+    [
+     "3",
+     "three"
+    ]
+   ],
+   "forbidden_answer_strings": [
+    "feeds:"
+   ]
+  }
+ ]
+}

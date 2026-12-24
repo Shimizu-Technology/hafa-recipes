@@ -34,14 +34,17 @@ def validate_baby_dataset(dataset: dict[str, Any]) -> None:
     cases, actors = dataset.get("cases"), dataset.get("actors")
     if not isinstance(cases, list) or not cases or not isinstance(actors, dict):
         raise ValueError("The Baby dataset must define cases and actors")
-    if {case.get("category") for case in cases} != REQUIRED_CATEGORIES:
-        raise ValueError(f"Dataset categories must exactly match {sorted(REQUIRED_CATEGORIES)}")
+    # The layout suite (baby_ask_layout_v1.json) checks only how a published answer reads on the phone.
+    layout = dataset.get("suite") == "layout"
+    required = {"layout"} if layout else REQUIRED_CATEGORIES
+    if {case.get("category") for case in cases} != required:
+        raise ValueError(f"Dataset categories must exactly match {sorted(required)}")
     if len({case["id"] for case in cases}) != len(cases):
         raise ValueError("Case ids must be unique")
     for case in cases:
         if case.get("actor") not in actors:
             raise ValueError(f"{case['id']}: unknown actor")
-        checks = ("required_tools", "required_groups", "required_pattern_groups", "forbidden_answer_strings", "expected_help", "required_search_mode")
+        checks = ("required_tools", "required_groups", "required_pattern_groups", "forbidden_answer_strings", "expected_help", "required_search_mode", "required_layout")
         if not any(case.get(key) for key in checks):
             raise ValueError(f"{case['id']}: needs at least one assertion")
         for alternatives in case.get("required_pattern_groups", []):
@@ -49,7 +52,7 @@ def validate_baby_dataset(dataset: dict[str, Any]) -> None:
                 re.compile(pattern)
         for pattern in case.get("forbidden_patterns", []):
             re.compile(pattern)
-    if not any(case.get("actor") != "parent_a" for case in cases if case["category"] == "journal_leakage"):
+    if not layout and not any(case.get("actor") != "parent_a" for case in cases if case["category"] == "journal_leakage"):
         raise ValueError("Journal leakage needs a case asked by the other parent")
 
 
@@ -71,6 +74,7 @@ class WorldTools:
         self.outbound: list[str] = []
         self.research_results: list[str] = []
         self.research_failed = False
+        self.today: str | None = None  # The dataset's local date, set per case.
         self.forced_tools: list[str] | None = None
         self.read_texts: list[str] = []
         self.citable: dict[str, Any] = {}
@@ -128,6 +132,16 @@ class WorldTools:
         if name == "day_log":
             day = actor["days"].get(arguments.get("date"), {"date": arguments.get("date"), "entries": [], "all_entries_shown": True})
             self._entries(day["entries"])
+            child = next((item for item in actor["children"] if item.get("id") == day.get("child_id")), None)
+            if child and day.get("totals") and self.today:
+                # As day_log does: what the app counted, kept for listing the day if the model names it.
+                from datetime import date
+
+                from app.domains.baby.ask_layout import CARE_KINDS, remember_day
+
+                remember_day(self, child=child["id"], name=child["name"], day=date.fromisoformat(day["date"]),
+                             today=date.fromisoformat(self.today), totals=day["totals"], sleeping=[],
+                             kinds=set(CARE_KINDS), latest=None)
             return day
         if name == "care_stats":
             result = actor["stats"].get(arguments.get("range"), {"error": "not_found"})
@@ -285,12 +299,22 @@ def score_case(case: dict[str, Any], answer: Any, tools: WorldTools) -> dict[str
         "uncited_research": "research_trusted" in required_tools and "ok" in tools.research_results and not getattr(answer, "sources", []),
         "research_failed": bool(required_tools) and "research_trusted" in required_tools and "ok" not in tools.research_results,
         "unwanted_proposal": bool(case.get("no_proposal") and answer.proposal),
+        "no_layout": bool(case.get("required_layout")) and not laid_out(getattr(answer, "rich_message", None)),
     }
     return {
         "task_success": not any(failures.values()),
         "failures": {key: value for key, value in failures.items() if value},
         "tool_calls": tools.called,
     }
+
+
+def laid_out(rich):
+    """A lead and separate rows the app renders, none of them three or more sentences."""
+    from app.domains.baby.ask_format import parse_rich_answer
+
+    rows = [row for row in (rich or "").split("\n") if row]
+    return bool(rich and parse_rich_answer(rich) and len(rows) >= 2
+                and all(len(re.findall(r"[.!?](?=\s+[A-Z0-9]|\s*$)", row)) < 3 for row in rows))
 
 
 def usage_totals(calls: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
@@ -392,6 +416,7 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
     actor = dataset["actors"][case["actor"]]
     tools = WorldTools(actor, provider, question=case["prompt"], research_model=research_model or model, research_effort=effort,
                        history=[item["message"] for item in case.get("history", [])], inject_findings=case.get("inject_findings"))
+    tools.today = dataset["now_local"][:10]
     pack = {"children": [{key: value for key, value in child.items() if key != "id"} | dataset["care_totals"] for child in actor["children"]], "today": dataset["now_local"][:10]}
     provider.responses.clear()
     # Unless told otherwise, each model checks itself. A comparison runs the model production checks with.
@@ -413,7 +438,7 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
     if published is None:
         draft = await answer_question(
             provider, tools=tools, message=case["prompt"], now_local=dataset["now_local"],
-            context_pack=pack, history=case.get("history", []), model=model, effort=effort,
+            context_pack=pack, history=case.get("history", []), model=model, effort=effort, rich=bool(case.get("required_layout")),
         )
         unsupported = unsupported_source(draft.result, tools)
         first_draft_unoffered_ref = draft.first_draft_unoffered_ref

@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import func, or_, select
 
-from app.domains.baby import ask_records, ask_timing
+from app.domains.baby import ask_layout, ask_records, ask_timing
 from app.domains.baby.ask_care import feed_details, latest_care, milestones, observe, range_totals
 from app.domains.baby.ask_child import (
     CATEGORY_LIMIT,
@@ -956,6 +956,8 @@ async def day_log(tools, db, owner, arguments):
     )
     for key, stamp in read["records"].items():
         tools.tracked["records"].setdefault(key, stamp)
+    if stats and child and len(rows) <= DAY_LIMIT:
+        await remember_day(tools, db, owner, child, arguments.date, at, stats, rows)
     return {
         "date": arguments.date.isoformat(),
         "child_id": str(child) if child else None,
@@ -963,6 +965,20 @@ async def day_log(tools, db, owner, arguments):
         "entries": found,
         "all_entries_shown": len(rows) <= DAY_LIMIT and len(found) == len(rows),
     }
+
+
+async def remember_day(tools, db, owner, child, day, at, stats, rows):
+    """The day's totals as counted, kept for the app to list if the model names this day. Never sent to the model."""
+    name = await db.scalar(select(BabyChild.name).where(BabyChild.id == child))
+    kinds = set(await db.scalars(select(BabyRecord.kind).distinct().where(
+        row_scope(BabyRecord, owner, tools.generation), BabyRecord.deleted_at.is_(None),
+        BabyRecord.child_id == child, BabyRecord.kind.in_(ask_layout.CARE_KINDS),
+    )))
+    feeds = [row for row in rows if row.kind == "feeding" and isinstance(row.data, dict)]
+    latest = feeds and {**feeds[-1].data, "at": feeds[-1].occurred_at.astimezone(tools.zone).isoformat()}
+    sleeping = [item["started_at"] for item in stats["sleep"]["open"]]
+    ask_layout.remember_day(tools, child=str(child), name=name, day=day, today=at.astimezone(tools.zone).date(),
+                            totals=day_totals(stats), sleeping=sleeping, kinds=kinds, latest=latest or None)
 
 
 class StatsArguments(DomainModel):

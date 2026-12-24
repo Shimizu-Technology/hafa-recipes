@@ -883,3 +883,34 @@ async def test_labor_classification_matches_stored_json_in_both_ask_versions(bab
         assert {item["id"] for item in context} == expected
     journal = await run(baby_api, make_tools(), "journal", query=None, from_date=None, to_date=None)
     assert {item["id"] for item in journal["entries"]} == expected
+
+
+async def test_a_day_the_model_names_is_listed_from_what_day_log_counted(baby_api, stub):  # noqa: F811
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    child = await add_child(baby_api, HEADERS, "Juniper")
+    for at, data in (("09:00", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+                     ("10:30", {"method": "breast", "side": "right", "duration_minutes": 12})):
+        await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=child, occurred_at=f"{TODAY}T{at}:00+10:00", data=data)
+    await add(baby_api, HEADERS, kind="diaper", title="Diaper", child_id=child, occurred_at=f"{TODAY}T11:00:00+10:00",
+              data={"type": "both"})
+    # Someone else's child and logs are never counted or listed.
+    await add(baby_api, OTHER, kind="feeding", title="Theirs", occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"method": "bottle", "amount": 90, "unit": "ml"})
+    draft = "Juniper had 2 feeds and 1 diaper that day. She had a 60 mL bottle and a 12 minute nursing session. Nothing else was logged."
+    stub.replies = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": None})), answered(draft, summary_day=TODAY)]
+    rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
+    body = {"request_id": str(uuid4()), "message": "How was Juniper's day on November 4?", "ask_v2": True}
+    reply = await baby_api.client.post("/api/v1/baby/chat", headers=rich, json=body)
+    assert reply.status_code == 200, reply.text
+    lines = ("Here's how Juniper's day went on November 4.\n\n"
+             "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing.\n"
+             "- **Diapers**: 1 change, pee and poo.\n\n"
+             "Nothing else was logged.\n\nThis only reflects what’s logged in the app.")
+    assert reply.json()["rich_message"] == lines  # Sleep is left out: this family never logged one.
+    plain = lines.replace("- **", "").replace("**", "")
+    assert reply.json()["message"] == plain
+    checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
+    assert checked.startswith(plain) and draft in checked
+    old = (await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=body)).json()
+    assert old["message"] == plain and "rich_message" not in old

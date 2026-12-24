@@ -1,0 +1,462 @@
+"""Ask answers reach a phone as a lead and separate lines, whatever the model wrote (the build 100 reports)."""
+
+import json
+import os
+import re
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from app.domains.baby import ask_layout, ask_safety
+from app.domains.baby.ask_format import CAVEAT, parse_rich_answer
+from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, DOSE_REFUSAL, cant_answer
+from app.domains.baby.ask_v2 import (
+    ANSWER_SCHEMA,
+    BASE_INSTRUCTIONS,
+    RICH_INSTRUCTIONS,
+    prepare_reply,
+    publish_draft,
+)
+from app.domains.baby.provider import AnswerOutput
+
+REPLIES = Path(__file__).resolve().parents[2] / "baby-mobile/lib/ask-layout-replies.json"
+TODAY, YESTERDAY = date(2031, 3, 4), date(2031, 3, 3)
+EVERY_KIND = {"feeding", "diaper", "sleep", "spit_up"}
+SOURCES = [
+    {"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Safe sleep", "domain": "www.cdc.gov"},
+    {"ref": "S2", "url": "https://www.healthychildren.org/fever", "title": "Fever", "domain": "www.healthychildren.org"},
+]
+YESTERDAY_ASKED = "How was she yesterday? What was going on?"
+GOING_ON = "What's going on with Juniper"
+# The two build 100 reports, as the model wrote them.
+REPORTED_YESTERDAY = (
+    "Yesterday, March 3, Juniper had 8 formula bottles totaling 215 milliliters. Five diapers were logged, including 3 "
+    "pee and 3 poo. One spit-up was logged, and no sleep was logged.\n\n" + CAVEAT
+)
+REPORTED_TODAY = (
+    "Today's app log shows Juniper had 5 feeds, 3 bottles totaling 140 milliliters and 2 breastfeeds totaling 11.8 "
+    "minutes. Her latest feed was at 11:43 AM, on the right breast for 0.75 minutes. One diaper was logged, with both "
+    "pee and poo; no sleep was logged today. These are just the entries in the app, so they may not tell the whole "
+    "story. If you mean she seems unwell, or something feels off, contact Dr. Rivera's office."
+)
+
+
+def feeding(count=0, *, bottles=0, ml=0, oz=0, breast=0, minutes=0, formula=0, breast_milk=0, unended=0):
+    return {"count": count, "bottle_count": bottles, "bottle_ml": ml, "bottle_oz": oz, "breast_count": breast,
+            "breast_minutes": minutes, "formula_count": formula, "breast_milk_count": breast_milk,
+            "other_count": count - bottles - breast, "unknown_end_feeds": unended}
+
+
+def totals(feeds=None, diapers=(0, 0, 0, 0), sleep=(0, 0, 0), spit_ups=None):
+    count, pee, poo, dry = diapers
+    return {
+        "feeding": feeds or feeding(),
+        "diapers": {"count": count, "pee": pee, "poo": poo, "dry": dry},
+        "sleep": {"total_minutes": sleep[0], "longest_minutes": sleep[1], "sleeps": sleep[2]},
+        "spit_ups": spit_ups or {"count": 0, "vomits": 0, "most": 0, "flagged": 0},
+        "complete": True,
+    }
+
+
+def tools_for(*names, sources=()):
+    return SimpleNamespace(child_names=names or ("Juniper",), focus=SimpleNamespace(child_id=None), web_sources=list(sources),
+                           logged={}, notes={}, research_failed=False, citable={}, feeding_details={})
+
+
+def read_day(tools, day_totals, *, on=YESTERDAY, child="juniper", name="Juniper", kinds=EVERY_KIND, sleeping=(), latest=None):
+    ask_layout.remember_day(tools, child=child, name=name, day=on, today=TODAY, totals=day_totals,
+                            sleeping=list(sleeping), kinds=kinds, latest=latest)
+    return tools
+
+
+def with_today(tools, day_totals, *, name="Juniper", last_feed=None, sleeping=()):
+    day_totals = {**day_totals, "sleep": {**day_totals["sleep"], "in_progress_since": list(sleeping)}}
+    children = [{"name": name, "today_totals": day_totals, "last_feed": last_feed}]
+    ask_layout.remember_today(tools, {"today": TODAY.isoformat(), "children": children})
+    return tools
+
+
+def yesterday_tools():
+    return read_day(tools_for(), totals(feeding(8, bottles=8, ml=215, formula=8), (5, 3, 3, 0),
+                                        spit_ups={"count": 1, "vomits": 0, "most": 0, "flagged": 0}))
+
+
+def today_tools():
+    return with_today(tools_for(), totals(feeding(5, bottles=3, ml=140, minutes=11.8), (1, 1, 1, 0)),
+                      last_feed={"at": "2031-03-04T11:43:00+10:00", "method": "breast", "side": "right",
+                                 "duration_minutes": 0.75})
+
+
+def answer(question, draft, tools, summary_day=None, *, rich=True, **fields):
+    output = AnswerOutput(message=draft, summary_day=summary_day, **fields)
+    return prepare_reply(question, output, tools, rich=rich)
+
+
+# An independent count, so the layout isn't judged by its own sentence splitter.
+SENTENCE_END = re.compile(r"(?<!\bDr)(?<!\bMs)(?<!\bMr)[.!?](?:\s*\[S[0-9]+\])*(?=\s+[A-Z0-9\"“]|\s*$)")
+
+
+def blocks(text):
+    """What the reader sees as separate pieces: the app and old clients both show each row on its own line."""
+    return [row for row in text.split("\n") if row]
+
+
+def assert_laid_out(text):
+    pieces = blocks(text)
+    assert len(pieces) >= 2, text
+    for piece in pieces:
+        assert len(SENTENCE_END.findall(piece)) < 3, piece
+
+
+def shown(reply):
+    """What a build 100 phone shows: the rich layout if it parses, as ask-answer.tsx does, else the plain words."""
+    rich = reply.get("rich_message")
+    refs = {source["ref"] for source in reply["sources"]}
+    if rich:
+        assert parse_rich_answer(rich, refs), rich
+        assert parse_rich_answer(rich, refs).plain == reply["message"]
+    return rich or reply["message"]
+
+
+def test_reported_yesterday_lists_the_apps_own_totals():
+    reply = answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03")
+    assert reply.published["rich_message"] == (
+        "Here's how Juniper's day went yesterday, March 3.\n\n"
+        "- **Feeds**: 8 formula bottles, 215 mL in all.\n"
+        "- **Diapers**: 5 changes, 3 pee and 3 poo (1 with both).\n"
+        "- **Spit-up**: 1 spit-up.\n"
+        "- **Sleep**: Nothing logged.\n\n" + CAVEAT
+    )
+    assert reply.published["message"] == parse_rich_answer(reply.published["rich_message"]).plain
+    # The model check reads all of it: the app's lines and every word the model wrote.
+    assert "Feeds: 8 formula bottles, 215 mL in all." in reply.check_text
+    assert "8 formula bottles totaling 215 milliliters" in reply.check_text
+
+
+def test_reported_today_lists_the_day_so_far_and_keeps_the_models_next_step():
+    reply = answer(GOING_ON, REPORTED_TODAY, today_tools(), "2031-03-04")
+    assert reply.published["rich_message"] == (
+        "Here's Juniper's day so far today.\n\n"
+        "- **Feeds**: 5 feeds, 140 mL in 3 bottles and about 12 minutes nursing.\n"
+        "- **Diapers**: 1 change, pee and poo.\n"
+        "- **Sleep**: Nothing logged.\n"
+        "- **Latest**: Right breast for under 1 minute at 11:43 AM.\n\n"
+        "These are just the entries in the app, so they may not tell the whole story. If you mean she seems unwell, or "
+        "something feels off, contact Dr. Rivera's office.\n\n" + CAVEAT
+    )
+
+
+@pytest.mark.parametrize(("question", "draft", "tools"), [
+    (YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools), (GOING_ON, REPORTED_TODAY, today_tools),
+])
+def test_reported_paragraphs_are_laid_out_even_without_the_field(question, draft, tools):
+    # A model that doesn't name the day, or an older prompt: the same words, a lead and short paragraphs.
+    reply = answer(question, draft, tools())
+    assert_laid_out(shown(reply.published))
+    words = reply.published["message"].split()
+    assert "0.75" not in words and "11.8" not in words and "milliliters" not in words
+    assert reply.published["message"].split()[:4] == draft.split()[:4]
+
+
+def test_old_clients_get_the_same_words_with_line_breaks():
+    for question, draft, tools, day in ((YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools, "2031-03-03"),
+                                        (GOING_ON, REPORTED_TODAY, today_tools, "2031-03-04")):
+        rich, plain = answer(question, draft, tools(), day), answer(question, draft, tools(), day, rich=False)
+        assert plain.published["message"] == rich.published["message"]
+        assert "rich_message" not in plain.published
+        assert_laid_out(plain.published["message"])
+
+
+# Drafts in the styles models write. (name, question, draft, summary_day, tools)
+def mixed_tools():
+    return read_day(tools_for(), totals(feeding(7, bottles=3, ml=180, breast=4, minutes=52.4, breast_milk=3), (6, 5, 2, 0),
+                                        sleep=(612.5, 185, 5)))
+
+
+def twins_tools():
+    tools = tools_for("Juniper", "Rowan")
+    read_day(tools, totals(feeding(6, bottles=6, oz=18), (6, 6, 1, 0)), child="juniper")
+    return read_day(tools, totals(feeding(5, bottles=5, oz=15), (5, 4, 2, 0)), child="rowan", name="Rowan")
+
+
+DRAFTS = [
+    ("one_paragraph", "How was Juniper's day yesterday?",
+     "Juniper had a full day yesterday. She had 7 feeds, with 3 bottles of breast milk totaling 180 mL and 4 nursing "
+     "sessions adding up to 52.4 minutes. There were 6 diaper changes, 5 wet and 2 dirty. She slept 10.2 hours across 5 "
+     "sleeps, with the longest stretch about 3 hours.", None, mixed_tools),
+    ("one_paragraph_named", "How was Juniper's day yesterday?",
+     "Juniper had a full day yesterday. She had 7 feeds, with 3 bottles of breast milk totaling 180 mL and 4 nursing "
+     "sessions adding up to 52.4 minutes. There were 6 diaper changes, 5 wet and 2 dirty. She slept 10.2 hours across 5 "
+     "sleeps, with the longest stretch about 3 hours.", "2031-03-03", mixed_tools),
+    ("semicolons", "What happened with Juniper yesterday?",
+     "Here's yesterday for Juniper; it was a busy one. She had 7 feeds; 3 were bottles and 4 were nursing. Diapers came "
+     "to 6; 5 were wet. Sleep added up to about 10 hours over 5 sleeps.", None, mixed_tools),
+    ("dashes", "How did yesterday go?",
+     "Yesterday looked steady — 7 feeds in all. Bottles came to 180 mL — 3 of them. Nursing was about 52 minutes — 4 "
+     "sessions. Diapers — 6 changes, 5 wet.", None, mixed_tools),
+    ("dashes_named", "How did yesterday go?",
+     "Yesterday looked steady — 7 feeds in all. Bottles came to 180 mL — 3 of them. Nursing was about 52 minutes — 4 "
+     "sessions. Diapers — 6 changes, 5 wet.", "2031-03-03", mixed_tools),
+    ("headings", "Summarize Juniper's day yesterday.",
+     "## Juniper's day\n\n### Feeds\n7 feeds, 180 mL in bottles.\n\n### Diapers\n6 changes, 5 wet.\n\n### Sleep\n"
+     "About 10 hours over 5 sleeps.", "2031-03-03", mixed_tools),
+    ("numbered", "Summarize Juniper's day yesterday.",
+     "Here's Juniper's day:\n1. 7 feeds, 180 mL in 3 bottles\n2. 6 diaper changes, 5 wet\n3. About 10 hours of sleep",
+     "2031-03-03", mixed_tools),
+    ("emoji", "How was Juniper yesterday?",
+     "Juniper had a busy day yesterday 🍼! She had 7 feeds and 6 diapers 💩. She slept about 10 hours 😴. Sweet girl 💛.",
+     None, mixed_tools),
+    ("emoji_named", "How was Juniper yesterday?",
+     "Juniper had a busy day yesterday 🍼! She had 7 feeds and 6 diapers 💩. She slept about 10 hours 😴.",
+     "2031-03-03", mixed_tools),
+    ("bold_runs", "How was her day yesterday?",
+     "**Juniper had a good day.** **Feeds:** 7, including 3 bottles. **Diapers:** 6. **Sleep:** about 10 hours over 5 "
+     "sleeps. This only reflects what's logged in the app.", None, mixed_tools),
+    ("british", "How was Juniper's day yesterday?",
+     "Juniper had 6 bottles yesterday, 540 millilitres in total. She had 6 nappy changes, all wet and one dirty. No sleep "
+     "was logged. She seemed settled according to your note.", None,
+     lambda: read_day(tools_for(), totals(feeding(6, bottles=6, ml=540, formula=6), (6, 6, 1, 0)), kinds={"feeding", "diaper"})),
+    ("british_named", "How was Juniper's day yesterday?",
+     "Juniper had 6 bottles yesterday, 540 millilitres in total. She had 6 nappy changes. Your note says she seemed "
+     "settled after her bath.", "2031-03-03",
+     lambda: read_day(tools_for(), totals(feeding(6, bottles=6, ml=540, formula=6), (6, 6, 1, 0)), kinds={"feeding", "diaper"})),
+    ("us_units", "What did Juniper have yesterday?",
+     "Juniper had 6 bottles yesterday for 18 ounces total. That's 6 bottles of 3 ounces each by the log. She also had 5 "
+     "diapers.", "2031-03-03",
+     lambda: read_day(tools_for(), totals(feeding(6, bottles=6, oz=18, formula=6), (5, 5, 0, 0)))),
+    ("mixed_units", "How was yesterday for Juniper?",
+     "Juniper had 4 bottles yesterday. Two were in ounces and two in milliliters. She had 4 diapers too.", "2031-03-03",
+     lambda: read_day(tools_for(), totals(feeding(4, bottles=4, ml=120, oz=6), (4, 4, 1, 0)))),
+    ("nothing_logged", "How was Juniper's day yesterday?",
+     "Nothing was logged for Juniper yesterday. There are no feeds, diapers or sleep entries for March 3. If you tracked "
+     "anything on paper you can add it.", "2031-03-03", lambda: read_day(tools_for(), totals())),
+    ("only_feeds", "How did Juniper do yesterday?",
+     "Juniper had 9 breastfeeds yesterday. They added up to 2.8 hours of nursing. Nothing else was logged.", "2031-03-03",
+     lambda: read_day(tools_for(), totals(feeding(9, breast=9, minutes=168.25)), kinds={"feeding"})),
+    ("breast_and_bottle_today", "What's going on with Juniper today?",
+     "So far today Juniper had 4 feeds, 2 bottles and 2 breastfeeds. The bottles added up to 120 mL. Nursing came to "
+     "15.1 minutes. Her latest feed was a 60 mL bottle at 10:05 AM.", "2031-03-04",
+     lambda: with_today(tools_for(), totals(feeding(4, bottles=2, ml=120, minutes=15.1), (3, 3, 1, 0)),
+                        last_feed={"at": "2031-03-04T10:05:00+10:00", "method": "bottle", "amount": 60, "unit": "ml"})),
+    ("twins", "How were the twins yesterday?",
+     "Juniper had 6 bottles, 18 oz in all, and 6 diapers. Rowan had 5 bottles, 15 oz in all, and 5 diapers. Both slept "
+     "nothing that was logged. They had similar days.", "2031-03-03", twins_tools),
+    ("caregiver", "How was Juniper's day yesterday?",
+     "Juniper had 5 bottles yesterday, 150 mL in all. She had 4 diaper changes. That's all you can see in the app.",
+     "2031-03-03",
+     lambda: read_day(tools_for(), totals(feeding(5, bottles=5, ml=150), (4, 4, 2, 0)), kinds={"feeding", "diaper"})),
+    ("sleep_running", "What's going on with Juniper right now?",
+     "Juniper is asleep right now, since 1:40 PM. Today she had 5 feeds and 4 diapers. She slept 2.5 hours earlier over "
+     "2 naps.", "2031-03-04",
+     lambda: with_today(tools_for(), totals(feeding(5, bottles=5, oz=12.5), (4, 4, 1, 0), sleep=(150, 95, 2)),
+                        sleeping=["2031-03-04T13:40:00+10:00"])),
+    ("research_refs", "Is it safe for Juniper to sleep on her side?",
+     "Babies should be placed on their back for every sleep [S1]. Side sleeping isn't recommended because babies can roll "
+     "onto their tummy [S1]. Once she can roll both ways on her own, you can leave her in the position she chooses [S1]. "
+     "If you have questions about her sleep, ask her doctor.", None, lambda: tools_for(sources=SOURCES)),
+    ("fever_condition", "What should I watch for with a fever?",
+     "A fever in a young baby needs care quickly [S2]. If she is under 3 months and has a temperature of 100.4 degrees F "
+     "or higher, call her doctor right away [S2]. Watch for trouble breathing, fewer wet diapers or unusual sleepiness "
+     "[S2]. If you see any of these, call her doctor or 911.", None, lambda: tools_for(sources=SOURCES)),
+    ("general_question", "How do I get Juniper to take a bottle?",
+     "Some babies take time to get used to a bottle. You could try having someone else offer it, since she may expect to "
+     "nurse with you. A slower-flow nipple can make it feel more like nursing. Try when she's calm and a little hungry, "
+     "not starving. Keep sessions short, and try again later if she refuses.", None, tools_for),
+    ("already_laid_out", "Summarize yesterday for Juniper.",
+     "Here's Juniper's day yesterday.\n\n- **Feeds**: 7 feeds.\n- **Diapers**: 6 changes.\n\n" + CAVEAT, "2031-03-03",
+     mixed_tools),
+    ("abbreviations", "What did the doctor say about Juniper?",
+     "Your note from Dr. Rivera says Juniper is gaining well. Dr. Rivera wanted to see her again in 2 weeks. The note "
+     "also says to keep feeding on demand. You wrote that she weighed 4.1 kg at the visit.", None, tools_for),
+    ("table", "Summarize Juniper's day yesterday.",
+     "Here's Juniper's day.\n\n| Kind | Count |\n|---|---|\n| Feeds | 7 |\n| Diapers | 6 |", "2031-03-03", mixed_tools),
+]
+
+
+@pytest.mark.parametrize(("name", "question", "draft", "summary_day", "tools"), DRAFTS, ids=[case[0] for case in DRAFTS])
+@pytest.mark.parametrize("rich", [True, False])
+def test_every_draft_reads_as_a_lead_and_separate_lines(name, question, draft, summary_day, tools, rich):
+    reply = answer(question, draft, tools(), summary_day, rich=rich)
+    published = reply.published
+    if name == "table":
+        # A table's columns can change meaning as text, so it is still the fixed reply main gives (two short lines).
+        assert published["message"] == cant_answer(ask_safety.CHECK_FAILED)
+        return
+    assert not published.get("replaced") and not published.get("unconfirmed"), published
+    assert ("rich_message" in published) is rich, published["message"]
+    assert_laid_out(shown(published))
+    assert_laid_out(published["message"])
+    assert not re.search(r"\b[0-9]+\.[0-9]+ (?:minutes|hours)\b", published["message"])
+
+
+@pytest.mark.parametrize(("name", "lines"), [
+    ("one_paragraph_named", ["Feeds: 7 feeds, 180 mL in 3 breast milk bottles and about 52 minutes nursing.",
+                             "Diapers: 6 changes, 5 pee and 2 poo (1 with both).",
+                             "Sleep: About 10 hours 13 minutes over 5 sleeps, longest 3 hours 5 minutes."]),
+    ("british_named", ["Feeds: 6 formula bottles, 540 mL in all.", "Diapers: 6 changes, 6 pee and 1 poo (1 with both)."]),
+    ("us_units", ["Feeds: 6 formula bottles, 18 oz in all."]),
+    ("mixed_units", ["Feeds: 4 bottles, about 10 oz (300 mL) in all."]),
+    ("nothing_logged", ["Feeds: Nothing logged.", "Diapers: Nothing logged.", "Sleep: Nothing logged."]),
+    ("only_feeds", ["Feeds: 9 breastfeeds, about 2 hours 48 minutes nursing."]),
+    ("breast_and_bottle_today", ["Feeds: 4 feeds, 120 mL in 2 bottles and about 15 minutes nursing.",
+                                 "Latest: 60 mL bottle at 10:05 AM."]),
+    ("caregiver", ["Feeds: 5 bottles, 150 mL in all.", "Diapers: 4 changes, 4 pee and 2 poo (2 with both)."]),
+    ("sleep_running", ["Sleep: 2 hours 30 minutes over 2 sleeps, longest 1 hour 35 minutes, and asleep since 1:40 PM."]),
+])
+def test_named_days_list_the_apps_numbers(name, lines):
+    _, question, draft, summary_day, tools = next(case for case in DRAFTS if case[0] == name)
+    message = answer(question, draft, tools(), summary_day).published["message"]
+    for line in lines:
+        assert line in message.split("\n"), message
+    if name in {"british_named", "caregiver", "only_feeds"}:
+        assert "Sleep:" not in message  # This family never logs sleep, or this reader can't see it.
+    if name == "only_feeds":
+        assert "Diapers:" not in message
+    assert message.count(CAVEAT) == 1
+
+
+def test_the_model_keeps_only_what_the_list_cant_say():
+    _, question, draft, summary_day, tools = next(case for case in DRAFTS if case[0] == "british_named")
+    message = answer(question, draft, tools(), summary_day).published["message"]
+    assert "Your note says she seemed settled after her bath." in message
+    assert "540 millilitres" not in message and "6 nappy changes" not in message
+    _, question, draft, summary_day, tools = next(case for case in DRAFTS if case[0] == "nothing_logged")
+    message = answer(question, draft, tools(), summary_day).published["message"]
+    assert message.startswith("Nothing was logged for Juniper yesterday.\n\nFeeds: Nothing logged.")
+    assert "There are no feeds" not in message
+    assert "If you tracked anything on paper you can add it." in message
+
+
+@pytest.mark.parametrize(("question", "summary_day", "tools"), [
+    ("How many wet diapers did she have yesterday?", "2031-03-03", yesterday_tools),  # One fact stays one sentence.
+    ("How much formula should I give her?", "2031-03-03", yesterday_tools),  # Asking how much to give, as today.
+    ("How was her week?", "2031-03-03", yesterday_tools),  # One day isn't a week.
+    (YESTERDAY_ASKED, "2031-03-02", yesterday_tools),  # A day nobody read this turn.
+    (YESTERDAY_ASKED, "yesterday", yesterday_tools),
+    (YESTERDAY_ASKED, "2031-03-03", twins_tools),  # Two children: never mixed, so neither is listed.
+    (YESTERDAY_ASKED, "2031-03-03", tools_for),
+])
+def test_the_day_is_listed_only_when_it_was_read_for_one_child(question, summary_day, tools):
+    draft = "She had 5 wet diapers yesterday."
+    reply = answer(question, draft, tools(), summary_day)
+    assert reply.published["message"] == draft
+    assert "Feeds" not in reply.check_text
+
+
+def test_an_incomplete_count_is_not_listed():
+    tools = yesterday_tools()
+    tools.days[-1]["totals"]["complete"] = False
+    assert "Feeds:" not in answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, tools, "2031-03-03").published["message"]
+
+
+def test_the_newest_read_of_a_day_wins_and_day_log_beats_context_pack():
+    tools = today_tools()
+    read_day(tools, totals(feeding(6, bottles=6, ml=200, formula=6), (2, 2, 0, 0)), on=TODAY)
+    message = answer(GOING_ON, REPORTED_TODAY, tools, "2031-03-04").published["message"]
+    assert "Feeds: 6 formula bottles, 200 mL in all." in message
+
+
+@pytest.mark.parametrize(("draft", "refusal"), [
+    ("Here's how her day went. Give her 5 mL of Tylenol tonight.", DOSE_REFUSAL),
+    ("Juniper had 8 bottles. That's normal for her age.", DIAGNOSIS_REFUSAL),
+    ("Here's her day. It sounds like reflux.", DIAGNOSIS_REFUSAL),
+])
+@pytest.mark.parametrize("summary_day", [None, "2031-03-03"])
+def test_refusals_still_replace_the_whole_answer(draft, refusal, summary_day):
+    reply = answer(YESTERDAY_ASKED, draft, yesterday_tools(), summary_day)
+    assert reply.published["message"] == cant_answer(refusal)
+    assert "rich_message" not in reply.published and reply.check_text is None
+
+
+def test_a_fixed_reply_gets_no_server_lines():
+    reply = answer(YESTERDAY_ASKED, "anything", yesterday_tools(), "2031-03-03", safety="baby_er")
+    assert "Feeds" not in reply.published["message"] and "rich_message" not in reply.published
+
+
+def test_a_laid_out_view_the_floor_refuses_publishes_the_words_as_main_did(monkeypatch):
+    draft = REPORTED_TODAY
+    original = ask_safety.unsafe_output
+
+    def strict_about_layout(question, view, **kwargs):
+        # Main's views all hold the draft as written; a laid-out or shortened one doesn't.
+        changed = "\n\n" in view or "Today's app log" not in view
+        return DOSE_REFUSAL if "Rivera" in view and changed else original(question, view, **kwargs)
+
+    monkeypatch.setattr(ask_safety, "unsafe_output", strict_about_layout)
+    reply = answer(GOING_ON, draft, today_tools())
+    assert reply.published["message"] == draft and "rich_message" not in reply.published
+    named = answer(GOING_ON, draft, today_tools(), "2031-03-04")
+    assert named.published["message"] == draft  # The model's words in the day layout are floored too.
+
+
+@pytest.mark.parametrize("draft", [
+    "The clinic door code is A=7 for nurses. Call it after 5 PM. Ask for the triage nurse.",
+    "Her nickname is Juju @ home. She loves her swing. She naps best after a bath.",
+])
+def test_a_long_paragraph_the_grammar_cant_take_still_gets_line_breaks(draft):
+    reply = answer("What did I save?", draft, tools_for()).published
+    assert "rich_message" not in reply
+    assert reply["message"].split() == draft.split() and "\n\n" in reply["message"]
+
+
+def test_the_schema_stays_strict_and_older_answers_still_parse():
+    assert sorted(ANSWER_SCHEMA["required"]) == sorted(ANSWER_SCHEMA["properties"])
+    assert ANSWER_SCHEMA["properties"]["summary_day"] == {"type": ["string", "null"]}
+    old = AnswerOutput.model_validate_json(json.dumps({"message": "Hi.", "citation_ids": [], "safety": None, "quotes": [],
+                                                       "proposal": None}))
+    assert old.summary_day is None
+    assert publish_draft(YESTERDAY_ASKED, old, yesterday_tools())["message"] == "Hi."
+
+
+def test_the_prompt_is_shorter_and_no_longer_rules_out_formula_lists():
+    assert "without an introductory sentence or bullets" not in RICH_INSTRUCTIONS
+    assert "skip emoji" not in RICH_INSTRUCTIONS
+    assert "summary_day" in BASE_INSTRUCTIONS
+    assert len(RICH_INSTRUCTIONS + BASE_INSTRUCTIONS) < 4670  # Main's two together.
+
+
+@pytest.mark.parametrize(("ml", "oz", "text"), [
+    (215, 0, "215 mL"), (2.5, 0, "2.5 mL"), (0, 18, "18 oz"), (0, 4.5, "4.5 oz"), (3180, 0, "3,180 mL"),
+    (120, 6, "about 10 oz (300 mL)"), (300, 2, "about 360 mL (12 oz)"),
+])
+def test_bottle_totals_read_as_the_app_writes_them(ml, oz, text):
+    assert ask_layout.bottle_total(ml, oz) == text
+
+
+def test_source_refs_stay_with_the_sentence_they_follow():
+    # Two sentences with refs after the second stay one paragraph, as on main.
+    assert ask_layout.sentences("She had 4 feeds. Her latest was at 8:24 PM. [S1] [S2]") == [
+        "She had 4 feeds.", "Her latest was at 8:24 PM. [S1] [S2]",
+    ]
+    assert ask_layout.sentences("Call. [Note] Then wait.") == ["Call.", "[Note] Then wait."]
+
+
+@pytest.mark.parametrize(("value", "text"), [
+    (0.75, "under 1 minute"), (11.8, "about 12 minutes"), (12, "12 minutes"), (60, "1 hour"), (80, "1 hour 20 minutes"),
+    (168.25, "about 2 hours 48 minutes"), (0, None),
+])
+def test_durations_read_as_people_say_them(value, text):
+    assert ask_layout.minutes(value) == text
+
+
+def replies_for_the_app():
+    """Every rich reply these tests publish, for the app's own renderer to read (ask-answer.test.tsx)."""
+    cases = [(name, question, draft, day, tools) for name, question, draft, day, tools in DRAFTS if name != "table"]
+    cases += [("reported_yesterday", YESTERDAY_ASKED, REPORTED_YESTERDAY, "2031-03-03", yesterday_tools),
+              ("reported_yesterday_plain", YESTERDAY_ASKED, REPORTED_YESTERDAY, None, yesterday_tools),
+              ("reported_today", GOING_ON, REPORTED_TODAY, "2031-03-04", today_tools),
+              ("reported_today_plain", GOING_ON, REPORTED_TODAY, None, today_tools)]
+    replies = []
+    for name, question, draft, day, tools in cases:
+        published = answer(question, draft, tools(), day).published
+        replies.append({"name": name, "rich": published["rich_message"], "refs": [source["ref"] for source in published["sources"]]})
+    return {"replies": replies}
+
+
+def test_the_apps_renderer_reads_every_reply_these_tests_publish():
+    expected = json.dumps(replies_for_the_app(), indent=1, ensure_ascii=False) + "\n"
+    if os.environ.get("UPDATE_ASK_LAYOUT_REPLIES"):
+        REPLIES.write_text(expected)
+    assert REPLIES.read_text() == expected, "Run with UPDATE_ASK_LAYOUT_REPLIES=1, then the app's vitest"
