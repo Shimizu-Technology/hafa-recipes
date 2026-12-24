@@ -936,7 +936,7 @@ async def test_the_last_24_hours_the_model_names_are_listed_from_what_care_stats
               occurred_at=(at - timedelta(hours=30)).isoformat(), data={"type": "wet"})
     await add(baby_api, OTHER, kind="feeding", title="Theirs", occurred_at=(at - timedelta(hours=1)).isoformat(),
               data={"method": "bottle", "amount": 90, "unit": "ml"})
-    draft = "In the last 24 hours Juniper had 2 feeds and 1 diaper. The bottle at 6 PM came back up with mucus."
+    draft = "In the last 24 hours Juniper had 2 feeds and 1 diaper. She spit up mucus after the 6 PM bottle."
     read = tool_call("care_stats", json.dumps({"range": "24h", "from_date": None, "to_date": None, "child_id": None}))
     stub.replies = [read, answered(draft, summary_day="24h")]
     rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
@@ -946,7 +946,7 @@ async def test_the_last_24_hours_the_model_names_are_listed_from_what_care_stats
         "Here are Juniper's last 24 hours.\n\n"
         "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing in 1 breastfeed.\n"
         "- **Diapers**: 1 change, pee and poo.\n\n"
-        "The bottle at 6 PM came back up with mucus.\n\nThis only reflects what’s logged in the app."
+        "She spit up mucus after the 6 PM bottle.\n\nThis only reflects what’s logged in the app."
     )
     checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
     assert checked.startswith(reply["message"]) and draft in checked
