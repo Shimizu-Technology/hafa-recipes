@@ -37,6 +37,19 @@ const config: ExpoConfig = {
       // Lets a reminder someone chose come through quiet hours. Apple's App ID needs this capability too.
       "com.apple.developer.usernotifications.time-sensitive": true,
     },
+    // Apple's required reasons for what our own native modules call. Third-party libraries ship their own manifests.
+    privacyManifests: {
+      NSPrivacyAccessedAPITypes: [
+        // The app's own settings, and the App Group it shares with the share extension.
+        { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults", NSPrivacyAccessedAPITypeReasons: ["CA92.1", "1C8F.1"] },
+        // When a waiting share's folder in the App Group was made, to clear old ones (hafa-baby-share).
+        { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryFileTimestamp", NSPrivacyAccessedAPITypeReasons: ["C617.1"] },
+        // Room for a voice recording before and while it's made (hafa-baby-dictation).
+        { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryDiskSpace", NSPrivacyAccessedAPITypeReasons: ["E174.1"] },
+        // How long a voice recording has run, whatever the wall clock does (hafa-baby-dictation).
+        { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategorySystemBootTime", NSPrivacyAccessedAPITypeReasons: ["35F9.1"] },
+      ],
+    },
     // The care timers show as Live Activities. Their UI lives in the HafaBabyCareWidget extension.
     infoPlist: { ITSAppUsesNonExemptEncryption: false, NSSupportsLiveActivities: true },
     icon: { light: "./assets/icon.png", dark: "./assets/icon-dark.png", tinted: "./assets/icon-tinted.png" },

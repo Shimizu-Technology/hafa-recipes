@@ -506,6 +506,13 @@ function addShareFonts(project, root) {
   fs.copyFileSync(shareMark, path.join(root, "ShareExtension", "HafaMark.png"));
   project.addResourceFile("HafaMark.png", { target, lastKnownFileType: "image.png" }, group);
 }
+/** The extension runs BabyShareStore too: App Group defaults, and the made date of each waiting share's folder. */
+function sharePrivacy(values) {
+  return { ...values, NSPrivacyAccessedAPITypes: [
+    { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults", NSPrivacyAccessedAPITypeReasons: ["CA92.1", "1C8F.1"] },
+    { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryFileTimestamp", NSPrivacyAccessedAPITypeReasons: ["C617.1"] },
+  ] };
+}
 module.exports = (config) => {
   for (const extension of config.extra?.eas?.build?.experimental?.ios?.appExtensions ?? [])
     if (extension.targetName === "ShareExtension")
@@ -541,6 +548,8 @@ module.exports = (config) => {
       const infoValues = shareInfo(plist.parse(fs.readFileSync(info, "utf8")));
       infoValues.BabyShareKeychainGroup = keychain;
       fs.writeFileSync(info, plist.build(infoValues));
+      const privacy = path.join(root, "ShareExtension", "PrivacyInfo.xcprivacy");
+      fs.writeFileSync(privacy, plist.build(sharePrivacy(plist.parse(fs.readFileSync(privacy, "utf8")))));
       addShareFonts(mod.modResults, root);
       fs.writeFileSync(entitlements, plist.build(values));
       return mod;
@@ -550,4 +559,5 @@ module.exports = (config) => {
 
 module.exports.patchShareController = patchShareController;
 module.exports.shareInfo = shareInfo;
+module.exports.sharePrivacy = sharePrivacy;
 module.exports.shareFonts = shareFonts;
