@@ -65,11 +65,13 @@ URGENT = re.compile(r"\b(?i:maternity|labor and delivery|triage|hospitals?|(?:ur
 GRAVE = re.compile(r"\b(?:dehydrat\w+|(?:blue|pale|gr[ae]y) lips|lips (?:look|are|turn) blue|(?:trouble|difficulty) breathing|"
                    r"limp\w*|hard to wake|swallowed)\b", re.I)
 CONTACT = re.compile(r"\b(?:call|contact|reach out|follow up|let \w+ know)\b", re.I)
-WORRIED = re.compile(r"\bif (?:you(?:['’]re| are)) (?:worried|concerned)\b", re.I)
+WORRIED = re.compile(r"\bif (?:you(?:['’]re| are) )?(?:worried|concerned)\b", re.I)
 # "If you're worried, call her doctor.", "If she has a fever, call her doctor." and "Call her doctor if she has a fever."
-ADVISED = re.compile(r"If (?:you|she|he|her|his|anything|something)\b[^,]*,.*|"
-                     r"(?:Please )?(?:call|contact|check(?: in)? with|reach out to) (?:(?!to\b|even\b)[\w.'’/-]+ ){1,6}if "
-                     r"(?:you|she|he|her|his|anything|something)\b.*", re.I)
+# A name may stand for "she", and "The logs alone can't tell whether anything was off;" may come first.
+ADVISED = re.compile(r"(?:[^;:]*\b(?i:can['’]t|cannot) (?i:tell|determine|show|say|confirm)\b[^;:]*; )?(?:"
+                     r"[Ii]f (?:(?i:you|she|he|her|his|anything|something)\b|[A-Z][\w-]+)[^,]*,.*|"
+                     r"(?:Please )?(?i:call|contact|check(?: in)? with|reach out to) (?:(?!to\b|even\b)[\w.'’/-]+ ){1,6}if "
+                     r"(?:(?i:you|she|he|her|his|anything|something)\b.*|(?:worried|concerned)\.|[A-Z][\w-]+ .*))")
 JUST_WORRIED = re.compile(WORRIED.pattern + r",[^,;]*", re.I)
 # "Her doctor's visit is on Friday."
 VISIT = re.compile(r"(?:Her|His|She|He|The|There)\b[^.;:]*\b(?:doctor|pa?ediatrician|nurse|midwife|clinic|ob|dr)(?:['’]s)?"

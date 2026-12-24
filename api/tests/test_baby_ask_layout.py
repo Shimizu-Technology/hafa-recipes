@@ -1095,6 +1095,9 @@ PLAIN_ADVICE = [
     "If you’re worried, that’s reason enough to call Juniper’s doctor.", "Call Dr. Rivera's office if anything seems off.",
     "If you're concerned, or if she's unwell or not feeding, contact her doctor.", "Contact her care team if she seems unwell.",
     "If you’re worried, or these symptoms are ongoing, call her doctor for advice.", "Her doctor's visit is on Friday.",
+    # As the real model wrote them.
+    "If Juniper seems unwell or you’re worried, call her doctor.",
+    "The logs alone can’t determine whether anything was medically off; contact Juniper’s doctor if concerned.",
 ]
 WHOLE_ONLY = [  # Guidance in any other form: the day isn't listed and the whole answer shows.
     "Watch for blue lips or trouble breathing. If you see any of these, call 911.",
@@ -1121,6 +1124,7 @@ WHOLE_ONLY = [  # Guidance in any other form: the day isn't listed and the whole
     "She had mucus in two diapers. Call her pediatrician to see if she should be evaluated.",
     "She had a red eye. She also had a rash. Those are worth checking with her doctor if you're worried.",
     "One bottle note says she didn't finish her milk. Mention this to her doctor.",
+    "If possible, call her doctor.", "Call her doctor, even if she seems better.",
     "For any medical decision, check with her clinician.", "Her midwife can check the latch.",
     "Dry mouth can mean dehydration. If she has those symptoms, call her doctor.",
 ]
