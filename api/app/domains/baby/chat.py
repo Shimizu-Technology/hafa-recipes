@@ -996,16 +996,42 @@ async def asked_child(db, body, private, generation, access):
     return body
 
 
-async def readable_or_none(db, model, scope, generation, identifier):
-    try:
-        if not identifier:
-            return None
-        row = await owned(db, model, scope, generation, identifier)
-        if model is BabyRecord and excluded_from_ask(row):
-            return None
-        return row.id
-    except HTTPException:
+def readable_context(row, access, readable):
+    """Her family access still reaches every space this row was answered from."""
+    return not access.enabled or set(row.context_space_ids or []).issubset({str(g.id) for g in readable.spaces})
+
+
+def check_prior(prior, user, generation, fingerprint, access, readable):
+    """A saved question this request may go on with: hers, still readable, and the same question."""
+    if access.enabled and (prior.space_id != access.personal_space_id or not readable_context(prior, access, readable)):
+        raise HTTPException(404, "Conversation context is no longer available")
+    if (
+        prior.app_user_id != user.id
+        or prior.generation != generation
+        or prior.content.get("hash") != fingerprint
+    ):
+        raise HTTPException(409, "This question identity was used with different content")
+
+
+async def same_context(db, conversation, body, access):
+    """The request as it goes on in this conversation, or None when it is about another child, record or scope."""
+    if body.child_id == conversation.child_id and await conversation_child(db, conversation, access) is None:
+        body = body.model_copy(update={"child_id": None})
+    if (
+        conversation.scope != body.scope
+        or conversation.record_id != body.record_id
+        or await conversation_child(db, conversation, access) != body.child_id
+    ):
         return None
+    return body
+
+
+async def asked_record(db, readable, generation, record_id, focus, family):
+    """The record a question is about, when this question may read it."""
+    record = await owned(db, BabyRecord, readable, generation, record_id)
+    if excluded_from_ask(record) or not allows(focus, record) or (family and unassigned_log(record)):
+        raise HTTPException(404, "Item unavailable")
+    return record
 
 
 async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=False, prior=...):
@@ -1019,26 +1045,40 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
         prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
     conversation = None
     if prior:
-        if prior.app_user_id != user.id or prior.generation != generation:
-            raise ValueError("This question identity belongs to something else")
-        if await db.get(BabyMessage, answer_id):
-            return prior.conversation_id
-        conversation = await db.get(BabyConversation, prior.conversation_id)
+        # Kept with its own question only, the way an ordinary answer would be. That question can't move elsewhere.
+        check_prior(prior, user, generation, question_identity(body), access, readable)
+        if answer := await db.get(BabyMessage, answer_id):
+            if not readable_context(answer, access, readable):
+                raise HTTPException(404, "Conversation context is no longer available")
+            return answer.conversation_id
+        conversation = await owned(db, BabyConversation, private, generation, prior.conversation_id)
+        if not readable_context(conversation, access, readable):
+            raise HTTPException(404, "Conversation context is no longer available")
         prior.content = {**prior.content, "status": "ready", "lease_until": None}
-    elif body.conversation_id:
-        try:
-            conversation = await owned(db, BabyConversation, private, generation, body.conversation_id)
-        except HTTPException:
-            conversation = None
-        if conversation and await db.scalar(select(func.count()).select_from(BabyMessage).where(
-                BabyMessage.conversation_id == conversation.id)) >= 500:
+    else:
+        # The child and record an ordinary answer could be about. Neither is ever dropped to save the reply elsewhere.
+        asked = await asked_child(db, body, private, generation, access)
+        focus = await settle(db, readable, generation, asked)
+        if asked.record_id:
+            await asked_record(db, readable, generation, asked.record_id, focus, access.enabled)
+        if body.conversation_id:
+            try:
+                conversation = await owned(db, BabyConversation, private, generation, body.conversation_id)
+            except HTTPException:
+                conversation = None
+        # A chat that is full, about something else, or no longer hers to open gets a new one instead.
+        if conversation and (
+            await same_context(db, conversation, body, access) is None
+            or not readable_context(conversation, access, readable)
+            or await db.scalar(select(func.count()).select_from(BabyMessage).where(
+                BabyMessage.conversation_id == conversation.id)) >= 500
+        ):
             conversation = None
     if conversation is None:
         conversation = BabyConversation(
             app_user_id=user.id, space_id=access.member.personal_space_id, generation=generation,
             title=body.message[:100], scope=body.scope, created_at=now(), updated_at=now(),
-            record_id=await readable_or_none(db, BabyRecord, readable, generation, body.record_id),
-            child_id=await readable_or_none(db, BabyChild, readable, generation, body.child_id),
+            record_id=asked.record_id, child_id=asked.child_id,
         )
         db.add(conversation)
         await touch(conversation, access.target)
@@ -1047,7 +1087,8 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
         prior = BabyMessage(
             id=body.request_id, app_user_id=user.id, space_id=access.member.personal_space_id, generation=generation,
             conversation_id=conversation.id, role="user", created_at=now(),
-            content={"hash": question_identity(body), "message": body.message, "attempts": 0, "status": "ready"},
+            content={"hash": question_identity(body), "message": body.message, "attempts": 0, "status": "ready",
+                     **({"focus_date": body.focus_date.isoformat()} if body.focus_date else {})},
         )
         db.add(prior)
     if access.enabled and roster:
@@ -1126,22 +1167,12 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
         ask_timing.set_path("v2" if use_v2 else "v1")
         prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
         if prior:
-            if access.enabled and (
-                prior.space_id != access.personal_space_id or
-                not set(prior.context_space_ids or []).issubset({str(g.id) for g in readable.spaces})
-            ):
-                raise HTTPException(404, "Conversation context is no longer available")
-            if (
-                prior.app_user_id != user.id
-                or prior.generation != generation
-                or prior.content.get("hash") != fingerprint
-            ):
-                raise HTTPException(409, "This question identity was used with different content")
+            check_prior(prior, user, generation, fingerprint, access, readable)
             answer = await db.get(BabyMessage, answer_id)
             # Intended order: a retry of an answered question replays the saved answer before the consent and
             # provider gates below. Nothing new reaches a model, and the reply that already published comes back.
             if answer:
-                if access.enabled and not set(answer.context_space_ids or []).issubset({str(g.id) for g in readable.spaces}):
+                if not readable_context(answer, access, readable):
                     raise HTTPException(404, "Conversation context is no longer available")
                 ask_timing.replayed()
                 return {
@@ -1164,7 +1195,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
             raise HTTPException(403, "AI processing permission changed")
         if prior:
             conversation = await owned(db, BabyConversation, private, generation, prior.conversation_id)
-            if access.enabled and not set(conversation.context_space_ids or []).issubset({str(g.id) for g in readable.spaces}):
+            if not readable_context(conversation, access, readable):
                 raise HTTPException(404, "Conversation context is no longer available")
         destination = access.personal_space_id if access.enabled else None
         try:
@@ -1209,14 +1240,9 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
             conversation = await owned(
                 db, BabyConversation, private, generation, body.conversation_id
             )
-            if body.child_id == conversation.child_id and await conversation_child(db, conversation, access) is None:
-                body = body.model_copy(update={"child_id": None})
-            if (
-                conversation.scope != body.scope
-                or conversation.record_id != body.record_id
-                or await conversation_child(db, conversation, access) != body.child_id
-            ):
+            if (matched := await same_context(db, conversation, body, access)) is None:
                 raise HTTPException(409, "Conversation context changed; start a new conversation")
+            body = matched
         else:
             if body.child_id:
                 await owned(db, BabyChild, readable, generation, body.child_id)
@@ -1248,7 +1274,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
         await touch(prior, access.target)
     if body.child_id == conversation.child_id and await conversation_child(db, conversation, access) is None:
         body = body.model_copy(update={"child_id": None})
-    if access.enabled and not set(conversation.context_space_ids or []).issubset({str(g.id) for g in readable.spaces}):
+    if not readable_context(conversation, access, readable):
         raise HTTPException(404, "Conversation context is no longer available")
     active = await db.scalar(
         select(func.count())
@@ -1337,9 +1363,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
     context, displays, requested_range = [], {}, None
     if use_v2 and body.record_id:
-        focus = await owned(db, BabyRecord, readable, generation, body.record_id)
-        if excluded_from_ask(focus) or not allows(child_focus, focus) or (access.enabled and unassigned_log(focus)):
-            raise HTTPException(404, "Item unavailable")
+        await asked_record(db, readable, generation, body.record_id, child_focus, access.enabled)
     if not use_v2:
         context, displays, requested_range = await retrieve(
             db, readable, generation, body, zone, legacy=legacy_client(client),
