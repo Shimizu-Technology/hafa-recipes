@@ -46,7 +46,7 @@ const config: ExpoConfig = {
         { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryFileTimestamp", NSPrivacyAccessedAPITypeReasons: ["C617.1"] },
         // Room for a voice recording before and while it's made (hafa-baby-dictation).
         { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryDiskSpace", NSPrivacyAccessedAPITypeReasons: ["E174.1"] },
-        // How long a voice recording has run, whatever the wall clock does (hafa-baby-dictation).
+        // The timers inside a voice recording, whatever the wall clock does (hafa-baby-dictation).
         { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategorySystemBootTime", NSPrivacyAccessedAPITypeReasons: ["35F9.1"] },
       ],
     },

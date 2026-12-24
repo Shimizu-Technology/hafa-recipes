@@ -509,7 +509,7 @@ function addShareFonts(project, root) {
 /** The extension runs BabyShareStore too: App Group defaults, and the made date of each waiting share's folder. */
 function sharePrivacy(values) {
   return { ...values, NSPrivacyAccessedAPITypes: [
-    { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults", NSPrivacyAccessedAPITypeReasons: ["CA92.1", "1C8F.1"] },
+    { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults", NSPrivacyAccessedAPITypeReasons: ["1C8F.1"] },
     { NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryFileTimestamp", NSPrivacyAccessedAPITypeReasons: ["C617.1"] },
   ] };
 }

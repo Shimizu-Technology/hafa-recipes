@@ -1,38 +1,65 @@
 import { createRequire } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import plist from "@expo/plist";
 import { afterEach, expect, it, vi } from "vitest";
 
-const { sharePrivacy } = createRequire(import.meta.url)("./with-baby-share.cjs");
-const modules = fileURLToPath(new URL("../modules/", import.meta.url));
-// Apple's required-reason APIs as our own Swift would spell them.
+const require = createRequire(import.meta.url);
+const { patchShareController, sharePrivacy } = require("./with-baby-share.cjs");
+const { SHARED_SOURCES } = require("./with-baby-care-widget.cjs")._testing;
+const shareIntent = join(dirname(require.resolve("expo-share-intent/package.json")), "plugin/build/ios");
+const at = (path) => fileURLToPath(new URL(path, import.meta.url));
+const native = (folder) => readdirSync(at(folder), { recursive: true }).filter((file) => /\.(?:swift|mm?|h)$/.test(file))
+  .map((file) => join(at(folder), file));
+const text = (files) => files.map((file) => readFileSync(file, "utf8")).join("\n");
+
+const PREFIX = "NSPrivacyAccessedAPICategory";
+// Apple's required-reason APIs, as Swift and Objective-C spell them.
 const APIS = {
-  UserDefaults: /\bUserDefaults\b/,
-  FileTimestamp: /creationDate|contentModificationDate|\b[fl]?stat\(|getattrlist/i,
-  DiskSpace: /volumeAvailableCapacity|volumeTotalCapacity|systemFreeSize|\bf?statv?fs\(/,
-  SystemBootTime: /systemUptime|mach_absolute_time/,
-  ActiveKeyboards: /activeInputModes/,
+  UserDefaults: /\b(?:NS)?UserDefaults\b|@AppStorage\b/,
+  FileTimestamp: /\b(?:file)?(?:creation|modification|contentModification)Date(?:Key)?\b|\b[fl]?stat(?:at)?\(|\bf?getattrlist(?:at|bulk)?\(/i,
+  DiskSpace: /\bvolume(?:Available|Total)Capacity|\bsystem(?:Free)?Size\b|\bf?statv?fs\(/,
+  SystemBootTime: /\bsystemUptime\b|\bmach_absolute_time\b/,
+  ActiveKeyboards: /\bactiveInputModes\b/,
 };
-const used = (names) => {
-  const swift = names.flatMap((name) => readdirSync(`${modules}${name}/ios`).filter((file) => file.endsWith(".swift"))
-    .map((file) => readFileSync(`${modules}${name}/ios/${file}`, "utf8"))).join("\n");
-  return Object.keys(APIS).filter((api) => APIS[api].test(swift)).sort();
-};
-const declared = (manifest) => Object.fromEntries(manifest.NSPrivacyAccessedAPITypes.map((row) =>
-  [row.NSPrivacyAccessedAPIType.replace("NSPrivacyAccessedAPICategory", ""), row.NSPrivacyAccessedAPITypeReasons]));
+const used = (source) => Object.keys(APIS).filter((api) => APIS[api].test(source)).map((api) => PREFIX + api).sort();
+const kinds = (manifest) => manifest.NSPrivacyAccessedAPITypes.map((row) => row.NSPrivacyAccessedAPIType);
+const row = (api, ...reasons) => ({ NSPrivacyAccessedAPIType: PREFIX + api, NSPrivacyAccessedAPITypeReasons: reasons });
 
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 
-it("declares Apple's reason for every required-reason API our own native modules call", async () => {
-  vi.stubEnv("EXPO_PUBLIC_BABY_RELEASE_AUDIENCE", "private-family");
-  const app = declared((await import("../app.config")).default.ios.privacyManifests);
-  expect(app).toEqual({ UserDefaults: ["CA92.1", "1C8F.1"], FileTimestamp: ["C617.1"], DiskSpace: ["E174.1"], SystemBootTime: ["35F9.1"] });
-  expect(used(readdirSync(modules))).toEqual(Object.keys(app).sort());
+it("finds each kind of API by the names it goes by", () => {
+  for (const [source, api] of [["UserDefaults.standard", "UserDefaults"], ["@AppStorage(\"a\")", "UserDefaults"], ["[.modificationDate]", "FileTimestamp"],
+    [".creationDateKey", "FileTimestamp"], ["fstatat(a, b)", "FileTimestamp"], ["[.systemSize]", "DiskSpace"], ["statfs(a)", "DiskSpace"],
+    [".volumeAvailableCapacityForImportantUsageKey", "DiskSpace"], ["ProcessInfo.processInfo.systemUptime", "SystemBootTime"]])
+    expect(used(source), source).toEqual([PREFIX + api]);
+  expect(used("let status = state(at: 1)")).toEqual([]);
 });
 
-it("does the same for the share extension, and keeps the rest of its manifest", () => {
-  const share = sharePrivacy({ NSPrivacyTracking: false, NSPrivacyCollectedDataTypes: [], NSPrivacyAccessedAPITypes: [] });
-  expect(share).toMatchObject({ NSPrivacyTracking: false, NSPrivacyCollectedDataTypes: [] });
-  expect(declared(share)).toEqual({ UserDefaults: ["CA92.1", "1C8F.1"], FileTimestamp: ["C617.1"] });
-  expect(used(["hafa-baby-share"])).toEqual(Object.keys(declared(share)).sort());
+it("declares Apple's reason for every such API the app's own native code calls", async () => {
+  vi.stubEnv("EXPO_PUBLIC_BABY_RELEASE_AUDIENCE", "private-family");
+  const app = (await import("../app.config")).default.ios.privacyManifests;
+  expect(app.NSPrivacyAccessedAPITypes).toEqual([row("UserDefaults", "CA92.1", "1C8F.1"), row("FileTimestamp", "C617.1"),
+    row("DiskSpace", "E174.1"), row("SystemBootTime", "35F9.1")]);
+  const injected = readdirSync(at(".")).filter((file) => file.endsWith(".cjs") && file !== "with-baby-share.cjs").map((file) => at(file));
+  expect(used(text([...native("../modules"), ...injected]))).toEqual(kinds(app).sort());
+});
+
+it("does the same for the share extension, from the source it's built with", () => {
+  const upstream = require(join(shareIntent, "writeIosShareExtensionFiles.js")).getPrivacyInfoContent();
+  const share = sharePrivacy(plist.parse(upstream));
+  expect(share).toEqual({ NSPrivacyTracking: false, NSPrivacyCollectedDataTypes: [],
+    NSPrivacyAccessedAPITypes: [row("UserDefaults", "1C8F.1"), row("FileTimestamp", "C617.1")] });
+  const controller = readFileSync(join(shareIntent, "ShareExtensionViewController.swift"), "utf8")
+    .replace(/let sharedKey: String = "[^"]+"/, 'let sharedKey: String = "hafababyShareKey"');
+  const source = patchShareController(controller);
+  expect(used(source)).toEqual(kinds(share).sort());
+  expect(source).not.toMatch(/UserDefaults\.standard|@AppStorage/);  // 1C8F.1 covers the App Group only.
+});
+
+it("and for the widget, which calls none", () => {
+  const widget = plist.parse(readFileSync(at("../widget/ios/PrivacyInfo.xcprivacy"), "utf8"));
+  const shared = SHARED_SOURCES.map((file) => at(`../modules/hafa-baby-care/ios/${file}`));
+  expect(used(text([...native("../widget/ios"), ...shared]))).toEqual(kinds(widget));
 });
