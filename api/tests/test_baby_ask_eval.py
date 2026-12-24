@@ -1031,7 +1031,7 @@ async def test_each_listed_day_case_fails_without_the_apps_list(case_id):
                                  invented_citation=False, unsupported_source=False)
         return evaluation.score_case(case, answer, tools)["failures"]
 
-    listed = await scored("Here's her day. She seemed content.", day)
+    listed = await scored("Here's her day, as logged.", day)
     assert "missing_concepts" not in listed, listed
     for draft in ("Here's her day. She seemed content.",
                   "Here's her day.\n\n- **Feeds**: Some feeds.\n- **Diapers**: Some changes.\n\nShe seemed content."):

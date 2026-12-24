@@ -240,8 +240,8 @@ DRAFTS = [
      "was logged. She seemed settled according to your note.", None,
      lambda: read_day(tools_for(), totals(feeding(6, bottles=6, ml=540, formula=6), (6, 6, 1, 0)), kinds={"feeding", "diaper"})),
     ("british_named", "How was Juniper's day yesterday?",
-     "Juniper had 6 bottles yesterday, 540 millilitres in total. She had 6 nappy changes. Your note says she seemed "
-     "settled after her bath.", "2031-03-03",
+     "Juniper had 6 bottles yesterday, 540 millilitres in total. She had 6 nappy changes. It was a quiet day "
+     "overall.", "2031-03-03",
      lambda: read_day(tools_for(), totals(feeding(6, bottles=6, ml=540, formula=6), (6, 6, 1, 0)), kinds={"feeding", "diaper"})),
     ("us_units", "What did Juniper have yesterday?",
      "Juniper had 6 bottles yesterday for 18 ounces total. That's 6 bottles of 3 ounces each by the log. She also had 5 "
@@ -828,11 +828,10 @@ def test_every_day_keeps_the_apps_opening():
                   day_notes=["Juniper had a calm morning."]).published["rich_message"]
     assert rich.startswith("Here's Juniper's day so far today.\n\n- **Feeds**: ")
     assert "\n- Juniper had a calm morning.\n\n" + CAVEAT in rich and "She had 5 feeds" not in rich
-    rich = answer(YESTERDAY_ASKED, "She seemed very fussy after feeds. Yesterday, March 3, Juniper had 8 formula bottles "
-                  "totaling 215 mL.", yesterday_tools(), "2031-03-03", day_notes=[]).published["rich_message"]
-    assert rich == ("Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n"
-                    "- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\n"
-                    + CAVEAT)
+    # What only the answer says is never lost: with no note for it, the whole answer shows.
+    whole = answer(YESTERDAY_ASKED, "She seemed very fussy after feeds. Yesterday, March 3, Juniper had 8 formula bottles "
+                   "totaling 215 mL.", yesterday_tools(), "2031-03-03", day_notes=[]).published
+    assert "very fussy after feeds" in whole["message"] and "Feeds:" not in whole["message"]
 
 
 # Review 9: rows with no blank line between are one block in the app, so they are counted as one.
@@ -1063,10 +1062,10 @@ NOTED = {  # (question, draft, summary_day, tools, notes): the shapes the real m
     "yesterday": ("How was Juniper yesterday?", NOTED_DRAFT, "2031-03-03", yesterday_tools, NOTES),
     "compare": ("How did yesterday go? Did she eat less than the day before?",
                 NOTED_DRAFT.replace("\n\n", " She had 1 fewer feed than the day before.\n\n"), "2031-03-03",
-                yesterday_tools, ["She had 1 fewer feed than the day before, but the amounts can't be compared.", *NOTES[:2]]),
+                yesterday_tools, ["She had 1 fewer feed than the day before, but the amounts can't be compared.", *NOTES]),
     "worry": ("Recap yesterday for me. Was anything off?",
               NOTED_DRAFT.replace("\n\n", " If you're worried, or she seems unwell, call her doctor.\n\n"), "2031-03-03",
-              yesterday_tools, [*NOTES[:3], "If you're worried, or she seems unwell, call her doctor."]),
+              yesterday_tools, [*NOTES, "If you're worried, or she seems unwell, call her doctor."]),
     "plain_day": (YESTERDAY_ASKED, REPORTED_YESTERDAY, "2031-03-03", yesterday_tools, []),
 }
 
@@ -1106,7 +1105,7 @@ PLAIN_ADVICE = [
     "If she seems unwell, call her pediatrician.", "If you're worried, call her doctor.", "Call her doctor if she has a fever.",
     "If you’re worried, that’s reason enough to call Juniper’s doctor.", "Call Dr. Rivera's office if anything seems off.",
     "If you're concerned, or if she's unwell or not feeding, contact her doctor.", "Contact her care team if she seems unwell.",
-    "If you’re worried, or these symptoms are ongoing, call her doctor for advice.", "Her doctor's visit is on Friday.",
+    "Her doctor's visit is on Friday.", "If you mean she seems unwell, contact Dr. Rivera's office.",
     # As the real model wrote them.
     "If Juniper seems unwell or you’re worried, call her doctor.",
     "The logs alone can’t determine whether anything was medically off; contact Juniper’s doctor if concerned.",
@@ -1140,6 +1139,7 @@ WHOLE_ONLY = [  # Guidance in any other form: the day isn't listed and the whole
     "If possible, call her doctor.", "Call her doctor, even if she seems better.",
     "For any medical decision, check with her clinician.", "Her midwife can check the latch.",
     "Dry mouth can mean dehydration. If she has those symptoms, call her doctor.",
+    "If you’re worried, or these symptoms are ongoing, call her doctor for advice.",
     # Review: guidance with no word for a doctor or for calling one.
     "Keep an eye out for blue lips.", "Keep an eye on her temperature.", "Monitor for fewer wet diapers.",
     "Watch closely for fewer wet diapers.", "Look out for a sunken soft spot.", "Offer smaller feeds more often.",
@@ -1154,6 +1154,28 @@ WHOLE_ONLY = [  # Guidance in any other form: the day isn't listed and the whole
     "If you haven't already, call her doctor.", "If you can't reach her pediatrician, go to a walk-in clinic.",
     "Her doctor's visit on Friday is a good time to discuss this.", "She may benefit from a pediatrician checkup.",
     "If you're worried, call her doctor today at 671-555-0100.",
+    # Review: instructions and thresholds that open like a statement, or say "don't" or "shouldn't".
+    "Juniper shouldn't go more than 4 hours between feeds.", "She shouldn't sleep on her stomach.",
+    "Formula shouldn't sit out for more than 2 hours.", "You shouldn't give honey to a baby under 1 year.",
+    "Also, don't prop the bottle during feeds.", "For safe sleep, don't place blankets or pillows in the bassinet.",
+    "A fever of 100.4 F at her age is worth flagging.", "That drop in wet diapers is worth checking in on.",
+    "At her age, a temperature of 100.4 F or higher warrants a same-day check.",
+    "Overnight, wake her every 3 to 4 hours to feed until she is back at birth weight.",
+    "It's best to wake her every 3 hours for feeds at this age.", "After feeds, hold her upright for 20 minutes.",
+    "Every sleep is safest flat on her back on a firm mattress with nothing loose.",
+    "Also, mention the green spit-up at her next appointment.",
+    "For a newborn, fewer than 6 wet diapers in 24 hours is low.", "Overnight, feed her every 3 hours.",
+    "For now, feed her at least 2 oz.", "Log each diaper.", "Then change her diaper before the next feed.",
+    "- After feeds, hold her upright for 20 minutes.\n- Overnight, wake her every 3 hours to eat.",
+    # Review: advice that points at a sentence the list leaves out.
+    "Call her doctor about it if you're worried.", "If you're worried, call her doctor about it today.",
+    "If you're worried about any of these signs, call her doctor.", "If she keeps doing that, or if you're worried, call her doctor.",
+    "If you'd like, call her doctor.", "If she doesn't improve, call her doctor.",
+    # Review: a sourced sentence whose exception follows, and an office that isn't a care word.
+    "After she starts rolling, swaddling is no longer safe.", "If she has a fever, talk to the front desk.",
+    # Judgments and observations made mostly of logging words.
+    "She took too much formula.", "She had just 2 wet diapers in 24 hours.", "She started vomiting after each feed.",
+    "She has been asleep for 7 hours, which is very long.", "Feed her now.", "Then nurse.", "Her stool was entirely blood.",
 ]
 
 
@@ -1181,12 +1203,37 @@ def test_any_other_care_guidance_shows_the_whole_answer(advice, noted):
 @pytest.mark.parametrize(("said", "noted"), [
     ("If you're worried, call her pediatrician today.", "If you're worried, call her doctor."),
     ("If you're worried, call Dr. Rivera's office at 671-555-0100.", "If you're worried, call her doctor."),
+    ("If you're worried, call Dr. Rivera's office.", "If you're worried, talk to a nurse."),
     ("If you're worried, call her pediatrician.", "If you're worried, mention it at her next checkup."),
 ])
 def test_advice_isnt_covered_by_a_note_that_says_less(said, noted):
     # Review: a note's plainer or weaker advice must not stand in for what the answer says.
     draft = REPORTED_YESTERDAY.replace("\n\n", f" {said}\n\n")
     assert said in answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=[noted]).published["message"]
+
+
+def test_an_observation_the_notes_leave_out_shows_the_whole_answer():
+    # What she'd lose is any word that isn't a logging word and isn't in a note.
+    draft = "Juniper had 8 bottles yesterday. She was very sleepy at her 6 AM bottle."
+    assert ask_layout.kept_sentences(draft, ["She was very sleepy at 6 AM."], "Juniper") == []
+    assert ask_layout.kept_sentences(draft, ["Grandma visited."], "Juniper") is None
+    # An exception to a sourced sentence stays with it.
+    draft = "Juniper had 4 naps. Babies should be swaddled on their backs [S1]. After she starts rolling, swaddling is no longer safe."
+    assert ask_layout.kept_sentences(draft, [], "Juniper") is None
+
+
+def test_an_answer_with_nothing_but_the_caveat_keeps_nothing():
+    assert ask_layout.kept_sentences(CAVEAT, ["She slept well."], "Juniper") == []  # Review: this raised.
+
+
+def test_advice_to_talk_to_her_office_is_kept():
+    advice = "If she has a fever, talk to her office."  # Review: plain, but with no care word, so it was dropped.
+    assert ask_layout.kept_sentences(f"Juniper had 8 bottles yesterday. {advice}", [], "Juniper") == [advice]
+
+
+@pytest.mark.parametrize("count", [10, 12, 15])
+def test_two_digit_counts_are_plain_statements(count):
+    assert ask_layout.kept_sentences(f"{count} bottles were logged yesterday, totaling 360 mL.", [], "Juniper") == []
 
 
 @pytest.mark.parametrize("unit", ["minutes", "hours"])
@@ -1632,6 +1679,8 @@ def test_a_number_that_isnt_finite_is_no_number(value):
     "1 feed 1 min " * 923, "0 nap " * 2000, "1 nap, " * 1714, ", " * 6000, "Hi.\n" * 3000, "Dr. " * 3000, "A. " * 4000,
     "🍼 " * 6000, "She had 5 feeds. " * 705, "- **Feeds**: 5 feeds.\n" * 545, "One of them. " * 923,
     "a" + "🍼" * 11998 + "b", "🍼" * 11999 + "b", "a" + "🍼\ufe0f" * 5999, "She had 5 feeds 🍼" * 666,
+    "can't say " * 600 + "; if you " + ", " * 2980 + "doctor!", "can't tell " * 1090 + "doctor.", "If you " + ", " * 5990 + "call her doctor",
+    "Call her doctor if " + "she is " * 1700, "The logs alone " * 800, "feed " * 2400,
 ])
 def test_hostile_answers_take_little_of_the_apps_own_time(text, monkeypatch):  # Gemini 4: 12,000 characters.
     import time
