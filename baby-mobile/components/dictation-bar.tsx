@@ -162,7 +162,7 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
     {left}
     <View style={{ flex: 1, minWidth: 0 }} />
     {/* A part already known missing: the words wait in the box to be checked, never sent by themselves. */}
-    {finish && <Round icon="arrow-up" outlined label="Send now" disabled={incomplete(state.takes)} onPress={() => dictation.finish(true)} />}
+    {finish && <Round icon="arrow-up" outlined label="Send now" disabled={incomplete(state.takes) || !!state.lostSeconds} onPress={() => dictation.finish(true)} />}
     {finish && <Pill refTo={done} title={state.phase === "stopped" ? "Use this" : "Done"}
       label={state.phase === "stopped" ? "Use this recording" : "Done, add to my question"} onPress={() => dictation.finish(false)} />}
   </View>;

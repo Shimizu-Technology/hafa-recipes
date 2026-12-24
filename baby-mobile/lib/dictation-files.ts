@@ -21,7 +21,7 @@
  * Every read and write of the saved sessions goes through one queue, in the order asked, so a sweep never deletes a part
  * a save is about to name and a forget is never undone by a save still on its way.
  */
-import { BYTES_PER_SECOND, KEEP_MS, forgetOwed, forgetWordsOf, openSessions, owedSessions, sameBinding, settleOwedSaves, wipeScreens, type Binding, type SavedSession } from "./dictation";
+import { BYTES_PER_SECOND, KEEP_MS, finishedSession, forgetOwed, forgetWordsOf, openSessions, owedSessions, sameBinding, settleOwedSaves, wipeScreens, type Binding, type SavedSession } from "./dictation";
 
 /**
  * Where the session files are (lib/dictation-fs.ts `indexFs`: the module's own folder, readable after the first unlock).
@@ -159,7 +159,7 @@ export function saveSession(fs: DictationFs, session: SavedSession, startedWipes
   return serial(() => save(fs, session, startedWipes));
 }
 async function save(fs: DictationFs, session: SavedSession, startedWipes: number) {
-  if (startedWipes !== wipes) return;
+  if (startedWipes !== wipes || finishedSession(session.id)) return;
   const { owner, generation, child, place } = session.binding;
   // Named fields only: never a part's words.
   const takes = session.takes.map(({ requestId, name, seconds, index, continues, gapBefore, gapAfter }) =>
@@ -168,15 +168,16 @@ async function save(fs: DictationFs, session: SavedSession, startedWipes: number
     v: 3, id: session.id, binding: { owner, generation, child, place }, started: session.started, takes,
     ...(session.recording ? { recording: true } : {}),
   }));
+  // Signed out, or the recording let go of, while that write was on its way: take it back.
+  if (startedWipes !== wipes || finishedSession(session.id)) return forget(fs, session.id);
   unforgotten.delete(session.id);
-  // Signed out while that write was on its way: take it back.
-  if (startedWipes !== wipes) return forget(fs, session.id);
   // Written after a forget or a wipe that's still owed: what's in it now came after it.
   pendingForget.get(owner)?.add(session.id);
   pendingWipe?.spared.add(session.id);
 }
-export function forgetSession(fs: DictationFs, id: string) { return serial(() => forget(fs, id)); }
-/** Sessions she let go of whose index the phone wouldn't delete: every pass takes them as gone, and deletes them. */
+/** A session goes: taken as gone from now (never offered or told again), whenever the phone answers the delete. */
+export function forgetSession(fs: DictationFs, id: string) { unforgotten.add(id); return serial(() => forget(fs, id)); }
+/** Sessions let go of whose index isn't deleted yet, or that the phone wouldn't delete: every pass takes them as gone. */
 const unforgotten = new Set<string>();
 async function forget(fs: DictationFs, id: string) {
   await fs.remove(at(fs, `${sessionsDir}${id}.json`)).then(() => { unforgotten.delete(id); }, () => { unforgotten.add(id); });
@@ -253,7 +254,7 @@ async function sweepNow(fs: DictationFs, audio: DictationAudioFiles, now: number
   for (const { name, session } of found) {
     const live = !!session && isLive(session.id);
     // Read, and not a session, or nobody came back for it in time: it goes. One that couldn't be read never got here.
-    if (!session || (!live && (unforgotten.has(session.id) || now - session.started > KEEP_MS))) { gone.push(name); continue; }
+    if (!session || finishedSession(session.id) || (!live && (unforgotten.has(session.id) || now - session.started > KEEP_MS))) { gone.push(name); continue; }
     session.takes.forEach((take) => named.add(take.name));
     if (!live) kept.push({ name, session });
   }
@@ -279,6 +280,8 @@ async function sweepNow(fs: DictationFs, audio: DictationAudioFiles, now: number
     orphans.forEach((file) => named.add(file.name));
     // Not written, and its parts would look like nobody's: nothing goes this time.
     try { await fs.write(at(fs, sessionsDir + name), JSON.stringify({ ...rest, takes, ...(recording ? { lost: true } : {}) })); } catch { return false; }
+    // Signed out or erased while that write was on its way (a wipe doesn't wait on the queue): taken back, as a save is.
+    if (startedWipes !== wipes) { await fs.remove(at(fs, sessionsDir + name)).catch(() => undefined); return false; }
   }
   // Everything this pass needed is written: only now does anything go.
   for (const name of gone) await fs.remove(at(fs, sessionsDir + name)).then(() => { unforgotten.delete(name.replace(/\.json$/, "")); }, () => undefined);
@@ -313,7 +316,7 @@ async function recoverNow(fs: DictationFs, audio: DictationAudioFiles, binding: 
   let offer: SavedSession | null = null, lost = false;
   const told: string[] = [];
   for (const { name, session } of found) {
-    if (!session || isLive(session.id) || unforgotten.has(session.id)) continue;
+    if (!session || isLive(session.id) || unforgotten.has(session.id) || finishedSession(session.id)) continue;
     if (session.binding.owner !== binding.owner || session.binding.generation !== binding.generation) {
       await drop(fs, audio, name, session);
       continue;

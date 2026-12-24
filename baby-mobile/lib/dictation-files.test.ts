@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { closedM4a, forgetOwner, forgetSession, holdFile, resetDictationFiles, liveSessions, liveTakes, recover, releaseFile, saveSession, sweep, wipe, wipeCount, type DictationAudioFiles, type DictationFs, type PartFile } from "./dictation-files";
 import { DictationController, HANDOVER_MS, KEEP_MS, owedSessions, resetDictationLine, type Binding, type SavedSession } from "./dictation";
-import { fakePorts, gate, settle, FakeRecorder } from "./dictation-fixtures";
+import { apiError, fakePorts, gate, settle, FakeRecorder } from "./dictation-fixtures";
 
 const root = "file:///cache/";
 /** The cache directory's session files in memory: paths are files, folders are prefixes. */
@@ -981,5 +981,92 @@ describe("Neon's re-check at 0c4a5d5b9: every native call that can end a recordi
     await resuming; await starting; await settle(10);
     p.recorder.talk(30);
     reallyRecording(p, b);
+  });
+});
+
+describe("Neon's re-check at 960c53281: a recording let go of is finished, its session with it", () => {
+  it("H1: a kept recording offered after she discarded one whose part the phone kept never takes that part in", async () => {
+    const p = phone(), { screen: a, fake } = p.screen(), old = part("E", OTHER);
+    await saveSession(p.m.fs, { v: 3, id: OTHER, binding: juniper, started: now, takes: [{ requestId: "r-old", name: old, seconds: 30, index: 0, continues: false }] });
+    p.a.files.add(old);
+    await a.start(); p.recorder.talk(20); p.recorder.roll(); await settle(10);
+    const left = a.state.takes[0].name;
+    // An early upload holds the part: the phone's deletes and sweeps leave it till that ends.
+    let reserved = true;
+    const remove = fake.ports.recorder.remove.bind(fake.ports.recorder), sweepAudio = p.a.audio.sweep;
+    fake.ports.recorder.remove = async (names) => remove(names.filter((name) => !reserved || name !== left));
+    p.a.audio.sweep = async (keep) => sweepAudio(reserved ? [...keep, left] : keep);
+    const discard = fake.ports.recorder.discard.bind(fake.ports.recorder);
+    fake.ports.recorder.discard = async () => { await discard(); if (reserved) p.a.files.add(left); };
+    await a.discard();
+    // Idle again: the kept one is offered and taken.
+    const found = await recover(p.m.fs, p.a.audio, juniper, now);
+    expect(found.offer?.id).toBe(OTHER);
+    expect(a.adopt(found.offer!, (name) => name)).toBe(true);
+    await settle(10);
+    reserved = false;
+    await a.dispose("keep");
+    // iOS ends the app; the next run sweeps and offers.
+    resetDictationFiles(); resetDictationLine();
+    await sweep(p.m.fs, p.a.audio, now);
+    expect((await recover(p.m.fs, p.a.audio, juniper, now)).offer?.takes.map((one) => one.name)).toEqual([old]);
+    expect(p.a.files.has(left)).toBe(false);
+  });
+  it("model seed 186: a sweep's cut-off mark written while a wipe happens is taken back, as a save is", async () => {
+    const m = memoryFs({ "dictation/s1.json": session("s1", [take("A", 0)], { recording: true }) }), a = audioFolder(part("A"));
+    const held = gate(), write = m.fs.write;
+    m.fs.write = async (uri, text) => { await held.promise; return write(uri, text); };
+    const sweeping = sweep(m.fs, a.audio, now);
+    await settle(4);
+    // Erased on another phone while the phone writes the mark: the wipe doesn't wait on the queue.
+    const wiping = wipe(m.fs, a.audio);
+    held.open(); m.fs.write = write;
+    await sweeping; await wiping;
+    expect(m.sessions()).toEqual([]);
+  });
+  it("model seed 1518: a recording stopped before anything was kept leaves no session behind once the next one starts", async () => {
+    const p = phone(), { screen: a } = p.screen();
+    // Its start's save is slow to reach the index; the phone stops it before anything is kept.
+    const held = gate(), write = p.m.fs.write;
+    p.m.fs.write = async (uri, text) => { await held.promise; return write(uri, text); };
+    await a.start(); await settle(4);
+    const first = a.id;
+    p.recorder.systemStop("interrupted"); await settle(10);
+    expect(a.state).toMatchObject({ phase: "stopped", takes: [] });
+    await a.start(); await settle(4);
+    expect(a.id).not.toBe(first);
+    held.open(); p.m.fs.write = write; await settle(10);
+    // A pass now never takes the first for a recording cut off.
+    await sweep(p.m.fs, p.a.audio, now);
+    expect(p.m.sessions()).toEqual([`dictation/${a.id}.json`]);
+  });
+  it("model seed 176: no words from the server: the screen is done at once, even while the index is slow to forget it", async () => {
+    const p = phone(), { screen: a, fake } = p.screen();
+    fake.server.fallback = apiError(422, "dictation_no_speech");
+    await a.start(); p.recorder.talk(20); await settle(10);
+    const held = gate(), remove = p.m.fs.remove;
+    p.m.fs.remove = async (uri) => { await held.promise; return remove(uri); };
+    void a.finish(false); await settle(20);
+    expect(a.state).toMatchObject({ phase: "idle", takes: [], notice: "no_speech" });
+    held.open(); p.m.fs.remove = remove; await settle(10);
+    expect(p.m.sessions()).toEqual([]);
+  });
+  it("H2: a recording she used is never offered again while its last save is still on its way, after a new start fails", async () => {
+    const p = phone(), { screen: a, fake } = p.screen();
+    await a.start(); p.recorder.talk(20); p.recorder.roll(); await settle(10);
+    const used = a.id, held = gate(), save = fake.ports.save;
+    // The next save reaches the index, but its answer reaches the screen only later: its forget can't be asked yet.
+    fake.ports.save = async (one) => { fake.ports.save = save; const kept = await save(one); await held.promise; return kept; };
+    p.recorder.talk(10); p.recorder.roll(); await settle(10);
+    void a.finish(false); await settle(20);
+    expect(a.state.phase).toBe("ready");
+    void a.delivered(); await settle(4);
+    p.recorder.failures.start = "start_failed";
+    await a.start();
+    expect(a.state.phase).toBe("idle");
+    expect((await recover(p.m.fs, p.a.audio, juniper, now)).offer).toBeNull();
+    held.open();
+    await settle(10);
+    expect(p.m.sessions()).not.toContain(`dictation/${used}.json`);
   });
 });

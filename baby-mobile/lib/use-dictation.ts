@@ -76,16 +76,23 @@ export function useDictation({ place, child, active, resolved, canDeliver, here,
     if (!next || !shown || !resolved || !consent || !idle || recovered.current === next || !fs || !audio) return;
     recovered.current = next;
     const allowed = () => controller.current === next && !!live.current.b.state.bootstrap?.profile.ai_consent && keeps();
+    // She tapped the mic before this came (or the phone couldn't read its index yet): nothing is offered or used up, and
+    // it's all tried again once she's done with that recording (or the app is next in front).
+    const free = () => next.state.phase === "idle" && !next.state.takes.length,
+      again = () => { if (recovered.current === next) recovered.current = null; };
     // Kept by this chat's last screen but not on disk yet (the phone refused the write): taken over from memory, and
-    // still owed if this screen can't take it.
-    void settling.then(() => { if (allowed()) adoptOwed(next, partUri); });
-    void settling.then(() => allowed() ? recover(fs, audio, next.binding) : undefined).then((found) => {
-      if (!found || !allowed()) return;
-      // The phone couldn't read its index (before its first unlock, say): nothing is offered, or deleted, until it can.
-      if (found.unreadable) { if (recovered.current === next) recovered.current = null; return; }
-      // She tapped the mic before it came: offered again once she's done with that recording.
-      if (found.offer && !next.adopt(found.offer, partUri) && recovered.current === next) recovered.current = null;
+    // still owed if this screen can't take it. Tried again only once this pass has answered: never two at once, or one
+    // cut-off warning would be told twice.
+    void settling.then(async () => {
+      if (!allowed()) return;
+      const owedLater = !free();
+      if (!owedLater) adoptOwed(next, partUri);
+      const found = await recover(fs, audio, next.binding);
+      if (!allowed()) return;
+      if (found.unreadable || !free()) return again();
+      if (found.offer) next.adopt(found.offer, partUri);
       if (found.lost) { next.notify("lost"); found.told?.forEach((id) => void forgetSession(fs, id).catch(() => undefined)); }
+      if (owedLater) { if (free()) adoptOwed(next, partUri); else again(); }
     }).catch(() => undefined);
   }, [made, shown, resolved, consent, front, idle]);
   // Permission withdrawn, here or on another phone: everything kept on the phone goes, and the wipe empties this screen

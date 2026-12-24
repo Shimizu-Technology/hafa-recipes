@@ -216,6 +216,94 @@ it("g, h: a kept recording found while she'd started a new one is offered once t
   await act(async () => { await settle(); });
   expect(d.state).toMatchObject({ phase: "stopped", stopReason: "recovered", cut: true, takes: [{ requestId: "r-juniper", gapAfter: true }] });
 });
+it("M3: a cut-off warning found while she's recording isn't used up where it can't show: it's shown once she's done", async () => {
+  const file = `${disk.fs.root}dictation/s-juniper.json`;
+  disk.files.set(file, JSON.stringify({ v: 3, id: "s-juniper", binding: binding("juniper"), started: Date.now(), lost: true, takes: [] }));
+  const held = gate(), list = disk.fs.list;
+  disk.fs.list = async (uri) => { await held.promise; return list(uri); };
+  await show({ ...juniper, active: true });
+  await act(async () => { void d.start(); await settle(); });
+  disk.fs.list = list; held.open();
+  await act(async () => { await settle(); });
+  expect(d.state.phase).toBe("recording");
+  expect(d.state.notice).toBeUndefined();
+  expect(disk.files.has(file)).toBe(true);
+  await act(async () => { d.discard(); await settle(); });
+  await act(async () => { await settle(); });
+  expect(d.state.notice).toBe("lost");
+});
+it("model seed 3118: a pass she was too busy for at the start isn't asked again until it answers, so a cut-off warning is told once", async () => {
+  const file = `${disk.fs.root}dictation/s-juniper.json`;
+  disk.files.set(file, JSON.stringify({ v: 3, id: "s-juniper", binding: binding("juniper"), started: Date.now(), lost: true, takes: [] }));
+  // She records in Kai's chat; the phone is slow to stop it as she goes back, and she taps the mic at once.
+  await show({ ...kai, active: true });
+  await act(async () => { await d.start(); });
+  recorder.talk(10);
+  const stopping = recorder.hold("stop"), held = gate(), list = disk.fs.list;
+  let passes = 0;
+  disk.fs.list = async (uri) => { if (uri.endsWith("dictation/")) passes++; await held.promise; return list(uri); };
+  await show({ ...juniper, active: true });
+  await act(async () => { void d.start(); await settle(); });
+  stopping.open();
+  await act(async () => { await settle(); });
+  expect(["starting", "recording"]).toContain(d.state.phase);
+  // She lets that one go while the phone is still reading its index: the pass under way is the only one.
+  await act(async () => { d.discard(); await settle(); });
+  await act(async () => { await settle(); });
+  expect(passes).toBe(1);
+  held.open();
+  await act(async () => { await settle(); });
+  await act(async () => { await settle(); });
+  expect(d.state.notice).toBe("lost");
+  // One pass reads the index three times (its sweep twice, then what it offers); a second pass would make it six.
+  expect(passes).toBe(3);
+  expect(disk.files.has(file)).toBe(false);
+});
+it("model seed 3118: a recording owed while she was busy is still taken over when she's idle by the time the pass answers", async () => {
+  await show({ ...juniper, active: true });
+  await act(async () => { await d.start(); });
+  recorder.talk(30);
+  await act(async () => { await settle(); });
+  disk.fs.write = async () => { throw new Error("locked"); };
+  await show({ ...kai, active: true });
+  await act(async () => { await d.start(); });
+  recorder.talk(10);
+  const stopping = recorder.hold("stop"), held = gate(), list = disk.fs.list;
+  disk.fs.list = async (uri) => { await held.promise; return list(uri); };
+  await show({ ...juniper, active: true });
+  await act(async () => { void d.start(); await settle(); });
+  stopping.open();
+  await act(async () => { await settle(); });
+  // She lets her new one go before the phone has read its index; the owed one is offered once it has.
+  await act(async () => { d.discard(); await settle(); });
+  await act(async () => { await settle(); });
+  disk.fs.list = list; held.open();
+  await act(async () => { await settle(); });
+  await act(async () => { await settle(); });
+  expect(d.state).toMatchObject({ phase: "stopped", takes: [{ seconds: 30 }] });
+});
+it("L4: a recording owed by the chat's last screen, found while she'd started a new one, is offered once that one is done", async () => {
+  // Juniper's recording, kept as she leaves while the phone refuses every write: owed, held in memory only.
+  await show({ ...juniper, active: true });
+  await act(async () => { await d.start(); });
+  recorder.talk(30);
+  await act(async () => { await settle(); });
+  disk.fs.write = async () => { throw new Error("locked"); };
+  await show({ ...kai, active: true });
+  // In Kai's chat she records; the phone is slow to stop it as she goes back, and she taps the mic at once.
+  await act(async () => { await d.start(); });
+  recorder.talk(10);
+  const stopping = recorder.hold("stop");
+  await show({ ...juniper, active: true });
+  await act(async () => { void d.start(); await settle(); });
+  stopping.open();
+  await act(async () => { await settle(); });
+  await act(async () => { await settle(); });
+  expect(["starting", "recording"]).toContain(d.state.phase);
+  await act(async () => { d.discard(); await settle(); });
+  await act(async () => { await settle(); });
+  expect(d.state).toMatchObject({ phase: "stopped", takes: [{ seconds: 30 }] });
+});
 it("h: a cut-off warning found as she changes chat waits for her in the chat it's about", async () => {
   disk.files.set(`${disk.fs.root}dictation/s-juniper.json`, JSON.stringify({ v: 3, id: "s-juniper", binding: binding("juniper"), started: Date.now(), lost: true, takes: [] }));
   const held = gate(), list = disk.fs.list;

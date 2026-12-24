@@ -187,6 +187,10 @@ describe("the recording bar", () => {
       finish.props.onPress(); expect(d.finish).toHaveBeenCalledWith(false);
       act(() => renderer?.unmount()); renderer = undefined;
     }
+    // L5: a stretch lost before any part was kept is a known gap too.
+    await show(fake({ phase: "recording", takes: [], lostSeconds: 12 }));
+    expect(target("Send now").props).toMatchObject({ disabled: true, accessibilityState: { disabled: true } });
+    act(() => renderer?.unmount()); renderer = undefined;
     // Nothing known missing: Send now is on.
     await show(fake({ phase: "stopped", stopReason: "interrupted", takes: [take] }));
     expect(target("Send now").props.disabled).toBeFalsy();

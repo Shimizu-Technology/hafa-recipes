@@ -680,8 +680,10 @@ describe("leaving the account or the screen", () => {
     expect(r.controller.state).toMatchObject({ phase: "stopped", stopReason: "recovered", cut: true });
     expect(r.controller.state.takes.map((take) => take.requestId)).toEqual(["r1", "r2"]);
     expect([...r.held.keys()].sort()).toEqual(["part-a.m4a", "part-b.m4a"]);
-    expect(r.saved.has("earlier")).toBe(false);
+    // The same recording, under its own session: written again in place, never copied (Neon H1).
+    expect(r.controller.id).toBe("earlier");
     expect(r.saved.size).toBe(1);
+    expect(r.saved.get("earlier")).not.toHaveProperty("recording");
     await r.controller.finish(false);
     // The same request IDs as before the app closed.
     expect(r.server.requests.map((request) => request.requestId)).toEqual(["r1", "r2"]);
@@ -1385,18 +1387,20 @@ describe("a screen closed while its save can't be written (the phone locked): th
     expect([...r.held.entries()]).toEqual(names.map((name) => [name, 1]));
     expect(owedSessions().size).toBe(0);
   });
-  it("walk seed 54: the next screen forgets the closed one's index once its own is written, however late, so no pass calls it cut off", async () => {
+  it("walk seed 54: the next screen writes the closed one's index again in place once it can, however late, so no pass calls it cut off", async () => {
     const { r, names } = await closedUnsaved();
     // What the start wrote, all a later launch would have to go on: a recording under way, nothing in it yet.
     expect(r.saved.get(r.controller.id)).toMatchObject({ recording: true });
     const next = new DictationController(r.ports, here);
     expect(adoptOwed(next, (name) => `file:///${name}`)).toBe(true); await settle();
-    // Still locked: the new one isn't written, so the old one stays.
-    expect(r.saved.has(r.controller.id)).toBe(true);
+    // The same recording goes on under its own session, live on the new screen: no pass touches it meanwhile.
+    expect(next.id).toBe(r.controller.id);
+    expect(r.saved.get(next.id)).toMatchObject({ recording: true });
     r.world.saveFails = false;
     await next.sync(); await settle();
     expect(r.saved.get(next.id)?.takes.map((take) => take.name)).toEqual(names);
-    expect(r.saved.has(r.controller.id)).toBe(false);
+    expect(r.saved.get(next.id)).not.toHaveProperty("recording");
+    expect(r.saved.size).toBe(1);
   });
   it("walk seed 54: discarded before either could be written, the closed one's index goes too", async () => {
     const { r } = await closedUnsaved();

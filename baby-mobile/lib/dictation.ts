@@ -433,7 +433,6 @@ export function forgetOwed(account?: string) {
 export function adoptOwed(next: DictationController, uri: (name: string) => string) {
   for (const screen of owed) if (screen !== next && sameBinding(screen.binding, next.binding)) {
     if (!next.adopt(screen.saved(), uri)) return false;
-    screen.replacing.forEach((id) => next.replacing.add(id));
     owed.delete(screen);
     screen.state.takes.forEach((take) => screen.releaseHeld(take.name));
     return true;
@@ -442,6 +441,12 @@ export function adoptOwed(next: DictationController, uri: (name: string) => stri
 }
 /** Screens not yet closed (closing included): each is live to a sweep, and a wipe empties every one. */
 const screens = new Set<DictationController>();
+/**
+ * Sessions of recordings discarded or delivered in this run, marked in the same step: never live, saved, offered or
+ * adopted again (lib/dictation-files.ts), and no recording uses one again (a new one gets a new session).
+ */
+const finished = new Set<string>();
+export const finishedSession = (id: string) => finished.has(id);
 /** The sessions of every screen still open: a sweep never marks one cut off or takes its parts. */
 export const openSessions = () => new Set([...screens].map((screen) => screen.id));
 /** The longest a start waits on the phone being let go (a closing screen, a wipe) before it says it couldn't start. */
@@ -462,7 +467,7 @@ export function wipeScreens(files: () => Promise<void>) {
   return done;
 }
 /** For tests: forget the line, the wait, the owner, the words and what's owed. */
-export function resetDictationLine() { line = Promise.resolve(); notBefore = 0; owner = null; released = null; handover = Promise.resolve(); words.clear(); owed.clear(); screens.clear(); }
+export function resetDictationLine() { line = Promise.resolve(); notBefore = 0; owner = null; released = null; handover = Promise.resolve(); words.clear(); owed.clear(); screens.clear(); finished.clear(); }
 
 const noSpeech = (error: unknown) => error instanceof ApiError && error.code === "dictation_no_speech";
 /** The API used this request ID for other audio (#1364: 409 `dictation_request_conflict`). */
@@ -525,11 +530,6 @@ export class DictationController {
   /** A stretch was lost before any part was kept: the next part kept is marked as coming after a gap. */
   private gapNext = false;
   private disk: Promise<unknown> = Promise.resolve();
-  /**
-   * Sessions this screen took over whose index is still on disk: each goes once this one's is written, or with it. Till
-   * then a launch after iOS ends the app still has them, and the parts named for them, to go on.
-   */
-  readonly replacing = new Set<string>();
   /** The last save didn't reach the disk (the phone was locked before its first unlock, say): it's tried again. */
   private unsaved = false;
   private unlisten: () => void;
@@ -599,15 +599,8 @@ export class DictationController {
     }).catch(() => false).then((kept) => {
       // Only a save of this recording that didn't happen is owed; one skipped because it's over isn't.
       if (recording === this.recording) this.unsaved = !kept && this.ports.current();
-      // What it replaced goes only once this recording is on disk: never on a save of one before it (a wipe since).
-      if (kept && recording === this.recording) this.forgetReplaced();
       return kept;
     });
-  }
-  private forgetReplaced() {
-    const ids = [...this.replacing];
-    this.replacing.clear();
-    if (ids.length) void this.queued(async () => { for (const id of ids) await this.ports.forget(id); }).catch(() => undefined);
   }
   /**
    * New parts in, by name. The recording under way is ordered by the module's sequence; everything before it keeps its
@@ -644,8 +637,8 @@ export class DictationController {
   private async begin() {
     // A new recording always starts from nothing, as a new session: a part some earlier recording left behind (one a
     // discard couldn't delete yet) is named for that session, so it can never join this one. Continue keeps its parts,
-    // its marks, its clock and its session. What the earlier one still had to forget was named when it was asked.
-    if (!this.state.takes.length) { this.reset(); this.id = this.ports.uuid(); }
+    // its marks, its clock and its session. The session it replaces is over (`renew`).
+    if (!this.state.takes.length) { this.reset(); this.renew(this.ports.uuid()); }
     const epoch = ++this.epoch, previous = this.state;
     this.set({ phase: "starting", notice: undefined, failure: undefined, stopReason: undefined, pauseReason: undefined, cut: undefined, sendAfter: false, text: undefined, partial: undefined });
     // The mic goes back, whatever happened meanwhile; only a start still its own says why.
@@ -934,21 +927,22 @@ export class DictationController {
     this.set({ phase: "failed", failure, sending: undefined });
     this.ports.announce(failureCopy[failure]);
   }
-  /** No words to add. If the phone lost what she said, that's what she's told (it was said as it happened), never "no words". */
-  private async nothing(epoch: number) {
+  /**
+   * No words to add. If the phone lost what she said, that's what she's told (it was said as it happened), never "no
+   * words". Over at once, as a delivery is: the screen never waits on the disk to say so.
+   */
+  private async nothing() {
     const { takes, lostSeconds } = this.state;
+    if (lostSeconds) this.reset({ notice: "unsaved", lostSeconds });
+    else { this.reset({ notice: "no_speech" }); this.ports.announce(noticeCopy.no_speech); }
     await this.clear(takes);
-    if (!this.alive(epoch)) return;
-    if (lostSeconds) return this.reset({ notice: "unsaved", lostSeconds });
-    this.reset({ notice: "no_speech" });
-    this.ports.announce(noticeCopy.no_speech);
   }
 
   private async transcribe() {
     const epoch = this.epoch, takes = this.state.takes;
     // She acted: early sends held back after a consent or limit failure may go again.
     this.halted = undefined;
-    if (!takes.length) return this.nothing(epoch);
+    if (!takes.length) return this.nothing();
     if (!this.ports.consented()) return this.fail("consent");
     if (!this.ports.online() && takes.some((take) => take.text === undefined && !take.unusable)) return this.fail("offline");
     const abort = this.upload = new AbortController();
@@ -995,7 +989,7 @@ export class DictationController {
     }
     this.upload = undefined;
     const text = assemble(this.state.takes), unusable = this.state.takes.find((take) => take.unusable)?.unusable, missing = incomplete(this.state.takes);
-    if (!text) return unusable ? this.fail(unusable) : this.nothing(epoch);
+    if (!text) return unusable ? this.fail(unusable) : this.nothing();
     // Send now only ever sends every word: with anything missing, she reads it first.
     this.set({ phase: "ready", text, partial: missing, sendAfter: this.state.sendAfter && !missing, sending: undefined });
   }
@@ -1050,13 +1044,22 @@ export class DictationController {
     this.ports.announce("Recording discarded.");
   }
   /**
-   * A recording's files and saved index go: the index first, in the save queue, so no save of it can follow. What it
-   * forgets (its session, what it replaced) is taken as it's called.
+   * This screen goes on under `id`: the session it had is finished, and forgotten after anything still queued for it,
+   * unless a discard or delivery has already done that (a recording stopped before anything was kept never got to).
+   */
+  private renew(id: string) {
+    const was = this.id;
+    this.id = id;
+    if (!finished.has(was)) void this.clear([], was);
+  }
+  /**
+   * A recording's files and saved index go. Its session is finished at once, as this is called: from here nothing saves,
+   * offers or adopts it, whatever is still queued for it (lib/dictation-files.ts).
    */
   private async clear(takes: Take[], id = this.id) {
+    finished.add(id);
     takes.forEach((take) => { this.ports.release(take.name); words.delete(take.requestId); });
     const forgetting = this.queued(() => this.ports.forget(id)).catch(() => undefined);
-    this.forgetReplaced();
     if (takes.length) await this.ports.recorder.remove(takes.map((take) => take.name)).catch(() => undefined);
     await forgetting;
   }
@@ -1132,11 +1135,12 @@ export class DictationController {
   /**
    * A recording kept for this chat from before (the app was closed, or she was elsewhere), offered only with AI
    * permission on now. Words already back in this run of the app go straight to the box, never sent; otherwise it's
-   * offered as if just stopped. Its old index goes only once this one is on disk.
+   * offered as if just stopped. It goes on as the same recording, under its own session (written again in place, so a
+   * crash never leaves two copies or none), never under one this screen had for another.
    */
   adopt(saved: SavedSession, uri: (name: string) => string) {
     if (this.disposed || this.state.phase !== "idle" || this.state.takes.length || !saved.takes.length || !sameBinding(this.binding, saved.binding)
-      || !this.ports.consented()) return false;
+      || !this.ports.consented() || finished.has(saved.id)) return false;
     const takes: Take[] = [...saved.takes].sort((a, b) => a.index - b.index).map((take, index) => ({
       ...take, index, uri: uri(take.name), ...(words.has(take.requestId) ? { text: words.get(take.requestId) } : {}),
     }));
@@ -1145,12 +1149,12 @@ export class DictationController {
     const cut = !!(saved.lost || saved.recording);
     if (cut) takes[takes.length - 1] = { ...takes[takes.length - 1], gapAfter: true };
     this.reset();
+    if (saved.id !== this.id) this.renew(saved.id);
     takes.forEach((take) => this.ports.hold(take.name));
     this.started = saved.started;
     const text = takes.every((take) => take.text !== undefined) ? assemble(takes) : "";
     if (text) this.replace({ ...idleState, phase: "ready", takes, text, ...(incomplete(takes) ? { partial: true } : {}) });
     else this.replace({ ...idleState, phase: "stopped", stopReason: "recovered", takes, ...(cut ? { cut: true } : {}) });
-    if (saved.id !== this.id) this.replacing.add(saved.id);
     void this.persist().catch(() => undefined);
     return true;
   }
