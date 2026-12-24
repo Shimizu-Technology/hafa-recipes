@@ -2635,7 +2635,8 @@ async def test_general_teething_question_publishes_grounded_answer_with_only_cit
     response = await ask(baby_api, "Tell me about teething")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["message"] == draft and body["help"] is None and body["citations"] == []
+    # The same words, the first sentence as its own paragraph.
+    assert body["message"] == draft.replace("[S2]. ", "[S2].\n\n") and body["help"] is None and body["citations"] == []
     assert [source["url"] for source in body["sources"]] == [aap, medline]
     assert len(stub.checks) == 2
 
