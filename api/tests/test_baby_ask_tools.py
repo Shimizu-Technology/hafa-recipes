@@ -1107,7 +1107,7 @@ async def test_a_siblings_record_from_any_read_stops_the_list(baby_api, stub):  
         rows = list(await db.scalars(select(BabyRecord).where(BabyRecord.child_id == UUID(rowan))))
         tools = SimpleNamespace(zone=GUAM, citable={}, displays={}, logged={}, notes={}, feeding_details={}, read_texts=[],
                                 tracked={"records": {}}, read_children={juniper})
-        await ask_tools.entries(tools, db, rows[0].user_id, rows)
+        await ask_tools.entries(tools, db, rows[0].app_user_id, rows)
     assert tools.read_children == {juniper, rowan}
 
 
