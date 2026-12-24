@@ -71,7 +71,7 @@ DOCTOR = re.compile(r"\b(?:doctor|dr|pa?ediatrician)\b", re.I)  # One person, ho
 ADVICE = re.compile(r"\b(?:call|calling|contact|ask|see|go|tell|phone|reach out)\b|\bif (?:you['’]re|you are) (?:worried|concerned)\b",
                     re.I)
 # Words that don't change what a care sentence asks for; every other one ("not", "right", "blue", "100.4") has to match.
-SMALL_WORDS = {"a", "an", "the", "is", "are", "was", "were", "re"}
+SMALL_WORDS = {"a", "an", "the"}
 REF = re.compile(r"\[(S[0-9]+)\]")
 # Markup, or a mark drawn over a letter, left once a note is cleaned: it could join or split words after the checks read them, so the list declines.
 MARKUP = re.compile(r"[`*_\u0300-\u036f\u2800\ue200-\ue2ff]")
@@ -445,7 +445,7 @@ def no_asides(text):
 
 def care_words(sentence):
     """What a care sentence says: its words in order but the small ones, any word for her doctor as one."""
-    text = DOCTOR.sub("doctor", REF.sub("", sentence)).lower().replace("’", "'").replace("n't", " not").replace("'re", " re")
+    text = DOCTOR.sub("doctor", REF.sub("", sentence)).lower().replace("’", "'").replace("n't", " not").replace("'re", " are")
     return tuple(word for word in re.findall(r"[^\W_]+(?:[.'][^\W_]+)*", text) if word not in SMALL_WORDS)
 
 

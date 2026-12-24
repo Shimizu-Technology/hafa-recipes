@@ -1123,6 +1123,7 @@ def test_a_sentence_that_sends_her_to_care_is_never_lost(sentence):
     ("If she seems unwell, call her doctor right away.", "If she seems unwell, call her doctor.", True),
     ("Call her doctor if her temperature is over 100.4.", "Call her doctor if her temperature is over 101.4.", True),
     ("Go to the ER, not urgent care, if she worsens.", "Go to urgent care, not the ER, if she worsens.", True),
+    ("Call 911 if she is not breathing.", "Call 911 if she was not breathing.", True),
     ("Call her doctor if she is bleeding.", "Call your doctor if you are bleeding.", True),
     ("Don't wait to call her doctor.", "Wait to call her doctor.", True),
     ("Call 911 if she is not breathing but moving.", "Call 911 if she is breathing but not moving.", True),
