@@ -36,7 +36,7 @@ THEN = re.compile(r"^Then\b")  # A next step joins one step before it, so a list
 # "These are just the entries in the app, so ...": it speaks of all the logs, which the app's lines now are. Nothing
 # looser: "They're logged as green" and "Those are the entries where you noted mucus" speak of the sentence before.
 ABOUT_THE_LOGS = re.compile(r"^(?:(?:These|Those|They)(?:['’]re| are)|(?:This|That|It)(?:['’]s| is)) (?:just|only) (?:the "
-                            r"(?:entries|logs?)|what(?:['’]s| is| was) logged)(?: (?:in|from) the app)?(?:[,.!]|$)")
+                            r"(?:entries|logs?)|what(?:['’]s| is| was) logged)(?: (?:in|from) the app)?(?:, so\b|[.!]|$)")
 
 # A model sentence is left out only when all of it reads as plain facts about the listed day, each equal to the
 # app's own total. Anything else in it, a word, a number word, a range, a date or a bare hour, keeps it.
@@ -101,6 +101,7 @@ WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 NOT_IN_RANGE = r"(?<![0-9.,])(?<![0-9][-–—])(?<![0-9] [-–—])(?<![0-9][-–—] )(?<![0-9] [-–—] )(?<![0-9] (?:to|or) )(?<![0-9] and )"
 DECIMAL_MINUTES = re.compile(NOT_IN_RANGE + r"([0-9]+\.[0-9]+) ?(?:minutes?|mins?)\b", re.I)
 DECIMAL_HOURS = re.compile(NOT_IN_RANGE + r"([0-9]+\.[0-9]+) ?(?:hours?|hrs?)\b", re.I)
+HEDGED_TWICE = re.compile(r"\b((?:about|around|approximately|roughly) )(about (?=[0-9])|(?=under 1 minute\b))", re.I)
 MILLILITERS = re.compile(r"(?<=[0-9]) ?(?:milliliters?|millilitres?|mls?)\b", re.I)
 OUNCES = re.compile(r"(?<=[0-9]) ?(?:ounces?|ozs)\b", re.I)
 # An emoji with a space or an end on one side: left out. One inside a word ("5🍼mg") stays, never joining its sides.
@@ -336,6 +337,7 @@ def human_numbers(text):
 
     text = DECIMAL_MINUTES.sub(spoken, text)
     text = DECIMAL_HOURS.sub(lambda match: minutes(float(match[1]) * 60) or match[0], text)
+    text = HEDGED_TWICE.sub(lambda match: match[1] if match[2] == "about " else "", text)  # "about about 12 minutes".
     return OUNCES.sub(" oz", MILLILITERS.sub(" mL", text))
 
 
@@ -554,7 +556,7 @@ def facts(unit, read, known=None):
     words = tokens(unit)
     words = words[:-1] if words[-1:] in (["."], ["!"]) else words
     verb = VERB_COUNTS.get(words[0]) if words[1:2] == [":"] and words[0] in ("feeds", "diapers", "sleep", "spit-up") else None
-    at, found, timed, said = 2 if verb else 0, [], None, None
+    at, found, said = 2 if verb else 0, [], None
 
     while at < len(words):
         if end := longest(words, at, known["stops"]):
@@ -579,6 +581,7 @@ def facts(unit, read, known=None):
         elif got := quantity(words, at):
             at, kind, value = got
             before = found[-1][1] if found else verb
+            timed = found[-1][1] if found and found[-1][0] in COUNTS and found[-1][1] in TIMED else None
             end = longest(words, at, SPAN_INDEX)  # "38 minutes nursing", "2 hours of sleep".
             measure, at = (SPAN_WORDS[tuple(words[at:end])], end) if end else (None, at)
             bound = None
@@ -587,7 +590,7 @@ def facts(unit, read, known=None):
                     return None
                 found.append(("count", bound[1], int(words[at + 1])))  # "140 mL in 3 bottles": the count is a fact too.
                 at = bound[0]
-            # A duration's total: its own words, its count, the verb or label, or the count before it.
+            # A duration's total: its own words, its count, the verb or label, or the count right before it.
             key = ("feeding", "bottle") if kind == "amount" else (
                 SPANS.get(measure) or (bound and SPANS.get(bound[1][0])) or (verb and SPANS.get(verb[0])) or (timed and SPANS[timed[0]]))
             if not key or bound and bound[1] not in (BOTTLES if kind == "amount" else TIMED):
@@ -602,7 +605,7 @@ def facts(unit, read, known=None):
                 words[at + 1:at + 2] in (["times"], ["time"]) and verb and (at + 2, verb, said == "fed"))):
             end, key, bare = got
             found.append(("count" if bare else "tally", key, int(words[at])))
-            timed, verb = key if key in TIMED else None, None  # What follows is about this count, not the verb before it.
+            verb = None  # What follows is about this count, not the verb before it.
             at = longest(words, end, ATTACHED_INDEX) or end
             if at != end:  # "5 bottles totaling 420 mL", "3 nursing sessions totaling about 12 minutes".
                 attached = quantity(words, at)

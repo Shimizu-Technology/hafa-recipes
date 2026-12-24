@@ -703,6 +703,18 @@ def test_kept_model_words_read_numbers_as_people_say_them():
     assert "she nursed for about 12 minutes before the bottle." in message and "11.8" not in message
 
 
+@pytest.mark.parametrize(("text", "said"), [
+    ("She nursed for about 12.4 minutes.", "She nursed for about 12 minutes."),
+    ("Around 12.4 minutes.", "Around 12 minutes."),
+    ("She fell asleep after about 0.4 minutes.", "She fell asleep after under 1 minute."),
+    ("Her nap was about 1.33 hours.", "Her nap was about 1 hour 20 minutes."),
+    ("She was awake about 2 hours.", "She was awake about 2 hours."),
+    ("It was about under 5 minutes.", "It was about under 5 minutes."),
+])
+def test_a_rounded_number_is_hedged_once(text, said):
+    assert ask_layout.human_numbers(text) == said
+
+
 def test_a_grouped_number_is_left_as_written():
     assert ask_layout.human_numbers("She slept 1,234.5 minutes, or 20.6 hours.") == (
         "She slept 1,234.5 minutes, or 20 hours 36 minutes.")
@@ -1867,6 +1879,8 @@ WHOLE = [
     # Logged, but about the sentence before, not all the logs.
     ("She had 2 spit-ups. They're logged as green and forceful. Please call her doctor.", "24h"),
     ("She had 2 spit-ups. It's logged with streaks of blood.", "24h"),
+    ("She had 2 spit-ups. They're just the entries, and one had streaks of blood.", "24h"),
+    ("She had 2 spit-ups. Those are only the logs, which showed green mucus.", "24h"),
     ("She had 7 diapers. Those are the entries where you noted green mucus.", "24h"),
     ("She had 7 diapers. These are only the entries in the app where you noted green mucus.", "24h"),
     # Another day first: nothing is removed at all.
@@ -1941,6 +1955,10 @@ def test_what_is_published_is_a_tail_of_the_models_units_and_only_true_repeats_g
     ("She had 5 feeds and spit up.", "today_mixed_breast_latest", False),
     ("She spit up 420 mL.", "24h", False), ("She had 2 spit-ups, 420 mL.", "24h", False), ("She nursed 420 mL.", "24h", False),
     ("She had 3 breastfeeds and spit up 38 minutes.", "24h", False),
+    # A length alone belongs only to the count right before it.
+    ("She had 3 breastfeeds and is asleep since 1:40 PM, 38 minutes.", "24h", False),
+    ("She had 3 breastfeeds, 10 hours 12 minutes of sleep, 38 minutes.", "24h", False),
+    ("She had 3 breastfeeds, 38 minutes.", "24h", True),
     ("She nursed for 38 minutes and had 2 spit-ups, 38 minutes.", "24h", False),
     ("She had 3 breastfeeds, 420 mL.", "24h", False), ("She had 7 diapers, 420 mL.", "24h", False),
     ("- **Diapers**: 420 mL.", "24h", False), ("She had 9 feeds, 420 mL.", "24h", True), ("She fed 420 mL.", "24h", True),
