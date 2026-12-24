@@ -1226,6 +1226,17 @@ def test_an_answer_with_nothing_but_the_caveat_keeps_nothing():
     assert ask_layout.kept_sentences(CAVEAT, ["She slept well."], "Juniper") == []  # Review: this raised.
 
 
+@pytest.mark.parametrize("said", [  # As the real model wrote them.
+    "No sleep was logged, so I can’t tell from the app what was going on beyond those entries.",
+    "The day before, March 2, she had 9 logged breastfeeds; those were recorded by duration (168.25 minutes), not milk "
+    "volume, so I can’t compare how much she ate between the two days.",
+    "Yesterday also included 5 diaper changes and 1 spit-up; the app logged no sleep for either day.",
+    "The app’s totals don’t say whether anything was off; they may be incomplete.",
+])
+def test_what_the_logs_cant_say_is_a_plain_statement(said):
+    assert ask_layout.kept_sentences(said, [], "Juniper") == []
+
+
 def test_advice_to_talk_to_her_office_is_kept():
     advice = "If she has a fever, talk to her office."  # Review: plain, but with no care word, so it was dropped.
     assert ask_layout.kept_sentences(f"Juniper had 8 bottles yesterday. {advice}", [], "Juniper") == [advice]

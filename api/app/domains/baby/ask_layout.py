@@ -59,7 +59,7 @@ NOTE_LIMIT, NOTE_CHARS = 8, 400
 # a warning always has some other word: "wake", "upright", "shouldn't", "low", "avoid", "fewer than".
 LOG_WORDS = frozenset("""
     a an the and or but with of in on at from to for by as so over between during after afterward afterwards before through
-    across into plus also along both all each because since while where what how here
+    across into plus also along both either all each because since while where what how here
     she her he his they their i you your there it its this that those these which another other some most any
     is are was were had has have been did does them looked seemed seeming seems so far still yet
     yesterday today tonight overnight morning afternoon evening night noon midnight day days date last previous earlier later
@@ -86,7 +86,8 @@ LIMITS = re.compile(r"\b(?:(?:ca|could|do|does|did)(?:n['’]t|nnot| not) (?:tel
                     r"(?:are|is)(?:n['’]t| not) (?:directly )?comparable\b|whether she ate less\b|(?:logs?|entries|records|totals) alone\b|"
                     r"notes worth (?:flagging|noting|checking in on)(?= ?:)|(?:stand|stood|stands) out\b|you can see in the app|"
                     r"may (?:be incomplete|not (?:capture|include|tell|show) (?:everything|the (?:whole|full) (?:story|day)))\b|(?:only|just) (?:the|what|logged)\b|"
-                    r"how much she ate\b|no (?:logged )?(?:spit-ups? or )?vomiting\b)", re.I)
+                    r"how much she ate\b|not (?:by )?(?:milk|bottle) volume\b|what (?:else )?(?:was going on|happened) beyond (?:those|these) (?:entries|logs)\b|"
+                    r"no (?:logged )?(?:spit-ups? or )?vomiting\b)", re.I)
 # The log words that are also things to do: "feed her every 2 hours".
 TO_DO = re.compile(r"\b(?:feed|change|log|record|count|note|pump|start) "
                    r"(?:her|him|it|them|each|every|all|any|both|the|your|at least|only|another|one|\d)\b", re.I)
@@ -113,7 +114,7 @@ REACH = r"(?i:call|contact|check(?: in)? with|reach out to|talk to)"
 ENOUGH = r"(?:you can |(?i:it|that)['’]s (?:a )?(?:good )?reason enough to |please )?"
 CONDITION = frozenset("if you're you are mean worried concerned she she's he he's is has a fever seems seem looks feels unwell sick ill not feeding "
                       "eating well currently anything something off wrong or and about her the spit up diapers sleep discomfort".split())
-CANT_TELL = (r"(?:I|(?:The|These|Those) (?:app(?:['’]s)? )?(?:logs?|records|notes|totals)(?: alone)?) (?:can['’]t|cannot) (?:tell|determine|show|say|confirm) "
+CANT_TELL = (r"(?:I|(?:The|These|Those) (?:app(?:['’]s)? )?(?:logs?|entries|records|notes|totals)(?: alone)?) (?:can['’]t|cannot) (?:tell|determine|show|say|confirm) "
              r"(?:from (?:the|these) logs? (?:alone )?)?(?:whether|if) (?:anything|something) was (?:medically )?(?:off|wrong); ")
 ADVISED = re.compile(rf"(?:{CANT_TELL})?(?:[Ii]f ([^;.]*), {ENOUGH}{REACH} {HER_DOCTOR}(?: for advice| today| promptly)?|"
                      rf"(?:Please )?{REACH} {HER_DOCTOR} if ([^;.]*))\.")
