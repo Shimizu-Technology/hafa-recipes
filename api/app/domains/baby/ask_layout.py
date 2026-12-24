@@ -8,9 +8,16 @@ import math
 import re
 from datetime import date, datetime, timedelta
 
-from app.domains.baby.ask_format import CAVEAT, LABELS, canonicalize_rich_draft, parse_rich_answer
+from app.domains.baby.ask_format import (
+    CAVEAT,
+    LABELS,
+    STEP_LABEL,
+    canonicalize_rich_draft,
+    parse_rich_answer,
+)
 
 CARE_KINDS = ("feeding", "diaper", "sleep", "spit_up")
+LAST_24H = "24h"  # summary_day for care_stats' rolling 24 hours.
 OZ_TO_ML = 30  # As the app converts.
 LABEL_MARKUP = re.compile(r"\*\*(" + "|".join(LABELS) + r")\*\*: ")
 
@@ -26,21 +33,25 @@ CONTINUES = re.compile(
 )
 CONDITION_ONLY = re.compile(r"^(?:If|When|Whenever|Unless|Should|In case)\b[^,]*$")
 
-# A model sentence repeating a day's logged facts, which the app lists itself. Advice or a note stays.
-CARE_WORDS = re.compile(
-    r"\b(?:feeds?|fed|feedings?|bottles?|breast\w*|nurs\w*|formula|milk|diapers?|napp(?:y|ies)|pee|poo\w*|wet|dirty|"
-    r"spit[- ]?ups?|vomit\w*|sleeps?|slept|naps?|asleep|ml|milliliters?|millilitres?|oz|ounces?)\b", re.I,
-)
-COUNTS = re.compile(
-    r"\d|\b(?:no|none|nothing|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
-    r"several|logged|recorded)\b", re.I,
-)
-KEEPS = re.compile(
-    r"\b(?:if|when|unless|call|contact|doctor|pediatrician|clinician|nurse|midwife|seek|911|emergency|urgent|"
-    r"should|notes?|noted|wrote|said|says|seemed|worr\w*|concern\w*|signs?|because|try|consider)\b", re.I,
-)
+# A model sentence the app's lines already say: every word plain counting language. One other word keeps it.
+COUNTING = frozenset("""
+she her he him his they them their baby had has have was were is are logged recorded totaling totalling totaled total including
+included and also too or with no none nothing zero in all of for at on the a an so far today yesterday about under over since
+longest stretch across there to added adding up came app log logs entries entry shows
+feed feeds feeding feedings fed bottle bottles breastfeed breastfeeds breastfeeding nursing nursed session sessions
+diaper diapers nappy nappies change changes spit-up spit-ups vomit vomits sleep sleeps slept nap naps asleep still now
+formula milk breast breast-milk breastmilk pee pees poo poos poop poops wee wet dirty dry both left right side sides
+ml oz milliliter milliliters millilitre millilitres ounce ounces minute minutes min mins hour hours hr hrs am pm
+january february march april may june july august september october november december
+monday tuesday wednesday thursday friday saturday sunday
+one two three four five six seven eight nine ten eleven twelve
+""".split())
+WORDS = re.compile(r"[0-9][0-9.,:]*(?:st|nd|rd|th)?|[^\W\d_]+(?:[-'’][^\W\d_]+)*")
+NUMBER = re.compile(r"[0-9][0-9.,:]*(?:st|nd|rd|th)?")
+# "That's a reason to call her doctor" keeps the sentence it points back to.
 POINTS_BACK = re.compile(r"^(?:This|That|These|Those|It|They|Which)\b")
-WARNS = re.compile(r"\b(?:call|contact|doctor|pediatrician|seek|911|emergency|urgent|signs?|worr\w*|concern\w*)\b", re.I)
+# Advice: never the answer's lead, and it keeps a count it points back to.
+ADVICE = re.compile(r"\b(?:if|when|unless|call|contact|doctor|pediatrician|seek|911|emergency|urgent|should)\b", re.I)
 
 # The numbers a person writes, as the app writes them.
 DECIMAL_MINUTES = re.compile(r"\b([0-9]+\.[0-9]+) ?(?:minutes?|mins?)\b", re.I)
@@ -49,17 +60,19 @@ MILLILITERS = re.compile(r"(?<=[0-9]) ?(?:milliliters?|millilitres?|mls?)\b", re
 OUNCES = re.compile(r"(?<=[0-9]) ?(?:ounces?|ozs)\b", re.I)
 EMOJI = re.compile(r"[\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff]")
 
-# Questions answered as they are today: one fact, more than one day, or how much to give.
-ONE_FACT = re.compile(r"\b(?:how (?:many|much|long|often)|what time|when (?:did|was|is)|last|latest|first|weeks?|"
-                      r"months?|days)\b", re.I)
+# Questions answered as they are today: one fact or time, a span of days, or how much to give.
+# "The last 24 hours", "the last day" and "last night" are summaries; "when was the last feed" is one fact.
+ONE_FACT = re.compile(r"\b(?:how (?:many|much|long|often)|what times?|when|last(?! (?:24 hours|twenty-four hours|day|night)\b)|latest|"
+                      r"first|weeks?|months?|days)\b", re.I)
 GIVING = re.compile(r"\b(?:give|giving|feed (?:her|him|them)|take|taking|offer|dose\w*|dosage|should)\b", re.I)
 
 
 def remember_day(tools, *, child, name, day, today, totals, sleeping, kinds, latest):
-    """What day_log read for one child, kept on the server for listing that day. None of it is the model's."""
+    """What day_log (a date) or care_stats (LAST_24H) read for one child, kept for listing it. None is the model's."""
     tools.days = getattr(tools, "days", [])
     tools.days.append({
-        "child": child, "name": name, "date": day.isoformat(), "today": today.isoformat(), "totals": totals,
+        "child": child, "name": name, "date": day if day == LAST_24H else day.isoformat(), "today": today.isoformat(),
+        "totals": totals,
         "sleeping": sleeping, "kinds": kinds, "latest": latest, "read": "day_log",
     })
 
@@ -85,7 +98,7 @@ def named_day(tools, summary_day):
     if not isinstance(summary_day, str):
         return None
     try:
-        day = date.fromisoformat(summary_day).isoformat()
+        day = summary_day if summary_day == LAST_24H else date.fromisoformat(summary_day).isoformat()
     except ValueError:
         return None
     reads = [read for read in getattr(tools, "days", ()) if read["date"] == day]
@@ -236,6 +249,7 @@ def day_lines(read):
     """The day as logged, one labeled line per kind. A kind this family never logs is left out."""
     totals, kinds = read["totals"], read["kinds"]
     today = read["date"] == read["today"]
+    ongoing = today or read["date"] == LAST_24H  # A sleep with no end is still going.
 
     def shows(kind):
         return kinds is None or kind in kinds
@@ -244,14 +258,17 @@ def day_lines(read):
         ("Feeds", feeds_line(totals.get("feeding", {}), shows("feeding"))),
         ("Diapers", diapers_line(totals.get("diapers", {}), shows("diaper"))),
         ("Spit-up", spit_up_line(totals.get("spit_ups"))),
-        ("Sleep", sleep_line(totals.get("sleep", {}), read["sleeping"], today, shows("sleep"))),
+        ("Sleep", sleep_line(totals.get("sleep", {}), read["sleeping"], ongoing, shows("sleep"))),
         ("Latest", latest_line(read["latest"]) if today else None),
     ]
     return [(label, text) for label, text in lines if text]
 
 
 def day_lead(read):
-    name, day = read["name"], date.fromisoformat(read["date"])
+    name = read["name"]
+    if read["date"] == LAST_24H:
+        return f"Here are {name}'s last 24 hours."
+    day = date.fromisoformat(read["date"])
     if read["date"] == read["today"]:
         return f"Here's {name}'s day so far today."
     yesterday = date.fromisoformat(read["today"]) - timedelta(days=1)
@@ -318,18 +335,30 @@ def split_rows(text):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
-def without_repeats(text):
-    """The model's text without the sentences that restate the logged facts, and whether its first one stayed."""
+def only_counts(unit, read):
+    """Whether every word is plain counting language, the child's name or a number: what the app's lines say."""
+    known = COUNTING | set(read["name"].lower().split())
+    if read["latest"] and read["date"] == read["today"]:
+        known |= {"latest", "last"}  # Today's lines have the latest feed.
+    if read["date"] == LAST_24H:
+        known |= {"last", "past"}  # "In the last 24 hours" is the lead's own range.
+    text = re.sub(r"\[S[0-9]+\]", " ", LABEL_MARKUP.sub(r"\1: ", STEP_LABEL.sub("", unit.removeprefix("- ")))).lower()
+    text = re.sub(r"\bspit (?=ups?\b)", "spit-", re.sub(r"\b([ap])\.m\.?", r"\1m", text))
+    words = [re.sub(r"['’]s$", "", word) for word in WORDS.findall(text)]
+    return bool(words) and all(word in known or NUMBER.fullmatch(word) for word in words)
+
+
+def without_repeats(text, read):
+    """The model's text without the sentences that only restate the logged counts, and whether its first one stayed."""
     units = []
     for row in text.split("\n"):
         if row.startswith("- "):
             units.append(row)
         elif row:
             units.extend(sentence for sentence in sentences(row) if not is_caveat(sentence))
-    dropped = [bool(CARE_WORDS.search(unit) and COUNTS.search(unit) and not KEEPS.search(unit)) for unit in units]
+    dropped = [only_counts(unit, read) for unit in units]
     for index, unit in enumerate(units):
-        # "That's a reason to call her doctor" keeps what it points back to.
-        if index and dropped[index - 1] and not dropped[index] and POINTS_BACK.match(unit) and WARNS.search(unit):
+        if index and dropped[index - 1] and not dropped[index] and POINTS_BACK.match(unit) and ADVICE.search(unit):
             dropped[index - 1] = False
     kept = [unit for unit, gone in zip(units, dropped, strict=True) if not gone]
     return kept, bool(units) and not dropped[0]
@@ -351,9 +380,9 @@ def joined(rows):
 
 def day_answer(read, text, refs):
     """(plain, rich or None, the model's words in it): a lead, the app's lines, the model's other words, the caveat."""
-    kept, led = without_repeats(text)
+    kept, led = without_repeats(human_numbers(text), read)
     lead = day_lead(read)
-    if led and not kept[0].startswith("- ") and not KEEPS.search(kept[0]) and len(kept[0]) <= 160:
+    if led and not kept[0].startswith("- ") and not ADVICE.search(kept[0]) and len(kept[0]) <= 160:
         lead, kept = kept[0], kept[1:]
     rest = []
     for unit in kept:

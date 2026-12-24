@@ -95,6 +95,18 @@ class WorldTools:
             self.forced_tools = ["research_trusted"] if must_research_first(self.question) else []
         return tool_fields(may_use_tools, self.forced_tools, permissions_for(self.question))
 
+    def _remember(self, child_id, day, totals, sleeping):
+        """As day_log and care_stats("24h") do: what the app counted, kept for listing it if the model names it."""
+        from datetime import date
+
+        from app.domains.baby.ask_layout import CARE_KINDS, LAST_24H, remember_day
+
+        child = next((item for item in self.actor["children"] if item.get("id") == child_id), None)
+        if child and totals and self.today:
+            remember_day(self, child=child["id"], name=child["name"], day=day if day == LAST_24H else date.fromisoformat(day),
+                         today=date.fromisoformat(self.today), totals=totals, sleeping=sleeping, kinds=set(CARE_KINDS),
+                         latest=None)
+
     def _entries(self, rows):
         for row in rows:
             self.citable[row["id"]] = row
@@ -132,21 +144,15 @@ class WorldTools:
         if name == "day_log":
             day = actor["days"].get(arguments.get("date"), {"date": arguments.get("date"), "entries": [], "all_entries_shown": True})
             self._entries(day["entries"])
-            child = next((item for item in actor["children"] if item.get("id") == day.get("child_id")), None)
-            if child and day.get("totals") and self.today:
-                # As day_log does: what the app counted, kept for listing the day if the model names it.
-                from datetime import date
-
-                from app.domains.baby.ask_layout import CARE_KINDS, remember_day
-
-                remember_day(self, child=child["id"], name=child["name"], day=date.fromisoformat(day["date"]),
-                             today=date.fromisoformat(self.today), totals=day["totals"], sleeping=[],
-                             kinds=set(CARE_KINDS), latest=None)
+            self._remember(day.get("child_id"), day["date"], day.get("totals"), [])
             return day
         if name == "care_stats":
             result = actor["stats"].get(arguments.get("range"), {"error": "not_found"})
             self._entries([{"id": row["record_id"], "kind": row["kind"], "title": row["kind"].capitalize(),
                             "excerpt": row["summary"]} for row in result.get("sources", {}).get("records", [])])
+            if arguments.get("range") == "24h":
+                self._remember(result.get("child_id"), "24h", "feeding" in result and result,
+                               result.get("sleep", {}).get("in_progress_since", []))
             return result
         if name == "events":
             first, last = arguments.get("from_date", ""), arguments.get("to_date", "9999")

@@ -914,3 +914,39 @@ async def test_a_day_the_model_names_is_listed_from_what_day_log_counted(baby_ap
     assert checked.startswith(plain) and draft in checked
     old = (await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=body)).json()
     assert old["message"] == plain and "rich_message" not in old
+
+
+async def test_the_last_24_hours_the_model_names_are_listed_from_what_care_stats_counted(baby_api, stub):  # noqa: F811
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    child = await add_child(baby_api, HEADERS, "Juniper")
+    at = datetime.now(GUAM).replace(microsecond=0)
+    for hours, data in ((3, {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+                        (2, {"method": "breast", "side": "right", "duration_minutes": 12})):
+        await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=child,
+                  occurred_at=(at - timedelta(hours=hours)).isoformat(), data=data)
+    await add(baby_api, HEADERS, kind="diaper", title="Diaper", child_id=child,
+              occurred_at=(at - timedelta(hours=1)).isoformat(), data={"type": "both"})
+    await add(baby_api, HEADERS, kind="diaper", title="Old", child_id=child,  # Before the 24 hours.
+              occurred_at=(at - timedelta(hours=30)).isoformat(), data={"type": "pee"})
+    await add(baby_api, OTHER, kind="feeding", title="Theirs", occurred_at=(at - timedelta(hours=1)).isoformat(),
+              data={"method": "bottle", "amount": 90, "unit": "ml"})
+    draft = "In the last 24 hours Juniper had 2 feeds and 1 diaper. The bottle at 6 PM came back up with mucus."
+    read = tool_call("care_stats", json.dumps({"range": "24h", "from_date": None, "to_date": None, "child_id": None}))
+    stub.replies = [read, answered(draft, summary_day="24h")]
+    rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
+    body = {"request_id": str(uuid4()), "message": "Summarize the last 24 hours.", "ask_v2": True}
+    reply = (await baby_api.client.post("/api/v1/baby/chat", headers=rich, json=body)).json()
+    assert reply["rich_message"] == (
+        "Here are Juniper's last 24 hours.\n\n"
+        "- **Feeds**: 2 feeds, 60 mL in 1 formula bottle and 12 minutes nursing.\n"
+        "- **Diapers**: 1 change, pee and poo.\n\n"
+        "The bottle at 6 PM came back up with mucus.\n\nThis only reflects what’s logged in the app."
+    )
+    checked = json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
+    assert checked.startswith(reply["message"]) and draft in checked
+    # Named without reading care_stats this turn: no lines, the model's words as on main.
+    stub.replies = [answered(draft, summary_day="24h")]
+    again = (await baby_api.client.post("/api/v1/baby/chat", headers=rich,
+                                        json={**body, "request_id": str(uuid4())})).json()
+    assert again["message"] == draft and "Feeds" not in json.dumps(again)

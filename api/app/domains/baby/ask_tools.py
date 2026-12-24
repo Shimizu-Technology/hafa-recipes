@@ -957,7 +957,10 @@ async def day_log(tools, db, owner, arguments):
     for key, stamp in read["records"].items():
         tools.tracked["records"].setdefault(key, stamp)
     if stats and child and len(rows) <= DAY_LIMIT:
-        await remember_day(tools, db, owner, child, arguments.date, at, stats, rows)
+        feeds = [row for row in rows if row.kind == "feeding" and isinstance(row.data, dict)]
+        latest = feeds and {**feeds[-1].data, "at": feeds[-1].occurred_at.astimezone(tools.zone).isoformat()}
+        await remember_day(tools, db, owner, child, arguments.date, at, day_totals(stats),
+                           [item["started_at"] for item in stats["sleep"]["open"]], latest or None)
     return {
         "date": arguments.date.isoformat(),
         "child_id": str(child) if child else None,
@@ -967,18 +970,15 @@ async def day_log(tools, db, owner, arguments):
     }
 
 
-async def remember_day(tools, db, owner, child, day, at, stats, rows):
-    """The day's totals as counted, kept for the app to list if the model names this day. Never sent to the model."""
+async def remember_day(tools, db, owner, child, day, at, totals, sleeping, latest=None):
+    """A day's or the last 24 hours' totals as counted, kept for the app to list if the model names them."""
     name = await db.scalar(select(BabyChild.name).where(BabyChild.id == child))
     kinds = set(await db.scalars(select(BabyRecord.kind).distinct().where(
         row_scope(BabyRecord, owner, tools.generation), BabyRecord.deleted_at.is_(None),
         BabyRecord.child_id == child, BabyRecord.kind.in_(ask_layout.CARE_KINDS),
     )))
-    feeds = [row for row in rows if row.kind == "feeding" and isinstance(row.data, dict)]
-    latest = feeds and {**feeds[-1].data, "at": feeds[-1].occurred_at.astimezone(tools.zone).isoformat()}
-    sleeping = [item["started_at"] for item in stats["sleep"]["open"]]
     ask_layout.remember_day(tools, child=str(child), name=name, day=day, today=at.astimezone(tools.zone).date(),
-                            totals=day_totals(stats), sleeping=sleeping, kinds=kinds, latest=latest or None)
+                            totals=totals, sleeping=sleeping, kinds=kinds, latest=latest)
 
 
 class StatsArguments(DomainModel):
@@ -1017,8 +1017,11 @@ def stats_range_for(arguments, zone, at):
     permission="logs",
 )
 async def care_stats_tool(tools, db, owner, arguments):
-    child = await chosen_child(tools, db, owner, arguments.child_id)
-    stats = await range_totals(tools, db, owner, child, stats_range_for(arguments, tools.zone, now()))
+    child, at = await chosen_child(tools, db, owner, arguments.child_id), now()
+    stats = await range_totals(tools, db, owner, child, stats_range_for(arguments, tools.zone, at))
+    if arguments.range == ask_layout.LAST_24H:
+        await remember_day(tools, db, owner, child, ask_layout.LAST_24H, at, day_totals(stats),
+                           stats["sleep"]["in_progress_since"])
     return fitted({**stats, "child_id": str(child) if child else None})
 
 

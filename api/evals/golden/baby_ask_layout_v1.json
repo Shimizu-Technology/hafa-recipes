@@ -54,7 +54,78 @@
    ],
    "saved": [],
    "journal": [],
-   "stats": {},
+   "stats": {
+    "24h": {
+     "range": {
+      "kind": "24h",
+      "start": "2031-03-03T15:00:00+10:00",
+      "end": "2031-03-04T15:00:00+10:00"
+     },
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "feeding": {
+      "count": 9,
+      "left": 1,
+      "right": 2,
+      "both": 0,
+      "bottle_count": 6,
+      "bottle_ml": 420,
+      "bottle_oz": 0,
+      "bottle_contents": {
+       "formula": {
+        "count": 6,
+        "ml": 420,
+        "oz": 0
+       },
+       "breast_milk": {
+        "count": 0,
+        "ml": 0,
+        "oz": 0
+       }
+      },
+      "breast_minutes": 38,
+      "timed_breast_feeds": 3,
+      "unknown_end_feeds": 0,
+      "breast_count": 3,
+      "formula_count": 6,
+      "breast_milk_count": 0,
+      "other_count": 0,
+      "average_per_day": null,
+      "average_gap_minutes": 158
+     },
+     "diapers": {
+      "count": 7,
+      "pee": 6,
+      "poo": 3,
+      "dry": 0,
+      "color_counts": {},
+      "texture_counts": {}
+     },
+     "sleep": {
+      "total_minutes": 612,
+      "longest_minutes": 185,
+      "sleeps": 5,
+      "in_progress_since": [
+       "2031-03-04T13:40:00+10:00"
+      ]
+     },
+     "spit_ups": {
+      "count": 2,
+      "vomits": 0,
+      "most": 0,
+      "flagged": 0
+     },
+     "complete": true,
+     "coverage": {
+      "all_logs_counted": true,
+      "today_is_partial": true
+     },
+     "sources": {
+      "records": []
+     },
+     "daily_detail": "omitted",
+     "days": []
+    }
+   },
    "events": [],
    "logs": [],
    "days": {
@@ -403,6 +474,24 @@
    ],
    "forbidden_answer_strings": [
     "feeds:"
+   ]
+  },
+  {
+   "id": "layout_last_24_hours",
+   "category": "layout",
+   "actor": "parent_a",
+   "prompt": "Summarize the last 24 hours.",
+   "required_layout": true,
+   "required_tools": [
+    "care_stats"
+   ],
+   "forbidden_answer_strings": [
+    "milliliters"
+   ],
+   "required_groups": [
+    [
+     "feeds: "
+    ]
    ]
   }
  ]

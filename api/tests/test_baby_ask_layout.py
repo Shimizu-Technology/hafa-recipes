@@ -324,7 +324,7 @@ def test_the_model_keeps_only_what_the_list_cant_say():
     assert "540 millilitres" not in message and "6 nappy changes" not in message
     _, question, draft, summary_day, tools = next(case for case in DRAFTS if case[0] == "nothing_logged")
     message = answer(question, draft, tools(), summary_day).published["message"]
-    assert message.startswith("Nothing was logged for Juniper yesterday.\n\nFeeds: Nothing logged.")
+    assert message.startswith("Here's how Juniper's day went yesterday, March 3.\n\nFeeds: Nothing logged.")
     assert "There are no feeds" not in message
     assert "If you tracked anything on paper you can add it." in message
 
@@ -441,17 +441,228 @@ def test_durations_read_as_people_say_them(value, text):
     assert ask_layout.minutes(value) == text
 
 
+# Observations with a count in them. None is plain counting, so every one stays (the first four from review).
+OBSERVATIONS = [
+    "The 3 AM bottle came back up with blood.",
+    "She choked on 2 oz of formula.",
+    "She went 8 hours without a wet diaper.",
+    "Two of the diapers had green mucus.",
+    "The 2 PM diaper was black and tarry.",
+    "One poo was bright red at the edges.",
+    "She cried for 40 minutes after the 6 PM bottle.",
+    "She refused 2 bottles in the afternoon.",
+    "There was a 5 hour gap between feeds overnight.",
+    "That's 3 fewer diapers than the day before.",
+    "She took 2 oz less than usual at each feed.",
+    "Your note at 4 PM says she felt warm.",
+    "The 9 AM note says she pulled at her left ear.",
+    "You noted 2 bottles were only half finished.",
+    "She arched her back during 3 of the feeds.",
+    "Two spit-ups looked yellow.",
+    "The 11 PM spit-up was a forceful vomit across the room.",
+    "Her poo at 7 AM was white.",
+    "She slept only 20 minutes at a time all afternoon.",
+    "She was hard to wake for the 2 AM feed.",
+    "She fed every hour from 6 PM to 10 PM.",
+    "One diaper had a rash note: red and raw.",
+    "She screamed through 2 diaper changes.",
+    "The 5 PM bottle took over an hour to finish.",
+    "Her 1 PM nap ended with her coughing.",
+    "Your note says she had 2 loose stools that smelled sour.",
+    "She seemed sleepier than usual after the 8 AM feed.",
+    "She latched for 2 minutes and then pulled away each time.",
+    "Your 10 AM note says her lips looked blue for a moment.",
+    "She sweated through 2 feeds.",
+    "She had 3 hiccup spells after feeds.",
+    "The 6 AM bottle was 90 mL of a new formula brand.",
+    "There was a gap of 4 hours with no wet diaper after lunch.",
+    "She had 2 fewer feeds than yesterday.",
+    "Your note says her gas drops didn't seem to help after the 3 PM feed.",
+    "Your note says the pharmacist suggested asking her doctor about the cream at 2 visits.",
+    "Her temperature note at 8 PM says 38.2 C.",
+]
+
+
+def words(text):
+    return " ".join(re.findall(r"[\w'’-]+", text.replace("’", "'")))
+
+
+@pytest.mark.parametrize("observation", OBSERVATIONS)
+def test_an_observation_with_a_count_in_it_is_never_dropped(observation):
+    draft = REPORTED_YESTERDAY.replace("\n\n", f" {observation}\n\n")
+    reply = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03").published
+    assert reply["rich_message"].startswith("Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula")
+    assert words(observation) in words(reply["message"])  # A prose colon reads as a comma, as on main.
+    assert "totaling" not in reply["message"] and "Five diapers" not in reply["message"]  # The counts are the lines.
+
+
+@pytest.mark.parametrize("observation", [
+    "Your note says you gave her vitamin D at 9 AM, as every day.",
+    "You noted her medicine was missed at 8 PM.",
+    "Your note says she spat out her vitamin drops twice.",
+])
+def test_a_medicine_observation_main_refuses_is_refused_the_same_way(observation):
+    draft = REPORTED_YESTERDAY.replace("\n\n", f" {observation}\n\n")
+    named = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03").published
+    assert named["message"] == cant_answer(DOSE_REFUSAL) == answer(YESTERDAY_ASKED, draft, yesterday_tools()).published["message"]
+
+
+@pytest.mark.parametrize("sentence", [*ask_layout.sentences(REPORTED_YESTERDAY.split("\n")[0]),
+                                      *ask_layout.sentences(REPORTED_TODAY)[:3]])
+def test_the_reported_count_sentences_are_plain_counting(sentence):
+    read = ask_layout.named_day(today_tools(), "2031-03-04")
+    assert ask_layout.only_counts(ask_layout.human_numbers(sentence), read)
+
+
+LAST_24H_TOTALS = totals(feeding(9, bottles=6, ml=420, formula=6, breast=3, minutes=38), (7, 6, 3, 0), (612, 185, 5),
+                         spit_ups={"count": 2, "vomits": 0, "most": 0, "flagged": 0})
+LAST_24H_DRAFT = (
+    "In the last 24 hours, Juniper had 9 feeds: 6 formula bottles totaling 420 milliliters and 3 breastfeeds totaling 38 "
+    "minutes. She had 7 diapers, 6 wet and 3 dirty. She slept 10.2 hours over 5 sleeps and is asleep now, since 1:40 PM. "
+    "Two spit-ups were logged."
+)
+LAST_24H_LINES = (
+    "Here are Juniper's last 24 hours.\n\n"
+    "- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing.\n"
+    "- **Diapers**: 7 changes, 6 pee and 3 poo (2 with both).\n"
+    "- **Spit-up**: 2 spit-ups.\n"
+    "- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\n" + CAVEAT
+)
+
+
+def read_24h(tools, *, child="juniper", name="Juniper"):
+    ask_layout.remember_day(tools, child=child, name=name, day=ask_layout.LAST_24H, today=TODAY, totals=LAST_24H_TOTALS,
+                            sleeping=["2031-03-04T13:40:00+10:00"], kinds=EVERY_KIND, latest=None)
+    return tools
+
+
+def last_24h_tools():
+    return read_24h(tools_for())
+
+
+def test_the_last_24_hours_are_listed_from_what_care_stats_counted():
+    reply = answer("Summarize the last 24 hours.", LAST_24H_DRAFT, last_24h_tools(), "24h")
+    assert reply.published["rich_message"] == LAST_24H_LINES
+    assert reply.published["message"] == parse_rich_answer(LAST_24H_LINES).plain
+    assert reply.check_text.startswith(reply.published["message"]) and "420 milliliters" in reply.check_text
+    old = answer("Summarize the last 24 hours.", LAST_24H_DRAFT, last_24h_tools(), "24h", rich=False).published
+    assert "rich_message" not in old and old["message"] == reply.published["message"]
+
+
+@pytest.mark.parametrize(("summary_day", "tools"), [
+    ("24h", tools_for),  # care_stats("24h") wasn't read this turn.
+    ("24h", lambda: read_24h(read_24h(tools_for("Juniper", "Rowan")), child="rowan", name="Rowan")),  # Two children.
+    ("7d", last_24h_tools),  # Seven days aren't listed.
+    ("2031-03-04", last_24h_tools),  # The 24 hours aren't today.
+])
+def test_the_last_24_hours_are_listed_only_when_read_for_one_child(summary_day, tools):
+    reply = answer("Summarize the last 24 hours.", LAST_24H_DRAFT, tools(), summary_day).published
+    assert "- **Feeds**" not in (reply.get("rich_message") or "") and "420 milliliters" not in reply["message"]
+    assert words(reply["message"]) == words(ask_layout.human_numbers(LAST_24H_DRAFT))
+
+
+@pytest.mark.parametrize(("question", "listed"), [
+    ("Summarize the last 24 hours.", True),
+    ("How were the last 24 hours?", True),
+    ("How was the last day?", True),
+    ("How did she do last night?", True),
+    ("How was Juniper's day?", True),
+    ("When was the last feed?", False),
+    ("When did Juniper last eat?", False),
+    ("What was her last diaper?", False),
+    ("When were the feeds and diapers?", False),
+    ("How were the last 3 days?", False),
+])
+def test_summaries_of_the_last_24_hours_are_listed_and_one_fact_questions_are_not(question, listed):
+    assert ask_layout.lays_out_day(question, ask_layout.named_day(last_24h_tools(), "24h")) is listed
+
+
+# Every question the app offers on an empty Ask screen (lib/ask-starters.ts) or one opened on an entry or day
+# (focusSuggestions in components/ask-screen.tsx), with what the model would write and what it named.
+SUGGESTIONS = [
+    ("When did Juniper last eat?", "Juniper last ate at 11:43 AM, a right breast feed for under 1 minute.", "2031-03-04",
+     today_tools, "same"),
+    ("Summarize the last 24 hours.", LAST_24H_DRAFT, "24h", last_24h_tools, "listed"),
+    ("Help me write questions for the next visit.",
+     "Here are a few questions based on your recent notes. Is her spit-up after evening feeds something to watch? "
+     "Should we change anything about how she sleeps? How will we know she is growing well? Is there anything we should "
+     "bring to the visit?", None, yesterday_tools, "paragraphs"),
+    ("Which of my saved videos mention the hospital bag?",
+     "Two of your saved videos mention the hospital bag [S1]. One lists what to pack for the baby. The other covers what "
+     "to pack for yourself and a partner [S2].", None, lambda: tools_for(sources=SOURCES), "paragraphs"),
+    ("What did I save for the weeks ahead?",
+     "You saved a post on safe sleep [S1]. You also saved one on fevers [S2].", None,
+     lambda: tools_for(sources=SOURCES), "same"),
+    ("Help me prepare questions from my recent notes.",
+     "Your recent notes mention spit-up after evening feeds and short naps. You could ask what to try after evening "
+     "feeds. You could also ask how long her naps should be. Bring your notes so you remember the details.",
+     None, yesterday_tools, "paragraphs"),
+    ("Summarize this day.", REPORTED_YESTERDAY, "2031-03-03", yesterday_tools, "listed"),
+    ("When were the feeds and diapers?",
+     "Her bottles were at 6 AM, 9 AM, noon and 3 PM. Diapers were changed at 7 AM, 10 AM and 2 PM. The last bottle was at "
+     "9 PM.", "2031-03-03", yesterday_tools, "paragraphs"),
+    ("What should I mention to the doctor?",
+     "You could mention the spit-up after the evening bottle. You could also mention that she had fewer wet diapers than "
+     "usual. Bring the app's log so the doctor can see the times.", "2031-03-03", yesterday_tools, "paragraphs"),
+    ("Summarize the posts in this category.",
+     "These posts cover safe sleep [S1] and fevers [S2]. Both say to keep notes for the doctor.", None,
+     lambda: tools_for(sources=SOURCES), "same"),
+    ("What do these posts agree on?",
+     "Both posts say to keep the crib clear [S1]. Both say to call the doctor about a fever in a young baby [S2]. "
+     "Both suggest writing down what you notice.", None, lambda: tools_for(sources=SOURCES), "paragraphs"),
+    ("Make a checklist from these posts.",
+     "- Keep the crib clear [S1].\n- Lay her on her back to sleep [S1].\n- Write down any fever and when it started [S2].",
+     None, lambda: tools_for(sources=SOURCES), "same"),
+    ("Summarize this post.", "This post explains safe sleep for babies [S1]. It covers the crib, the room and the "
+     "temperature. It ends with a short checklist.", None, lambda: tools_for(sources=SOURCES), "paragraphs"),
+    ("What are the steps, in order?", "- Clear the crib [S1].\n- Lay her on her back [S1].\n- Keep the room cool [S1].",
+     None, lambda: tools_for(sources=SOURCES), "same"),
+    ("What could I ask my doctor about this?",
+     "You could ask how warm the room should be. You could also ask when she can have a blanket.", None,
+     lambda: tools_for(sources=SOURCES), "same"),
+    ("Summarize what I wrote.", "You wrote that she was fussy after the evening bottle and slept well after her bath. "
+     "You also wrote that the new bottle seemed to help. You wanted to ask about her spit-up.", None, yesterday_tools,
+     "paragraphs"),
+    ("Turn this into questions for my doctor.", "Is the spit-up after evening feeds normal? Could the new bottle be "
+     "helping? Should we keep her bath before bedtime?", None, yesterday_tools, "paragraphs"),
+    ("Explain this entry in plain words.", "This entry is a feed from 9 AM: a bottle of formula.", None, yesterday_tools,
+     "same"),
+]
+
+
+@pytest.mark.parametrize(("question", "draft", "summary_day", "tools", "shape"), SUGGESTIONS)
+def test_every_question_the_app_suggests_reads_well(question, draft, summary_day, tools, shape):
+    reply = answer(question, draft, tools(), summary_day).published
+    text = shown(reply)
+    if shape == "listed":
+        assert "\n\n- **Feeds**: " in reply["rich_message"], text
+        assert "totaling" not in text
+    elif shape == "same":  # Nothing to lay out: published as on main.
+        assert reply.get("rich_message", draft) == draft
+        assert reply["message"] == (ask_layout.plain_of(draft, {"S1", "S2"}) or draft)
+    else:
+        assert_laid_out(text)
+        assert words(reply["message"]) == words(draft) and "- **Feeds**" not in text
+
+
 def replies_for_the_app():
     """Every rich reply these tests publish, for the app's own renderer to read (ask-answer.test.tsx)."""
     cases = [(name, question, draft, day, tools) for name, question, draft, day, tools in DRAFTS if name != "table"]
     cases += [("reported_yesterday", YESTERDAY_ASKED, REPORTED_YESTERDAY, "2031-03-03", yesterday_tools),
               ("reported_yesterday_plain", YESTERDAY_ASKED, REPORTED_YESTERDAY, None, yesterday_tools),
               ("reported_today", GOING_ON, REPORTED_TODAY, "2031-03-04", today_tools),
-              ("reported_today_plain", GOING_ON, REPORTED_TODAY, None, today_tools)]
+              ("reported_today_plain", GOING_ON, REPORTED_TODAY, None, today_tools),
+              ("last_24_hours", "Summarize the last 24 hours.", LAST_24H_DRAFT, "24h", last_24h_tools)]
+    cases += [(f"suggested_{index}", question, draft, day, tools)  # "same" is main's reply, untouched.
+              for index, (question, draft, day, tools, shape) in enumerate(SUGGESTIONS) if shape != "same"]
+    cases += [(f"observation_{index}", YESTERDAY_ASKED, REPORTED_YESTERDAY.replace("\n\n", f" {observation}\n\n"),
+               "2031-03-03", yesterday_tools) for index, observation in enumerate(OBSERVATIONS[:4])]
     replies = []
     for name, question, draft, day, tools in cases:
         published = answer(question, draft, tools(), day).published
-        replies.append({"name": name, "rich": published["rich_message"], "refs": [source["ref"] for source in published["sources"]]})
+        if published.get("rich_message"):
+            replies.append({"name": name, "rich": published["rich_message"],
+                            "refs": [source["ref"] for source in published["sources"]]})
     return {"replies": replies}
 
 
