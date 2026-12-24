@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sys
+import time
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -1066,6 +1067,38 @@ async def test_a_failed_read_of_today_keeps_the_models_answer(baby_api, stub, mo
     reply = await ask_about_today(baby_api, stub, monkeypatch, TODAY_DRAFT, ONE_BOTTLE)
     assert reply["message"] == TODAY_DRAFT and "Feeds" not in json.dumps(reply)
     assert not reply["citations"]
+
+
+async def test_any_read_of_a_second_child_stops_the_list(monkeypatch):
+    # Review: growth, appointments and the rest name a child as day_log does, and their details could be a day's notes.
+    from app.domains.baby import ask_layout
+
+    async def named(tools, db, owner, raw):
+        return raw
+
+    monkeypatch.setattr(ask_tools, "named_child", named)
+    tools = SimpleNamespace()
+    ask_layout.remember_day(tools, child="juniper", name="Juniper", day=date(2031, 3, 3), today=date(2031, 3, 4),
+                            totals={"complete": True}, sleeping=[], kinds=set(), latest=None)
+    await ask_tools.which_child(tools, None, "owner", "juniper")
+    assert ask_layout.named_day(tools, "2031-03-03")
+    await ask_tools.chosen_child(tools, None, "owner", "rowan")
+    assert ask_layout.named_day(tools, "2031-03-03") is None
+
+
+def test_a_long_question_of_spaces_is_read_quickly():
+    started = time.perf_counter()
+    ask_tools.permissions_for("how did last night go" + " " * 59_000 + "x")
+    assert time.perf_counter() - started < 2  # It took 9 seconds.
+
+
+async def test_an_answer_with_little_time_left_goes_without_the_read(baby_api, stub, monkeypatch):  # noqa: F811
+    # Review: the read is optional, so it never runs a written answer out of its time.
+    from app.domains.baby import ask_v2
+
+    monkeypatch.setattr(ask_v2, "QUESTION_SECONDS", 2 * ask_tools.TODAY_READ_SECONDS)
+    reply = await ask_about_today(baby_api, stub, monkeypatch, TODAY_DRAFT, ONE_BOTTLE)
+    assert reply["message"] == TODAY_DRAFT and "Feeds" not in json.dumps(reply)
 
 
 @pytest.mark.parametrize("failure", [RuntimeError("cut off"), asyncio.CancelledError(), "choose_child", "truncated"])

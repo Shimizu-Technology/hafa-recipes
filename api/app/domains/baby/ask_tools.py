@@ -115,7 +115,7 @@ GENERAL_QUESTION = re.compile(
 RECAP = re.compile(r"\s*(?i:(?:please )?(?:how did|how was|what happened|summari[sz]e|recap|tell me about))"
                    r"(?: (?:(?i:her|his|she|he|the baby)|(?!I\b)[A-Z][\w.'-]*(?= do\b))(?i: do)?)?"
                    r" (?i:last night|overnight|the night|(?:the )?(?:last|past) (?:[0-9]+|twenty-four) hours)"
-                   r"(?i: (?:go|going|for her|for him))?\s*[?.!]*\s*")
+                   r"(?i: (?:go|going|for her|for him))?[\s?.!]*")
 # A milestone question reads saved milestones and nothing else: not the day's logs, totals or medicine.
 MILESTONE_QUESTION = re.compile(
     r"\b(milestone\w*|firsts|first (?:words?|steps?|tooth|smile|laugh)|crawl\w*|roll(?:ed|ing)? over|"
@@ -732,6 +732,12 @@ class NotThisChild(Exception):
 
 async def which_child(tools, db, owner, raw):
     """The child a read is about: the one named, the one in focus, or the only one there is."""
+    child = await named_child(tools, db, owner, raw)
+    ask_layout.read_child(tools, child)  # Before the read can fail: any read of a second child stops a day's list.
+    return child
+
+
+async def named_child(tools, db, owner, raw):
     if tools.focus.scoped:
         if raw is None or raw == str(tools.focus.child_id):
             return tools.focus.child_id
@@ -990,7 +996,6 @@ async def day_log(tools, db, owner, arguments):
     if arguments.date > at.astimezone(tools.zone).date():
         return {"date": arguments.date.isoformat(), "entries": [], "note": "This day has not happened yet."}
     child = await which_child(tools, db, owner, arguments.child_id)
-    ask_layout.read_child(tools, child)  # Before anything can fail: a second child read this turn stops any list.
     query = in_focus(tools, records_query(owner, tools.generation))
     if weight_only:
         query = query.where(BabyRecord.kind == "custom", BabyRecord.data["label"].astext == "My weight")
@@ -1080,7 +1085,6 @@ def stats_range_for(arguments, zone, at):
 )
 async def care_stats_tool(tools, db, owner, arguments):
     child, at = await chosen_child(tools, db, owner, arguments.child_id), now()
-    ask_layout.read_child(tools, child)
     stats = await range_totals(tools, db, owner, child, stats_range_for(arguments, tools.zone, at))
     if arguments.range == ask_layout.LAST_24H:
         await remember_day(tools, db, owner, child, ask_layout.LAST_24H, at, day_totals(stats),

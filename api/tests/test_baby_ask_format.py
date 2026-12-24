@@ -54,7 +54,7 @@ def test_rich_answers_write_a_source_ref_only_for_research_this_question_returne
         "otherwise: her entries are cited only in citation_ids."
     ) in RICH_INSTRUCTIONS
     assert "Keep [S#] references with the relevant facts" not in RICH_INSTRUCTIONS
-    assert PROMPT_VERSION == "baby-ask-v2-14-day-notes-notices"
+    assert PROMPT_VERSION == "baby-ask-v2-15-day-notes-care"
 
 
 def test_shared_contract_labels_match():

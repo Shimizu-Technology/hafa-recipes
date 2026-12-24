@@ -847,11 +847,6 @@ def test_adjacent_prose_rows_are_one_block(text, laid):
     assert (result and result[0]) == laid
 
 
-# Review 15: a breakdown the line doesn't show stays.
-def mixed_tools():
-    return read_day(tools_for(), totals(feeding(5, bottles=5, ml=600), (4, 3, 2, 0)))
-
-
 # Review 13: never one child's totals under another's name.
 def rowan_read(tools, *, on=YESTERDAY, kept=True):
     if kept:
@@ -939,7 +934,6 @@ def test_adjacent_prose_rows_are_published_as_short_paragraphs():  # Review: the
     assert reply["rich_message"] == "Open the log.\n\nAdd a note. Save it."
 
 
-# Gemini review of 59651c755, point 3: each of its 81 sentences says something the lines don't, so it stays.
 def review_read(on, feeds=None, diapers=(0, 0, 0, 0), sleep=(0, 0, 0), *, name="Juniper", kinds=EVERY_KIND, **fields):
     tools = read_day(tools_for(name), totals(feeds, diapers, sleep, fields.pop("spit_ups", None)), on=on, name=name,
                      kinds=kinds, **fields)
@@ -1105,12 +1099,13 @@ def test_a_sentence_that_sends_her_to_care_is_never_lost(sentence):
     draft = REPORTED_YESTERDAY.replace("\n\n", f" {sentence}\n\n")
     rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=["Grandma visited."]).published["rich_message"]
     assert rich.endswith(f"- Grandma visited.\n- {sentence}\n\n{CAVEAT}"), rich
-    # A note that gives advice to seek the same kinds of help covers it.
-    covered = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03",
-                     day_notes=["If you're worried, call her nurse line, or 911 in an emergency."]).published["rich_message"]
-    assert sentence not in covered and "call her nurse line" in covered
-    # Nothing else of the message is kept.
-    assert "Five diapers were logged" not in covered
+    # A note with other advice never stands in for it.
+    both = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03",
+                  day_notes=["If you're worried, call her nurse line, or 911 in an emergency."]).published["rich_message"]
+    assert f"- {sentence}\n" in both and "call her nurse line" in both
+    # The same words as a note show once, and nothing else of the message is kept.
+    once = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=[sentence]).published["rich_message"]
+    assert once.count(sentence) == 1 and "Five diapers were logged" not in once
 
 
 @pytest.mark.parametrize(("sentence", "note", "kept"), [
@@ -1120,16 +1115,104 @@ def test_a_sentence_that_sends_her_to_care_is_never_lost(sentence):
     # Advice for another kind of help doesn't cover it either.
     ("Call 911 if she is hard to wake.", "Ask her doctor about the mucus.", True),
     ("If she seems unwell, call her doctor.", "If she turns blue, call 911.", True),
-    # Advice for the same kind of help does, whatever the verb.
-    ("If she seems unwell, call her doctor.", "Ask her pediatrician about the mucus.", False),
-    ("If she seems unwell, call her doctor.", "If you're concerned, her doctor can help.", False),
-    ("Call 911 if she is hard to wake.", "Go to the ER if her lips look blue.", False),
+    # Nor does advice for the same help about something else, or with a condition, a number or a "not" of its own.
+    ("If she seems unwell, call her doctor.", "Ask her pediatrician about the mucus.", True),
+    ("If she seems unwell, call her doctor.", "If you're concerned, her doctor can help.", True),
+    ("Call 911 if she is hard to wake.", "Go to the ER if her lips look blue.", True),
+    ("Call 911 if she is hard to wake.", "Call 911 if she is hard to wake and her lips look blue.", True),
+    ("If she seems unwell, call her doctor right away.", "If she seems unwell, call her doctor.", True),
+    ("Call her doctor if her temperature is over 100.4.", "Call her doctor if her temperature is over 101.4.", True),
+    ("Don't wait to call her doctor.", "Wait to call her doctor.", True),
+    # The same words do, whatever their order or the word for her doctor, alone in the note or with more.
+    ("If she seems unwell, call her doctor.", "Call the pediatrician if she seems unwell.", False),
+    ("If you're worried, call her doctor.", "If you’re worried, call her doctor.", False),
+    ("If she seems unwell, call her doctor.", "She was sleepy. If she seems unwell, call her doctor.", False),
 ])
-def test_a_note_covers_care_advice_only_by_giving_advice_for_that_help(sentence, note, kept):
+def test_a_note_covers_care_advice_only_by_saying_the_same(sentence, note, kept):
     draft = REPORTED_YESTERDAY.replace("\n\n", f" {sentence}\n\n")
     rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=[note]).published["rich_message"]
     assert f"- {ask_layout.note(note)}" in rich
-    assert (f"- {sentence}" in rich) is kept, rich
+    assert (sentence in rich.replace(ask_layout.note(note), "", 1)) is kept, rich
+
+
+def test_a_note_is_checked_in_the_words_it_is_published_in():
+    # Review: the provider's control marks were stripped only after the checks, so one inside a dose hid it from them.
+    clean = answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03",
+                   day_notes=["Grandma \ue200visited\ue201."]).published["rich_message"]
+    assert "- Grandma visited.\n" in clean
+
+
+@pytest.mark.parametrize("note", [
+    # The provider's marks, which the reply's own cleanup strips last.
+    "Give her 5 m\ue200g of Tylenol.", "Give her 5\ue200cite\ue202turn0\ue201mL of Ty\ue200cite\ue202turn0\ue201lenol.",
+    "That is no\ue200rmal for her.", "No\ue200rmal.", "I ca\ue200n't tell from the logs.", "Open a\ue200pp://baby/123",
+    "See w\ue200ww.example.com", "Record 0d5b1c2e-1f2a-4b3c-\ue2008d4e-5f6a7b8c9d0e.",
+    # Characters nobody sees, and markup inside a word.
+    "Give her 5\u200bmg tonight.", "That is no\u200brmal for her.", "Give her 5<b>m</b>g tonight.",
+    "It sounds like ec<!--x-->zema.", "Give her 5_m_g tonight.", "Give her 5*m*g tonight.", "That is _nor_mal for her.",
+    "Give her 5&#8203;mg tonight.", "She was ~~not~~ sleepy.",
+    # A ref no source of this answer holds, hidden the same way.
+    "Back sleep is safest [S\u200b9].", "Back sleep is safest [S\ue2009].",
+    # A verdict after a label or alone.
+    "- **Diapers**: Fine.", "**Feeds**: OK.", "Fine.",
+])
+def test_nothing_hidden_in_a_note_passes_the_checks(note):
+    reply = answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03", day_notes=[note]).published
+    assert reply["message"] == REPORTED_YESTERDAY, reply
+
+
+def test_a_hidden_sibling_or_marks_in_her_name_list_nothing():
+    tools = read_day(tools_for("Juniper", "Rowan"), totals(feeding(3, bottles=3, ml=90)))
+    reply = answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, tools, "2031-03-03",
+                   day_notes=["Ro\ue200cite\ue202turn0\ue201wan had 3 bottles too."]).published
+    assert reply["message"] == REPORTED_YESTERDAY
+    name = "Juniper\ue200 5\ue200mg"
+    tools = read_day(tools_for(name), totals(feeding(3, bottles=3, ml=90)), name=name)
+    assert "Here's how" not in answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, tools, "2031-03-03").published["message"]
+
+
+@pytest.mark.parametrize("kinds", [set(), {"spit_up"}])
+def test_a_child_with_no_care_logged_yet_keeps_the_answer(kinds):
+    draft = "Nothing was logged for Juniper yesterday, March 3."
+    tools = read_day(tools_for(), totals(), kinds=kinds)
+    assert answer(YESTERDAY_ASKED, draft, tools, "2031-03-03", day_notes=[]).published["message"] == draft
+
+
+@pytest.mark.parametrize("sentence", [
+    "If you're worried, contact her healthcare provider.", "For any medical decision, check with her clinician.",
+    "Contact the maternity unit if anything changes.", "Go to the hospital if she seems hard to wake.",
+    "Call Poison Control if you think she swallowed something.", "Ask her pharmacist first.",
+])
+def test_every_word_for_care_the_prompt_uses_is_kept(sentence):
+    draft = REPORTED_YESTERDAY.replace("\n\n", f" {sentence}\n\n")
+    assert f"- {sentence}\n" in answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03").published["rich_message"]
+
+
+def test_care_advice_that_leans_on_other_words_brings_them_or_keeps_the_answer():
+    signs = "Watch for trouble breathing, blue lips, or unusual sleepiness. If you see any of these, call 911."
+    draft = REPORTED_YESTERDAY.replace("\n\n", f" {signs}\n\n")
+    assert f"- {signs}\n" in answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03").published["rich_message"]
+    for lean in ("Watch for:\n- Blue lips\n- Trouble breathing\n\nIf you see any of these, call 911.",
+                 "Call 911 for:\n- Blue lips\n- Trouble breathing"):
+        draft = f"Juniper had 8 bottles yesterday.\n\n{lean}"
+        reply = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03").published
+        assert reply["message"].startswith("Juniper had 8 bottles yesterday.") and "Blue lips" in reply["message"]
+
+
+@pytest.mark.parametrize("raw", ["1. She was sleepy at 6 AM.", "2) She was sleepy at 6 AM.", "+ She was sleepy at 6 AM.",
+                                 "Step 1. She was sleepy at 6 AM."])
+def test_a_numbered_note_is_a_plain_bullet(raw):
+    reply = answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03", day_notes=[raw]).published
+    assert "\n- She was sleepy at 6 AM.\n" in reply["rich_message"] and "\nShe was sleepy at 6 AM.\n" in reply["message"]
+
+
+def test_bottles_of_both_kinds_are_counted_by_the_app():
+    # Review: the Feeds line gives only the total when bottles were both, and the model may leave the split out.
+    tools = read_day(tools_for(), totals(feeding(5, bottles=5, ml=300, formula=3, breast_milk=2)))
+    draft = "Juniper had 5 bottles yesterday. Three were formula and two were breast milk."
+    rich = answer(YESTERDAY_ASKED, draft, tools, "2031-03-03", day_notes=[]).published["rich_message"]
+    assert "- 3 formula bottles and 2 breast milk bottles.\n" in rich
+    assert "breast milk bottle" not in answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03").published["rich_message"]
 
 
 def test_a_bracketed_aside_is_left_out_and_the_day_keeps_its_layout():

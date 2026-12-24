@@ -3,8 +3,8 @@
 A day the model names is listed from the totals the app counted for that child, never from the model's numbers: the
 app's lead, one line per kind, then the first eight of what the model gave in day_notes as bullets, then any of the
 server's own notices as paragraphs, then the caveat. The model's whole answer (message) is never cut up; it's what main
-publishes whenever the day isn't listed. A sentence of it that names care, unless a note gives advice to seek that
-kind of help too, or that carries a source no note carries, is kept as a last bullet.
+publishes whenever the day isn't listed. A sentence of it that names care, unless a note says the same in the same
+words, or that carries a source no note carries, is kept as a last bullet.
 Any other long paragraph is split into a lead and short paragraphs, keeping every word.
 """
 
@@ -16,6 +16,7 @@ from app.domains.baby.ask_format import (
     CAVEAT,
     LABELS,
     canonicalize_rich_draft,
+    normalize_text,
     parse_rich_answer,
 )
 
@@ -52,16 +53,23 @@ EMOJI = re.compile(rf"(?<!\S){EMOJI_CHARACTER}++|(?<!{EMOJI_CHARACTER}){EMOJI_CH
 
 # A day shows its first this many notes; a longer note, or a record ID or link in one, and the day isn't listed.
 NOTE_LIMIT, NOTE_CHARS = 8, 400
-# A sentence that names care, by its kind: kept from the message unless a note gives advice to seek that kind too.
-HELP = {"doctor": re.compile(r"\b(?i:doctors?|doctor['’]s|dr|pediatricians?|paediatricians?|nurses?|midwife|midwives)\b"),
-        "emergency": re.compile(r"\b(?i:emergency|urgent care)\b|\b911\b|\bER\b")}
+# A sentence that names care: kept from the message unless a note says the same.
+HELP = re.compile(r"\b(?i:doctors?|dr|pa?ediatricians?|clinicians?|physicians?|(?:care|health|healthcare|medical) providers?|"
+                  r"(?:her|your|their|his|a) providers?|pharmacists?|nurses?|midwife|midwives|consultants?|maternity unit|"
+                  r"hospitals?|clinics?|urgent care|medical (?:care|help|advice|attention)|emergency|ambulance|"
+                  r"paramedics?|poison (?:control|cent(?:er|re))|(?:hot|help)lines?)\b|\b911\b|\bER\b")
+DOCTOR = re.compile(r"\b(?:doctor|dr|pa?ediatrician)\b", re.I)  # One person, however named.
 ADVICE = re.compile(r"\b(?:call|calling|contact|ask|see|go|tell|phone|reach out)\b|\bif (?:you['’]re|you are) (?:worried|concerned)\b",
                     re.I)
+# Words that don't change what a care sentence asks for; every other one ("not", "right", "blue", "100.4") has to match.
+SMALL_WORDS = {"a", "an", "the", "her", "his", "their", "she", "he", "they", "is", "are", "was", "were", "you", "your", "re", "s"}
 REF = re.compile(r"\[(S[0-9]+)\]")
-# A note shows no record ID and no link: app://, markdown links and web addresses decline the list.
-HIDDEN = re.compile(r"app://|\]\(|https?://|\bwww\.|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
+# Markup left once a note is cleaned: it could join or split words after the checks read them, so the list declines.
+MARKUP = re.compile(r"[`*_\ue200-\ue2ff]")
+# A note shows no record ID and no link: app://, markdown links and web addresses decline the list. So do HTML and "~~".
+HIDDEN = re.compile(r"<|~~|&#?\w+;|app://|\]\(|https?://|\bwww\.|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
 ASIDE = re.compile(r"\[(?!S[0-9]+\])([^\[\]\n]*)\]")  # "[not a doctor instruction]": the app's grammar takes no brackets but refs.
-NOTE_MARK = re.compile(r"^(?:(?:[-•–]|\*(?!\*))\s+)*(?:\*\*[^*\n]{1,40}?(?::\*\*|\*\*:)\s*)?")  # "- ", "**Feeds**: "
+NOTE_MARK = re.compile(r"^(?:(?:[-+•–]|\*(?!\*)|(?:Step )?[0-9]{1,2}[.)])\s+)*(?:\*\*[^*\n]{1,40}?(?::\*\*|\*\*:)\s*)?")  # "- ", "1. ", "**Feeds**: "
 
 # Questions answered as they are today: one fact or time, a span of days, or how much to give.
 # "The last 24 hours", "the last day" and "last night" are summaries; "when was the last feed" is one fact.
@@ -404,46 +412,80 @@ def day_notes(notes):
     if not isinstance(notes, list | tuple):
         return None
     notes = notes[:NOTE_LIMIT]  # Those past it aren't shown; the keep rule still saves care advice and sources.
-    if any(not isinstance(item, str) or len(item) > NOTE_CHARS or HIDDEN.search(item) for item in notes):
+    if any(not isinstance(item, str) or len(item) > NOTE_CHARS for item in notes):
+        return None
+    notes = [shown_words(item) for item in notes]
+    if any(HIDDEN.search(item) for item in notes):
         return None
     cleaned = [note(no_asides(item)) for item in notes]
     return [item for item in dict.fromkeys(cleaned) if any(char.isalnum() for char in item) and not is_caveat(item)]
 
 
+def shown_words(text):
+    """The words as they'll be published, as answer_draft reads message: invisible characters and the provider's
+    control marks go before any check reads a note."""
+    from app.domains.baby.chat import strip_assistant_control_markers
+
+    return strip_assistant_control_markers(normalize_text(text))
+
+
 def no_asides(text):
     """Bracketed asides left out, so they can't cost the whole layout; one that gives care advice keeps its words."""
-    return ASIDE.sub(lambda aside: aside[1] if ADVICE.search(aside[1]) and helps(aside[1]) else "", text)
+    return ASIDE.sub(lambda aside: aside[1] if ADVICE.search(aside[1]) and HELP.search(aside[1]) else "", text)
 
 
-def helps(text):
-    return {kind for kind, pattern in HELP.items() if pattern.search(text)}
+def care_words(sentence):
+    """What a care sentence says, whatever its word order: its words but the small ones, any word for her doctor as one."""
+    text = DOCTOR.sub("doctor", REF.sub("", sentence)).lower().replace("’", "'").replace("'s", "").replace("'re", " re")
+    return frozenset(re.findall(r"[^\W_]+(?:[.'][^\W_]+)*", text)) - SMALL_WORDS
 
 
 def kept_sentences(text, notes):
-    """Sentences of the model's answer no note covers that name care or carry a source: never lost with it.
+    """Sentences of the model's answer no note covers that name care or carry a source: never lost with it. None when
+    one can't stand alone: "If you see any of these, call 911." brings the sentence before it, and one that starts its
+    row, or ends its row before a list, keeps the whole answer as written.
 
-    A note covers a care sentence only if it gives advice too: it names the same kind of help (a doctor or nurse, or
-    emergency care) with call, contact, ask, see, go or tell, or "if you're worried". A note covers a source if it
-    carries that ref. "Her doctor's visit is Friday" covers nothing."""
-    advised = set().union(*(helps(item) for item in notes if ADVICE.search(item)))
+    A note covers a care sentence only by saying the same in the same words: "Go to the ER if her lips look blue"
+    never stands in for "Call 911 if she is hard to wake". When in doubt both show. A note covers a source if it
+    carries that ref."""
+    said = {care_words(sentence) for item in notes for sentence in sentences(item)}
     cited = set(REF.findall(" ".join(notes)))
     kept = []
-    for row in no_asides(text).split("\n"):
-        for sentence in sentences(NOTE_MARK.sub("", row.strip(), count=1)):
+    rows = [row for row in no_asides(text).split("\n") if row.strip()]
+    for row, following in zip(rows, [*rows[1:], ""], strict=True):
+        parts = sentences(NOTE_MARK.sub("", row.strip(), count=1))
+        for index, sentence in enumerate(parts):
             if is_caveat(sentence):
                 continue
-            if helps(sentence) - advised or set(REF.findall(sentence)) - cited:
-                kept.append(note(sentence))
-    return [item for item in dict.fromkeys(kept) if item not in notes]
+            if HELP.search(sentence) and care_words(sentence) not in said or set(REF.findall(sentence)) - cited:
+                start = index
+                while start and CONTINUES.match(parts[start]):
+                    start -= 1
+                before_list = index == len(parts) - 1 and not LIST_ITEM.match(row) and LIST_ITEM.match(following)
+                if CONTINUES.match(parts[start]) or before_list:
+                    return None
+                kept.append(note(" ".join(parts[start:index + 1])))
+    kept = list(dict.fromkeys(kept))
+    return [item for item in kept if item not in notes and not any(item != other and item in other for other in kept)]
+
+
+def bottle_mix(read):
+    """What the Feeds line leaves out: how many bottles were formula and how many breast milk, when there were both."""
+    formula, milk = (read["totals"].get("feeding", {}).get(key) or 0 for key in ("formula_count", "breast_milk_count"))
+    return [f"{plural(formula, 'formula bottle')} and {plural(milk, 'breast milk bottle')}."] if formula and milk else []
 
 
 def day_answer(read, text, refs, notes=(), notices=()):
-    """(plain, rich or None, the published words without the app's own rows: plain and marked).
+    """(plain, rich or None, the published words without the app's own rows: plain and marked), or None when a
+    sentence that has to stay can't stand alone.
 
     The app's lead, the app's lines, each note as a bullet, any kept sentence of the answer, each of the server's
     notices as its own paragraph, word for word, then the caveat: the app reads the caveat only as the last row.
     """
-    items = [f"- {item}" for item in (*notes, *kept_sentences(text, notes))]
+    kept = kept_sentences(text, notes)
+    if kept is None:
+        return None
+    items = [f"- {item}" for item in (*bottle_mix(read), *notes, *kept)]
     lead, lines = day_lead(read), [f"- **{label}**: {line}" for label, line in day_lines(read)]
     rows = [*lines, *items, *notices, CAVEAT]
     candidates = (joined([first, *rows]) for first in dict.fromkeys((lead, tidy(lead))))
