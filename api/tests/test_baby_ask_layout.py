@@ -1178,9 +1178,12 @@ def test_guidance_shows_word_for_word_with_what_it_points_at(advice):
 
 
 @pytest.mark.parametrize("urgent", [
+    "Call her doctor right now — your note says there was blood in her spit-up.", "Don't wait to call her pediatrician about the fever.",
+    "Have Juniper checked by her pediatrician for the green vomit.", "Take your baby in to the pediatrician for the blue lips.",
     "Call 911 right away.", "**If she has a fever over 100.4 F**: Go to the ER.", "Watch for blue lips.", "If you're worried, call the ER doctor.",
 ])
 def test_an_urgent_answer_is_never_put_under_the_totals(urgent):
+    # Nor is any advice to call or see someone that the model put first.
     draft = f"{urgent}\n\n{REPORTED_YESTERDAY}"
     named, main = (answer(YESTERDAY_ASKED, draft, yesterday_tools(), day).published["message"] for day in ("2031-03-03", None))
     assert named == main and "Here's how" not in named
@@ -1200,10 +1203,19 @@ def test_an_urgent_answer_is_never_put_under_the_totals(urgent):
     # Numbers belong to their own kind, and none is a count too.
     "She had 5 vomits.", "She had 5 spit-ups.", "She had 3 wet diapers and 3 dry ones.", "Her diapers were dry.", "Her poo was dry.",
     "No wet diapers were logged.", "She still had no poo.", "She slept all day.", "She was up all day.", "She slept on her side.",
+    # Facts about one of them, bare kinds, other days and instructions.
+    "One bottle had no amount logged.", "One bottle lasted 1 hour.", "One bottle was 1 oz.", "One bottle was 5 mL.",
+    "One diaper had both pee and poo.", "None of the feeds were timed.", "None of the diapers were wet.", "She spit up while nursing.",
+    "No sleep has been logged so far today either.", "She also had 8 formula bottles on Sunday.", "She had 8 bottles today.",
+    "Log each wet diaper she has.", "Note what time she is feeding.", "Log 5 diapers.",
+    "Both breastfeeds were on the right side.", "She had a bottle at 11:43 AM.", "She spit up at 11:43 AM.",
     "She nursed on the left side.", "She had vomiting.", "She had breast milk too.", "The formula was different.",
 ])
 def test_only_the_apps_own_totals_are_left_out(said):
     assert_nothing_is_lost(f"Juniper had 8 bottles yesterday. {said}", said)
+    for tools, day in ((today_tools(), "2031-03-04"), (last_24h_tools(), "24h")):  # Nor beside a Latest line or a sleep.
+        if said not in ("She had 5 spit-ups.",):
+            assert ask_layout.rest_of_answer(said, ask_layout.named_day(tools, day)) != [] or "today" in said or "wet" in said, said
     assert ask_layout.rest_of_answer(said, YESTERDAY_READ) != []
 
 
@@ -1211,9 +1223,23 @@ def test_only_the_apps_own_totals_are_left_out(said):
     "Yesterday, March 3, Juniper had 8 logged formula feeds totaling 215 mL, 5 diaper changes (3 wet and 3 dirty), and 1 spit-up.",
     "Yesterday, March 3, Juniper had 8 logged feeds, all formula bottles totaling 215 mL.", "One spit-up was logged, and no sleep was logged.",
     "Yesterday’s logs also show 5 diapers (3 pee, 3 poo).",
+    "- **Diapers**: 5 changes—3 pee and 3 poo.\n- **Sleep**: None logged.\n- **Spit-up**: 1 spit-up was logged.",
 ])
 def test_the_apps_own_totals_are_left_out(said):
     assert ask_layout.rest_of_answer(said, YESTERDAY_READ) == []
+
+
+@pytest.mark.parametrize(("said", "tools", "day"), [  # As the real model wrote them.
+    ("So far today, 5 feeds were logged: 3 bottles totaling 140 mL and 2 breastfeeds, with 11.8 minutes of timed breastfeeding recorded.",
+     today_tools, "2031-03-04"),
+    ("The latest feed was at 11:43 AM: breastfeeding on the right side, logged for 0.75 minutes.", today_tools, "2031-03-04"),
+    ("One diaper was logged with both pee and poo, and no sleep or spit-ups were logged today.", today_tools, "2031-03-04"),
+    ("From 3:00 PM on March 3 to 3:00 PM on March 4, Juniper had 9 feeds: 6 formula bottles totaling 420 mL and 3 breastfeeds "
+     "totaling 38 minutes.", last_24h_tools, "24h"),
+    ("She had 5 sleeps totaling 10 hours 12 minutes, and one sleep was still in progress at 3:00 PM.", last_24h_tools, "24h"),
+])
+def test_todays_and_24_hour_totals_are_left_out(said, tools, day):
+    assert ask_layout.rest_of_answer(said, ask_layout.named_day(tools(), day)) == []
 
 
 @pytest.mark.parametrize(("said", "bullets"), [
@@ -1227,7 +1253,17 @@ def test_the_apps_own_totals_are_left_out(said):
     # Clauses of totals between semicolons go; a clause that points at another keeps them all.
     ("Juniper had 8 bottles, some very slow; 5 diapers (3 pee and 3 poo); and no sleep logged.", ["Juniper had 8 bottles, some very slow."]),
     ("Juniper had 1 spit-up; it was green.", ["Juniper had 1 spit-up; it was green."]),
-    ("Sleep wasn't logged; if you're worried, call her doctor.", ["Sleep wasn't logged; if you're worried, call her doctor."]),
+    ("She had 8 bottles; this was fewer than the day before.", ["She had 8 bottles; this was fewer than the day before."]),
+    ("She was fussy at dusk; 1 spit-up was logged. It was yellow.", ["She was fussy at dusk; 1 spit-up was logged. It was yellow."]),
+    ("She had 1 spit-up. Your note says it had mucus.", ["She had 1 spit-up. Your note says it had mucus."]),
+    ("She had 5 diapers. One was green.", ["She had 5 diapers. One was green."]),
+    ("No sleep was logged; feed her now.", ["Feed her now."]),
+    ("- **Diapers**: 5 changes. One was green.", ["Diapers, 5 changes. One was green."]),
+    ("She had 8 bottles; no sleep was logged; if you're worried, call her doctor.", ["If you're worried, call her doctor."]),
+    # A labeled row's sentences keep what they're about.
+    ("- **Diapers**: 5 changes, 3 pee and 3 poo. One was green and runny.", ["5 changes, 3 pee and 3 poo. One was green and runny."]),
+    ("- **Spit-up**: 1 spit-up. Small and watery after dinner.", ["1 spit-up. Small and watery after dinner."]),
+    ("- **Feeds**: 8 bottles. Her last bottle was slow.\n- **Sleep**: None logged.", ["Her last bottle was slow."]),
 ])
 def test_a_sentence_keeps_what_it_points_at(said, bullets):
     assert ask_layout.rest_of_answer(said, YESTERDAY_READ) == bullets
@@ -1249,7 +1285,7 @@ def test_an_absurdly_long_number_is_left_as_written(unit):
 def test_an_answer_with_more_than_a_short_list_shows_whole():
     many = [f"She was calm after bottle {number}." for number in range(1, 12)]
     assert listed(*many[:10])["rich_message"].count("She was calm") == 10
-    for more in (many, ["She " + "really " * 90 + "slept."], ["She " + "really " * 120 + "slept."], ["Hi there."] * 61):
+    for more in (many, ["She " + "really " * 90 + "slept."], ["She had 5 diapers" + " logged" * 120 + "."], ["Hi there."] * 61):
         assert "Here's how" not in listed(*more)["message"]
 
 
@@ -1270,7 +1306,7 @@ def test_an_answer_with_more_than_a_short_list_shows_whole():
     # What the floor refuses.
     "Give her 5 mL of Tylenol tonight.", "That's normal for her age.", "Normal.",
     # A verdict after a label or alone.
-    "Fine.", "Diapers: Normal.", "Sleep: Fine.", "Rash: Mild eczema.",
+    "Fine.", "Diapers: Normal.", "Sleep: Fine.", "Rash: Mild eczema.", "Rash — Mild eczema.", "Sleep — Normal.",
     # Words the reply's last cleanup would join, and marks drawn over a letter or a blank that shows as nothing.
     "Give her 5 https ://x.co mg tonight.", "That is https ://x.co eczema.", "It is https ://x.co fine.",
     "Open app ://baby/123", "Back sleep is safest [S9[x]https ://x.co].",
@@ -1302,6 +1338,12 @@ def test_a_name_the_cleanup_would_change_lists_nothing(name):
     tools = yesterday_tools(name)
     named, main = (answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, tools, day).published["message"] for day in ("2031-03-03", None))
     assert named == main and "Here's how" not in named
+
+
+@pytest.mark.parametrize("day", ["2031-03-03", None])
+def test_tidying_never_makes_words_the_answer_rules_would_change(day):
+    draft = with_more("I 🍼 can't tell if she ate enough.")
+    assert answer(YESTERDAY_ASKED, draft, yesterday_tools(), day).published["message"] == draft
 
 
 def test_an_aside_inside_a_ref_lists_nothing():

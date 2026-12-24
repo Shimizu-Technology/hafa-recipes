@@ -504,7 +504,9 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
             return plain, rich_text, plain  # The notices are in place.
     if laid := ask_layout.laid_out(text, refs):
         plain, rich_text, marked = laid
-        if not refused((plain, marked), plain, rich_text, settle, floor):
+        shown = suffix.split("\n\n")
+        # Tidying may not make words the answer rules would add a notice to: "I 🍼 can't tell".
+        if (passes(plain, shown, help_kind) or not passes(text, shown, help_kind)) and not refused((plain, marked), plain, rich_text, settle, floor):
             return plain + suffix, rich_text and rich_text + suffix, plain
     return None
 
@@ -517,7 +519,7 @@ def refused(words, plain, rich_text, settle, floor, listed=False):
     bullets = [(label[1] if (label := ask_layout.LABEL_MARKUP.match(row[2:])) else listed and "Note", row[2 + (label.end() if label else 0):])
                for row in words[1].split("\n") if row.startswith("- ")]
     if listed:  # "Sleep: Fine." in a bullet is a verdict on sleep, however its label is written.
-        bullets += [("Note", tail[1]) for _, body in bullets if len(tail := re.split(r"[:,] +", body, maxsplit=1)) == 2]
+        bullets += [("Note", tail[1]) for _, body in bullets if len(tail := re.split(r"(?:[:,]| -) +", body, maxsplit=1)) == 2]
     # Every published word, and with the day listed the whole reply too: a bullet beside the app's lines is read with them.
     every = (*words, *((plain, rich_text) if listed else ()))
     views = dict.fromkeys(view for shown in every if shown for view in (shown, " ".join(shown.split())))
