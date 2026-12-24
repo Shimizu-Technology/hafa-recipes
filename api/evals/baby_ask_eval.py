@@ -96,17 +96,23 @@ class WorldTools:
         return tool_fields(may_use_tools, self.forced_tools, permissions_for(self.question))
 
     async def read_named_today(self, summary_day):
-        """As AskTools does: today named from context_pack alone is read as day_log reads it, for the lines only."""
+        """As AskTools does: today named from context_pack alone is read as day_log reads it, for the lines only, and
+        only where day_log could run: a question that may read her logs, with one child to read."""
+        from app.domains.baby.ask_tools import permissions_for
+
         day = self.actor["days"].get(summary_day)
-        if day and summary_day == self.today and not any(read["date"] == summary_day for read in getattr(self, "days", ())):
+        if not day or summary_day != self.today or any(read["date"] == summary_day for read in getattr(self, "days", ())):
+            return
+        if "logs" in permissions_for(self.question) and len(self.actor.get("children", ())) == 1:
             self._remember(day.get("child_id"), summary_day, day.get("totals"), [], day.get("latest"))
 
     def _remember(self, child_id, day, totals, sleeping, latest=None):
         """As day_log and care_stats("24h") do: what the app counted, kept for listing it if the model names it."""
         from datetime import date
 
-        from app.domains.baby.ask_layout import CARE_KINDS, LAST_24H, remember_day
+        from app.domains.baby.ask_layout import CARE_KINDS, LAST_24H, read_child, remember_day
 
+        read_child(self, child_id)
         child = next((item for item in self.actor["children"] if item.get("id") == child_id), None)
         if child and totals and self.today:
             remember_day(self, child=child["id"], name=child["name"], day=day if day == LAST_24H else date.fromisoformat(day),

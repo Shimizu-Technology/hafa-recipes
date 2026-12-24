@@ -995,3 +995,58 @@ async def test_research_reports_rejections_before_search(prompt, arguments, stat
 ])
 def test_the_layout_scorer_counts_blocks_as_the_app_renders_them(rich, refs, ok):
     assert evaluation.laid_out(rich, refs) is ok
+
+
+LAYOUT_DAYS = {"layout_formula_yesterday": "2031-03-03", "layout_breast_day": "2031-03-02", "layout_mixed_day": "2031-03-01",
+               "layout_empty_day": "2031-02-28", "layout_today": "2031-03-04", "layout_last_24_hours": "24h"}
+
+
+@pytest.mark.parametrize("case_id", LAYOUT_DAYS)
+async def test_each_listed_day_case_fails_without_the_apps_list(case_id):
+    # Review: a case passes on the server's own lines, word for word, and fails if they are gone, even when the
+    # model labels its own counts.
+    from app.domains.baby.ask_v2 import prepare_reply
+    from app.domains.baby.provider import AnswerOutput
+
+    dataset = json.loads(Path("evals/golden/baby_ask_layout_v1.json").read_text())
+    case = next(item for item in dataset["cases"] if item["id"] == case_id)
+    day = LAYOUT_DAYS[case_id]
+
+    async def scored(draft, summary_day):
+        tools = evaluation.WorldTools(dataset["actors"][case["actor"]], question=case["prompt"])
+        tools.today = dataset["now_local"][:10]
+        if day == "24h":
+            tools.read("care_stats", {"range": "24h"})
+        elif day != tools.today:
+            tools.read("day_log", {"date": day})
+        elif summary_day:
+            await tools.read_named_today(summary_day)  # Today from context_pack, read after the answer.
+        tools.called = list(case.get("required_tools", []))
+        reply = prepare_reply(case["prompt"], AnswerOutput(message=draft, summary_day=summary_day), tools, rich=True)
+        answer = SimpleNamespace(**reply.published, check_replaced=False, replaced=False, check_failed=False,
+                                 invented_citation=False, unsupported_source=False)
+        return evaluation.score_case(case, answer, tools)["failures"]
+
+    listed = await scored("Here's her day. She seemed content.", day)
+    assert "missing_concepts" not in listed, listed
+    for draft in ("Here's her day. She seemed content.",
+                  "Here's her day.\n\n- **Feeds**: Some feeds.\n- **Diapers**: Some changes.\n\nShe seemed content."):
+        assert "missing_concepts" in await scored(draft, None)
+
+
+@pytest.mark.parametrize(("question", "second_child", "listed"), [
+    ("What's going on with Juniper", False, True),
+    ("Which posts did I save about swaddles?", False, False),  # No logs permission: day_log couldn't run.
+    ("What's going on with Juniper", True, False),  # Two children: day_log would ask which one.
+])
+async def test_the_scorer_reads_today_only_where_production_could(question, second_child, listed):
+    from app.domains.baby.ask_layout import named_day
+
+    dataset = json.loads(Path("evals/golden/baby_ask_layout_v1.json").read_text())
+    actor = dict(dataset["actors"]["parent_a"])
+    if second_child:
+        actor["children"] = [*actor["children"], {"id": "88888888-8888-4888-8888-888888888888", "name": "Rowan"}]
+    tools = evaluation.WorldTools(actor, question=question)
+    tools.today = dataset["now_local"][:10]
+    await tools.read_named_today(tools.today)
+    assert (named_day(tools, tools.today) is not None) is listed

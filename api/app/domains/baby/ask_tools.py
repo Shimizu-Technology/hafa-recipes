@@ -105,10 +105,17 @@ NOT_LOG_NOTES = re.compile(rf"{SAVED_CONTENT.pattern}|\b(journal\w*|diary|diarie
 # Words about when or how much, which say what to read only beside something to read about.
 GENERAL_QUESTION = re.compile(
     r"\b(log|logs|logged|count|how many|how much|how often|last time|when did|today|tonight|yesterday|morning|afternoon|"
-    r"evening|night|hours?|week|weeks|month|months|day|days|date|dates|next|upcoming|happen\w*|going on|doing|update\w*|recap|"
+    r"evening|week|weeks|month|months|day|days|date|dates|next|upcoming|happen\w*|going on|doing|update\w*|recap|"
     r"overview|everything|lately|recent\w*|how(?:'s| is| was| has| have))\b",
     re.I,
 )
+# A recap of a stretch of her own day, not "how many hours should a newborn sleep at night?".
+RECAP_QUESTION = re.compile(
+    r"\b(?:(?:last|past) (?:24|twenty-four|[0-9]+) hours|last night|overnight|"
+    r"how (?:did|was|went) (?:\w+ ){0,3}the night|the night (?:go|went))\b",
+    re.I,
+)
+SAVING = re.compile(r"\b(?:sav(?:e|ed|ing)|bookmark\w*)\b", re.I)
 # A milestone question reads saved milestones and nothing else: not the day's logs, totals or medicine.
 MILESTONE_QUESTION = re.compile(
     r"\b(milestone\w*|firsts|first (?:words?|steps?|tooth|smile|laugh)|crawl\w*|roll(?:ed|ing)? over|"
@@ -240,7 +247,8 @@ def permissions_for(question):
         explicit_log = any(word.lower() not in {"growth", "weight", "appointment", "appointments", "visit", "visits",
                                                 "doctor", "given", "gave", "due", "schedule"}
                            for word in LOG_QUESTION.findall(text))
-    general = GENERAL_QUESTION.search(text) and not milestone and not topics and not SAVED_CONTENT.search(text)
+    recap = RECAP_QUESTION.search(text) and not SAVING.search(text)
+    general = (GENERAL_QUESTION.search(text) or recap) and not milestone and not topics and not SAVED_CONTENT.search(text)
     logs = bool(personal or explicit_log or general)
     return {
         "saved",
@@ -948,7 +956,7 @@ def day_totals(stats):
             key: stats["diapers"][key]
             for key in ("count", "pee", "poo", "dry", "color_counts", "texture_counts")
         },
-        "sleep": {key: stats["sleep"][key] for key in ("total_minutes", "longest_minutes", "sleeps")},
+        "sleep": {key: stats["sleep"].get(key, 0) for key in ("total_minutes", "longest_minutes", "sleeps", "unusable")},
         "spit_ups": stats["spit_ups"],
         "complete": stats["complete"],
     }
@@ -969,6 +977,7 @@ async def day_log(tools, db, owner, arguments):
     if arguments.date > at.astimezone(tools.zone).date():
         return {"date": arguments.date.isoformat(), "entries": [], "note": "This day has not happened yet."}
     child = await which_child(tools, db, owner, arguments.child_id)
+    ask_layout.read_child(tools, child)  # Before anything can fail: a second child read this turn stops any list.
     query = in_focus(tools, records_query(owner, tools.generation))
     if weight_only:
         query = query.where(BabyRecord.kind == "custom", BabyRecord.data["label"].astext == "My weight")
@@ -1055,6 +1064,7 @@ def stats_range_for(arguments, zone, at):
 )
 async def care_stats_tool(tools, db, owner, arguments):
     child, at = await chosen_child(tools, db, owner, arguments.child_id), now()
+    ask_layout.read_child(tools, child)
     stats = await range_totals(tools, db, owner, child, stats_range_for(arguments, tools.zone, at))
     if arguments.range == ask_layout.LAST_24H:
         await remember_day(tools, db, owner, child, ask_layout.LAST_24H, at, day_totals(stats),

@@ -38,17 +38,24 @@ THEN = re.compile(r"^Then\b")  # A next step joins one step before it, so a list
 COUNTING = frozenset("""
 she her he him his they them their baby had has have was were is are logged recorded totaling totalling totaled total including
 included and also too or with no none nothing in all of for at on the a an about under over longest stretch across there to
-added adding up came app log logs entries entry shows still now both left right side sides been yet times
+added adding up came app log logs entries entry shows still now both side sides been yet times
 ml oz milliliter milliliters millilitre millilitres ounce ounces minute minutes min mins hour hours hr hrs am pm
 """.split())
 # Which line a care word is about. A clause with none of them is about the one before it.
 KIND_WORDS = {kind: frozenset(words.split()) for kind, words in {
     "feeding": "feed feeds feeding feedings fed bottle bottles breastfeed breastfeeds breastfeeding nursing nursed session "
-               "sessions formula milk breast breast-milk breastmilk",
+               "sessions formula milk breast breast-milk breastmilk left right",
     "diaper": "diaper diapers nappy nappies change changes pee pees poo poos poop poops wee wet dirty dry",
     "sleep": "sleep sleeps slept nap naps asleep",
     "spit_up": "spit-up spit-ups vomit vomits",
 }.items()}
+# What a care word says beyond its kind, and how its kind's line says it: "formula" needs "formula" in the Feeds line.
+CONTENT = {word: tuple(alternatives.split("|")) for words, alternatives in (
+    ("bottle bottles", "bottle"), ("formula", "formula"), ("milk", "milk"), ("breast-milk breastmilk", "breast milk"),
+    ("breast", "breast"), ("breastfeed breastfeeds breastfeeding nursing nursed", "breast|nursing"),
+    ("left", "left"), ("right", "right"), ("pee pees wee wet", "pee"), ("poo poos poop poops dirty", "poo"), ("dry", "dry"),
+    ("vomit vomits", "vomit"),
+) for word in words.split()}
 LABEL_KINDS = {"Feeds": "feeding", "Latest": "feeding", "Diapers": "diaper", "Sleep": "sleep", "Spit-up": "spit_up"}
 MONTHS = "january february march april may june july august september october november december".split()
 WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
@@ -92,16 +99,24 @@ def remember_day(tools, *, child, name, day, today, totals, sleeping, kinds, lat
     })
 
 
+def read_child(tools, child):
+    """A day_log or care_stats read of this child this turn, whether or not its totals were kept."""
+    if child:
+        tools.read_children = getattr(tools, "read_children", set()) | {str(child)}
+
+
 def named_day(tools, summary_day):
-    """The day the model named, if this turn read it for exactly one child, and all of it was counted."""
+    """The day the model named, if this turn read only one child, for any day, and all of that day was counted."""
     if not isinstance(summary_day, str):
         return None
     try:
         day = summary_day if summary_day == LAST_24H else date.fromisoformat(summary_day).isoformat()
     except ValueError:
         return None
-    reads = [read for read in getattr(tools, "days", ()) if read["date"] == day]
-    if len({read["child"] for read in reads}) != 1 or not reads[-1]["totals"].get("complete", True):
+    every = getattr(tools, "days", ())
+    reads = [read for read in every if read["date"] == day]
+    children = {read["child"] for read in every} | getattr(tools, "read_children", set())
+    if not reads or len(children) != 1 or not reads[-1]["totals"].get("complete", True):
         return None
     return reads[-1]
 
@@ -206,6 +221,8 @@ def sleep_line(sleep, sleeping, today, shows):
     if sleeping:
         start = clock(sleeping[-1])
         parts.append(f"asleep since {start}" if today else f"a sleep from {start} with no end logged")
+    if unusable := sleep.get("unusable", 0):  # Logged, but its times can't be counted: never "Nothing logged".
+        parts.append(f"{plural(unusable, 'sleep')} with no usable times")
     if not parts:
         return "Nothing logged." if shows else None
     text = ", and ".join(parts)
@@ -316,20 +333,48 @@ def paragraphs(parts):
     return [" ".join(paragraph) for paragraph in laid]
 
 
+LIST_ITEM = re.compile(r"(?:- |(?:Step )?[0-9]+[.)] )")
+TRAILING_REFS = re.compile(r"(?: ?\[S[0-9]+\])+$")
+
+
+def prose_row(row):
+    """A row of sentences that runs on into the next in the app's block: not a bullet, number, step or heading."""
+    if not row or LIST_ITEM.match(row):
+        return False
+    end = row.rstrip()
+    if end.endswith("]"):
+        end = TRAILING_REFS.sub("", end[-200:])
+    return end.rstrip("\"”’)").endswith((".", "!", "?"))
+
+
 def split_rows(text):
     """Each row of three or more sentences as short paragraphs, the caveat alone at the end. Words unchanged."""
-    rows, out = text.split("\n"), []
-    for row in rows:
-        parts = [] if row.startswith("- ") else sentences(row)
+    out, block = [], []
+
+    def flush():  # Prose rows with no blank line between are one block in the app (answerBlocks), so counted as one.
+        parts = [part for row in block for part in sentences(row)]
         caveat = len(parts) > 1 and is_caveat(parts[-1])
         if caveat:
             parts = parts[:-1]
         if len(parts) >= 3:
             out.append("\n\n".join(paragraphs(parts)))
-        else:
-            out.append(" ".join(parts) if caveat else row)
+        elif block:
+            out.append(" ".join(parts) if caveat else "\n".join(block))
         if caveat:
             out.append(f"\n{CAVEAT}")
+        block.clear()
+
+    for row in text.split("\n"):
+        if prose_row(row):
+            block.append(row)
+            continue
+        flush()
+        if row and not row.startswith("- "):  # A heading or numbered item: its own row, as before.
+            block.append(row)
+            flush()
+        else:
+            out.append(row)
+    flush()
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
@@ -367,6 +412,9 @@ def says_only(clause, kinds, lines):
         stem = "minute" if unit.startswith("min") else "hour" if unit.startswith("h") else unit
         if not re.search(rf"\b{re.escape(number.replace(',', ''))} {stem}", shown):
             return False  # "One bottle was 60 mL" when the line has only the day's total.
+    for word in WORDS.findall(clause):
+        if word in CONTENT and not any(re.search(rf"\b{alternative}", shown) for alternative in CONTENT[word]):
+            return False  # "Three were formula" when the line has only the bottles' total.
     times = {clock_minutes(match) for match in TIME.finditer(shown)}
     if any(clock_minutes(match) not in times for match in TIME.finditer(clause)):
         return False  # A time this kind's line doesn't show.
@@ -384,6 +432,7 @@ def only_counts(unit, read, facts=None):
     known = COUNTING | days | set(read["name"].lower().split()) | NUMBER_WORDS
     text = re.sub(r"\[S[0-9]+\]", " ", LABEL_MARKUP.sub(r"\1: ", STEP_LABEL.sub("", unit.removeprefix("- ")))).lower()
     text = re.sub(r"\bspit (?=ups?\b)", "spit-", re.sub(r"\b([ap])\.m\.?", r"\1m", text))
+    text = re.sub(r"\bright now\b", "now", text)  # Not the right side.
     if re.search(r"[0-9]/[0-9]", text):
         return False  # "3/3": a date it can't read.
     for match in DATE.finditer(text):
@@ -441,7 +490,9 @@ def day_answer(read, text, refs):
     """(plain, rich or None, the model's words in it): a lead, the app's lines, the model's other words, the caveat."""
     kept, led = without_repeats(human_numbers(text), read)
     lead = day_lead(read)
-    if led and not kept[0].startswith("- ") and not ADVICE.search(kept[0]) and len(kept[0]) <= 160:
+    # Today keeps the app's own opening: it is what says "so far today".
+    if led and read["date"] != read["today"] and not kept[0].startswith("- ") and not ADVICE.search(kept[0]) \
+            and len(kept[0]) <= 160:
         lead, kept = kept[0], kept[1:]
     rest = []
     for unit in kept:
@@ -482,8 +533,14 @@ def unmarked(text):
     return re.sub(r"(?m)^- ", "", LABEL_MARKUP.sub(r"\1: ", text))
 
 
-def lays_out_day(question, read):
-    return read is not None and not ONE_FACT.search(question) and not GIVING.search(question)
+def lays_out_day(question, read, text="", child_names=()):
+    """Whether to list the day: a whole-day question, about the child the lines are for and no other of hers."""
+    if read is None or ONE_FACT.search(question) or GIVING.search(question):
+        return False
+    own = set(read["name"].lower().split())
+    others = {part for name in child_names for part in name.lower().split()} - own
+    said = set(WORDS.findall(f"{question} {text}".lower().replace("’", "'")))
+    return not ({re.sub(r"'s$", "", word) for word in said} & others)
 
 
 def plain_of(rich, refs):

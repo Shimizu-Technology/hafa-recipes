@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.domains.baby import ask_layout, ask_safety
+from app.domains.baby import ask_layout, ask_safety, ask_tools
 from app.domains.baby.ask_format import CAVEAT, parse_rich_answer
 from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, DOSE_REFUSAL, cant_answer
 from app.domains.baby.ask_v2 import (
@@ -906,6 +906,136 @@ def test_when_the_recheck_refuses_the_list_the_complete_answer_is_published(name
     monkeypatch.setattr(ask_safety, "unsafe_output", only_as_written)
     message = answer(question, draft, tools(), day).published["message"]
     assert "Feeds:" not in message and words(ask_layout.human_numbers(draft)) == words(message)
+
+
+# Review 7: what stats sets aside is still logged, and never reads as "Nothing logged".
+@pytest.mark.parametrize(("day_totals", "label", "line"), [
+    (totals(sleep=(0, 0, 0)) | {"sleep": {"total_minutes": 0, "longest_minutes": 0, "sleeps": 0, "unusable": 1}},
+     "Sleep", "1 sleep with no usable times."),
+    (totals(sleep=(0, 0, 0)) | {"sleep": {"total_minutes": 150, "longest_minutes": 95, "sleeps": 2, "unusable": 2}},
+     "Sleep", "2 hours 30 minutes over 2 sleeps, longest 1 hour 35 minutes, and 2 sleeps with no usable times."),
+    (totals(feeding(1, bottles=1)), "Feeds", "1 bottle, no amounts logged."),  # A bottle with no amount.
+    (totals(feeding(1)), "Feeds", "1 feed."),  # Neither bottle nor breast.
+    (totals(feeding(1, breast=1, unended=1)), "Feeds", "1 breastfeed, 1 with no end time."),
+    (totals(diapers=(1, 0, 0, 0)), "Diapers", "1 change."),  # A diaper with no type.
+    (totals(diapers=(3, 1, 0, 0)), "Diapers", "3 changes, 1 pee."),
+])
+def test_what_stats_sets_aside_is_never_nothing_logged(day_totals, label, line):
+    read = ask_layout.named_day(read_day(tools_for(), day_totals), "2031-03-03")
+    assert (label, line) in ask_layout.day_lines(read)
+    assert not ask_layout.only_counts(f"No {label.lower()} was logged.", read)
+
+
+# Review 8: today always opens with the app's "so far today"; the model's first sentence follows if it says more.
+def test_today_keeps_the_apps_opening():
+    draft = "Juniper had a calm morning. She had 5 feeds."
+    rich = answer(GOING_ON, draft, today_tools(), "2031-03-04").published["rich_message"]
+    assert rich.startswith("Here's Juniper's day so far today.\n\n- **Feeds**: ")
+    assert "\n\nJuniper had a calm morning.\n\n" in rich and "She had 5 feeds" not in rich
+    # Another day still opens with the model's own sentence when it names the day.
+    rich = answer(YESTERDAY_ASKED, "Juniper had a calm day yesterday. She had 8 bottles.", yesterday_tools(),
+                  "2031-03-03").published["rich_message"]
+    assert rich.startswith("Juniper had a calm day yesterday.\n\n- **Feeds**: ")
+
+
+# Review 9: rows with no blank line between are one block in the app, so they are counted as one.
+@pytest.mark.parametrize(("text", "laid"), [
+    ("Open the log.\nAdd a note.\nSave it.", "Open the log.\n\nAdd a note. Save it."),
+    ("Open the log. Add a note.\nSave it.\n\nThat's all.", "Open the log.\n\nAdd a note. Save it.\n\nThat's all."),
+    ("Open the log.\nAdd a note.\n- Save it.", None),  # Two prose rows, then a bullet: no block of three.
+    ("Open the log.\n\nAdd a note.\n\nSave it.", None),  # Already one sentence a block.
+])
+def test_adjacent_prose_rows_are_one_block(text, laid):
+    result = ask_layout.laid_out(text, set())
+    assert (result and result[0]) == laid
+
+
+# Review 15: a breakdown the line doesn't show stays.
+def mixed_tools():
+    return read_day(tools_for(), totals(feeding(5, bottles=5, ml=600), (4, 3, 2, 0)))
+
+
+@pytest.mark.parametrize("unit", [
+    "Three were formula and two were breast milk.",
+    "Three were formula.",
+    "Two were breast milk bottles.",
+    "She fed on the left 2 times.",
+    "She had 3 wet diapers.",  # The line says "3 pee": wet is pee, so the next one is the repeat, not this one.
+    "Two were dirty and one was dry.",
+    "She had 2 breastfeeds.",  # Only bottles were logged.
+    "She had 1 vomit.",
+])
+def test_a_breakdown_the_line_doesnt_show_stays(unit):
+    read = ask_layout.named_day(mixed_tools(), "2031-03-03")
+    expected = unit == "She had 3 wet diapers."
+    assert ask_layout.only_counts(unit, read) is expected
+
+
+def test_a_breakdown_the_line_shows_is_a_repeat():
+    read = ask_layout.named_day(yesterday_tools(), "2031-03-03")  # 8 formula bottles; 3 pee and 3 poo.
+    for unit in ("All 8 were formula bottles.", "She had 3 wet and 3 dirty diapers.", "Three were pee and 3 were poo."):
+        assert ask_layout.only_counts(unit, read), unit
+
+
+# Review 13: never one child's totals under another's name.
+def rowan_read(tools, *, on=YESTERDAY, kept=True):
+    if kept:
+        return read_day(tools, totals(feeding(5, bottles=5, oz=15)), on=on, child="rowan", name="Rowan")
+    ask_layout.read_child(tools, "rowan")  # Read this turn, but its totals weren't kept (truncated, incomplete, failed).
+    return tools
+
+
+def juniper_read(tools, *, on=YESTERDAY):
+    return read_day(tools, totals(feeding(8, bottles=8, ml=215, formula=8)), on=on)
+
+
+@pytest.mark.parametrize("reads", [
+    lambda tools: juniper_read(rowan_read(tools, kept=False)),  # Rowan's read not kept, then Juniper's.
+    lambda tools: rowan_read(juniper_read(tools), kept=False),  # And the other order.
+    lambda tools: rowan_read(juniper_read(tools), on=TODAY),  # Two children on different days.
+    lambda tools: juniper_read(rowan_read(tools, on=TODAY)),
+])
+def test_two_children_read_this_turn_list_nothing(reads):
+    tools = reads(tools_for("Juniper", "Rowan"))
+    assert ask_layout.named_day(tools, "2031-03-03") is None
+    draft = "Juniper had 8 bottles yesterday."
+    assert answer(YESTERDAY_ASKED, draft, tools, "2031-03-03").published["message"] == draft
+
+
+@pytest.mark.parametrize(("question", "draft"), [
+    (YESTERDAY_ASKED, "Rowan had 5 bottles yesterday."),  # One child read, the draft about the other.
+    (YESTERDAY_ASKED, "Juniper had 8 bottles yesterday. Rowan’s day was quieter."),
+    ("How was Rowan yesterday?", "She had 8 bottles yesterday."),
+])
+def test_a_draft_or_question_about_her_other_child_lists_nothing(question, draft):
+    tools = juniper_read(tools_for("Juniper", "Rowan"))
+    assert answer(question, draft, tools, "2031-03-03").published["message"] == draft
+    assert "Feeds" in answer(YESTERDAY_ASKED, "Juniper had 8 bottles yesterday.", juniper_read(tools_for("Juniper", "Rowan")),
+                             "2031-03-03").published["message"]
+
+
+# Review 14: only a recap of her own stretch of time reads her logs; a general sleep question reads as main reads it.
+@pytest.mark.parametrize(("question", "main_reads_logs"), [
+    ("How many hours should a newborn sleep at night?", True),  # Main already reads logs for "how many".
+    ("How long should a 3 month old sleep at night?", True),
+    ("Is it normal to wake every 2 hours at night?", False),
+    ("Night weaning tips?", False),
+    ("What are good night routines?", False),
+    ("What did I save in the last 24 hours?", False),
+    ("What posts did I save in the past 24 hours?", False),
+    ("Show me videos I saved last night", False),
+    ("Should a baby sleep 12 hours?", True),
+])
+def test_a_general_question_reads_her_logs_only_as_main_does(question, main_reads_logs):
+    assert ("logs" in ask_tools.permissions_for(question)) is main_reads_logs
+
+
+@pytest.mark.parametrize("question", [
+    "Summarize the last 24 hours.", "Recap the past twenty-four hours", "What happened in the past 6 hours?",
+    "How did last night go?", "How did Juniper do overnight?", "How did the night go?", "How was the night?",
+])
+def test_a_recap_of_her_own_time_reads_her_logs(question):
+    assert "logs" in ask_tools.permissions_for(question)
 
 
 def replies_for_the_app():

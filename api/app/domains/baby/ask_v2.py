@@ -459,7 +459,7 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
     suffix = message[len(checked):]
     text = layout.text if layout and checked == layout.plain else checked
     read = ask_layout.named_day(tools, getattr(result, "summary_day", None))
-    if not help_kind and ask_layout.lays_out_day(question, read):
+    if not help_kind and ask_layout.lays_out_day(question, read, text, getattr(tools, "child_names", ())):
         plain, rich_text, words = ask_layout.day_answer(read, text, refs)
         if not any(floor(view) for view in dict.fromkeys((words, " ".join(words.split()))) if view):
             return plain + suffix, rich_text and rich_text + suffix, plain

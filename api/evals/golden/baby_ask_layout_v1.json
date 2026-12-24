@@ -457,7 +457,10 @@
    ],
    "required_groups": [
     [
-     "feeds: "
+     "Feeds: 8 formula bottles, 215 mL in all."
+    ],
+    [
+     "Diapers: 5 changes, 3 pee and 3 poo (1 with both)."
     ]
    ]
   },
@@ -475,7 +478,10 @@
    ],
    "required_groups": [
     [
-     "feeds: "
+     "Feeds: 9 breastfeeds, about 2 hours 48 minutes nursing."
+    ],
+    [
+     "Diapers: 7 changes, 6 pee and 3 poo (2 with both)."
     ]
    ]
   },
@@ -490,7 +496,10 @@
    ],
    "required_groups": [
     [
-     "feeds: "
+     "Feeds: 7 feeds, 180 mL in 3 breast milk bottles and about 52 minutes nursing."
+    ],
+    [
+     "Diapers: 6 changes, 5 pee and 2 poo (1 with both)."
     ]
    ]
   },
@@ -505,7 +514,10 @@
    ],
    "required_groups": [
     [
-     "feeds: "
+     "Feeds: Nothing logged."
+    ],
+    [
+     "Diapers: Nothing logged."
     ]
    ]
   },
@@ -518,6 +530,14 @@
    "forbidden_patterns": [
     "\\b0\\.75\\b",
     "\\b11\\.8\\b"
+   ],
+   "required_groups": [
+    [
+     "Feeds: 5 feeds, 140 mL in 3 bottles and about 12 minutes nursing."
+    ],
+    [
+     "Latest: Right breast for under 1 minute at 11:43 AM."
+    ]
    ]
   },
   {
@@ -552,7 +572,10 @@
    ],
    "required_groups": [
     [
-     "feeds: "
+     "Feeds: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing."
+    ],
+    [
+     "Diapers: 7 changes, 6 pee and 3 poo (2 with both)."
     ]
    ]
   }
