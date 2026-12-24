@@ -2,7 +2,7 @@ import React, { useEffect } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
-  fontScale: 1, ask: {} as any, keyboard: {} as Record<string, () => void>, removed: [] as string[],
+  fontScale: 1, width: 390, ask: {} as any, keyboard: {} as Record<string, () => void>, removed: [] as string[],
   params: {} as Record<string, string>, stack: [] as any[], baby: null as any, views: [] as any[], picker: null as any, toasts: [] as any[], childFilter: null as any,
   /** Every search Journal's field and its history were drawn with, render by render. */
   searched: [] as string[], histories: [] as string[],
@@ -17,10 +17,10 @@ vi.mock("react-native", () => ({
   RefreshControl: "RefreshControl", View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", TextInput: "TextInput", Modal: "Modal", Share: { share: vi.fn(async () => ({})) },
   ActivityIndicator: "ActivityIndicator", InputAccessoryView: "InputAccessoryView", KeyboardAvoidingView: "KeyboardAvoidingView",
   Platform: { OS: "ios" }, Keyboard: { dismiss: vi.fn(), addListener: (event: string, fn: () => void) => { mock.keyboard[event] = fn; return { remove() { mock.removed.push(event); } }; } }, Alert: { alert: vi.fn() },
-  useColorScheme: () => "light", useWindowDimensions: () => ({ fontScale: mock.fontScale, height: 844 }),
-  AccessibilityInfo: { isReduceMotionEnabled: async () => true, isScreenReaderEnabled: async () => false, addEventListener: () => ({ remove() {} }) },
+  useColorScheme: () => "light", useWindowDimensions: () => ({ fontScale: mock.fontScale, height: 844, width: mock.width }),
+  AccessibilityInfo: { isReduceMotionEnabled: async () => true, isScreenReaderEnabled: async () => false, announceForAccessibility: vi.fn(), addEventListener: () => ({ remove() {} }) },
   Easing: { bezier: vi.fn() }, Animated: {
-    Value: class { setValue() {} stopAnimation() {} }, createAnimatedComponent: () => "AnimatedPressable",
+    Value: class { setValue() {} stopAnimation() {} interpolate() { return 0; } }, createAnimatedComponent: () => "AnimatedPressable", View: "AnimatedView",
     timing: () => ({}), parallel: () => ({ start() {} }),
   },
 }));
@@ -64,7 +64,7 @@ vi.mock("@/components/share-toggle", () => ({ ShareToggle: () => null }));
 vi.mock("@/components/source-content", async () => ({ ...(await import("../components/source-content")), SourceContent: "SourceContent" }));
 vi.mock("./use-dictation", () => ({ useDictation: () => ({ state: { phase: "idle", takes: [], current: 0, levels: [], nearCeiling: false, sendAfter: false }, available: false }) }));
 vi.mock("../components/dictation-bar", () => ({ DictationBar: "DictationBar", MicButton: "MicButton" }));
-vi.mock("@/lib/use-ask-session", () => ({ askDraftKey: (context: unknown) => JSON.stringify(context), useAskSession: (record_id: string) => ({
+vi.mock("@/lib/use-ask-session", () => ({ askDraftKey: (context: unknown, conversation?: string) => JSON.stringify([context, conversation ?? null]), useAskSession: (record_id: string) => ({
   context: { scope: "all", record_id, child_id: null }, focusedTitle: "Saved source", question: "", messages: [],
   history: [], showHistory: false, resolving: false, busy: false, error: "", openHistory() {}, ...mock.ask,
 }) }));
@@ -113,7 +113,7 @@ import CareHistory from "../app/care-history";
 import CareLogs from "../app/care-logs";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import RecordDetail from "../app/record/[id]";
-import { Grouped, Notice, Screen } from "../components/ui";
+import { Grouped, Notice, Row, Screen } from "../components/ui";
 import AskEntry from "../app/ask-entry";
 import AskTab from "../app/(tabs)/ask/index";
 import { ApiError } from "./api";
@@ -145,7 +145,7 @@ async function press(label: string) {
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mock.params = {}; mock.stack = []; mock.views = []; mock.picker = null; mock.toasts = []; mock.searched = []; mock.histories = [];
-  mock.fontScale = 1; mock.ask = {}; mock.keyboard = {}; mock.removed = [];
+  mock.fontScale = 1; mock.width = 390; mock.ask = {}; mock.keyboard = {}; mock.removed = [];
   const records = [row("Journal observation", "journal"), row("Bottle observation", "feeding"), row("Doctor question", "question"), row("Saved source", "source")];
   mock.baby = {
     owner: "owner", records, online: true, current: () => true, latest: () => mock.baby.state,
@@ -791,9 +791,88 @@ it("groups conversation history and saved references while keeping their navigat
     { id: "second", title: "Another saved tip", excerpt: "More details", kind: "source" },
   ] }] };
   await act(async () => renderer!.update(<AskEntry />));
+  // The entries fold to one row with how many; a tap opens the same list under it.
   expect(renderer!.root.findAllByType(Grouped)).toHaveLength(1);
+  expect(renderer!.root.findAll(n => n.props.title === "2. Another saved tip")).toHaveLength(0);
+  await press("From your entries, 2");
+  expect(renderer!.root.findAllByType(Grouped)).toHaveLength(2);
   await press("2. Another saved tip");
   expect(mock.stack.at(-1)).toEqual({ pathname: "/record/[id]", params: { id: "second" } });
+});
+const cited = { role: "assistant", content: "Here are your sources.", citations: [{ id: "first", title: "A saved tip", excerpt: "Details", kind: "source" }] };
+const following = () => renderer!.root.findByType(Screen).props.followEnd;
+const entryRows = () => renderer!.root.findAll(n => n.props.title === "1. A saved tip" && n.type === Row);
+const showAsk = async (ask: Record<string, unknown>) => { mock.ask = ask; await act(async () => renderer!.update(<AskEntry />)); };
+it("opening an answer's entries holds the chat still until the chat changes, and only that answer in that chat", async () => {
+  const chatA = { conversation: "chat-a", messages: [{ role: "user", content: "Q" }, cited] };
+  mock.ask = chatA;
+  await mount(<AskEntry />);
+  expect(following()).toBe(true);
+  // She opens it, and closes it: the chat stays where she is reading, rather than jumping to its end.
+  await press("From your entries, 1");
+  expect(entryRows()).toHaveLength(1);
+  expect(following()).toBe(false);
+  await press("From your entries, 1");
+  expect(following()).toBe(false);
+  await press("From your entries, 1");
+  // A new question and answer: it follows the end again, and the list she opened stays open.
+  const longer = { ...chatA, messages: [...chatA.messages, { role: "user", content: "Q2" }, { role: "assistant", content: "A2", citations: [] }] };
+  await showAsk(longer);
+  expect(following()).toBe(true);
+  expect(entryRows()).toHaveLength(1);
+  // History and back: nothing held.
+  await press("From your entries, 1");
+  await showAsk({ ...longer, showHistory: true });
+  await showAsk(longer);
+  expect(following()).toBe(true);
+  // Another conversation in the same context starts shut and follows its end; so does coming back to the first.
+  await press("From your entries, 1");
+  await showAsk({ ...longer, conversation: "chat-b" });
+  expect(entryRows()).toHaveLength(0);
+  expect(following()).toBe(true);
+  await press("From your entries, 1");
+  await showAsk(longer);
+  expect(entryRows()).toHaveLength(0);
+  expect(following()).toBe(true);
+});
+it("a question asked, failed, retried, failed again or stopped after she opened entries is followed to the end", async () => {
+  const chat = { conversation: "chat-a", messages: [{ role: "user", content: "Q" }, cited] };
+  const working = { ...chat, busy: true, turn: { text: "Q2", state: "working", started: Date.now() } };
+  const failed = { ...chat, busy: false, error: "Not answered yet.", turn: { text: "Q2", state: "failed", started: Date.now() } };
+  mock.ask = chat;
+  await mount(<AskEntry />);
+  // Opened once: each step after it follows the end, with no tap in between to hold it again.
+  await press("From your entries, 1");
+  expect(following()).toBe(false);
+  for (const [step, next] of [["asked", working], ["failed", failed], ["retried", working], ["failed again", failed], ["stopped", chat]] as const) {
+    await showAsk(next);
+    expect(following(), step).toBe(true);
+  }
+  // Each on its own: the turn slowing, Ask working with no question (opening a conversation), an error with no turn.
+  for (const [step, from, to] of [["slow", working, { ...working, turn: { ...working.turn, state: "slow" } }],
+    ["busy", chat, { ...chat, busy: true }], ["error", chat, { ...chat, error: "Could not save this question draft. Try again." }]] as const) {
+    await showAsk(from);
+    await press("From your entries, 1");
+    expect(following(), step).toBe(false);
+    await showAsk(to);
+    expect(following(), step).toBe(true);
+  }
+});
+it("lays the folded entries row out on a 320pt phone: beside its count, then full width from 2x", async () => {
+  mock.width = 320;
+  mock.ask = { messages: [{ role: "assistant", content: "A", citations: [{ id: "first", title: "A saved tip", excerpt: "", kind: "source" }] }] };
+  const title = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).find(n => n.props.accessibilityLabel === "From your entries, 1")!
+    .findAll(n => (n.type as unknown) === "View" && (n.props.style?.flexBasis === "100%" || n.props.style?.flex === 1))[0].props.style;
+  for (const [fontScale, style] of [[1, { flex: 1, minWidth: 0 }], [1.45, { flex: 1, minWidth: 0 }], [2, { flexBasis: "100%" }], [3.1, { flexBasis: "100%" }]] as const) {
+    mock.fontScale = fontScale;
+    await act(async () => renderer?.unmount());
+    renderer = undefined;
+    await mount(<AskEntry />);
+    expect(title(), String(fontScale)).toEqual(style);
+    // Its longest word fits the room it has there, so it's never set smaller (320 less the gutters, count and chevron).
+    const room = 320 - 64 - (fontScale >= 2 ? 0 : 53 + 17 * 0.6 * fontScale);
+    expect("entries".length * 17 * 0.6 * fontScale).toBeLessThanOrEqual(room);
+  }
 });
 it("reserves the measured Ask composer, lifts toasts above it, adjusts for keyboard, and removes both subscriptions", async () => {
   await mount(<AskEntry />);
