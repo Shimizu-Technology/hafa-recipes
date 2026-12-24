@@ -2,11 +2,14 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-vi.mock("react-native", () => ({ Text: "Text", View: "View", Linking: { openURL: async () => undefined } }));
+vi.mock("react-native", () => ({
+  Text: "Text", View: "View", Linking: { openURL: async () => undefined },
+  useWindowDimensions: () => ({ fontScale: 1, width: 402 }),
+}));
 vi.mock("@/lib/ask-sources", async () => await import("./ask-sources"));
 vi.mock("./ui", () => ({}));
 vi.mock("../components/ui", () => ({
-  Copy: "Copy", Grouped: "Grouped", Row: "Row", fonts: { semibold: "semibold" },
+  Copy: "Copy", Grouped: "Grouped", Icon: "Icon", Row: "Row", fonts: { semibold: "semibold" },
   useColors: () => ({ accentText: "clay" }), useToast: () => () => undefined,
 }));
 import { AnswerText } from "../components/ask-answer";
@@ -25,4 +28,10 @@ it.each(published.replies)("lays out $name as the API published it", async ({ ri
   expect(JSON.stringify(tree)).not.toContain("Plain fallback");
   expect(tree.type).toBe("View");
   expect(tree.children.length).toBeGreaterThanOrEqual(2);
+  // A listed day is one card of its lines, and each note under them is a bullet of its own words.
+  const shown = JSON.stringify(tree), rows = rich.split("\n");
+  if (rows.filter((row) => /^- \*\*[^*]+\*\*: /.test(row)).length >= 2) expect(shown).toContain('"Grouped"');
+  for (const row of rows.filter((row) => row.startsWith("- ") && !row.startsWith("- **"))) {
+    expect(shown).toContain(JSON.stringify(row.slice(2).replace(/\[S[0-9]+\]/g, "")).slice(1, 20));
+  }
 });

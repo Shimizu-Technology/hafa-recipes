@@ -94,7 +94,7 @@ it("keeps the actual urgent answer and Help free of status and disclosure at lar
   expect(tree.indexOf("Open Help")).toBeLessThan(tree.indexOf("Call 911 now."));
   expect(renderer!.root.findAllByType(AiNotice)).toHaveLength(0);
   expect(tree).not.toContain("HealthNote");
-  expect(renderer!.root.findByType("TextInput" as never).props.placeholder).toBe("Question");
+  expect(renderer!.root.findByType("TextInput" as never).props.placeholder).toBe("Ask");
   expect(renderer!.root.findByType("TextInput" as never).props.style.height).toBe(101);
   const call = renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Call 911 now");
   expect(call).toHaveLength(1);
