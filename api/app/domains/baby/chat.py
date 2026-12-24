@@ -1026,15 +1026,22 @@ async def same_context(db, conversation, body, access):
     return body
 
 
-async def asked_record(db, readable, generation, record_id, focus, family):
+async def asked_record(db, readable, generation, body, focus, family):
     """The record a question is about, when this question may read it."""
-    record = await owned(db, BabyRecord, readable, generation, record_id)
+    record = await owned(db, BabyRecord, readable, generation, body.record_id)
     if excluded_from_ask(record) or not allows(focus, record) or (family and unassigned_log(record)):
         raise HTTPException(404, "Item unavailable")
+    if body.scope in SCOPE_KINDS and record.kind not in SCOPE_KINDS[body.scope]:
+        raise HTTPException(422, "The selected entry is outside this conversation scope")
     return record
 
 
-async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=False, prior=...):
+def asks_v2(body, client, member, user):
+    """Whether the new Ask answers. Old conversations scoped to one area keep the search they began with."""
+    return body.ask_v2 and body.scope == "all" and not legacy_client(client) and ask_v2_allowed(member.profile, user.id)
+
+
+async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=False, prior=..., client=None):
     access.check_generation(generation)
     readable, private = chat_scopes(access) if access.enabled else (user.id, user.id)
     if access.enabled and access.target.id != access.personal_space_id:
@@ -1056,24 +1063,20 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
             raise HTTPException(404, "Conversation context is no longer available")
         prior.content = {**prior.content, "status": "ready", "lease_until": None}
     else:
-        # The child and record an ordinary answer could be about. Neither is ever dropped to save the reply elsewhere.
-        asked = await asked_child(db, body, private, generation, access)
-        focus = await settle(db, readable, generation, asked)
-        if asked.record_id:
-            await asked_record(db, readable, generation, asked.record_id, focus, access.enabled)
         if body.conversation_id:
             try:
                 conversation = await owned(db, BabyConversation, private, generation, body.conversation_id)
             except HTTPException:
                 conversation = None
         # A chat that is full, about something else, or no longer hers to open gets a new one instead.
-        if conversation and (
-            await same_context(db, conversation, body, access) is None
-            or not readable_context(conversation, access, readable)
-            or await db.scalar(select(func.count()).select_from(BabyMessage).where(
-                BabyMessage.conversation_id == conversation.id)) >= 500
-        ):
-            conversation = None
+        asked = conversation and await same_context(db, conversation, body, access)
+        if asked is None or not readable_context(conversation, access, readable) or await db.scalar(
+                select(func.count()).select_from(BabyMessage).where(BabyMessage.conversation_id == conversation.id)) >= 500:
+            conversation, asked = None, body
+        # The child and record an ordinary answer could be about. Neither is ever dropped to save the reply elsewhere.
+        focus = await settle(db, readable, generation, asked)
+        if asked.record_id:
+            await asked_record(db, readable, generation, asked, focus, access.enabled)
     if conversation is None:
         conversation = BabyConversation(
             app_user_id=user.id, space_id=access.member.personal_space_id, generation=generation,
@@ -1087,10 +1090,12 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
         prior = BabyMessage(
             id=body.request_id, app_user_id=user.id, space_id=access.member.personal_space_id, generation=generation,
             conversation_id=conversation.id, role="user", created_at=now(),
-            content={"hash": question_identity(body), "message": body.message, "attempts": 0, "status": "ready",
-                     **({"focus_date": body.focus_date.isoformat()} if body.focus_date else {})},
+            content={"hash": question_identity(body), "message": body.message, "attempts": 0, "status": "ready"},
         )
         db.add(prior)
+    if body.focus_date and asks_v2(body, client, access.member, user):
+        # The day she picked, kept where the ordinary path keeps it: only the new Ask reads it.
+        prior.content = {**prior.content, "focus_date": body.focus_date.isoformat()}
     if access.enabled and roster:
         # A clarification is based on the family roster, even without reading a log.
         spaces = sorted(set(conversation.context_space_ids or []) | {str(g.id) for g in readable.spaces})
@@ -1110,11 +1115,13 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
     return conversation.id
 
 
-async def fixed_reply(body, user, db, generation, access, message, help_kind, *, roster=False, prior=..., retry_conflict=False):
+async def fixed_reply(body, user, db, generation, access, message, help_kind, *, roster=False, prior=..., retry_conflict=False,
+                      client=None):
     """Say it first. Keeping it in the chat comes second: a reason it can't be saved doesn't stop the reply."""
     reply = {"message": message, "citations": [], "proposal": None, "sources": [], "help": help_kind}
     try:
-        conversation_id = await save_fixed_reply(body, user, db, generation, access, reply, roster=roster, prior=prior)
+        conversation_id = await save_fixed_reply(body, user, db, generation, access, reply, roster=roster, prior=prior,
+                                                 client=client)
     except Exception as exc:
         if retry_conflict and isinstance(exc, IntegrityError):
             raise
@@ -1144,7 +1151,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     urgent = await asyncio.to_thread(classify, body.message, names) if long else classify(body.message, names)
     if urgent:
         ask_timing.refused("urgent")
-        return await fixed_reply(body, user, db, generation, access, urgent.message, urgent.kind)
+        return await fixed_reply(body, user, db, generation, access, urgent.message, urgent.kind, client=client)
     from app.domains.baby.ask_gate import health_release_allowed
 
     original_body = body
@@ -1162,8 +1169,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
             ask_timing.refused("unavailable")
             return {"conversation_id": None, "message": cant_answer(CHECK_FAILED), "citations": [],
                     "proposal": None, "sources": [], "help": CANT_ANSWER}
-        # Old conversations scoped to one area keep the search they began with.
-        use_v2 = body.ask_v2 and body.scope == "all" and not legacy_client(client) and ask_v2_allowed(member.profile, user.id)
+        use_v2 = asks_v2(body, client, member, user)
         ask_timing.set_path("v2" if use_v2 else "v1")
         prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
         if prior:
@@ -1202,7 +1208,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
             ask_timing.refused("boundary")
             return await fixed_reply(
                 body, user, db, generation, access, cant_answer(local_limit), CANT_ANSWER,
-                prior=prior, retry_conflict=attempt == 0,
+                prior=prior, retry_conflict=attempt == 0, client=client,
             )
         except IntegrityError:
             # The winning request must be checked under a new write transaction.
@@ -1306,7 +1312,8 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
         # identity and access above before storing the local reply on this turn.
         await db.flush()
         ask_timing.refused("choose_child")
-        return await fixed_reply(original_body, user, db, generation, access, child_focus.reply, None, roster=True)
+        return await fixed_reply(original_body, user, db, generation, access, child_focus.reply, None, roster=True,
+                                 client=client)
     zone = parent_zone(member.profile.get("timezone"))
     # Older unscoped replies could quote unassigned care. Only replay family answers with verified provenance.
     scope_marker = child_focus.marker if child_focus.scoped else "unscoped"
@@ -1349,7 +1356,11 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     # A day's chat stays on its day when reopened, whatever the next request remembers.
     focus_day = None
     if use_v2:
-        focus_day = body.focus_date.isoformat() if body.focus_date else focus_date_of(safe_rows)
+        # Also turns history leaves out but that were asked about this child or none, such as a fixed reply's.
+        kept = {row.id for row in safe_rows}
+        focus_day = body.focus_date.isoformat() if body.focus_date else focus_date_of([
+            row for row in history_rows
+            if row.id in kept or (row.content or {}).get(CHILD_SCOPE_KEY, scope_marker) == scope_marker])
     # The care sent before any tool call is only what this question's own tools could read: "Her first smile?" gets
     # no feeds. The old path has no tools, so it keeps its care, less the logs no child was given in a family.
     from app.domains.baby.ask_tools import permissions_for
@@ -1363,7 +1374,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
     context, displays, requested_range = [], {}, None
     if use_v2 and body.record_id:
-        await asked_record(db, readable, generation, body.record_id, child_focus, access.enabled)
+        await asked_record(db, readable, generation, body, child_focus, access.enabled)
     if not use_v2:
         context, displays, requested_range = await retrieve(
             db, readable, generation, body, zone, legacy=legacy_client(client),

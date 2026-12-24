@@ -186,7 +186,7 @@ async def settle(db, readable, generation, body):
             version = await category_version(db, readable, generation, post) if post.kind == "collection" else None
             return Focus(None, True, source_id=post.id, category_version=version)
     if len(children) > 1 and not body.child_id:
-        return Focus(None, True, CHOOSE_MESSAGE)
+        return Focus(None, True, CHOOSE_MESSAGE, personal_space=personal)
     if len(children) > 1 and not child_reads_on():
         return Focus(None, True, OFF_MESSAGE if needs_child(body.message, names) else None, personal_space=personal)
     if body.child_id:

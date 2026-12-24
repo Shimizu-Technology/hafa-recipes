@@ -205,11 +205,16 @@ async def test_a_fixed_reply_never_settles_a_different_question(baby_api, mine):
         assert await messages_in(baby_api, first.json()["conversation_id"]) == 1
 
 
-async def test_a_refused_chat_never_hands_its_stale_child_to_a_new_one(baby_api, mine):
-    h, (juniper, sibling) = mine
-    first = await chat(baby_api, h, "Overview", child_id=sibling)
-    assert (await baby_api.client.delete(f"/api/v1/baby/children/{sibling}?revision=1", headers=h)).status_code == 204
-    reply = await chat(baby_api, h, URGENT, conversation_id=first["conversation_id"], child_id=sibling, scope="journal")
+async def test_a_refused_chat_never_hands_its_stale_child_to_a_new_one(baby_api, family, mine):
+    h, _ = mine
+    child = {"id": str(uuid4()), "name": "Family child"}
+    assert (await baby_api.client.post("/api/v1/baby/children", headers=records.headers(family), json=child)).status_code == 200
+    first = await chat(baby_api, h, "Overview", child_id=child["id"])
+    # The other parent deletes the child. Her own chat still names it.
+    deleted = await baby_api.client.delete(f"/api/v1/baby/children/{child['id']}?revision=1",
+                                           headers=records.headers(family, "other"))
+    assert deleted.status_code == 204
+    reply = await chat(baby_api, h, URGENT, conversation_id=first["conversation_id"], child_id=child["id"], scope="journal")
     assert_urgent(reply)
     assert reply["conversation_id"] is None
     async with baby_api.sessions() as db:
