@@ -27,16 +27,17 @@ ABBREVIATION = re.compile(r"(?:\b(?:Dr|Mr|Mrs|Ms|St|Jr|Sr|vs|No|approx|e\.g|i\.e
 # A sentence that only means something with the one before it stays with it: "If so, call." "Otherwise, ..."
 CONTINUES = re.compile(
     r"^(?:If (?:so|not|any|this|that|these|those|it|they)\b|If you (?:see|notice) (?:any|this|these|that|those)\b|"
-    r"Otherwise\b|In (?:that|this|either) case\b|Either way\b|Then\b|Until then\b|Don['’]t wait\b|Do not wait\b|"
+    r"Otherwise\b|In (?:that|this|either) case\b|Either way\b|Until then\b|Don['’]t wait\b|Do not wait\b|"
     r"(?:Any|All) of (?:these|those|this)\b|These (?:signs|symptoms|can|could|may|might|need|warrant|mean)\b|"
     r"This (?:can|could|may|might|needs|warrants|means|is a sign)\b)",
 )
 CONDITION_ONLY = re.compile(r"^(?:If|When|Whenever|Unless|Should|In case)\b[^,]*$")
+THEN = re.compile(r"^Then\b")  # A next step joins one step before it, so a list of steps still breaks up.
 
 # A model sentence the app's lines already say: every word plain counting language. One other word keeps it.
 COUNTING = frozenset("""
 she her he him his they them their baby had has have was were is are logged recorded totaling totalling totaled total including
-included and also too or with no none nothing zero in all of for at on the a an so far today yesterday about under over since
+included and also too or with no none nothing in all of for at on the a an so far today yesterday about under over
 longest stretch across there to added adding up came app log logs entries entry shows
 feed feeds feeding feedings fed bottle bottles breastfeed breastfeeds breastfeeding nursing nursed session sessions
 diaper diapers nappy nappies change changes spit-up spit-ups vomit vomits sleep sleeps slept nap naps asleep still now
@@ -44,8 +45,9 @@ formula milk breast breast-milk breastmilk pee pees poo poos poop poops wee wet 
 ml oz milliliter milliliters millilitre millilitres ounce ounces minute minutes min mins hour hours hr hrs am pm
 january february march april may june july august september october november december
 monday tuesday wednesday thursday friday saturday sunday
-one two three four five six seven eight nine ten eleven twelve
 """.split())
+NUMBER_WORDS = frozenset("zero one two three four five six seven eight nine ten eleven twelve".split())
+TIME = re.compile(r"\b(?P<hour>[0-9]{1,2})(?::(?P<minute>[0-9]{2}))?(?: ?(?P<half>[ap])m\b|(?<=:[0-9]{2}))")
 WORDS = re.compile(r"[0-9][0-9.,:]*(?:st|nd|rd|th)?|[^\W\d_]+(?:[-'’][^\W\d_]+)*")
 NUMBER = re.compile(r"[0-9][0-9.,:]*(?:st|nd|rd|th)?")
 # "That's a reason to call her doctor" keeps the sentence it points back to.
@@ -54,8 +56,9 @@ POINTS_BACK = re.compile(r"^(?:This|That|These|Those|It|They|Which)\b")
 ADVICE = re.compile(r"\b(?:if|when|unless|call|contact|doctor|pediatrician|seek|911|emergency|urgent|should)\b", re.I)
 
 # The numbers a person writes, as the app writes them.
-DECIMAL_MINUTES = re.compile(r"\b([0-9]+\.[0-9]+) ?(?:minutes?|mins?)\b", re.I)
-DECIMAL_HOURS = re.compile(r"\b([0-9]+\.[0-9]+) ?(?:hours?|hrs?)\b", re.I)
+# A grouped number ("1,234.5 minutes") is left as written.
+DECIMAL_MINUTES = re.compile(r"(?<![0-9.,])([0-9]+\.[0-9]+) ?(?:minutes?|mins?)\b", re.I)
+DECIMAL_HOURS = re.compile(r"(?<![0-9.,])([0-9]+\.[0-9]+) ?(?:hours?|hrs?)\b", re.I)
 MILLILITERS = re.compile(r"(?<=[0-9]) ?(?:milliliters?|millilitres?|mls?)\b", re.I)
 OUNCES = re.compile(r"(?<=[0-9]) ?(?:ounces?|ozs)\b", re.I)
 EMOJI = re.compile(r"[\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff]")
@@ -72,25 +75,8 @@ def remember_day(tools, *, child, name, day, today, totals, sleeping, kinds, lat
     tools.days = getattr(tools, "days", [])
     tools.days.append({
         "child": child, "name": name, "date": day if day == LAST_24H else day.isoformat(), "today": today.isoformat(),
-        "totals": totals,
-        "sleeping": sleeping, "kinds": kinds, "latest": latest, "read": "day_log",
+        "totals": totals, "sleeping": sleeping, "kinds": kinds, "latest": latest,
     })
-
-
-def remember_today(tools, context_pack):
-    """Today's totals from context_pack, which the model was given: each child by name, for that child only."""
-    tools.days = getattr(tools, "days", [])
-    today = context_pack.get("today")
-    for child in context_pack.get("children", ()):
-        totals = child.get("today_totals")
-        if not totals or not today or not child.get("name"):
-            continue
-        feed = child.get("last_feed") or None
-        tools.days.append({
-            "child": f"pack:{child['name']}", "name": child["name"], "date": today, "today": today, "totals": totals,
-            "sleeping": totals.get("sleep", {}).get("in_progress_since", []), "kinds": None,
-            "latest": feed if feed and str(feed.get("at", ""))[:10] == today else None, "read": "context_pack",
-        })
 
 
 def named_day(tools, summary_day):
@@ -102,8 +88,6 @@ def named_day(tools, summary_day):
     except ValueError:
         return None
     reads = [read for read in getattr(tools, "days", ()) if read["date"] == day]
-    # A day the model read itself comes first; today's context_pack only when it read nothing for that day.
-    reads = [read for read in reads if read["read"] == "day_log"] or reads
     if len({read["child"] for read in reads}) != 1 or not reads[-1]["totals"].get("complete", True):
         return None
     return reads[-1]
@@ -300,7 +284,8 @@ def chunks(parts):
     """Sentences that belong together: a condition with its advice, and a follow-on with what it follows."""
     grouped = []
     for sentence in parts:
-        if grouped and (CONTINUES.match(sentence) or CONDITION_ONLY.match(grouped[-1][-1])):
+        if grouped and (CONTINUES.match(sentence) or CONDITION_ONLY.match(grouped[-1][-1])
+                        or (THEN.match(sentence) and len(grouped[-1]) == 1)):
             grouped[-1].append(sentence)
         else:
             grouped.append([sentence])
@@ -335,8 +320,21 @@ def split_rows(text):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
-def only_counts(unit, read):
-    """Whether every word is plain counting language, the child's name or a number: what the app's lines say."""
+def shown_times(read):
+    """The clock times the app's lines show for this read, in minutes after midnight."""
+    shown = " ".join(line for _, line in day_lines(read)).lower()
+    return {clock_minutes(match) for match in TIME.finditer(shown)}
+
+
+def clock_minutes(match):
+    hour, minute, half = int(match["hour"]), int(match["minute"] or 0), match["half"]
+    return (hour % 12 + (12 if half == "p" else 0) if half else hour) * 60 + minute
+
+
+def only_counts(unit, read, times=None):
+    """Whether the unit only restates what the app counted: every word plain counting language, a number or the
+    child's name, and every clock time one the lines show. One other word or time keeps it."""
+    times = shown_times(read) if times is None else times
     known = COUNTING | set(read["name"].lower().split())
     if read["latest"] and read["date"] == read["today"]:
         known |= {"latest", "last"}  # Today's lines have the latest feed.
@@ -344,8 +342,12 @@ def only_counts(unit, read):
         known |= {"last", "past"}  # "In the last 24 hours" is the lead's own range.
     text = re.sub(r"\[S[0-9]+\]", " ", LABEL_MARKUP.sub(r"\1: ", STEP_LABEL.sub("", unit.removeprefix("- ")))).lower()
     text = re.sub(r"\bspit (?=ups?\b)", "spit-", re.sub(r"\b([ap])\.m\.?", r"\1m", text))
-    words = [re.sub(r"['’]s$", "", word) for word in WORDS.findall(text)]
-    return bool(words) and all(word in known or NUMBER.fullmatch(word) for word in words)
+    if any(clock_minutes(match) not in times for match in TIME.finditer(text)):
+        return False  # "At 3 AM", "since 8 AM": a time the lines don't say.
+    if re.search(r"\bsince (?!" + TIME.pattern + ")", text):
+        return False  # "Since Monday" is a fact; "since 1:40 PM" is the sleep line's own time.
+    words = [re.sub(r"['’]s$", "", word) for word in WORDS.findall(TIME.sub(" ", text)) if word != "since"]
+    return bool(words) and all(word in known or word in NUMBER_WORDS or NUMBER.fullmatch(word) for word in words)
 
 
 def without_repeats(text, read):
@@ -356,7 +358,8 @@ def without_repeats(text, read):
             units.append(row)
         elif row:
             units.extend(sentence for sentence in sentences(row) if not is_caveat(sentence))
-    dropped = [only_counts(unit, read) for unit in units]
+    times = shown_times(read)
+    dropped = [only_counts(unit, read, times) for unit in units]
     for index, unit in enumerate(units):
         if index and dropped[index - 1] and not dropped[index] and POINTS_BACK.match(unit) and ADVICE.search(unit):
             dropped[index - 1] = False

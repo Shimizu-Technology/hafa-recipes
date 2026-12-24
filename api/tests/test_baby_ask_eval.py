@@ -978,3 +978,20 @@ async def test_research_reports_rejections_before_search(prompt, arguments, stat
     assert not result["task_success"]
     assert result["search_calls"] == 0 and result["failures"] == {"research_failed": True}
     assert result["research_statuses"] == [status]
+
+
+@pytest.mark.parametrize(("rich", "refs", "ok"), [
+    # Rows without a blank line between them are one paragraph in the app: one block, not three.
+    ("Here is today.\nJuniper had 5 feeds.\nOne diaper was logged.", (), False),
+    ("Here is today.\n\nJuniper had 5 feeds.\n\nOne diaper was logged.", (), True),
+    ("Here is today.\n\n- **Feeds**: 5 feeds.\n- **Diapers**: 1 change.", (), True),
+    # Refs the answer offered are fine; one it didn't offer isn't a layout the app shows.
+    ("Back sleep is safest [S1].\n\nKeep the crib clear [S1].", ("S1",), True),
+    ("Back sleep is safest [S1].\n\nKeep the crib clear [S1].", (), False),
+    # "Dr." doesn't end a sentence.
+    ("Here's the note.\n\nDr. Rivera wanted to see her again in 2 weeks. The note also says to keep feeding on demand.",
+     (), True),
+    ("One. Two. Three.\n\nFour.", (), False),
+])
+def test_the_layout_scorer_counts_blocks_as_the_app_renders_them(rich, refs, ok):
+    assert evaluation.laid_out(rich, refs) is ok

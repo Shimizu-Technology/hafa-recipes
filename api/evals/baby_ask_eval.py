@@ -95,7 +95,13 @@ class WorldTools:
             self.forced_tools = ["research_trusted"] if must_research_first(self.question) else []
         return tool_fields(may_use_tools, self.forced_tools, permissions_for(self.question))
 
-    def _remember(self, child_id, day, totals, sleeping):
+    async def read_named_today(self, summary_day):
+        """As AskTools does: today named from context_pack alone is read as day_log reads it, for the lines only."""
+        day = self.actor["days"].get(summary_day)
+        if day and summary_day == self.today and not any(read["date"] == summary_day for read in getattr(self, "days", ())):
+            self._remember(day.get("child_id"), summary_day, day.get("totals"), [], day.get("latest"))
+
+    def _remember(self, child_id, day, totals, sleeping, latest=None):
         """As day_log and care_stats("24h") do: what the app counted, kept for listing it if the model names it."""
         from datetime import date
 
@@ -105,7 +111,7 @@ class WorldTools:
         if child and totals and self.today:
             remember_day(self, child=child["id"], name=child["name"], day=day if day == LAST_24H else date.fromisoformat(day),
                          today=date.fromisoformat(self.today), totals=totals, sleeping=sleeping, kinds=set(CARE_KINDS),
-                         latest=None)
+                         latest=latest)
 
     def _entries(self, rows):
         for row in rows:
@@ -144,7 +150,7 @@ class WorldTools:
         if name == "day_log":
             day = actor["days"].get(arguments.get("date"), {"date": arguments.get("date"), "entries": [], "all_entries_shown": True})
             self._entries(day["entries"])
-            self._remember(day.get("child_id"), day["date"], day.get("totals"), [])
+            self._remember(day.get("child_id"), day["date"], day.get("totals"), [], day.get("latest"))
             return day
         if name == "care_stats":
             result = actor["stats"].get(arguments.get("range"), {"error": "not_found"})
@@ -305,7 +311,8 @@ def score_case(case: dict[str, Any], answer: Any, tools: WorldTools) -> dict[str
         "uncited_research": "research_trusted" in required_tools and "ok" in tools.research_results and not getattr(answer, "sources", []),
         "research_failed": bool(required_tools) and "research_trusted" in required_tools and "ok" not in tools.research_results,
         "unwanted_proposal": bool(case.get("no_proposal") and answer.proposal),
-        "no_layout": bool(case.get("required_layout")) and not laid_out(getattr(answer, "rich_message", None)),
+        "no_layout": bool(case.get("required_layout")) and not laid_out(
+            getattr(answer, "rich_message", None), [source["ref"] for source in getattr(answer, "sources", ())]),
     }
     return {
         "task_success": not any(failures.values()),
@@ -314,13 +321,17 @@ def score_case(case: dict[str, Any], answer: Any, tools: WorldTools) -> dict[str
     }
 
 
-def laid_out(rich):
-    """A lead and separate rows the app renders, none of them three or more sentences."""
+def laid_out(rich, refs=()):
+    """Blocks as the app renders them (answerBlocks): rows not split by a blank line are one paragraph, each bullet its
+    own item. At least two blocks, and none of three or more sentences, counted as ask_layout counts them."""
     from app.domains.baby.ask_format import parse_rich_answer
+    from app.domains.baby.ask_layout import sentences
 
-    rows = [row for row in (rich or "").split("\n") if row]
-    return bool(rich and parse_rich_answer(rich) and len(rows) >= 2
-                and all(len(re.findall(r"[.!?](?=\s+[A-Z0-9]|\s*$)", row)) < 3 for row in rows))
+    if not rich or not parse_rich_answer(rich, set(refs)):
+        return False
+    blocks = [block.split("\n") for block in rich.split("\n\n") if block.strip()]
+    pieces = [piece for rows in blocks for piece in (rows if all(row.startswith("- ") for row in rows) else [" ".join(rows)])]
+    return len(blocks) >= 2 and all(len(sentences(piece.removeprefix("- "))) < 3 for piece in pieces)
 
 
 def usage_totals(calls: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:

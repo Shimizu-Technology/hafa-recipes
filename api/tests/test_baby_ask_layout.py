@@ -71,11 +71,9 @@ def read_day(tools, day_totals, *, on=YESTERDAY, child="juniper", name="Juniper"
     return tools
 
 
-def with_today(tools, day_totals, *, name="Juniper", last_feed=None, sleeping=()):
-    day_totals = {**day_totals, "sleep": {**day_totals["sleep"], "in_progress_since": list(sleeping)}}
-    children = [{"name": name, "today_totals": day_totals, "last_feed": last_feed}]
-    ask_layout.remember_today(tools, {"today": TODAY.isoformat(), "children": children})
-    return tools
+def with_today(tools, day_totals, *, name="Juniper", last_feed=None, sleeping=(), kinds=EVERY_KIND):
+    """Today as the server reads it when the model names today (AskTools.read_named_today, the same as day_log)."""
+    return read_day(tools, day_totals, on=TODAY, name=name, latest=last_feed, sleeping=sleeping, kinds=kinds)
 
 
 def yesterday_tools():
@@ -643,6 +641,63 @@ def test_every_question_the_app_suggests_reads_well(question, draft, summary_day
     else:
         assert_laid_out(text)
         assert words(reply["message"]) == words(draft) and "- **Feeds**" not in text
+
+
+@pytest.mark.parametrize("kept", [
+    "She had no wet diapers since 8 AM.",  # A time the lines don't say (review B).
+    "No poo since Monday.",
+    "She had 8 bottles at 3 AM.",
+    "- **Diapers**: 5 changes, 2 of them at night.",  # A bullet that only partly repeats the lines.
+    "- **Feeds**: 8 formula bottles, 215 mL in all, the last one refused.",
+])
+def test_a_sentence_or_bullet_with_more_than_the_lines_say_stays(kept):
+    draft = REPORTED_YESTERDAY.replace("\n\n", f"\n\n{kept}\n\n")
+    reply = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03").published
+    assert reply["rich_message"].startswith("Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula")
+    assert words(ask_layout.unmarked(kept)) in words(reply["message"])
+
+
+def test_a_repeated_count_with_the_lines_own_times_is_left_out():
+    tools = with_today(tools_for(), totals(feeding(2, bottles=2, ml=120), sleep=(90, 60, 2)),
+                       last_feed={"at": "2031-03-04T11:43:00+10:00", "method": "bottle", "amount": 60, "unit": "ml"},
+                       sleeping=["2031-03-04T13:40:00+10:00"])
+    draft = "She had 2 bottles, the latest at 11:43 AM. She is asleep now, since 1:40 PM."
+    assert "11:43 AM" not in words(answer(GOING_ON, draft, tools, "2031-03-04").published["rich_message"].split("\n\n")[0])
+    assert ask_layout.without_repeats(draft, ask_layout.named_day(tools, "2031-03-04")) == ([], False)
+
+
+def test_kept_model_words_read_numbers_as_people_say_them():
+    draft = REPORTED_YESTERDAY.replace("\n\n", " Your note says she nursed for 11.8 minutes before the bottle.\n\n")
+    message = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03").published["message"]
+    assert "she nursed for about 12 minutes before the bottle." in message and "11.8" not in message
+
+
+def test_a_grouped_number_is_left_as_written():
+    assert ask_layout.human_numbers("She slept 1,234.5 minutes, or 20.6 hours.") == (
+        "She slept 1,234.5 minutes, or 20 hours 36 minutes.")
+    assert ask_layout.human_numbers("A 2,000.5 hours log.") == "A 2,000.5 hours log."
+
+
+def test_a_list_of_steps_still_breaks_up():
+    plain, _ = ask_layout.laid_out("Open the log. Then add a note. Then save it.", set())
+    assert plain == "Open the log. Then add a note.\n\nThen save it."
+    # A condition stays with its advice however it goes on.
+    assert ask_layout.chunks(["If she has a fever, call.", "Otherwise, wait.", "Either way, write it down."]) == [
+        ["If she has a fever, call.", "Otherwise, wait.", "Either way, write it down."]]
+
+
+@pytest.mark.parametrize(("question", "reads_logs"), [
+    ("Summarize the last 24 hours.", True),  # The app's own suggestion: care_stats("24h") must be offered.
+    ("How did she do last night?", True),
+    ("Summarize this day.", True),
+    ("When did Juniper last eat?", True),
+    ("Summarize this post.", False),
+    ("Make a checklist from these posts.", False),
+])
+def test_a_summary_the_app_offers_can_read_her_logs(question, reads_logs):
+    from app.domains.baby.ask_tools import permissions_for
+
+    assert ("logs" in permissions_for(question)) is reads_logs
 
 
 def replies_for_the_app():

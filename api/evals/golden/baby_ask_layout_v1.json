@@ -376,6 +376,68 @@
      },
      "entries": [],
      "all_entries_shown": true
+    },
+    "2031-03-04": {
+     "date": "2031-03-04",
+     "child_id": "77777777-7777-4777-8777-777777777777",
+     "totals": {
+      "feeding": {
+       "count": 5,
+       "left": 0,
+       "right": 2,
+       "both": 0,
+       "bottle_count": 3,
+       "bottle_ml": 140,
+       "bottle_oz": 0,
+       "bottle_contents": {
+        "formula": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        },
+        "breast_milk": {
+         "count": 0,
+         "ml": 0,
+         "oz": 0
+        }
+       },
+       "breast_minutes": 11.8,
+       "timed_breast_feeds": 2,
+       "unknown_end_feeds": 0,
+       "breast_count": 2,
+       "formula_count": 0,
+       "breast_milk_count": 0,
+       "other_count": 0
+      },
+      "diapers": {
+       "count": 1,
+       "pee": 1,
+       "poo": 1,
+       "dry": 0,
+       "color_counts": {},
+       "texture_counts": {}
+      },
+      "sleep": {
+       "total_minutes": 0,
+       "longest_minutes": 0,
+       "sleeps": 0
+      },
+      "spit_ups": {
+       "count": 0,
+       "vomits": 0,
+       "most": 0,
+       "flagged": 0
+      },
+      "complete": true
+     },
+     "latest": {
+      "at": "2031-03-04T11:43:00+10:00",
+      "method": "breast",
+      "side": "right",
+      "duration_minutes": 0.75
+     },
+     "entries": [],
+     "all_entries_shown": true
     }
    }
   }

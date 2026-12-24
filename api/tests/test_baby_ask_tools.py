@@ -897,7 +897,7 @@ async def test_a_day_the_model_names_is_listed_from_what_day_log_counted(baby_ap
     # Someone else's child and logs are never counted or listed.
     await add(baby_api, OTHER, kind="feeding", title="Theirs", occurred_at=f"{TODAY}T09:00:00+10:00",
               data={"method": "bottle", "amount": 90, "unit": "ml"})
-    draft = "Juniper had 2 feeds and 1 diaper that day. She had a 60 mL bottle and a 12 minute nursing session. Nothing else was logged."
+    draft = "Juniper had 2 feeds and 1 diaper on November 4. She had a 60 mL bottle and a 12 minute nursing session. Nothing else was logged."
     stub.replies = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": None})), answered(draft, summary_day=TODAY)]
     rich = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
     body = {"request_id": str(uuid4()), "message": "How was Juniper's day on November 4?", "ask_v2": True}
@@ -928,7 +928,7 @@ async def test_the_last_24_hours_the_model_names_are_listed_from_what_care_stats
     await add(baby_api, HEADERS, kind="diaper", title="Diaper", child_id=child,
               occurred_at=(at - timedelta(hours=1)).isoformat(), data={"type": "both"})
     await add(baby_api, HEADERS, kind="diaper", title="Old", child_id=child,  # Before the 24 hours.
-              occurred_at=(at - timedelta(hours=30)).isoformat(), data={"type": "pee"})
+              occurred_at=(at - timedelta(hours=30)).isoformat(), data={"type": "wet"})
     await add(baby_api, OTHER, kind="feeding", title="Theirs", occurred_at=(at - timedelta(hours=1)).isoformat(),
               data={"method": "bottle", "amount": 90, "unit": "ml"})
     draft = "In the last 24 hours Juniper had 2 feeds and 1 diaper. The bottle at 6 PM came back up with mucus."
@@ -950,3 +950,51 @@ async def test_the_last_24_hours_the_model_names_are_listed_from_what_care_stats
     again = (await baby_api.client.post("/api/v1/baby/chat", headers=rich,
                                         json={**body, "request_id": str(uuid4())})).json()
     assert again["message"] == draft and "Feeds" not in json.dumps(again)
+
+
+async def ask_about_today(baby_api, stub, monkeypatch, draft, logs):  # noqa: F811
+    """The model names today from context_pack alone; the server reads today as day_log does. The clock is 10 AM."""
+    from tests.test_baby_care_kinds import allow_new_kinds
+
+    await allow_new_kinds(baby_api)  # Spit-ups are a new kind.
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
+                                json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    today = datetime.now(GUAM).date()
+    child = await add_child(baby_api, HEADERS, "Juniper", birth_date=str(today - timedelta(days=30)))  # A spit-up needs one born.
+    monkeypatch.setattr(ask_tools, "now", lambda: datetime.combine(today, datetime.min.time(), GUAM).replace(hour=10))
+    for kind, at, data in logs:
+        await add(baby_api, HEADERS, kind=kind, title=kind, child_id=child, occurred_at=f"{today}T{at}:00+10:00", data=data)
+    stub.replies = [answered(draft, summary_day=today.isoformat())]
+    body = {"request_id": str(uuid4()), "message": "What's going on with Juniper", "ask_v2": True}
+    reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
+    assert reply.status_code == 200, reply.text
+    return reply.json()
+
+
+async def test_today_from_context_alone_lists_every_logged_kind_and_only_those(baby_api, stub, monkeypatch):  # noqa: F811
+    # Review A and D: spit-ups and a feed with no end are counted as day_log counts them; a kind this family never
+    # logged (diapers, sleep) gets no "Nothing logged" line.
+    reply = await ask_about_today(baby_api, stub, monkeypatch, "Juniper had 3 feeds and 1 spit-up today.", [
+        # Only the newest breastfeed can be running, so an older one left open has no end time.
+        ("feeding", "07:00", {"method": "breast", "side": "left", "state": "unknown_end"}),
+        ("feeding", "08:00", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+        ("feeding", "09:00", {"method": "breast", "side": "right", "duration_minutes": 10}),
+        ("spit_up", "09:30", {"type": "spit_up", "size": "small"}),
+    ])
+    assert reply["rich_message"] == (
+        "Here's Juniper's day so far today.\n\n"
+        "- **Feeds**: 3 feeds, 60 mL in 1 formula bottle and 10 minutes nursing, 1 with no end time.\n"
+        "- **Spit-up**: 1 spit-up.\n"
+        "- **Latest**: Right breast for 10 minutes at 9:00 AM.\n\nThis only reflects what’s logged in the app."
+    )
+    assert not reply["citations"]  # The server's read adds nothing the model could cite.
+
+
+async def test_todays_latest_feed_is_not_one_logged_for_later(baby_api, stub, monkeypatch):  # noqa: F811
+    # Review C: at 10 AM, an 8 PM feed already on the log is neither counted nor the latest.
+    reply = await ask_about_today(baby_api, stub, monkeypatch, "Here's her day.", [
+        ("feeding", "09:00", {"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"}),
+        ("feeding", "20:00", {"method": "bottle", "amount": 90, "unit": "ml", "contents": "formula"}),
+    ])
+    assert "- **Feeds**: 1 formula bottle, 60 mL in all.\n" in reply["rich_message"]
+    assert "- **Latest**: 60 mL bottle at 9:00 AM.\n" in reply["rich_message"] and "8:00 PM" not in reply["rich_message"]

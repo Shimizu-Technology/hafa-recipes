@@ -100,7 +100,7 @@ NOT_LOG_NOTES = re.compile(rf"{SAVED_CONTENT.pattern}|\b(journal\w*|diary|diarie
 # Words about when or how much, which say what to read only beside something to read about.
 GENERAL_QUESTION = re.compile(
     r"\b(log|logs|logged|count|how many|how much|how often|last time|when did|today|tonight|yesterday|morning|afternoon|"
-    r"evening|week|weeks|month|months|day|days|date|dates|next|upcoming|happen\w*|going on|doing|update\w*|recap|"
+    r"evening|night|hours?|week|weeks|month|months|day|days|date|dates|next|upcoming|happen\w*|going on|doing|update\w*|recap|"
     r"overview|everything|lately|recent\w*|how(?:'s| is| was| has| have))\b",
     re.I,
 )
@@ -457,6 +457,23 @@ class AskTools:
                 space_id=self.personal_space_id if self.family else None, generation=self.generation,
             )
         return chat_scopes(access)[0] if access.enabled else self.user_id
+
+    async def read_named_today(self, summary_day):
+        """Today, when the model named it from context_pack alone: read as day_log reads it, for the app's lines only.
+        The same permission, child and counts as the tool, and nothing of it reaches the model or its citations."""
+        from app.db.database import AsyncSessionLocal
+
+        today = now().astimezone(self.zone).date().isoformat()
+        if summary_day != today or any(read["date"] == today for read in getattr(self, "days", ())):
+            return
+        kept = {name: dict(getattr(self, name)) for name in ("citable", "displays", "logged", "notes", "feeding_details")}
+        texts = list(self.read_texts)
+        async with AsyncSessionLocal() as db:
+            owner = await self.scope(db)
+            await self.call(db, owner, {"name": "day_log", "arguments": json.dumps({"date": today, "child_id": None})})
+        for name, value in kept.items():
+            setattr(self, name, value)
+        self.read_texts = texts
 
     async def call(self, db, owner, call):
         if self.focus.source_id and call.get("name") not in {"open_entry", "research_trusted"}:
@@ -957,8 +974,10 @@ async def day_log(tools, db, owner, arguments):
     for key, stamp in read["records"].items():
         tools.tracked["records"].setdefault(key, stamp)
     if stats and child and len(rows) <= DAY_LIMIT:
-        feeds = [row for row in rows if row.kind == "feeding" and isinstance(row.data, dict)]
-        latest = feeds and {**feeds[-1].data, "at": feeds[-1].occurred_at.astimezone(tools.zone).isoformat()}
+        # As stats.last_feed: nothing logged for later today, ties broken the same way.
+        feeds = [row for row in rows if row.kind == "feeding" and isinstance(row.data, dict) and row.occurred_at <= at]
+        last = max(feeds, key=lambda row: (row.occurred_at, row.id), default=None)
+        latest = last and {**last.data, "at": last.occurred_at.astimezone(tools.zone).isoformat()}
         await remember_day(tools, db, owner, child, arguments.date, at, day_totals(stats),
                            [item["started_at"] for item in stats["sleep"]["open"]], latest or None)
     return {

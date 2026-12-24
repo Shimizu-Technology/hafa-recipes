@@ -909,7 +909,6 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
     offered_records = set(tools.citable)
     offered_refs = {source["ref"] for source in tools.web_sources}
     instructions = BASE_INSTRUCTIONS + (RICH_INSTRUCTIONS if rich else "")
-    ask_layout.remember_today(tools, context_pack)
     ref_retry = ref_retry if ref_retry is not None else RefRetry()
     ref_fallback = None
 
@@ -960,6 +959,8 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         tools.web_sources = [source for source in tools.web_sources if source["ref"] in offered_refs]
         answer = AnswerOutput.model_validate_json(response_text(data))
         answer = answer.model_copy(update={"proposal": without_nulls(answer.proposal)})
+        if read_today := getattr(tools, "read_named_today", None):
+            await read_today(answer.summary_day)
         if len(message) > ASK_SHORT_QUESTION_CHARS:
             return await asyncio.to_thread(prepare_reply, message, answer, tools, rich=rich, review_unoffered=True)
         return prepare_reply(message, answer, tools, rich=rich, review_unoffered=True)
