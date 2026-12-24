@@ -1133,7 +1133,8 @@ WHOLE_ONLY = [  # Guidance in any other form: the day isn't listed and the whole
     "Watch closely for fewer wet diapers.", "Look out for a sunken soft spot.", "Offer smaller feeds more often.",
     "Hold her upright after each feed.", "Have her checked today.", "Get her checked out if it happens again.",
     "She needs to be seen today.", "Bring her in today.", "Call the pediatric office.", "Talk to a healthcare professional.",
-    "Get help if she turns blue.", "She should be fed every 3 hours.", "Make sure she wakes for feeds.", "You can give her 2.5 mL of Tylenol.",
+    "Get help if she turns blue.", "She should be fed every 3 hours.", "Make sure she wakes for feeds.", "Check her temperature if she feels warm.",
+    "If you're worried about that, call her doctor.", "You can give her 2.5 mL of Tylenol.",
     "A fever at her age means a same-day visit.",
     # Review: advice that asks, narrows or turns on something else.
     "Call her pediatrician and ask if she should be seen.", "Call her doctor if she has a fever, especially if she's sleepy.",
@@ -1273,6 +1274,8 @@ def test_bottles_of_both_kinds_are_counted_by_the_app():
     assert "- 3 formula bottles and 2 breast milk bottles.\n" in rich
     noted = answer(YESTERDAY_ASKED, draft, tools, "2031-03-03", day_notes=["Three were formula and two were breast milk."])
     assert noted.published["rich_message"].count("ormula") == 1  # Said once.
+    named = answer(YESTERDAY_ASKED, draft, tools, "2031-03-03", day_notes=["She tried breast milk after formula."])
+    assert "- 3 formula bottles and 2 breast milk bottles.\n" in named.published["rich_message"]  # Named, not counted.
     assert "breast milk bottle" not in answer(YESTERDAY_ASKED, REPORTED_YESTERDAY, yesterday_tools(), "2031-03-03").published["rich_message"]
 
 
@@ -1637,7 +1640,8 @@ def test_hostile_answers_take_little_of_the_apps_own_time(text, monkeypatch):  #
         best = math.inf
         for _ in range(3):  # The best of three, so a busy machine doesn't decide it.
             spent[0], started = 0.0, time.perf_counter()
-            ask_layout.day_answer(read, text, set())
+            ask_layout.kept_sentences(ask_layout.no_asides(text), [text[:400]], read["name"])
+            ask_layout.day_answer(read, set(), ask_layout.day_notes([text[:400]] * 8) or (), [text])
             ask_layout.laid_out(text, set())
             ask_layout.lays_out_day("How was her day?", read, text, ("Juniper", "Rowan"))
             best = min(best, time.perf_counter() - started - spent[0])

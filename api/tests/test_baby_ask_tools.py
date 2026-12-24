@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.domains.baby import ask_tools
+from app.domains.baby import ask_tools, lifecycle
 from app.domains.baby.ask_tools import TOOLS, AskTools, Tool, permissions_for
 from app.domains.baby.models import BabyMembership, BabySpaceMember
 from app.domains.baby.stats import care_stats, custom_days, last_days
@@ -1004,7 +1004,9 @@ async def ask_about_today(baby_api, stub, monkeypatch, draft, logs, *, expect_ok
                                 json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
     today = datetime.now(GUAM).date()
     child = await add_child(baby_api, HEADERS, "Juniper", birth_date=str(today - timedelta(days=30)))  # A spit-up needs one born.
-    monkeypatch.setattr(ask_tools, "now", lambda: datetime.combine(today, datetime.min.time(), GUAM).replace(hour=10))
+    ten = datetime.combine(today, datetime.min.time(), GUAM).replace(hour=10)
+    monkeypatch.setattr(ask_tools, "now", lambda: ten)
+    monkeypatch.setattr(lifecycle, "now", lambda: ten)  # Saving a feed settles which one is running by the same clock.
     for kind, at, data in logs:
         await add(baby_api, HEADERS, kind=kind, title=kind, child_id=child, occurred_at=f"{today}T{at}:00+10:00", data=data)
     stub.replies = [answered(draft, summary_day=today.isoformat())]

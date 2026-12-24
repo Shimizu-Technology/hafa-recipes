@@ -91,6 +91,7 @@ ADVISED = re.compile(rf"(?:[^;:]*\b(?i:can['’]t|cannot) (?i:tell|determine|sho
                      rf"(?:Please )?{REACH} {HER_DOCTOR} if (?:{WHO}[^,;]*|worried|concerned))\.")
 NO_CONDITION = re.compile(r"\bif \w+ (?:have(?:n['’]t| not)|can|can['’]t|cannot|could|want|wish|(?:woul)?['’]?d? ?like|prefer|are able|need)\b", re.I)
 JUST_WORRIED = re.compile(rf"(?i:if you(?:['’]re| are) (?:worried|concerned)), {ENOUGH}{REACH} {HER_DOCTOR}(?: for advice)?\.")
+POINTS_BACK = re.compile(r"\babout (?:that|this|it|them|those|these|either|both)(?=\W*(?:,|$| or\b| and\b))", re.I)
 # "Her doctor's visit is on Friday."
 VISIT = re.compile(r"(?:Her|His|She|He|The|There)\b[^.;:]*\b(?:doctor|pa?ediatrician|nurse|midwife|clinic|ob|dr)(?:['’]s)?"
                    r"(?: office)? (?:visit|appointment)\b[^;:]*", re.I)
@@ -499,8 +500,9 @@ def is_guidance(sentence):
 
 def advised(sentence):
     """Whether care guidance is one of the forms that lose nothing on their own: "If ..., call her doctor.", with
-    nothing urgent in it. With "if you're worried" it may also name "these symptoms": the advice holds without them."""
-    if URGENT.search(sentence) or NO_CONDITION.search(sentence) or not ADVISED.fullmatch(sentence):
+    nothing urgent in it. With "if you're worried" it may also name "these symptoms": the advice holds without them, but
+    "worried about that" says nothing alone."""
+    if URGENT.search(sentence) or POINTS_BACK.search(sentence) or NO_CONDITION.search(sentence) or not ADVISED.fullmatch(sentence):
         return False
     return bool(WORRIED.search(sentence)) or not (LEANS.search(sentence) or SIGNS.search(sentence))
 
@@ -539,12 +541,16 @@ def kept_sentences(text, notes, name=None):
     return [item for item in dict.fromkeys(kept) if item not in notes]
 
 
+COUNTS = ("none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+
 def bottle_mix(read, notes):
     """What the Feeds line leaves out: how many bottles were formula and how many breast milk, when there were both and
-    no note says so."""
-    if any("formula" in item.lower() and "breast milk" in item.lower() for item in notes):
-        return []
+    no note gives those counts."""
     formula, milk = (read["totals"].get("feeding", {}).get(key) or 0 for key in ("formula_count", "breast_milk_count"))
+    for words in (set(re.findall(r"\w+", item.lower())) for item in notes):
+        if {"formula", "milk"} <= words and all({str(count), *COUNTS[count:count + 1]} & words for count in (formula, milk)):
+            return []
     return [f"{plural(formula, 'formula bottle')} and {plural(milk, 'breast milk bottle')}."] if formula and milk else []
 
 
