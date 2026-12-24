@@ -1146,7 +1146,8 @@ WHOLE_ONLY = [  # Guidance in any other form: the day isn't listed and the whole
     "Hold her upright after each feed.", "Have her checked today.", "Get her checked out if it happens again.",
     "She needs to be seen today.", "Bring her in today.", "Call the pediatric office.", "Talk to a healthcare professional.",
     "Get help if she turns blue.", "She should be fed every 3 hours.", "Make sure she wakes for feeds.", "Check her temperature if she feels warm.",
-    "If you're worried about that, call her doctor.", "You can give her 2.5 mL of Tylenol.",
+    "If you're worried about that, call her doctor.",
+    "She drank less than the day before. If you're worried about that change, call her doctor.", "You can give her 2.5 mL of Tylenol.",
     "A fever at her age means a same-day visit.",
     # Review: advice that asks, narrows or turns on something else.
     "Call her pediatrician and ask if she should be seen.", "Call her doctor if she has a fever, especially if she's sleepy.",

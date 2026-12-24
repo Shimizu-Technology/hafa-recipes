@@ -91,7 +91,7 @@ ADVISED = re.compile(rf"(?:[^;:]*\b(?i:can['’]t|cannot) (?i:tell|determine|sho
                      rf"(?:Please )?{REACH} {HER_DOCTOR} if (?:{WHO}[^,;]*|worried|concerned))\.")
 NO_CONDITION = re.compile(r"\bif \w+ (?:have(?:n['’]t| not)|can|can['’]t|cannot|could|want|wish|(?:woul)?['’]?d? ?like|prefer|are able|need)\b", re.I)
 JUST_WORRIED = re.compile(rf"(?i:if you(?:['’]re| are) (?:worried|concerned)), {ENOUGH}{REACH} {HER_DOCTOR}(?: for advice)?\.")
-POINTS_BACK = re.compile(r"\babout (?:that|this|it|them|those|these|either|both)(?=\W*(?:,|$| or\b| and\b))", re.I)
+POINTS_BACK = re.compile(r"\babout (?:that|this|it|them|those|these|either|both|the)\b", re.I)
 # "Her doctor's visit is on Friday."
 VISIT = re.compile(r"(?:Her|His|She|He|The|There)\b[^.;:]*\b(?:doctor|pa?ediatrician|nurse|midwife|clinic|ob|dr)(?:['’]s)?"
                    r"(?: office)? (?:visit|appointment)\b[^;:]*", re.I)
