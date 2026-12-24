@@ -33,9 +33,10 @@ CONTINUES = re.compile(
 )
 CONDITION_ONLY = re.compile(r"^(?:If|When|Whenever|Unless|Should|In case)\b[^,]*$")
 THEN = re.compile(r"^Then\b")  # A next step joins one step before it, so a list of steps still breaks up.
-# "These are just the entries in the app": it speaks of the logs, which the app's lines now are.
-ABOUT_THE_LOGS = re.compile(r"^(?:(?:These|Those|They)(?:['’]re| are)|(?:This|That|It)(?:['’]s| is)) (?:just |only |all )*"
-                            r"(?:the |what(?:['’]s| is| was)? )?(?:entries|logs?|logged)\b")
+# "These are just the entries in the app, so ...": it speaks of all the logs, which the app's lines now are. Nothing
+# looser: "They're logged as green" and "Those are the entries where you noted mucus" speak of the sentence before.
+ABOUT_THE_LOGS = re.compile(r"^(?:(?:These|Those|They)(?:['’]re| are)|(?:This|That|It)(?:['’]s| is)) (?:just|only) (?:the "
+                            r"(?:entries|logs?)|what(?:['’]s| is| was) logged)(?: (?:in|from) the app)?(?:[,.!]|$)")
 
 # A model sentence is left out only when all of it reads as plain facts about the listed day, each equal to the
 # app's own total. Anything else in it, a word, a number word, a range, a date or a bare hour, keeps it.
@@ -362,11 +363,11 @@ def chunks(parts):
     return grouped
 
 
-def paragraphs(parts):
-    """A lead, then paragraphs of at most two sentences, never parting a condition from its advice."""
+def paragraphs(parts, lead=True):
+    """A lead if it has one, then paragraphs of at most two sentences, never parting a condition from its advice."""
     laid = []
     for index, chunk in enumerate(chunks(parts)):
-        if index > 1 and len(laid[-1]) + len(chunk) <= 2:
+        if index > lead and len(laid[-1]) + len(chunk) <= 2:
             laid[-1].extend(chunk)
         else:
             laid.append(list(chunk))
@@ -387,7 +388,7 @@ def prose_row(row):
     return end.rstrip("\"”’)").endswith((".", "!", "?"))
 
 
-def split_rows(text):
+def split_rows(text, lead=True):
     """Each row of three or more sentences as short paragraphs, the caveat alone at the end. Words unchanged."""
     out, block = [], []
 
@@ -397,7 +398,7 @@ def split_rows(text):
         if caveat:
             parts = parts[:-1]
         if len(parts) >= 3:
-            out.append("\n\n".join(paragraphs(parts)))
+            out.append("\n\n".join(paragraphs(parts, lead)))
         elif block:
             out.append(" ".join(parts) if caveat else "\n".join(block))
         if caveat:
@@ -561,11 +562,11 @@ def facts(unit, read, known=None):
         elif end := longest(words, at, known["subjects"]):
             if not (end := longest(words, end, VERB_INDEX)) or (at := acted(words, end, words[end - 1])) is None:
                 return None  # "Juniper is 3 months": no verb a fact goes with.
-            verb, said = VERB_COUNTS.get(words[end - 1], verb), words[end - 1]
+            verb, said = VERB_COUNTS.get(words[end - 1]), words[end - 1]
         elif at and (end := longest(words, at, VERB_INDEX)):  # "... and slept 3 hours": the same subject.
             if (at := acted(words, end, words[end - 1])) is None:
                 return None
-            verb, said = VERB_COUNTS.get(words[end - 1], verb), words[end - 1]
+            verb, said = VERB_COUNTS.get(words[end - 1]), words[end - 1]
         elif (end := longest(words, at, SINCE_INDEX)) and (minute := clock_at(words, end)) is not None:
             at = end + 2
             found.append(("since", ("sleep", "since"), minute))
@@ -577,6 +578,7 @@ def facts(unit, read, known=None):
             found.append(("absent", got[1], 0))
         elif got := quantity(words, at):
             at, kind, value = got
+            before = found[-1][1] if found else verb
             end = longest(words, at, SPAN_INDEX)  # "38 minutes nursing", "2 hours of sleep".
             measure, at = (SPAN_WORDS[tuple(words[at:end])], end) if end else (None, at)
             bound = None
@@ -586,19 +588,21 @@ def facts(unit, read, known=None):
                 found.append(("count", bound[1], int(words[at + 1])))  # "140 mL in 3 bottles": the count is a fact too.
                 at = bound[0]
             # A duration's total: its own words, its count, the verb or label, or the count before it.
-            # An amount is what the bottles held, never what was spit up or nursed: "1 spit-up, 60 mL".
-            spit = said in ("nursed", "breastfed") or "spit_ups" in (verb and verb[0], found and found[-1][1][0])
-            key = (None if spit else ("feeding", "bottle")) if kind == "amount" else (
+            key = ("feeding", "bottle") if kind == "amount" else (
                 SPANS.get(measure) or (bound and SPANS.get(bound[1][0])) or (verb and SPANS.get(verb[0])) or (timed and SPANS[timed[0]]))
             if not key or bound and bound[1] not in (BOTTLES if kind == "amount" else TIMED):
                 return None
             at, source = from_bottles(words, at) if kind == "amount" and not bound else (at, None)
+            # An amount alone is the bottles' only next to feeds or bottles: never "2 spit-ups, 60 mL" or "nursed 60 mL".
+            if kind == "amount" and not (bound or source) and (
+                    said in ACTIONS - {"fed"} or before not in BOTTLES | {None, ("feeding", "bottle")}):
+                return None
             found += [(kind, key, value), *filter(None, [source])]
         elif COUNT.fullmatch(words[at]) and (got := noun(words, at + 1) or (
                 words[at + 1:at + 2] in (["times"], ["time"]) and verb and (at + 2, verb, said == "fed"))):
             end, key, bare = got
             found.append(("count" if bare else "tally", key, int(words[at])))
-            timed = key if key in TIMED else None
+            timed, verb = key if key in TIMED else None, None  # What follows is about this count, not the verb before it.
             at = longest(words, end, ATTACHED_INDEX) or end
             if at != end:  # "5 bottles totaling 420 mL", "3 nursing sessions totaling about 12 minutes".
                 attached = quantity(words, at)
@@ -746,7 +750,7 @@ def day_answer(read, text, refs):
             rest[-1].append(unit)
         else:
             rest.append([unit])
-    rest = joined([run[0] if run[0].startswith("- ") else split_rows(" ".join(run)) for run in rest])
+    rest = joined([run[0] if run[0].startswith("- ") else split_rows(" ".join(run), lead=False) for run in rest])
     lead, lines = day_lead(read), [f"- **{label}**: {line}" for label, line in day_lines(read)]
     candidates = (joined([first, *lines, *filter(None, [then]), CAVEAT])  # As written, then tidied.
                   for first, then in dict.fromkeys(((lead, rest), (tidy(lead), tidy(rest)))))

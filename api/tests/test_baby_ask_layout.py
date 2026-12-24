@@ -853,9 +853,9 @@ COMPLETE = {
                   "3 poo. She had 1 spit-up, a small one after her evening bottle. No sleep was logged.\n\n" + CAVEAT,
                   "Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula bottles, 215 mL in all.\n- **Diapers**: 5 changes, 3 pee and 3 poo.\n- **Spit-up**: 1 spit-up.\n- **Sleep**: Nothing logged.\n\n"
                   # Its first sentence says something the lines don't, so all of it stays, word for word.
-                  "Juniper had a steady day yesterday.\n\n"
-                  "She had 8 formula bottles, 215 mL in all. She had 5 diapers, 3 pee and 3 poo.\n\n"
-                  "She had 1 spit-up, a small one after her evening bottle. No sleep was logged.\n\n"
+                  "Juniper had a steady day yesterday. She had 8 formula bottles, 215 mL in all.\n\n"
+                  "She had 5 diapers, 3 pee and 3 poo. She had 1 spit-up, a small one after her evening bottle.\n\n"
+                  "No sleep was logged.\n\n"
                   + CAVEAT),
     "today": (GOING_ON, "2031-03-04", today_tools,
               "So far today Juniper has had 5 feeds. Three were bottles, 140 mL in all. She nursed for about 12 minutes. "
@@ -863,22 +863,21 @@ COMPLETE = {
               "She has had 1 diaper, with pee and poo. No sleep has been logged yet today. "
               "If she seems unwell or something feels off, contact Dr. Rivera's office.",
               "Here's Juniper's day so far today.\n\n- **Feeds**: 5 feeds, 140 mL in 3 bottles and about 12 minutes nursing in 2 breastfeeds.\n- **Diapers**: 1 change, pee and poo.\n- **Sleep**: Nothing logged.\n- **Latest**: Right breast for under 1 minute at 11:43 AM.\n\n"
-              # Its first sentence repeats the Feeds line, but the next ("Three were bottles") doesn't stand alone: it comes back.
-              "So far today Juniper has had 5 feeds.\n\n"
-              "Three were bottles, 140 mL in all. She nursed for about 12 minutes.\n\n"
-              "Her latest feed was on the right breast at 11:43 AM. It was short, under a minute, because she fell asleep.\n\n"
-              "She has had 1 diaper, with pee and poo. No sleep has been logged yet today.\n\n"
-              "If she seems unwell or something feels off, contact Dr. Rivera's office.\n\n"
+              # Its first sentence repeats the Feeds line, and stays with the next ("Three were bottles"), which doesn't.
+              "So far today Juniper has had 5 feeds. Three were bottles, 140 mL in all.\n\n"
+              "She nursed for about 12 minutes. Her latest feed was on the right breast at 11:43 AM.\n\n"
+              "It was short, under a minute, because she fell asleep. She has had 1 diaper, with pee and poo.\n\n"
+              "No sleep has been logged yet today. If she seems unwell or something feels off, contact Dr. Rivera's office.\n\n"
               + CAVEAT),
     "last_24h": ("Summarize the last 24 hours.", "24h", last_24h_tools,
                  "In the last 24 hours, Juniper had 9 feeds. Six were formula bottles, 420 mL in all. She nursed for 38 "
                  "minutes. She had 7 diapers, 6 pee and 3 poo. She slept about 10 hours over 5 sleeps, and she is asleep "
                  "now, since 1:40 PM. There were 2 spit-ups, and your note says the second one came with a cough.",
                  "Here are Juniper's last 24 hours.\n\n- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing in 3 breastfeeds.\n- **Diapers**: 7 changes, 6 pee and 3 poo.\n- **Spit-up**: 2 spit-ups.\n- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\n"
-                 # The same: "Six were formula bottles" needs the sentence before it, so nothing goes.
-                 "In the last 24 hours, Juniper had 9 feeds.\n\n"
-                 "Six were formula bottles, 420 mL in all. She nursed for 38 minutes.\n\n"
-                 "She had 7 diapers, 6 pee and 3 poo. She slept about 10 hours over 5 sleeps, and she is asleep now, since 1:40 PM.\n\n"
+                 # The same: "Six were formula bottles" keeps the sentence before it, so nothing goes.
+                 "In the last 24 hours, Juniper had 9 feeds. Six were formula bottles, 420 mL in all.\n\n"
+                 "She nursed for 38 minutes. She had 7 diapers, 6 pee and 3 poo.\n\n"
+                 "She slept about 10 hours over 5 sleeps, and she is asleep now, since 1:40 PM. "
                  "There were 2 spit-ups, and your note says the second one came with a cough.\n\n"
                  + CAVEAT),
 }
@@ -1163,6 +1162,12 @@ def test_a_kept_bullet_never_repeats_a_label_the_app_lists():  # Review round 5,
     assert "\n- Feeds - 8 feeds, 420 mL from bottles.\n- Feeds - 8 feeds, mostly at night.\n" in rich
 
 
+def test_the_kept_repeat_and_what_follows_it_share_a_paragraph():
+    draft = "She had 8 feeds. She had 2 spit-ups. One had streaks of blood. Please contact her pediatrician right away."
+    plain, _, _ = ask_layout.day_answer(lead_read(), draft, set())
+    assert "\n\nShe had 2 spit-ups. One had streaks of blood.\n\nPlease contact her pediatrician right away.\n" in plain
+
+
 def test_a_kept_bullet_still_says_what_it_is_about():  # Review of 5bc46815b: unlabelled, neither note says of what.
     draft = "- **Feeds**: 8 feeds.\n- **Diapers**: Your note mentions streaks of blood.\n- **Sleep**: Your note mentions snoring."
     rich = answer(GOING_ON, draft, lead_day(), "2031-03-04").published["rich_message"]
@@ -1402,7 +1407,7 @@ def test_any_fact_that_differs_from_the_totals_keeps_the_sentence():
             # A count a line states, of a feed, bottle, change or wet or dirty diaper: alone, it gives way to the line.
             bare = true is not None and nouns[key] in ("feeds", "bottles", "diaper changes", "wet diapers", "dirty diapers")
         ml = read["totals"]["feeding"].get("bottle_ml", 0)
-        if ml and not read["totals"]["feeding"].get("bottle_oz") and "spit-ups" not in items[-1] and rng.random() < 0.4:
+        if ml and not read["totals"]["feeding"].get("bottle_oz") and items[-1].endswith((" feeds", " bottles")) and rng.random() < 0.4:
             said = ml if rng.random() < 0.6 else ml + rng.choice((-30, -5, 5, 30))
             facts.append(said == ml)
             items.append(f"{said:g} mL in all")
@@ -1859,6 +1864,11 @@ WHOLE = [
     ("She had 2 spit-ups. Your note says 1 had streaks of blood.", "24h"),
     ("She had 2 spit-ups. That log says streaks of blood were seen.", "24h"),
     ("She had 7 diapers. She had 2 fewer than Monday.", "24h"),
+    # Logged, but about the sentence before, not all the logs.
+    ("She had 2 spit-ups. They're logged as green and forceful. Please call her doctor.", "24h"),
+    ("She had 2 spit-ups. It's logged with streaks of blood.", "24h"),
+    ("She had 7 diapers. Those are the entries where you noted green mucus.", "24h"),
+    ("She had 7 diapers. These are only the entries in the app where you noted green mucus.", "24h"),
     # Another day first: nothing is removed at all.
     ("On Mar 2 she had 6 bottles. She had 2 diapers.", "yest_formula"),
     ("Two days ago she had 6 bottles. She had 5 diapers.", "yest_formula"),
@@ -1867,6 +1877,8 @@ WHOLE = [
 ]
 REVIEW_READS |= {
     "no_diapers_today": lambda: review_read(TODAY, feeding(2, bottles=2, ml=120)),
+    "bottle_latest": lambda: {**review_read(TODAY, feeding(1, bottles=1, ml=60)), "latest": {
+        "at": "2031-03-04T09:15:00+10:00", "method": "bottle", "amount": 60, "unit": "ml", "duration_minutes": 15}},
     "one_diaper_today": lambda: review_read(TODAY, feeding(2, bottles=2, ml=120), (1, 1, 0, 0)),
 }
 
@@ -1929,6 +1941,11 @@ def test_what_is_published_is_a_tail_of_the_models_units_and_only_true_repeats_g
     ("She had 5 feeds and spit up.", "today_mixed_breast_latest", False),
     ("She spit up 420 mL.", "24h", False), ("She had 2 spit-ups, 420 mL.", "24h", False), ("She nursed 420 mL.", "24h", False),
     ("She had 3 breastfeeds and spit up 38 minutes.", "24h", False),
+    ("She nursed for 38 minutes and had 2 spit-ups, 38 minutes.", "24h", False),
+    ("She had 3 breastfeeds, 420 mL.", "24h", False), ("She had 7 diapers, 420 mL.", "24h", False),
+    ("- **Diapers**: 420 mL.", "24h", False), ("She had 9 feeds, 420 mL.", "24h", True), ("She fed 420 mL.", "24h", True),
+    ("Her latest feed was at 9:15 AM for 15 minutes.", "bottle_latest", False),  # That line shows no bottle's length.
+    ("Her latest feed was at 9:15 AM.", "bottle_latest", True),
     ("She had 9 feeds and slept.", "24h", False), ("She napped.", "24h", False),
     ("She spit up 2 times.", "24h", True), ("She slept for 10 hours 12 minutes.", "24h", True),
     # "N times" must equal the app's count, except after "fed".
