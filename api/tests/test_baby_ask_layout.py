@@ -862,8 +862,9 @@ def test_a_complete_answer_is_listed_without_repeating_the_list(name):
 
 def incomplete(tools):
     def made():
-        made_tools = tools()
-        made_tools.days[-1]["totals"]["complete"] = False
+        made_tools = tools()  # A copy: the fixtures' totals are shared.
+        read = made_tools.days[-1]
+        made_tools.days[-1] = {**read, "totals": {**read["totals"], "complete": False}}
         return made_tools
     return made
 

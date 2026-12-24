@@ -151,7 +151,7 @@
   },
   {
    "name": "last_24_hours",
-   "rich": "In the last 24 hours, Juniper had 9 feeds, 6 formula bottles totaling 420 mL and 3 breastfeeds totaling 38 minutes.\n\nShe had 7 diapers, 6 wet and 3 dirty. She slept 10 hours 12 minutes over 5 sleeps and is asleep now, since 1:40 PM.\n\nTwo spit-ups were logged.",
+   "rich": "Here are Juniper's last 24 hours.\n\n- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing.\n- **Diapers**: 7 changes, 6 pee and 3 poo (2 with both).\n- **Spit-up**: 2 spit-ups.\n- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
@@ -166,12 +166,12 @@
   },
   {
    "name": "complete_last_24h",
-   "rich": "In the last 24 hours, Juniper had 9 feeds.\n\nSix were formula bottles, 420 mL in all. She nursed for 38 minutes.\n\nShe had 7 diapers, 6 pee and 3 poo. She slept about 10 hours over 5 sleeps, and she is asleep now, since 1:40 PM.\n\nThere were 2 spit-ups, and your note says the second one came with a cough.",
+   "rich": "Here are Juniper's last 24 hours.\n\n- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing.\n- **Diapers**: 7 changes, 6 pee and 3 poo (2 with both).\n- **Spit-up**: 2 spit-ups.\n- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\nThere were 2 spit-ups, and your note says the second one came with a cough.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
    "name": "suggested_1",
-   "rich": "In the last 24 hours, Juniper had 9 feeds, 6 formula bottles totaling 420 mL and 3 breastfeeds totaling 38 minutes.\n\nShe had 7 diapers, 6 wet and 3 dirty. She slept 10 hours 12 minutes over 5 sleeps and is asleep now, since 1:40 PM.\n\nTwo spit-ups were logged.",
+   "rich": "Here are Juniper's last 24 hours.\n\n- **Feeds**: 9 feeds, 420 mL in 6 formula bottles and 38 minutes nursing.\n- **Diapers**: 7 changes, 6 pee and 3 poo (2 with both).\n- **Spit-up**: 2 spit-ups.\n- **Sleep**: 10 hours 12 minutes over 5 sleeps, longest 3 hours 5 minutes, and asleep since 1:40 PM.\n\nThis only reflects what’s logged in the app.",
    "refs": []
   },
   {
