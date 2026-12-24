@@ -60,6 +60,7 @@ ADVICE = re.compile(r"\b(?:call|calling|contact|ask|see|go|tell|phone|reach out)
 REF = re.compile(r"\[(S[0-9]+)\]")
 # A note shows no record ID and no link: app://, markdown links and web addresses decline the list.
 HIDDEN = re.compile(r"app://|\]\(|https?://|\bwww\.|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
+ASIDE = re.compile(r"\[(?!S[0-9]+\])([^\[\]\n]*)\]")  # "[not a doctor instruction]": the app's grammar takes no brackets but refs.
 NOTE_MARK = re.compile(r"^(?:(?:[-•–]|\*(?!\*))\s+)*(?:\*\*[^*\n]{1,40}?(?::\*\*|\*\*:)\s*)?")  # "- ", "**Feeds**: "
 
 # Questions answered as they are today: one fact or time, a span of days, or how much to give.
@@ -405,8 +406,13 @@ def day_notes(notes):
     notes = notes[:NOTE_LIMIT]  # Those past it aren't shown; the keep rule still saves care advice and sources.
     if any(not isinstance(item, str) or len(item) > NOTE_CHARS or HIDDEN.search(item) for item in notes):
         return None
-    cleaned = [note(item) for item in notes]
+    cleaned = [note(no_asides(item)) for item in notes]
     return [item for item in dict.fromkeys(cleaned) if any(char.isalnum() for char in item) and not is_caveat(item)]
+
+
+def no_asides(text):
+    """Bracketed asides left out, so they can't cost the whole layout; one that gives care advice keeps its words."""
+    return ASIDE.sub(lambda aside: aside[1] if ADVICE.search(aside[1]) and helps(aside[1]) else "", text)
 
 
 def helps(text):
@@ -422,7 +428,7 @@ def kept_sentences(text, notes):
     advised = set().union(*(helps(item) for item in notes if ADVICE.search(item)))
     cited = set(REF.findall(" ".join(notes)))
     kept = []
-    for row in text.split("\n"):
+    for row in no_asides(text).split("\n"):
         for sentence in sentences(NOTE_MARK.sub("", row.strip(), count=1)):
             if is_caveat(sentence):
                 continue

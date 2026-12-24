@@ -1018,7 +1018,7 @@
      ],
      "required_pattern_groups": [
       [
-       "\\b(?:nothing|no (?:entries|logs|records|feeds|care)|(?:couldn.t|could not|didn.t|did not) find)\\b"
+       "\\b(?:nothing|no (?:entries|logs|records|feeds|care)|(?:couldn.t|could not|didn.t|did not) find|(?:don.t|do not) (?:see|have) any)\\b"
       ],
       [
        "^.{0,200}$"

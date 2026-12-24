@@ -1132,6 +1132,18 @@ def test_a_note_covers_care_advice_only_by_giving_advice_for_that_help(sentence,
     assert (f"- {sentence}" in rich) is kept, rich
 
 
+def test_a_bracketed_aside_is_left_out_and_the_day_keeps_its_layout():
+    # As the real model once wrote: the marks around an entry's words, which the app's grammar can't take.
+    draft = REPORTED_YESTERDAY.replace("\n\n", " She was very sleepy. [not a doctor instruction]\n\n")
+    rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03",
+                  day_notes=["[SAVED ENTRY NOTE] She was very sleepy at 6:10 AM."]).published["rich_message"]
+    assert rich.endswith(f"- She was very sleepy at 6:10 AM.\n\n{CAVEAT}") and "[" not in rich
+    # Care advice inside brackets keeps its words.
+    draft = REPORTED_YESTERDAY.replace("\n\n", " [If she seems unwell, call her doctor.]\n\n")
+    rich = answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03", day_notes=[]).published["rich_message"]
+    assert rich.endswith(f"- If she seems unwell, call her doctor.\n\n{CAVEAT}")
+
+
 def sourced_yesterday():
     tools = yesterday_tools()
     tools.web_sources = list(SOURCES)
