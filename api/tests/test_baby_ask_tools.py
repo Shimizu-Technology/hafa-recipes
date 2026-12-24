@@ -1135,16 +1135,22 @@ async def test_the_other_childs_read_is_refused_and_never_listed(baby_api, stub,
     assert refused, "Rowan's read was refused"
 
 
-@pytest.mark.parametrize(("question", "draft"), [
-    ("How was Rowan's day on November 4?", "She had 1 formula bottle on November 4, 60 mL."),  # The question names him.
-    ("How was the day on November 4?", "Rowan had 1 formula bottle on November 4, 60 mL."),  # The draft does.
+@pytest.mark.parametrize(("chosen", "sibling", "question", "draft"), [
+    ("Juniper", "Rowan", "How was Rowan's day on November 4?", "She had 1 formula bottle on November 4, 60 mL."),
+    ("Juniper", "Rowan", "How was the day on November 4?", "Rowan had 1 formula bottle on November 4, 60 mL."),
+    # Gemini 1: a name the chosen child shares, a name inside hers, and a name with punctuation.
+    ("Juniper", "Juniper", "How was Juniper's day on November 4?", "She had 1 formula bottle on November 4, 60 mL."),
+    ("Juniper Rose", "Rose", "How was Rose's day on November 4?", "She had 1 formula bottle on November 4, 60 mL."),
+    ("Juniper", "L.J.", "How was L.J.'s day on November 4?", "She had 1 formula bottle on November 4, 60 mL."),
 ])
-async def test_a_sibling_named_with_one_child_selected_lists_nothing(baby_api, stub, question, draft):  # noqa: F811
-    # Review: tools.child_names holds only the selected child; the layout's guard sees every child she may see.
+async def test_a_sibling_named_with_one_child_selected_lists_nothing(baby_api, stub, chosen, sibling, question,  # noqa: F811
+                                                                     draft):
+    # Review: tools.child_names holds only the selected child; the layout's guard sees every child she may see,
+    # through chat.py's layout_names.
     await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS,
                                 json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
-    juniper = await add_child(baby_api, HEADERS, "Juniper")
-    await add_child(baby_api, HEADERS, "Rowan")
+    juniper = await add_child(baby_api, HEADERS, chosen)
+    await add_child(baby_api, HEADERS, sibling)
     await add(baby_api, HEADERS, kind="feeding", title="Feed", child_id=juniper, occurred_at=f"{TODAY}T09:00:00+10:00",
               data={"method": "bottle", "amount": 60, "unit": "ml", "contents": "formula"})
     stub.replies = [tool_call("day_log", json.dumps({"date": TODAY, "child_id": None})), answered(draft, summary_day=TODAY)]
@@ -1152,7 +1158,8 @@ async def test_a_sibling_named_with_one_child_selected_lists_nothing(baby_api, s
     reply = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json=body)
     assert reply.status_code == 200, reply.text
     assert reply.json()["message"] == draft and "Feeds" not in json.dumps(reply.json())
-    assert "Rowan" not in json.dumps(stub.sent[0]["input"])  # The guard's names never reach the model.
+    if sibling not in chosen:
+        assert sibling not in json.dumps(stub.sent[0]["input"])  # The guard's names never reach the model.
 
 
 async def test_a_feed_logged_between_the_two_reads_drops_the_latest_line(baby_api, stub, monkeypatch):  # noqa: F811

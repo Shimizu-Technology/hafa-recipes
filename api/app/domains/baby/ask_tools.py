@@ -110,13 +110,14 @@ GENERAL_QUESTION = re.compile(
     r"overview|everything|lately|recent\w*|how(?:'s| is| was| has| have))\b",
     re.I,
 )
-# A recap of a stretch of her own day, not "how many hours should a newborn sleep at night?".
-RECAP_QUESTION = re.compile(
-    r"\b(?:(?:last|past) (?:24|twenty-four|[0-9]+) hours|last night|overnight|"
-    r"how (?:did|was|went) (?:\w+ ){0,3}the night|the night (?:go|went))\b",
-    re.I,
-)
-SAVING = re.compile(r"\b(?:sav(?:e|ed|ing)|bookmark\w*)\b", re.I)
+# A recap of her own night or last 24 hours: asked as one ("how did", "what happened", "summarize") about that
+# stretch. Not "What should a newborn wear overnight?", "How many hours should a newborn sleep at night?" or a journal.
+RECAP_ASK = re.compile(r"\b(?:how (?:did|was|were|has|have|is)|how's|what (?:happened|went on)|summari[sz]e|recap|"
+                       r"tell me about|go over|walk me through)\b", re.I)
+RECAP_SPAN = re.compile(r"\b(?:(?:last|past) (?:24|twenty-four|[0-9]+) hours|last night|overnight|"
+                        r"the night(?: (?:go|went)\b|\s*[?.!]*$))", re.I)
+NOT_A_RECAP = re.compile(r"\b(?:sav(?:e|ed|ing)|bookmark\w*|journal\w*|diary|diaries|notes?|wrote|write|written|jot\w*)\b",
+                         re.I)
 # A milestone question reads saved milestones and nothing else: not the day's logs, totals or medicine.
 MILESTONE_QUESTION = re.compile(
     r"\b(milestone\w*|firsts|first (?:words?|steps?|tooth|smile|laugh)|crawl\w*|roll(?:ed|ing)? over|"
@@ -248,7 +249,7 @@ def permissions_for(question):
         explicit_log = any(word.lower() not in {"growth", "weight", "appointment", "appointments", "visit", "visits",
                                                 "doctor", "given", "gave", "due", "schedule"}
                            for word in LOG_QUESTION.findall(text))
-    recap = RECAP_QUESTION.search(text) and not SAVING.search(text)
+    recap = RECAP_ASK.search(text) and RECAP_SPAN.search(text) and not NOT_A_RECAP.search(text)
     general = (GENERAL_QUESTION.search(text) or recap) and not milestone and not topics and not SAVED_CONTENT.search(text)
     logs = bool(personal or explicit_log or general)
     return {
@@ -1010,7 +1011,7 @@ async def day_log(tools, db, owner, arguments):
         tools.tracked["records"].setdefault(key, stamp)
     if stats and child and len(rows) <= DAY_LIMIT:
         # As stats.last_feed: nothing logged for later today, ties broken the same way.
-        feeds = [row for row in rows if row.kind == "feeding" and row.occurred_at <= at]
+        feeds = [row for row in rows if row.kind == "feeding" and row.occurred_at < at]  # The totals' own end.
         last = max(feeds, key=lambda row: (row.occurred_at, row.id), default=None)
         latest = last and isinstance(last.data, dict) and {**last.data, "at": last.occurred_at.astimezone(tools.zone).isoformat()}
         if len(feeds) != stats["feeding"]["count"]:
