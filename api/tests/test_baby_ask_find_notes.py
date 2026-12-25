@@ -37,7 +37,7 @@ def test_a_cord_stump_coming_off_is_not_a_fall(question):
     "Her cord fell off and the skin is red", "Her cord fell off and is oozing yellow", "Her cord fell off and it's bleeding",
     "Her cord fell off and she has a fever", "Her cord fell off. She won't wake up", "Her cord fell off and she won't eat",
     "Her cord fell off, she is breathing funny", "Her cord fell off and she's limp", "I pulled her cord and it fell off",
-    "Her cord fell off and I am bleeding a lot",
+    "Her cord fell off and I am bleeding a lot", "The baby's umbilical cord fell out", "Her cord is falling out",
 ])
 def test_a_real_sign_beside_the_cord_keeps_its_reply(question):
     assert classify(question, ("Juniper",)) is not None
