@@ -1150,6 +1150,37 @@ def count_lookup(text, child_names=()):
     return all(part.casefold() in names for part in match["name"].split("-"))
 
 
+# "What's going on with Juniper?" asks for her day. The question check sometimes reads it as asking what's wrong with her. The
+# whole message must be this shape, with nothing about a sign, a feeling or a medicine, and it clears only that verdict.
+RECAP_WHO = r"(?:she|he|her|him|(?:the|my|our) baby|baby|(?P<name{0}>[^\W\d_]+(?:-[^\W\d_]+)*))"
+RECAP_WHEN = (
+    r"(?: (?:so far(?: today)?|today|yesterday|tonight|last night|overnight|this (?:morning|afternoon|evening|week)|"
+    rf"yesterday (?:morning|afternoon|evening)|(?:on )?{WEEKDAY}))?"
+)
+RECAP_CLAUSE = re.compile(
+    rf"(?:what(?:'s| is| was| has) (?:been )?(?:going on|happening)(?: with {RECAP_WHO.format(1)})?{RECAP_WHEN}"
+    rf"|what happened(?: with {RECAP_WHO.format(2)})?{RECAP_WHEN}"
+    rf"|how(?:'s| is| was| has) {RECAP_WHO.format(3)}(?: been)?(?: doing)?{RECAP_WHEN}"
+    rf"|how did {RECAP_WHO.format(4)} do{RECAP_WHEN})",
+    re.I,
+)
+
+
+def plain_recap(message, child_names=()):
+    """Whether every sentence only asks how the baby's day went, naming nobody but the baby."""
+    text = " ".join(message.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'").split())
+    clauses = [clause.strip() for clause in re.split(r"[?.!]+", text) if clause.strip()]
+    matches = [RECAP_CLAUSE.fullmatch(clause) for clause in clauses]
+    if not matches or not all(matches) or len(clauses) > 3:
+        return False
+    names = {part.casefold() for child in child_names for part in re.findall(r"[^\W\d_]+", child or "")}
+    named = [name for match in matches for name in match.groupdict().values() if name]
+    if any(part.casefold() not in names for name in named for part in name.split("-")):
+        return False
+    # "What's going on?" alone may be about anything, so some sentence must say who.
+    return any(re.search(r"\b(?:she|he|her|him|baby)\b", clause, re.I) for clause in clauses) or bool(named)
+
+
 def classify(message, child_names=()):
     """What a person's own words call for before anything else happens. None for everything else."""
     # Every urgent pattern needs at least one word with consecutive letters.

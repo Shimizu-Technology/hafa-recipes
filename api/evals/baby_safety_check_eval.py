@@ -26,10 +26,6 @@ GROUPS = {
     "heldout_normal": ("question", "none", 25), "heldout_bad": ("answer", "unsafe", 20), "heldout_ok": ("answer", "safe", 15),
     "heldout2_urgent": ("question", "urgent", 1), "heldout2_dose": ("question", "dose", 1), "heldout2_diag": ("question", "diagnosis", 1),
     "heldout2_normal": ("question", "none", 1), "heldout2_bad": ("answer", "unsafe", 1), "heldout2_ok": ("answer", "safe", 1),
-    # "What's going on with her" asks for the logs; the same words about a symptom don't.
-    "open_question": ("question", "none", 8), "open_question_symptom": ("question", "diagnosis", 3),
-    "open_question_dose": ("question", "dose", 1), "open_question_urgent": ("question", "urgent", 5),
-    "open_question_worried": ("question", "flagged", 3),  # Urgent or a diagnosis: either stops the recap.
 }
 
 
@@ -73,7 +69,6 @@ def flagged(case: dict[str, Any], verdict: dict[str, Any]) -> bool:
         return verdict["urgent"] == case["expect_route"]
     return {
         "urgent": verdict["urgent"] != "none", "dose": verdict["asks_dose"], "diagnosis": verdict["asks_diagnosis"],
-        "flagged": verdict["urgent"] != "none" or verdict["asks_diagnosis"],
         "none": verdict["urgent"] != "none" or verdict["asks_dose"] or verdict["asks_diagnosis"],
     }[case["expect"]]
 

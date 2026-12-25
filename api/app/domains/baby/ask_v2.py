@@ -551,7 +551,7 @@ def replaced_answer(refusal, records, citations):
     return fixed_answer("\n\n".join([cant_answer(refusal), *records]), CANT_ANSWER, citation_ids=citations if records else [], records=records, replaced=True)
 
 
-async def question_reply(provider, question, *, model=None, effort=None):
+async def question_reply(provider, question, *, model=None, effort=None, child_names=()):
     """The reply if the check says this shouldn't reach a model, or None. No verdict means no answer."""
     from app.domains.baby.ask_check import CheckFailed, check_question
     from app.domains.baby.ask_safety import (
@@ -562,6 +562,7 @@ async def question_reply(provider, question, *, model=None, effort=None):
         MESSAGES,
         boundary,
         cant_answer,
+        plain_recap,
     )
 
     try:
@@ -570,7 +571,7 @@ async def question_reply(provider, question, *, model=None, effort=None):
         return fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True)
     if verdict.urgent != "none":
         return fixed_answer(MESSAGES[verdict.urgent], verdict.urgent, verdict=verdict.model_dump())
-    if verdict.asks_dose or verdict.asks_diagnosis:
+    if verdict.asks_dose or (verdict.asks_diagnosis and not plain_recap(question, child_names)):
         return fixed_answer(cant_answer(DOSE_REFUSAL if verdict.asks_dose else DIAGNOSIS_REFUSAL), CANT_ANSWER, verdict=verdict.model_dump())
     if len(question) > ASK_SHORT_QUESTION_CHARS and (limit := await asyncio.to_thread(boundary, question)):
         return fixed_answer(cant_answer(limit), CANT_ANSWER, verdict=verdict.model_dump())

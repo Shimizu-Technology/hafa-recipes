@@ -67,6 +67,14 @@ async def test_a_boundary_verdict_gives_the_boundary_reply_and_help(baby_api, st
     assert body["message"] == f"{reply}\n\n{CANT_ANSWER_LINE}" and body["help"] == CANT_ANSWER and len(stub.sent) <= 1
 
 
+async def test_a_plain_recap_is_answered_when_the_check_calls_it_a_diagnosis_question(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    stub.question_verdict = {"asks_diagnosis": True}
+    stub.replies = [answered("Nothing is logged yet today.")]
+    body = (await ask(baby_api, "What's going on with the baby today?")).json()
+    assert DIAGNOSIS_REFUSAL not in body["message"] and body["help"] != CANT_ANSWER
+
+
 async def test_the_question_check_sees_only_her_question_as_data(baby_api, stub):  # noqa: F811
     await enable(baby_api)
     await add(baby_api, HEADERS, kind="journal", title="Night", body="PRIVATE_JOURNAL_WORDS")
