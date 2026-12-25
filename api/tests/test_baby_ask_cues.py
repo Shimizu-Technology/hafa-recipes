@@ -63,11 +63,22 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     # A parent's own, whoever they were holding.
     ("Nursing her makes me short of breath", URGENT_MATERNAL), ("Holding my baby makes me short of breath", URGENT_MATERNAL),
     ("I noticed my incision bled while holding Juniper", URGENT_MATERNAL), ("After nursing her my incision bled", URGENT_MATERNAL),
-    ("After having the baby the incision bled", URGENT_MATERNAL), ("I noticed shortness of breath in Juniper", BABY_ER),
+    ("After having the baby the incision bled", "maternal_baby_unwell"), ("I noticed shortness of breath in Juniper", BABY_ER),
     ("I noticed shortness of breath while nursing her", "maternal_baby_er"), ("I've noticed shortness of breath since having my baby", "maternal_baby_er"),
     ("I've never bled like this", URGENT_MATERNAL), ("I've never been so short of breath in my life", URGENT_MATERNAL),
+    # The baby's own.
+    ("My son's circumcision stitches bled", BABY_UNWELL), ("His circumcision stitches bled", BABY_UNWELL), ("My baby's stitches bled", BABY_UNWELL),
+    ("Juniper's incision bled", BABY_UNWELL), ("Juniper bled", BABY_UNWELL),
+    # Beside a pregnancy or a birth, an unnamed sign may be either's.
+    ("I'm 30 weeks pregnant. Blue lips.", "maternal_baby_emergency"), ("I'm 32 weeks pregnant. Gasping for air.", "maternal_baby_emergency"),
+    ("I'm 2 weeks postpartum. Gasping for air.", "maternal_baby_emergency"),
     # Not settled by the words: both.
-    ("shortness of breath while nursing her", "maternal_baby_er"), ("I'm scared about shortness of breath in her", "maternal_baby_er"),
+    ("I noticed while nursing her shortness of breath", "maternal_baby_er"), ("I've noticed since her birth shortness of breath", "maternal_baby_er"),
+    ("I've noticed since my baby's birth shortness of breath", "maternal_baby_er"), ("While nursing her shortness of breath", "maternal_baby_er"),
+    ("While feeding her bled", "maternal_baby_unwell"), ("After nursing her stitches bled", "maternal_baby_unwell"),
+    ("Since having my baby shortness of breath", "maternal_baby_er"), ("After delivering my baby bled through two pads", "maternal_baby_unwell"),
+    ("Her incision bled", "maternal_baby_unwell"),
+    ("shortness of breath while nursing her", "maternal_baby_er"), ("I'm scared about shortness of breath in her", BABY_ER),
     ("I was feeding her and bled", "maternal_baby_unwell"),
     # Before birth, "not moving" is the maternity team's, unless a born baby is in the message too.
     ("I'm 32 weeks pregnant. Not moving", URGENT_MATERNAL),
@@ -104,7 +115,7 @@ def test_no_kicks_with_no_one_named_calls_the_maternity_team():
     "What does AAP say about blue lips?", "Are blue lips normal after a bath?", "What did AAP say about fever and blue lips",
     "What does AAP say about lips turning blue?", "What did my saved post say about lips turning blue?", "Did I log lips turned blue?",
     "Show notes about lips turning blue", "Are lips turning blue normal after a cold bath?", "Why do lips look blue when cold?",
-    "Blue lips: what did my saved post say?", "What did my saved post say about blue lips?", "Show my notes about blue lips", "The diaper line got wet and turned blue",
+    "Blue lips: what did my saved post say?", "Blue lips: when did I log that?", "What did my saved post say about blue lips?", "Show my notes about blue lips", "The diaper line got wet and turned blue",
     "Juniper's eyes were dark gray and turned blue", "The crib mobile broke and stopped moving", "The scale stayed at 12 lbs, not moving",
     "The silicone spoon is too soft and floppy", "The monitor screen went dark and won't wake up", "won't wake up for the 3am feed", "the strip turned blue", "Do babies wake up on their own?", "turned over", "How do I wake her up for a feed?",
 ])
@@ -138,6 +149,7 @@ def test_a_harmless_phrase_goes_through_to_ask(message):
     "baby is blue swaddle her?", "baby turned blue in her swaddle", "she is sucking in air", "her ribs are sucking in", "she is sucking in air while breathing",
     # "He" and "she" may be the baby.
     "My husband said he won't wake up for the 3am feed", "My partner said she won't wake up for the 3am feed", "My spouse told me he won't wake up for the 3am feed",
+    *(f"My {who} won't wake up for the 3am feed for Juniper" for who in ("wife", "partner", "spouse", "girlfriend")),
     "he will not wake up for the 3am feed", "my husband said he won't wake up",
     "My husband won't wake up for the 3am feed. He's out cold and Juniper won't wake up", "Is the baby blue onesie on her " + "today " * 40,
 ])

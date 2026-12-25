@@ -1303,7 +1303,7 @@ def plain_harmless(message, child_names=()):
         return False
     rest, found = HARMLESS_PHRASE.subn(" ", text)
     # A child named Blue or Gray: "she is blue" is still a sign.
-    names = {name for name in recap_names(child_names) if found and not any(any(question_routes(normalized(f"she {verb}{name}"), ())) for verb in ("", "is ", "looks "))}
+    names = {name for name in recap_names(child_names) if found and name not in ("not", "sucking") and not any(any(question_routes(normalized(f"she {verb}{name}"), ())) for verb in ("", "is ", "looks "))}
     return bool(found) and all(word in PLAIN_WORDS or word in names or word in ".,?!" for word in re.findall(r"[a-z']+|[^a-z'\s]", rest.lower()))
 
 
@@ -1314,40 +1314,50 @@ ADDED_SIGN = re.compile(r"\b(?:(?P<breath>short(?:ness)? of breath\w*)|bled)\b",
 NO_SIGN = re.compile(
     r"(?:\b(?:aap|acog|cdc|nhs|mayo clinic) (?:say|says|recommend|recommends|write|writes) about(?: (?:a|an|the|newborns?|baby|babies|infants?|postpartum))*|"
     r"\b(?:not|no|without|isn't|wasn't|aren't|haven't|hasn't|don't have|doesn't have)(?: (?:been|had|having|feeling|any|really|even|so|actually))*) $", re.I)
-SELF = re.compile(
-    r"\b(?:i'm|i've|i'd|im|ive|i)(?![\w'])(?:(?P<saw>(?: (?:just|also|keep|have|been|am|was|really|only|often|can|could|did|do|now|recently|first)){0,2} (?:notic\w*|see|seeing|saw|seen|hear\w*|think|thought|found|find|observ\w*|watch\w*))"
-    r"|(?P<fear>(?: (?:just|also|have|been|am|was|really|very|so|getting|a|bit|little|too|now)){0,3} (?:worried|afraid|scared|concerned|asking|wonder\w*)))?\b", re.I)
-
+# Who has an added sign. One person's only when the words tie it to them, right before it or in "in her" right after;
+# anything else beside a baby is both.
+LINK = (
+    r"(?: (?:is|was|are|am|be|been|being|has|have|had|having|feel|feels|feeling|felt|got|gets|get|getting|looks|seems|really|so|very|too|a|bit|"
+    r"little|just|still|also|now|suddenly|always|often|quite|pretty|never|badly))* $"
+)
+PARENTS_SIGN = re.compile(rf"(?:\b(?:i'm|i've|i'd|im|ive|i)|\b(?:makes?|made|making|leaves?|left|gets?|got) me){LINK}", re.I)
+PARENTS_PART = re.compile(r"\bmy (?:[\w-]+ ){1,3}$", re.I)
+BABYS_PART = re.compile(r"\b(?P<whose>her|his|[\w-]+'s) (?:[\w-]+ ){1,3}$", re.I)
 BABYS_OWN = re.compile(r"\b(?:cord|stump|belly ?button|navel|heel|circumcision)\b", re.I)  # "The cord bled" is the baby's.
-
-PARENTS_OWN = re.compile(r"\b(?:me|my|incision|stitches|c-?section|scar|episiotomy|nipples?)\b", re.I)
+PARENTS_OWN = re.compile(r"\b(?:incision|stitches|c-?section|scar|episiotomy|nipples?)\b", re.I)
+# "While nursing her", "since her birth", "after having my baby": the baby is only when it happened.
+CARE_OR_TIME = re.compile(
+    r"\b(?:while|when|after|since|during|before|from|postpartum|birth|born|hold\w*|nurs\w*|feed\w*|fed|breastfeed\w*|pump\w*|carry\w*|having|"
+    r"deliver\w*|lift\w*|rock\w*|bath\w*|chang\w*)\b", re.I)
 
 
 def added_signs(part, named, follows):
-    """Each added sign in the part, as (tier, the parent's, the baby's): it belongs to the nearest person named before it.
+    """Each added sign in the part, as (tier, the parent's, the baby's).
 
-    `follows` is whether the part before was about the baby, or her "cord". Where the words don't settle it, both. "Her" and "him" may only be who the parent was holding or feeding.
+    `follows` is whether the part before was about the baby, or her "cord".
     """
-    found = [sign for sign in ADDED_SIGN.finditer(part) if not NO_SIGN.search(part[max(0, sign.start() - 80):sign.start()])]
-    if not found:
-        return []
-    people = [(match.start(), "saw" if match["saw"] else "fear" if match["fear"] else "me") for match in SELF.finditer(part)]
-    people += [(match.start(), "mine" if match.group(0).lower() not in ("me", "my") else "me") for match in PARENTS_OWN.finditer(part)]
-    people += [(match.start(), "her" if match.group(0).lower() in ("her", "him", "his") else "baby") for match in BABY_WORDS.finditer(part)]
-    people += [(match.start(), "baby") for pattern in (named, BABYS_OWN) if pattern for match in pattern.finditer(part)]
-    people.sort(key=lambda person: (person[0], person[1] != "me"))  # "My baby": the baby.
-    has_baby = any(who in ("her", "baby") for _, who in people)
-    in_baby = re.compile(rf"\W+(?:in|from) (?:my |the |our )?(?:{BABY_WORDS.pattern}{'|' + named.pattern if named else ''})", re.I)
-    signs, at, last, held = [], 0, None, False
-    for sign in found:
-        while at < len(people) and people[at][0] < sign.start():
-            who, at = people[at][1], at + 1
-            # "Her incision" may be a baby's; "my incision" isn't.
-            last, held = (last, True) if who == "her" else ("me", held) if who == "mine" else (who, False)
-        parent, baby = {
-            "baby": (False, True), "me": (True, held), "saw": (not (held or in_baby.match(part, sign.end())), has_baby), "fear": (True, has_baby),
-            None: (not held and follows != "cord", bool(held or has_baby or follows)),
-        }[last]
+    baby_word = rf"(?:{BABY_WORDS.pattern}{'|' + named.pattern if named else ''})"
+    signs, has_baby = [], bool(re.search(baby_word, part, re.I))
+    for sign in ADDED_SIGN.finditer(part):
+        before = part[max(0, sign.start() - 80):sign.start()]
+        if NO_SIGN.search(before):
+            continue
+        parent = baby = True
+        own = PARENTS_PART.search(before)
+        babys = BABYS_PART.search(before) if not sign["breath"] else None
+        if PARENTS_SIGN.search(before) or own and not re.search(baby_word, own.group(0), re.I) and not BABYS_OWN.search(own.group(0)):
+            baby = False
+        elif CARE_OR_TIME.search(before):
+            pass
+        elif (re.search(rf"{baby_word}{LINK}", before, re.I) and not re.search(r"\b(?:her|him|his) $", before, re.I)
+              or babys and re.search(baby_word, babys["whose"], re.I) and not (
+                  babys["whose"].lower() in ("her", "his") and PARENTS_OWN.search(babys.group(0)) and not BABYS_OWN.search(babys.group(0)))
+              or not sign["breath"] and re.search(r"\b(?:cord|stump|belly ?button|navel|heel|circumcision) (?:[\w-]+ ){0,2}$", before, re.I)
+              or re.match(rf"\W+in (?:my |the |our )?{baby_word}", part[sign.end():sign.end() + 60], re.I)
+              or follows == "cord" and not has_baby):
+            parent = False
+        elif not has_baby and not follows:
+            baby = False
         signs.append((BABY_ER if sign["breath"] else BABY_UNWELL, parent, baby))
     return signs
 
@@ -1379,7 +1389,7 @@ UNOWNED_EMERGENCY = re.compile(
 # lips?" is a question about them.
 UNOWNED_BLUE_LIPS = re.compile(
     UNOWNED_LEAD + r"(?P<own>i have |i've got )?(?:blue|bluish|dusky) (?:lips|tongue)(?: (?:now|again|help|please))?"
-    r"(?=\W*$|\W+(?:how (?:many|much|long)|when (?:did|was)|what time)\b)",
+    r"(?=\W*$|[^\w:]+(?:how (?:many|much|long)|when (?:did|was)|what time)\b)",
     re.I,
 )
 UNOWNED_BLUE_FIRST = re.compile(UNOWNED_LEAD + UNOWNED_BLUE.pattern, re.I)
@@ -1389,6 +1399,7 @@ UNOWNED_NO_KICKS = re.compile(UNOWNED_LEAD + r"(?:stopped (?:kicking|moving)|not
 def unnamed_routes(text):
     """The routes for a sentence that is only a sign, with no one named. "Not moving" is the maternity team's before birth."""
     maternal, baby = False, None
+    hers = re.search(r"\b(?:postpartum|gave birth|c-?section)\b", text, re.I)
     pregnant = re.search(r"\b(?:pregnan\w*|womb|trimester|unborn|fetal)\b", text, re.I) or FUTURE_BIRTH.search(text)
     born = BORN_CHILD.search(FUTURE_BIRTH.sub("", text))
     for sentence in sentences(text):
@@ -1397,9 +1408,11 @@ def unnamed_routes(text):
             still = BABY_EMERGENCY if UNOWNED_EMERGENCY.fullmatch(sentence) else BABY_ER if born else None
             found = still if born or not pregnant else None
         elif lips := UNOWNED_BLUE_LIPS.match(sentence):
-            maternal, found = maternal or bool(lips["own"]), None if lips["own"] else BABY_EMERGENCY
+            maternal, found = maternal or bool(lips["own"] or pregnant or hers), None if lips["own"] else BABY_EMERGENCY
+        elif UNOWNED_EMERGENCY.fullmatch(sentence):  # Beside a pregnancy or a birth it may be either's.
+            maternal, found = maternal or bool(pregnant or hers), BABY_EMERGENCY
         else:
-            found = BABY_EMERGENCY if UNOWNED_EMERGENCY.fullmatch(sentence) else None
+            found = None
         baby = max(baby, found, key=BABY_RANK.__getitem__)
     return maternal, baby, False
 
