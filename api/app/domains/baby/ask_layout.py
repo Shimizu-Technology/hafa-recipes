@@ -516,7 +516,7 @@ def stated(read):
         what = {"breast": "feed(?:ing)?|breastfeed", "bottle": "feed(?:ing)?|bottle"}.get(latest.get("method"), "feed(?:ing)?")
         # The side alone, "right at 11:43 AM", is how a time is said: "on the right", "right side" and "right breast" are sides.
         bare = rf"{side}(?! (?:at|after|before|around|about|when|then|now|away)\b)"
-        of_it = [rf"at {re.escape(clock(latest['at']).lower())}", *([rf"(?:(?:on )?(?:the |a ){side}|{side}(?=[- ](?:side|breast)\b)|{bare})(?:[- ]side)?(?:[- ]breast)?(?: feed|(?: )?breastfeed(?:ing)?)?|breastfeed(?:ing)?|breast"] if side in ("left", "right") else [])]
+        of_it = [rf"at {re.escape(clock(latest['at']).lower())}", *([rf"(?:(?:on )?(?:the |a ){side}|(?:on )?{side}(?=[- ](?:side|breast)\b)|{bare})(?:[- ]side)?(?:[- ]breast)?(?: feed|(?: )?breastfeed(?:ing)?)?|breastfeed(?:ing)?|breast"] if side in ("left", "right") else [])]
         if latest.get("state") not in ("unknown_end", "running") and (took := minutes(number(latest.get("duration_minutes")))):
             of_it.append(rf"(?:for |lasting )?{took}")
         # "The latest was at 11:43 AM" may be about a spit-up: without the word feed, it takes the feed's side to say which.

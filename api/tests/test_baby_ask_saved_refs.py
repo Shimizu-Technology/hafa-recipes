@@ -88,6 +88,9 @@ def test_research_keeps_the_refs_it_offers():
     ("Back sleeping [S[S2]1].", "Back sleeping."),
     ("Back sleeping [S1[S2]].", "Back sleeping."),
     ("Back sleeping [[S1]].", "Back sleeping."),
+    # Digits other than ASCII are digits to the pipeline's ref pattern.
+    ("Back sleeping [S\uff11].", "Back sleeping."),
+    ("Back sleeping [S\u0661].", "Back sleeping."),
     # Normalization drops these, inside the brackets or between digits.
     ("Back sleeping [S\u00ad1].", "Back sleeping."),
     ("Back sleeping [S\u200b1][S2].", "Back sleeping."),
@@ -114,12 +117,6 @@ def test_research_keeps_the_refs_it_offers():
 ])
 def test_every_spelling_the_pipeline_reads_as_a_ref_is_removed(saved, read):
     assert live(saved) and without_live_refs(saved) == read and not live(read)
-
-
-@pytest.mark.parametrize("saved", ["Back sleeping [S\uff11].", "Back sleeping [S\u0661]."])
-def test_a_ref_with_other_digits_is_not_read_but_saved_text_still_loses_it(saved):
-    # #1357: the pipeline reads ASCII digits only, as CITATION does. Saved text is cleaned more widely, so it still goes.
-    assert not live(saved) and without_live_refs(saved) == "Back sleeping."
 
 
 @pytest.mark.parametrize("saved", [

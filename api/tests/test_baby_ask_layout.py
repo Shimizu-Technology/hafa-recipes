@@ -1348,7 +1348,7 @@ def test_right_at_a_time_is_not_the_right_side(draft):
     rest = ask_layout.rest_of_answer(draft, ask_layout.named_day(today_tools(), "2031-03-04"))
     assert "right at 11:43 AM." in " ".join(rest)
     for side in ("The latest was on the right at 11:43 AM.", "Her latest feed was a right-side breastfeed at 11:43 AM.",
-                 "Her latest feed was on the right breast at 11:43 AM."):
+                 "Her latest feed was on the right breast at 11:43 AM.", "Her latest feed was on right breast at 11:43 AM."):
         assert ask_layout.rest_of_answer(side, ask_layout.named_day(today_tools(), "2031-03-04")) == [], side
 
 

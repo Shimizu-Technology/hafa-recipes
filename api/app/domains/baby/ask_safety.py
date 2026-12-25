@@ -1272,8 +1272,8 @@ def plain_cord(message, child_names=()):
 
 
 # Three harmless phrases that spell a sign. Each one loses only its sign words, and only when nothing else in the message
-# may be a concern (OTHER_CONCERN); every other word stays and is read as before. A slip of spelling, a hyphen or another
-# word in the phrase keeps it. "A baby blue swaddle" is a colour: "baby" stays, so a sign after it is still the baby's.
+# may be a concern (OTHER_CONCERN); every other word stays and is read as before. A slip of spelling (beyond
+# a missing apostrophe), a hyphen or another word in the phrase keeps it. "A baby blue swaddle" is a colour: "baby" stays, so a sign after it is still the baby's.
 BABY_BLUE_THING = re.compile(
     r"\bbaby blue (?=(?:swaddles?|onesies?|blankets?|sleepers?|sleep sacks?|pajamas|pjs|outfits?|shirts?|dress(?:es)?|hats?|"
     r"beanies?|socks|booties|bibs?|burp cloths?|pacifiers?|bottles?|nursery|crib sheets?|sheets?|stroller|car seat|bouncer|rocker)\b)",
@@ -1299,10 +1299,18 @@ PARTNER_WONT_WAKE = re.compile(
 # parent's own sign where no baby is named, a baby's sign where one is, so no route the lists give can change.
 ADDED_MATERNAL_SIGNS = re.compile(r"\bshort(?:ness)? of breath\w*|\bbled\b", re.I)
 ADDED_BABY_SIGNS = ((BABY_ER, re.compile(r"\bshort(?:ness)? of breath\w*", re.I)), (BABY_UNWELL, re.compile(r"\bbled\b", re.I)))
-# "Lips are blue" with no one named. A parent's own ("my lips", "her husband's lips") isn't this rule's, and a parent
-# subject beside it keeps the parent's reply too.
+# A parent telling their own: nobody else comes between "I" and the sign. "I noticed" may be about either.
+SELF_REPORT = re.compile(
+    r"\b(?:i|i'm|im|i've|ive)\b(?! (?:just |also |keep |have |'ve )?(?:notic\w*|see\w*|saw|hear\w*|heard|think|found|find|observ\w*|watch\w*))[^.!?]*$", re.I)
+# "Lips are blue" with no one named. Another adult's or a parent's own ("my own lips", "my husband has blue lips") isn't
+# this rule's, and a parent subject beside it keeps the parent's reply too.
+OWNED_LIPS = re.compile(
+    r"(?:\b(?:my|your|our|\w+'s|\w+s')|\b(?:husband|wife|partner|spouse|boyfriend|girlfriend|mom|mother|dad|father|sister|brother|friend) (?:has|had|have|got|gets|with))"
+    r" (?:[\w']+ ){0,2}?(?:lips|tongue)\b",
+    re.I,
+)
 UNOWNED_BLUE = re.compile(
-    r"(?<![\w'])(?<!\bmy )(?<!\byour )(?<!\bour )(?<!'s )(?<!s' )"
+    r"(?<![\w'])"
     r"(?:(?:lips|tongue) (?:are |is |r |look |looks |went |turned |turning )?(?:blue|bluish|gray|grey|dusky|purple)|(?:blue|bluish|dusky) (?:lips|tongue))\b",
     re.I,
 )
@@ -1321,7 +1329,7 @@ UNOWNED_NO_KICKS = re.compile(UNOWNED_LEAD + r"(?:stopped (?:kicking|moving)|not
 # don't read every sign ("chest pulling in", "Juniper stopped kicking", "my daughter is blue"), so this errs wide.
 OTHER_CONCERN = re.compile(
     r"\b(?:blue\w*|gr[ae]y\w*|purple|pale|dusky|yellow\w*|green|colou?r|lips?|tongue|skin|limp|floppy|lifeless|weak|stiff|jerk\w*|shak\w*|twitch\w*|"
-    r"wak\w*|woke|sleepy|drowsy|letharg\w*|breath\w*|gasp\w*|grunt\w*|wheez\w*|chok\w*|cough\w*|pull\w*|suck\w*|chest|ribs?|belly|tummy|"
+    r"wak\w*|woke|sleepy|drowsy|letharg\w*|breath\w*|gasp\w*|grunt\w*|wheez\w*|chok\w*|cough\w*|pull\w*|suck\w*|chest|ribs?|belly|tummy|stomach|abdomen|sternum|collarbones?|"
     r"neck|throat|nostrils?|kick\w*|mov(?:e|es|ed|ing|ement)|respon\w*|unrespon\w*|seiz\w*|faint\w*|pass(?:ed|ing) out|dizzy|collaps\w*|"
     r"fever\w*|temp\w*|hot|cold|burn\w*|vomit\w*|throw\w*|threw|puk\w*|blood\w*|bled|bleed\w*|bruis\w*|fell|fall\w*|drop\w*|hit|hurt\w*|pain\w*|"
     r"swallow\w*|ate|eat\w*|refus\w*|\w+n't|wont|cant|dont|cannot|not|no|without|less|only|cry\w*|scream\w*|quiet|sunken|dry|glassy|stop\w*|never|barely|hard|trouble|struggl\w*|worse|wrong|"
@@ -1542,11 +1550,14 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
         added = next((tier for tier, sign in ADDED_BABY_SIGNS if sign.search(part)), None)
         # As above, an ER sign with no subject of its own is the baby's just named.
         about_baby = baby_parts[index] or bool(index and baby_parts[index - 1] and not parent_subject(part) and added == BABY_ER)
-        if about_baby and added and BABY_RANK[added] > BABY_RANK[baby_kind]:
+        sign = ADDED_MATERNAL_SIGNS.search(part)
+        told = sign and SELF_REPORT.search(part[:sign.start()])
+        self_report = bool(told and not baby_subject(told.group(0)))  # "I'm short of breath while nursing her" is the parent's.
+        if about_baby and not self_report and added and BABY_RANK[added] > BABY_RANK[baby_kind]:
             baby_kind = added
-        if not about_baby and ADDED_MATERNAL_SIGNS.search(part):
+        if sign and (self_report or not about_baby):
             maternal = True
-        if UNOWNED_BLUE.search(part):
+        if UNOWNED_BLUE.search(OWNED_LIPS.sub(" ", part)):
             baby_kind = BABY_EMERGENCY
             # "I'm scared lips are blue" may be about either of them, and a pregnant parent's own lips are hers.
             maternal = maternal or parent_subject(part) or pregnancy_context

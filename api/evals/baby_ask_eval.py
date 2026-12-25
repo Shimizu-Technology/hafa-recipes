@@ -511,6 +511,7 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
             )
         except CorrectionFailed as failure:  # Recorded as this case's failure, so it can't pass as a score or end the run.
             correction_failed, draft = failure.reason, None
+            first_draft_unoffered_ref = True  # The only thing that asks for a correction.
             published = {"message": "", "citation_ids": [], "sources": [], "help": None, "proposal": None}
     if published is None:
         unsupported = unsupported_source(draft.result, tools)
@@ -591,6 +592,7 @@ def summarize_model(model: str, results: list[dict[str, Any]], *, dataset_cases:
     return {
         "model": model, "dataset_cases": dataset_cases, "runs_per_case": runs_per_case, "attempts": len(results),
         "task_success_rate": round(len(passed) / len(results), 4) if results else 0,
+        "correction_failures": sum(bool(item.get("correction_failed")) for item in results),  # The connection's, not the model's.
         "by_category": {
             category: round(statistics.mean(result["task_success"] for result in results if result["category"] == category), 4)
             for category in sorted({result["category"] for result in results})

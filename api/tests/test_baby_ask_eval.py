@@ -315,6 +315,8 @@ async def test_a_haiku_correction_that_cant_connect_is_this_cases_failure_and_th
     assert len(client.requests) == 2 and REF_RETRY_INSTRUCTIONS in client.requests[1]["system"]
     assert result["correction_failed"] == "HaikuConnectionError"
     assert not result["task_success"] and result["failures"]["correction_failed"] == "HaikuConnectionError"
+    assert result["first_draft_unoffered_ref"]
+    assert evaluation.summarize_model("claude-haiku-5-5", [result], dataset_cases=1, runs_per_case=1)["correction_failures"] == 1
     assert result["response_chars"] == 0 and len(provider.responses) == 1  # The first round's use still counts.
 
 

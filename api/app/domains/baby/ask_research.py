@@ -385,7 +385,7 @@ async def research_for(provider, count, *, query, model=None, effort=None):
     return checked_result(text, annotations)
 
 
-REF = r"\[(S[0-9]+)\]"  # ASCII digits, as CITATION: "\d" would also read a full-width digit.
+REF = r"\[(S\d+)\]"
 LINK = re.compile(r"\[(?P<label>[^\]]*)\]\((?P<url>https?://[^)\s]+)\)|https?://[^\s)\]>\"']+", re.I)
 # The app makes any written-out web address tappable (any case), so none may survive in a label.
 LABEL_URL = re.compile(r"https?://[^\s)\]>\"']+", re.I)
