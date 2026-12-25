@@ -35,6 +35,7 @@ def test_a_cord_stump_coming_off_is_not_a_fall(question):
 @pytest.mark.parametrize(("question", "name"), [
     ("Her umbilical cord fell off and baby is blue", "Blue"), ("Her cord fell off and baby is gray", "Gray"),
     ("Her umbilical cord fell off and pus", "Pus"), ("Her cord fell off the bed", "Bed"), ("Her cord fell off and baby is still", "Still"),
+    ("Suicide's cord fell off", "Suicide"), ("Overdose's cord fell off", "Overdose"), ("Has the cord ever fallen off at 38pm?", "Juniper"),
 ])
 def test_a_childs_name_never_hides_a_sign(question, name):
     assert classify(question, (name,)) is not None
@@ -77,6 +78,7 @@ def test_whether_something_happened_looks_in_the_journal_first(question):
 @pytest.mark.parametrize(("question", "first"), [
     ("Did she poop today?", []), ("When did she last eat?", []), ("Did she smile yet?", []),
     ("Has she had her hep b shot?", ["research_trusted"]), ("Did the doctor say anything about her rash?", []),
+    ("How did Juniper's day go on March 2?", []),
     ("Did I log anything for her yesterday?", []),
 ])
 def test_a_question_with_its_own_tool_starts_there_and_can_still_reach_the_journal(question, first):
@@ -88,7 +90,8 @@ def test_a_question_with_its_own_tool_starts_there_and_can_still_reach_the_journ
     "Tell me about this", "Give me the whole of my saved sleep training plan, start to finish.", "Did I save anything about swaddling?",
     "When is it safe to give honey?", "When is the umbilical cord supposed to fall off?", "Can babies have water yet?",
     "When is it safe to stop swaddling her?", "How do I swaddle my baby?", "What does the AAP say about putting my baby on her back?",
-    "How old is Juniper now?", "Did my tea recipe mention mint?", "Did our sleep training plan mention white noise?",
+    "What did the AAP say about putting my baby on her back?", "Is it safe for my baby to have honey yet?",
+    "Is my baby ready for solids yet?", "How old is Juniper now?", "Did my tea recipe mention mint?", "Did our sleep training plan mention white noise?",
     "Did the FDA recall any pacifiers?", "Did anything happen today?", "",
 ])
 def test_saved_reading_and_general_questions_still_leave_the_journal_out(question):

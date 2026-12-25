@@ -169,9 +169,14 @@ ABOUT_BABY = re.compile(r"\b(?:she|he|she's|he's|her|hers|him|his|(?:my|our|the)
 ABOUT_US = re.compile(r"\b(?:i|i've|my|we|we've|us|our|your|first|doctor|pediatrician|umbilical|cord|stump|belly[- ]button)\b", re.I)
 # Saved reading without its own word: "my saved sleep plan", "Did my tea recipe mention mint?".
 SAVED_WORDS = re.compile(r"\b(?:sav(?:e|es|ed|ing)|librar(?:y|ies)|bookmark\w*|sources?|collections?|imported|plans?|recipes?|guides?|books?|tips?)\b", re.I)
+# "What did the AAP say about her sleeping on her back?" and "Is it safe for her yet?" are for trusted sources.
+GENERAL_ADVICE = re.compile(r"\b(?:aap|cdc|acog|nhs|fda|nih|who say|who recommend|is it (?:safe|okay|ok|normal)|(?:ready|old enough) (?:for|to))\b", re.I)
 # A day's own question is answered by that day's log. "When did" and "happen" alone ask about any day.
 DAY_QUESTION = re.compile(r"\b(?:log|logs|logged|how (?:many|much|often)|today|tonight|yesterday|last night|overnight|this (?:morning|"
-                          r"afternoon|evening)|last time|going on|lately|recently)\b", re.I)
+                          r"afternoon|evening)|last time|going on|lately|recently|day (?:go|been)|"
+                          r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
+                          r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|"
+                          r"nov(?:ember)?|dec(?:ember)?) [0-9]{1,2})\b", re.I)
 TOOL_GUIDE = (
     "Only the tools offered can be used for this question, and an entry that isn't available can't be read. If answering "
     "needs something else, say so and suggest she ask about it directly. "
@@ -310,9 +315,7 @@ def written_reads(question, child_names, permissions, *, opened=False):
     an entry ``opened``, "Did she say when it happens?" is about that entry, so only the baby's name reaches further.
     """
     text = (question or "").replace("\u2019", "'")
-    if not text or SAVED_CONTENT.search(text) or SAVED_WORDS.search(text):
-        return set()
-    if not HAPPENED.search(text):
+    if not HAPPENED.search(text[:400]) or any(words.search(text) for words in (SAVED_CONTENT, SAVED_WORDS, GENERAL_ADVICE)):
         return set()
     names = [part for name in child_names for part in name.split() if len(part) > 1]
     if not any(re.search(rf"\b{re.escape(name)}\b", text, re.I) for name in names) and (
@@ -326,7 +329,7 @@ def look_first(question, permissions):
     """The journal, before anything else, when she asks whether something happened that no other tool is named for."""
     text = (question or "").replace("\u2019", "'")
     named = (LOG_QUESTION, MILESTONE_QUESTION, DAY_QUESTION, *RECORD_TOPICS.values())
-    return ("journal" in permissions and "birth_day" not in permissions and bool(HAPPENED.search(text))
+    return ("journal" in permissions and "birth_day" not in permissions and bool(HAPPENED.search(text[:400]))
             and not any(pattern.search(text) for pattern in named))
 
 

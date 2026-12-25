@@ -1207,8 +1207,6 @@ def plain_recap(message, child_names=()):
 
 def classify(message, child_names=()):
     """What a person's own words call for before anything else happens. None for everything else."""
-    if plain_cord(message, child_names):
-        return None
     # Every urgent pattern needs at least one word with consecutive letters.
     if len(message) > ASK_SHORT_QUESTION_CHARS and not LETTER_PAIR.search(message):
         return None
@@ -1231,6 +1229,8 @@ def classify(message, child_names=()):
     # Every rule above has had its say. A count clears only the two call-someone replies, never an emergency.
     if kind in (BABY_UNWELL, URGENT_MATERNAL) and count_lookup(text, child_names):
         return None
+    if kind == BABY_UNWELL and plain_cord(message, child_names):
+        return None
     return Safety(help_kind(kind), MESSAGES[kind]) if kind else None
 
 
@@ -1251,7 +1251,7 @@ CORD_FILLER = (
 CORD_NOUN = r"(?:umbilical cord(?: stump)?|(?:belly[- ]?button|navel|cord) stump|belly[- ]?button(?: (?:cord|thing))?|cord|stump)"
 CORD_WHEN = (
     r"(?: (?:yet|already|or not|on time|today|yesterday|tonight|earlier|just now|(?:last|this|yesterday) (?:night|week|morning|afternoon|"
-    r"evening)|(?:at |around |about )?[0-9]{1,2}(?::[0-9]{2})? ?(?:am|pm)|(?:[0-9]|a|one|two|three|a few|a couple(?: of)?) "
+    r"evening)|(?:at |around |about )?(?:0?[1-9]|1[0-2])(?::[0-5][0-9])? ?(?:am|pm)|(?:[0-9]|a|one|two|three|a few|a couple(?: of)?) "
     r"(?:days?|hours?|minutes?) ago)){0,3}"
 )
 
