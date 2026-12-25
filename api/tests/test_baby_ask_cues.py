@@ -72,6 +72,8 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     # Beside a pregnancy or a birth, an unnamed sign may be either's.
     ("I'm 30 weeks pregnant. Blue lips.", "maternal_baby_emergency"), ("I'm 32 weeks pregnant. Gasping for air.", "maternal_baby_emergency"),
     ("I'm 2 weeks postpartum. Gasping for air.", "maternal_baby_emergency"),
+    ("Juniper's short of breath", BABY_ER), ("She's short of breath", BABY_ER),
+    ("The baby is in utero. Not moving", URGENT_MATERNAL), ("I'm 32 weeks pregnant. I was born in Guam. Not moving", URGENT_MATERNAL),
     # Not settled by the words: both.
     ("I noticed while nursing her shortness of breath", "maternal_baby_er"), ("I've noticed since her birth shortness of breath", "maternal_baby_er"),
     ("I've noticed since my baby's birth shortness of breath", "maternal_baby_er"), ("While nursing her shortness of breath", "maternal_baby_er"),
@@ -104,6 +106,10 @@ def test_a_sign_with_no_one_named_is_an_emergency_as_a_whole_sentence(sign):
         assert reply(message) == MESSAGES[BABY_EMERGENCY], message
 
 
+def test_a_parents_blue_lips_are_theirs_whoever_they_are_holding():
+    assert "maternal" in next(kind for kind, message in MESSAGES.items() if message == reply("I have blue lips while nursing her"))
+
+
 def test_no_kicks_with_no_one_named_calls_the_maternity_team():
     for message in ("stopped kicking", "She slept well. stopped kicking", "not kicking at all"):
         assert reply(message) == MESSAGES[URGENT_MATERNAL], message
@@ -132,6 +138,7 @@ def test_someone_elses_lips_are_not_the_babys(message):
     "baby blue swaddle", "Should I buy the baby blue swaddle?", "She loves her baby blue blanket", "Juniper was cute in her baby blue onesie today",
     "she is sucking in air while feeding", "Is she sucking in air during her bottle?", "Juniper is sucking in a lot of air from the bottle",
     "my husband won't wake up for the 3am feed", "My husband won\u2019t wake up for the 3am feed for Juniper",
+    "My husband wont wake up for the 3am feed for Juniper",
     f"baby blue swaddle. {LOG_QUESTION}", f"{LOG_QUESTION} she is sucking in air while feeding",
 ])
 def test_a_harmless_phrase_goes_through_to_ask(message):

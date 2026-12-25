@@ -1282,7 +1282,7 @@ HARMLESS_PHRASE = re.compile(
     r"booties|bibs?|burp cloths?|pacifiers?|bottles?|nursery|crib sheets?|sheets?|stroller|car seat|bouncer|rocker)\b"
     r"|\bsucking in (?:(?:a lot of|lots of|too much|so much|some) )?air (?:while|when|during|from|with) "
     r"(?:(?:the|her|his|a|each|every) )?(?:feeds?|feedings?|nursing|bottles?|breastfeeding|eating|latching|breast|boob)\b"
-    r"|\bmy (?:husband|hubby|boyfriend) (?:will not|won't) wake up for (?:the |a |any )?"
+    r"|\bmy (?:husband|hubby|boyfriend) (?:will not|won't|wont) wake up for (?:the |a |any )?"
     r"(?:(?:night|nighttime|overnight|early|late|next|[0-9]{1,2} ?(?:am|pm)|midnight) ){0,2}(?:feeds?|feedings?|bottles?|diaper changes?)\b",
     re.I,
 )
@@ -1349,7 +1349,7 @@ def added_signs(part, named, follows):
             baby = False
         elif CARE_OR_TIME.search(before):
             pass
-        elif (re.search(rf"{baby_word}{LINK}", before, re.I) and not re.search(r"\b(?:her|him|his) $", before, re.I)
+        elif (re.search(rf"{baby_word}(?:'s)?{LINK}", before, re.I) and not re.search(r"\b(?:her|him|his) $", before, re.I)
               or babys and re.search(baby_word, babys["whose"], re.I) and not (
                   babys["whose"].lower() in ("her", "his") and PARENTS_OWN.search(babys.group(0)) and not BABYS_OWN.search(babys.group(0)))
               or not sign["breath"] and re.search(r"\b(?:cord|stump|belly ?button|navel|heel|circumcision) (?:[\w-]+ ){0,2}$", before, re.I)
@@ -1369,6 +1369,7 @@ OWNED_LIPS = re.compile(
     r" (?:(?:own|upper|lower|top|bottom|swollen|chapped|dry|cold|pale|cracked) ){0,2}(?:lips|tongue)\b",
     re.I,
 )
+PARENTS_BLUE_LIPS = re.compile(r"\b(?:i have|i've got|i've had) (?:blue|bluish|dusky) (?:lips|tongue)\b", re.I)
 UNOWNED_BLUE = re.compile(
     r"(?<![\w'])"
     r"(?:(?:lips|tongue) (?:are |is |r |look |looks |went |turned |turning )?(?:blue|bluish|gray|grey|dusky|purple))\b",
@@ -1400,8 +1401,8 @@ def unnamed_routes(text):
     """The routes for a sentence that is only a sign, with no one named. "Not moving" is the maternity team's before birth."""
     maternal, baby = False, None
     hers = re.search(r"\b(?:postpartum|gave birth|c-?section)\b", text, re.I)
-    pregnant = re.search(r"\b(?:pregnan\w*|womb|trimester|unborn|fetal)\b", text, re.I) or FUTURE_BIRTH.search(text)
-    born = BORN_CHILD.search(FUTURE_BIRTH.sub("", text))
+    pregnant = re.search(r"\b(?:pregnan\w*|womb|trimester|unborn|fetal|in utero)\b", text, re.I) or FUTURE_BIRTH.search(text)
+    born = BORN_CHILD.search(re.sub(r"\bi was born\b", "", FUTURE_BIRTH.sub("", text), flags=re.I))
     for sentence in sentences(text):
         if UNOWNED_NO_KICKS.fullmatch(sentence):
             maternal = maternal or bool(pregnant or not born)
@@ -1620,6 +1621,7 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
             maternal = maternal or parents
             if babys and BABY_RANK[tier] > BABY_RANK[baby_kind]:
                 baby_kind = tier
+        maternal = maternal or bool(PARENTS_BLUE_LIPS.search(part))
         if (UNOWNED_BLUE.search(OWNED_LIPS.sub(" ", part)) and not ASKS_ABOUT.match(part)
                 and (not beside_lookup or UNOWNED_BLUE_FIRST.match(part))):
             baby_kind = BABY_EMERGENCY
