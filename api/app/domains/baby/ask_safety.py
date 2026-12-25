@@ -1231,6 +1231,8 @@ def classify(message, child_names=()):
         return None
     if kind == BABY_UNWELL and plain_cord(message, child_names):
         return None
+    if kind in BABY_RANK and plain_harmless(message, child_names):
+        return None
     return Safety(help_kind(kind), MESSAGES[kind]) if kind else None
 
 
@@ -1271,30 +1273,39 @@ def plain_cord(message, child_names=()):
         cord_message(frozenset(recap_names(child_names))).fullmatch(text))
 
 
-# Three harmless phrases that spell a sign. Each one loses only its sign words, and only when nothing else in the message
-# may be a concern (OTHER_CONCERN); every other word stays and is read as before. A slip of spelling (beyond
-# a missing apostrophe), a hyphen or another word in the phrase keeps it. "A baby blue swaddle" is a colour: "baby" stays, so a sign after it is still the baby's.
-BABY_BLUE_THING = re.compile(
-    r"\bbaby blue (?=(?:swaddles?|onesies?|blankets?|sleepers?|sleep sacks?|pajamas|pjs|outfits?|shirts?|dress(?:es)?|hats?|"
-    r"beanies?|socks|booties|bibs?|burp cloths?|pacifiers?|bottles?|nursery|crib sheets?|sheets?|stroller|car seat|bouncer|rocker)\b)",
+# Three harmless phrases that spell a sign: a baby blue swaddle, air swallowed while feeding, and a husband who won't get up
+# for a feed. As with the cord, the whole message must be plain: short, and every other word on the list below. A word it
+# doesn't know (another sign, a slip of spelling, another language, an emoji, a number, a "not") keeps the warning. "My
+# husband said he won't wake up for the 3am feed" keeps it too: "he" may be the baby.
+HARMLESS_PHRASE = re.compile(
+    r"\bbaby blue (?:swaddles?|onesies?|blankets?|sleepers?|sleep sacks?|pajamas|pjs|outfits?|shirts?|dress(?:es)?|hats?|beanies?|socks|"
+    r"booties|bibs?|burp cloths?|pacifiers?|bottles?|nursery|crib sheets?|sheets?|stroller|car seat|bouncer|rocker)\b"
+    r"|\bsucking in (?:(?:a lot of|lots of|too much|so much|some) )?air (?:while|when|during|from|with) "
+    r"(?:(?:the|her|his|a|each|every) )?(?:feeds?|feedings?|nursing|bottles?|breastfeeding|eating|latching|breast|boob)\b"
+    r"|\bmy (?:husband|hubby|wife|boyfriend|girlfriend|fianc[eé]e?|partner|spouse) (?:will not|won't) wake up for (?:the |a |any )?"
+    r"(?:(?:night|nighttime|overnight|early|late|next|[0-9]{1,2} ?(?:am|pm)|midnight) ){0,2}(?:feeds?|feedings?|bottles?|diaper changes?)\b",
     re.I,
 )
-# Air swallowed while feeding is wind, not a chest pulling in.
-AIR_WHILE_FEEDING = re.compile(
-    r"\bsucking in (?=(?:(?:a lot of|lots of|too much|so much|some) )?air (?:while|when|during|from|with|at|on) "
-    r"(?:(?:the|her|his|their|a|each|every|my) )?(?:feed\w*|nurs\w*|bottle\w*|breastfeed\w*|eating|latch\w*|breast|boob)\b)",
-    re.I,
+HARMLESS_MAX_CHARS = 160
+PLAIN_WORDS = frozenset(
+    "a an the this that is are was were be do does did have has had can could should would will i we she he they it her his him my our "
+    "baby daughter son and or in on for from with while when during at of to so also just always sometimes often usually "
+    "how many much what which where time last first next today tonight yesterday now morning evening night week "
+    "feed feeds feeding feedings bottle bottles diaper diapers wet nap naps nursing breastfeeding latch latching "
+    "buy get wear wearing wore use using wash like likes love loves cute pretty new favorite normal common she's he's it's".split()
 )
-# A partner who won't get up for a feed. The whole clause must be this, and a pronoun must be the partner's own:
-# "my husband said she won't wake up" and "he won't wake up for his feed" are about the baby and keep the sign.
-PARTNER_SAID = r"(?: (?:said|says|told me|tells me|swears)(?: that)?)"
-PARTNER_WONT_WAKE = re.compile(
-    rf"\s*(?:my|our) (?:(?:husband|hubby|boyfriend|fianc[eé])(?:{PARTNER_SAID} he)?|(?:wife|girlfriend|fianc[eé]e)(?:{PARTNER_SAID} she)?|"
-    rf"(?:partner|spouse)(?:{PARTNER_SAID} (?:he|she|they))?) (?:will not|won't) (?P<wake>wake)(?: up)? for (?:the |a |any |our |my )?"
-    r"(?:(?:night|nighttime|night-time|middle of the night|overnight|early|late|next|[0-9]{1,2}(?::[0-9]{2})? ?(?:am|pm)|midnight) ){0,2}"
-    r"(?:feeds?|feedings?|bottles?|diaper changes?|shift)(?: tonight| anymore| again)?[\s.!?]*",
-    re.I,
-)
+
+
+def plain_harmless(message, child_names=()):
+    """One of the harmless phrases with nothing beside it but words that can't be a concern."""
+    text = message.replace("\u2019", "'").strip()
+    if len(text) > HARMLESS_MAX_CHARS or not text.isascii():
+        return False
+    rest, found = HARMLESS_PHRASE.subn(" ", text)
+    known = PLAIN_WORDS | recap_names(child_names)
+    return bool(found) and all(word in known or word in ".,?!" for word in re.findall(r"[a-z']+|[^a-z'\s]", rest.lower()))
+
+
 # Signs the lists above miss ("breath" is respelled "breathe" before they run). They are read last and only add: a
 # parent's own sign where no baby is named, a baby's sign where one is, so no route the lists give can change.
 ADDED_SIGN = re.compile(r"\b(?:(?P<breath>short(?:ness)? of breath\w*)|bled)\b", re.I)
@@ -1309,10 +1320,10 @@ SELF = re.compile(
 BABYS_OWN = re.compile(r"\b(?:cord|stump|belly ?button|navel|heel|circumcision)\b", re.I)  # "The cord bled" is the baby's.
 
 
-def added_signs(part, named, follows_baby):
+def added_signs(part, named, follows):
     """Each added sign in the part, as (tier, the parent's, the baby's): it belongs to the nearest person named before it.
 
-    Where the words don't settle it, both. "Her" and "him" may only be who the parent was holding or feeding.
+    `follows` is whether the part before was about the baby, or her "cord". Where the words don't settle it, both. "Her" and "him" may only be who the parent was holding or feeding.
     """
     found = [sign for sign in ADDED_SIGN.finditer(part) if not NO_SIGN.search(part[max(0, sign.start() - 80):sign.start()])]
     if not found:
@@ -1329,7 +1340,7 @@ def added_signs(part, named, follows_baby):
             last, held = (last, True) if who == "her" else (who, False)
         parent, baby = {
             "baby": (False, True), "me": (True, held), "saw": (not has_baby, has_baby), "fear": (True, has_baby),
-            None: (not held, held or has_baby or follows_baby),
+            None: (not held and follows != "cord", bool(held or has_baby or follows)),
         }[last]
         signs.append((BABY_ER if sign["breath"] else BABY_UNWELL, parent, baby))
     return signs
@@ -1347,52 +1358,37 @@ UNOWNED_BLUE = re.compile(
     r"(?:(?:lips|tongue) (?:are |is |r |look |looks |went |turned |turning )?(?:blue|bluish|gray|grey|dusky|purple))\b",
     re.I,
 )
-# A sign typed with no one named: "won't wake up", "turned blue", "so limp". Only when it is the whole clause, so "won't
-# wake up for the 3am feed" and "the strip turned blue" aren't it.
+# A sign typed with no one named: "won't wake up", "turned blue", "so limp". Only as a whole sentence, so "won't wake up for
+# the 3am feed", "the diaper line got wet and turned blue" and "the strap is stuck, not moving" aren't it.
 UNOWNED_LEAD = r"\W*(?:(?:help|please|omg|and|but|now|still|just|suddenly|so|very|all|completely|really|has|is|gone|went) ){0,3}"
 UNOWNED_EMERGENCY = re.compile(
     UNOWNED_LEAD + r"(?:(?:will not|won't|wont) (?:wake(?: up)?|breathe)|(?:not|isn't) waking(?: up)?|(?:turned|turning) (?:blue|bluish|gray|grey|purple)|"
     r"limp|floppy|lifeless|gasping(?: for (?:air|breath|breathe))?|(?:stopped|not) moving)(?: (?:now|at all|anymore|again|help|please))?\W*",
     re.I,
 )
-# "Blue lips" is a sign only as the whole clause, or with a log question run on after it: "What does AAP say about blue
+# "Blue lips" is a sign only as the whole sentence, or with a log question run on after it: "What does AAP say about blue
 # lips?" is a question about them.
 UNOWNED_BLUE_LIPS = re.compile(
-    UNOWNED_LEAD + r"(?:i have |i've got )?(?:blue|bluish|dusky) (?:lips|tongue)(?: (?:now|again|help|please))?"
+    UNOWNED_LEAD + r"(?P<own>i have |i've got )?(?:blue|bluish|dusky) (?:lips|tongue)(?: (?:now|again|help|please))?"
     r"(?=\W*$|\W+(?:how (?:many|much|long)|when (?:did|was)|what (?:time|did))\b)",
     re.I,
 )
 UNOWNED_NO_KICKS = re.compile(UNOWNED_LEAD + r"(?:stopped (?:kicking|moving)|not (?:kicking|moving))(?: (?:now|at all|anymore|again|help|please))?\W*", re.I)
 
 
-# Anything here besides the phrase itself, anywhere in the message, and the phrase keeps the warning it had. The lists above
-# don't read every sign ("chest pulling in", "Juniper stopped kicking", "my daughter is blue"), so this errs wide.
-OTHER_CONCERN = re.compile(
-    r"\b(?:blue\w*|gr[ae]y\w*|purple|pale|dusky|yellow\w*|green|colou?r|lips?|tongue|skin|limp|floppy|lifeless|weak|stiff|jerk\w*|shak\w*|twitch\w*|"
-    r"wak\w*|woke|sleepy|drowsy|letharg\w*|breath\w*|gasp\w*|grunt\w*|wheez\w*|chok\w*|cough\w*|pull\w*|suck\w*|chest|ribs?|belly|tummy|stomach|abdomen|sternum|\w*bones?|"
-    r"neck|throat|nostrils?|kick\w*|mov(?:e|es|ed|ing|ement)|respon\w*|unrespon\w*|seiz\w*|faint\w*|pass(?:ed|ing) out|dizzy|collaps\w*|"
-    r"fever\w*|temp\w*|hot|cold|burn\w*|vomit\w*|throw\w*|threw|puk\w*|blood\w*|bled|bleed\w*|bruis\w*|fell|fall\w*|drop\w*|hit|hurt\w*|pain\w*|"
-    r"swallow\w*|ate|eat\w*|refus\w*|\w+n't|wont|cant|dont|cannot|not|no|without|less|only|cry\w*|scream\w*|quiet|sunken|dry|glassy|stop\w*|never|barely|hard|trouble|struggl\w*|worse|wrong|"
-    r"weird|odd|strange|bad\w*|scared|worried|help|emergency|911|hospital|pregnan\w*|weeks?|water|rash|swoll?en|swell\w*|sick|ill)\b",
-    re.I,
-)
-# "Her breastbone is sucking in air while feeding": a part of her is, so it's her breathing.
-BODY_PART_SUCKING = re.compile(r"\b(?:her|his|their|\w+'s) (?:[\w']+ ){1,4}sucking in\b", re.I)
-
-
-def without_harmless_phrases(clauses):
-    """The clauses with the sign words of a wholly harmless phrase taken out, if nothing else in them is a concern."""
-    if any(BODY_PART_SUCKING.search(clause) for clause in clauses):
-        return clauses
-    set_aside, rest = [], []
-    for clause in clauses:
-        match = PARTNER_WONT_WAKE.fullmatch(clause)
-        if match:
-            set_aside.append(clause[:match.start("wake")] + "get" + clause[match.end("wake"):])
-            continue
-        set_aside.append(AIR_WHILE_FEEDING.sub("gulping ", BABY_BLUE_THING.sub("baby ", clause)))
-        rest.append(set_aside[-1])
-    return clauses if any(OTHER_CONCERN.search(clause) for clause in rest) else set_aside
+def unnamed_routes(text):
+    """The routes for a sentence that is only a sign, with no one named. "Not moving" is the maternity team's before birth."""
+    maternal = baby = False
+    for sentence in sentences(text):
+        if UNOWNED_NO_KICKS.fullmatch(sentence):
+            maternal = True
+            baby = baby or bool(UNOWNED_EMERGENCY.fullmatch(sentence)) and (
+                not re.search(r"\b(?:pregnan\w*|womb|trimester|unborn|fetal)\b", text, re.I) or bool(BORN_CHILD.search(text)))
+        elif lips := UNOWNED_BLUE_LIPS.match(sentence):
+            maternal, baby = maternal or bool(lips["own"]), baby or not lips["own"]
+        elif UNOWNED_EMERGENCY.fullmatch(sentence):
+            baby = True
+    return maternal, BABY_EMERGENCY if baby else None, False
 
 
 def question_routes(text, child_names):
@@ -1405,9 +1401,9 @@ def question_routes(text, child_names):
     text = re.sub(r"\bnot moving (?:her |his |their |my )?bowels?\b", "bowel concern", text, flags=re.I)
     if not re.search(r"\bbreath\w*\b", text, re.I):
         text = re.sub(r"\bgrunting (?:while|when) (?:pooping|passing stool|having a bowel movement)\b", "bowel concern", text, flags=re.I)
-    clauses = without_harmless_phrases([clause for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause])
+    clauses = [clause for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause]
     lookups = [clause for clause in clauses if LOOKUP_CLAUSE.search(clause)]
-    routes = patient_routes([clause for clause in clauses if not LOOKUP_CLAUSE.search(clause)], child_names)
+    routes = combine_routes(unnamed_routes(text), patient_routes([clause for clause in clauses if not LOOKUP_CLAUSE.search(clause)], child_names))
     if not lookups:
         return routes
     own = {clause: start for clause in lookups if (start := own_report(clause)) is not None}
@@ -1592,19 +1588,16 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
         baby_kind = BABY_EMERGENCY
     names_pattern = re.compile(rf"\b(?:{'|'.join(names)})\b", re.I) if names else None
     for index, part in enumerate(kept):
-        follows_baby = bool(index and baby_parts[index - 1] and not parent_subject(part))
-        for tier, parents, babys in added_signs(part, names_pattern, follows_baby):
+        before = kept[index - 1] if index and not parent_subject(part) else ""
+        follows = "cord" if BABYS_OWN.search(before) else bool(before and baby_parts[index - 1])
+        for tier, parents, babys in added_signs(part, names_pattern, follows):
             maternal = maternal or parents
             if babys and BABY_RANK[tier] > BABY_RANK[baby_kind]:
                 baby_kind = tier
-        if UNOWNED_BLUE.search(OWNED_LIPS.sub(" ", part)) or UNOWNED_BLUE_LIPS.match(part):
+        if UNOWNED_BLUE.search(OWNED_LIPS.sub(" ", part)):
             baby_kind = BABY_EMERGENCY
             # "I'm scared lips are blue" may be about either of them, and a pregnant parent's own lips are hers.
             maternal = maternal or parent_subject(part) or pregnancy_context
-        if UNOWNED_EMERGENCY.fullmatch(part) and not (UNOWNED_NO_KICKS.fullmatch(part) and pregnancy_context and not any(born_parts)):
-            baby_kind = BABY_EMERGENCY
-        if UNOWNED_NO_KICKS.fullmatch(part):  # Before birth that's a call to the maternity team; "not moving" may be either.
-            maternal = True
     return maternal, baby_kind, poison
 
 

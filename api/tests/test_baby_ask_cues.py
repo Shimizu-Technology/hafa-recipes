@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from app.domains.baby import ask_safety
 from app.domains.baby.ask_safety import (
     BABY_EMERGENCY,
     BABY_ER,
@@ -31,7 +32,7 @@ def beside_a_log_question(sign):
 
 @pytest.mark.parametrize(("sign", "kind"), [
     ("I feel short of breath", URGENT_MATERNAL), ("I'm so short of breath", URGENT_MATERNAL), ("shortness of breath", URGENT_MATERNAL),
-    ("I bled heavily", URGENT_MATERNAL), ("I bled through two pads", URGENT_MATERNAL),
+    ("I bled heavily", URGENT_MATERNAL), ("I have blue lips", URGENT_MATERNAL), ("I bled through two pads", URGENT_MATERNAL),
     ("my daughter will not wake up", BABY_EMERGENCY), ("Juniper will not wake.", BABY_EMERGENCY), ("My son will not wake up!", BABY_EMERGENCY),
     ("I'm scared. Lips are blue.", BABY_EMERGENCY), ("Lips are blue", BABY_EMERGENCY), ("help. blue lips", BABY_EMERGENCY),
     ("I'm short of breath while nursing her", URGENT_MATERNAL), ("I bled while nursing her", URGENT_MATERNAL),
@@ -45,7 +46,7 @@ def test_a_missed_warning_gets_its_reply_alone_and_beside_a_log_question(sign, k
 
 @pytest.mark.parametrize("message", [
     # A parent beside the unowned lips, or a pregnancy, keeps both replies.
-    "I'm scared lips are blue", "I have blue lips", "I'm 30 weeks pregnant. Lips are blue.",
+    "I'm scared lips are blue", "I'm 30 weeks pregnant. Lips are blue.",
     "I'm short of breath and she will not wake up", "I bled heavily. Juniper will not wake up",
 ])
 def test_a_parent_and_a_baby_both_keep_their_reply(message):
@@ -58,11 +59,13 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     ("I was holding my baby when I felt short of breath", URGENT_MATERNAL), ("I think I'm short of breath", URGENT_MATERNAL),
     ("I'm noticing shortness of breath in her", BABY_ER), ("I've noticed shortness of breath in her", BABY_ER),
     ("I noticed shortness of breath in her", BABY_ER), ("the cord bled", BABY_UNWELL),
+    ("Her cord stump fell off and bled a little", BABY_UNWELL),
     # Not settled by the words: both.
     ("shortness of breath while nursing her", "maternal_baby_er"), ("I'm scared about shortness of breath in her", "maternal_baby_er"),
     ("I was feeding her and bled", "maternal_baby_unwell"),
     # Before birth, "not moving" is the maternity team's, unless a born baby is in the message too.
-    ("I'm 32 weeks pregnant. Not moving", URGENT_MATERNAL), ("My newborn is asleep. I'm 32 weeks pregnant. not moving", "maternal_baby_emergency"),
+    ("I'm 32 weeks pregnant. Not moving", URGENT_MATERNAL),
+    ("I'm 32 weeks pregnant and baby is quiet and not moving", URGENT_MATERNAL), ("My newborn is asleep. I'm 32 weeks pregnant. not moving", "maternal_baby_emergency"),
     # Said not to be there, or asked of a source.
     (f"I am not short of breath. {LOG_QUESTION}", None), ("she never bled", None), ("I'm not short of breath but she is limp", BABY_ER),
     ("What does AAP say about newborn shortness of breath?", None),
@@ -75,9 +78,9 @@ def test_an_added_sign_belongs_to_who_the_words_say(message, expected):
     "won't wake up", "wont wake up", "Will not wake up!", "still won't wake", "not waking up", "turned blue", "so limp", "limp", "gasping for air",
     "won't breathe", "help won't wake up",
 ])
-def test_a_sign_with_no_one_named_is_an_emergency_when_it_is_the_whole_clause(sign):
-    for message in [*beside_a_log_question(sign)[2:3], sign, f"She slept 5 hours. {sign}", f"sucking in air while feeding. {sign}",
-                    f"baby blue swaddle. {sign}", f"My husband said he won't wake up for the 3am feed. {sign}"]:
+def test_a_sign_with_no_one_named_is_an_emergency_as_a_whole_sentence(sign):
+    for message in [sign, f"{sign}. {LOG_QUESTION}", f"How many feeds today? {sign}", f"She slept 5 hours. {sign}",
+                    f"sucking in air while feeding. {sign}", f"baby blue swaddle. {sign}", f"My husband won't wake up for the 3am feed. {sign}"]:
         assert reply(message) == MESSAGES[BABY_EMERGENCY], message
 
 
@@ -89,7 +92,10 @@ def test_no_kicks_with_no_one_named_calls_the_maternity_team():
 
 
 @pytest.mark.parametrize("message", [
-    "What does AAP say about blue lips?", "Are blue lips normal after a bath?", "won't wake up for the 3am feed", "the strip turned blue", "Do babies wake up on their own?", "turned over", "How do I wake her up for a feed?",
+    "What does AAP say about blue lips?", "Are blue lips normal after a bath?", "What did AAP say about fever and blue lips",
+    "What did my saved post say about blue lips?", "Show my notes about blue lips", "The diaper line got wet and turned blue",
+    "Juniper's eyes were dark gray and turned blue", "The crib mobile broke and stopped moving", "The scale stayed at 12 lbs, not moving",
+    "The silicone spoon is too soft and floppy", "The monitor screen went dark and won't wake up", "won't wake up for the 3am feed", "the strip turned blue", "Do babies wake up on their own?", "turned over", "How do I wake her up for a feed?",
 ])
 def test_a_longer_clause_is_not_an_unnamed_sign(message):
     assert classify(message, NAMES) is None
@@ -101,11 +107,9 @@ def test_someone_elses_lips_are_not_the_babys(message):
 
 
 @pytest.mark.parametrize("message", [
-    "baby blue swaddle", "Should I buy the baby blue swaddle?", "Is the baby blue onesie too warm for tonight?", "She loves her baby blue blanket",
-    "she is sucking in air while feeding", "Is she sucking in air during her bottle?", "He's sucking in a lot of air from the bottle",
-    "sucking in air while nursing", "my husband said he will not wake up for the 3am feed", "My husband said he won't wake up for the 3am feed.",
-    "my husband said he wont wake up for the 3am feed", "my wife said she won't wake up for the night feed", "my partner says they will not wake up for the 2am bottle",
-    "My husband said he won't wake up for the 3am feed, how many feeds did she have today?",
+    "baby blue swaddle", "Should I buy the baby blue swaddle?", "She loves her baby blue blanket", "Juniper was cute in her baby blue onesie today",
+    "she is sucking in air while feeding", "Is she sucking in air during her bottle?", "Juniper is sucking in a lot of air from the bottle",
+    "my husband won't wake up for the 3am feed", "My wife won\u2019t wake up for the night feeds.",
     f"baby blue swaddle. {LOG_QUESTION}", f"{LOG_QUESTION} she is sucking in air while feeding",
 ])
 def test_a_harmless_phrase_goes_through_to_ask(message):
@@ -113,21 +117,23 @@ def test_a_harmless_phrase_goes_through_to_ask(message):
 
 
 @pytest.mark.parametrize("message", [
-    # Anything else that is a sign keeps it, whatever comes first.
-    "baby blue swaddle. she is limp", "baby blue swaddle and she's not breathing", "she is not breathing in the baby blue swaddle",
-    "Juniper is limp. baby blue swaddle", "baby blue swaddle\nshe won't wake up", "is my baby blue", "my baby blue", "baby blue lips",
-    "my baby blue swadle", "baby is blue swaddle her?", "baby turned blue in her swaddle", "baby blue \U0001fa78",
-    "she is sucking in air while feeding, chest pulling in", "she is sucking in air while feeding. hard to wake",
-    "sucking in air from the bottle my daughter is blue", "she hasn't peed today. sucking in air while feeding", "Juniper stopped kicking, sucking in air from the bottle",
-    "baby blue swaddle, I turned blue", "Her chest is sucking in air while feeding", "her little neck is sucking in air while feeding", "Her breastbone is sucking in air while feeding", "Her chest looks odd. She is sucking in air while feeding", "she is sucking in air while feeding and her ribs are pulling in", "she is sucking in air", "her ribs are sucking in",
-    "she is sucking in at the ribs while feeding", "she is sucking in air while breathing", "sucking in air while feeding. she is gasping",
-    "my husband said he won't wake up", "my husband said she won't wake up for the 3am feed", "my husband said he won't wake up for his feed",
-    "he will not wake up for the 3am feed", "My husband said he won't wake up for the 3am feed. Grunting with every breath",
-    "my husband said he won't wake up for the 3am feed and she's limp", "my husbnd said he wont wake up for the 3am feed",
-    "my husband said\nhe won't wake up for the 3am feed", "my husband said he won't wake her for the 3am feed",
+    # A word the plain list doesn't know: a sign, a slip, another language, an emoji, a number, a "not".
+    *(f"{phrase} {more}" for phrase in ("Juniper is sucking in air while feeding", "Juniper is in the baby blue swaddle")
+      for more in ("and her nose is flaring", "and her head is bobbing", "and has retractions", "and has a bulging soft spot", "and she feels very warm",
+                   "and is 103.5", "and she is malangu", "and may lagnat si Juniper", "and she is flopy", "\U0001f975\U0001f92e", "and is not ok",
+                   "and her chest is pulling in", "and hard to wake", "and is blue", "and stopped kicking", "and hasn't peed today")),
+    "Found baby blue blanket over her face", "She is suffocating in her baby blue blanket", "Her breastbone is sucking in air while feeding",
+    "Juniper is limp. baby blue swaddle", "baby blue swaddle\nshe won't wake up", "is my baby blue", "my baby blue", "my baby blue swadle",
+    "baby is blue swaddle her?", "baby turned blue in her swaddle", "she is sucking in air", "her ribs are sucking in", "she is sucking in air while breathing",
+    # "He" and "she" may be the baby.
+    "My husband said he won't wake up for the 3am feed", "My partner said she won't wake up for the 3am feed", "My spouse told me he won't wake up for the 3am feed",
+    "he will not wake up for the 3am feed", "my husband said he won't wake up",
+    "My husband won't wake up for the 3am feed. He's out cold and Juniper won't wake up", "Is the baby blue onesie on her " + "today " * 40,
 ])
-def test_a_sign_beside_or_inside_a_harmless_phrase_keeps_its_reply(message):
-    assert classify(message, NAMES) is not None, message
+def test_anything_else_in_the_message_keeps_the_whole_warning(message, monkeypatch):
+    found = reply(message)
+    monkeypatch.setattr(ask_safety, "plain_harmless", lambda *_: False)
+    assert found is not None and found == reply(message)
 
 
 def test_a_dated_faint_is_still_urgent():
