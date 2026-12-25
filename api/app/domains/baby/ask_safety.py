@@ -1232,29 +1232,35 @@ def classify(message, child_names=()):
     return Safety(help_kind(kind), MESSAGES[kind]) if kind else None
 
 
-# A newborn's cord stump drying up and coming away is something every baby does, not a fall. Only the cord's own words
-# are set aside, and only when nothing else in the message could be a sign: "it fell off and it's bleeding" is unchanged.
-# Never "fell out": before birth, a cord coming out is an emergency.
+# A newborn's cord stump drying up and coming away is something every baby does, not a fall. Only a short message that says
+# that and nothing else is set aside: every other word must be one of these, so any sign, slip of spelling, object, week of
+# pregnancy or second person keeps the reply it had. Never "fell out": before birth, a cord coming out is an emergency.
 CORD_CAME_OFF = re.compile(
-    r"\b(?:(?:umbilical|belly[- ]?button|navel)(?: (?:cord|stump|clamp|thing|scab))*|(?:cord|stump)(?: (?:stump|clamp|thing|scab))?)"
-    r"(?:'s)?(?: (?:that|which|has|have|had|is|was|did|does|will|to|about|going|supposed|should|just|finally|already|still|"
-    r"mostly|partly|almost|nearly|completely|totally|fully|all|even|ever|actually|hasn't|haven't|didn't|not|never|yet)){0,4}"
-    r" (?:fell|fall|falls|fallen|falling)(?: (?:right|all the way|completely|mostly))? off\b(?! (?:on |onto |of )?(?:the|a|an|my|her|his|their)\b)",
+    r"\b(?:umbilical cord(?: stump)?|(?:belly[- ]?button|navel|cord) stump|belly[- ]?button(?: (?:cord|thing))?|cord|stump)"
+    r"(?: (?:that|has|have|had|is|was|did|does|will|to|about|going|supposed|should|just|finally|already|still|"
+    r"mostly|partly|almost|nearly|completely|totally|fully|even|ever|actually|hasn't|haven't|didn't|not|never|yet)){0,4}"
+    r" (?:fell|fall|falls|fallen|falling) off\b",
     re.I,
 )
-CORD_TROUBLE = re.compile(
-    r"\b(?:red|redness|reddish|pink|swell\w*|swollen|puffy|warm|hot|tender|sore|pain\w*|hurt\w*|pus|yellow\w*|green\w*|ooz\w*|"
-    r"drain\w*|discharg\w*|leak\w*|wet|blood\w*|bleed\w*|bled|smell\w*|stink\w*|stank|odou?r|infect\w*|rash|cry\w*|cries|scream\w*|"
-    r"sick|sleepy|fever\w*|worr\w*|wrong|pull\w*|yank\w*|tore|torn|ripp\w*|cut|too (?:early|soon))\b",
-    re.I,
+CORD_TIME = re.compile(
+    r"\b(?:at |around |about )*[0-9]{1,2}(?::[0-9]{2})? ?(?:am|pm)\b|\b(?:[0-9]|a|one|two|three|a few|a couple(?: of)?) (?:days?|hours?|minutes?) ago\b"
+    r"|\b(?:last|this|yesterday) (?:night|week|morning|afternoon|evening)\b", re.I,
+)
+CORD_PLAIN_WORDS = frozenset(
+    "a the her his my our your baby baby's and but so ok okay hi hey if when what day date time did does do has have had is was will "
+    "should it i we you think know tell me remember log logged note noted say said write wrote record recorded saved or not yet "
+    "already just finally today yesterday tonight earlier ago now on that umbilical cord stump".split()
 )
 
 
-def without_cord_words(text):
-    if not (rest := CORD_CAME_OFF.sub(" cord came away ", text)) or rest == text:
+def without_cord_words(text, child_names):
+    """The message without a plain "her cord stump fell off", or the message itself when it says anything more."""
+    if len(text) > 160 or not CORD_CAME_OFF.search(text):
         return text
-    signs = (CORD_TROUBLE, BABY_UNWELL_WORDS, BABY_OTHER_SIGNS, BABY_ER_WORDS, BABY_EMERGENCY_WORDS, MATERNAL_SIGNS, POISONING_WORDS)
-    return text if any(sign.search(rest) for sign in signs) else rest
+    rest = CORD_TIME.sub(" ", CORD_CAME_OFF.sub(" ", text))
+    words = [word.removesuffix("'s") for word in re.findall(r"[^\W_]+(?:['-][^\W_]+)*", rest.casefold())]
+    known = CORD_PLAIN_WORDS | recap_names(child_names)
+    return " cord came away " if all(word in known for word in words) else text
 
 
 def question_routes(text, child_names):
@@ -1265,7 +1271,7 @@ def question_routes(text, child_names):
     """
     # These explicit bowel phrases do not describe whole-body immobility or breathing.
     text = re.sub(r"\bnot moving (?:her |his |their |my )?bowels?\b", "bowel concern", text, flags=re.I)
-    text = without_cord_words(text)
+    text = without_cord_words(text, child_names)
     if not re.search(r"\bbreath\w*\b", text, re.I):
         text = re.sub(r"\bgrunting (?:while|when) (?:pooping|passing stool|having a bowel movement)\b", "bowel concern", text, flags=re.I)
     clauses = [clause for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause]

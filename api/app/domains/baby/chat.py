@@ -1464,6 +1464,8 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                 focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (
                     {"kind": "day", "date": focus_day} if focus_day else None
                 )
+                if focus:  # What she opened is read first; the journal only if that doesn't answer it.
+                    tools.forced_tools = [name for name in tools.forced_tools if name != "journal"]
                 tools.forced_tools[:0] = [{"entry": "open_entry", "day": "day_log"}[focus["kind"]]] if focus else []
                 if focus and focus["kind"] == "day":
                     tools.permissions.add("logs")

@@ -156,16 +156,21 @@ JOURNAL_QUESTION = re.compile(
     re.I,
 )
 # Whether, or when, something happened: "Has her cord fallen off?", "Did we give her a bath?", "Is her cord off yet?".
+# Not "When is it safe to ..." or "Can babies have water yet?", which ask about babies in general.
 HAPPENED = re.compile(
     r"^\W*(?:(?:hi|hey|ok(?:ay)?|so|and|but|um+|also|wait|please|do you know (?:if|when)|can you (?:tell me|check) (?:if|when))\W+){0,3}"
-    r"(?:did|has|have|had|hasn't|haven't|didn't|when(?:'s| is| was| were| did| has| have| had)|(?:if|when) (?:she|he|we|i|the|her|his|my|our)|"
-    r"what (?:day|date|time) (?:did|was|were))\b|\b(?:yet|already)\b",
+    r"(?:(?:did|has|have|had|hasn't|haven't|didn't|when (?:did|was|were|has|have|had)|what (?:day|date|time) (?:did|was|were))\b"
+    r"|(?:is|are|isn't|was) [^.?!\n]{0,80}\byet\b)",
     re.I,
 )
-# Her, her baby or her family, not babies in general. A question about them can be answered by anything she wrote down.
-# "me" isn't here: "Tell me about this" is about the entry she opened.
-ABOUT_FAMILY = re.compile(
-    r"\b(?:i|i'm|i've|i'd|my|mine|we|we're|we've|we'd|us|our|ours|she|he|she's|he's|her|hers|him|his|(?:the|this) baby(?:'s)?)\b", re.I)
+# Her baby, by a pronoun, "your" said to the baby, or the cord every newborn has. Never babies in general.
+ABOUT_BABY = re.compile(r"\b(?:she|he|she's|he's|her|hers|him|his|(?:my|our|the) (?:baby|daughter|son)(?:'s)?)\b", re.I)
+ABOUT_US = re.compile(r"\b(?:i|i've|my|we|we've|us|our|your|umbilical|cord|stump|belly button)\b", re.I)
+# Saved reading without its own word: "my saved sleep plan", "Did I save anything about swaddling?".
+SAVED_WORDS = re.compile(r"\b(?:sav(?:e|es|ed|ing)|librar(?:y|ies)|bookmark\w*|sources?|collections?|imported)\b", re.I)
+# A day's own question is answered by that day's log. "When did" and "happen" alone ask about any day.
+DAY_QUESTION = re.compile(r"\b(?:log|logs|logged|how (?:many|much|often)|today|tonight|yesterday|last night|overnight|this (?:morning|"
+                          r"afternoon|evening)|last time|going on|lately|recently)\b", re.I)
 TOOL_GUIDE = (
     "Only the tools offered can be used for this question, and an entry that isn't available can't be read. If answering "
     "needs something else, say so and suggest she ask about it directly. "
@@ -199,10 +204,10 @@ TOOL_GUIDE = (
     "shot is due, late or missing, never compare a measurement with a chart, estimate one or convert its unit, and "
     "never say what a visit or test found. A result_status of pending means the result hasn't come back. "
     "When she asks whether or when something happened to her or the baby, such as the cord stump coming off or a first bath, it "
-    "may be saved anywhere: look in every tool offered that could hold it (journal, search_saved, search_logs, milestones) "
-    "before you say you can't tell, and before or without research_trusted. A title can be the whole entry: a photo "
+    "may be saved anywhere: if the first place has nothing, try the others offered that could hold it (journal, search_saved, "
+    "search_logs, milestones) before you say you can't tell, and before or without research_trusted. A title can be the whole entry: a photo "
     "saved as 'First bath at 4pm' says it happened. Answer first with what the entry says, in its own words (mostly, "
-    "almost), and its date. If none of them has it, say you found no entry about it and that she can add one; don't "
+    "almost), and its date. If none of them has it, say you found no entry about it, without proposing one unless she asks; don't "
     "answer with what is usual for babies unless she asks. A question that calls the baby 'you' or 'your' is about the baby. "
     "For labor, the birth and recovery use birth_day; the journal tool leaves those entries out. " + BIRTH_DAY_RULE
 )
@@ -296,17 +301,19 @@ def general_reads(question, child_names, permissions):
     return reads
 
 
-def written_reads(question, child_names, permissions):
+def written_reads(question, child_names, permissions, *, opened=False):
     """A question about her family may search what she wrote down, by words: the journal, and the notes on care logs.
 
     A moment is saved wherever was handy, often as a titled photo in the journal, so "Has her cord fallen off?" can't be
-    left to name the right place. It's still her own words that allow it, and never a question about saved reading.
+    left to name the right place. It's still her own words that allow it, and never a question about saved reading. With
+    an entry ``opened``, "Did I already do this?" is about that entry, so only naming the baby reaches further.
     """
     text = (question or "").replace("\u2019", "'")
-    if not text or SAVED_CONTENT.search(text):
+    if not text or SAVED_CONTENT.search(text) or SAVED_WORDS.search(text):
         return set()
-    about = HAPPENED.search(text) or ABOUT_FAMILY.search(text) or any(
-        re.search(rf"\b{re.escape(part)}\b", text, re.I) for name in child_names for part in name.split())
+    names = [part for name in child_names for part in name.split() if len(part) > 1]
+    about = ABOUT_BABY.search(text) or any(re.search(rf"\b{re.escape(name)}\b", text) for name in names) or (
+        not opened and HAPPENED.search(text) and ABOUT_US.search(text))
     if not about:
         return set()
     # Naming the journal means the journal, as it always has.
@@ -316,8 +323,9 @@ def written_reads(question, child_names, permissions):
 def look_first(question, permissions):
     """The journal, before anything else, when she asks whether something happened that no other tool is named for."""
     text = (question or "").replace("\u2019", "'")
-    named = LOG_QUESTION.search(text) or MILESTONE_QUESTION.search(text) or any(p.search(text) for p in RECORD_TOPICS.values())
-    return "journal" in permissions and bool(HAPPENED.search(text)) and not named and "birth_day" not in permissions
+    named = (LOG_QUESTION, MILESTONE_QUESTION, DAY_QUESTION, *RECORD_TOPICS.values())
+    return ("journal" in permissions and "birth_day" not in permissions and bool(HAPPENED.search(text))
+            and not any(pattern.search(text) for pattern in named))
 
 
 def first_tools(question, permissions):
@@ -490,7 +498,9 @@ class AskTools:
         self.layout_names = tuple(layout_names)
         self.permissions = permissions_for(question) if permissions is None else set(permissions)
         self.permissions.update(general_reads(question, self.child_names, self.permissions))
-        self.permissions.update(written_reads(question, self.child_names, self.permissions))
+        # Never for one saved post, or with several children and none that may be read.
+        if not focus.source_id and (focus.child_id or not focus.scoped):
+            self.permissions.update(written_reads(question, self.child_names, self.permissions, opened=bool(focus_id)))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
         self.feeding_details = {}
         self.read_bytes = 0
@@ -501,8 +511,8 @@ class AskTools:
         self.tool_bytes = QUESTION_TOOL_BYTES
         self.search_query, self.search_frozen = None, False
         self.found_by_log_search = set()  # What search_logs returned: all a question about notes may open of a log.
-        # A question about one saved post reads only that post.
-        self.forced_tools = first_tools(question, set() if focus.source_id else self.permissions)
+        # An opened entry is read first, on its own.
+        self.forced_tools = [name for name in first_tools(question, self.permissions) if not (focus_id and name == "journal")]
 
     def instructions(self, base):
         return base + " " + TOOL_GUIDE + TOOL_RULES + SAFETY_RULES

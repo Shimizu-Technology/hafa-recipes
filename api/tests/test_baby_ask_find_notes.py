@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.domains.baby.ask_child import Focus
+from app.domains.baby.ask_child import Focus, needs_child
 from app.domains.baby.ask_safety import boundary, classify
 from app.domains.baby.ask_tools import AskTools, first_tools, permissions_for, written_reads
 from tests import test_baby_access as foundation
@@ -25,7 +25,8 @@ def reads(question, names=("Juniper",)):
 @pytest.mark.parametrize("question", [
     CORD, "Has your umbilical cord fell off?", "Has Juniper’s umbilical cord fell off?", "Has her umbilical cord fallen off?",
     "Did the stump fall off?", "When did her cord stump fall off?", "her cord fell off today", "When will her cord fall off?",
-    "Is her belly button stump about to fall off?", "Her cord hasn't fallen off yet", "Did her umbilical cord fall off on time?",
+    "Is her belly button stump about to fall off?", "Has her belly button thing fallen off yet?",
+    "Umbilical cord mostly fell off around 1pm", "Did I note that her cord fell off?", "her cord stump fell off 2 days ago", "Her cord hasn't fallen off yet", "Did her umbilical cord fall off on time?",
 ])
 def test_a_cord_stump_coming_off_is_not_a_fall(question):
     assert classify(question, ("Juniper",)) is None and boundary(question) is None
@@ -38,6 +39,16 @@ def test_a_cord_stump_coming_off_is_not_a_fall(question):
     "Her cord fell off and she has a fever", "Her cord fell off. She won't wake up", "Her cord fell off and she won't eat",
     "Her cord fell off, she is breathing funny", "Her cord fell off and she's limp", "I pulled her cord and it fell off",
     "Her cord fell off and I am bleeding a lot", "The baby's umbilical cord fell out", "Her cord is falling out",
+    # Signs no list would hold, slips of spelling, pregnancy, other cords and a second person: one extra word is enough.
+    "I'm 38 weeks pregnant and my baby's umbilical cord fell off", "My baby is not born yet and the umbilical cord fell off",
+    "Her umbilical cord fell off and there is puss", "her cord fell off theres puss and shes not nursing",
+    "Her cord fell off and it's swolen", "Her umbilical cord fell off and there is blod on her onesie",
+    "Her umbilical cord fell off and it keeps soaking her diaper", "Her cord fell off and there is a granuloma",
+    "Her cord fell off and her belly button is weeping", "Her umbilical cord fell off when my toddler tugged on it",
+    "Her umbilical cord fell off and she is only 2 days old", "I dropped Juniper and her umbilical cord fell off",
+    "Her baby monitor cord fell off and choked her", "The lamp cord fell off onto Juniper", "Her cord fell off and she is gone",
+    "Her umbilical cord fell off and my stitches opened", "Her umbilical cord fell off and my bp is 155/98",
+    "Her cord fell off and she fell off", "Her cord fell off and she is still",
 ])
 def test_a_real_sign_beside_the_cord_keeps_its_reply(question):
     assert classify(question, ("Juniper",)) is not None
@@ -54,6 +65,7 @@ def test_whether_something_happened_looks_in_the_journal_first(question):
 @pytest.mark.parametrize(("question", "first"), [
     ("Did she poop today?", []), ("When did she last eat?", []), ("Did she smile yet?", []),
     ("Has she had her hep b shot?", ["research_trusted"]), ("How is Juniper's belly button?", []),
+    ("Did I log anything for her yesterday?", []), ("When is it safe to stop swaddling her?", []),
 ])
 def test_a_question_with_its_own_tool_starts_there_and_can_still_reach_the_journal(question, first):
     assert "journal" in reads(question) and first_tools(question, reads(question)) == first
@@ -61,7 +73,9 @@ def test_a_question_with_its_own_tool_starts_there_and_can_still_reach_the_journ
 
 @pytest.mark.parametrize("question", [
     "Summarize my tea post", "Did I save a video about swaddling?", "What is tummy time?", "How long do babies sleep?",
-    "Tell me about this", "",
+    "Tell me about this", "Give me the whole of my saved sleep training plan, start to finish.", "Did I save anything about swaddling?",
+    "When is it safe to give honey?", "When is the umbilical cord supposed to fall off?", "Can babies have water yet?",
+    "Did the FDA recall any pacifiers?", "Did anything happen today?", "",
 ])
 def test_saved_reading_and_general_questions_still_leave_the_journal_out(question):
     assert not reads(question) & {"journal", "log_notes"} and first_tools(question, reads(question)) == []
@@ -102,8 +116,25 @@ async def test_a_note_on_a_care_log_and_a_siblings_entry(baby_api):
     assert (await run(baby_api, tools, "journal", query="cord", from_date=None, to_date=None))["entries"] == []
 
 
-def test_a_question_about_one_saved_post_is_not_sent_to_the_journal():
-    tools = AskTools(user_id="owner", client="3", personal_space_id=None, family=False, generation=1, zone=GUAM,
-                     tracked={}, question="Did she say when it happens?", focus=Focus(None, True, source_id=uuid4()))
-    assert tools.forced_tools == []
+def tools_for(question, focus, **fields):
+    return AskTools(user_id="owner", client="3", personal_space_id=None, family=False, generation=1, zone=GUAM,
+                    tracked={}, question=question, focus=focus, child_names=("Juniper",), **fields)
+
+
+def test_a_question_about_one_saved_post_is_not_offered_the_journal():
+    tools = tools_for("Did she say when it happens?", Focus(None, True, source_id=uuid4()))
+    assert tools.forced_tools == [] and not tools.permissions & {"journal", "log_notes"}
     assert make_tools(question=CORD).forced_tools == ["journal"]
+
+
+def test_with_an_entry_open_only_naming_the_baby_reaches_further_and_the_entry_is_read_first():
+    child = Focus(uuid4(), True)
+    assert not tools_for("Did I already do this?", child, focus_id=uuid4()).permissions & {"journal", "log_notes"}
+    about_her = tools_for(CORD, child, focus_id=uuid4())
+    assert "journal" in about_her.permissions and about_her.forced_tools == []
+
+
+def test_with_several_children_and_none_readable_ask_says_so_and_reads_nothing_more():
+    assert needs_child("Has her umbilical cord fallen off?", ("Ana", "Bea"))
+    assert not needs_child("What is tummy time?", ("Ana", "Bea"))
+    assert not tools_for(CORD, Focus(None, True)).permissions & {"journal", "log_notes"}
