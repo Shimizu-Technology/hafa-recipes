@@ -1430,17 +1430,18 @@ ONLY_NO_KICKS = re.compile(
     r"|(?:i'm|im|i am) (?:[0-9]{1,2} weeks? )?pregnant[.,]? " + UNOWNED_NO_KICKS.pattern, re.I)
 
 
-def unnamed_routes(text, only):
+def unnamed_routes(text, only, *, known):
     """The routes for a sentence that is only a sign, with no one named. "Not moving" may always be about a pregnancy."""
     maternal, baby = False, None
+    parents = only != "baby" and not known
     for sentence in sentences(text):
         if UNOWNED_NO_KICKS.fullmatch(sentence):
             found = BABY_EMERGENCY if UNOWNED_EMERGENCY.fullmatch(sentence) else BABY_ER
             maternal, found = True, None if ONLY_NO_KICKS.fullmatch(without_log_question(text)) else found
         elif lips := UNOWNED_BLUE_LIPS.match(sentence):
-            maternal, found = maternal or bool(lips["own"]) or only != "baby", None if lips["own"] else BABY_EMERGENCY
+            maternal, found = maternal or bool(lips["own"]) or parents, None if lips["own"] else BABY_EMERGENCY
         elif UNOWNED_EMERGENCY.fullmatch(sentence):
-            maternal, found = maternal or only != "baby", BABY_EMERGENCY
+            maternal, found = maternal or parents, BABY_EMERGENCY
         else:
             found = None
         baby = max(baby, found, key=BABY_RANK.__getitem__)
@@ -1450,10 +1451,10 @@ def unnamed_routes(text, only):
 def added_routes(text, clauses, child_names, *, known):
     """The routes for the added signs, for both people unless the whole message is plainly one person's.
 
-    `known` is whether the lists above already found the baby's emergency. "Lips are blue" in it then adds nothing.
+    `known` is whether the lists above already found the baby's emergency. "Lips are blue" or "limp" with no one named then adds nothing.
     """
     only = one_person(text, child_names)
-    maternal, baby, _ = unnamed_routes(text, only)
+    maternal, baby, _ = unnamed_routes(text, only, known=known)
     for clause in clauses:
         clause = FINISHED_LOOKUP.sub("", clause)
         if LOOKUP_CLAUSE.search(clause) or COUNTS_ENTRIES.search(clause):
