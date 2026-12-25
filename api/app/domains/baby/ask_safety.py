@@ -1312,7 +1312,7 @@ def plain_harmless(message, child_names=()):
 # "I'm short of breath", "her nose bled", "lips are blue". Whose sign it is can't be worked out reliably from a longer
 # message, so that keeps the answer the lists gave, and Ask's own checks still read it. ("Breath" may be respelled "breathe".)
 _HOW = r"(?: (?:so|very|really|a bit|a little|just|still|also|now|suddenly|always|often|quite|pretty|getting|feeling))*"
-_WHEN = r"(?: (?:now|right now|again|today|tonight|yesterday|last night|this morning|like this|in my life|help|please))*"
+_WHEN = r"(?: (?:now|right now|again|today|tonight|yesterday|last night|this morning|like this|help|please))*"
 _BREATH = r"short(?:ness)? of breath(?:e|ing)?\b"
 _MUCH = r"(?: (?:a lot|a little|a bit|heavily|badly|too much))?"
 _PADS = r" through (?:a|my|two|three|[0-9]) pads?"  # A baby's bleeding isn't counted in pads.
@@ -1337,14 +1337,17 @@ def one_sentence_signs(child_names):
     owner = f"her|his|{owners}"
     holding = rf"(?:{_WHEN} (?:while|when|after) (?:nursing|feeding|holding|breastfeeding|carrying)(?: (?:{'|'.join(['her', 'him', '(?:my|the) baby', *names])}))?)?"
     expecting = r"(?:i'm|im|i am) (?:[0-9]{1,2} (?:days?|weeks?|months?) )?"
+    after_or_before_birth = r"(?:i'm|im|i am) (?:(?:[0-9]{1,2} (?:days?|weeks?) )?postpartum|(?:[0-9]{1,2} (?:weeks?|months?) )?pregnant)"
     noticed = r"(?:i (?:think|noticed|saw) (?:that )?)?"
     return tuple((re.compile(rf"(?:{sentence}){_WHEN}[ .!]*", re.I), parents, tier) for sentence, parents, tier in (
-        (rf"(?:{expecting}(?:postpartum|pregnant)(?:[.,]| and) )?(?:i think )?(?:i'm|im|i am|i feel|i felt|i was|i've been|i have been|"
+        (rf"(?:{after_or_before_birth}(?:[.,]| and) )?(?:i think )?(?:i'm|im|i am|i feel|i felt|i was|i've been|i have been|"
          rf"i get|i got|i keep getting|i have|i've had|i had){_HOW} {_BREATH}{holding}", True, None),
-        (rf"(?:{expecting}(?:postpartum|pregnant)(?:[.,]| and) )?(?:i think )?i(?:'ve| have)?(?: just| also)? bled"
+        (rf"(?:{after_or_before_birth}(?:[.,]| and) )?(?:i think )?i(?:'ve| have)?(?: just| also)? bled"
          rf"{_MUCH}(?:{_PADS})?{holding}", True, None),
-        # "I've never bled like this" is a sign. "I've never bled" isn't.
-        (rf"i(?:'ve| have) never (?:bled{_MUCH}|been{_HOW} {_BREATH}) (?:like this|in my life)", True, None),
+        (rf"(?:{noticed}she(?: has)?(?: just| also)? )?bled{_MUCH}{_PADS}", True, None),
+        # "I've never bled like this" is a sign. "I've never bled in my life" isn't.
+        (rf"i(?:'ve| have) never (?:bled{_MUCH} like this|bled (?:so|this) (?:much|heavily|badly) in my life|"
+         rf"been{_HOW} {_BREATH} like this|been so {_BREATH} in my life)", True, None),
         (rf"(?:(?:i have|i've got) (?:blue|bluish|dusky|purple|gray|grey) (?:lips|tongue)|my (?:own )?(?:lips|tongue){_BLUE}){holding}", True, None),
         (rf"{noticed}(?:{child})(?:'s| is| was| feels| seems| looks| gets| got| has| had| has been){_HOW} {_BREATH}", False, BABY_ER),
         (rf"{noticed}(?:(?:(?:{child})(?: has)?|(?:{owner}) (?:little |tiny )?"
@@ -1353,10 +1356,11 @@ def one_sentence_signs(child_names):
         (rf"{noticed}(?:(?:her|his) (?:lips|tongue){_BLUE}|(?:{owners}|{child}) (?:lips|tongue){_BLUE}(?: (?:while|when|after) (?:feeding|nursing|eating))?)", False, BABY_EMERGENCY),
         (r"(?:(?:still|just|suddenly|so|very|all|completely|really|is|has|gone|went) ){0,3}(?:(?:will not|won't) (?:wake(?: up)?|breathe)|"
          r"(?:not|isn't) waking(?: up)?|(?:turned|turning) (?:blue|bluish|gray|grey|purple)|limp|floppy|lifeless)(?: (?:at all|anymore))?", False, BABY_EMERGENCY),
+        (rf"{noticed}(?:{child}) will not wake", False, BABY_EMERGENCY),
         # These may be either's: "she" may be the mother, and lips may be anyone's.
         (rf"(?:so |really )?{_BREATH}|{noticed}(?:she|he)(?:'s| is| was| feels| seems| looks| gets| got| has| had| has been){_HOW} {_BREATH}", True, BABY_ER),
-        (rf"(?:{noticed}(?:she|he)(?: has)?(?: just| also)? )?bled{_MUCH}(?:{_PADS})?", True, BABY_UNWELL),
-        (rf"(?:lips|tongue){_BLUE}|(?:blue|bluish|dusky) (?:lips|tongue)", True, BABY_EMERGENCY),
+        (rf"(?:{noticed}(?:she|he)(?: has)?(?: just| also)? )?bled{_MUCH}", True, BABY_UNWELL),
+        (rf"(?:lips|tongue){_BLUE}|(?:blue|bluish|dusky|purple|gray|grey) (?:lips|tongue)", True, BABY_EMERGENCY),
         (r"(?:still )?gasping(?: for (?:air|breath|breathe))?", True, BABY_EMERGENCY),
         # So may "not moving". Before birth it's the maternity team's, as "stopped kicking" always is.
         (r"(?:stopped|not) moving(?: (?:at all|anymore))?", True, BABY_EMERGENCY),
@@ -1566,7 +1570,7 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
         maternal = True  # Ambiguity must preserve both routes, never downgrade baby 911.
     # Two exact wordings the rules above don't know. They can only raise the baby's tier, never change who else needs help.
     named = "|".join(["she", "he", "baby", "daughter", "son", "newborn", "infant", "little one", *names])
-    if any(re.search(rf"\b(?:{named}) will not (?:wake up|wake(?=\s*(?:[.!?]|$))|breathe)\b", part, re.I)
+    if any(re.search(rf"\b(?:{named}) will not (?:wake up|breathe)\b", part, re.I)
            or names and re.search(rf"\b(?:{'|'.join(names)})(?: turned (?:blue|gray|grey|purple)|'s (?:blue|gray|grey|purple) right now)\b", part, re.I)
            for part in kept):
         baby_kind = BABY_EMERGENCY

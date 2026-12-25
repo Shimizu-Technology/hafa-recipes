@@ -47,8 +47,8 @@ def beside_a_log_question(sign):
     ("the cord bled", BABY_UNWELL), ("Her cord stump fell off and bled a little", BABY_UNWELL),
     # Either's.
     ("Lips are blue", "maternal_baby_emergency"), ("help. blue lips", "maternal_baby_emergency"), ("I think she is short of breath", "maternal_baby_er"),
-    ("She bled", "maternal_baby_unwell"), ("She just bled through a pad", "maternal_baby_unwell"), ("shortness of breath", "maternal_baby_er"), ("bled heavily", "maternal_baby_unwell"), ("She bled heavily", "maternal_baby_unwell"),
-    ("She bled through two pads", "maternal_baby_unwell"), ("gasping for air", "maternal_baby_emergency"), ("not moving", "maternal_baby_emergency"),
+    ("She bled", "maternal_baby_unwell"), ("She just bled through a pad", URGENT_MATERNAL), ("shortness of breath", "maternal_baby_er"), ("bled heavily", "maternal_baby_unwell"), ("She bled heavily", "maternal_baby_unwell"),
+    ("She bled through two pads", URGENT_MATERNAL), ("gasping for air", "maternal_baby_emergency"), ("not moving", "maternal_baby_emergency"),
 ])
 def test_a_plain_sentence_gets_its_reply_alone_and_beside_a_log_question(sign, kind):
     for message in beside_a_log_question(sign):
@@ -61,11 +61,14 @@ def test_a_plain_sentence_gets_its_reply_alone_and_beside_a_log_question(sign, k
     "I was checking Juniper's cord stump and bled through my pad", "I was holding Juniper. Nose bled.", "My baby and I are short of breath",
     "I'm short of breath and my baby is too", "I'm short of breath\nshe is too", "Mum had a tear. She bled.", "My kids are short of breath",
     "After having my baby lips turned blue", "Help me. Gasping for air.", "My baby's nose bled and mine did too", "won't wake up\nmy lips are blue",
+    # An adult who won't wake, and a nap.
+    "My wife is postpartum and she will not wake.", "I hope my baby will not wake.", "When my son will not wake, I dream feed.",
+    "I'm 10 months postpartum and I bled a little",
     # Questions, lookups, and a sign said not to be there.
     "Did I log Juniper's shortness of breath?", "What did my saved post say about newborn shortness of breath?", "Did I log I have blue lips?",
     "How many times did I log I bled?", "When did I log she is short of breath?", "What does AAP say about blue lips?", "Are blue lips normal after a bath?",
     "Is shortness of breath normal in the third trimester?", "Can someone get short of breath during pregnancy?", "Show my notes about lips turning blue",
-    "I'm not short of breath", "I haven't bled since Tuesday", "I never bled after my first delivery", "I've never bled", "I've never been short of breath", "Blue lips?",
+    "I'm not short of breath", "I haven't bled since Tuesday", "I never bled after my first delivery", "I've never bled", "I've never bled in my life", "I've never bled heavily in my life", "I've never been short of breath in my life", "I've never been short of breath", "Blue lips?",
     "lips turned blue while holding my baby", "Lips turned blue while breastfeeding her", "her lips turned blue while nursing", "No signs of shortness of breath",
     # Other things.
     "The diaper line got wet and turned blue", "Juniper's eyes were dark gray and turned blue", "The crib mobile broke and stopped moving",
@@ -87,7 +90,7 @@ def test_a_longer_message_still_gets_the_warning_it_had(message, expected):
     (("So Yeon",), "So short of breath"), (("Little",), "Little short of breath"), (("Mom's little one",), "Mom's short of breath"), (("My Linh",), "My lips turned blue"),
 ])
 def test_a_childs_name_that_is_an_everyday_word_is_not_the_baby(names, message):
-    assert reply(message, names) is None or "Seek medical care" in reply(message, names)
+    assert reply(message, names) == reply(message, ())
 
 
 @pytest.mark.parametrize("message", [
