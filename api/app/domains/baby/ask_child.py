@@ -155,9 +155,10 @@ def names_a_child(message, names):
 
 def needs_child(message, names):
     """Reading logs or the journal, or naming a child, is a question about one of them."""
-    from app.domains.baby.ask_tools import RECORD_TOPICS, permissions_for
+    from app.domains.baby.ask_tools import RECORD_TOPICS, permissions_for, written_reads
 
-    return bool(permissions_for(message) & (READS | RECORD_TOPICS.keys())) or names_a_child(message, names)
+    permissions = permissions_for(message)
+    return bool((permissions | written_reads(message, names, permissions)) & (READS | RECORD_TOPICS.keys())) or names_a_child(message, names)
 
 
 CHOOSE_MESSAGE = ("Which child is this about? Switch to that child in Håfa Baby, then ask again. "

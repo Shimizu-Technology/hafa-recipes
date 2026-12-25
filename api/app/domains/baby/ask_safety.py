@@ -1229,7 +1229,46 @@ def classify(message, child_names=()):
     # Every rule above has had its say. A count clears only the two call-someone replies, never an emergency.
     if kind in (BABY_UNWELL, URGENT_MATERNAL) and count_lookup(text, child_names):
         return None
+    if kind == BABY_UNWELL and plain_cord(message, child_names):
+        return None
     return Safety(help_kind(kind), MESSAGES[kind]) if kind else None
+
+
+# A newborn's cord stump drying up and coming away is something every baby does, not a fall. Only a message that is this
+# one plain question or statement, start to end, is set aside. Anything more (a sign, a slip of spelling, a second sentence,
+# an emoji, an object, a pregnancy) keeps the reply it had. A name counts only as the owner, "Juniper's cord". Never "fell
+# out": before birth, a cord coming out is an emergency.
+CORD_LEAD = (
+    r"(?:(?:hi|hey|ok|okay|so|and|also),? )?"
+    r"(?:(?:do you (?:know|remember)|can you (?:tell me|check)|tell me|i think|i know|i (?:noted|logged|wrote|saved)|"
+    r"did (?:i|we) (?:note|log|write|record|save|say)(?: down)?|is it (?:noted|logged|saved|recorded)) (?:if |when |that )?)?"
+)
+CORD_ASKED = r"(?:(?:what (?:day|date|time) |when )?(?:did|has|had|is|was|will|does|should) |when |if )?"
+CORD_FILLER = (
+    r"(?: (?:has|had|is|was|did|does|will|to|about|going|supposed|should|just|finally|already|still|mostly|partly|almost|nearly|"
+    r"completely|totally|fully|even|ever|actually|hasn't|didn't|not|yet)){0,4}"
+)
+CORD_NOUN = r"(?:umbilical cord(?: stump)?|(?:belly[- ]?button|navel|cord) stump|belly[- ]?button(?: (?:cord|thing))?|cord|stump)"
+CORD_WHEN = (
+    r"(?: (?:yet|already|or not|on time|today|yesterday|tonight|earlier|just now|(?:last|this|yesterday) (?:night|week|morning|afternoon|"
+    r"evening)|(?:at |around |about )?(?:0?[1-9]|1[0-2])(?::[0-5][0-9])? ?(?:am|pm)|(?:[0-9]|a|one|two|three|a few|a couple(?: of)?) "
+    r"(?:days?|hours?|minutes?) ago)){0,3}"
+)
+
+
+@lru_cache(maxsize=64)
+def cord_message(names):
+    owners = "|".join(["the", "her", "his", "your", "(?:my |our |the )?baby's", "(?:my|our) (?:daughter|son|newborn)'s",
+                       *(rf"{re.escape(name)}'s" for name in sorted(names))])
+    return re.compile(rf"{CORD_LEAD}{CORD_ASKED}(?:(?:{owners}) )?{CORD_NOUN}{CORD_FILLER} (?:fell|fall|falls|fallen|falling) off"
+                      rf"{CORD_WHEN} ?[?.]?", re.I)
+
+
+def plain_cord(message, child_names=()):
+    """Whether the whole message only says, or asks if or when, the cord stump fell off."""
+    text = " ".join(message.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'").split())
+    return len(text) <= 160 and bool(re.search(r"\b(?:cord|stump|belly|navel)", text, re.I)) and bool(
+        cord_message(frozenset(recap_names(child_names))).fullmatch(text))
 
 
 def question_routes(text, child_names):
