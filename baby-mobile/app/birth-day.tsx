@@ -32,6 +32,7 @@ import { birthGrant, sameBirthGrant, upgradeBirthGrant, waitingForBirthGrant } f
 import { laborScreenDisplay } from "../lib/labor-screen";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
+import { olderChild } from "../lib/child-home";
 import { QuickNoteSheet, StepEditor, useBirthDayLog } from "../components/birth-day";
 import { useMinuteClock } from "../components/care-glance";
 import type { BabyRecord, DeviceState, EditorDraft } from "../lib/models";
@@ -471,7 +472,9 @@ export default function BirthDay() {
   const parents = familySpaces(bootstrap).find((spaceItem) => spaceItem.id === child.space_id)?.parents,
     members = parents ? parents.map((app_user_id) => ({ app_user_id, role: "parent" as const, status: "active" as const })) : null,
     voice = laborView(child, b.owner, bootstrap.people, { inFamily: family, members }).voice,
-    week = child.due_date ? pregnancyProgress(child.due_date, profileToday(now, timeZone))?.week : undefined;
+    week = child.due_date ? pregnancyProgress(child.due_date, profileToday(now, timeZone))?.week : undefined,
+    // A birth from years ago: nothing is happening now, so the steps are filled in after.
+    past = olderChild(child, profileToday(now, timeZone));
 
   // Keep each recovery mounted until its own write succeeds or access is lost. Done and
   // later edits belong to the new sheet and must not take away a failed write's retry.
@@ -482,7 +485,8 @@ export default function BirthDay() {
   }
 
   return <Screen title="Birth day" back lowToasts>
-    <Copy tone="muted">{`Tap each one as it happens. It keeps the time now, and you can change it after.${family ? " Both parents see this; caregivers don’t." : ""}`}</Copy>
+    <Copy tone="muted">{`${past ? "For a past birth, tap a step, then change its date and time to when it happened."
+      : "Tap each one as it happens. It keeps the time now, and you can change it after."}${family ? " Both parents see this; caregivers don’t." : ""}`}</Copy>
 
     {/* Six big one-handed quick actions, always above the timeline so logging never moves them (UI-07). */}
     <View style={{ gap: space.sm }}>
@@ -594,7 +598,7 @@ export default function BirthDay() {
       {labor.pendingRecheck && <Notice>Some of your private checks are hidden until this phone syncs with your family’s latest sharing.</Notice>}
 
       {timeline.length === 0 && labor.ungrouped.length === 0 ? (
-        <Copy kind="small" tone="muted">Nothing logged yet. Tap any action above when it happens.</Copy>
+        <Copy kind="small" tone="muted">{past ? "Nothing logged yet. Tap any action above to add a step." : "Nothing logged yet. Tap any action above when it happens."}</Copy>
       ) : (
         <View style={{ gap: space.md }}>
           {timeline.map((block, index) => block.kind === "visit" ? (

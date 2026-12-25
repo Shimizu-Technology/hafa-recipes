@@ -1118,6 +1118,15 @@ it("uses the ongoing pregnancy for Saved timing beside an older sibling", async 
   await mount(<Library />);
   expect(sourceView()).toMatchObject({ timing: { mode: "now", childId: "isla", context: { stage: "pregnancy", value: 0 } } });
 });
+it("says a child's age, not a baby's, when For now is empty for a school-age child", async () => {
+  mock.baby = { ...mock.baby, records: [], state: { ...mock.baby.state, records: [], bootstrap: { ...mock.baby.state.bootstrap,
+    children: [{ id: "juniper", name: "Juniper", birth_date: "2019-03-04", revision: 1 }] } } };
+  mock.params = { view: "now", at: "1" };
+  await mount(<Library />);
+  const words = renderer!.root.findAllByType("Text" as React.ElementType).map((n) => [n.props.children].flat().join("")).join(" ");
+  expect(words).toContain("Saved tips that mention a pregnancy week or a child’s age show up here.");
+  expect(words).not.toContain("baby age");
+});
 describe("Related, on saved writing", () => {
   const headings = () => renderer!.root.findAll((n) => n.props.kind === "heading").map((n) => [n.props.children].flat().join(""));
   const open = async (id: string) => { mock.params = { id }; await mount(<RecordDetail />); };

@@ -1513,8 +1513,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
         try {
           await restoreRoutines();
         } catch (e) {
-          // Away, a vault the lock keeps shut says nothing: the pass on coming back restores them again.
-          if (current() && !(AppState.currentState !== "active" && lockedStorage(e))) setError(messageFor(e));
+          // Away, a vault the lock keeps shut says nothing: the pass on coming back restores them again. The API's own
+          // refusal is said, whatever its words, as the queue's and the pass's own checks do.
+          if (current() && !(AppState.currentState !== "active" && !(e instanceof ApiError) && lockedStorage(e))) setError(messageFor(e));
         }
       }
       // Whatever this pass merged, a family lost or a generation moved on included, the widgets follow it. A pass whose

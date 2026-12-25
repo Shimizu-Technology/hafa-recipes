@@ -908,10 +908,7 @@ final class BabyCareStore: @unchecked Sendable {
   /// for the same account and installation keeps the session, so its queued taps still go. Any other change starts a new
   /// session, and the old one's taps and snapshot are gone before the new token is written.
   func configure(token: String, apiBaseURL: String, snapshot data: Data, owner: String, installation: String) throws {
-    guard let url = URL(string: apiBaseURL), let scheme = url.scheme?.lowercased(), let host = url.host, url.user == nil,
-      scheme == "https" || (scheme == "http" && Self.isLocalDevelopmentHost(host)) else {
-      throw BabyCareError.invalidBaseURL
-    }
+    guard let url = URL(string: apiBaseURL), Self.allowedBaseURL(url) else { throw BabyCareError.invalidBaseURL }
     guard !owner.isEmpty, !installation.isEmpty else { throw BabyCareError.wrongBinding }
     guard let credential = BabyCareShared.credential(of: token) else { throw BabyCareError.invalidToken }
     let snapshot = try decodeSnapshot(data)
@@ -946,13 +943,45 @@ final class BabyCareStore: @unchecked Sendable {
     }
   }
 
-  /// A development build's API on this Mac or its network. Anything else must be HTTPS.
+  #if DEBUG
+  static let developmentBuild = true
+  #else
+  static let developmentBuild = false
+  #endif
+
+  /// HTTPS. Plain HTTP only from a development build, and only to this Mac or a machine on its local network. The same
+  /// rule as the dictation module's (`DictationUploader.allowed`).
+  static func allowedBaseURL(_ url: URL, development: Bool = developmentBuild) -> Bool {
+    guard let scheme = url.scheme?.lowercased(), let host = url.host, url.user == nil, url.password == nil else { return false }
+    return scheme == "https" || (development && scheme == "http" && isLocalDevelopmentHost(host))
+  }
+
+  /// Whether the app must issue a new token: the API refused this one, or an older build stored a base nothing is sent to
+  /// now. Configuring again for the same account and installation keeps the queued taps.
+  static func needsReconnect(_ state: BabyCareState, development: Bool = developmentBuild) -> Bool {
+    if state.requiresReconnect { return true }
+    guard let base = state.session?.apiBaseUrl else { return false }
+    return !(URL(string: base).map { allowedBaseURL($0, development: development) } ?? false)
+  }
+
+  /// localhost, `name.local`, or a private IPv4 address written as exactly four numbers from 0 to 255, none with a leading zero.
   static func isLocalDevelopmentHost(_ host: String) -> Bool {
     let host = host.lowercased()
-    if ["localhost", "127.0.0.1", "::1"].contains(host) || host.hasSuffix(".local") { return true }
-    let parts = host.split(separator: ".").compactMap { Int($0) }
-    guard parts.count == 4 else { return false }
-    return parts[0] == 10 || (parts[0] == 192 && parts[1] == 168) || (parts[0] == 172 && (16...31).contains(parts[1]))
+    if ["localhost", "127.0.0.1", "::1"].contains(host) { return true }
+    if host.hasSuffix(".local") {
+      let name = host.dropLast(".local".count)
+      return !name.isEmpty && !name.hasPrefix(".") && !name.hasSuffix(".") && !name.contains("..")
+    }
+    let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+    guard labels.count == 4 else { return false }
+    var octets: [Int] = []
+    for label in labels {
+      // "010" is refused: some resolvers read a leading zero as octal, so it may not be the machine it looks like.
+      guard (1...3).contains(label.count), label.allSatisfy({ ("0"..."9").contains($0) }), label == "0" || !label.hasPrefix("0"),
+            let value = UInt8(label) else { return false }
+      octets.append(Int(value))
+    }
+    return octets[0] == 10 || (octets[0] == 192 && octets[1] == 168) || (octets[0] == 172 && (16...31).contains(octets[1]))
   }
 
   /// The app's snapshot after a sync that confirmed access. Refused unless it's for this session's account, installation
@@ -1759,9 +1788,10 @@ actor BabyCareSyncClient {
     self.now = now
   }
 
+  /// None to a base `configure` wouldn't take now, so a session an older build stored can't send the token over plain HTTP.
   static func request(_ base: String, _ path: String, method: String, token: String, body: Data? = nil,
-                       query: [URLQueryItem] = []) -> URLRequest? {
-    guard var url = URL(string: base) else { return nil }
+                       query: [URLQueryItem] = [], development: Bool = BabyCareStore.developmentBuild) -> URLRequest? {
+    guard var url = URL(string: base), BabyCareStore.allowedBaseURL(url, development: development) else { return nil }
     for component in path.split(separator: "/") { url.appendPathComponent(String(component)) }
     if !query.isEmpty {
       guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }

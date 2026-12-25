@@ -204,7 +204,7 @@ export default function Library() {
       ) : <Empty title={q ? "No matching posts" : view === "now" ? "Nothing for right now yet" : view === "upcoming" ? "Nothing coming up yet"
         : view === "inbox" ? "You’re caught up." : "Tips you save from TikTok and other apps land here"}
         body={q ? "Try another phrase. Search includes text inside what you saved." : timed
-          ? "Saved tips that mention a pregnancy week or baby age show up here. You can add timing to any saved item."
+          ? "Saved tips that mention a pregnancy week or a child’s age show up here. You can add timing to any saved item."
           : view === "inbox"
           ? "New saves stay here until you choose a category. Your organized posts are in All saved."
           : "In TikTok, Instagram or any app, tap Share and choose Håfa Baby. Or paste a link. You can sort it into a category later."}
