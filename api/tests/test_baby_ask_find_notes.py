@@ -12,7 +12,7 @@ from tests import test_baby_access as foundation
 from tests.test_baby_ask_tools import GUAM, HEADERS, PRIVATE, add, add_child, make_tools, run
 from tests.test_baby_ask_v2 import answered, stub, tool_call  # noqa: F401
 
-baby_api, family, pytestmark = foundation.baby_api, foundation.family, foundation.pytestmark
+baby_api, needs_database = foundation.baby_api, foundation.pytestmark
 CORD = "Has Juniper's umbilical cord fell off?"
 NOTE = "Umbilical cord mostly fell off around 1pm"
 
@@ -71,6 +71,7 @@ async def consent(baby_api):
     await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
 
 
+@needs_database
 async def test_ask_answers_from_a_titled_journal_entry(baby_api, stub):  # noqa: F811
     await consent(baby_api)
     child = await add_child(baby_api, HEADERS, name="Juniper")
@@ -88,6 +89,7 @@ async def test_ask_answers_from_a_titled_journal_entry(baby_api, stub):  # noqa:
     assert NOTE in json.dumps(stub.sent)
 
 
+@needs_database
 async def test_a_note_on_a_care_log_and_a_siblings_entry(baby_api):
     child, sibling = await add_child(baby_api, HEADERS, name="Juniper"), await add_child(baby_api, HEADERS, name="Wren")
     log = await add(baby_api, HEADERS, kind="diaper", title="Diaper", body="cord stump came off", child_id=child, data={"type": "wet"})
