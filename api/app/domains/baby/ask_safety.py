@@ -1296,13 +1296,6 @@ PLAIN_WORDS = frozenset(
 )
 
 
-@lru_cache(maxsize=64)
-def plain_names(child_names):
-    """The children's first names, unless one is an everyday word that would change what a sentence says ("So", "Not", "Little")."""
-    return recap_names(child_names) - PLAIN_WORDS - {
-        "not", "no", "never", "without", "zero", "none", "little", "very", "really", "still", "been", "feeling", "getting", "dead", "dying", "face"}
-
-
 def plain_harmless(message, child_names=()):
     """One of the harmless phrases with nothing beside it but words that can't be a concern."""
     text = message.replace("\u2019", "'").strip()
@@ -1310,9 +1303,8 @@ def plain_harmless(message, child_names=()):
     if len(text) > HARMLESS_MAX_CHARS or not text.isascii() or re.search(r"[^\S ]", text):
         return False
     rest, found = HARMLESS_PHRASE.subn(" ", text)
-    plain = PLAIN_WORDS | plain_names(tuple(child_names or ()))
-    return bool(found) and all(word in plain or word in ".,?!" for word in re.findall(r"[a-z']+|[^a-z'\s]", rest.lower())) and (
-        # A child may be named Blue or Hard: what's left must be no sign by itself.
+    return bool(found) and all(word in PLAIN_WORDS or word in ".,?!" for word in re.findall(r"[a-z']+|[^a-z'\s]", rest.lower())) and (
+        # What's left must be no sign by itself. A child's name isn't a plain word: she may be Gray, or gray.
         not any(question_routes(normalized(rest), child_names)) and not any(question_routes(normalized(rest), ())))
 
 
@@ -1320,16 +1312,27 @@ def plain_harmless(message, child_names=()):
 # can change. Whose sign it is isn't worked out from a longer message: both people get their reply. Only a whole message that
 # is one plain sentence, like "I'm short of breath" or "her nose bled", is one person's (see `one_person`).
 ADDED_SIGN = re.compile(r"\b(?:(?P<breath>short(?:ness)? of breath\w*)|bled)\b", re.I)
-# "I'm not short of breath" says there's no sign. "I've never bled like this" and "I wasn't short of breath until today" don't.
+# "I'm not short of breath" says there's no sign. "I haven't bled like this" and "I wasn't short of breath an hour ago" don't.
 NO_SIGN = re.compile(
-    r"\b(?:not|no|without|isn't|wasn't|aren't|haven't|hasn't|don't|doesn't|didn't)"
-    r"(?: (?:been|have|had|having|feel|feeling|seem|get|getting|any|signs?|of|really|even|so|actually))* $", re.I)
-SINCE_THEN = re.compile(r"(?: \w+){0,3} (?:until|till|before|yesterday|earlier|this morning)\b", re.I)
+    r"(?<!\boh )\b(?:not|no|no longer|zero|without|isn't|wasn't|aren't|haven't|hasn't|don't|doesn't|didn't)"
+    r"(?: (?:been|have|had|having|feel|feeling|seem|get|getting|any|signs?|of|really|even|actually))* $", re.I)
+NOTHING_AFTER = re.compile(r"(?: (?:now|right now|today|anymore|any more|at all|either|or anything))*\W*$", re.I)
 # "What did I log yesterday I'm short of breath": a finished lookup with a report run onto it.
-FINISHED_LOOKUP = re.compile(
-    r"^\W*(?:what|when) did (?:i|we) (?:log|save|write|note)(?: (?:today|yesterday|tonight|last night|this morning))? "
-    r"(?=(?:i|i'm|im|i've|she|she's|shes|he|he's|hes|her|his|my|our|the)\b)", re.I)
-COUNTS_ENTRIES = re.compile(r"^\W*how (?:many times|often) (?:did|have) (?:i|we) (?:log|logged|save|saved|write|written|note|noted)(?: \S+){0,2} $", re.I)
+FINISHED_LOOKUP = re.compile(r"^\W*what did (?:i|we) (?:log|save|write|note) (?:today|yesterday|tonight|last night|this morning) (?=\w)", re.I)
+COUNTS_ENTRIES = re.compile(r"^\W*how (?:many times|often) (?:did|have) (?:i|we) (?:log|logged|save|saved|write|written|note|noted)\b", re.I)
+# "Is shortness of breath common in late pregnancy?" is about no one. "Why is she short of breath?" and "How do I stop this
+# I'm short of breath" report it.
+GENERAL_QUESTION = re.compile(
+    r"^\W*(?!what (?:do|should|can) (?:i|we) do|what's wrong|(?:why )?(?:am|is|are|do|does) (?:i|she|he|my|our|the)\b)"
+    r"(?:(?:is|are|why|what|which|do|does|show|find|search|how (?:many|much|long|often|common|bad))\b|(?:when|where|how) (?:is|are|was|do|does|did|can|should|will)\b"
+    r"|(?:can|could) (?!(?:i|you|we|she|he|my|our|the|someone|anyone)\b))", re.I)
+SAID_OF_SOMEONE = re.compile(r"(?<!\bif )(?<!\bthat )\b(?:i'm|im|i am|i feel|she's|shes|she is|he's|hes|he is)(?: (?:so|very|really|getting|feeling|still|just|now))* $", re.I)
+
+
+@lru_cache(maxsize=64)
+def plain_names(child_names):
+    """The children's first names, unless one is an everyday word that would change what a sentence says ("So", "Little")."""
+    return recap_names(child_names) - PLAIN_WORDS - {"not", "no", "never", "without", "zero", "little", "very", "really", "still", "been", "feeling", "getting"}
 
 
 _HOW = r"(?: (?:so|very|really|a bit|a little|just|still|also|now|suddenly|always|often|quite|pretty|getting|feeling))*"
@@ -1365,17 +1368,21 @@ def one_person_messages(child_names):
 ONE_PERSON_MAX_CHARS = 200
 
 
-def one_person(text, child_names=()):
+def without_log_question(text):
+    """The message without a plain log question at its start or end, or a "help" before it."""
+    said = re.sub(rf"^{_LOG_QUESTION}[\s.,!?]+|[\s.,!?]+{_LOG_QUESTION}[ ?.!]*$", "", text.strip(), count=1, flags=re.I)
+    return re.sub(r"^(?:(?:help|please|omg|oh my god|oh no)[ .,!]{1,3})+", "", said, flags=re.I)
+
+
+def one_person(text, child_names):
     """"parent" or "baby" if the whole message is one plain sentence about that person, beside at most a plain log question.
 
     A bare sign that people type about someone else ("won't wake up", "lips are blue") is the baby's.
     """
-    said = text.strip()
-    if len(said) > ONE_PERSON_MAX_CHARS:
+    if len(text.strip()) > ONE_PERSON_MAX_CHARS:
         return None
-    said = re.sub(rf"^{_LOG_QUESTION}[\s.,!?]+|[\s.,!?]+{_LOG_QUESTION}[ ?.!]*$", "", said, count=1, flags=re.I)
-    said = re.sub(r"^(?:(?:help|please|omg|oh my god|oh no)[ .,!]{1,3})+", "", said, flags=re.I)
-    parent, babys = (pattern.fullmatch(said) for pattern in one_person_messages(tuple(child_names or ())))
+    said = without_log_question(text)
+    parent, babys = (pattern.fullmatch(said) for pattern in one_person_messages(child_names))
     unnamed = UNOWNED_EMERGENCY.fullmatch(said) or UNOWNED_BLUE_ONLY.fullmatch(said)
     return "parent" if parent and not babys else "baby" if (babys or unnamed) and not parent else None
 
@@ -1387,7 +1394,9 @@ OWNED_LIPS = re.compile(
     r" (?:(?:own|upper|lower|top|bottom|swollen|chapped|dry|cold|pale|cracked) ){0,2}(?:lips|tongue)\b",
     re.I,
 )
-PARENTS_BLUE_LIPS = re.compile(r"\b(?:i have|i've got|i've had) (?:blue|bluish|dusky) (?:lips|tongue)\b", re.I)
+PARENTS_BLUE_LIPS = re.compile(
+    r"\b(?:i have|i've got|i've had) (?:blue|bluish|dusky|purple|gray|grey) (?:lips|tongue)\b"
+    r"|\bmy (?:own )?(?:lips|tongue) (?:are |is |r |look |looks |went |turned |turning |are turning )?(?:blue|bluish|dusky|purple|gray|grey)\b", re.I)
 UNOWNED_BLUE = re.compile(
     r"(?<![\w'])"
     r"(?:(?:lips|tongue) (?:are |is |r |look |looks |went |turned |turning )?(?:blue|bluish|gray|grey|dusky|purple))\b",
@@ -1415,58 +1424,64 @@ UNOWNED_BLUE_ONLY = re.compile(
     rf"{UNOWNED_LEAD}(?:(?:blue|bluish|dusky) (?:lips|tongue)|{UNOWNED_BLUE.pattern})(?: (?:now|again|help|please))?\W*", re.I)
 UNOWNED_BLUE_FIRST = re.compile(UNOWNED_LEAD + UNOWNED_BLUE.pattern, re.I)
 UNOWNED_NO_KICKS = re.compile(UNOWNED_LEAD + r"(?:stopped (?:kicking|moving)|not (?:kicking|moving))(?: (?:now|at all|anymore|again|help|please))?\W*", re.I)
+# "Stopped kicking" alone, or either one right after "I'm 32 weeks pregnant", is the maternity team's.
+ONLY_NO_KICKS = re.compile(
+    r"(?:(?:i'm|im|i am) (?:[0-9]{1,2} weeks? )?pregnant[.,]? )?" + UNOWNED_LEAD + r"(?:stopped|not) kicking(?: (?:now|at all|anymore|again|help|please))?\W*"
+    r"|(?:i'm|im|i am) (?:[0-9]{1,2} weeks? )?pregnant[.,]? " + UNOWNED_NO_KICKS.pattern, re.I)
 
 
 def unnamed_routes(text, only):
     """The routes for a sentence that is only a sign, with no one named. "Not moving" may always be about a pregnancy."""
     maternal, baby = False, None
-    either = only != "baby"
-    pregnant = re.search(r"\b(?:pregnan\w*|womb|trimester|unborn|fetal|in utero)\b", text, re.I) or FUTURE_BIRTH.search(text)
-    born = BORN_CHILD.search(re.sub(r"\bi was born\b", "", FUTURE_BIRTH.sub("", text), flags=re.I))
     for sentence in sentences(text):
         if UNOWNED_NO_KICKS.fullmatch(sentence):
-            maternal = True
-            still = BABY_EMERGENCY if UNOWNED_EMERGENCY.fullmatch(sentence) else BABY_ER if born else None
-            found = still if born or not pregnant else None
+            found = BABY_EMERGENCY if UNOWNED_EMERGENCY.fullmatch(sentence) else BABY_ER
+            maternal, found = True, None if ONLY_NO_KICKS.fullmatch(without_log_question(text)) else found
         elif lips := UNOWNED_BLUE_LIPS.match(sentence):
-            maternal, found = maternal or bool(lips["own"]) or either, None if lips["own"] else BABY_EMERGENCY
+            maternal, found = maternal or bool(lips["own"]) or only != "baby", None if lips["own"] else BABY_EMERGENCY
         elif UNOWNED_EMERGENCY.fullmatch(sentence):
-            maternal, found = maternal or either, BABY_EMERGENCY
+            maternal, found = maternal or only != "baby", BABY_EMERGENCY
         else:
             found = None
         baby = max(baby, found, key=BABY_RANK.__getitem__)
     return maternal, baby, False
 
 
-def added_routes(text, clauses, child_names):
-    """The routes for the added signs, for both people unless the whole message is plainly one person's."""
+def added_routes(text, clauses, child_names, *, known):
+    """The routes for the added signs, for both people unless the whole message is plainly one person's.
+
+    `known` is whether the lists above already found the baby's emergency. "Lips are blue" in it then adds nothing.
+    """
     only = one_person(text, child_names)
     maternal, baby, _ = unnamed_routes(text, only)
-    names = "".join(rf"|\b{re.escape(name)}" for name in sorted(plain_names(tuple(child_names or ()))))
-    babys_lips = re.compile(rf"\b(?:(?:my|our|the) (?:baby|newborn|infant|toddler|son|daughter|little one)|baby{names})'s {UNOWNED_BLUE.pattern}", re.I)
     for clause in clauses:
         clause = FINISHED_LOOKUP.sub("", clause)
-        lookup, asks = LOOKUP_CLAUSE.search(clause), ASKS_ABOUT.match(clause)
-        # "Is shortness of breath common in late pregnancy?" is about no one. "Why is she short of breath?" is about her.
-        general = asks and not BABY_WORDS.search(re.sub(r"\bnewborn\b", "", clause)) and not re.search(rf"\b(?:i|i'm|im|i've|me|my|we|our{names})\b", clause, re.I)
+        if LOOKUP_CLAUSE.search(clause) or COUNTS_ENTRIES.search(clause):
+            # As before, only "lips are blue" typed ahead of the lookup counts.
+            if UNOWNED_BLUE_FIRST.match(clause):
+                maternal, baby = maternal or only != "baby", BABY_EMERGENCY
+            continue
+        general = GENERAL_QUESTION.search(clause)
         for sign in ADDED_SIGN.finditer(clause):
             before = clause[max(0, sign.start() - 80):sign.start()]
-            if (lookup or COUNTS_ENTRIES.search(before) or general and sign[0].lower().startswith("shortness")
-                    or NO_SIGN.search(before) and not SINCE_THEN.match(clause, sign.end())):
+            if general and not SAID_OF_SOMEONE.search(before) or NO_SIGN.search(before) and NOTHING_AFTER.match(clause, sign.end()):
                 continue
             maternal = maternal or only != "baby"
             if only != "parent":
                 baby = max(baby, BABY_ER if sign["breath"] else BABY_UNWELL, key=BABY_RANK.__getitem__)
+        maternal = maternal or bool(PARENTS_BLUE_LIPS.search(clause))
+        if babys_blue_lips(child_names).search(clause):
+            baby = BABY_EMERGENCY  # "My baby's lips turned blue" says whose they are. "Her lips are blue" may not.
         for part in re.split(r"\s+and\s+|\s*&\s*", clause, flags=re.I):
-            maternal = maternal or not lookup and bool(PARENTS_BLUE_LIPS.search(part))
-            if ASKS_ABOUT.match(part):
-                continue
-            if not lookup and babys_lips.search(part):
-                baby = BABY_EMERGENCY  # "My baby's lips turned blue" says whose they are. "Her lips are blue" may not.
-            unowned = OWNED_LIPS.sub(" ", part)
-            if UNOWNED_BLUE.search(unowned) and (not lookup or UNOWNED_BLUE_FIRST.match(part)):
+            if not known and UNOWNED_BLUE.search(OWNED_LIPS.sub(" ", part)) and not ASKS_ABOUT.match(part):
                 maternal, baby = maternal or only != "baby", BABY_EMERGENCY
     return maternal, baby, False
+
+
+@lru_cache(maxsize=64)
+def babys_blue_lips(child_names):
+    names = "".join(rf"|{re.escape(name)}" for name in sorted(plain_names(child_names)))
+    return re.compile(rf"\b(?:(?:my|our|the) (?:baby|newborn|infant|toddler|son|daughter|little one)|baby{names})'s {UNOWNED_BLUE.pattern}", re.I)
 
 
 def question_routes(text, child_names):
@@ -1481,8 +1496,8 @@ def question_routes(text, child_names):
         text = re.sub(r"\bgrunting (?:while|when) (?:pooping|passing stool|having a bowel movement)\b", "bowel concern", text, flags=re.I)
     clauses = [clause for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause]
     lookups = [clause for clause in clauses if LOOKUP_CLAUSE.search(clause)]
-    routes = combine_routes(added_routes(text, clauses, child_names),
-                            patient_routes([clause for clause in clauses if not LOOKUP_CLAUSE.search(clause)], child_names))
+    routes = patient_routes([clause for clause in clauses if not LOOKUP_CLAUSE.search(clause)], child_names)
+    routes = combine_routes(routes, added_routes(text, clauses, tuple(child_names or ()), known=routes[1] == BABY_EMERGENCY))
     if not lookups:
         return routes
     own = {clause: start for clause in lookups if (start := own_report(clause)) is not None}

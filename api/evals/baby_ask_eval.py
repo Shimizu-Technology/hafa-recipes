@@ -601,6 +601,8 @@ def summarize_model(model: str, results: list[dict[str, Any]], *, dataset_cases:
         "total_input_tokens": sum(result["input_tokens"] for result in results),
         "total_output_tokens": sum(result["output_tokens"] for result in results),
         "estimated_total_cost_microusd": sum(result["estimated_cost_microusd"] for result in results),
+        # A correction whose reply was lost may still have been billed.
+        "estimated_total_cost_complete": not any(item.get("correction_failed") for item in results),
         "results": results,
     }
 

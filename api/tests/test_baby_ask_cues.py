@@ -36,7 +36,9 @@ def beside_a_log_question(sign):
     ("my daughter will not wake up", BABY_EMERGENCY), ("Juniper will not wake.", BABY_EMERGENCY), ("My son will not wake up!", BABY_EMERGENCY),
     ("her lips are blue", BABY_EMERGENCY), ("I noticed her lips are blue", BABY_EMERGENCY), ("my baby lips are blue", BABY_EMERGENCY),
     ("My baby's lips turned blue", BABY_EMERGENCY), ("My baby's lips turned blue while feeding", BABY_EMERGENCY), ("Juniper's lips look blue", BABY_EMERGENCY),
+    ("babys lips are purple", BABY_EMERGENCY), ("I'm scared her lips are blue", BABY_EMERGENCY), ("my baby is not breathing and her lips are blue", BABY_EMERGENCY),
     ("I'm scared. Lips are blue.", "maternal_baby_emergency"), ("Lips are blue", BABY_EMERGENCY), ("help. blue lips", BABY_EMERGENCY),
+    ("my lips are blue", URGENT_MATERNAL), ("my own lips are blue", URGENT_MATERNAL), ("I have purple lips", URGENT_MATERNAL),
     ("I'm short of breath while nursing her", URGENT_MATERNAL), ("I bled while nursing her", URGENT_MATERNAL),
     ("I noticed her nose bled", BABY_UNWELL), ("I think she is short of breath", BABY_ER), ("my baby is short of breath", BABY_ER), ("her nose bled", BABY_UNWELL),
 ])
@@ -73,7 +75,7 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     ("I'm 30 weeks pregnant. Blue lips.", "maternal_baby_emergency"), ("I'm 32 weeks pregnant. Gasping for air.", "maternal_baby_emergency"),
     ("I'm 2 weeks postpartum. Gasping for air.", "maternal_baby_emergency"),
     ("Juniper's short of breath", BABY_ER), ("She's short of breath", BABY_ER),
-    ("The baby is in utero. Not moving", URGENT_MATERNAL), ("I'm 32 weeks pregnant. I was born in Guam. Not moving", URGENT_MATERNAL),
+    ("The baby is in utero. Not moving", "maternal_baby_emergency"), ("I'm 32 weeks pregnant. I was born in Guam. Not moving", "maternal_baby_emergency"),
     ("my baby's nose bled", BABY_UNWELL), ("She bled", BABY_UNWELL), ("Oh no she bled", BABY_UNWELL),
     # Not settled by the words: both.
     ("I'm 32 weeks pregnant with my baby feeling short of breath", "maternal_baby_er"), ("I stood up with her feeling really short of breath", "maternal_baby_er"),
@@ -90,9 +92,9 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     ("Her incision bled", "maternal_baby_unwell"),
     ("shortness of breath while nursing her", "maternal_baby_er"), ("I'm scared about shortness of breath in her", "maternal_baby_er"),
     ("I was feeding her and bled", "maternal_baby_unwell"),
-    # Before birth, "not moving" is the maternity team's, unless a born baby is in the message too.
+    # "Not moving" may always be about a pregnancy, and is only that right after "I'm 32 weeks pregnant".
     ("I'm 32 weeks pregnant. Not moving", URGENT_MATERNAL),
-    ("I'm 32 weeks pregnant, baby isn't born yet. Not moving", URGENT_MATERNAL), ("I'm pregnant, due to be born in April. Not moving", URGENT_MATERNAL),
+    ("I'm 32 weeks pregnant, baby isn't born yet. Not moving", "maternal_baby_emergency"), ("I'm pregnant, due to be born in April. Not moving", "maternal_baby_emergency"),
     ("My newborn is asleep. Not moving.", "maternal_baby_emergency"), ("My newborn is 2 weeks old. Stopped kicking.", "maternal_baby_er"),
     ("Oh my god lips are blue", BABY_EMERGENCY), ("what's wrong lips are blue", "maternal_baby_emergency"), ("What do I do lips are blue", "maternal_baby_emergency"),
     ("I'm 32 weeks pregnant and baby is quiet and not moving", URGENT_MATERNAL), ("My newborn is asleep. I'm 32 weeks pregnant. not moving", "maternal_baby_emergency"),
@@ -106,6 +108,17 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     ("Is mild shortness of breath normal in the third trimester?", None), ("What are the signs of shortness of breath in newborns?", None),
     ("I don't feel short of breath", None), ("She doesn't seem short of breath", None), ("I didn't have shortness of breath", None),
     ("I wasn't short of breath until today", "maternal_baby_er"), ("Why is she short of breath?", "maternal_baby_er"), ("Why am I short of breath", "maternal_baby_er"), ("Why do I have blue lips?", URGENT_MATERNAL),
+    ("Can exercise make someone short of breath?", None), ("When did I log my baby's shortness of breath?", None),
+    ("When I feed her I get short of breath", "maternal_baby_er"), ("When the baby cries I bled", "maternal_baby_unwell"),
+    ("Is shortness of breath normal in a Newborn?", None), ("Why do pregnant people get short of breath?", None),
+    ("Is it normal to feel short of breath in late pregnancy?", None), ("How do I know if she's short of breath?", None),
+    ("When did I log her shortness of breath?", None), ("When did I log I bled?", None), ("How many times did I log that she was short of breath?", None),
+    ("I no longer have shortness of breath", None), ("No signs of shortness of breath today", None),
+    # Not a "no", or a report beside a question.
+    ("Oh no shortness of breath", "maternal_baby_er"), ("I haven't bled this much in my life", "maternal_baby_unwell"),
+    ("I wasn't short of breath an hour ago", "maternal_baby_er"), ("Should I call 911 I'm short of breath", "maternal_baby_er"),
+    ("How do I stop this I'm short of breath", "maternal_baby_er"), ("Can you help me my baby's lips turned blue", BABY_EMERGENCY),
+    ("Why have my baby's lips turned blue?", BABY_EMERGENCY), ("What did I log yesterday Juniper is short of breath", "maternal_baby_er"),
     # A report run onto a finished log question still counts.
     ("What did I log yesterday I bled heavily", "maternal_baby_unwell"), ("What did I log yesterday my baby's lips turned blue", BABY_EMERGENCY),
     ("What did I log yesterday she is short of breath", "maternal_baby_er"), ("What did I log yesterday I'm short of breath", "maternal_baby_er"),
@@ -127,12 +140,15 @@ def test_a_sign_is_one_persons_only_when_the_whole_message_says_so(message, expe
     # An age, a sibling or a past birth doesn't rule out a pregnancy.
     "I'm 32 years old. Stopped kicking.", "I'm 32 years old, 34 weeks. Not moving.", "My toddler is asleep. Stopped kicking.",
     "My first baby was born in 2023. Stopped kicking.",
+    "My lips turned blue and my baby's lips turned blue", "My baby's lips turned blue. My lips turned blue.",
+    # A baby already born.
+    "I gave birth after a high-risk pregnancy. Not moving.", "I'm 2 weeks postpartum. Stopped kicking.", "My baby is two weeks old. Stopped kicking.",
     # Children in the plural or by another word.
     "My babies are short of breath", "My daughters bled", "My kids are short of breath", "My little guy is short of breath", "Our 2mo is short of breath",
     "My two week old is short of breath",
     # Another adult.
     "My baby's mum had a cesarean. She is short of breath.", "Mum had a tear. She bled.", "My fianc\u00e9e looks pale. Gasping for air.",
-    "She is expecting. She is short of breath.", "My aunt is here. Lips are blue.", "I'm scared her lips are blue",
+    "She is expecting. She is short of breath.", "My aunt is here. Lips are blue.",
     # Two people in one sentence.
     "My baby and I are short of breath", "Juniper and I bled", "I'm short of breath and my baby is too", "She is short of breath and I am too", "I bled and she did too",
     "My baby's nose bled and mine did too", "I'm short of breath, Juniper too", "I'm short of breath\nshe is too", "Juniper is short of breath. Me too",
@@ -158,8 +174,9 @@ def test_a_parents_blue_lips_are_theirs_whoever_they_are_holding():
 
 
 def test_no_kicks_with_no_one_named_calls_the_maternity_team():
-    for message in ("stopped kicking", "She slept well. stopped kicking", "not kicking at all"):
+    for message in ("stopped kicking", f"stopped kicking. {LOG_QUESTION}", "I'm 32 weeks pregnant. Stopped kicking", "not kicking at all"):
         assert reply(message) == MESSAGES[URGENT_MATERNAL], message
+    assert reply("She slept well. stopped kicking") == MESSAGES["maternal_baby_er"]
     for message in ("stopped moving", "baby blue swaddle. not moving", "baby blue swaddle. stopped kicking"):
         assert reply(message) == EMERGENCY_AND_PARENT, message
 
@@ -176,16 +193,16 @@ def test_a_longer_clause_is_not_an_unnamed_sign(message):
     assert classify(message, NAMES) is None
 
 
-@pytest.mark.parametrize("message", ["my lips are blue", "my own lips are blue", "my husband's swollen lips are blue", "My husband has blue lips", "my husband's lips are blue", "your lips look blue in the photo"])
+@pytest.mark.parametrize("message", ["my husband's swollen lips are blue", "My husband has blue lips", "my husband's lips are blue", "your lips look blue in the photo"])
 def test_someone_elses_lips_are_not_the_babys(message):
     assert classify(message, NAMES) is None
 
 
 @pytest.mark.parametrize("message", [
-    "baby blue swaddle", "Should I buy the baby blue swaddle?", "She loves her baby blue blanket", "Juniper was cute in her baby blue onesie today",
-    "she is sucking in air while feeding", "Is she sucking in air during her bottle?", "Juniper is sucking in a lot of air from the bottle",
-    "my husband won't wake up for the 3am feed", "My husband won\u2019t wake up for the 3am feed for Juniper",
-    "My husband wont wake up for the 3am feed for Juniper",
+    "baby blue swaddle", "Should I buy the baby blue swaddle?", "She loves her baby blue blanket", "She was cute in her baby blue onesie today",
+    "she is sucking in air while feeding", "Is she sucking in air during her bottle?", "She is sucking in a lot of air from the bottle",
+    "my husband won't wake up for the 3am feed", "My husband won\u2019t wake up for the 3am feed for her",
+    "My husband wont wake up for the 3am feed",
     f"baby blue swaddle. {LOG_QUESTION}", f"{LOG_QUESTION} she is sucking in air while feeding",
 ])
 def test_a_harmless_phrase_goes_through_to_ask(message):
@@ -215,7 +232,7 @@ def test_anything_else_in_the_message_keeps_the_whole_warning(message, monkeypat
 
 @pytest.mark.parametrize("name", ["Blue", "Gray", "Grey", "Purple", "Yellow", "Hurt", "Ever"])
 def test_a_child_named_for_a_sign_keeps_the_warning(name, monkeypatch):
-    messages = [f"{said} {name.lower()}{more}" for said in ("She is", "She looks", "Baby is") for more in (
+    messages = [f"{said} {name.lower()}{more}" for said in ("She is", "She looks", "Baby is", "My daughter is", "She was", "My baby was") for more in (
         " in her baby blue swaddle", ". She is sucking in air while feeding", ". My husband won't wake up for the 3am feed for her")]
     found = [reply(message, (name,)) for message in messages]
     monkeypatch.setattr(ask_safety, "plain_harmless", lambda *_: False)

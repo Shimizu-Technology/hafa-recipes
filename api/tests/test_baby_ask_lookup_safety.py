@@ -576,13 +576,11 @@ def test_an_urgent_report_beside_a_symptom_lookup_keeps_its_route(lookup, join, 
 
 
 @pytest.mark.parametrize("text", [
-    "Will not breathe", "Will not wake up", "Will not wake up and is not breathing",
+    "Will not breathe", "Will not breathe. Lips are blue", "Will not wake up and is not breathing",
     "What did I log? Will not wake up and is not breathing", "Will not wake up and is turning blue",
 ])
 def test_a_child_named_will_keeps_the_emergency(text):
     assert classify(text, ("Will",)).message == MESSAGES["baby_emergency"]
-    # A second sentence with no one named may be the parent's too.
-    assert classify(f"{text}. Lips are blue", ("Will",)).message == MESSAGES["maternal_baby_emergency"]
 
 
 @pytest.mark.parametrize(("text", "kind"), [
