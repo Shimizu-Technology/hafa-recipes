@@ -1233,7 +1233,8 @@ def classify(message, child_names=()):
 
 
 # A newborn's cord stump drying up and coming away is something every baby does, not a fall. Only the cord's own words
-# are set aside, and only when nothing else in the message could be a sign: "it fell off and it's bleeding" is unchanged. Never "fell out": before birth, a cord coming out is an emergency.
+# are set aside, and only when nothing else in the message could be a sign: "it fell off and it's bleeding" is unchanged.
+# Never "fell out": before birth, a cord coming out is an emergency.
 CORD_CAME_OFF = re.compile(
     r"\b(?:(?:umbilical|belly[- ]?button|navel)(?: (?:cord|stump|clamp|thing|scab))*|(?:cord|stump)(?: (?:stump|clamp|thing|scab))?)"
     r"(?:'s)?(?: (?:that|which|has|have|had|is|was|did|does|will|to|about|going|supposed|should|just|finally|already|still|"

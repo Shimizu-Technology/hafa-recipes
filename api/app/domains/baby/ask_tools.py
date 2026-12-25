@@ -308,7 +308,8 @@ def written_reads(question, child_names, permissions):
         re.search(rf"\b{re.escape(part)}\b", text, re.I) for name in child_names for part in name.split())
     if not about:
         return set()
-    return {"journal"} if "logs" in permissions else {"journal", "log_notes"}
+    # Naming the journal means the journal, as it always has.
+    return {"journal"} if "logs" in permissions or NOT_LOG_NOTES.search(text) else {"journal", "log_notes"}
 
 
 def look_first(question, permissions):
