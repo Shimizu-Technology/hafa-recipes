@@ -142,6 +142,16 @@ describe("the birth day screen (Kami, Dec 9)", () => {
     expect(m.push).toHaveBeenCalledWith({ pathname: "/birth", params: { id: "c" } });
     expect(m.baby.state.outbox).toHaveLength(0);
   });
+  it("asks for a past birth's own date and time, not a tap as it happens, when the child is years old", async () => {
+    setup("parent", { ...expecting, name: "Juniper", birth_date: "2019-03-04", due_date: null } as unknown as Child);
+    await mount();
+    expect(all("Copy")[0].props.children).toBe("For a past birth, tap a step, then change its date and time to when it happened. Both parents see this; caregivers don’t.");
+    // A birth this week keeps the live wording.
+    await act(async () => renderer!.unmount());
+    setup("parent", { ...expecting, birth_date: "2026-12-08" } as unknown as Child);
+    await mount();
+    expect(all("Copy")[0].props.children).toContain("Tap each one as it happens.");
+  });
   it("is the parents': a caregiver is told so and gets no steps or quick actions", async () => {
     setup("caregiver");
     await mount();

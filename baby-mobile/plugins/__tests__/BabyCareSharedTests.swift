@@ -474,7 +474,30 @@ struct BabyCareSharedTests {
       catch BabyCareError.invalidSnapshot { count += 1 }
       do { try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "http://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation); try check(false, "plain HTTP is refused") }
       catch BabyCareError.invalidBaseURL { count += 1 }
-      try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "http://192.168.1.20:8000", snapshot: snapshotJSON(), owner: owner, installation: installation)
+      // These host tests are a release build: plain HTTP goes nowhere, not even to a machine on this network.
+      try check(!BabyCareStore.developmentBuild, "the host tests build as a release build")
+      do { try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "http://192.168.1.20:8000", snapshot: snapshotJSON(), owner: owner, installation: installation); try check(false, "a release build refused local HTTP") }
+      catch BabyCareError.invalidBaseURL { count += 1 }
+      try check(BabyCareSyncClient.request("http://192.168.1.20:8000", "api/v1/baby/care/snapshot", method: "GET", token: "t") == nil,
+                "a release build sends nothing to a plain HTTP base an older build stored")
+      try check(BabyCareSyncClient.request("http://192.168.1.20:8000", "api/v1/baby/care/snapshot", method: "GET", token: "t", development: true) != nil,
+                "a development build sends to its Mac")
+      // The dictation module's host rule: HTTPS anywhere, HTTP only from a development build and only to this Mac or its network.
+      let development = ["http://localhost:8000", "http://127.0.0.1:8000", "http://192.168.1.20:8000", "http://10.0.0.5", "http://172.16.0.9", "http://mac.local"]
+      for good in ["https://api.example.test"] + development {
+        try check(BabyCareStore.allowedBaseURL(URL(string: good)!, development: true), "a development build takes \(good)")
+      }
+      for local in development { try check(!BabyCareStore.allowedBaseURL(URL(string: local)!, development: false), "a release build refuses \(local)") }
+      try check(BabyCareStore.allowedBaseURL(URL(string: "https://api.example.test")!, development: false), "a release build takes HTTPS")
+      for bad in ["http://api.example.test", "ftp://api.example.test", "https://user:pass@api.example.test", "https://user@api.example.test", "http://8.8.8.8",
+                  "http://10.1.2.3.evil.com", "http://192.168.1.20.evil.com", "http://10.1.2", "http://10.1.2.3.4", "http://10.1.2.256",
+                  "http://10.1.2.-3", "http://10..2.3", "http://10.1.2.3.", "http://.local", "http://172.32.0.1", "http://192.169.0.1",
+                  "http://010.0.0.1", "http://10.01.2.3", "http://192.168.001.20", "http://mac..local", "http://a..b.local"] {
+        try check(!BabyCareStore.allowedBaseURL(URL(string: bad)!, development: true), "\(bad) is refused even in development")
+      }
+      try check(!BabyCareStore.isLocalDevelopmentHost(".local") && !BabyCareStore.isLocalDevelopmentHost("+10.1.2.3"), "a bare .local or a signed number")
+      try check(!BabyCareStore.isLocalDevelopmentHost("mac..local") && !BabyCareStore.isLocalDevelopmentHost("010.0.0.1"), "a doubled dot or a leading zero")
+      try check(BabyCareStore.isLocalDevelopmentHost("10.0.0.5") && BabyCareStore.isLocalDevelopmentHost("192.168.0.10"), "a plain zero octet")
       // A value that isn't a care token never reaches the Keychain or the state file.
       let before = try String(contentsOf: root.appendingPathComponent(BabyCareShared.stateFile), encoding: .utf8)
       for bad in ["t", "hfbc_v1.only-two", "hfbc_v1..secret", "hfbc_v1.id.", "other_v1.id.secret", "hfbc_v1.a.b.c"] {

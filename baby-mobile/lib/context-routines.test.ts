@@ -186,6 +186,25 @@ it("opening with no connection reads as offline, not as a sync problem", async (
   expect(baby.error).toContain("Could not connect");
   expect(baby.unreachable).toBe(true);
 });
+// #1335's review: away from the app, a routine restore that meets the phone's lock says nothing, but the API refusing it
+// does, even when its words ("don't have permission") read like a locked file's.
+it.each([
+  ["the API's refusal is said", () => new ApiError("You don’t have permission to see these routines.", 403), "You don’t have permission to see these routines."],
+  ["a locked file says nothing", () => Object.assign(Error("You don’t have permission to view it."), { code: "NSCocoaErrorDomain 257" }), ""],
+])("restoring routines away from the app: %s", async (_label, failure, said) => {
+  await mount();
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); await settle(); });
+  expect(baby.error).toBe("");
+  const app = AppState as { currentState: string };
+  onTestFinished(() => { app.currentState = "active"; });
+  mock.api.records.mockImplementation(async (filters: { kind?: string }) => { if (filters.kind === "routine") throw failure(); return page([]); });
+  // On the way out (a pass in the background proper doesn't start): not in front, so the lock's rule applies.
+  app.currentState = "inactive";
+  const before = mock.api.records.mock.calls.length;
+  await act(async () => { await baby.sync(); await settle(); });
+  expect(mock.api.records.mock.calls.slice(before).some(([filters]: any[]) => filters.kind === "routine")).toBe(true);
+  expect(baby.error).toBe(said);
+});
 function row(id: string, enabled = true, revision = 1): BabyRecord {
   return {
     ...optimisticRecord({

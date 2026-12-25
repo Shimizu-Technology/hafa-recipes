@@ -18,8 +18,10 @@ const PREFIX = "NSPrivacyAccessedAPICategory";
 // Apple's required-reason APIs, as Swift and Objective-C spell them.
 const APIS = {
   UserDefaults: /\b(?:NS)?UserDefaults\b|@AppStorage\b/,
-  FileTimestamp: /\b(?:file)?(?:creation|modification|contentModification)Date(?:Key)?\b|\b[fl]?stat(?:at)?\(|\bf?getattrlist(?:at|bulk)?\(/i,
-  DiskSpace: /\bvolume(?:Available|Total)Capacity|\bsystem(?:Free)?Size\b|\bf?statv?fs\(/,
+  // Objective-C's names carry a prefix: NSFileCreationDate, NSURLContentModificationDateKey, NSURLVolumeTotalCapacityKey,
+  // NSFileSystemFreeSize.
+  FileTimestamp: /\b(?:NS(?:File|URL))?(?:file)?(?:creation|modification|contentModification)Date(?:Key)?\b|\b[fl]?stat(?:at)?\(|\bf?getattrlist(?:at|bulk)?\(/i,
+  DiskSpace: /\b(?:NSURL)?[vV]olume(?:Available|Total)Capacity|\b(?:NSFile)?[sS]ystem(?:Free)?Size\b|\bf?statv?fs\(/,
   SystemBootTime: /\bsystemUptime\b|\bmach_absolute_time\b/,
   ActiveKeyboards: /\bactiveInputModes\b/,
 };
@@ -32,7 +34,15 @@ afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 it("finds each kind of API by the names it goes by", () => {
   for (const [source, api] of [["UserDefaults.standard", "UserDefaults"], ["@AppStorage(\"a\")", "UserDefaults"], ["[.modificationDate]", "FileTimestamp"],
     [".creationDateKey", "FileTimestamp"], ["fstatat(a, b)", "FileTimestamp"], ["[.systemSize]", "DiskSpace"], ["statfs(a)", "DiskSpace"],
-    [".volumeAvailableCapacityForImportantUsageKey", "DiskSpace"], ["ProcessInfo.processInfo.systemUptime", "SystemBootTime"]])
+    [".volumeAvailableCapacityForImportantUsageKey", "DiskSpace"], ["ProcessInfo.processInfo.systemUptime", "SystemBootTime"],
+    // The same APIs from an Objective-C file or a pod's wrapper.
+    ["[NSUserDefaults standardUserDefaults]", "UserDefaults"], ["attributes[NSFileCreationDate]", "FileTimestamp"],
+    ["attributes[NSFileModificationDate]", "FileTimestamp"], ["@[NSURLCreationDateKey]", "FileTimestamp"],
+    ["@[NSURLContentModificationDateKey]", "FileTimestamp"], ["[attributes fileModificationDate]", "FileTimestamp"],
+    ["@[NSURLVolumeAvailableCapacityForImportantUsageKey]", "DiskSpace"], ["@[NSURLVolumeTotalCapacityKey]", "DiskSpace"],
+    ["attributes[NSFileSystemFreeSize]", "DiskSpace"], ["attributes[NSFileSystemSize]", "DiskSpace"],
+    ["[[NSProcessInfo processInfo] systemUptime]", "SystemBootTime"], ["mach_absolute_time()", "SystemBootTime"],
+    ["[UITextInputMode activeInputModes]", "ActiveKeyboards"]])
     expect(used(source), source).toEqual([PREFIX + api]);
   expect(used("let status = state(at: 1)")).toEqual([]);
 });
