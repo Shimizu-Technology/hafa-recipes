@@ -146,6 +146,7 @@ describe("the birth day screen (Kami, Dec 9)", () => {
     setup("parent", { ...expecting, name: "Juniper", birth_date: "2019-03-04", due_date: null } as unknown as Child);
     await mount();
     expect(all("Copy")[0].props.children).toBe("For a past birth, tap a step, then change its date and time to when it happened. Both parents see this; caregivers don’t.");
+    expect(all("Copy").some((node) => node.props.children === "Nothing logged yet. Tap any action above to add a step.")).toBe(true);
     // A birth this week keeps the live wording.
     await act(async () => renderer!.unmount());
     setup("parent", { ...expecting, birth_date: "2026-12-08" } as unknown as Child);

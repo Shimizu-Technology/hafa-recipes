@@ -598,7 +598,7 @@ export default function BirthDay() {
       {labor.pendingRecheck && <Notice>Some of your private checks are hidden until this phone syncs with your family’s latest sharing.</Notice>}
 
       {timeline.length === 0 && labor.ungrouped.length === 0 ? (
-        <Copy kind="small" tone="muted">Nothing logged yet. Tap any action above when it happens.</Copy>
+        <Copy kind="small" tone="muted">{past ? "Nothing logged yet. Tap any action above to add a step." : "Nothing logged yet. Tap any action above when it happens."}</Copy>
       ) : (
         <View style={{ gap: space.md }}>
           {timeline.map((block, index) => block.kind === "visit" ? (
