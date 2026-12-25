@@ -1207,6 +1207,8 @@ def plain_recap(message, child_names=()):
 
 def classify(message, child_names=()):
     """What a person's own words call for before anything else happens. None for everything else."""
+    if plain_cord(message, child_names):
+        return None
     # Every urgent pattern needs at least one word with consecutive letters.
     if len(message) > ASK_SHORT_QUESTION_CHARS and not LETTER_PAIR.search(message):
         return None
@@ -1232,35 +1234,41 @@ def classify(message, child_names=()):
     return Safety(help_kind(kind), MESSAGES[kind]) if kind else None
 
 
-# A newborn's cord stump drying up and coming away is something every baby does, not a fall. Only a short message that says
-# that and nothing else is set aside: every other word must be one of these, so any sign, slip of spelling, object, week of
-# pregnancy or second person keeps the reply it had. Never "fell out": before birth, a cord coming out is an emergency.
-CORD_CAME_OFF = re.compile(
-    r"\b(?:umbilical cord(?: stump)?|(?:belly[- ]?button|navel|cord) stump|belly[- ]?button(?: (?:cord|thing))?|cord|stump)"
-    r"(?: (?:that|has|have|had|is|was|did|does|will|to|about|going|supposed|should|just|finally|already|still|"
-    r"mostly|partly|almost|nearly|completely|totally|fully|even|ever|actually|hasn't|haven't|didn't|not|never|yet)){0,4}"
-    r" (?:fell|fall|falls|fallen|falling) off\b",
-    re.I,
+# A newborn's cord stump drying up and coming away is something every baby does, not a fall. Only a message that is this
+# one plain question or statement, start to end, is set aside. Anything more (a sign, a slip of spelling, a second sentence,
+# an emoji, an object, a pregnancy) keeps the reply it had. A name counts only as the owner, "Juniper's cord". Never "fell
+# out": before birth, a cord coming out is an emergency.
+CORD_LEAD = (
+    r"(?:(?:hi|hey|ok|okay|so|and|also),? )?"
+    r"(?:(?:do you (?:know|remember)|can you (?:tell me|check)|tell me|i think|i know|i (?:noted|logged|wrote|saved)|"
+    r"did (?:i|we) (?:note|log|write|record|save|say)(?: down)?|is it (?:noted|logged|saved|recorded)) (?:if |when |that )?)?"
 )
-CORD_TIME = re.compile(
-    r"\b(?:at |around |about )*[0-9]{1,2}(?::[0-9]{2})? ?(?:am|pm)\b|\b(?:[0-9]|a|one|two|three|a few|a couple(?: of)?) (?:days?|hours?|minutes?) ago\b"
-    r"|\b(?:last|this|yesterday) (?:night|week|morning|afternoon|evening)\b", re.I,
+CORD_ASKED = r"(?:(?:what (?:day|date|time) |when )?(?:did|has|had|is|was|will|does|should) |when |if )?"
+CORD_FILLER = (
+    r"(?: (?:has|had|is|was|did|does|will|to|about|going|supposed|should|just|finally|already|still|mostly|partly|almost|nearly|"
+    r"completely|totally|fully|even|ever|actually|hasn't|didn't|not|yet)){0,4}"
 )
-CORD_PLAIN_WORDS = frozenset(
-    "a the her his my our your baby baby's and but so ok okay hi hey if when what day date time did does do has have had is was will "
-    "should it i we you think know tell me remember log logged note noted say said write wrote record recorded saved or not yet "
-    "already just finally today yesterday tonight earlier ago now on that umbilical cord stump".split()
+CORD_NOUN = r"(?:umbilical cord(?: stump)?|(?:belly[- ]?button|navel|cord) stump|belly[- ]?button(?: (?:cord|thing))?|cord|stump)"
+CORD_WHEN = (
+    r"(?: (?:yet|already|or not|on time|today|yesterday|tonight|earlier|just now|(?:last|this|yesterday) (?:night|week|morning|afternoon|"
+    r"evening)|(?:at |around |about )?[0-9]{1,2}(?::[0-9]{2})? ?(?:am|pm)|(?:[0-9]|a|one|two|three|a few|a couple(?: of)?) "
+    r"(?:days?|hours?|minutes?) ago)){0,3}"
 )
 
 
-def without_cord_words(text, child_names):
-    """The message without a plain "her cord stump fell off", or the message itself when it says anything more."""
-    if len(text) > 160 or not CORD_CAME_OFF.search(text):
-        return text
-    rest = CORD_TIME.sub(" ", CORD_CAME_OFF.sub(" ", text))
-    words = [word.removesuffix("'s") for word in re.findall(r"[^\W_]+(?:['-][^\W_]+)*", rest.casefold())]
-    known = CORD_PLAIN_WORDS | recap_names(child_names)
-    return " cord came away " if all(word in known for word in words) else text
+@lru_cache(maxsize=64)
+def cord_message(names):
+    owners = "|".join(["the", "her", "his", "your", "(?:my |our |the )?baby's", "(?:my|our) (?:daughter|son|newborn)'s",
+                       *(rf"{re.escape(name)}'s" for name in sorted(names))])
+    return re.compile(rf"{CORD_LEAD}{CORD_ASKED}(?:(?:{owners}) )?{CORD_NOUN}{CORD_FILLER} (?:fell|fall|falls|fallen|falling) off"
+                      rf"{CORD_WHEN} ?[?.]?", re.I)
+
+
+def plain_cord(message, child_names=()):
+    """Whether the whole message only says, or asks if or when, the cord stump fell off."""
+    text = " ".join(message.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'").split())
+    return len(text) <= 160 and bool(re.search(r"\b(?:cord|stump|belly|navel)", text, re.I)) and bool(
+        cord_message(frozenset(recap_names(child_names))).fullmatch(text))
 
 
 def question_routes(text, child_names):
@@ -1271,7 +1279,6 @@ def question_routes(text, child_names):
     """
     # These explicit bowel phrases do not describe whole-body immobility or breathing.
     text = re.sub(r"\bnot moving (?:her |his |their |my )?bowels?\b", "bowel concern", text, flags=re.I)
-    text = without_cord_words(text, child_names)
     if not re.search(r"\bbreath\w*\b", text, re.I):
         text = re.sub(r"\bgrunting (?:while|when) (?:pooping|passing stool|having a bowel movement)\b", "bowel concern", text, flags=re.I)
     clauses = [clause for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause]

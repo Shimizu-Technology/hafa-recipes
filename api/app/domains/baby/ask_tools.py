@@ -159,15 +159,16 @@ JOURNAL_QUESTION = re.compile(
 # Not "When is it safe to ..." or "Can babies have water yet?", which ask about babies in general.
 HAPPENED = re.compile(
     r"^\W*(?:(?:hi|hey|ok(?:ay)?|so|and|but|um+|also|wait|please|do you know (?:if|when)|can you (?:tell me|check) (?:if|when))\W+){0,3}"
-    r"(?:(?:did|has|have|had|hasn't|haven't|didn't|when (?:did|was|were|has|have|had)|what (?:day|date|time) (?:did|was|were))\b"
-    r"|(?:is|are|isn't|was) [^.?!\n]{0,80}\byet\b)",
+    r"(?:(?:did|has|have|had|hasn't|haven't|didn't|when (?:did|was|were|has|have|had)|"
+    r"(?:what|where|who|how|what (?:day|date|time)) (?:did|was|were))\b"
+    r"|(?:is|are|isn't|was) [^.?!\n]{0,80}\b(?:yet|still)\b)",
     re.I,
 )
 # Her baby, by a pronoun, "your" said to the baby, or the cord every newborn has. Never babies in general.
 ABOUT_BABY = re.compile(r"\b(?:she|he|she's|he's|her|hers|him|his|(?:my|our|the) (?:baby|daughter|son)(?:'s)?)\b", re.I)
-ABOUT_US = re.compile(r"\b(?:i|i've|my|we|we've|us|our|your|umbilical|cord|stump|belly button)\b", re.I)
-# Saved reading without its own word: "my saved sleep plan", "Did I save anything about swaddling?".
-SAVED_WORDS = re.compile(r"\b(?:sav(?:e|es|ed|ing)|librar(?:y|ies)|bookmark\w*|sources?|collections?|imported)\b", re.I)
+ABOUT_US = re.compile(r"\b(?:i|i've|my|we|we've|us|our|your|first|doctor|pediatrician|umbilical|cord|stump|belly[- ]button)\b", re.I)
+# Saved reading without its own word: "my saved sleep plan", "Did my tea recipe mention mint?".
+SAVED_WORDS = re.compile(r"\b(?:sav(?:e|es|ed|ing)|librar(?:y|ies)|bookmark\w*|sources?|collections?|imported|plans?|recipes?|guides?|books?|tips?)\b", re.I)
 # A day's own question is answered by that day's log. "When did" and "happen" alone ask about any day.
 DAY_QUESTION = re.compile(r"\b(?:log|logs|logged|how (?:many|much|often)|today|tonight|yesterday|last night|overnight|this (?:morning|"
                           r"afternoon|evening)|last time|going on|lately|recently)\b", re.I)
@@ -302,19 +303,20 @@ def general_reads(question, child_names, permissions):
 
 
 def written_reads(question, child_names, permissions, *, opened=False):
-    """A question about her family may search what she wrote down, by words: the journal, and the notes on care logs.
+    """Whether, when or how something happened to her family may be in what she wrote down: the journal, and log notes.
 
     A moment is saved wherever was handy, often as a titled photo in the journal, so "Has her cord fallen off?" can't be
     left to name the right place. It's still her own words that allow it, and never a question about saved reading. With
-    an entry ``opened``, "Did I already do this?" is about that entry, so only naming the baby reaches further.
+    an entry ``opened``, "Did she say when it happens?" is about that entry, so only the baby's name reaches further.
     """
     text = (question or "").replace("\u2019", "'")
     if not text or SAVED_CONTENT.search(text) or SAVED_WORDS.search(text):
         return set()
+    if not HAPPENED.search(text):
+        return set()
     names = [part for name in child_names for part in name.split() if len(part) > 1]
-    about = ABOUT_BABY.search(text) or any(re.search(rf"\b{re.escape(name)}\b", text) for name in names) or (
-        not opened and HAPPENED.search(text) and ABOUT_US.search(text))
-    if not about:
+    if not any(re.search(rf"\b{re.escape(name)}\b", text, re.I) for name in names) and (
+            opened or not (ABOUT_BABY.search(text) or ABOUT_US.search(text))):
         return set()
     # Naming the journal means the journal, as it always has.
     return {"journal"} if "logs" in permissions or NOT_LOG_NOTES.search(text) else {"journal", "log_notes"}

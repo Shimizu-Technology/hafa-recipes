@@ -102,7 +102,7 @@ class WorldTools:
         )
 
         permissions = permissions_for(self.question)
-        permissions |= written_reads(self.question, [child["name"] for child in self.actor.get("children", ())], permissions)
+        permissions |= written_reads(self.question, self.child_names, permissions)
         if self.forced_tools is None:
             self.forced_tools = first_tools(self.question, permissions)
         return tool_fields(may_use_tools, self.forced_tools, permissions)
