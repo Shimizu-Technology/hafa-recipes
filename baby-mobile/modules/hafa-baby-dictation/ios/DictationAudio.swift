@@ -323,32 +323,37 @@ final class DictationAudio: DictationRecorderEvents, @unchecked Sendable {
   func state() -> String { stateLock.withLock { snapshot.rawValue } }
 
   /// Deletes every part not named, on the queue that creates parts, and never one a recording or an upload holds.
-  func sweep(keep: Set<String>) async {
-    await onQueue { self.folder.sweep(keep: keep.union(self.recorder.held)) }
+  /// Throws `DictationFolder.RemoveError.failed` if something that should have gone is still there.
+  func sweep(keep: Set<String>) async throws {
+    try await onQueue { try self.folder.sweep(keep: keep.union(self.recorder.held)) }
   }
-  func remove(_ names: [String]) async {
-    await onQueue { self.folder.remove(names) }
+  func remove(_ names: [String]) async throws {
+    try await onQueue { try self.folder.remove(names) }
   }
   /**
    Sign-out and erase: the recording stops and goes, every upload is cancelled (those still writing their body too), and
    the folder goes, all in one turn of the queue, so a start or a roll can't slip in between and leave a file behind.
    */
-  func wipe() async {
+  func wipe() async throws {
     let task = tasks.begin("Håfa Baby sign-out")
-    await onQueue {
+    defer { tasks.end(task) }
+    try await onQueue {
       self.recorder.discard()
       self.uploader.cancelAll()
-      self.folder.wipe()
-      self.settle()
+      defer { self.settle() }
+      try self.folder.wipe()
     }
-    tasks.end(task)
   }
 
-  private func onQueue(_ work: @escaping () -> Void) async {
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+  private func onQueue(_ work: @escaping () throws -> Void) async throws {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       queue.async {
-        work()
-        continuation.resume()
+        do {
+          try work()
+          continuation.resume()
+        } catch {
+          continuation.resume(throwing: error)
+        }
       }
     }
   }

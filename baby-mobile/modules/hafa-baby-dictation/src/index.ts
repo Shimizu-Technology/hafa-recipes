@@ -40,6 +40,10 @@ export interface DictationModule {
   pause(): Promise<DictationPartInfo[]>;
   stop(): Promise<DictationPartInfo[]>;
   discard(): Promise<void>;
+  /**
+   * `remove`, `sweep` and `wipe` try every file, and reject with `unavailable` if the disk wouldn't delete one that
+   * should have gone (one already gone is fine): the caller keeps it owed, or leaves it to the next sweep.
+   */
   remove(names: string[]): Promise<void>;
   sweep(keep: string[]): Promise<void>;
   wipe(): Promise<void>;

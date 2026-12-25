@@ -174,6 +174,25 @@ it("ignores New chat while an answer is on its way", async () => {
   expect(result.messages.map((m) => m.content)).toEqual(["In flight", "Answer"]);
 });
 
+it("stays in the chat she was in when an urgent reply comes back that the server couldn't keep (no conversation id)", async () => {
+  const account = setup();
+  account.api.chat.mockResolvedValueOnce({ conversation_id: "history", message: "Answer", citations: [] })
+    .mockResolvedValueOnce({ conversation_id: null, message: "Call your doctor now.", citations: [] } as never);
+  await mount();
+  await question("Juniper has a rash"); await act(async () => result.send());
+  expect(result.conversation).toBe("history");
+  await question("Now she has a fever"); await act(async () => result.send());
+  expect(result.conversation).toBe("history");
+  expect(result.messages.map((message) => message.content)).toEqual(["Juniper has a rash", "Answer", "Now she has a fever", "Call your doctor now."]);
+  // Her next question goes on in the same chat.
+  await question("What should I watch for?"); await act(async () => result.send());
+  expect(account.api.chat.mock.calls[2][0]).toMatchObject({ conversation_id: "history", message: "What should I watch for?" });
+  // A brand-new chat with nothing to keep the reply in stays new.
+  await act(async () => result.startNew());
+  account.api.chat.mockResolvedValueOnce({ conversation_id: null, message: "Call your doctor now.", citations: [] } as never);
+  await question("Juniper isn't breathing right"); await act(async () => result.send());
+  expect(result.conversation).toBeUndefined();
+});
 it("restores scope/record/child metadata before a history follow-up, matching the real API context contract", async () => {
   const account = setup(), context: AskContext = { scope: "care", record_id: null, child_id: "other-child" };
   account.api.conversation.mockResolvedValue(conversation(context));

@@ -4,7 +4,7 @@ import Foundation
 /// The JavaScript side of DictationAudio. Errors carry a code JavaScript can act on: busy, disk_full, start_failed,
 /// cancelled, timeout, unreadable, network, refused (an address this build won't send to, an upload id used before, or
 /// a name the index doesn't give out: trying again can't help), unavailable (the index can't be read or written now,
-/// as before the phone's first unlock: try again later, and take nothing as gone).
+/// as before the phone's first unlock, or a file the disk wouldn't delete: try again later, and take nothing as gone).
 public final class HafaBabyDictationModule: Module {
   public func definition() -> ModuleDefinition {
     Name("HafaBabyDictation")
@@ -27,11 +27,19 @@ public final class HafaBabyDictationModule: Module {
     AsyncFunction("stop") { () async -> [[String: Any]] in await DictationAudio.shared.stop() }
     AsyncFunction("discard") { () async in await DictationAudio.shared.discard() }
 
-    AsyncFunction("remove") { (names: [String]) async in await DictationAudio.shared.remove(names) }
+    /// Each of these rejects with `unavailable` when the disk wouldn't delete something it should have, so the app keeps
+    /// it owed or leaves it to the next sweep: a file is never left behind without the app hearing of it.
+    AsyncFunction("remove") { (names: [String]) async throws in
+      do { try await DictationAudio.shared.remove(names) } catch { throw Self.coded(error) }
+    }
     /// Deletes every part not named, leaving alone whatever a recording or an upload holds right now.
-    AsyncFunction("sweep") { (keep: [String]) async in await DictationAudio.shared.sweep(keep: Set(keep)) }
+    AsyncFunction("sweep") { (keep: [String]) async throws in
+      do { try await DictationAudio.shared.sweep(keep: Set(keep)) } catch { throw Self.coded(error) }
+    }
     /// Sign-out and erase: the recording stops, uploads are cancelled, and the folder goes.
-    AsyncFunction("wipe") { () async in await DictationAudio.shared.wipe() }
+    AsyncFunction("wipe") { () async throws in
+      do { try await DictationAudio.shared.wipe() } catch { throw Self.coded(error) }
+    }
 
     /// The saved sessions' index (DictationFolder.index): readable and writable after the first unlock, like the parts.
     AsyncFunction("indexList") { () throws -> [String] in
@@ -76,6 +84,7 @@ public final class HafaBabyDictationModule: Module {
     case DictationUploadError.refused: code = "refused"
     case DictationFolder.IndexError.unavailable: code = "unavailable"
     case DictationFolder.IndexError.invalidName: code = "refused"
+    case DictationFolder.RemoveError.failed: code = "unavailable"
     default: code = "start_failed"
     }
     return Exception(name: "DictationError", description: code, code: code)

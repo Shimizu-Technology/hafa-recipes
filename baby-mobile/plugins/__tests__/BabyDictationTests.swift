@@ -535,17 +535,57 @@ func cases() async throws {
       body = rig.folder.uploads.appendingPathComponent("a.body"), sending = rig.folder.uploads.appendingPathComponent("b.body")
     for url in [keep, stray, uploading, body, sending] { FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8)) }
     rig.folder.reserve([uploading.lastPathComponent, "b.body"])
-    rig.folder.sweep(keep: [keep.lastPathComponent])
+    try rig.folder.sweep(keep: [keep.lastPathComponent])
     try require(rig.onDisk == [keep.lastPathComponent, uploading.lastPathComponent].sorted(), "Sweep kept a stray, or took a kept or uploading part")
     try require(!FileManager.default.fileExists(atPath: body.path) && FileManager.default.fileExists(atPath: sending.path), "Sweep got the upload bodies wrong")
-    rig.folder.remove([uploading.lastPathComponent])
+    try rig.folder.remove([uploading.lastPathComponent])
     try require(FileManager.default.fileExists(atPath: uploading.path), "Remove took a part an upload holds")
     rig.folder.release([uploading.lastPathComponent, "b.body"])
-    rig.folder.sweep(keep: [keep.lastPathComponent])
+    try rig.folder.sweep(keep: [keep.lastPathComponent])
     try require(rig.onDisk == [keep.lastPathComponent], "A released part was still held")
+    // A part that's gone already is fine to remove, and so is a folder already wiped.
+    try rig.folder.remove([rig.folder.newPart(session: testSession).lastPathComponent])
+    // A delete the disk refuses says so, never quietly: here a folder this host can't write to. Every file is still
+    // tried, the part stays on disk, and the next sweep that can takes it.
+    if getuid() != 0 {
+      let stuck = rig.folder.newPart(session: testSession), stuckBody = rig.folder.uploads.appendingPathComponent("c.body")
+      for url in [stuck, stuckBody] { FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8)) }
+      // A recording under way, whose own discard will be refused below.
+      try rig.recorder.start(session: testSession)
+      rig.talk(1)
+      try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: rig.root.path)
+      defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rig.root.path) }
+      do { try rig.folder.remove([stuck.lastPathComponent]); throw TestFailure("A refused remove said it was done") } catch DictationFolder.RemoveError.failed {}
+      do { try rig.folder.sweep(keep: [keep.lastPathComponent]); throw TestFailure("A refused sweep said it was done") } catch DictationFolder.RemoveError.failed {}
+      try require(FileManager.default.fileExists(atPath: stuck.path), "A refused delete took the part anyway")
+      try require(!FileManager.default.fileExists(atPath: stuckBody.path), "A refused delete stopped the sweep before the upload bodies")
+      // Its discard, refused too: what it couldn't delete is held by nothing, so the next sweep takes it.
+      let recorded = rig.recorder.held
+      rig.recorder.discard()
+      try require(!recorded.isEmpty && recorded.isSubset(of: Set(rig.onDisk)), "The refused discard took its file anyway")
+      try require(rig.recorder.held.isEmpty && rig.recorder.state == .idle, "A refused discard kept holding its files")
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rig.root.path)
+      try rig.folder.sweep(keep: [keep.lastPathComponent])
+      try require(rig.onDisk == [keep.lastPathComponent], "The next sweep left a part the disk had refused")
+      // A wipe the disk refuses says so too, and the next one finishes it.
+      let body = rig.folder.uploads.appendingPathComponent("d.body")
+      let index = rig.root.appendingPathComponent("sessions")
+      try FileManager.default.createDirectory(at: index, withIntermediateDirectories: true)
+      let first = rig.root.appendingPathComponent("a.m4a"), last = rig.root.appendingPathComponent("zz.m4a")
+      for url in [body, first, last, index.appendingPathComponent("s.json")] { FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8)) }
+      try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: rig.folder.uploads.path)
+      do { try rig.folder.wipe(); throw TestFailure("A refused wipe said it was done") } catch DictationFolder.RemoveError.failed {}
+      try require(FileManager.default.fileExists(atPath: body.path), "A refused wipe took the file anyway")
+      try require(![first, last, index].contains { FileManager.default.fileExists(atPath: $0.path) }, "One refused file kept the others from being wiped")
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rig.folder.uploads.path)
+      try rig.folder.wipe()
+      try require(!FileManager.default.fileExists(atPath: rig.root.path), "The next wipe left the folder")
+      try rig.folder.wipe()
+      try rig.folder.prepare()
+    }
     let values = try rig.root.resourceValues(forKeys: [.isExcludedFromBackupKey])
     try require(values.isExcludedFromBackup == true, "The folder isn't excluded from backup")
-    rig.folder.wipe()
+    try rig.folder.wipe()
     try require(!FileManager.default.fileExists(atPath: rig.root.path), "Wipe left the folder")
   }
 
@@ -566,7 +606,7 @@ func cases() async throws {
     // A sweep of the parts leaves the index alone; a remove of one, or of a file that's gone, is fine.
     let part = folder.newPart(session: testSession)
     FileManager.default.createFile(atPath: part.path, contents: Data("x".utf8))
-    folder.sweep(keep: [])
+    try folder.sweep(keep: [])
     try require(try folder.listIndex().count == 2 && !FileManager.default.fileExists(atPath: part.path), "A sweep took the index, or kept a stray part")
     try folder.removeIndex("s2.json")
     try folder.removeIndex("s2.json")
@@ -590,7 +630,7 @@ func cases() async throws {
     try folder.clearIndex()
     try require(try folder.listIndex() == [], "Clear left the index")
     try folder.writeIndex("s6.json", "x")
-    folder.wipe()
+    try folder.wipe()
     try require(try folder.listIndex() == [] && !FileManager.default.fileExists(atPath: folder.index.path), "Wipe left the index")
   }
 
@@ -668,7 +708,7 @@ func cases() async throws {
     let swept = Task { try await uploader.upload(id: "u7", to: URL(string: "https://api.example/x")!, part: part, fields: [], headers: [:], timeout: 30) { _, _ in } }
     let seenSweep = StubServer.seen.count
     for _ in 0..<100 where StubServer.seen.count == seenSweep { try await Task.sleep(nanoseconds: 20_000_000) }
-    rig.folder.sweep(keep: [])
+    try rig.folder.sweep(keep: [])
     let bodies = (try? FileManager.default.contentsOfDirectory(atPath: rig.folder.uploads.path)) ?? []
     try require(FileManager.default.fileExists(atPath: part.path) && bodies.count == 1, "A sweep took an upload's part or body")
     uploader.cancelAll()
@@ -724,7 +764,7 @@ func cases() async throws {
     let part = rig.folder.newPart(session: testSession)
     try Data("audio".utf8).write(to: part)
     rig.folder.reserve([part.lastPathComponent])
-    rig.folder.wipe()
+    try rig.folder.wipe()
     try require(!FileManager.default.fileExists(atPath: rig.root.path), "Wipe spared a reserved part")
     let uploader = DictationUploader(folder: rig.folder, protocols: [StubServer.self])
     do {

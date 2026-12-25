@@ -244,7 +244,7 @@ final class DictationRecorder {
       parts.append(kept)
       return kept
     }
-    folder.remove([part.name])
+    letGo([part.name])
     if part.seconds > 0 { events?.lost(seconds: part.seconds) }
     return nil
   }
@@ -253,7 +253,15 @@ final class DictationRecorder {
     guard let part = open else { return }
     open = nil
     _ = part.file.close()
-    folder.remove([part.name])
+    letGo([part.name])
+  }
+
+  /**
+   Files this recording no longer holds. One the disk won't delete now is in no part list and held by nothing, so the
+   app's next sweep (at launch and each time it's in front) takes it, and says so if it can't either.
+   */
+  private func letGo(_ names: [String]) {
+    do { try folder.remove(names) } catch { return }
   }
 
   /// One buffer into the open part. False when the file refused it.
@@ -315,7 +323,7 @@ final class DictationRecorder {
   func discard() {
     if state == .recording { generation += 1; _ = input.stop() }
     scrapOpen()
-    folder.remove(parts.map(\.name))
+    letGo(parts.map(\.name))
     parts = []
     seconds = 0
     state = .idle
@@ -585,29 +593,64 @@ final class DictationFolder {
   }
   var inUse: Set<String> { locked { Set(reserved.keys) } }
 
-  func remove(_ names: [String]) {
-    locked {
+  /**
+   A delete the disk refused: what it was taking may still be there. The caller hears it (the app keeps it owed, or
+   leaves it to the next sweep, which takes every part no one names), so nothing is left behind silently.
+   */
+  enum RemoveError: Error, Equatable { case failed }
+  /// False only if it's still there: one that's gone already is gone.
+  private func delete(_ url: URL) -> Bool {
+    do { try FileManager.default.removeItem(at: url); return true } catch { return Self.isMissing(error) }
+  }
+  /// The folder's entries. No folder means none; one that can't be listed throws, so it's never taken as empty.
+  private func entries(_ folder: URL) throws -> [URL] {
+    do { return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) } catch {
+      if Self.isMissing(error) { return [] }
+      throw RemoveError.failed
+    }
+  }
+
+  /// Each named part goes, unless an upload holds it. Every one is tried; if any is still there, this throws.
+  func remove(_ names: [String]) throws {
+    try locked {
+      var failed = false
       for name in names where reserved[name] == nil {
-        if let url = url(named: name) { try? FileManager.default.removeItem(at: url) }
+        if let url = url(named: name), !delete(url) { failed = true }
       }
+      if failed { throw RemoveError.failed }
     }
   }
 
-  /// Every part not named in `keep`, and every upload body, goes: but never one an upload has reserved.
-  func sweep(keep: Set<String>) {
-    locked {
-      let files = FileManager.default, keep = keep.union(reserved.keys)
-      for url in (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where !["uploads", "sessions"].contains(url.lastPathComponent) {
-        if !keep.contains(url.lastPathComponent) { try? files.removeItem(at: url) }
+  /**
+   Every part not named in `keep`, and every upload body, goes: but never one an upload has reserved. Everything is
+   tried; if anything that should have gone is still there, or a folder can't be listed, this throws.
+   */
+  func sweep(keep: Set<String>) throws {
+    try locked {
+      let keep = keep.union(reserved.keys)
+      var failed = false
+      for folder in [root, uploads] {
+        do {
+          for url in try entries(folder) where !["uploads", "sessions"].contains(url.lastPathComponent) {
+            if !keep.contains(url.lastPathComponent) && !delete(url) { failed = true }
+          }
+        } catch { failed = true }
       }
-      for url in (try? files.contentsOfDirectory(at: uploads, includingPropertiesForKeys: nil)) ?? [] {
-        if !keep.contains(url.lastPathComponent) { try? files.removeItem(at: url) }
-      }
+      if failed { throw RemoveError.failed }
     }
   }
 
-  /// Sign-out: everything, the index included, reserved or not. The caller has cancelled every upload first.
-  func wipe() { locked { try? FileManager.default.removeItem(at: root) } }
+  /// Sign-out: everything, the index included, reserved or not. The caller has cancelled every upload first. A folder
+  /// that's gone already is fine. One refused file doesn't keep the rest: every other one still goes, then this throws.
+  func wipe() throws {
+    try locked {
+      if delete(root) { return }
+      for folder in [root.appendingPathComponent("sessions"), uploads, root] {
+        for url in (try? entries(folder)) ?? [] { _ = delete(url) }
+      }
+      if !delete(root) { throw RemoveError.failed }
+    }
+  }
 }
 
 // MARK: - Upload
