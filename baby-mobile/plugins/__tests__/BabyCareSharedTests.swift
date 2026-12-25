@@ -523,6 +523,28 @@ struct BabyCareSharedTests {
     }
 
     do {
+      // An older build stored plain HTTP: nothing is sent, the app is told to reconnect, and configuring again sends the queued tap.
+      let (root, store) = try fixture("stored-http")
+      let tap = try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
+      let file = root.appendingPathComponent(BabyCareShared.stateFile)
+      let base = try store.state().session!.apiBaseUrl
+      try check(!BabyCareStore.needsReconnect(try store.state()), "HTTPS needs nothing")
+      let stored = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\\/", with: "/")
+      try stored.replacingOccurrences(of: base, with: "http://192.168.1.20:8000").write(to: file, atomically: true, encoding: .utf8)
+      let old = try store.state()
+      try check(old.session?.apiBaseUrl == "http://192.168.1.20:8000" && !old.requiresReconnect, "the older build's session")
+      try check(BabyCareStore.needsReconnect(old), "a release build needs a new session")
+      try check(!BabyCareStore.needsReconnect(old, development: true), "a development build doesn't")
+      let blocked = await BabyCareSyncClient(store: store, transport: fakeServer(root)).flushPending()
+      try check(blocked.sent == 0 && blocked.reconnect && serverLog(root).isEmpty, "nothing goes over plain HTTP")
+      try check(try store.pending().map(\.id) == [tap.id], "the tap waits")
+      try store.configure(token: "hfbc_v1.two.secret", apiBaseURL: base, snapshot: snapshotJSON(), owner: owner, installation: installation)
+      try check(!BabyCareStore.needsReconnect(try store.state()), "reconnected")
+      let sent = await BabyCareSyncClient(store: store, transport: fakeServer(root), now: later).flushPending()
+      try check(sent.sent == 1 && (try store.pending()).isEmpty, "and the tap is sent")
+    }
+
+    do {
       // Crash after the claim is persisted, before the request: nothing reached the server, and it goes once the claim lapses.
       let (root, store) = try fixture("crash-claim")
       try runAndWait("enqueue", root, ["1"])

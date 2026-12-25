@@ -21,7 +21,7 @@ const APIS = {
   // Objective-C's names carry a prefix: NSFileCreationDate, NSURLContentModificationDateKey, NSURLVolumeTotalCapacityKey,
   // NSFileSystemFreeSize.
   FileTimestamp: /\b(?:NS(?:File|URL))?(?:file)?(?:creation|modification|contentModification)Date(?:Key)?\b|\b[fl]?stat(?:at)?\(|\bf?getattrlist(?:at|bulk)?\(/i,
-  DiskSpace: /\b(?:NSURL)?[vV]olume(?:Available|Total)Capacity|\b(?:NSFile)?[sS]ystem(?:Free)?Size\b|\bf?statv?fs\(/,
+  DiskSpace: /\b(?:NSURL)?[vV]olume(?:Available|Total)Capacity|\b(?:NSFileS|s)ystem(?:Free)?Size\b|\bf?statv?fs\(/,
   SystemBootTime: /\bsystemUptime\b|\bmach_absolute_time\b/,
   ActiveKeyboards: /\bactiveInputModes\b/,
 };
@@ -45,6 +45,7 @@ it("finds each kind of API by the names it goes by", () => {
     ["[UITextInputMode activeInputModes]", "ActiveKeyboards"]])
     expect(used(source), source).toEqual([PREFIX + api]);
   expect(used("let status = state(at: 1)")).toEqual([]);
+  expect(used("struct SystemSize {}")).toEqual([]);
 });
 
 it("declares Apple's reason for every such API the app's own native code calls", async () => {

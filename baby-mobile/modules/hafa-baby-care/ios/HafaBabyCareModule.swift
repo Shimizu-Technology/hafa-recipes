@@ -28,7 +28,7 @@ public final class HafaBabyCareModule: Module {
       let (state, hasToken) = try BabyCareStore.shared.status()
       var result: [String: Any] = [
         "has_token": hasToken,
-        "requires_reconnect": state.requiresReconnect,
+        "requires_reconnect": BabyCareStore.needsReconnect(state),
         "has_snapshot": state.snapshot != nil,
       ]
       if let identity = state.session?.identity {

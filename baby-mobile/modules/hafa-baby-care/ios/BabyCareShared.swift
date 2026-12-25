@@ -956,6 +956,14 @@ final class BabyCareStore: @unchecked Sendable {
     return scheme == "https" || (development && scheme == "http" && isLocalDevelopmentHost(host))
   }
 
+  /// Whether the app must issue a new token: the API refused this one, or an older build stored a base nothing is sent to
+  /// now. Configuring again for the same account and installation keeps the queued taps.
+  static func needsReconnect(_ state: BabyCareState, development: Bool = developmentBuild) -> Bool {
+    if state.requiresReconnect { return true }
+    guard let base = state.session?.apiBaseUrl else { return false }
+    return !(URL(string: base).map { allowedBaseURL($0, development: development) } ?? false)
+  }
+
   /// localhost, `name.local`, or a private IPv4 address written as exactly four numbers from 0 to 255, none with a leading zero.
   static func isLocalDevelopmentHost(_ host: String) -> Bool {
     let host = host.lowercased()
