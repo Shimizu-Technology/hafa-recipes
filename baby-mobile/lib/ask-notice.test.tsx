@@ -5,7 +5,7 @@ vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
 const scope = vi.hoisted(() => ({ push: vi.fn(), open: vi.fn(async (_url: string) => undefined), fontScale: 1,
   baby: { state: { bootstrap: { ai_available: false, children: [], profile: { ai_consent: false } } }, records: [], commit: vi.fn(async () => undefined), sync: vi.fn() },
-  chat: { question: "", messages: [] as { role: string; content: string; help?: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "" },
+  chat: { question: "", messages: [] as { role: string; content: string; help?: string; rich_message?: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "" },
 }));
 vi.mock("react-native", () => ({
   ActivityIndicator: "ActivityIndicator", Linking: { openURL: scope.open }, Text: "Text", TextInput: "TextInput", View: "View",
@@ -31,6 +31,7 @@ vi.mock("@/components/ui", () => ({
   useToast: () => vi.fn(), fonts: { semibold: "semibold" }, radii: { notice: 20 }, useColors: () => ({ tile: "tile", accentText: "clay", muted: "muted" }),
 }));
 import AskScreen, { AiNotice, AskUpdateNotice, CantAnswer } from "../components/ask-screen";
+import published from "./ask-layout-replies.json";
 
 let renderer: ReactTestRenderer | undefined;
 const copy = () => renderer!.root.findAll((n) => (n.type as unknown) === "Copy").map((n) => n.props.children);
@@ -100,6 +101,22 @@ it("keeps the actual urgent answer and Help free of status and disclosure at lar
   expect(call).toHaveLength(1);
   await act(async () => call[0].props.onPress());
   expect(scope.open).toHaveBeenCalledWith("tel:911");
+});
+
+it("keeps Open Help above a listed day whose answer couldn't tell, with the hint before the caveat", async () => {
+  // As the API publishes it (api/tests/test_baby_ask_layout.py, "notice_cant_tell" in ask-layout-replies.json).
+  const reply = published.replies.find((item) => item.name === "notice_cant_tell")!.rich;
+  const plain = reply.replace(/- \*\*([^*]+)\*\*:/g, "$1:").replace(/\n- /g, "\n");
+  scope.chat.messages = [{ role: "user", content: "How did yesterday go? Did she eat less than the day before?" },
+    { role: "assistant", content: plain, rich_message: reply, help: "cant_answer" }];
+  await act(async () => { renderer = create(<AskScreen />); });
+  const answer = renderer!.root.findByType("AnswerText" as never);
+  expect(answer.props.richText).toMatch(/\n\nIf this might be urgent, open Help or call 911\.\n\nThis only reflects what’s logged in the app\.$/);
+  expect(answer.props.richText).toContain("- **Feeds**: ");
+  const help = renderer!.root.findAll((n) => (n.type as unknown) === "Button" && n.props.title === "Open Help");
+  expect(help).toHaveLength(1);
+  await act(async () => help[0].props.onPress());
+  expect(scope.push).toHaveBeenCalledWith("/help");
 });
 
 it("uses short status wording at largest text before a question", async () => {

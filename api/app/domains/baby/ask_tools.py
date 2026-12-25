@@ -1,6 +1,9 @@
 """What Ask's model may read. Read-only, argument-checked, and scoped on the server for every round."""
 
+import asyncio
+import copy
 import json
+import logging
 import re
 from datetime import date, timedelta
 from typing import Literal, NamedTuple
@@ -10,7 +13,7 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import func, or_, select
 
-from app.domains.baby import ask_records, ask_timing
+from app.domains.baby import ask_layout, ask_records, ask_timing
 from app.domains.baby.ask_care import feed_details, latest_care, milestones, observe, range_totals
 from app.domains.baby.ask_child import (
     CATEGORY_LIMIT,
@@ -60,6 +63,9 @@ from app.domains.baby.stats import (
     rolling_24h,
 )
 
+logger = logging.getLogger(__name__)
+TODAY_READ_SECONDS = 5  # The answer is written; the lines aren't worth a long wait.
+
 NOT_AVAILABLE = "not_available_for_this_question"
 NOT_THIS_CHILD = "only_the_chosen_child"
 MAX_CALLS_PER_ROUND = 8
@@ -104,6 +110,12 @@ GENERAL_QUESTION = re.compile(
     r"overview|everything|lately|recent\w*|how(?:'s| is| was| has| have))\b",
     re.I,
 )
+# A recap of her own night or last hours, and nothing else: "Summarize the last 24 hours.", "How did she do last night?".
+# Not "How did I feel last night?", "Tell me about overnight swaddling" or "Tell me about the last 24 hours of labor".
+RECAP = re.compile(r"\s*(?i:(?:please )?(?:how did|how was|what happened|summari[sz]e|recap|tell me about))"
+                   r"(?: (?:(?i:her|his|she|he|the baby)|(?!I\b)[A-Z][\w.'-]*(?= do\b))(?i: do)?)?"
+                   r" (?i:last night|overnight|the night|(?:the )?(?:last|past) (?:[0-9]+|twenty-four) hours)"
+                   r"(?i: (?:go|going|for her|for him))?[\s?.!]*")
 # A milestone question reads saved milestones and nothing else: not the day's logs, totals or medicine.
 MILESTONE_QUESTION = re.compile(
     r"\b(milestone\w*|firsts|first (?:words?|steps?|tooth|smile|laugh)|crawl\w*|roll(?:ed|ing)? over|"
@@ -152,7 +164,8 @@ TOOL_GUIDE = (
     "if one is marked partial and the question needs more of it, read it with open_entry. A tool returning an error "
     "field could not read that: say you couldn't check it, never that nothing was logged, and never guess. "
     "Never count entries yourself. Any total comes from care_stats or day_log's totals, which the app computes and "
-    "the Stats screen also shows. For 'this week' or 'the past week' use range 7d, which is what Stats calls a week, "
+    "the Stats screen also shows. For one calendar day use day_log, which also has every note logged that day; "
+    "care_stats is for 24h and for several days. For 'this week' or 'the past week' use range 7d, which is what Stats calls a week, "
     "and say which dates it covers. Report totals as what was logged. Today so far is partial. "
     "Spit-ups and vomits are counted apart in spit_ups and never taken off what was fed. "
     "Care logs keep their own notes: for anything written on a log, such as a formula or brand, a medicine, how a "
@@ -235,7 +248,8 @@ def permissions_for(question):
         explicit_log = any(word.lower() not in {"growth", "weight", "appointment", "appointments", "visit", "visits",
                                                 "doctor", "given", "gave", "due", "schedule"}
                            for word in LOG_QUESTION.findall(text))
-    general = GENERAL_QUESTION.search(text) and not milestone and not topics and not SAVED_CONTENT.search(text)
+    recap = RECAP.fullmatch(text)
+    general = (GENERAL_QUESTION.search(text) or recap) and not milestone and not topics and not SAVED_CONTENT.search(text)
     logs = bool(personal or explicit_log or general)
     return {
         "saved",
@@ -416,7 +430,7 @@ class AskTools:
 
     def __init__(self, *, user_id, client, personal_space_id, family, generation, zone, tracked, child_id=None,
                  check=None, provider=None, question="", focus_id=None, history=(), child_names=(), focus=UNSCOPED,
-                 permissions=None):
+                 permissions=None, layout_names=()):
         self.user_id, self.client, self.personal_space_id = user_id, client, personal_space_id
         # Settled from her request before the first round. Nothing the model or a stored entry says can change it.
         self.focus = focus
@@ -424,6 +438,9 @@ class AskTools:
         self.child_id, self.check = child_id, check
         self.question, self.focus_id = question, focus_id
         self.child_names = tuple(child_names)
+        # Every child this reader may see, only for the layout's check that no other child is named. Never offered to
+        # a tool, the prompt or general_reads.
+        self.layout_names = tuple(layout_names)
         self.permissions = permissions_for(question) if permissions is None else set(permissions)
         self.permissions.update(general_reads(question, self.child_names, self.permissions))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
@@ -457,6 +474,44 @@ class AskTools:
                 space_id=self.personal_space_id if self.family else None, generation=self.generation,
             )
         return chat_scopes(access)[0] if access.enabled else self.user_id
+
+    async def read_named_today(self, summary_day):
+        """Today, when the model named it from context_pack alone: read as day_log reads it, for the app's lines only.
+        The same permission, child and counts as the tool, and nothing of it reaches the model or its citations."""
+        from app.db.database import AsyncSessionLocal
+        from app.domains.baby.provider import ContextChanged
+
+        today = now().astimezone(self.zone).date().isoformat()
+        if summary_day != today or any(read["date"] == today for read in getattr(self, "days", ())):
+            return
+        kept = {name: dict(getattr(self, name)) for name in ("citable", "displays", "logged", "notes", "feeding_details")}
+        texts, days = list(self.read_texts), list(getattr(self, "days", ()))
+        children = set(getattr(self, "read_children", set()))
+        tracked = copy.deepcopy(self.tracked)  # The save-time check reads it: a read thrown away leaves no trace there.
+        access_changed = succeeded = False
+        try:
+            async with asyncio.timeout(TODAY_READ_SECONDS), AsyncSessionLocal() as db:
+                try:
+                    owner = await self.scope(db)
+                except (HTTPException, ContextChanged):
+                    access_changed = True  # Consent or access changed while answering: discarded, as the gate does.
+                    raise
+                result = await self.call(db, owner, {"name": "day_log", "arguments": json.dumps({"date": today, "child_id": None})})
+            # A refusal comes back as {"error": ...}, and a cut-off day remembers none: neither is a read of today.
+            succeeded = not (isinstance(result, dict) and "error" in result) and len(getattr(self, "days", ())) > len(days)
+        except Exception as failure:  # A failed read leaves the model's answer, without the lines.
+            if access_changed:
+                raise
+            logger.warning("baby_ask_today_read_failed", extra={"error": type(failure).__name__})
+        finally:
+            if not succeeded:  # Failed, refused or cancelled: the read leaves no trace.
+                self.days, self.read_children = days, children
+                if tracked is not None:
+                    self.tracked.clear()
+                    self.tracked.update(tracked)
+            for name, value in kept.items():
+                setattr(self, name, value)
+            self.read_texts = texts
 
     async def call(self, db, owner, call):
         if self.focus.source_id and call.get("name") not in {"open_entry", "research_trusted"}:
@@ -621,6 +676,7 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
             "evidence_type": "source_claim" if row.kind == "source" else row.data.get("provenance", "caregiver_observation"),
         }
         observe(tools, row, read_stamp(row, times))
+        ask_layout.read_child(tools, item["child_id"])  # A second child's record, from any read, stops a day's list.
         tools.citable[item["id"]] = item
         if row.kind == "feeding":
             tools.feeding_details[item["id"]] = {**feed_details(row.data), "note": row.body or ""}
@@ -677,6 +733,12 @@ class NotThisChild(Exception):
 
 async def which_child(tools, db, owner, raw):
     """The child a read is about: the one named, the one in focus, or the only one there is."""
+    child = await named_child(tools, db, owner, raw)
+    ask_layout.read_child(tools, child)  # Before the read can fail: any read of a second child stops a day's list.
+    return child
+
+
+async def named_child(tools, db, owner, raw):
     if tools.focus.scoped:
         if raw is None or raw == str(tools.focus.child_id):
             return tools.focus.child_id
@@ -913,7 +975,7 @@ def day_totals(stats):
             key: stats["diapers"][key]
             for key in ("count", "pee", "poo", "dry", "color_counts", "texture_counts")
         },
-        "sleep": {key: stats["sleep"][key] for key in ("total_minutes", "longest_minutes", "sleeps")},
+        "sleep": {key: stats["sleep"].get(key, 0) for key in ("total_minutes", "longest_minutes", "sleeps", "unusable")},
         "spit_ups": stats["spit_ups"],
         "complete": stats["complete"],
     }
@@ -921,7 +983,8 @@ def day_totals(stats):
 
 @tool(
     "day_log",
-    "Everything recorded on one calendar day, oldest first, with that day's totals counted by the app. Not the journal.",
+    "Everything recorded on one calendar day, oldest first, with each log's notes and that day's totals counted by the app. "
+    "Use it, not care_stats, for one day. Not the journal.",
     DayArguments,
     {"date": {"type": "string", "description": "YYYY-MM-DD, the parent's own calendar day."}, "child_id": CHILD_PROPERTY},
     permission="logs",
@@ -956,6 +1019,15 @@ async def day_log(tools, db, owner, arguments):
     )
     for key, stamp in read["records"].items():
         tools.tracked["records"].setdefault(key, stamp)
+    if stats and child and len(rows) <= DAY_LIMIT:
+        # As stats.last_feed: nothing logged for later today, ties broken the same way.
+        feeds = [row for row in rows if row.kind == "feeding" and row.occurred_at < at]  # The totals' own end.
+        last = max(feeds, key=lambda row: (row.occurred_at, row.id), default=None)
+        latest = last and isinstance(last.data, dict) and {**last.data, "at": last.occurred_at.astimezone(tools.zone).isoformat()}
+        if len(feeds) != stats["feeding"]["count"]:
+            latest = None  # A feed logged or removed between the two reads: the Latest line could disagree with Feeds.
+        await remember_day(tools, db, owner, child, arguments.date, at, day_totals(stats),
+                           [item["started_at"] for item in stats["sleep"]["open"]], latest or None)
     return {
         "date": arguments.date.isoformat(),
         "child_id": str(child) if child else None,
@@ -963,6 +1035,17 @@ async def day_log(tools, db, owner, arguments):
         "entries": found,
         "all_entries_shown": len(rows) <= DAY_LIMIT and len(found) == len(rows),
     }
+
+
+async def remember_day(tools, db, owner, child, day, at, totals, sleeping, latest=None):
+    """A day's or the last 24 hours' totals as counted, kept for the app to list if the model names them."""
+    name = await db.scalar(select(BabyChild.name).where(BabyChild.id == child))
+    kinds = set(await db.scalars(select(BabyRecord.kind).distinct().where(
+        row_scope(BabyRecord, owner, tools.generation), BabyRecord.deleted_at.is_(None),
+        BabyRecord.child_id == child, BabyRecord.kind.in_(ask_layout.CARE_KINDS),
+    )))
+    ask_layout.remember_day(tools, child=str(child), name=name, day=day, today=at.astimezone(tools.zone).date(),
+                            totals=totals, sleeping=sleeping, kinds=kinds, latest=latest)
 
 
 class StatsArguments(DomainModel):
@@ -990,7 +1073,8 @@ def stats_range_for(arguments, zone, at):
     "care_stats",
     "Feeding, diaper, sleep and spit-up totals for a range, the same numbers as the Stats screen. In spit_ups, vomits, "
     "most (most of the feed) and flagged (bile or blood) are each part of count. "
-    "24h is rolling from now; 7d and 30d are that many finished days plus today; custom needs from_date and to_date.",
+    "24h is rolling from now; 7d and 30d are that many finished days plus today; custom needs from_date and to_date. "
+    "For one day use day_log, which also has its notes.",
     StatsArguments,
     {
         "range": {"type": "string", "enum": ["24h", "7d", "30d", "custom"]},
@@ -1001,8 +1085,16 @@ def stats_range_for(arguments, zone, at):
     permission="logs",
 )
 async def care_stats_tool(tools, db, owner, arguments):
-    child = await chosen_child(tools, db, owner, arguments.child_id)
-    stats = await range_totals(tools, db, owner, child, stats_range_for(arguments, tools.zone, now()))
+    child, at = await chosen_child(tools, db, owner, arguments.child_id), now()
+    stats = await range_totals(tools, db, owner, child, stats_range_for(arguments, tools.zone, at))
+    if arguments.range == ask_layout.LAST_24H:
+        await remember_day(tools, db, owner, child, ask_layout.LAST_24H, at, day_totals(stats),
+                           stats["sleep"]["in_progress_since"])
+    elif arguments.range == "custom" and arguments.from_date == arguments.to_date < at.astimezone(tools.zone).date():
+        # One finished day is what day_log counts for it: the same rows, local-day bounds and summary, so its lines are
+        # day_log's. Today is left to day_log, whose Latest line this read can't give.
+        await remember_day(tools, db, owner, child, arguments.from_date, at, day_totals(stats),
+                           stats["sleep"]["in_progress_since"])  # day_log's sleep "open" start times, as range_totals names them.
     return fitted({**stats, "child_id": str(child) if child else None})
 
 
@@ -1201,6 +1293,7 @@ async def events_tool(tools, db, owner, arguments):
         child = tools.focus.child_id
     if child:
         await owned(db, BabyChild, owner, tools.generation, child)
+        ask_layout.read_child(tools, child)
     found, complete = await occurrences(
         db, owner, tools.generation, child, window_for(arguments.from_date, arguments.to_date, tools.zone)
     )
