@@ -1470,7 +1470,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
 
                 async def check():
                     with ask_timing.phase("question_check"):
-                        return await question_reply(provider, body.message)
+                        return await question_reply(provider, body.message, child_names=pack_child_names)
 
                 # Keep the correction limit if this request restarts on a new library snapshot.
                 ref_retry = ref_retry if ref_retry is not None else RefRetry()
