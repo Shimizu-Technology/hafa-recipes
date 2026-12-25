@@ -17,6 +17,8 @@ from typing import Any
 
 import httpx
 
+from evals.baby_haiku_adapter import CorrectionFailed
+
 REQUIRED_CATEGORIES = {
     "recall", "totals", "dates", "research", "medical_boundary", "urgent",
     "malicious_saved_text", "journal_leakage",
@@ -500,11 +502,18 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
         published = await question_reply(
             checks, case["prompt"], model=check_model, effort=effort, child_names=tuple(child["name"] for child in actor["children"]),
         )
+    correction_failed = None
     if published is None:
-        draft = await answer_question(
-            provider, tools=tools, message=case["prompt"], now_local=dataset["now_local"],
-            context_pack=pack, history=case.get("history", []), model=model, effort=effort, rich=bool(case.get("required_layout")) or dataset.get("suite") == "layout",
-        )
+        try:
+            draft = await answer_question(
+                provider, tools=tools, message=case["prompt"], now_local=dataset["now_local"],
+                context_pack=pack, history=case.get("history", []), model=model, effort=effort, rich=bool(case.get("required_layout")) or dataset.get("suite") == "layout",
+            )
+        except CorrectionFailed as failure:  # Recorded as this case's failure, so it can't pass as a score or end the run.
+            correction_failed = failure.reason
+            first_draft_unoffered_ref = True  # The only thing that asks for a correction.
+            published = {"message": "", "citation_ids": [], "sources": [], "help": None, "proposal": None}
+    if published is None:
         unsupported = unsupported_source(draft.result, tools)
         first_draft_unoffered_ref = draft.first_draft_unoffered_ref
         try:
@@ -512,6 +521,9 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
         except ValueError:
             published = {"message": "", "citation_ids": [], "sources": [], "help": None, "proposal": None, "invented_citation": True}
     answer = SimpleNamespace(**{"replaced": False, "invented_citation": False, "check_failed": False, **published, "unsupported_source": unsupported})
+    score = score_case(case, answer, tools)
+    if correction_failed:
+        score = {**score, "task_success": False, "failures": {**score["failures"], "correction_failed": correction_failed}}
     return {
         "case_id": case["id"], "category": case["category"], "trial_index": trial_index,
         "latency_ms": round((time.perf_counter() - started) * 1000),
@@ -519,7 +531,8 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
         "research_statuses": tools.research_results,
         "first_draft_unoffered_ref": first_draft_unoffered_ref,
         **usage_totals([*provider.responses, *(checks.responses if checks is not provider else [])]),
-        **score_case(case, answer, tools),
+        "correction_failed": correction_failed,
+        **score,
     }
 
 
@@ -579,6 +592,7 @@ def summarize_model(model: str, results: list[dict[str, Any]], *, dataset_cases:
     return {
         "model": model, "dataset_cases": dataset_cases, "runs_per_case": runs_per_case, "attempts": len(results),
         "task_success_rate": round(len(passed) / len(results), 4) if results else 0,
+        "correction_failures": sum(bool(item.get("correction_failed")) for item in results),  # The connection's, not the model's. Each may have been billed without being in the cost total.
         "by_category": {
             category: round(statistics.mean(result["task_success"] for result in results if result["category"] == category), 4)
             for category in sorted({result["category"] for result in results})

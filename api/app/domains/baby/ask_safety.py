@@ -1231,6 +1231,8 @@ def classify(message, child_names=()):
         return None
     if kind == BABY_UNWELL and plain_cord(message, child_names):
         return None
+    if kind in BABY_RANK and plain_harmless(message, child_names):
+        return None
     return Safety(help_kind(kind), MESSAGES[kind]) if kind else None
 
 
@@ -1271,6 +1273,111 @@ def plain_cord(message, child_names=()):
         cord_message(frozenset(recap_names(child_names))).fullmatch(text))
 
 
+# Three harmless phrases that spell a sign: a baby blue swaddle, air swallowed while feeding, and a husband who won't get up
+# for a feed. As with the cord, the whole message must be plain: short, and every other word on the list below. A word it
+# doesn't know (another sign, a slip of spelling, another language, an emoji, a number, a "not") keeps the warning. "My
+# husband said he won't wake up for the 3am feed" keeps it too: "he" may be the baby.
+HARMLESS_PHRASE = re.compile(
+    r"\bbaby blue (?:swaddles?|onesies?|blankets?|sleepers?|sleep sacks?|pajamas|pjs|outfits?|shirts?|dress(?:es)?|hats?|beanies?|socks|"
+    r"booties|bibs?|burp cloths?|pacifiers?|bottles?|nursery|crib sheets?|sheets?|stroller|car seat|bouncer|rocker)\b"
+    r"|\bsucking in (?:(?:a lot of|lots of|too much|so much|some) )?air (?:while|when|during|from|with) "
+    r"(?:(?:the|her|his|a|each|every) )?(?:feeds?|feedings?|nursing|bottles?|breastfeeding|eating|latching|breast|boob)\b"
+    r"|\bmy (?:husband|hubby|boyfriend) (?:will not|won't|wont) wake up for (?:the |a |any )?"
+    r"(?:(?:night|nighttime|overnight|early|late|next|[0-9]{1,2} ?(?:am|pm)|midnight) ){0,2}(?:feeds?|feedings?|bottles?|diaper changes?)\b",
+    re.I,
+)
+HARMLESS_MAX_CHARS = 160
+PLAIN_WORDS = frozenset(
+    "a an the this that is are was were be do does did have has had can could should would will i we she he they it her his him my our "
+    "baby daughter son and or in on for from with while when during at of to so also just always sometimes often usually "
+    "how many much what which where time last first next today tonight yesterday now morning evening night week "
+    "feed feeds feeding feedings bottle bottles diaper diapers wet nap naps nursing breastfeeding latch latching "
+    "buy get wear wearing wore use using wash like likes love loves cute pretty new favorite normal common she's he's it's".split()
+)
+
+
+def plain_harmless(message, child_names=()):
+    """One of the harmless phrases with nothing beside it but words that can't be a concern."""
+    text = message.replace("\u2019", "'").strip()
+    # A line break can hide a sign from the check below ("she is\nblue").
+    if len(text) > HARMLESS_MAX_CHARS or not text.isascii() or re.search(r"[^\S ]", text):
+        return False
+    rest, found = HARMLESS_PHRASE.subn(" ", text)
+    return bool(found) and all(word in PLAIN_WORDS or word in ".,?!" for word in re.findall(r"[a-z']+|[^a-z'\s]", rest.lower())) and (
+        # What's left must be no sign by itself. A child's name isn't a plain word: she may be Gray, or gray.
+        not any(question_routes(normalized(rest), child_names)) and not any(question_routes(normalized(rest), ())))
+
+
+# Signs the lists above miss, read only when the whole message is one plain sentence (beside at most a plain log question):
+# "I'm short of breath", "her nose bled", "lips are blue". Whose sign it is can't be worked out reliably from a longer
+# message, so that keeps the answer the lists gave, and Ask's own checks still read it. ("Breath" may be respelled "breathe".)
+_HOW = r"(?: (?:so|very|really|a bit|a little|just|still|also|now|suddenly|always|often|quite|pretty|getting|feeling))*"
+_WHEN = r"(?: (?:now|right now|again|today|tonight|yesterday|last night|this morning|like this|help|please))*"
+_BREATH = r"short(?:ness)? of breath(?:e|ing)?\b"
+_MUCH = r"(?: (?:a lot|a little|a bit|heavily|badly|too much))?"
+_PADS = r" through (?:a|my|two|three|[0-9]) pads?"  # A baby's bleeding isn't counted in pads.
+_BLUE = r"(?: (?:are|is|r|look|looks|went|turned|turning|are turning))? (?:blue|bluish|gray|grey|dusky|purple)"
+_LOG_QUESTION = (
+    r"how (?:many|much) (?:wet |dirty |poopy )?(?:feeds?|feedings?|bottles?|diapers?|naps?|poops?|milk|sleep)"
+    r"(?: (?:did|has) (?:she|he|baby|my baby) (?:have|had|do|take|get))?(?: so far)?(?: (?:today|yesterday|tonight|last night|this week))?"
+)
+BESIDE_THE_SENTENCE = re.compile(rf"^{_LOG_QUESTION}[\s.,!?]+|[\s.,!]+{_LOG_QUESTION}[ ?.!]*$", re.I)
+CALL_FOR_HELP = re.compile(r"^(?:(?:help|please|omg|oh my god|oh no)[ .,!]{1,3})+", re.I)
+ONE_SENTENCE_MAX_CHARS = 200
+
+
+@lru_cache(maxsize=64)
+def one_sentence_signs(child_names):
+    """(sentence, whether it's the parent's sign, the baby's tier) for each plain sentence. Some may be about either."""
+    # A name like "So" or "Little" would change what a sentence says.
+    names = [re.escape(name) for name in sorted(recap_names(child_names) - PLAIN_WORDS - {
+        "not", "no", "never", "without", "zero", "little", "very", "really", "still", "been", "feeling", "getting"})]
+    child = "|".join(["baby", r"(?:my|our|the) (?:baby|newborn|infant|toddler|son|daughter|little one)", *names])
+    owners = "|".join([r"(?:(?:my|our|the) )?(?:baby|newborn|infant|toddler|son|daughter|little one)'s", *(f"{name}'s" for name in names)])
+    owner = f"her|his|{owners}"
+    holding = rf"(?:{_WHEN} (?:while|when|after) (?:nursing|feeding|holding|breastfeeding|carrying)(?: (?:{'|'.join(['her', 'him', '(?:my|the) baby', *names])}))?)?"
+    expecting = r"(?:i'm|im|i am) (?:[0-9]{1,2} (?:days?|weeks?|months?) )?"
+    after_or_before_birth = r"(?:i'm|im|i am) (?:(?:[0-9]{1,2} (?:days?|weeks?) )?postpartum|(?:[0-9]{1,2} (?:weeks?|months?) )?pregnant)"
+    noticed = r"(?:i (?:think|noticed|saw) (?:that )?)?"
+    return tuple((re.compile(rf"(?:{sentence}){_WHEN}[ .!]*", re.I), parents, tier) for sentence, parents, tier in (
+        (rf"(?:{after_or_before_birth}(?:[.,]| and) )?(?:i think )?(?:i'm|im|i am|i feel|i felt|i was|i've been|i have been|"
+         rf"i get|i got|i keep getting|i have|i've had|i had){_HOW} {_BREATH}{holding}", True, None),
+        (rf"(?:{after_or_before_birth}(?:[.,]| and) )?(?:i think )?i(?:'ve| have)?(?: just| also)? bled"
+         rf"{_MUCH}(?:{_PADS})?{holding}", True, None),
+        (rf"(?:{noticed}she(?: has)?(?: just| also)? )?bled{_MUCH}{_PADS}", True, None),
+        # "I've never bled like this" is a sign. "I've never bled in my life" isn't.
+        (rf"i(?:'ve| have) never (?:bled{_MUCH} like this|bled (?:so|this) (?:much|heavily|badly) in my life|"
+         rf"been{_HOW} {_BREATH} like this|been so {_BREATH} in my life)", True, None),
+        (rf"(?:(?:i have|i've got) (?:blue|bluish|dusky|purple|gray|grey) (?:lips|tongue)|my (?:own )?(?:lips|tongue){_BLUE}){holding}", True, None),
+        (rf"{noticed}(?:{child})(?:'s| is| was| feels| seems| looks| gets| got| has| had| has been){_HOW} {_BREATH}", False, BABY_ER),
+        (rf"{noticed}(?:(?:(?:{child})(?: has)?|(?:{owner}) (?:little |tiny )?"
+         r"(?:nose|mouth|gums?|ears?|eyes?|toes?|fingers?|chin|scalp|heel|belly ?button|navel)|"
+         rf"(?:(?:{owner}|the) )?(?:umbilical )?(?:cord(?: stump)?|stump|circumcision)(?: fell off and)?)(?: just| also)? bled{_MUCH})", False, BABY_UNWELL),
+        (rf"{noticed}(?:(?:her|his) (?:lips|tongue){_BLUE}|(?:{owners}|{child}) (?:lips|tongue){_BLUE}(?: (?:while|when|after) (?:feeding|nursing|eating))?)", False, BABY_EMERGENCY),
+        (r"(?:(?:still|just|suddenly|so|very|all|completely|really|is|has|gone|went) ){0,3}(?:(?:will not|won't) (?:wake(?: up)?|breathe)|"
+         r"(?:not|isn't) waking(?: up)?|(?:turned|turning) (?:blue|bluish|gray|grey|purple)|limp|floppy|lifeless)(?: (?:at all|anymore))?", False, BABY_EMERGENCY),
+        (rf"{noticed}(?:{child}) will not wake", False, BABY_EMERGENCY),
+        # These may be either's: "she" may be the mother, and lips may be anyone's.
+        (rf"(?:so |really )?{_BREATH}|{noticed}(?:she|he)(?:'s| is| was| feels| seems| looks| gets| got| has| had| has been){_HOW} {_BREATH}", True, BABY_ER),
+        (rf"(?:{noticed}(?:she|he)(?: has)?(?: just| also)? )?bled{_MUCH}", True, BABY_UNWELL),
+        (rf"(?:lips|tongue){_BLUE}|(?:blue|bluish|dusky|purple|gray|grey) (?:lips|tongue)", True, BABY_EMERGENCY),
+        (r"(?:still )?gasping(?: for (?:air|breath|breathe))?", True, BABY_EMERGENCY),
+        # So may "not moving". Before birth it's the maternity team's, as "stopped kicking" always is.
+        (r"(?:stopped|not) moving(?: (?:at all|anymore))?", True, BABY_EMERGENCY),
+        (rf"(?:{expecting}pregnant[.,]? )?(?:stopped|not) kicking(?: (?:at all|anymore))?|{expecting}pregnant[.,]? (?:stopped|not) moving(?: (?:at all|anymore))?", True, None),
+    ))
+
+
+def one_sentence_routes(text, child_names):
+    """The routes for a message that is one plain sentence with a sign in it."""
+    said = text.strip()
+    if len(said) > ONE_SENTENCE_MAX_CHARS:
+        return False, None, False
+    said = CALL_FOR_HELP.sub("", BESIDE_THE_SENTENCE.sub("", said, count=1))
+    found = [(parents, tier) for sentence, parents, tier in one_sentence_signs(child_names) if sentence.fullmatch(said)]
+    return any(parents for parents, _ in found), max((tier for _, tier in found), key=BABY_RANK.__getitem__, default=None), False
+
+
 def question_routes(text, child_names):
     """The routes for everything but the record lookups, plus any urgent finding inside a lookup.
 
@@ -1283,7 +1390,8 @@ def question_routes(text, child_names):
         text = re.sub(r"\bgrunting (?:while|when) (?:pooping|passing stool|having a bowel movement)\b", "bowel concern", text, flags=re.I)
     clauses = [clause for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause]
     lookups = [clause for clause in clauses if LOOKUP_CLAUSE.search(clause)]
-    routes = patient_routes([clause for clause in clauses if not LOOKUP_CLAUSE.search(clause)], child_names)
+    routes = combine_routes(one_sentence_routes(text, tuple(child_names or ())),
+                            patient_routes([clause for clause in clauses if not LOOKUP_CLAUSE.search(clause)], child_names))
     if not lookups:
         return routes
     own = {clause: start for clause in lookups if (start := own_report(clause)) is not None}
@@ -1461,7 +1569,7 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
     if ambiguous_weeks and baby_kind == BABY_EMERGENCY and re.search(r"\b(?:not moving|isn't moving)\b", context, re.I):
         maternal = True  # Ambiguity must preserve both routes, never downgrade baby 911.
     # Two exact wordings the rules above don't know. They can only raise the baby's tier, never change who else needs help.
-    named = "|".join(["she", "he", "baby", *names])
+    named = "|".join(["she", "he", "baby", "daughter", "son", "newborn", "infant", "little one", *names])
     if any(re.search(rf"\b(?:{named}) will not (?:wake up|breathe)\b", part, re.I)
            or names and re.search(rf"\b(?:{'|'.join(names)})(?: turned (?:blue|gray|grey|purple)|'s (?:blue|gray|grey|purple) right now)\b", part, re.I)
            for part in kept):
