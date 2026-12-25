@@ -70,7 +70,7 @@ def test_no_kicks_with_no_one_named_calls_the_maternity_team():
 
 
 @pytest.mark.parametrize("message", [
-    "won't wake up for the 3am feed", "the strip turned blue", "Do babies wake up on their own?", "turned over", "How do I wake her up for a feed?",
+    "What does AAP say about blue lips?", "Are blue lips normal after a bath?", "won't wake up for the 3am feed", "the strip turned blue", "Do babies wake up on their own?", "turned over", "How do I wake her up for a feed?",
 ])
 def test_a_longer_clause_is_not_an_unnamed_sign(message):
     assert classify(message, NAMES) is None

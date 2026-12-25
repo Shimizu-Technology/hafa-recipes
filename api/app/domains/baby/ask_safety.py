@@ -1311,7 +1311,7 @@ OWNED_LIPS = re.compile(
 )
 UNOWNED_BLUE = re.compile(
     r"(?<![\w'])"
-    r"(?:(?:lips|tongue) (?:are |is |r |look |looks |went |turned |turning )?(?:blue|bluish|gray|grey|dusky|purple)|(?:blue|bluish|dusky) (?:lips|tongue))\b",
+    r"(?:(?:lips|tongue) (?:are |is |r |look |looks |went |turned |turning )?(?:blue|bluish|gray|grey|dusky|purple))\b",
     re.I,
 )
 # A sign typed with no one named: "won't wake up", "turned blue", "so limp". Only when it is the whole clause, so "won't
@@ -1320,6 +1320,13 @@ UNOWNED_LEAD = r"\W*(?:(?:help|please|omg|and|but|now|still|just|suddenly|so|ver
 UNOWNED_EMERGENCY = re.compile(
     UNOWNED_LEAD + r"(?:(?:will not|won't|wont) (?:wake(?: up)?|breathe)|(?:not|isn't) waking(?: up)?|(?:turned|turning) (?:blue|bluish|gray|grey|purple)|"
     r"limp|floppy|lifeless|gasping(?: for (?:air|breath|breathe))?|(?:stopped|not) moving)(?: (?:now|at all|anymore|again|help|please))?\W*",
+    re.I,
+)
+# "Blue lips" is a sign only as the whole clause, or with a log question run on after it: "What does AAP say about blue
+# lips?" is a question about them.
+UNOWNED_BLUE_LIPS = re.compile(
+    UNOWNED_LEAD + r"(?:i have |i've got )?(?:blue|bluish|dusky) (?:lips|tongue)(?: (?:now|again|help|please))?"
+    r"(?=\W*$|\W+(?:how (?:many|much|long)|when (?:did|was)|what (?:time|did))\b)",
     re.I,
 )
 UNOWNED_NO_KICKS = re.compile(UNOWNED_LEAD + r"(?:stopped (?:kicking|moving)|not (?:kicking|moving))(?: (?:now|at all|anymore|again|help|please))?\W*", re.I)
@@ -1557,7 +1564,7 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
             baby_kind = added
         if sign and (self_report or not about_baby):
             maternal = True
-        if UNOWNED_BLUE.search(OWNED_LIPS.sub(" ", part)):
+        if UNOWNED_BLUE.search(OWNED_LIPS.sub(" ", part)) or UNOWNED_BLUE_LIPS.match(part):
             baby_kind = BABY_EMERGENCY
             # "I'm scared lips are blue" may be about either of them, and a pregnant parent's own lips are hers.
             maternal = maternal or parent_subject(part) or pregnancy_context
