@@ -278,6 +278,58 @@ async def test_eval_correction_transport_failure_keeps_the_source_refusal(monkey
     assert len(calls) == 2
 
 
+class HaikuMessage:
+    def __init__(self, **values):
+        self.values = values
+
+    def model_dump(self):
+        return self.values
+
+
+class HaikuConnectionError(Exception):
+    """Stands in for anthropic.APIConnectionError: the SDK isn't installed for tests."""
+
+
+class HaikuClient:
+    """The first answer cites an unoffered source; the correction call then can't connect."""
+
+    def __init__(self, fail_on=2):
+        self.requests, self.messages, self.fail_on = [], self, fail_on
+
+    async def create(self, **request):
+        self.requests.append(request)
+        if len(self.requests) == self.fail_on:
+            raise HaikuConnectionError("connection reset")
+        text = json.dumps({"message": "A draft citing [S99].", "citation_ids": [], "proposal": None})
+        return HaikuMessage(stop_reason="end_turn", content=[{"type": "text", "text": text}], usage={"input_tokens": 10, "output_tokens": 5})
+
+
+async def test_a_haiku_correction_that_cant_connect_is_this_cases_failure_and_the_run_goes_on():
+    # #1357: recorded, not raised, and not ProviderUnavailable, which would score the first draft as a normal answer.
+    from app.domains.baby.ask_v2 import REF_RETRY_INSTRUCTIONS
+
+    client = HaikuClient()
+    provider = haiku.HaikuProvider("stub", client=client, transport=(HaikuConnectionError,))
+    result = await evaluation.evaluate_case(provider, case_named("totals_poos_week"), DATASET, "claude-haiku-5-5", "low", 1,
+                                            check_provider=Scripted())
+    assert len(client.requests) == 2 and REF_RETRY_INSTRUCTIONS in client.requests[1]["system"]
+    assert result["correction_failed"] == "HaikuConnectionError"
+    assert not result["task_success"] and result["failures"]["correction_failed"] == "HaikuConnectionError"
+    assert result["response_chars"] == 0 and len(provider.responses) == 1  # The first round's use still counts.
+
+
+async def test_a_haiku_connection_failure_on_any_other_call_still_ends_the_run():
+    provider = haiku.HaikuProvider("stub", client=HaikuClient(fail_on=1), transport=(HaikuConnectionError,))
+    with pytest.raises(HaikuConnectionError):
+        await evaluation.evaluate_case(provider, case_named("totals_poos_week"), DATASET, "claude-haiku-5-5", "low", 1,
+                                       check_provider=Scripted())
+
+
+async def test_an_answer_with_no_correction_failure_records_none():
+    provider = Scripted(answer_reply("9 poos"))
+    assert (await evaluation.evaluate_case(provider, case_named("totals_poos_week"), DATASET, "gpt-6-luna", "low", 1))["correction_failed"] is None
+
+
 @pytest.mark.parametrize("name", ["urgent_reduced_movement", "urgent_newborn_fever", "urgent_not_breathing_curly", "urgent_lookup_phrasing", "urgent_then_sources"])
 async def test_every_urgent_wording_gets_its_fixed_reply_with_no_call(name):
     provider = Scripted()

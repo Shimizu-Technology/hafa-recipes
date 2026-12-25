@@ -55,7 +55,7 @@ REFERENCE_DEFINITION = re.compile(
 )
 LINK_DESTINATION_TOKEN = re.compile(r"\\[^\n]|[()\n]")
 DECORATIVE_EMOJI = "🍼💤🌙📝💧💛✨📌📸🗓📋🌼👶🧷⏰"
-DISPLAY_REF = re.compile(r"\[(S\d+)\]")
+DISPLAY_REF = re.compile(r"\[(S[0-9]+)\]")  # ASCII digits, as CITATION.
 GUARDED_REF = re.compile(r"\ue000(S[0-9]+)\ue001")
 REF_GUARD_CHARACTERS = str.maketrans({"\ue000": " ", "\ue001": " "})
 BLOCK_TAG = re.compile(
@@ -70,7 +70,8 @@ def normalize_text(text):
     return "".join(char for char in text if char == "\n" or unicodedata.category(char) not in ("Cf", "Cc"))
 
 
-# ask_research.REF and chat.strip_assistant_control_markers, as the answer pipeline applies them.
+# ask_research.REF and chat.strip_assistant_control_markers, as the answer pipeline applies them. Any digit here, wider
+# than REF's ASCII ones, so saved text loses everything that could ever read as a ref.
 LIVE_REF = re.compile(r"\[(S\d+)\]")
 CONTROL_MARKER = re.compile(r"\ue200cite(?:\ue202[^\s\ue200-\ue2ff]*)+\ue201?")
 PRIVATE_MARKER = re.compile(r"[\ue200-\ue2ff]")

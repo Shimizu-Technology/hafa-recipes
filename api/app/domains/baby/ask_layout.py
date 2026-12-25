@@ -506,13 +506,17 @@ def stated(read):
     if count(diapers) == count(diapers, "pee") == count(diapers, "poo") == 1:
         facts.append((r"\b(?:with|as) (?:both )?pee and poo\b", None))
     if count(diapers, "pee") + count(diapers, "poo") > count(diapers):  # The counts say so. How many had both, they don't.
-        # Only beside pee and poo: "You noted mucus or blood in a few. Some had both" is about something else.
+        # Only beside pee and poo: "You noted mucus or blood in a few. Some had both" is about something else, and so is
+        # "You noted mucus and blood. She had 3 poos, and some had both".
         facts.insert(0, (r"\b(?:some (?:diapers? |changes |of them )?(?:had|were|included|may have (?:been|had)|may include)|a diaper can (?:have|include)) both\b",
-                         lambda found: re.search(r"\b(?:poos?|poops?|stools?|dirty)\b", found.string[:found.start()])))
+                         lambda found: re.search(r"\b(?:poos?|poops?|stools?|dirty)\b", found.string[:found.start()])
+                         and re.search(r"\b(?:pees?|wet)\b", found.string[:found.start()])))
     if latest and latest.get("at"):
         side = latest.get("side") if latest.get("method") == "breast" else None
-        what = "feed(?:ing)?|breastfeed" if latest.get("method") == "breast" else "feed(?:ing)?|bottle"
-        of_it = [rf"at {re.escape(clock(latest['at']).lower())}", *([rf"(?:on )?(?:the |a )?{side}(?:[- ]side)?(?:[- ]breast)?(?: feed|(?: )?breastfeed(?:ing)?)?|breastfeed(?:ing)?|breast"] if side in ("left", "right") else [])]
+        what = {"breast": "feed(?:ing)?|breastfeed", "bottle": "feed(?:ing)?|bottle"}.get(latest.get("method"), "feed(?:ing)?")
+        # The side alone, "right at 11:43 AM", is how a time is said: "on the right", "right side" and "right breast" are sides.
+        bare = rf"{side}(?! (?:at|after|before|around|about|when|then|now|away)\b)"
+        of_it = [rf"at {re.escape(clock(latest['at']).lower())}", *([rf"(?:(?:on )?(?:the |a ){side}|{side}(?=[- ](?:side|breast)\b)|{bare})(?:[- ]side)?(?:[- ]breast)?(?: feed|(?: )?breastfeed(?:ing)?)?|breastfeed(?:ing)?|breast"] if side in ("left", "right") else [])]
         if latest.get("state") not in ("unknown_end", "running") and (took := minutes(number(latest.get("duration_minutes")))):
             of_it.append(rf"(?:for |lasting )?{took}")
         # "The latest was at 11:43 AM" may be about a spit-up: without the word feed, it takes the feed's side to say which.

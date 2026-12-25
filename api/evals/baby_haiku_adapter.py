@@ -102,18 +102,48 @@ def response_from(message: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+class CorrectionFailed(RuntimeError):
+    """The source-ref correction call couldn't reach Anthropic. The case records it as a failure; the run goes on.
+
+    Not ProviderUnavailable: Ask would take that as a normal fallback to the first draft and score it as an answer.
+    """
+
+    def __init__(self, failure: BaseException):
+        super().__init__(type(failure).__name__)
+        self.reason = type(failure).__name__
+
+
+def transport_errors() -> tuple[type[BaseException], ...]:
+    """The SDK's connection and timeout errors (APITimeoutError is an APIConnectionError), when the SDK is installed."""
+    try:
+        import anthropic
+    except ImportError:
+        return ()
+    return (anthropic.APIConnectionError,)
+
+
 class HaikuProvider:
     """No retries, so a failure is visible in the evaluation rather than paid for twice."""
 
-    def __init__(self, api_key: str, client: Any = None):
+    def __init__(self, api_key: str, client: Any = None, *, transport: tuple[type[BaseException], ...] | None = None):
         self.responses: list[tuple[str, dict[str, Any]]] = []
         if client is None:
             import anthropic
 
             client = anthropic.AsyncAnthropic(api_key=api_key, max_retries=0)
         self.client = client
+        self.transport = transport_errors() if transport is None else transport
 
     async def responses_call(self, *, capability, model, prompt_version, body, searches=0, retry_busy=True):
+        try:
+            return await self._call(model, body)
+        except self.transport as failure:
+            # Ask's one correction call is the only one made with retry_busy=False. Any other call still ends the run.
+            if retry_busy:
+                raise
+            raise CorrectionFailed(failure) from failure
+
+    async def _call(self, model, body):
         request = request_for(model, body)
         message = (await self.client.messages.create(**request)).model_dump()
         # A paused server tool turn continues by sending its content back, within what was reserved.

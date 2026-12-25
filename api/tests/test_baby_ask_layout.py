@@ -1341,6 +1341,33 @@ def test_the_latest_of_anything_but_a_feed_is_kept(draft):
     assert "The latest was at 11:43 AM." in " ".join(rest)
 
 
+@pytest.mark.parametrize("draft", ["- **Diapers**: 1 change. The latest was right at 11:43 AM.", "The latest was right at 11:43 AM.",
+                                   "The latest feed was right at 11:43 AM."])
+def test_right_at_a_time_is_not_the_right_side(draft):
+    # #1371: "right at 11:43 AM" said when the latest feed was a right breastfeed at 11:43 AM read as "right side at 11:43 AM".
+    rest = ask_layout.rest_of_answer(draft, ask_layout.named_day(today_tools(), "2031-03-04"))
+    assert "right at 11:43 AM." in " ".join(rest)
+    for side in ("The latest was on the right at 11:43 AM.", "Her latest feed was a right-side breastfeed at 11:43 AM.",
+                 "Her latest feed was on the right breast at 11:43 AM."):
+        assert ask_layout.rest_of_answer(side, ask_layout.named_day(today_tools(), "2031-03-04")) == [], side
+
+
+def test_some_had_both_is_pee_and_poo_only_when_both_were_counted():
+    # #1371: after a poo count alone, "both" may be the mucus and blood before it.
+    said = "You noted mucus and blood. She had 3 poos, and some had both."
+    assert ask_layout.rest_of_answer(said, YESTERDAY_READ) == ["You noted mucus and blood.", "She had 3 poos, and some had both."]
+    assert ask_layout.rest_of_answer("She had 5 diapers (3 pee, 3 poo), and some had both.", YESTERDAY_READ) == []
+
+
+def test_a_latest_feed_with_no_method_is_not_a_bottle():
+    # #1371: the Latest line says "Feed at 11:43 AM.", which doesn't say it was a bottle.
+    tools = with_today(tools_for(), totals(feeding(5)), last_feed={"at": "2031-03-04T11:43:00+10:00", "method": None})
+    read = ask_layout.named_day(tools, "2031-03-04")
+    assert dict(ask_layout.day_lines(read))["Latest"] == "Feed at 11:43 AM."
+    assert ask_layout.rest_of_answer("The latest bottle was at 11:43 AM.", read) == ["The latest bottle was at 11:43 AM."]
+    assert ask_layout.rest_of_answer("The latest feed was at 11:43 AM.", read) == []
+
+
 def test_no_bottles_is_kept_when_a_feed_has_no_method():
     read = ask_layout.named_day(read_day(tools_for(), totals(feeding(5))), "2031-03-03")
     assert ask_layout.rest_of_answer("No bottles were logged.", read) == ["No bottles were logged."]

@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 from collections import Counter
 from itertools import product
 from pathlib import Path
@@ -675,3 +676,14 @@ def test_cited_formula_history_keeps_the_amount_check():
                       with_caveat.replace("in the app.", "in the app, plus 1 mL.")):
         reply, _ = published_formula_answer(ruled_out, rich=True)
         assert reply["message"] == cant_answer(DOSE_REFUSAL) and "rich_message" not in reply
+
+
+def test_a_ref_is_read_with_ascii_digits_only():
+    # #1357: REF and DISPLAY_REF read any digit, a full-width one too, while CITATION reads [0-9].
+    from app.domains.baby.ask_format import DISPLAY_REF, inert_citations
+    from app.domains.baby.ask_research import REF, invented_refs
+
+    full_width = "Call her doctor [S\uff19]."
+    assert CITATION.findall(full_width) == re.findall(REF, full_width) == DISPLAY_REF.findall(full_width) == []
+    assert not invented_refs(full_width, []) and inert_citations(full_width) == full_width
+    assert re.findall(REF, "Call her doctor [S9].") == DISPLAY_REF.findall("[S9]") == ["S9"] and invented_refs("[S9]", [])
