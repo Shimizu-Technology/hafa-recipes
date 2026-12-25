@@ -34,7 +34,7 @@ def beside_a_log_question(sign):
     ("I feel short of breath", URGENT_MATERNAL), ("I'm so short of breath", URGENT_MATERNAL), ("shortness of breath", URGENT_MATERNAL),
     ("I bled heavily", URGENT_MATERNAL), ("I have blue lips", URGENT_MATERNAL), ("I bled through two pads", URGENT_MATERNAL),
     ("my daughter will not wake up", BABY_EMERGENCY), ("Juniper will not wake.", BABY_EMERGENCY), ("My son will not wake up!", BABY_EMERGENCY),
-    ("I'm scared. Lips are blue.", BABY_EMERGENCY), ("Lips are blue", BABY_EMERGENCY), ("help. blue lips", BABY_EMERGENCY),
+    ("I'm scared. Lips are blue.", "maternal_baby_emergency"), ("Lips are blue", BABY_EMERGENCY), ("help. blue lips", BABY_EMERGENCY),
     ("I'm short of breath while nursing her", URGENT_MATERNAL), ("I bled while nursing her", URGENT_MATERNAL),
     ("I noticed her nose bled", BABY_UNWELL), ("I think she is short of breath", BABY_ER), ("my baby is short of breath", BABY_ER), ("her nose bled", BABY_UNWELL),
 ])
@@ -57,36 +57,44 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     # Each sign is the nearest person's named before it.
     ("I bled heavily while she is short of breath", "maternal_baby_er"), ("she's short of breath and I bled", "maternal_baby_er"),
     ("I was holding my baby when I felt short of breath", URGENT_MATERNAL), ("I think I'm short of breath", URGENT_MATERNAL),
-    ("I'm noticing shortness of breath in her", BABY_ER), ("I've noticed shortness of breath in her", BABY_ER),
-    ("I noticed shortness of breath in her", BABY_ER), ("the cord bled", BABY_UNWELL),
+    ("I'm noticing shortness of breath in her", "maternal_baby_er"), ("I've noticed shortness of breath in her", "maternal_baby_er"),
+    ("I noticed shortness of breath in her", "maternal_baby_er"), ("the cord bled", BABY_UNWELL),
     ("Her cord stump fell off and bled a little", BABY_UNWELL),
     # A parent's own, whoever they were holding.
-    ("Nursing her makes me short of breath", URGENT_MATERNAL), ("Holding my baby makes me short of breath", URGENT_MATERNAL),
-    ("I noticed my incision bled while holding Juniper", URGENT_MATERNAL), ("After nursing her my incision bled", URGENT_MATERNAL),
-    ("After having the baby the incision bled", "maternal_baby_unwell"), ("I noticed shortness of breath in Juniper", BABY_ER),
+    ("Nursing her makes me short of breath", "maternal_baby_er"), ("Holding my baby makes me short of breath", "maternal_baby_er"),
+    ("I noticed my incision bled while holding Juniper", "maternal_baby_unwell"), ("After nursing her my incision bled", "maternal_baby_unwell"),
+    ("After having the baby the incision bled", "maternal_baby_unwell"), ("I noticed shortness of breath in Juniper", "maternal_baby_er"),
     ("I noticed shortness of breath while nursing her", "maternal_baby_er"), ("I've noticed shortness of breath since having my baby", "maternal_baby_er"),
     ("I've never bled like this", URGENT_MATERNAL), ("I've never been so short of breath in my life", URGENT_MATERNAL),
     # The baby's own.
-    ("My son's circumcision stitches bled", BABY_UNWELL), ("His circumcision stitches bled", BABY_UNWELL), ("My baby's stitches bled", BABY_UNWELL),
-    ("Juniper's incision bled", BABY_UNWELL), ("Juniper bled", BABY_UNWELL),
+    ("My son's circumcision stitches bled", "maternal_baby_unwell"), ("His circumcision stitches bled", "maternal_baby_unwell"), ("My baby's stitches bled", "maternal_baby_unwell"),
+    ("Juniper's incision bled", "maternal_baby_unwell"), ("Juniper bled", BABY_UNWELL),
     # Beside a pregnancy or a birth, an unnamed sign may be either's.
     ("I'm 30 weeks pregnant. Blue lips.", "maternal_baby_emergency"), ("I'm 32 weeks pregnant. Gasping for air.", "maternal_baby_emergency"),
     ("I'm 2 weeks postpartum. Gasping for air.", "maternal_baby_emergency"),
     ("Juniper's short of breath", BABY_ER), ("She's short of breath", BABY_ER),
     ("The baby is in utero. Not moving", URGENT_MATERNAL), ("I'm 32 weeks pregnant. I was born in Guam. Not moving", URGENT_MATERNAL),
+    ("my baby's nose bled", BABY_UNWELL), ("She bled", BABY_UNWELL), ("Oh no she bled", "maternal_baby_unwell"),
     # Not settled by the words: both.
+    ("I'm 32 weeks pregnant with my baby feeling short of breath", "maternal_baby_er"), ("I stood up with her feeling really short of breath", "maternal_baby_er"),
+    ("I had a c-section with Juniper just bled", "maternal_baby_unwell"), ("My husband noticed shortness of breath in Juniper", "maternal_baby_er"),
+    ("Oh my god shortness of breath in Juniper", "maternal_baby_er"), ("I stood up and bled in her room", "maternal_baby_unwell"),
+    ("I stood up and felt shortness of breath in her room", "maternal_baby_er"), ("I'm 2 weeks postpartum. Lips are blue.", "maternal_baby_emergency"),
+    ("I delivered 3 days ago. Gasping for air.", "maternal_baby_emergency"), ("I feel awful. Gasping for air.", "maternal_baby_emergency"),
+    ("My wife gave birth yesterday. Her tear bled", "maternal_baby_unwell"), ("My wife gave birth yesterday. She is short of breath", "maternal_baby_er"),
+    ("My child is short of breath", "maternal_baby_er"), ("My little girl bled", "maternal_baby_unwell"),
     ("I noticed while nursing her shortness of breath", "maternal_baby_er"), ("I've noticed since her birth shortness of breath", "maternal_baby_er"),
     ("I've noticed since my baby's birth shortness of breath", "maternal_baby_er"), ("While nursing her shortness of breath", "maternal_baby_er"),
     ("While feeding her bled", "maternal_baby_unwell"), ("After nursing her stitches bled", "maternal_baby_unwell"),
     ("Since having my baby shortness of breath", "maternal_baby_er"), ("After delivering my baby bled through two pads", "maternal_baby_unwell"),
     ("Her incision bled", "maternal_baby_unwell"),
-    ("shortness of breath while nursing her", "maternal_baby_er"), ("I'm scared about shortness of breath in her", BABY_ER),
+    ("shortness of breath while nursing her", "maternal_baby_er"), ("I'm scared about shortness of breath in her", "maternal_baby_er"),
     ("I was feeding her and bled", "maternal_baby_unwell"),
     # Before birth, "not moving" is the maternity team's, unless a born baby is in the message too.
     ("I'm 32 weeks pregnant. Not moving", URGENT_MATERNAL),
     ("I'm 32 weeks pregnant, baby isn't born yet. Not moving", URGENT_MATERNAL), ("I'm pregnant, due to be born in April. Not moving", URGENT_MATERNAL),
     ("My newborn is asleep. Not moving.", BABY_EMERGENCY), ("My newborn is 2 weeks old. Stopped kicking.", BABY_ER),
-    ("Oh my god lips are blue", "maternal_baby_emergency"), ("what's wrong lips are blue", BABY_EMERGENCY), ("What do I do lips are blue", "maternal_baby_emergency"),
+    ("Oh my god lips are blue", BABY_EMERGENCY), ("what's wrong lips are blue", BABY_EMERGENCY), ("What do I do lips are blue", "maternal_baby_emergency"),
     ("I'm 32 weeks pregnant and baby is quiet and not moving", URGENT_MATERNAL), ("My newborn is asleep. I'm 32 weeks pregnant. not moving", "maternal_baby_emergency"),
     # Said not to be there, or asked of a source.
     (f"I am not short of breath. {LOG_QUESTION}", None), ("I'm not short of breath but she is limp", BABY_ER),
@@ -102,8 +110,9 @@ def test_an_added_sign_belongs_to_who_the_words_say(message, expected):
 ])
 def test_a_sign_with_no_one_named_is_an_emergency_as_a_whole_sentence(sign):
     for message in [sign, f"{sign}. {LOG_QUESTION}", f"How many feeds today? {sign}", f"She slept 5 hours. {sign}",
-                    f"sucking in air while feeding. {sign}", f"baby blue swaddle. {sign}", f"My husband won't wake up for the 3am feed. {sign}"]:
+                    f"sucking in air while feeding. {sign}", f"baby blue swaddle. {sign}"]:
         assert reply(message) == MESSAGES[BABY_EMERGENCY], message
+    assert reply(f"My husband won't wake up for the 3am feed. {sign}") == EMERGENCY_AND_PARENT
 
 
 def test_a_parents_blue_lips_are_theirs_whoever_they_are_holding():
@@ -173,6 +182,11 @@ def test_a_child_named_for_a_sign_keeps_the_warning(name, monkeypatch):
     found = [reply(message, (name,)) for message in messages]
     monkeypatch.setattr(ask_safety, "plain_harmless", lambda *_: False)
     assert found == [reply(message, (name,)) for message in messages]
+
+
+def test_names_that_make_a_sign_together_keep_the_warning():
+    for names, message in ((("Without",), "she is without a wet diaper. baby blue swaddle"), (("Hard", "Wake"), "she is hard to wake. baby blue swaddle")):
+        assert reply(message, names) is not None, message
 
 
 def test_a_dated_faint_is_still_urgent():

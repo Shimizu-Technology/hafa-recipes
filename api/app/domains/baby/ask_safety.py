@@ -1302,9 +1302,10 @@ def plain_harmless(message, child_names=()):
     if len(text) > HARMLESS_MAX_CHARS or not text.isascii():
         return False
     rest, found = HARMLESS_PHRASE.subn(" ", text)
-    # A child named Blue or Gray: "she is blue" is still a sign.
-    names = {name for name in recap_names(child_names) if found and name not in ("not", "sucking") and not any(any(question_routes(normalized(f"she {verb}{name}"), ())) for verb in ("", "is ", "looks "))}
-    return bool(found) and all(word in PLAIN_WORDS or word in names or word in ".,?!" for word in re.findall(r"[a-z']+|[^a-z'\s]", rest.lower()))
+    plain = PLAIN_WORDS | recap_names(child_names)
+    return bool(found) and all(word in plain or word in ".,?!" for word in re.findall(r"[a-z']+|[^a-z'\s]", rest.lower())) and (
+        # A child may be named Blue or Hard: what's left must be no sign by itself.
+        not any(question_routes(normalized(rest), child_names)) and not any(question_routes(normalized(rest), ())))
 
 
 # Signs the lists above miss ("breath" is respelled "breathe" before they run). They are read last and only add: a
@@ -1314,50 +1315,49 @@ ADDED_SIGN = re.compile(r"\b(?:(?P<breath>short(?:ness)? of breath\w*)|bled)\b",
 NO_SIGN = re.compile(
     r"(?:\b(?:aap|acog|cdc|nhs|mayo clinic) (?:say|says|recommend|recommends|write|writes) about(?: (?:a|an|the|newborns?|baby|babies|infants?|postpartum))*|"
     r"\b(?:not|no|without|isn't|wasn't|aren't|haven't|hasn't|don't have|doesn't have)(?: (?:been|had|having|feeling|any|really|even|so|actually))*) $", re.I)
-# Who has an added sign. One person's only when the words tie it to them, right before it or in "in her" right after;
-# anything else beside a baby is both.
+# Who has an added sign. If a baby is anywhere in the message, both people get their reply, with two exceptions: the parent
+# says it straight out ("I'm short of breath"), or the clause up to the sign is only the baby ("she is short of breath",
+# "I noticed her nose bled") and no other adult or birth is in the message. Reading more than that into a sentence misroutes.
 LINK = (
     r"(?: (?:is|was|are|am|be|been|being|has|have|had|having|feel|feels|feeling|felt|got|gets|get|getting|looks|seems|really|so|very|too|a|bit|"
     r"little|just|still|also|now|suddenly|always|often|quite|pretty|never|badly))* $"
 )
-PARENTS_SIGN = re.compile(rf"(?:\b(?:i'm|i've|i'd|im|ive|i)|\b(?:makes?|made|making|leaves?|left|gets?|got) me){LINK}", re.I)
-PARENTS_PART = re.compile(r"\bmy (?:[\w-]+ ){1,3}$", re.I)
-BABYS_PART = re.compile(r"\b(?P<whose>her|his|[\w-]+'s) (?:[\w-]+ ){1,3}$", re.I)
+PARENTS_SIGN = re.compile(rf"\b(?:i'm|i've|i'd|im|ive|i){LINK}", re.I)
+ONLY_LEAD = r"^\W*(?:(?:and|but|so|help|please|omg|now|today|yesterday|tonight) )*(?:i (?:think|noticed|saw|see|know) (?:that )?)?"
+OTHER_CHILD = re.compile(r"\b(?:girl|boy|child|kid|kiddo|preemie|twins?|triplets?|grand(?:son|daughter|baby|child))\b", re.I)
 BABYS_OWN = re.compile(r"\b(?:cord|stump|belly ?button|navel|heel|circumcision)\b", re.I)  # "The cord bled" is the baby's.
-PARENTS_OWN = re.compile(r"\b(?:incision|stitches|c-?section|scar|episiotomy|nipples?)\b", re.I)
-# "While nursing her", "since her birth", "after having my baby": the baby is only when it happened.
-CARE_OR_TIME = re.compile(
-    r"\b(?:while|when|after|since|during|before|from|postpartum|birth|born|hold\w*|nurs\w*|feed\w*|fed|breastfeed\w*|pump\w*|carry\w*|having|"
-    r"deliver\w*|lift\w*|rock\w*|bath\w*|chang\w*)\b", re.I)
+BABYS_BODY = (
+    r"(?:umbilical |little |tiny )?(?:cord(?: stump)?|stump|belly ?button|navel|heel|circumcision|nose|mouth|gums?|ears?|eyes?|toes?|fingers?|chin|scalp|bottom)"
+)
+ANOTHER_ADULT = re.compile(
+    r"\b(?:wife|partner|spouse|girlfriend|husband|boyfriend|mom|mother|mommy|sister|friend|pregnan\w*|postpartum|postnatal|trimester|"
+    r"birth|born|deliver\w*|labor|labour|c-?section|miscarr\w*)\b", re.I)
+FIRST_PERSON = re.compile(r"\b(?:i|i'm|im|i've|ive|i'd)\b", re.I)
 
 
-def added_signs(part, named, follows):
-    """Each added sign in the part, as (tier, the parent's, the baby's).
+def baby_word(names):
+    """BABY_WORDS with the children's names, as a pattern."""
+    names_part = r"|\b(?:" + "|".join(names) + r")\b" if names else ""
+    return rf"(?:{BABY_WORDS.pattern}{names_part})"
 
-    `follows` is whether the part before was about the baby, or her "cord".
-    """
-    baby_word = rf"(?:{BABY_WORDS.pattern}{'|' + named.pattern if named else ''})"
-    signs, has_baby = [], bool(re.search(baby_word, part, re.I))
+
+def added_signs(part, word, *, any_baby, another_adult, follows_cord):
+    """Each added sign in the part, as (tier, the parent's, the baby's). `any_baby` and `another_adult` are the whole message's."""
+    signs = []
     for sign in ADDED_SIGN.finditer(part):
         before = part[max(0, sign.start() - 80):sign.start()]
         if NO_SIGN.search(before):
             continue
         parent = baby = True
-        own = PARENTS_PART.search(before)
-        babys = BABYS_PART.search(before) if not sign["breath"] else None
-        if PARENTS_SIGN.search(before) or own and not re.search(baby_word, own.group(0), re.I) and not BABYS_OWN.search(own.group(0)):
+        if PARENTS_SIGN.search(before):
             baby = False
-        elif CARE_OR_TIME.search(before):
-            pass
-        elif (re.search(rf"{baby_word}(?:'s)?{LINK}", before, re.I) and not re.search(r"\b(?:her|him|his) $", before, re.I)
-              or babys and re.search(baby_word, babys["whose"], re.I) and not (
-                  babys["whose"].lower() in ("her", "his") and PARENTS_OWN.search(babys.group(0)) and not BABYS_OWN.search(babys.group(0)))
-              or not sign["breath"] and re.search(r"\b(?:cord|stump|belly ?button|navel|heel|circumcision) (?:[\w-]+ ){0,2}$", before, re.I)
-              or re.match(rf"\W+in (?:my |the |our )?{baby_word}", part[sign.end():sign.end() + 60], re.I)
-              or follows == "cord" and not has_baby):
-            parent = False
-        elif not has_baby and not follows:
+        elif not any_baby:
             baby = False
+        elif not another_adult and sign.start() < 80:
+            only_her = rf"{ONLY_LEAD}(?!(?:her|him|his) ){word}(?:'s)?{LINK}"
+            her_part = rf"{ONLY_LEAD}(?:(?:the|her|his|{word}'s) )?(?:{word}'s )?{BABYS_BODY} (?:just |also |then |has |have |had )?$"
+            parent = not (re.search(only_her, before, re.I) or not sign["breath"] and re.search(her_part, before, re.I)
+                          or follows_cord and not sign["breath"] and not before.strip())
         signs.append((BABY_ER if sign["breath"] else BABY_UNWELL, parent, baby))
     return signs
 
@@ -1400,7 +1400,7 @@ UNOWNED_NO_KICKS = re.compile(UNOWNED_LEAD + r"(?:stopped (?:kicking|moving)|not
 def unnamed_routes(text):
     """The routes for a sentence that is only a sign, with no one named. "Not moving" is the maternity team's before birth."""
     maternal, baby = False, None
-    hers = re.search(r"\b(?:postpartum|gave birth|c-?section)\b", text, re.I)
+    either = bool(FIRST_PERSON.search(text) or ANOTHER_ADULT.search(text))  # "I feel awful. Gasping for air." is the parent's.
     pregnant = re.search(r"\b(?:pregnan\w*|womb|trimester|unborn|fetal|in utero)\b", text, re.I) or FUTURE_BIRTH.search(text)
     born = BORN_CHILD.search(re.sub(r"\bi was born\b", "", FUTURE_BIRTH.sub("", text), flags=re.I))
     for sentence in sentences(text):
@@ -1409,9 +1409,9 @@ def unnamed_routes(text):
             still = BABY_EMERGENCY if UNOWNED_EMERGENCY.fullmatch(sentence) else BABY_ER if born else None
             found = still if born or not pregnant else None
         elif lips := UNOWNED_BLUE_LIPS.match(sentence):
-            maternal, found = maternal or bool(lips["own"] or pregnant or hers), None if lips["own"] else BABY_EMERGENCY
-        elif UNOWNED_EMERGENCY.fullmatch(sentence):  # Beside a pregnancy or a birth it may be either's.
-            maternal, found = maternal or bool(pregnant or hers), BABY_EMERGENCY
+            maternal, found = maternal or bool(lips["own"]) or either, None if lips["own"] else BABY_EMERGENCY
+        elif UNOWNED_EMERGENCY.fullmatch(sentence):
+            maternal, found = maternal or either, BABY_EMERGENCY
         else:
             found = None
         baby = max(baby, found, key=BABY_RANK.__getitem__)
@@ -1613,11 +1613,12 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
            or names and re.search(rf"\b(?:{'|'.join(names)})(?: turned (?:blue|gray|grey|purple)|'s (?:blue|gray|grey|purple) right now)\b", part, re.I)
            for part in kept):
         baby_kind = BABY_EMERGENCY
-    names_pattern = re.compile(rf"\b(?:{'|'.join(names)})\b", re.I) if names else None
+    word, message = baby_word(names), " ".join(kept)
+    another_adult, first_person = bool(ANOTHER_ADULT.search(message)), bool(FIRST_PERSON.search(message))
+    any_baby = bool(re.search(word, message, re.I) or OTHER_CHILD.search(message) or BABYS_OWN.search(message))
     for index, part in enumerate(kept):
-        before = kept[index - 1] if index and not parent_subject(part) else ""
-        follows = "cord" if BABYS_OWN.search(before) else bool(before and baby_parts[index - 1])
-        for tier, parents, babys in added_signs(part, names_pattern, follows):
+        follows_cord = bool(index and BABYS_OWN.search(kept[index - 1]))
+        for tier, parents, babys in added_signs(part, word, any_baby=any_baby, another_adult=another_adult, follows_cord=follows_cord):
             maternal = maternal or parents
             if babys and BABY_RANK[tier] > BABY_RANK[baby_kind]:
                 baby_kind = tier
@@ -1625,8 +1626,8 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
         if (UNOWNED_BLUE.search(OWNED_LIPS.sub(" ", part)) and not ASKS_ABOUT.match(part)
                 and (not beside_lookup or UNOWNED_BLUE_FIRST.match(part))):
             baby_kind = BABY_EMERGENCY
-            # "I'm scared lips are blue" may be about either of them, and a pregnant parent's own lips are hers.
-            maternal = maternal or parent_subject(part) or pregnancy_context
+            # Beside a parent speaking of themselves, a pregnancy or a birth, they may be either's.
+            maternal = maternal or first_person or another_adult
     return maternal, baby_kind, poison
 
 
