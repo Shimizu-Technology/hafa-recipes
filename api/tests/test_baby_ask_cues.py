@@ -93,14 +93,21 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     # Before birth, "not moving" is the maternity team's, unless a born baby is in the message too.
     ("I'm 32 weeks pregnant. Not moving", URGENT_MATERNAL),
     ("I'm 32 weeks pregnant, baby isn't born yet. Not moving", URGENT_MATERNAL), ("I'm pregnant, due to be born in April. Not moving", URGENT_MATERNAL),
-    ("My newborn is asleep. Not moving.", BABY_EMERGENCY), ("My newborn is 2 weeks old. Stopped kicking.", BABY_ER),
+    ("My newborn is asleep. Not moving.", "maternal_baby_emergency"), ("My newborn is 2 weeks old. Stopped kicking.", "maternal_baby_er"),
     ("Oh my god lips are blue", BABY_EMERGENCY), ("what's wrong lips are blue", "maternal_baby_emergency"), ("What do I do lips are blue", "maternal_baby_emergency"),
     ("I'm 32 weeks pregnant and baby is quiet and not moving", URGENT_MATERNAL), ("My newborn is asleep. I'm 32 weeks pregnant. not moving", "maternal_baby_emergency"),
     # Said not to be there, or asked of a source.
     (f"I am not short of breath. {LOG_QUESTION}", None), ("I'm not short of breath but she is limp", BABY_ER),
     ("What does AAP say about newborn shortness of breath?", None), ("Did I log Juniper's shortness of breath?", None),
     ("What did my saved post say about newborn shortness of breath?", None),
-    # A report run onto a log question still counts.
+    ("Did I log she is short of breath?", None), ("Show my notes where I wrote I am short of breath", None), ("Did I log I have blue lips?", None),
+    ("What does AAP say if I have blue lips?", None), ("How many times did I log her shortness of breath?", None),
+    # A question about no one.
+    ("Is mild shortness of breath normal in the third trimester?", None), ("What are the signs of shortness of breath in newborns?", None),
+    ("I don't feel short of breath", None), ("She doesn't seem short of breath", None), ("I didn't have shortness of breath", None),
+    ("I wasn't short of breath until today", "maternal_baby_er"), ("Why is she short of breath?", "maternal_baby_er"), ("Why am I short of breath", "maternal_baby_er"), ("Why do I have blue lips?", URGENT_MATERNAL),
+    # A report run onto a finished log question still counts.
+    ("What did I log yesterday I bled heavily", "maternal_baby_unwell"), ("What did I log yesterday my baby's lips turned blue", BABY_EMERGENCY),
     ("What did I log yesterday she is short of breath", "maternal_baby_er"), ("What did I log yesterday I'm short of breath", "maternal_baby_er"),
 ])
 def test_a_sign_is_one_persons_only_when_the_whole_message_says_so(message, expected):
@@ -112,6 +119,14 @@ def test_a_sign_is_one_persons_only_when_the_whole_message_says_so(message, expe
     "I was checking Juniper's cord stump and bled through my pad", "I was checking her cord stump. Bled through a pad.", "I bumped my heel while carrying Juniper and bled",
     "I was holding Juniper. Nose bled.", "I brushed my teeth after feeding Juniper. Gums bled.", "Did I log Juniper's nap? Nose bled",
     "Help me. Gasping for air.", "Help me. Lips are blue.", "Help me. Blue lips.", "My asthma is flaring up. Gasping for air.", "My inhaler isn't working. Gasping for air.",
+    # A partner writing about the mother.
+    "She bled through two pads", "She bled heavily through 2 pads", "Her bottom bled through two pads", "belly button bled",
+    # "Baby" right before lips that aren't the baby's.
+    "I'm 30 weeks pregnant with a baby lips turned blue", "After having my baby lips turned blue", "While nursing Juniper lips turned blue",
+    "My baby's lips turned blue - lips turned blue",
+    # An age, a sibling or a past birth doesn't rule out a pregnancy.
+    "I'm 32 years old. Stopped kicking.", "I'm 32 years old, 34 weeks. Not moving.", "My toddler is asleep. Stopped kicking.",
+    "My first baby was born in 2023. Stopped kicking.",
     # Children in the plural or by another word.
     "My babies are short of breath", "My daughters bled", "My kids are short of breath", "My little guy is short of breath", "Our 2mo is short of breath",
     "My two week old is short of breath",
@@ -212,6 +227,14 @@ def test_a_line_break_cannot_hide_a_sign_behind_a_childs_name(line_break):
     for names, message in ((("Blue",), "she is*blue. baby blue swaddle"), (("Hurt",), "she is*hurt. baby blue swaddle"),
                            (("Hard", "Wake"), "she is hard*to wake. she is sucking in air while feeding")):
         assert reply(message.replace("*", line_break), names) is not None, message
+
+
+@pytest.mark.parametrize(("names", "message"), [
+    (("So Yeon",), "So short of breath"), (("So Yeon",), "I'm scared so lips turned blue"), (("My Little One",), "Little short of breath"),
+    (("Mom's little one",), "Mom's short of breath"), (("Little",), "Little bled"),
+])
+def test_a_childs_name_that_is_an_everyday_word_is_not_the_baby(names, message):
+    assert "Seek medical care" in reply(message, names)
 
 
 def test_names_that_make_a_sign_together_keep_the_warning():
