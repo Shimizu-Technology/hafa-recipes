@@ -163,8 +163,9 @@ HAPPENED = re.compile(
     re.I,
 )
 # Her, her baby or her family, not babies in general. A question about them can be answered by anything she wrote down.
+# "me" isn't here: "Tell me about this" is about the entry she opened.
 ABOUT_FAMILY = re.compile(
-    r"\b(?:i|i'm|i've|i'd|me|my|mine|we|we're|we've|we'd|us|our|ours|she|he|she's|he's|her|hers|him|his|(?:the|this) baby(?:'s)?)\b", re.I)
+    r"\b(?:i|i'm|i've|i'd|my|mine|we|we're|we've|we'd|us|our|ours|she|he|she's|he's|her|hers|him|his|(?:the|this) baby(?:'s)?)\b", re.I)
 TOOL_GUIDE = (
     "Only the tools offered can be used for this question, and an entry that isn't available can't be read. If answering "
     "needs something else, say so and suggest she ask about it directly. "

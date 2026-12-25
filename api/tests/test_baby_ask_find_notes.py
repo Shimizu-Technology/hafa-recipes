@@ -60,7 +60,8 @@ def test_a_question_with_its_own_tool_starts_there_and_can_still_reach_the_journ
 
 
 @pytest.mark.parametrize("question", [
-    "Summarize my tea post", "Did I save a video about swaddling?", "What is tummy time?", "How long do babies sleep?", "",
+    "Summarize my tea post", "Did I save a video about swaddling?", "What is tummy time?", "How long do babies sleep?",
+    "Tell me about this", "",
 ])
 def test_saved_reading_and_general_questions_still_leave_the_journal_out(question):
     assert not reads(question) & {"journal", "log_notes"} and first_tools(question, reads(question)) == []
