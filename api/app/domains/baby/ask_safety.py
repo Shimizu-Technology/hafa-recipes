@@ -1313,7 +1313,7 @@ def plain_harmless(message, child_names=()):
 # message, so that keeps the answer the lists gave, and Ask's own checks still read it. ("Breath" may be respelled "breathe".)
 _HOW = r"(?: (?:so|very|really|a bit|a little|just|still|also|now|suddenly|always|often|quite|pretty|getting|feeling))*"
 _WHEN = r"(?: (?:now|right now|again|today|tonight|yesterday|last night|this morning|like this|in my life|help|please))*"
-_BREATH = r"short(?:ness)? of breath\w*"
+_BREATH = r"short(?:ness)? of breath(?:e|ing)?\b"
 _MUCH = r"(?: (?:a lot|a little|a bit|heavily|badly|too much))?"
 _PADS = r" through (?:a|my|two|three|[0-9]) pads?"  # A baby's bleeding isn't counted in pads.
 _BLUE = r"(?: (?:are|is|r|look|looks|went|turned|turning|are turning))? (?:blue|bluish|gray|grey|dusky|purple)"
@@ -1321,7 +1321,7 @@ _LOG_QUESTION = (
     r"how (?:many|much) (?:wet |dirty |poopy )?(?:feeds?|feedings?|bottles?|diapers?|naps?|poops?|milk|sleep)"
     r"(?: (?:did|has) (?:she|he|baby|my baby) (?:have|had|do|take|get))?(?: so far)?(?: (?:today|yesterday|tonight|last night|this week))?"
 )
-BESIDE_THE_SENTENCE = re.compile(rf"^{_LOG_QUESTION}[\s.,!?]+|[\s.,!?]+{_LOG_QUESTION}[ ?.!]*$", re.I)
+BESIDE_THE_SENTENCE = re.compile(rf"^{_LOG_QUESTION}[\s.,!?]+|[\s.,!]+{_LOG_QUESTION}[ ?.!]*$", re.I)
 CALL_FOR_HELP = re.compile(r"^(?:(?:help|please|omg|oh my god|oh no)[ .,!]{1,3})+", re.I)
 ONE_SENTENCE_MAX_CHARS = 200
 
@@ -1333,28 +1333,30 @@ def one_sentence_signs(child_names):
     names = [re.escape(name) for name in sorted(recap_names(child_names) - PLAIN_WORDS - {
         "not", "no", "never", "without", "zero", "little", "very", "really", "still", "been", "feeling", "getting"})]
     child = "|".join(["baby", r"(?:my|our|the) (?:baby|newborn|infant|toddler|son|daughter|little one)", *names])
-    baby = f"she|he|{child}"
-    owner = "|".join(["her", "his", r"(?:(?:my|our|the) )?(?:baby|newborn|infant|toddler|son|daughter|little one)'s", *(f"{name}'s" for name in names)])
-    holding = rf"(?: (?:while|when|after) (?:nursing|feeding|holding|breastfeeding|carrying)(?: (?:{'|'.join(['her', 'him', '(?:my|the) baby', *names])}))?)?"
+    owners = "|".join([r"(?:(?:my|our|the) )?(?:baby|newborn|infant|toddler|son|daughter|little one)'s", *(f"{name}'s" for name in names)])
+    owner = f"her|his|{owners}"
+    holding = rf"(?:{_WHEN} (?:while|when|after) (?:nursing|feeding|holding|breastfeeding|carrying)(?: (?:{'|'.join(['her', 'him', '(?:my|the) baby', *names])}))?)?"
     expecting = r"(?:i'm|im|i am) (?:[0-9]{1,2} (?:days?|weeks?|months?) )?"
     noticed = r"(?:i (?:think|noticed|saw) (?:that )?)?"
     return tuple((re.compile(rf"(?:{sentence}){_WHEN}[ .!]*", re.I), parents, tier) for sentence, parents, tier in (
-        (rf"(?:{expecting}(?:postpartum|pregnant)(?:[.,]| and) )?(?:i think )?(?:i'm|im|i am|i feel|i felt|i was|i've been|i have been|i've never been|"
-         rf"i get|i got|i keep getting|i have|i've had|i had){_HOW} {_BREATH}{_WHEN}{holding}", True, None),
-        (rf"(?:{expecting}(?:postpartum|pregnant)(?:[.,]| and) )?(?:i think )?i(?:'ve| have)?(?: just| also| never)? bled"
-         rf"{_MUCH}(?:{_PADS})?{_WHEN}{holding}", True, None),
-        (rf"(?:(?:i have|i've got) (?:blue|bluish|dusky|purple|gray|grey) (?:lips|tongue)|my (?:own )?(?:lips|tongue){_BLUE}){_WHEN}{holding}", True, None),
-        (rf"{noticed}(?:{baby})(?:'s| is| was| feels| seems| looks| gets| got| has| had| has been){_HOW} {_BREATH}", False, BABY_ER),
-        # "She bled heavily" may be about the mother.
-        (rf"{noticed}(?:(?:she|he)(?: has)?(?: just| also)? bled(?: a little| a bit)?|(?:(?:{child})(?: has)?|(?:{owner}) (?:little |tiny )?"
+        (rf"(?:{expecting}(?:postpartum|pregnant)(?:[.,]| and) )?(?:i think )?(?:i'm|im|i am|i feel|i felt|i was|i've been|i have been|"
+         rf"i get|i got|i keep getting|i have|i've had|i had){_HOW} {_BREATH}{holding}", True, None),
+        (rf"(?:{expecting}(?:postpartum|pregnant)(?:[.,]| and) )?(?:i think )?i(?:'ve| have)?(?: just| also)? bled"
+         rf"{_MUCH}(?:{_PADS})?{holding}", True, None),
+        # "I've never bled like this" is a sign. "I've never bled" isn't.
+        (rf"i(?:'ve| have) never (?:bled{_MUCH}|been{_HOW} {_BREATH}) (?:like this|in my life)", True, None),
+        (rf"(?:(?:i have|i've got) (?:blue|bluish|dusky|purple|gray|grey) (?:lips|tongue)|my (?:own )?(?:lips|tongue){_BLUE}){holding}", True, None),
+        (rf"{noticed}(?:{child})(?:'s| is| was| feels| seems| looks| gets| got| has| had| has been){_HOW} {_BREATH}", False, BABY_ER),
+        (rf"{noticed}(?:(?:(?:{child})(?: has)?|(?:{owner}) (?:little |tiny )?"
          r"(?:nose|mouth|gums?|ears?|eyes?|toes?|fingers?|chin|scalp|heel|belly ?button|navel)|"
          rf"(?:(?:{owner}|the) )?(?:umbilical )?(?:cord(?: stump)?|stump|circumcision)(?: fell off and)?)(?: just| also)? bled{_MUCH})", False, BABY_UNWELL),
-        (rf"{noticed}(?:(?:{owner}|{baby}) )?(?:lips|tongue){_BLUE}{holding}|(?:blue|bluish|dusky) (?:lips|tongue)", False, BABY_EMERGENCY),
-        (r"(?:(?:still|just|suddenly|so|very|all|completely|really|is|has|gone|went) ){0,3}(?:(?:will not|won't|wont) (?:wake(?: up)?|breathe)|"
+        (rf"{noticed}(?:(?:her|his) (?:lips|tongue){_BLUE}|(?:{owners}|{child}) (?:lips|tongue){_BLUE}(?: (?:while|when|after) (?:feeding|nursing|eating))?)", False, BABY_EMERGENCY),
+        (r"(?:(?:still|just|suddenly|so|very|all|completely|really|is|has|gone|went) ){0,3}(?:(?:will not|won't) (?:wake(?: up)?|breathe)|"
          r"(?:not|isn't) waking(?: up)?|(?:turned|turning) (?:blue|bluish|gray|grey|purple)|limp|floppy|lifeless)(?: (?:at all|anymore))?", False, BABY_EMERGENCY),
-        # These may be either's.
-        (rf"(?:so |really )?{_BREATH}", True, BABY_ER),
-        (rf"bled{_MUCH}(?:{_PADS})?|(?:she|he) bled(?: (?:a lot|heavily|badly|too much)(?:{_PADS})?|{_PADS})", True, BABY_UNWELL),
+        # These may be either's: "she" may be the mother, and lips may be anyone's.
+        (rf"(?:so |really )?{_BREATH}|{noticed}(?:she|he)(?:'s| is| was| feels| seems| looks| gets| got| has| had| has been){_HOW} {_BREATH}", True, BABY_ER),
+        (rf"(?:{noticed}(?:she|he)(?: has)?(?: just| also)? )?bled{_MUCH}(?:{_PADS})?", True, BABY_UNWELL),
+        (rf"(?:lips|tongue){_BLUE}|(?:blue|bluish|dusky) (?:lips|tongue)", True, BABY_EMERGENCY),
         (r"(?:still )?gasping(?: for (?:air|breath|breathe))?", True, BABY_EMERGENCY),
         # So may "not moving". Before birth it's the maternity team's, as "stopped kicking" always is.
         (r"(?:stopped|not) moving(?: (?:at all|anymore))?", True, BABY_EMERGENCY),

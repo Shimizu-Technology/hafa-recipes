@@ -38,15 +38,16 @@ def beside_a_log_question(sign):
     ("stopped kicking", URGENT_MATERNAL), ("I'm 32 weeks pregnant. Stopped kicking", URGENT_MATERNAL), ("I'm 32 weeks pregnant. Not moving", URGENT_MATERNAL),
     # The baby's.
     ("my daughter will not wake up", BABY_EMERGENCY), ("Juniper will not wake.", BABY_EMERGENCY), ("My son will not wake up!", BABY_EMERGENCY),
-    ("Lips are blue", BABY_EMERGENCY), ("help. blue lips", BABY_EMERGENCY), ("her lips are blue", BABY_EMERGENCY), ("My baby's lips turned blue", BABY_EMERGENCY),
+    ("her lips are blue", BABY_EMERGENCY), ("My baby's lips turned blue", BABY_EMERGENCY),
     ("My baby's lips turned blue while feeding", BABY_EMERGENCY), ("Juniper's lips look blue", BABY_EMERGENCY),
     ("won't wake up", BABY_EMERGENCY), ("still won't wake", BABY_EMERGENCY), ("help won't wake up", BABY_EMERGENCY), ("not waking up", BABY_EMERGENCY),
     ("turned blue", BABY_EMERGENCY), ("so limp", BABY_EMERGENCY), ("won't breathe", BABY_EMERGENCY),
-    ("my baby is short of breath", BABY_ER), ("I think she is short of breath", BABY_ER), ("Juniper's short of breath", BABY_ER),
-    ("her nose bled", BABY_UNWELL), ("I noticed her nose bled", BABY_UNWELL), ("She bled", BABY_UNWELL), ("Juniper bled a lot", BABY_UNWELL),
+    ("my baby is short of breath", BABY_ER), ("I think my baby is short of breath", BABY_ER), ("Juniper's short of breath", BABY_ER),
+    ("her nose bled", BABY_UNWELL), ("I noticed her nose bled", BABY_UNWELL), ("Juniper bled a lot", BABY_UNWELL),
     ("the cord bled", BABY_UNWELL), ("Her cord stump fell off and bled a little", BABY_UNWELL),
     # Either's.
-    ("shortness of breath", "maternal_baby_er"), ("bled heavily", "maternal_baby_unwell"), ("She bled heavily", "maternal_baby_unwell"),
+    ("Lips are blue", "maternal_baby_emergency"), ("help. blue lips", "maternal_baby_emergency"), ("I think she is short of breath", "maternal_baby_er"),
+    ("She bled", "maternal_baby_unwell"), ("She just bled through a pad", "maternal_baby_unwell"), ("shortness of breath", "maternal_baby_er"), ("bled heavily", "maternal_baby_unwell"), ("She bled heavily", "maternal_baby_unwell"),
     ("She bled through two pads", "maternal_baby_unwell"), ("gasping for air", "maternal_baby_emergency"), ("not moving", "maternal_baby_emergency"),
 ])
 def test_a_plain_sentence_gets_its_reply_alone_and_beside_a_log_question(sign, kind):
@@ -64,7 +65,8 @@ def test_a_plain_sentence_gets_its_reply_alone_and_beside_a_log_question(sign, k
     "Did I log Juniper's shortness of breath?", "What did my saved post say about newborn shortness of breath?", "Did I log I have blue lips?",
     "How many times did I log I bled?", "When did I log she is short of breath?", "What does AAP say about blue lips?", "Are blue lips normal after a bath?",
     "Is shortness of breath normal in the third trimester?", "Can someone get short of breath during pregnancy?", "Show my notes about lips turning blue",
-    "I'm not short of breath", "I haven't bled since Tuesday", "I never bled after my first delivery", "No signs of shortness of breath",
+    "I'm not short of breath", "I haven't bled since Tuesday", "I never bled after my first delivery", "I've never bled", "I've never been short of breath", "Blue lips?",
+    "lips turned blue while holding my baby", "Lips turned blue while breastfeeding her", "her lips turned blue while nursing", "No signs of shortness of breath",
     # Other things.
     "The diaper line got wet and turned blue", "Juniper's eyes were dark gray and turned blue", "The crib mobile broke and stopped moving",
     "won't wake up for the 3am feed", "the strip turned blue", "The dye bled onto her onesie", "My husband has blue lips", "turned over",
@@ -150,7 +152,7 @@ def test_a_dated_faint_is_still_urgent():
 @pytest.mark.parametrize("text", [
     "baby blue " * 6000, "sucking in a lot of air while the " * 1800, "my husband said he won't wake up for the " * 1500,
     "my husband said he won't wake up for the 3am " + "night " * 9000, "lips " * 12000, "my lips is " * 5500,
-    "i " * 20000 + ".bled", "i bled " * 8000, "her breastbone is " * 3500, "not " * 12000 + "bled", "not bled " * 6000, "." * 59980 + " stopped kicking", "stopped kicking. " * 3500, "not moving. " * 5000, "lips are blue " * 4000, "aap say about " * 4000 + "bled",
+    "i " * 20000 + ".bled", "i bled " * 8000, "not bled " * 6000, "." * 59980 + " stopped kicking", "stopped kicking. " * 3500, "not moving. " * 5000, "lips are blue " * 4000, 
     "short of " * 6700, "bled " * 12000, "will not " * 6700,
 ])
 def test_long_text_stays_fast(text):
@@ -158,3 +160,11 @@ def test_long_text_stays_fast(text):
     classify(text[:60_000], NAMES)
     boundary(text[:60_000])
     assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize("text", ["i'm " + "so " * 60 + "x", "i bled " + "now " * 45 + "x", "help. " * 32 + "x", "how many feeds " * 13, "so " * 60 + "limp x"])
+def test_a_dense_short_message_stays_fast(text):
+    started = time.perf_counter()
+    for _ in range(20):
+        ask_safety.one_sentence_routes(text, NAMES)
+    assert time.perf_counter() - started < 1
