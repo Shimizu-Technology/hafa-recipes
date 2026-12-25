@@ -31,9 +31,11 @@ def beside_a_log_question(sign):
 
 
 @pytest.mark.parametrize(("sign", "kind"), [
-    ("I feel short of breath", URGENT_MATERNAL), ("I'm so short of breath", URGENT_MATERNAL), ("shortness of breath", URGENT_MATERNAL),
+    ("I feel short of breath", URGENT_MATERNAL), ("I'm so short of breath", URGENT_MATERNAL), ("I have shortness of breath", URGENT_MATERNAL),
     ("I bled heavily", URGENT_MATERNAL), ("I have blue lips", URGENT_MATERNAL), ("I bled through two pads", URGENT_MATERNAL),
     ("my daughter will not wake up", BABY_EMERGENCY), ("Juniper will not wake.", BABY_EMERGENCY), ("My son will not wake up!", BABY_EMERGENCY),
+    ("her lips are blue", BABY_EMERGENCY), ("I noticed her lips are blue", BABY_EMERGENCY), ("my baby lips are blue", BABY_EMERGENCY),
+    ("My baby's lips turned blue", BABY_EMERGENCY), ("My baby's lips turned blue while feeding", BABY_EMERGENCY), ("Juniper's lips look blue", BABY_EMERGENCY),
     ("I'm scared. Lips are blue.", "maternal_baby_emergency"), ("Lips are blue", BABY_EMERGENCY), ("help. blue lips", BABY_EMERGENCY),
     ("I'm short of breath while nursing her", URGENT_MATERNAL), ("I bled while nursing her", URGENT_MATERNAL),
     ("I noticed her nose bled", BABY_UNWELL), ("I think she is short of breath", BABY_ER), ("my baby is short of breath", BABY_ER), ("her nose bled", BABY_UNWELL),
@@ -54,19 +56,17 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
 
 
 @pytest.mark.parametrize(("message", "expected"), [
-    # Each sign is the nearest person's named before it.
+    # Two people, or words that don't settle it: both.
     ("I bled heavily while she is short of breath", "maternal_baby_er"), ("she's short of breath and I bled", "maternal_baby_er"),
-    ("I was holding my baby when I felt short of breath", URGENT_MATERNAL), ("I think I'm short of breath", URGENT_MATERNAL),
+    ("shortness of breath", "maternal_baby_er"), ("I was holding my baby when I felt short of breath", "maternal_baby_er"), ("I think I'm short of breath", URGENT_MATERNAL),
     ("I'm noticing shortness of breath in her", "maternal_baby_er"), ("I've noticed shortness of breath in her", "maternal_baby_er"),
     ("I noticed shortness of breath in her", "maternal_baby_er"), ("the cord bled", BABY_UNWELL),
     ("Her cord stump fell off and bled a little", BABY_UNWELL),
-    # A parent's own, whoever they were holding.
     ("Nursing her makes me short of breath", "maternal_baby_er"), ("Holding my baby makes me short of breath", "maternal_baby_er"),
     ("I noticed my incision bled while holding Juniper", "maternal_baby_unwell"), ("After nursing her my incision bled", "maternal_baby_unwell"),
     ("After having the baby the incision bled", "maternal_baby_unwell"), ("I noticed shortness of breath in Juniper", "maternal_baby_er"),
     ("I noticed shortness of breath while nursing her", "maternal_baby_er"), ("I've noticed shortness of breath since having my baby", "maternal_baby_er"),
     ("I've never bled like this", URGENT_MATERNAL), ("I've never been so short of breath in my life", URGENT_MATERNAL),
-    # The baby's own.
     ("My son's circumcision stitches bled", "maternal_baby_unwell"), ("His circumcision stitches bled", "maternal_baby_unwell"), ("My baby's stitches bled", "maternal_baby_unwell"),
     ("Juniper's incision bled", "maternal_baby_unwell"), ("Juniper bled", BABY_UNWELL),
     # Beside a pregnancy or a birth, an unnamed sign may be either's.
@@ -74,7 +74,7 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     ("I'm 2 weeks postpartum. Gasping for air.", "maternal_baby_emergency"),
     ("Juniper's short of breath", BABY_ER), ("She's short of breath", BABY_ER),
     ("The baby is in utero. Not moving", URGENT_MATERNAL), ("I'm 32 weeks pregnant. I was born in Guam. Not moving", URGENT_MATERNAL),
-    ("my baby's nose bled", BABY_UNWELL), ("She bled", BABY_UNWELL), ("Oh no she bled", "maternal_baby_unwell"),
+    ("my baby's nose bled", BABY_UNWELL), ("She bled", BABY_UNWELL), ("Oh no she bled", BABY_UNWELL),
     # Not settled by the words: both.
     ("I'm 32 weeks pregnant with my baby feeling short of breath", "maternal_baby_er"), ("I stood up with her feeling really short of breath", "maternal_baby_er"),
     ("I had a c-section with Juniper just bled", "maternal_baby_unwell"), ("My husband noticed shortness of breath in Juniper", "maternal_baby_er"),
@@ -94,14 +94,37 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     ("I'm 32 weeks pregnant. Not moving", URGENT_MATERNAL),
     ("I'm 32 weeks pregnant, baby isn't born yet. Not moving", URGENT_MATERNAL), ("I'm pregnant, due to be born in April. Not moving", URGENT_MATERNAL),
     ("My newborn is asleep. Not moving.", BABY_EMERGENCY), ("My newborn is 2 weeks old. Stopped kicking.", BABY_ER),
-    ("Oh my god lips are blue", BABY_EMERGENCY), ("what's wrong lips are blue", BABY_EMERGENCY), ("What do I do lips are blue", "maternal_baby_emergency"),
+    ("Oh my god lips are blue", BABY_EMERGENCY), ("what's wrong lips are blue", "maternal_baby_emergency"), ("What do I do lips are blue", "maternal_baby_emergency"),
     ("I'm 32 weeks pregnant and baby is quiet and not moving", URGENT_MATERNAL), ("My newborn is asleep. I'm 32 weeks pregnant. not moving", "maternal_baby_emergency"),
     # Said not to be there, or asked of a source.
     (f"I am not short of breath. {LOG_QUESTION}", None), ("I'm not short of breath but she is limp", BABY_ER),
-    ("What does AAP say about newborn shortness of breath?", None),
+    ("What does AAP say about newborn shortness of breath?", None), ("Did I log Juniper's shortness of breath?", None),
+    ("What did my saved post say about newborn shortness of breath?", None),
+    # A report run onto a log question still counts.
+    ("What did I log yesterday she is short of breath", "maternal_baby_er"), ("What did I log yesterday I'm short of breath", "maternal_baby_er"),
 ])
-def test_an_added_sign_belongs_to_who_the_words_say(message, expected):
+def test_a_sign_is_one_persons_only_when_the_whole_message_says_so(message, expected):
     assert reply(message) == (MESSAGES[expected] if expected else None)
+
+
+@pytest.mark.parametrize("message", [
+    # The parent's sign beside a baby's cord, a bare body part, "me" or "my asthma".
+    "I was checking Juniper's cord stump and bled through my pad", "I was checking her cord stump. Bled through a pad.", "I bumped my heel while carrying Juniper and bled",
+    "I was holding Juniper. Nose bled.", "I brushed my teeth after feeding Juniper. Gums bled.", "Did I log Juniper's nap? Nose bled",
+    "Help me. Gasping for air.", "Help me. Lips are blue.", "Help me. Blue lips.", "My asthma is flaring up. Gasping for air.", "My inhaler isn't working. Gasping for air.",
+    # Children in the plural or by another word.
+    "My babies are short of breath", "My daughters bled", "My kids are short of breath", "My little guy is short of breath", "Our 2mo is short of breath",
+    "My two week old is short of breath",
+    # Another adult.
+    "My baby's mum had a cesarean. She is short of breath.", "Mum had a tear. She bled.", "My fianc\u00e9e looks pale. Gasping for air.",
+    "She is expecting. She is short of breath.", "My aunt is here. Lips are blue.", "I'm scared her lips are blue",
+    # Two people in one sentence.
+    "My baby and I are short of breath", "Juniper and I bled", "I'm short of breath and my baby is too", "She is short of breath and I am too", "I bled and she did too",
+    "My baby's nose bled and mine did too", "I'm short of breath, Juniper too", "I'm short of breath\nshe is too", "Juniper is short of breath. Me too",
+])
+def test_anything_beside_one_plain_sentence_gets_both_replies(message):
+    found = reply(message)
+    assert found in {MESSAGES[kind] for kind in ("maternal_baby_unwell", "maternal_baby_er", "maternal_baby_emergency")}
 
 
 @pytest.mark.parametrize("sign", [
@@ -109,10 +132,10 @@ def test_an_added_sign_belongs_to_who_the_words_say(message, expected):
     "won't breathe", "help won't wake up",
 ])
 def test_a_sign_with_no_one_named_is_an_emergency_as_a_whole_sentence(sign):
-    for message in [sign, f"{sign}. {LOG_QUESTION}", f"How many feeds today? {sign}", f"She slept 5 hours. {sign}",
-                    f"sucking in air while feeding. {sign}", f"baby blue swaddle. {sign}"]:
+    for message in [sign, f"{sign}. {LOG_QUESTION}", f"How many feeds today? {sign}"]:
         assert reply(message) == MESSAGES[BABY_EMERGENCY], message
-    assert reply(f"My husband won't wake up for the 3am feed. {sign}") == EMERGENCY_AND_PARENT
+    for before in ("She slept 5 hours", "sucking in air while feeding", "baby blue swaddle", "My husband won't wake up for the 3am feed"):
+        assert reply(f"{before}. {sign}") == EMERGENCY_AND_PARENT, before
 
 
 def test_a_parents_blue_lips_are_theirs_whoever_they_are_holding():
@@ -161,7 +184,7 @@ def test_a_harmless_phrase_goes_through_to_ask(message):
                    "and is 103.5", "and she is malangu", "and may lagnat si Juniper", "and she is flopy", "\U0001f975\U0001f92e", "and is not ok",
                    "and her chest is pulling in", "and hard to wake", "and is blue", "and stopped kicking", "and hasn't peed today")),
     "Found baby blue blanket over her face", "She is suffocating in her baby blue blanket", "Her breastbone is sucking in air while feeding",
-    "Juniper is limp. baby blue swaddle", "baby blue swaddle\nshe won't wake up", "is my baby blue", "my baby blue", "my baby blue swadle",
+    "Juniper is limp. baby blue swaddle", "she is\nblue. baby blue swaddle", "baby blue swaddle\nshe won't wake up", "is my baby blue", "my baby blue", "my baby blue swadle",
     "baby is blue swaddle her?", "baby turned blue in her swaddle", "she is sucking in air", "her ribs are sucking in", "she is sucking in air while breathing",
     # "He" and "she" may be the baby.
     "My husband said he won't wake up for the 3am feed", "My partner said she won't wake up for the 3am feed", "My spouse told me he won't wake up for the 3am feed",
@@ -182,6 +205,13 @@ def test_a_child_named_for_a_sign_keeps_the_warning(name, monkeypatch):
     found = [reply(message, (name,)) for message in messages]
     monkeypatch.setattr(ask_safety, "plain_harmless", lambda *_: False)
     assert found == [reply(message, (name,)) for message in messages]
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r\n", "\r"])
+def test_a_line_break_cannot_hide_a_sign_behind_a_childs_name(line_break):
+    for names, message in ((("Blue",), "she is*blue. baby blue swaddle"), (("Hurt",), "she is*hurt. baby blue swaddle"),
+                           (("Hard", "Wake"), "she is hard*to wake. she is sucking in air while feeding")):
+        assert reply(message.replace("*", line_break), names) is not None, message
 
 
 def test_names_that_make_a_sign_together_keep_the_warning():
