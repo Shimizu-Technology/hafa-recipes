@@ -52,6 +52,25 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     assert reply(message) == EMERGENCY_AND_PARENT
 
 
+@pytest.mark.parametrize(("message", "expected"), [
+    # Each sign is the nearest person's named before it.
+    ("I bled heavily while she is short of breath", "maternal_baby_er"), ("she's short of breath and I bled", "maternal_baby_er"),
+    ("I was holding my baby when I felt short of breath", URGENT_MATERNAL), ("I think I'm short of breath", URGENT_MATERNAL),
+    ("I'm noticing shortness of breath in her", BABY_ER), ("I've noticed shortness of breath in her", BABY_ER),
+    ("I noticed shortness of breath in her", BABY_ER), ("the cord bled", BABY_UNWELL),
+    # Not settled by the words: both.
+    ("shortness of breath while nursing her", "maternal_baby_er"), ("I'm scared about shortness of breath in her", "maternal_baby_er"),
+    ("I was feeding her and bled", "maternal_baby_unwell"),
+    # Before birth, "not moving" is the maternity team's, unless a born baby is in the message too.
+    ("I'm 32 weeks pregnant. Not moving", URGENT_MATERNAL), ("My newborn is asleep. I'm 32 weeks pregnant. not moving", "maternal_baby_emergency"),
+    # Said not to be there, or asked of a source.
+    (f"I am not short of breath. {LOG_QUESTION}", None), ("she never bled", None), ("I'm not short of breath but she is limp", BABY_ER),
+    ("What does AAP say about newborn shortness of breath?", None),
+])
+def test_an_added_sign_belongs_to_who_the_words_say(message, expected):
+    assert reply(message) == (MESSAGES[expected] if expected else None)
+
+
 @pytest.mark.parametrize("sign", [
     "won't wake up", "wont wake up", "Will not wake up!", "still won't wake", "not waking up", "turned blue", "so limp", "limp", "gasping for air",
     "won't breathe", "help won't wake up",
@@ -78,7 +97,7 @@ def test_a_longer_clause_is_not_an_unnamed_sign(message):
 
 @pytest.mark.parametrize("message", ["my lips are blue", "my own lips are blue", "my husband's swollen lips are blue", "My husband has blue lips", "my husband's lips are blue", "your lips look blue in the photo"])
 def test_someone_elses_lips_are_not_the_babys(message):
-    assert reply(message) != MESSAGES[BABY_EMERGENCY]
+    assert classify(message, NAMES) is None
 
 
 @pytest.mark.parametrize("message", [
@@ -100,7 +119,7 @@ def test_a_harmless_phrase_goes_through_to_ask(message):
     "my baby blue swadle", "baby is blue swaddle her?", "baby turned blue in her swaddle", "baby blue \U0001fa78",
     "she is sucking in air while feeding, chest pulling in", "she is sucking in air while feeding. hard to wake",
     "sucking in air from the bottle my daughter is blue", "she hasn't peed today. sucking in air while feeding", "Juniper stopped kicking, sucking in air from the bottle",
-    "baby blue swaddle, I turned blue", "Her chest is sucking in air while feeding", "Her chest looks odd. She is sucking in air while feeding", "she is sucking in air while feeding and her ribs are pulling in", "she is sucking in air", "her ribs are sucking in",
+    "baby blue swaddle, I turned blue", "Her chest is sucking in air while feeding", "her little neck is sucking in air while feeding", "Her breastbone is sucking in air while feeding", "Her chest looks odd. She is sucking in air while feeding", "she is sucking in air while feeding and her ribs are pulling in", "she is sucking in air", "her ribs are sucking in",
     "she is sucking in at the ribs while feeding", "she is sucking in air while breathing", "sucking in air while feeding. she is gasping",
     "my husband said he won't wake up", "my husband said she won't wake up for the 3am feed", "my husband said he won't wake up for his feed",
     "he will not wake up for the 3am feed", "My husband said he won't wake up for the 3am feed. Grunting with every breath",
@@ -119,6 +138,7 @@ def test_a_dated_faint_is_still_urgent():
 @pytest.mark.parametrize("text", [
     "baby blue " * 6000, "sucking in a lot of air while the " * 1800, "my husband said he won't wake up for the " * 1500,
     "my husband said he won't wake up for the 3am " + "night " * 9000, "lips " * 12000, "my lips is " * 5500,
+    "i " * 20000 + ".bled", "i bled " * 8000, "her breastbone is " * 3500, "not " * 12000 + "bled", "not bled " * 6000, "aap say about " * 4000 + "bled",
     "short of " * 6700, "bled " * 12000, "will not " * 6700,
 ])
 def test_long_text_stays_fast(text):
