@@ -629,19 +629,28 @@ final class DictationFolder {
     try locked {
       let keep = keep.union(reserved.keys)
       var failed = false
-      for url in try entries(root) where !["uploads", "sessions"].contains(url.lastPathComponent) {
-        if !keep.contains(url.lastPathComponent) && !delete(url) { failed = true }
-      }
-      for url in try entries(uploads) {
-        if !keep.contains(url.lastPathComponent) && !delete(url) { failed = true }
+      for folder in [root, uploads] {
+        do {
+          for url in try entries(folder) where !["uploads", "sessions"].contains(url.lastPathComponent) {
+            if !keep.contains(url.lastPathComponent) && !delete(url) { failed = true }
+          }
+        } catch { failed = true }
       }
       if failed { throw RemoveError.failed }
     }
   }
 
   /// Sign-out: everything, the index included, reserved or not. The caller has cancelled every upload first. A folder
-  /// that's gone already is fine; one the disk won't delete throws.
-  func wipe() throws { try locked { if !delete(root) { throw RemoveError.failed } } }
+  /// that's gone already is fine. One refused file doesn't keep the rest: every other one still goes, then this throws.
+  func wipe() throws {
+    try locked {
+      if delete(root) { return }
+      for folder in [root.appendingPathComponent("sessions"), uploads, root] {
+        for url in (try? entries(folder)) ?? [] { _ = delete(url) }
+      }
+      if !delete(root) { throw RemoveError.failed }
+    }
+  }
 }
 
 // MARK: - Upload

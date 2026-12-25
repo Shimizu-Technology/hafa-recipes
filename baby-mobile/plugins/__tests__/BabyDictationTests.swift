@@ -569,10 +569,14 @@ func cases() async throws {
       try require(rig.onDisk == [keep.lastPathComponent], "The next sweep left a part the disk had refused")
       // A wipe the disk refuses says so too, and the next one finishes it.
       let body = rig.folder.uploads.appendingPathComponent("d.body")
-      FileManager.default.createFile(atPath: body.path, contents: Data("x".utf8))
+      let index = rig.root.appendingPathComponent("sessions")
+      try FileManager.default.createDirectory(at: index, withIntermediateDirectories: true)
+      let first = rig.root.appendingPathComponent("a.m4a"), last = rig.root.appendingPathComponent("zz.m4a")
+      for url in [body, first, last, index.appendingPathComponent("s.json")] { FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8)) }
       try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: rig.folder.uploads.path)
       do { try rig.folder.wipe(); throw TestFailure("A refused wipe said it was done") } catch DictationFolder.RemoveError.failed {}
       try require(FileManager.default.fileExists(atPath: body.path), "A refused wipe took the file anyway")
+      try require(![first, last, index].contains { FileManager.default.fileExists(atPath: $0.path) }, "One refused file kept the others from being wiped")
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rig.folder.uploads.path)
       try rig.folder.wipe()
       try require(!FileManager.default.fileExists(atPath: rig.root.path), "The next wipe left the folder")
