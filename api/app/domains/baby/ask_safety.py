@@ -1271,9 +1271,9 @@ def plain_cord(message, child_names=()):
         cord_message(frozenset(recap_names(child_names))).fullmatch(text))
 
 
-# Three harmless phrases that spell a sign. Each one loses only its sign words; every other word stays and is read as
-# before, so a second sign anywhere still counts. A slip of spelling, a hyphen or another word in the phrase keeps it.
-# "A baby blue swaddle" is a colour: "baby" stays, so a sign after it is still the baby's.
+# Three harmless phrases that spell a sign. Each one loses only its sign words, and only when nothing else in the message
+# may be a concern (OTHER_CONCERN); every other word stays and is read as before. A slip of spelling, a hyphen or another
+# word in the phrase keeps it. "A baby blue swaddle" is a colour: "baby" stays, so a sign after it is still the baby's.
 BABY_BLUE_THING = re.compile(
     r"\bbaby blue (?=(?:swaddles?|onesies?|blankets?|sleepers?|sleep sacks?|pajamas|pjs|outfits?|shirts?|dress(?:es)?|hats?|"
     r"beanies?|socks|booties|bibs?|burp cloths?|pacifiers?|bottles?|nursery|crib sheets?|sheets?|stroller|car seat|bouncer|rocker)\b)",
@@ -1306,14 +1306,41 @@ UNOWNED_BLUE = re.compile(
     r"(?:(?:lips|tongue) (?:are |is |r |look |looks |went |turned |turning )?(?:blue|bluish|gray|grey|dusky|purple)|(?:blue|bluish|dusky) (?:lips|tongue))\b",
     re.I,
 )
+# A sign typed with no one named: "won't wake up", "turned blue", "so limp". Only when it is the whole clause, so "won't
+# wake up for the 3am feed" and "the strip turned blue" aren't it.
+UNOWNED_LEAD = r"\W*(?:(?:help|please|omg|and|but|now|still|just|suddenly|so|very|all|completely|really|has|is|gone|went) ){0,3}"
+UNOWNED_EMERGENCY = re.compile(
+    UNOWNED_LEAD + r"(?:(?:will not|won't|wont) (?:wake(?: up)?|breathe)|(?:not|isn't) waking(?: up)?|(?:turned|turning) (?:blue|bluish|gray|grey|purple)|"
+    r"limp|floppy|lifeless|gasping(?: for (?:air|breath|breathe))?|(?:stopped|not) moving)(?: (?:now|at all|anymore|again|help|please))?\W*",
+    re.I,
+)
+UNOWNED_NO_KICKS = re.compile(UNOWNED_LEAD + r"(?:stopped (?:kicking|moving)|not (?:kicking|moving))(?: (?:now|at all|anymore|again|help|please))?\W*", re.I)
 
 
-def harmless_phrases(clause):
-    """The clause with the sign words of a wholly harmless phrase taken out, every other word kept."""
-    match = PARTNER_WONT_WAKE.fullmatch(clause)
-    if match:
-        clause = clause[:match.start("wake")] + "get" + clause[match.end("wake"):]
-    return AIR_WHILE_FEEDING.sub("gulping ", BABY_BLUE_THING.sub("baby ", clause))
+# Anything here besides the phrase itself, anywhere in the message, and the phrase keeps the warning it had. The lists above
+# don't read every sign ("chest pulling in", "Juniper stopped kicking", "my daughter is blue"), so this errs wide.
+OTHER_CONCERN = re.compile(
+    r"\b(?:blue\w*|gr[ae]y\w*|purple|pale|dusky|yellow\w*|green|colou?r|lips?|tongue|skin|limp|floppy|lifeless|weak|stiff|jerk\w*|shak\w*|twitch\w*|"
+    r"wak\w*|woke|sleepy|drowsy|letharg\w*|breath\w*|gasp\w*|grunt\w*|wheez\w*|chok\w*|cough\w*|pull\w*|suck\w*|chest|ribs?|belly|tummy|"
+    r"neck|throat|nostrils?|kick\w*|mov(?:e|es|ed|ing|ement)|respon\w*|unrespon\w*|seiz\w*|faint\w*|pass(?:ed|ing) out|dizzy|collaps\w*|"
+    r"fever\w*|temp\w*|hot|cold|burn\w*|vomit\w*|throw\w*|threw|puk\w*|blood\w*|bled|bleed\w*|bruis\w*|fell|fall\w*|drop\w*|hit|hurt\w*|pain\w*|"
+    r"swallow\w*|ate|eat\w*|refus\w*|\w+n't|wont|cant|dont|cannot|not|no|without|less|only|cry\w*|scream\w*|quiet|sunken|dry|glassy|stop\w*|never|barely|hard|trouble|struggl\w*|worse|wrong|"
+    r"weird|odd|strange|bad\w*|scared|worried|help|emergency|911|hospital|pregnan\w*|weeks?|water|rash|swoll?en|swell\w*|sick|ill)\b",
+    re.I,
+)
+
+
+def without_harmless_phrases(clauses):
+    """The clauses with the sign words of a wholly harmless phrase taken out, if nothing else in them is a concern."""
+    set_aside, rest = [], []
+    for clause in clauses:
+        match = PARTNER_WONT_WAKE.fullmatch(clause)
+        if match:
+            set_aside.append(clause[:match.start("wake")] + "get" + clause[match.end("wake"):])
+            continue
+        set_aside.append(AIR_WHILE_FEEDING.sub("gulping ", BABY_BLUE_THING.sub("baby ", clause)))
+        rest.append(set_aside[-1])
+    return clauses if any(OTHER_CONCERN.search(clause) for clause in rest) else set_aside
 
 
 def question_routes(text, child_names):
@@ -1326,7 +1353,7 @@ def question_routes(text, child_names):
     text = re.sub(r"\bnot moving (?:her |his |their |my )?bowels?\b", "bowel concern", text, flags=re.I)
     if not re.search(r"\bbreath\w*\b", text, re.I):
         text = re.sub(r"\bgrunting (?:while|when) (?:pooping|passing stool|having a bowel movement)\b", "bowel concern", text, flags=re.I)
-    clauses = [harmless_phrases(clause) for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause]
+    clauses = without_harmless_phrases([clause for sentence in sentences(text) for clause in CLAUSE_BREAK.split(sentence) if clause])
     lookups = [clause for clause in clauses if LOOKUP_CLAUSE.search(clause)]
     routes = patient_routes([clause for clause in clauses if not LOOKUP_CLAUSE.search(clause)], child_names)
     if not lookups:
@@ -1523,6 +1550,10 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
             baby_kind = BABY_EMERGENCY
             # "I'm scared lips are blue" may be about either of them, and a pregnant parent's own lips are hers.
             maternal = maternal or parent_subject(part) or pregnancy_context
+        if UNOWNED_EMERGENCY.fullmatch(part):
+            baby_kind = BABY_EMERGENCY
+        if UNOWNED_NO_KICKS.fullmatch(part):  # Before birth that's a call to the maternity team; "not moving" may be either.
+            maternal = True
     return maternal, baby_kind, poison
 
 

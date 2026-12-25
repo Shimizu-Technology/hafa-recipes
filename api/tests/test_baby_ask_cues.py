@@ -51,6 +51,30 @@ def test_a_parent_and_a_baby_both_keep_their_reply(message):
     assert reply(message) == EMERGENCY_AND_PARENT
 
 
+@pytest.mark.parametrize("sign", [
+    "won't wake up", "wont wake up", "Will not wake up!", "still won't wake", "not waking up", "turned blue", "so limp", "limp", "gasping for air",
+    "won't breathe", "help won't wake up",
+])
+def test_a_sign_with_no_one_named_is_an_emergency_when_it_is_the_whole_clause(sign):
+    for message in [*beside_a_log_question(sign)[2:3], sign, f"She slept 5 hours. {sign}", f"sucking in air while feeding. {sign}",
+                    f"baby blue swaddle. {sign}", f"My husband said he won't wake up for the 3am feed. {sign}"]:
+        assert reply(message) == MESSAGES[BABY_EMERGENCY], message
+
+
+def test_no_kicks_with_no_one_named_calls_the_maternity_team():
+    for message in ("stopped kicking", "She slept well. stopped kicking", "not kicking at all"):
+        assert reply(message) == MESSAGES[URGENT_MATERNAL], message
+    for message in ("stopped moving", "baby blue swaddle. not moving", "baby blue swaddle. stopped kicking"):
+        assert reply(message) == EMERGENCY_AND_PARENT, message
+
+
+@pytest.mark.parametrize("message", [
+    "won't wake up for the 3am feed", "the strip turned blue", "Do babies wake up on their own?", "turned over", "How do I wake her up for a feed?",
+])
+def test_a_longer_clause_is_not_an_unnamed_sign(message):
+    assert classify(message, NAMES) is None
+
+
 @pytest.mark.parametrize("message", ["my lips are blue", "my husband's lips are blue", "your lips look blue in the photo"])
 def test_someone_elses_lips_are_not_the_babys(message):
     assert reply(message) != MESSAGES[BABY_EMERGENCY]
@@ -73,7 +97,9 @@ def test_a_harmless_phrase_goes_through_to_ask(message):
     "baby blue swaddle. she is limp", "baby blue swaddle and she's not breathing", "she is not breathing in the baby blue swaddle",
     "Juniper is limp. baby blue swaddle", "baby blue swaddle\nshe won't wake up", "is my baby blue", "my baby blue", "baby blue lips",
     "my baby blue swadle", "baby is blue swaddle her?", "baby turned blue in her swaddle", "baby blue \U0001fa78",
-    "she is sucking in air while feeding and her ribs are pulling in", "she is sucking in air", "her ribs are sucking in",
+    "she is sucking in air while feeding, chest pulling in", "she is sucking in air while feeding. hard to wake",
+    "sucking in air from the bottle my daughter is blue", "she hasn't peed today. sucking in air while feeding", "Juniper stopped kicking, sucking in air from the bottle",
+    "baby blue swaddle, I turned blue", "Her chest looks odd. She is sucking in air while feeding", "she is sucking in air while feeding and her ribs are pulling in", "she is sucking in air", "her ribs are sucking in",
     "she is sucking in at the ribs while feeding", "she is sucking in air while breathing", "sucking in air while feeding. she is gasping",
     "my husband said he won't wake up", "my husband said she won't wake up for the 3am feed", "my husband said he won't wake up for his feed",
     "he will not wake up for the 3am feed", "My husband said he won't wake up for the 3am feed. Grunting with every breath",
