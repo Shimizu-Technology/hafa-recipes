@@ -1300,7 +1300,7 @@ PARTNER_WONT_WAKE = re.compile(
 ADDED_MATERNAL_SIGNS = re.compile(r"\bshort(?:ness)? of breath\w*|\bbled\b", re.I)
 ADDED_BABY_SIGNS = ((BABY_ER, re.compile(r"\bshort(?:ness)? of breath\w*", re.I)), (BABY_UNWELL, re.compile(r"\bbled\b", re.I)))
 # A parent telling their own: nobody else comes between "I" and the sign. "I noticed" may be about either.
-SELF_REPORT = re.compile(
+PARENT_TELLS = re.compile(
     r"\b(?:i|i'm|im|i've|ive)\b(?! (?:just |also |keep |have |'ve )?(?:notic\w*|see\w*|saw|hear\w*|heard|think|found|find|observ\w*|watch\w*))[^.!?]*$", re.I)
 # "Lips are blue" with no one named. Another adult's or a parent's own ("my own lips", "my husband has blue lips") isn't
 # this rule's, and a parent subject beside it keeps the parent's reply too.
@@ -1558,7 +1558,7 @@ def patient_routes(clauses, child_names, *, beside_lookup=False):
         # As above, an ER sign with no subject of its own is the baby's just named.
         about_baby = baby_parts[index] or bool(index and baby_parts[index - 1] and not parent_subject(part) and added == BABY_ER)
         sign = ADDED_MATERNAL_SIGNS.search(part)
-        told = sign and SELF_REPORT.search(part[:sign.start()])
+        told = sign and PARENT_TELLS.search(part[:sign.start()])
         self_report = bool(told and not baby_subject(told.group(0)))  # "I'm short of breath while nursing her" is the parent's.
         if about_baby and not self_report and added and BABY_RANK[added] > BABY_RANK[baby_kind]:
             baby_kind = added
