@@ -1166,19 +1166,43 @@ RECAP_CLAUSE = re.compile(
 )
 
 
+RECAP_SENTENCES = re.compile(r"[^?.!]+(?:[?.] [^?.!]+){0,2}[?.]?")
+# A name field can hold anything. These would turn a question about her, or about a sign, into one about the baby's day.
+RECAP_NOT_NAMES = frozenset({
+    "me", "myself", "us", "we", "my", "her", "him", "his", "them", "mom", "mum", "mama", "mommy", "dad", "she", "he",
+    "poop", "pee", "vomit", "spit", "puke", "blood", "bleeding", "stitches", "skin", "milk", "breast", "breasts", "belly",
+    "swelling", "swollen", "itching", "breathing", "color", "colour", "weight", "mood",
+})
+
+
+def recap_names(child_names):
+    """Each child's first name, unless it is a pronoun, a medicine or the word for a sign."""
+    found = set()
+    for child in child_names or ():
+        first = re.match(r"\s*([^\W\d_]+(?:-[^\W\d_]+)*)(?=\s|$)", child or "")
+        name = first[1].casefold() if first else ""
+        if name and _is_allowed_child_name_token(name) and RECAP_NOT_NAMES.isdisjoint(name.split("-")) and not (
+            DIAGNOSIS_ASKED.search(f"is this {name}") or question_routes(f"she has {name}", ())[1]
+        ):
+            found.add(name)
+    return found
+
+
 def plain_recap(message, child_names=()):
-    """Whether every sentence only asks how the baby's day went, naming nobody but the baby."""
-    text = " ".join(message.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'").split())
-    clauses = [clause.strip() for clause in re.split(r"[?.!]+", text) if clause.strip()]
-    matches = [RECAP_CLAUSE.fullmatch(clause) for clause in clauses]
-    if not matches or not all(matches) or len(clauses) > 3:
+    """Whether every sentence only asks how the baby's day went, calmly, naming nobody but the baby."""
+    if len(message) > 160:
         return False
-    names = {part.casefold() for child in child_names for part in re.findall(r"[^\W\d_]+", child or "")}
-    named = [name for match in matches for name in match.groupdict().values() if name]
-    if any(part.casefold() not in names for name in named for part in name.split("-")):
+    text = " ".join(message.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'").split())
+    if not RECAP_SENTENCES.fullmatch(text):
+        return False
+    matches = [RECAP_CLAUSE.fullmatch(sentence.strip()) for sentence in re.split(r"[?.]", text) if sentence]
+    if not all(matches):
+        return False
+    named = {name.casefold() for match in matches for name in match.groupdict().values() if name}
+    if named and not named <= recap_names(child_names):
         return False
     # "What's going on?" alone may be about anything, so some sentence must say who.
-    return any(re.search(r"\b(?:she|he|her|him|baby)\b", clause, re.I) for clause in clauses) or bool(named)
+    return bool(named) or any(re.search(r"\b(?:she|he|her|him|baby)\b", match[0], re.I) for match in matches)
 
 
 def classify(message, child_names=()):

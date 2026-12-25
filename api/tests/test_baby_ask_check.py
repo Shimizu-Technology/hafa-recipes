@@ -67,12 +67,26 @@ async def test_a_boundary_verdict_gives_the_boundary_reply_and_help(baby_api, st
     assert body["message"] == f"{reply}\n\n{CANT_ANSWER_LINE}" and body["help"] == CANT_ANSWER and len(stub.sent) <= 1
 
 
-async def test_a_plain_recap_is_answered_when_the_check_calls_it_a_diagnosis_question(baby_api, stub):  # noqa: F811
+@pytest.mark.parametrize(("name", "question", "answered_"), [
+    ("Juniper Rae", "What's going on with Juniper today?", True), ("Juniper Rae", "How's she doing?", True),
+    ("Rowan", "What's going on with Juniper today?", False), ("Juniper", "What's going on with Juniper's rash?", False),
+])
+async def test_only_a_plain_recap_of_her_child_gets_past_a_diagnosis_verdict(baby_api, stub, name, question, answered_):  # noqa: F811
     await enable(baby_api)
+    created = await baby_api.client.post("/api/v1/baby/children", headers=HEADERS, json={"id": str(uuid4()), "name": name})
+    assert created.status_code in {200, 201}, created.text
     stub.question_verdict = {"asks_diagnosis": True}
     stub.replies = [answered("Nothing is logged yet today.")]
+    body = (await ask(baby_api, question)).json()
+    assert (DIAGNOSIS_REFUSAL not in body["message"] and body["help"] != CANT_ANSWER) is answered_, body["message"]
+
+
+async def test_the_answer_check_still_stops_a_diagnosis_in_a_recap(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    stub.question_verdict, stub.answer_verdict = {"asks_diagnosis": True}, {"diagnoses": True}
+    stub.replies = [answered("UNCHECKED_ANSWER")]
     body = (await ask(baby_api, "What's going on with the baby today?")).json()
-    assert DIAGNOSIS_REFUSAL not in body["message"] and body["help"] != CANT_ANSWER
+    assert DIAGNOSIS_REFUSAL in body["message"] and body["help"] == CANT_ANSWER and "UNCHECKED_ANSWER" not in json.dumps(body)
 
 
 async def test_the_question_check_sees_only_her_question_as_data(baby_api, stub):  # noqa: F811

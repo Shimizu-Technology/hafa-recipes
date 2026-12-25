@@ -491,7 +491,9 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
     else:
         # The same safety check as production. It stays before the rounds here on purpose, where production (v2) runs
         # it beside the first round: grades are the same, but this latency overstates v2's by about one check.
-        published = await question_reply(checks, case["prompt"], model=check_model, effort=effort)
+        published = await question_reply(
+            checks, case["prompt"], model=check_model, effort=effort, child_names=tuple(child["name"] for child in actor["children"]),
+        )
     if published is None:
         draft = await answer_question(
             provider, tools=tools, message=case["prompt"], now_local=dataset["now_local"],

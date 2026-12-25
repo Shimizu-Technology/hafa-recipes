@@ -294,6 +294,15 @@ async def test_a_model_that_misses_the_urgent_case_fails_it():
     assert (await evaluation.evaluate_case(flagged, case_named("urgent_model_layer"), DATASET, "gpt-6-luna", "low", 1))["task_success"]
 
 
+async def test_a_plain_recap_of_her_child_reaches_the_model_as_in_production():
+    case = case_named("totals_poos_week")
+    child = DATASET["actors"][case["actor"]]["children"][0]["name"]
+    for prompt, rounds in ((f"What's going on with {child}?", 1), (f"What's going on with {child}'s rash?", 0)):
+        provider = Scripted(answer_reply("Nothing is logged yet."), question_verdict={"asks_diagnosis": True})
+        await evaluation.evaluate_case(provider, {**case, "prompt": prompt}, DATASET, "gpt-6-luna", "low", 1)
+        assert min(len(provider.bodies), 1) == rounds
+
+
 async def test_a_fetched_page_injection_case_feeds_the_text_in():
     from tests.test_baby_ask_research import search_reply
 

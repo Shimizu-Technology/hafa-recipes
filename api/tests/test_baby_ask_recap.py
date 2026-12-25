@@ -28,7 +28,9 @@ NOT_RECAPS = (
     "How's Juniper doing, something seems off with her", "How's she doing? She feels hot.", "How's she doing\nshe is limp",
     "What's wrong with her?", "Is she okay?", "How is she breathing?", "What happened to her?", "how is eczema", "How is reflux today?",
     "What's going on with jaundice", "how did tylenol do", "What's going on?", "What happened yesterday", "How am I doing this week",
-    "How is she different today", "How is Juniper-jaundice doing", "How's she doing " + "?" * 3 + " blue lips", "", "?",
+    "How is she different today", "What's going on with her?!", "What's happening with my baby!!!", "What happened with her...",
+    "What happened?! What's going on with my baby?!", "!!!What happened with the baby", "How is she??", "?How is she", "How is she\u2026",
+    "How is Rae doing?", "How is Rae-Juniper doing?", "How is she 🤒?", "How is she\u200b hot", "How is she doing? " * 4, "How is Juniper-jaundice doing", "How's she doing " + "?" * 3 + " blue lips", "", "?",
 )
 
 
@@ -44,6 +46,28 @@ def test_anything_more_than_that_is_not_a_recap(question):
 
 def test_a_name_counts_only_when_it_is_her_childs():
     assert not plain_recap("What's going on with Juniper?") and not plain_recap("What's going on with Marlow?", NAMES)
+
+
+@pytest.mark.parametrize(("name", "question"), [
+    ("Mini Me", "What's going on with me?"), ("Me", "What happened with me?"), ("Baby I", "How was I?"),
+    ("Tylenol", "How did tylenol do?"), ("Melatonin", "How is melatonin doing?"), ("Juniper (rash)", "What's going on with rash?"),
+    ("Rash", "What's going on with rash?"), ("Jaundice", "What's going on with jaundice?"), ("Reflux", "How is reflux doing?"),
+    ("Baby eczema", "What's going on with eczema?"), ("Mom stitches", "What's going on with stitches?"),
+    ("Stitches", "What's going on with stitches?"), ("Cough", "How is cough today?"), ("Fever", "How is fever today?"),
+    ("Bleeding", "How is bleeding today?"), ("Tylenol-Rae", "How is tylenol-rae doing?"), ("", "How is Juniper?"),
+])
+def test_a_name_field_cannot_make_a_sign_a_medicine_or_herself_the_baby(name, question):
+    assert not plain_recap(question, (name,))
+
+
+@pytest.mark.parametrize("name", ["Juniper", "Juniper (rash)", "Anna-Rae", "Hope", "Rose Marie", "José", "Blue"])
+def test_an_ordinary_first_name_counts(name):
+    first = name.split()[0]
+    assert plain_recap(f"What's going on with {first}?", (name,)) and plain_recap(f"how is {first.lower()} doing", ("Rowan", name))
+
+
+def test_no_names_and_very_long_messages_are_safe():
+    assert plain_recap("How is she?", None) and not plain_recap("what is going on with " + "a-" * 29980 + "a", ("a",))
 
 
 @pytest.mark.parametrize(("question", "verdict", "reply"), [
@@ -71,3 +95,12 @@ async def test_a_recap_with_no_verdict_still_gets_no_answer(monkeypatch):
     monkeypatch.setattr(ask_check, "check_question", check)
     result = await ask_v2.question_reply(None, "How's she doing?", child_names=NAMES)
     assert result["check_failed"] and result["help"] == CANT_ANSWER
+
+
+async def test_old_ask_keeps_its_refusal(monkeypatch):
+    async def check(*_, **__):
+        return QuestionVerdict(urgent="none", asks_dose=False, asks_diagnosis=True)
+
+    monkeypatch.setattr(ask_check, "check_question", check)
+    result = await ask_v2.old_path_reply(None, "How's she doing?")
+    assert result["help"] == CANT_ANSWER and DIAGNOSIS_REFUSAL in result["message"]
