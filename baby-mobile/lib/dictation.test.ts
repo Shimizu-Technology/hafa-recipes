@@ -1099,6 +1099,68 @@ describe("a stretch the phone couldn't save (the module's lost)", () => {
     expect(noticeLine(r.controller.state)).toBe("");
   });
 
+  it("offered the chat's next kept recording with its words already back, it waits beside her used one's notice until she taps", async () => {
+    // The second recording: its words came back in this run, then she left the chat, so they wait for her there.
+    const other = rig();
+    await recording(other, 20);
+    await other.controller.finish(false);
+    expect(other.controller.state.phase).toBe("ready");
+    const words = other.controller.state.text;
+    other.controller.hold();
+    await other.controller.dispose("keep");
+    const [next] = [...other.saved.values()];
+    // The first recording: part of it couldn't be saved on the phone, and she's told so as its words go in the box.
+    const r = rig(other.recorder);
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(40);
+    r.recorder.breakNextClose = true;
+    await r.controller.finish(false);
+    await r.controller.delivered();
+    expect(r.controller.state).toMatchObject({ phase: "idle", notice: "dropped", lostSeconds: 40 });
+    expect(r.controller.adopt(next, (name) => name)).toBe(true);
+    // Not straight to the box (that would take the notice away at once): kept, beside the notice, for her to use.
+    expect(r.controller.state).toMatchObject({ phase: "stopped", stopReason: "recovered", notice: "dropped", earlier: { lostSeconds: 40 } });
+    expect(noticeLine(r.controller.state)).toBe(`Your last recording: ${noticeText("dropped", 40)}`);
+    const sent = r.server.requests.length;
+    // Use this: the words already back go in, with nothing sent again.
+    await r.controller.finish(false);
+    expect(r.controller.state).toMatchObject({ phase: "ready", text: words });
+    expect(r.server.requests).toHaveLength(sent);
+  });
+
+  it("offered the chat's next kept recording, a Continue that can't start leaves that recording as it was and says only that", async () => {
+    const r = rig();
+    await recording(r, 180);
+    r.recorder.roll(); await settle();
+    r.recorder.talk(40);
+    r.recorder.breakNextClose = true;
+    await r.controller.finish(false);
+    await r.controller.delivered();
+    const next: SavedSession = { v: 3, id: "next", binding: here, started: Date.now(), takes: [{ requestId: "r9", name: "part-z.m4a", seconds: 30, index: 0, continues: false }] };
+    r.recorder.files.add("part-z.m4a");
+    expect(r.controller.adopt(next, (name) => name)).toBe(true);
+    await settle();
+    expect(r.controller.state).toMatchObject({ phase: "stopped", notice: "dropped", earlier: { lostSeconds: 40 } });
+    const before = r.controller.state.takes;
+    r.recorder.failures.start = "start_failed";
+    await r.controller.start();
+    await settle();
+    // The notice is about this start, not the recording she used before.
+    expect(r.controller.state).toMatchObject({ phase: "stopped", stopReason: "recovered", notice: "start_failed" });
+    expect(r.controller.state.earlier).toBeUndefined();
+    expect(noticeLine(r.controller.state)).toBe(noticeText("start_failed"));
+    // The kept recording is untouched: same session, same parts, still held, still saved, still on the phone.
+    expect(r.controller.id).toBe("next");
+    expect(r.controller.state.takes).toEqual(before);
+    expect(r.held.get("part-z.m4a")).toBe(1);
+    expect(r.saved.get("next")?.takes.map((take) => take.name)).toEqual(["part-z.m4a"]);
+    expect(r.recorder.files.has("part-z.m4a")).toBe(true);
+    // And it can still be used.
+    await r.controller.finish(false);
+    expect(r.controller.state).toMatchObject({ phase: "ready", text: "words of part-z.m4a" });
+  });
+
   it("as her own Pause writes out the part: she's told how much while paused, the rest is kept, and Resume carries on after the mark", async () => {
     const r = rig();
     await recording(r, 180);

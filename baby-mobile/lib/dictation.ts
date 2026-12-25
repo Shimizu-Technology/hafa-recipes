@@ -1149,9 +1149,10 @@ export class DictationController {
 
   /**
    * A recording kept for this chat from before (the app was closed, or she was elsewhere), offered only with AI
-   * permission on now. Words already back in this run of the app go straight to the box, never sent; otherwise it's
-   * offered as if just stopped. It goes on as the same recording, under its own session (written again in place, so a
-   * crash never leaves two copies or none), never under one this screen had for another.
+   * permission on now. Words already back in this run of the app go straight to the box, never sent, unless a notice
+   * about the recording she used is on screen; otherwise it's offered as if just stopped. It goes on as the same
+   * recording, under its own session (written again in place, so a crash never leaves two copies or none), never under
+   * one this screen had for another.
    */
   adopt(saved: SavedSession, uri: (name: string) => string) {
     if (this.disposed || this.state.phase !== "idle" || this.state.takes.length || !saved.takes.length || !sameBinding(this.binding, saved.binding)
@@ -1170,8 +1171,10 @@ export class DictationController {
     if (saved.id !== this.id) this.renew(saved.id);
     takes.forEach((take) => this.ports.hold(take.name));
     this.started = saved.started;
-    const text = takes.every((take) => take.text !== undefined) ? assemble(takes) : "";
-    if (text) this.replace({ ...idleState, ...told, phase: "ready", takes, text, ...(incomplete(takes) ? { partial: true } : {}) });
+    // Words already back go straight to the box, unless she's still being told about the one she used: then this one
+    // waits beside that notice for her tap, so the notice isn't gone before she's read it.
+    const text = !told.notice && takes.every((take) => take.text !== undefined) ? assemble(takes) : "";
+    if (text) this.replace({ ...idleState, phase: "ready", takes, text, ...(incomplete(takes) ? { partial: true } : {}) });
     else this.replace({ ...idleState, ...told, phase: "stopped", stopReason: "recovered", takes, ...(cut ? { cut: true } : {}) });
     void this.persist().catch(() => undefined);
     return true;

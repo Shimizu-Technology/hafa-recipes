@@ -8,8 +8,9 @@
  * start, pause, resume, stop or discard coming steps late or reaching it behind later calls, and iOS ending the app,
  * after which a new run sweeps and recovers; index writes and deletes answered steps late, so saves, forgets and offers
  * interleave; an early upload holding a part so no delete or sweep takes it for a while; a start that fails; an
- * offer refused because she had started recording, offered again once she's done; and, now and then after iOS ends the
- * app, two recordings kept from an earlier run waiting in the chat she's in. The
+ * offer refused because she had started recording, offered again once she's done, she tapping the mic while it looks
+ * (the start sometimes failing), and a save's answer coming back only after she has used that recording (H2); and,
+ * now and then after iOS ends the app, two recordings kept from an earlier run waiting in the chat she's in. The
  * screen around the controller is played in the app's own order (lib/use-dictation.ts): the next screen is made while
  * the last one is still letting go, she may tap the mic at once, and only then does it take over what that one owes.
  * Back in front, the screen's sync and app/_layout.tsx's sweep run side by side, and the sweep writes owed saves first.
@@ -76,7 +77,7 @@ const refuseDelete = () => {
  * The index's writes and single deletes, some answered only at a later step (`held`), as a busy phone can: saves, forgets
  * and offers then interleave. One the app never saw answered when iOS ended it never happens (`abandon`).
  */
-const slowDisk = { random: prng(1), held: new Set<Gate>(), run: 0, off: false };
+const slowDisk = { random: prng(1), held: new Set<Gate>(), run: 0, off: false, late: null as Gate | null, idle: 0 };
 const diskLater = async () => {
   if (slowDisk.off || slowDisk.random() >= 0.25) return;
   const held = gate(), run = slowDisk.run;
@@ -108,7 +109,7 @@ function lockableIndex() {
 }
 
 async function walk(seed: number, steps: number) {
-  const random = prng(seed), pair = prng(seed * 7919 + 11), pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
+  const random = prng(seed), pair = prng(seed * 7919 + 11), tapping = prng(seed * 7919 + 23), pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
   /**
    * The phone's answers, each on its own: a screen's start, stop, pause, resume or discard may reach the phone only some
    * steps later, behind calls made after it (as Expo's tasks can), or reach it at once and answer late. Its own numbers,
@@ -135,8 +136,20 @@ async function walk(seed: number, steps: number) {
       stop: () => call(() => recorder.stop()), discard: () => call(() => recorder.discard()),
     };
   }
-  slowDisk.random = prng(seed * 104729 + 3); slowDisk.held.clear(); slowDisk.off = false;
-  const answerDisk = () => { for (const held of slowDisk.held) held.open(); slowDisk.held.clear(); };
+  slowDisk.random = prng(seed * 104729 + 3); slowDisk.held.clear(); slowDisk.off = false; slowDisk.late = null;
+  const answerDisk = () => { for (const held of slowDisk.held) held.open(); slowDisk.held.clear(); slowDisk.late = null; };
+  /**
+   * H2: while the chat still owes her a pass (she was busy when it last looked), a save made as she talks reaches the
+   * index but its answer comes back only once she has used that recording and the screen has been idle a step, so the
+   * pass runs while the recording she used is still on disk, still marked under way, with its forget still waiting.
+   */
+  const lateAnswer = async <T>(session: SavedSession, value: T) => {
+    if (slowDisk.off || slowDisk.late || !session.recording || retry !== run.screen || session.id !== run.screen.id || tapping() >= 0.5) return value;
+    const held = slowDisk.late = gate();
+    slowDisk.held.add(held); slowDisk.idle = 0;
+    await held.promise;
+    return value;
+  };
   const index = lockableIndex(), files = new Set<string>(), log: string[] = [];
   /** Parts an early upload holds: the module's deletes and sweeps leave them (silently) until it lets go. */
   const reserved = new Set<string>();
@@ -237,7 +250,7 @@ async function walk(seed: number, steps: number) {
     const fake = fakePorts(recorder, server), alive = { value: true };
     Object.assign(fake.ports, {
       recorder: delaying(recorder, alive),
-      save: (session: SavedSession) => alive.value ? saveSession(index.fs, session).then(answerLater) : Promise.resolve(false),
+      save: (session: SavedSession) => alive.value ? saveSession(index.fs, session).then(answerLater).then((kept) => lateAnswer(session, kept)) : Promise.resolve(false),
       forget: (id: string) => alive.value ? forgetSession(index.fs, id).finally(() => { if (alive.value) unanswered.delete(id.toLowerCase()); }) : Promise.resolve(),
       hold: (name: string) => { if (alive.value) holdFile(name); },
       release: (name: string) => { if (alive.value) releaseFile(name); },
@@ -334,7 +347,8 @@ async function walk(seed: number, steps: number) {
       }
     }
     // What she was too busy for at the start, asked again only now that this pass has answered (never two at once).
-    if (owedLater) { if (free()) adoptOwed(made, uri); else retry = made; }
+    // Taken over now, like an offer above: once she's done with it, the next pass offers whatever else is kept.
+    if (owedLater) { if (!free() || adoptOwed(made, uri)) retry = made; }
   }
   /** The screen closing, as the hook's cleanup does: not waited on before the next one is made. */
   function close(mode: "keep" | "discard") {
@@ -588,7 +602,9 @@ async function walk(seed: number, steps: number) {
     for (const action of actions) { roll -= action[0]; if (roll < 0) { chosen = action; break; } }
     // Each call held up answers at a step of its own.
     for (const held of [...slowly.held]) if (slowly.random() < 0.35) { held.open(); slowly.held.delete(held); }
-    for (const held of [...slowDisk.held]) if (slowDisk.random() < 0.35) { held.open(); slowDisk.held.delete(held); }
+    for (const held of [...slowDisk.held]) if (held !== slowDisk.late && slowDisk.random() < 0.35) { held.open(); slowDisk.held.delete(held); }
+    const late = slowDisk.late as Gate | null;
+    if (late && slowDisk.idle >= 2) { late.open(); slowDisk.held.delete(late); slowDisk.late = null; }
     log.push(`${step}: ${chosen[1]} [${run.screen.state.phase}${index.state.locked ? ", locked" : ""}]`);
     if (process.env.DICTATION_TRACE) console.log(seed, log.at(-1));
     swept = false;
@@ -597,9 +613,22 @@ async function walk(seed: number, steps: number) {
     await settle(10);
     await deliverIfReady();
     // Idle again after an offer refused because she was busy: the hook offers again.
-    if (retry && retry === run.screen && active && run.screen.state.phase === "idle" && !run.screen.state.takes.length) { const again = retry; retry = null; track(offer(again)); }
+    if (retry && retry === run.screen && active && run.screen.state.phase === "idle" && !run.screen.state.takes.length) {
+      const again = retry; retry = null; track(offer(again));
+      // She taps the mic while that pass reads the phone, as she can on the hook's screen, and now and then the start
+      // fails: the screen is idle again under a new session while the recording she just used may still be on disk,
+      // its last save's answer on its way (H2). That pass must not offer it. Its own numbers, so every other choice
+      // the walk makes comes in the same order as before.
+      if (tapping() < 0.3 && !slowWipe.away) {
+        const fails = tapping() < 0.5;
+        if (fails) run.recorder.failures.start = "start_failed";
+        log.push(`   and she taps the mic as it looks${fails ? ", and the start fails" : ""}`);
+        world.consent = true; run.mic = key(run.screen.binding); track(run.screen.start());
+      }
+    }
     await settle(4);
     check(chosen[1], swept);
+    slowDisk.idle = run.screen.state.phase === "idle" && !run.screen.state.takes.length ? slowDisk.idle + 1 : 0;
   }
   // At the end she unlocks and finishes in her own chat with everything fine: whatever is kept comes out once, in order.
   world.online = true; world.consent = true; active = true; index.state.locked = false; refusing.left = 0; slowWipe.gate?.open();
@@ -651,7 +680,9 @@ afterEach(() => { vi.useRealTimers(); });
  *    (lib/dictation-files.test.ts);
  *  - once a recording let go of finished its session, at 100 steps: 321, 512 and 761 (with 32, 33, 35, 74 and 189),
  *    adopt() carrying a kept recording into the screen's session, so a part a discard left joined it (H1); 151, 172 and
- *    185, the second of two kept recordings in one chat never offered once she'd used the first (Greptile).
+ *    185, the second of two kept recordings in one chat never offered once she'd used the first (Greptile);
+ *  - once the walk tapped the mic while a pass looked and held a save's answer past her using the recording: 316, with
+ *    the finished-session checks taken out of lib/dictation-files.ts, a recording she'd just used offered again (H2).
  * `DICTATION_SEEDS=1000 DICTATION_STEPS=100` walks seeds 1–1000 at 100 steps, `DICTATION_FROM=n` starts after seed n, `DICTATION_ONLY=<seed>` walks one; `DICTATION_TRACE=1` prints each step and
  * `DICTATION_WATCH=<part name>` the step that deletes that part. A seed's part names depend on the walks run before it.
  */
@@ -660,7 +691,7 @@ const SEEDS: [number, number][] = process.env.DICTATION_ONLY ? [[Number(process.
   ? Array.from({ length: Number(process.env.DICTATION_SEEDS) }, (_, at) => [at + 1 + Number(process.env.DICTATION_FROM ?? 0), Number(process.env.DICTATION_STEPS ?? 60)])
   : [...Array.from({ length: 40 }, (_, at) => [at + 1, 60] as [number, number]), [74, 60], [273, 100], [590, 100], [688, 100],
     [54, 100], [189, 100], [353, 100], [443, 100], [897, 100], [587, 100], [915, 100],
-    [321, 100], [512, 100], [761, 100], [151, 100], [172, 100], [185, 100]];
+    [321, 100], [512, 100], [761, 100], [151, 100], [172, 100], [185, 100], [316, 100]];
 it.each(SEEDS)("holds every invariant on seeded walk %i (%i steps)", async (seed, steps) => {
   await walk(seed, steps);
 }, 10_000);

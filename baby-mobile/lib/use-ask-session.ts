@@ -389,7 +389,9 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
       if (!operation.valid()) return;
       const entry = owned.current!.entry; entry.question = ""; entry.requestId = undefined;
       firstSends.delete(body.request_id);
-      activate(snapshot.context, result.conversation_id ?? undefined, [...snapshot.messages, { role: "user", content: text },
+      // No id back (an urgent reply the server couldn't keep, or Ask not available to her right now): she stays in the
+      // chat she was in, so her next question doesn't quietly start a new one.
+      activate(snapshot.context, result.conversation_id ?? snapshot.conversation, [...snapshot.messages, { role: "user", content: text },
         { role: "assistant", content: result.message, rich_message: result.rich_message, citations: result.citations,
           proposal: result.proposal, sources: result.sources, help: result.help }], snapshot.focusedTitle);
     } catch (failure) { fail(operation, failure); }

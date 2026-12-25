@@ -348,7 +348,7 @@ export async function wipe(fs: DictationFs | null, audio: DictationAudioFiles | 
     let done = true;
     if (fs) await fs.remove(at(fs, sessionsDir)).catch(() => { done = false; });
     await audio?.wipe().catch(() => { done = false; });
-    // The module's delete doesn't say when it fails: done only once no part is left to list (none can start meanwhile).
+    // The module's delete says when it fails; done also only once no part is left to list (none can start meanwhile).
     if (done && audio) done = await audio.list().then((left) => !left.length, () => false);
     if (done && pendingWipe === owed) pendingWipe = null;
   });
