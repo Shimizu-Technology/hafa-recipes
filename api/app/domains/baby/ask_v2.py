@@ -117,7 +117,7 @@ NOT_HER_WORDS = ("source", "collection")  # What someone else said, saved. Quoti
 # With both safety checks, inside the three-minute answer lease, so a stale answer can never overlap its own retry.
 QUESTION_SECONDS = 130
 LONG_QUESTION_SECONDS = 200
-PROMPT_VERSION = "baby-ask-v2-16-day-list"
+PROMPT_VERSION = "baby-ask-v2-17-find-notes"
 RICH_ANSWER_FORMAT = "rich-v1"
 RICH_INSTRUCTIONS = (
     " Format only the message for a small phone. For several facts, use short paragraphs or one '- ' "

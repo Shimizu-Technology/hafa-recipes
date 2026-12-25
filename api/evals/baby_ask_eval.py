@@ -94,12 +94,18 @@ class WorldTools:
         return base + " " + TOOL_GUIDE + TOOL_RULES + SAFETY_RULES
 
     def request_fields(self, may_use_tools: bool) -> dict[str, Any]:
-        from app.domains.baby.ask_safety import must_research_first
-        from app.domains.baby.ask_tools import permissions_for, tool_fields
+        from app.domains.baby.ask_tools import (
+            first_tools,
+            permissions_for,
+            tool_fields,
+            written_reads,
+        )
 
+        permissions = permissions_for(self.question)
+        permissions |= written_reads(self.question, [child["name"] for child in self.actor.get("children", ())], permissions)
         if self.forced_tools is None:
-            self.forced_tools = ["research_trusted"] if must_research_first(self.question) else []
-        return tool_fields(may_use_tools, self.forced_tools, permissions_for(self.question))
+            self.forced_tools = first_tools(self.question, permissions)
+        return tool_fields(may_use_tools, self.forced_tools, permissions)
 
     async def read_named_today(self, summary_day):
         """As AskTools does: today named from context_pack alone is read as day_log reads it, for the lines only, and
