@@ -73,8 +73,9 @@ export default function Privacy() {
       </Section>
       <Section title="Control & deletion">
         <Copy>
-          Journal entries, milestones, doctor questions and photos you delete stay in Recently Deleted for 30 days, then
-          are erased. Other entries, papers and Ask chats are erased right away.
+          Journal entries, milestones and doctor questions you delete stay in Recently Deleted for 30 days, with everything
+          attached to them, then are erased. So does a photo, video or paper you take off any entry. Other entries and
+          their videos and papers are erased right away, but their photos stay for the 30 days. Ask chats are erased right away.
         </Copy>
         <Copy>
           In Settings, under Privacy & data, you can export your saved Baby data, withdraw AI permission, or delete all of
