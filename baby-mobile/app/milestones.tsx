@@ -94,8 +94,9 @@ function AvailableMilestones({ child, linked, today, timeZone }: { child: Child 
     // Born early, the list opens at their age from the due date, as AAP suggests for the first 2 years.
     counted = developmentDate(child, today), name = child?.name.trim() || "Your baby",
     age = milestones.ages.find((one) => one.id === ageId) ?? openingAge(counted ?? child?.birth_date, today),
-    // Only a parent can add the weeks, once the baby is born, and only where they'd change something.
-    askWeeks = !!child && !counted && todayStage(child, today) === "baby" && child.details?.weeks_at_birth == null && !olderChild(child, today) && canChangeBaby(b.state.bootstrap, child);
+    // Only a parent can add the weeks, once the baby is born, and only where they'd change something: a saved due date already
+    // says whether it was early.
+    askWeeks = !!child && !counted && !child.due_date && todayStage(child, today) === "baby" && child.details?.weeks_at_birth == null && !olderChild(child, today) && canChangeBaby(b.state.bootstrap, child);
   async function check(item: Milestone) {
     if (!childId) return;
     tap("success");
