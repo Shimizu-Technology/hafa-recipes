@@ -82,6 +82,11 @@ describe("Juniper at 3 weeks", () => {
     await act(async () => all("Button").find((n) => n.props.title === "Add to calendar")!.props.onPress());
     expect(m.addVisit).toHaveBeenCalledWith(expect.objectContaining({ title: "1-month well visit" }), "juniper", "2027-01-04", "2026-12-04");
   });
+  it("doesn't ask for weeks at birth when a saved due date already says she came at term", async () => {
+    m.children = [{ ...juniper, due_date: "2026-12-06" }];
+    await mount();
+    expect(buttons()).not.toContain("Born early? Add weeks at birth");
+  });
   it("opens Ask with the question in the box, not sent", async () => {
     await mount();
     const ask = rowTitled("Ask about 3 weeks")!;

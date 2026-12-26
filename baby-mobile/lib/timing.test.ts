@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { optimisticRecord, type BabyRecord, type Child, type Relevance } from "./models";
 import {
+  asksWeeksAtBirth,
   ageLine, babyAgeCard, babyAgeWeeks, bornEarlyLine, byStart, careChild, developmentDate, careLogsStarted, dueLine, matchesTiming, pregnancyProgress, profileToday, relevanceFromForm, timingChild, timingContext, timingForm,
   timingLabel, tipTopic, todayStage,
 } from "./timing";
@@ -257,5 +258,17 @@ describe("a baby born early", () => {
     for (const child of [baby(39), baby(37, "2026-11-10"), baby(undefined, "2026-11-05"), baby(undefined)])
       for (const day of ["2026-11-01", "2026-12-26", "2027-08-01"])
         expect(ageLine(child, at(day))).toBe(babyAge(child, at(day)));
+  });
+});
+
+describe("asking for weeks at birth", () => {
+  const born = { birth_date: "2026-12-04", due_date: null, details: {} } as unknown as Child, today = new Date(2026, 11, 25);
+  it("asks only where the weeks would change something", () => {
+    expect(asksWeeksAtBirth(born, today)).toBe(true);
+    // A saved due date already says whether she came early, so the weeks add nothing for a term baby.
+    expect(asksWeeksAtBirth({ ...born, due_date: "2026-12-06" }, today)).toBe(false);
+    expect(asksWeeksAtBirth({ ...born, details: { weeks_at_birth: 39 } }, today)).toBe(false);
+    expect(asksWeeksAtBirth({ ...born, birth_date: "2027-01-10" }, today)).toBe(false);
+    expect(asksWeeksAtBirth({ ...born, birth_date: "2024-06-01" }, today)).toBe(false);
   });
 });

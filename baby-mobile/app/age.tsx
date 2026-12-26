@@ -11,7 +11,7 @@ import { milestones as cdc } from "../lib/milestones";
 import { pendingRecords } from "../lib/outbox";
 import { canChangeBaby, isCaregiver } from "../lib/spaces";
 import { typicalNote } from "../lib/this-week";
-import { calendarAge, developmentDate, profileToday, timingChild } from "../lib/timing";
+import { asksWeeksAtBirth, calendarAge, developmentDate, profileToday, timingChild } from "../lib/timing";
 import { useTodayCare } from "../lib/today-care";
 import { useGrowthCare } from "../lib/growth-care";
 import { useTimingTips } from "../lib/use-timing-tips";
@@ -92,7 +92,7 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
         <Lines lines={page.topics[topic]} />
         {topic === "doing" && page.topics.doing.some((line) => line.cdc_words) && <Copy kind="small" tone="muted">{cdc.attribution}</Copy>}
       </View>)}
-      {parent && !early && typeof weeks !== "number" && !olderChild(child, today) &&
+      {parent && asksWeeksAtBirth(child, today) &&
         <Button variant="ghost" title="Born early? Add weeks at birth" onPress={() => router.push({ pathname: "/child", params: { id: child.id, field: "weeks" } })} />}
     </Section>}
     <Section title="Next checkup">

@@ -207,3 +207,9 @@ describe("content rules", () => {
     expect(() => guideLine({ cdc_milestone: "cdc-not-a-milestone" })).toThrow();
   });
 });
+
+it("keeps AAP's whole-body shaking warning beside the jittery movements at weeks 3 and 4", () => {
+  const body = ageBands.find((band) => band.id === "weeks-3-4")!.topics.body!.map(guideLine);
+  expect(body).toContainEqual(expect.objectContaining({ text: expect.stringMatching(/jittery.*whole body is shaking/),
+    source: "AAP, HealthyChildren.org", url: "https://www.healthychildren.org/English/ages-stages/baby/Pages/Movement-Birth-to-Three-Months.aspx", page_date: "2020-08-12" }));
+});
