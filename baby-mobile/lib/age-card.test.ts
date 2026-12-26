@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ageQuestion, ageWords, bornLine, checkupWhen, latestFacts, nextCheckup, pageLink } from "./age-card";
 import type { BabyRecord, Child } from "./models";
 
@@ -43,6 +43,20 @@ describe("the next checkup", () => {
   });
   it("knows a suggestion already on the calendar, so it isn't offered twice", () => {
     expect(nextCheckup([visit("v3", "1-month well visit", "2027-01-04")], juniper, todayKey, zone).onCalendar).toBe(true);
+  });
+  it("finds the booking that is next, past an earlier one for another age", () => {
+    // The first-week visit is booked after the 1-month suggestion's day, so it isn't next; the 1-month booking is.
+    const next = nextCheckup([visit("v7", "First-week well visit", "2027-01-05"), visit("v8", "1-month well visit", "2027-01-06")], juniper, todayKey, zone);
+    expect(next).toMatchObject({ title: "1-month well visit", day: "2027-01-06", onCalendar: true });
+  });
+  it("suggests nothing while the well-visit schedule isn't approved, as Well visits does", async () => {
+    vi.resetModules();
+    vi.doMock("./well-visits", async (load) => ({ ...(await load<typeof import("./well-visits")>()), visitsVisible: () => false }));
+    try {
+      const fresh = await import("./age-card");
+      expect(fresh.nextCheckup([], juniper, todayKey, zone)).toEqual({ title: "Checkup with the baby’s doctor", day: null, onCalendar: false });
+      expect(fresh.nextCheckup([visit("v9", "1-month well visit", "2027-01-06")], juniper, todayKey, zone).day).toBe("2027-01-06");
+    } finally { vi.doUnmock("./well-visits"); vi.resetModules(); }
   });
   it("doesn't suggest a checkup she has already been to", () => {
     // The 1-month visit came early, on Dec 22: the next suggestion is the 2-month one.
@@ -91,6 +105,15 @@ describe("right now", () => {
     expect(asleep.find((fact) => fact.key === "sleep")!.title).toBe("Asleep since 5:30 AM");
     expect(latestFacts(rows, juniper, now, { timeZone: zone, todayKey, care: false }).map((fact) => fact.key)).toEqual(["weight"]);
     expect(latestFacts([], juniper, now, { timeZone: zone, todayKey })).toEqual([]);
+  });
+  it("keeps a completed visit's own day for its weight, in another time zone", () => {
+    // Weighed at the clinic in Guam on the birth day; the profile is in Los Angeles, where that moment is still the day before.
+    const weighed = { ...row("gv", "growth", "2026-12-04T00:00:00Z", { weight: 7.5, weight_unit: "lb", event_id: "clinic" }) };
+    const clinic = { title: "Newborn check", child_id: "juniper", occurred_at: "2026-12-04T00:00:00Z", data: { completed_test: true, timezone: zone } };
+    const options = { timeZone: "America/Los_Angeles", todayKey };
+    expect(latestFacts([weighed], juniper, now, options).find((fact) => fact.key === "weight")).toBeUndefined();
+    expect(latestFacts([weighed], juniper, now, { ...options, visitInfo: (id: string) => id === "clinic" ? clinic : undefined })
+      .find((fact) => fact.key === "weight")).toMatchObject({ record: { id: "gv" } });
   });
   it("compares times as moments, counts what was just tapped, and skips a weight from before the birth", () => {
     const mixed = [row("da", "diaper", "2026-12-25T02:00:00+10:00", { type: "wet" }),

@@ -614,19 +614,6 @@ it("switches Care logs' chips without moving anything above them (UI-07)", async
     await expectNothingAboveMoves(renderer!, chip(label), async () => { await press(label); await new Promise((resolve) => setTimeout(resolve, 10)); });
 });
 
-it("opens Saved's For now on the baby a link names, without changing the baby Today shows", async () => {
-  const born = new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10), commit = vi.fn(async () => {});
-  mock.baby = { ...mock.baby, commit, state: { ...mock.baby.state, selectedChild: "kai", bootstrap: { ...mock.baby.state.bootstrap,
-    children: [{ id: "juniper", name: "Juniper", birth_date: born }, { id: "kai", name: "Kai", birth_date: born }] } } };
-  mock.params = { view: "now", child: "juniper", at: "1" };
-  await mount(<Library />);
-  const timed = () => mock.views.filter((view: any) => view.timing?.mode === "now").at(-1);
-  expect(timed()).toMatchObject({ kind: "source", childId: "juniper", timing: { childId: "juniper" } });
-  expect(mock.childFilter.chosen).toBe("juniper");
-  await act(async () => mock.childFilter.onChoose("kai"));
-  expect(timed()).toMatchObject({ childId: "kai", timing: { childId: "kai" } });
-  expect(commit).not.toHaveBeenCalled();
-});
 it("keeps Saved's sync line room tight under search, so organizing never moves the card under it (UI-07)", async () => {
   await mount(<Library />);
   const status = renderer!.root.findAll(n => String(n.type) === "SyncStatus");

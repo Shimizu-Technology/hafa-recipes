@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
@@ -15,6 +16,9 @@ import { asksWeeksAtBirth, calendarAge, developmentDate, profileToday, timingChi
 import { useTodayCare } from "../lib/today-care";
 import { useGrowthCare } from "../lib/growth-care";
 import { useTimingTips } from "../lib/use-timing-tips";
+import { keepEvents } from "../lib/use-events";
+import { useVisitInfo } from "../lib/visit-titles";
+import { sourceTitle } from "../lib/source-title";
 import { dayKey, keyDate } from "../lib/tracker";
 import { useAddVisit } from "../components/add-visit";
 import { CallContact } from "../components/call-contact";
@@ -66,8 +70,12 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
     addVisit = useAddVisit(),
     parent = canChangeBaby(bootstrap, child), name = child.name.trim(), words = ageWords(child, today),
     title = name ? `${name} ${atAge(words)}` : atAge(words)[0].toUpperCase() + atAge(words).slice(1),
+    visitInfo = useVisitInfo(b, growth.all.map((row) => row.data.event_id as string | undefined), growth.answer?.seq),
     facts = latestFacts([...care.all, ...growth.all], child, now,
-      { timeZone, units: b.units, todayKey, care: careShown }),
+      { timeZone, units: b.units, todayKey, care: careShown, visitInfo }),
+    // A read that failed with nothing on this phone says so, rather than looking like no logs.
+    careFailed = careShown && !!care.error && !facts.some((fact) => fact.key !== "weight"),
+    growthFailed = !!growth.error && !facts.some((fact) => fact.key === "weight"),
     checkup = nextCheckup(pendingRecords(b.state), child, todayKey, timeZone), when = checkupWhen(checkup, todayKey),
     slots = [...(careShown ? ["feed", "diaper", "sleep"] as const : []), "weight"] as const,
     reading = (key: Latest["key"]) => !offline && (key === "weight" ? !growth.read && !growth.error : !care.read && !care.error),
@@ -76,6 +84,14 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
     offline = b.online === false || b.unreachable,
     call = [...page.topics.call, ...(page.topics.call.some((line) => /trust your instinct/.test(line.text)) ? [] : [{ text: anyTimeWorried }])],
     sources = [...new Map([page.emergency, ...Object.values(page.topics).flat()].map((line) => [line.url, line])).values()];
+  // Every event is read once on opening, as Well visits does, so a visit the other parent booked counts. Online, nothing
+  // says "not booked yet" or offers to add it until that read is answered or fails. Offline, this phone's copy decides.
+  const [looked, setLooked] = useState(false), calendarKnown = looked || offline;
+  useEffect(() => {
+    let active = true;
+    void keepEvents(b).catch(() => false).then(() => { if (active) setLooked(true); });
+    return () => { active = false; };
+  }, []);
   const openFact = (record?: { id: string }) => router.push(record ? { pathname: "/record/[id]", params: { id: record.id } } : { pathname: "/growth", params: { child: child.id } });
   return <Screen title={title} subtitle={bornLine(child, today)} numericSubtitle back>
     <Section title="Right now">
@@ -88,10 +104,15 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
           return <Row key={key} title={fact.title} detail={fact.detail || undefined} numericTitle numericDetail wrap icon={icon} onPress={() => openFact(fact.record)} />;
         })}
         <Row title={checkup.day ? `Next visit ${checkup.booked ? "" : "around "}${shortDay(checkup.day, todayKey)}` : "Next visit"}
-          detail={[checkup.title, checkup.booked ? "booked" : checkup.onCalendar ? "on your calendar" : "not booked yet"].join(" · ")} numericTitle wrap icon="calendar-outline"
+          detail={[checkup.title, checkup.booked ? "booked" : checkup.onCalendar ? "on your calendar" : calendarKnown ? "not booked yet" : ""].filter(Boolean).join(" · ")} numericTitle wrap icon="calendar-outline"
           onPress={() => checkup.booked ? router.push({ pathname: "/event/[id]", params: { id: checkup.booked.event_id, at: checkup.booked.original_start } })
             : router.push({ pathname: "/well-visits", params: { child: child.id } })} />
       </Grouped>
+      {(careFailed || growthFailed) && <View style={{ gap: 4 }}>
+        <Copy kind="small" tone="muted">The latest logs couldn’t be read, so some may be missing here.</Copy>
+        <Button secondary title="Try again" busy={care.loading || growth.loading}
+          onPress={() => { if (careFailed) void care.refresh(); if (growthFailed) void growth.refresh(); }} />
+      </View>}
     </Section>
     {page.variant !== "school" && <Section title={`Common ${words === "Born today" ? "in the first days" : `around ${words}`}`}>
       <Copy kind="small" tone="muted">{typicalNote}</Copy>
@@ -111,7 +132,7 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
       </View>
       <Lines lines={page.topics.checkup} />
       {parent && <Button secondary title="Write a question for it" icon="help-circle-outline" onPress={() => router.push({ pathname: "/edit", params: { kind: "question", child: child.id } })} />}
-      {parent && checkup.visit && !checkup.onCalendar && <Button secondary title="Add to calendar" icon="calendar-outline"
+      {parent && calendarKnown && checkup.visit && !checkup.onCalendar && <Button secondary title="Add to calendar" icon="calendar-outline"
         onPress={() => void addVisit(checkup.visit!, child.id, checkup.day!, child.birth_date)} />}
     </Section>
     {page.topics.safety.length > 0 && <Section title="Keeping safe"><Lines lines={page.topics.safety} /></Section>}
@@ -132,10 +153,16 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
       <Row title={olderChild(child, today) ? "Firsts & memories" : "Milestones"} icon={kindIcon.milestone}
         detail={(calendarAge(child.birth_date, today)?.months ?? 0) < 2 ? "CDC’s list starts at 2 months" : "CDC’s list, and your keepsakes"}
         onPress={() => router.push({ pathname: "/milestones", params: { child: child.id } })} />
-      <Row title="Saved for this age" icon="bookmark-outline" numericDetail
-        detail={tips.rows.length ? `${tips.rows.length}${tips.rows.length >= 5 ? "+" : ""} saved` : "Tips you save for this age show up here"}
-        onPress={() => router.navigate({ pathname: "/library", params: { view: "now", child: child.id, at: String(Date.now()) } })} />
     </Grouped>
+    <Section title="Saved for this age">
+      {tips.rows.length ? <Grouped>
+        {tips.rows.slice(0, 3).map((row) => <Row key={row.id} title={sourceTitle(row)} wrap icon="bookmark-outline"
+          onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />)}
+        {/* Saved's For now is about the baby Today shows: it's offered only when that's this baby. */}
+        {tips.rows.length > 3 && timingChild(b.state, today)?.id === child.id && <Row title="See all in Saved" icon="bookmark-outline"
+          onPress={() => router.navigate({ pathname: "/library", params: { view: "now", at: String(Date.now()) } })} />}
+      </Grouped> : <Copy kind="small" tone="muted">Tips you save for this age show up here.</Copy>}
+    </Section>
     <HealthNote />
     <Disclosure title="Sources" detail={`Read ${keyDate(ageGuide.read_on).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}. Not reviewed by a doctor.`}>
       <View>{sources.map((line) => <MedicalSource key={line.url} source={sourceName(line)} url={line.url} />)}</View>

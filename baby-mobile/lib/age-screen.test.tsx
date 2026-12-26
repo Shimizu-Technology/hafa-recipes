@@ -5,19 +5,23 @@ import type { BabyRecord, Child } from "./models";
 
 const m = vi.hoisted(() => ({ params: {} as { child?: string }, children: [] as unknown[], spaces: undefined as unknown, care: [] as unknown[], growth: [] as unknown[],
   events: [] as unknown[], tips: [] as unknown[],
+  kept: () => Promise.resolve(true as boolean), careError: "", growthError: "", refresh: vi.fn(async () => undefined), selected: null as string | null,
   read: true, reads: [] as { kinds?: string[]; poll?: boolean; skip?: boolean }[],
   care_: (options: { kinds?: string[]; poll?: boolean; skip?: boolean } = {}) => {
     m.reads.push(options);
-    return { all: options.skip ? [] : options.kinds?.includes("growth") ? m.growth : m.care, read: m.read, error: "" };
+    const growth = !!options.kinds?.includes("growth");
+    return { all: options.skip ? [] : growth ? m.growth : m.care, read: m.read, error: growth ? m.growthError : m.careError, loading: false, refresh: m.refresh };
   }, push: vi.fn(), navigate: vi.fn(), addVisit: vi.fn(), online: true, ask: true, now: new Date("2026-12-25T06:00:00+10:00") }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push, navigate: m.navigate }, useLocalSearchParams: () => m.params }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: m.online, unreachable: false, units: "us", state: { selectedChild: null, outbox: [], bootstrap: {
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: m.online, unreachable: false, units: "us", state: { selectedChild: m.selected, outbox: [], bootstrap: {
   children: m.children, spaces: m.spaces, personal_space_id: "p", ask_consent_version: m.ask ? 2 : undefined, profile: { timezone: "Pacific/Guam", ai_consent: true, ai_consent_version: 2 } } } }) }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: m.care_ }));
 vi.mock("../lib/today-care", () => ({ useTodayCare: m.care_ }));
 vi.mock("../lib/use-timing-tips", () => ({ useTimingTips: () => ({ rows: m.tips }) }));
 vi.mock("../lib/outbox", () => ({ pendingRecords: () => m.events }));
+vi.mock("../lib/use-events", () => ({ keepEvents: () => m.kept() }));
+vi.mock("../lib/visit-titles", () => ({ useVisitInfo: () => () => undefined }));
 vi.mock("../components/add-visit", () => ({ useAddVisit: () => m.addVisit }));
 vi.mock("../components/call-contact", () => ({ CallContact: "CallContact" }));
 vi.mock("../components/care-glance", () => ({ useMinuteClock: () => m.now }));
@@ -49,9 +53,9 @@ const rowTitled = (title: string) => all("Row").find((n) => n.props.title === ti
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  Object.assign(m, { params: { child: "juniper" }, children: [juniper], spaces: family("parent"), care: [], growth: [], events: [], tips: [], online: true, ask: true, read: true, reads: [],
+  Object.assign(m, { params: { child: "juniper" }, children: [juniper], spaces: family("parent"), care: [], growth: [], events: [], tips: [], online: true, ask: true, read: true, reads: [], kept: () => Promise.resolve(true), careError: "", growthError: "", selected: null,
     now: new Date("2026-12-25T06:00:00+10:00") });
-  m.push.mockClear(); m.navigate.mockClear(); m.addVisit.mockClear();
+  m.push.mockClear(); m.navigate.mockClear(); m.addVisit.mockClear(); m.refresh.mockClear();
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
@@ -59,7 +63,7 @@ describe("Juniper at 3 weeks", () => {
   it("goes in the agreed order, opening what's common with the note, and calls 911 first", async () => {
     await mount();
     expect(all("Screen")[0].props).toMatchObject({ title: "Juniper at 3 weeks", subtitle: "Juniper · born Dec 4" });
-    expect(sections()).toEqual(["Right now", "Common around 3 weeks", "Next checkup", "Keeping safe", "When to call the doctor"]);
+    expect(sections()).toEqual(["Right now", "Common around 3 weeks", "Next checkup", "Keeping safe", "When to call the doctor", "Saved for this age"]);
     expect(words()).toContain(typicalNote);
     const call = all("Section").find((n) => n.props.title === "When to call the doctor")!, said = textIn(call);
     expect(said.indexOf("Call 911")).toBeLessThan(said.indexOf(feverLine.text));
@@ -96,10 +100,60 @@ describe("Juniper at 3 weeks", () => {
     await act(async () => all("Button").find((n) => n.props.title === "Add the birth date")!.props.onPress());
     expect(m.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "juniper", edit: "1" } });
   });
-  it("opens Saved for this age on her, without changing the baby Today shows", async () => {
+  it("lists up to three of her saved posts, each opening its own, and says so quietly when there are none", async () => {
     await mount();
-    await act(async () => rowTitled("Saved for this age")!.props.onPress());
-    expect(m.navigate).toHaveBeenCalledWith({ pathname: "/library", params: expect.objectContaining({ view: "now", child: "juniper" }) });
+    expect(words()).toContain("Tips you save for this age show up here.");
+    await act(async () => renderer!.unmount());
+    m.tips = ["a", "b", "c", "d"].map((id) => ({ ...row(id, "source", "2026-12-20T00:00:00+10:00"), title: `Tip ${id}` }));
+    await mount();
+    const saved = all("Section").find((n) => n.props.title === "Saved for this age")!;
+    expect(saved.findAll((n) => String(n.type) === "Row").map((n) => n.props.title)).toEqual(["Tip a", "Tip b", "Tip c", "See all in Saved"]);
+    await act(async () => rowTitled("Tip b")!.props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "b" } });
+    await act(async () => rowTitled("See all in Saved")!.props.onPress());
+    expect(m.navigate).toHaveBeenCalledWith({ pathname: "/library", params: expect.objectContaining({ view: "now" }) });
+    expect(m.navigate.mock.calls[0][0].params).not.toHaveProperty("child");
+  });
+  it("in a two-baby family with the other baby on Today, lists her posts but doesn't send her to Saved's For now", async () => {
+    m.children = [juniper, { ...juniper, id: "kai", name: "Kai" }];
+    m.selected = "kai";
+    m.tips = ["a", "b", "c", "d"].map((id) => ({ ...row(id, "source", "2026-12-20T00:00:00+10:00"), title: `Tip ${id}` }));
+    await mount();
+    expect(rowTitled("Tip a")).toBeDefined();
+    expect(rowTitled("See all in Saved")).toBeUndefined();
+  });
+  it("waits for the calendar read before saying a checkup isn't booked or offering to add it, except offline", async () => {
+    let answer!: (value: boolean) => void;
+    m.kept = () => new Promise((resolve) => { answer = resolve; });
+    await mount();
+    const visit = () => all("Row").find((n) => String(n.props.title).startsWith("Next visit"))!.props.detail;
+    expect(visit()).toBe("1-month well visit");
+    expect(buttons()).not.toContain("Add to calendar");
+    await act(async () => answer(true));
+    expect(visit()).toBe("1-month well visit · not booked yet");
+    expect(buttons()).toContain("Add to calendar");
+    await act(async () => renderer!.unmount());
+    m.kept = () => Promise.reject(new Error("no signal"));
+    await mount();
+    expect(buttons()).toContain("Add to calendar");
+    await act(async () => renderer!.unmount());
+    m.kept = () => new Promise(() => undefined); m.online = false;
+    await mount();
+    expect(buttons()).toContain("Add to calendar");
+  });
+  it("says when the logs couldn't be read and there's nothing on the phone, with Try again", async () => {
+    m.careError = "No connection"; m.growthError = "No connection";
+    await mount();
+    expect(words()).toContain("The latest logs couldn’t be read");
+    await act(async () => all("Button").find((n) => n.props.title === "Try again")!.props.onPress());
+    expect(m.refresh).toHaveBeenCalledTimes(2);
+    await act(async () => renderer!.unmount());
+    // What the phone has still shows, and nothing says it's missing.
+    m.care = [row("f1", "feeding", "2026-12-25T01:40:00+10:00", { method: "bottle" })];
+    m.growth = [row("g1", "growth", "2026-12-20T10:00:00+10:00", { weight: 8.125, weight_unit: "lb" })];
+    await mount();
+    expect(words()).not.toContain("couldn’t be read");
+    expect(rowTitled("Last feed 1:40 AM")).toBeDefined();
   });
   it("keeps each fact's row in place while the logs are read, reads once with no polling, and skips feeds from 4", async () => {
     m.read = false;
@@ -197,7 +251,7 @@ describe("other ages and children", () => {
     await act(async () => renderer!.unmount());
     m.children = [{ ...juniper, birth_date: "2019-06-01" }];
     await mount();
-    expect(sections()).toEqual(["Right now", "Next checkup", "Keeping safe", "When to call the doctor"]);
+    expect(sections()).toEqual(["Right now", "Next checkup", "Keeping safe", "When to call the doctor", "Saved for this age"]);
     expect(words()).toContain("Yearly checkup");
   });
   it("gives each twin their own page, with their own logs", async () => {

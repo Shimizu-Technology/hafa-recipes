@@ -187,18 +187,52 @@ describe("a question handed over by a link", () => {
     expect(chat.setQuestion).not.toHaveBeenCalled();
     expect(chat.question).toBe("Is her rash ok?");
   });
-  it("asks about the baby the link was for, and only one this phone knows", async () => {
-    const children = scope.baby.state.bootstrap.children as unknown[];
-    children.push({ id: "juniper", name: "Juniper" });
+  it("asks about the baby the link was for, even with another baby on Today", async () => {
+    const state = scope.baby.state as { bootstrap: { children: unknown[] }; selectedChild?: string | null };
+    state.bootstrap.children.push({ id: "juniper", name: "Juniper" }, { id: "kai", name: "Kai" });
+    state.selectedChild = "kai";
     try {
       scope.params = { ...scope.params, child: "juniper" };
       await act(async () => { renderer = create(<AskScreen back />); });
       expect(scope.sessionArgs[3]).toBe("juniper");
-      await act(async () => renderer!.unmount());
+      expect(chat.setQuestion).toHaveBeenCalledWith("What’s common at 3 weeks for Juniper?");
+      expect(state.selectedChild).toBe("kai");
+    } finally { state.bootstrap.children.length = 0; delete state.selectedChild; }
+  });
+  it("says the baby is no longer available, never asking about another or filling in her question, for a gone baby, one you aren't a parent of, or one removed while open", async () => {
+    const state = scope.baby.state as { bootstrap: { children: unknown[]; spaces?: unknown[] }; selectedChild?: string | null };
+    const unavailable = () => renderer!.root.findAll((n) => (n.type as unknown) === "Notice").some((n) => n.props.children === "That baby’s profile is no longer available.");
+    state.bootstrap.children.push({ id: "kai", name: "Kai" });
+    state.selectedChild = "kai";
+    try {
+      scope.sessionArgs = [];
       scope.params = { ...scope.params, child: "gone" };
       await act(async () => { renderer = create(<AskScreen back />); });
-      expect(scope.sessionArgs[3]).toBeUndefined();
-    } finally { children.length = 0; }
+      expect(unavailable()).toBe(true);
+      expect(scope.sessionArgs).toEqual([]);
+      expect(chat.setQuestion).not.toHaveBeenCalled();
+      await act(async () => renderer!.unmount());
+      // A baby in a space this phone doesn't hold as a parent.
+      state.bootstrap.children.push({ id: "juniper", name: "Juniper", space_id: "theirs" });
+      state.bootstrap.spaces = [{ id: "mine", kind: "personal", role: "parent" }];
+      scope.params = { ...scope.params, child: "juniper" };
+      await act(async () => { renderer = create(<AskScreen back />); });
+      expect(unavailable()).toBe(true);
+      await act(async () => renderer!.unmount());
+      // A parent's baby opens, then she is removed while Ask is open.
+      state.bootstrap.spaces = [{ id: "mine", kind: "personal", role: "parent" }, { id: "theirs", kind: "family", role: "parent" }];
+      await act(async () => { renderer = create(<AskScreen back />); });
+      expect(unavailable()).toBe(false);
+      state.bootstrap.children = state.bootstrap.children.filter((one) => (one as { id: string }).id !== "juniper");
+      await act(async () => renderer!.update(<AskScreen back />));
+      expect(unavailable()).toBe(true);
+    } finally { state.bootstrap.children = []; delete state.bootstrap.spaces; delete state.selectedChild; }
+  });
+  it("changes nothing without a child in the link", async () => {
+    scope.sessionArgs = [];
+    await act(async () => { renderer = create(<AskScreen back />); });
+    expect(scope.sessionArgs[3]).toBeUndefined();
+    expect(chat.setQuestion).toHaveBeenCalled();
   });
   it("waits for the chat to be ready, so a draft still loading isn't written over", async () => {
     chat.resolving = true;
