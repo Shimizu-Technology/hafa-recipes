@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { callIf, dayOfLife, dayPlan, hiddenOnToday, sources, todoDone, weekPlan, withHidden } from "./this-week";
+import { dayOfLife, hiddenOnToday, todoDone, weekPlan, withHidden } from "./this-week";
 import type { Child, DeviceState } from "./models";
 
 const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn() }));
@@ -11,7 +11,7 @@ vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("../components/ui", () => ({ Copy: "Copy", Grouped: "Grouped", PressTarget: "PressTarget", Row: "Row", Section: "Section",
   fonts: {}, typeScale: {}, useColors: () => ({}), useToast: () => m.toast }));
-import { DayOfLife, ThisWeek } from "../components/this-week";
+import { ThisWeek } from "../components/this-week";
 
 describe("before the birth", () => {
   it("starts at week 28 and ends after 42", () => {
@@ -74,25 +74,18 @@ describe("after the birth", () => {
     expect(dayOfLife("2026-12-08", new Date(2026, 11, 8))).toBe(1);
     expect(dayOfLife("2026-12-08", new Date(2026, 11, 10, 23, 59))).toBe(3);
     expect(dayOfLife("2026-12-08", new Date(2026, 11, 7))).toBeNull();
-    expect(dayPlan(15)).toBeNull();
-    expect(dayPlan(0)).toBeNull();
-  });
-  it("follows AAP's days, and drops the nursing line for a bottle-fed baby", () => {
-    expect(dayPlan(2)![0].text).toContain("days 1 and 2");
-    expect(dayPlan(4)![0].text).toContain("days 3 and 4");
-    expect(dayPlan(6)![0].text).toContain("6 or more wet diapers");
-    expect(dayPlan(6)!.some((line) => line.text.startsWith("Breastfed newborns"))).toBe(true);
-    expect(dayPlan(6, "bottle")!.some((line) => line.text.startsWith("Breastfed newborns"))).toBe(false);
-    expect(dayPlan(3)!.some((line) => line.text.includes("48 hours"))).toBe(true);
-    expect(dayPlan(4)!.some((line) => line.text.includes("48 hours"))).toBe(false);
-    expect(dayPlan(9)!.every((line) => line.source === sources.enoughMilk)).toBe(true);
-    expect(callIf.source.url).toBe("https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html");
   });
   it("hides and shows each card on its own", () => {
     expect(withHidden(undefined, "this_week", true)).toEqual(["this_week"]);
     expect(withHidden(["this_week"], "this_week", true)).toEqual(["this_week"]);
     expect(hiddenOnToday(withHidden(["this_week"], "day_of_life", true), "this_week")).toBe(true);
     expect(withHidden(["this_week", "day_of_life"], "this_week", false)).toEqual(["day_of_life"]);
+  });
+  it("keeps the age card hidden for whoever hid Day N, and showing it again clears both", () => {
+    expect(hiddenOnToday(["day_of_life"], "age_card")).toBe(true);
+    expect(hiddenOnToday(withHidden([], "age_card", true), "age_card")).toBe(true);
+    expect(hiddenOnToday(["age_card"], "this_week")).toBe(false);
+    expect(withHidden(["this_week", "day_of_life", "age_card"], "age_card", false)).toEqual(["this_week"]);
   });
 });
 
@@ -157,18 +150,5 @@ describe("on Today", () => {
     expect(renderer!.toJSON()).toBeNull();
     await act(async () => { m.toast.mock.calls[0][1].onPress(); });
     expect(m.baby.state.hiddenToday).toEqual([]);
-  });
-  it("shows Day 3 with what most babies do and when to call, with nothing about her own counts", async () => {
-    setup();
-    const born = { ...expecting, birth_date: "2026-12-08" } as Child;
-    await act(async () => { renderer = create(<DayOfLife child={born} today={new Date(2026, 11, 10)} />); });
-    expect(all("Section")[0].props.title).toBe("Day 3");
-    expect(words()).toContain("On days 3 and 4, most babies have at least 2 poops a day, turning greenish to yellow.");
-    expect(words()).toContain(callIf.text);
-    expect(all("MedicalSource").length).toBeGreaterThanOrEqual(3);
-    await act(async () => renderer!.unmount());
-    setup({ hiddenToday: ["day_of_life"] });
-    await act(async () => { renderer = create(<DayOfLife child={born} today={new Date(2026, 11, 10)} />); });
-    expect(renderer!.toJSON()).toBeNull();
   });
 });

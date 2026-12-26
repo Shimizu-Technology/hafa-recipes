@@ -9,7 +9,6 @@ import { profileToday, timingChild, trackerStage } from "@/lib/timing";
 import { listedFor, listedWhileOn, trackerOnForChild, trackersFor, trackingKey, type Tracker } from "../lib/trackers";
 import { babyLabel, canAddBaby, canChangeBaby, remindersOn } from "../lib/spaces";
 import { hiddenOnToday, withHidden } from "../lib/this-week";
-import { olderCareChild } from "../lib/child-home";
 
 function Line({ tracker, on, onChange }: { tracker: Pick<Tracker, "icon" | "label">; on: boolean; onChange: (on: boolean) => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
@@ -34,7 +33,7 @@ export default function WhatShows() {
     <Row title="Set up your baby" detail="Then choose what shows" icon="person-add-outline" onPress={() => router.push("/child")} />
   </Screen>;
   // Note is Add's now; it stays here only while it's on, so its tile can go. Custom stays.
-  const stage = trackerStage(child, today), older = olderCareChild(child, today),
+  const stage = trackerStage(child, today),
     isOn = (tracker: Tracker) => trackerOnForChild(tracker, stage, child, today),
     listed = trackersFor(stage).filter((tracker) => listedWhileOn(tracker, isOn(tracker))),
     group = (title: string, rows: Tracker[]) => <View style={{ gap: 8 }}>
@@ -48,11 +47,11 @@ export default function WhatShows() {
     {children.length > 1 && <Chips label="Baby" value={child.id} options={children.map((one) => ({ label: babyLabel(one, bootstrap), value: one.id }))} onChange={setPicked} />}
     {group(`For ${babyLabel(child, bootstrap)}`, listed.filter((tracker) => listedFor(tracker) === "baby"))}
     {group("For you", listed.filter((tracker) => listedFor(tracker) === "her"))}
-    {/* Kept on this phone. This week and First two weeks hide from their own card and come back here; the Photos row has no Hide, so it's switched off only here. */}
+    {/* Kept on this phone. This week and the age card hide from their own card and come back here; the Photos row has no Hide, so it's switched off only here. */}
     <View style={{ gap: 8 }}>
       <Copy kind="small" tone="muted">On Today</Copy>
       <Grouped separatorInset={48}>{[...(stage === "expecting" ? [["this_week", "This week: what to expect and get ready"]] as const
-        : older ? [] : [["day_of_life", "First two weeks: what most babies do"]] as const), [`photos:${child.id}`, "Photos & papers, until you choose some photos for Today"] as const].map(([card, label]) =>
+        : [["age_card", "Age card: what’s common at this age"]] as const), [`photos:${child.id}`, "Photos & papers, until you choose some photos for Today"] as const].map(([card, label]) =>
         <Line key={card} tracker={{ label, icon: "sunny-outline" }} on={!hiddenOnToday(b.state.hiddenToday, card)}
           onChange={(on) => void b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, card, !on) }))} />)}</Grouped>
     </View>

@@ -5,13 +5,13 @@ import type { BabyRecord, Child } from "@/lib/models";
 import { useBaby } from "@/lib/context";
 import { pendingSuggestion } from "@/lib/suggestions";
 import { sourceTitle } from "@/lib/source-title";
-import { babyAgeCard, dueLine, pregnancyProgress, timingLabel, tipTopic } from "@/lib/timing";
+import { dueLine, pregnancyProgress, timingLabel, tipTopic } from "@/lib/timing";
 import { Image } from "expo-image";
 import { Copy, Grouped, Icon, PressTarget, Section, fonts, radii, typeScale, useColors } from "./ui";
 import { Monogram, SavedPostRow, safeThumbnail } from "./saved-post-row";
 import { FadeUp } from "./motion";
 import { weekContent } from "@/lib/weekly-content";
-import { AgeFacts, WeekFacts, weekWaiting } from "./week-facts";
+import { WeekFacts, weekWaiting } from "./week-facts";
 
 const weekStyle = { fontFamily: fonts.display, fontSize: 40, lineHeight: 46, fontVariant: ["tabular-nums" as const] };
 const dayStyle = { fontFamily: fonts.displayItalic, fontSize: 20, lineHeight: 26 };
@@ -87,45 +87,6 @@ export function WeekDetails({ child, now, tips = [] }: { child: Child; now: Date
       {tips.slice(0, 3).map((row) => <MiniTip key={row.id} row={row} topic={tipTopic(row, collections)} />)}
     </View>}
   </>;
-}
-
-/**
- * Today's card after birth: "Week 3" or "5 months", what's typically happening then, and the tips she saved for this age
- * beside it. Past 24 months there's no card for the age, so only her tips remain.
- */
-export function BabyAgeCard({ child, now, tips = [], onOpen }: { child: Child; now: Date; tips?: BabyRecord[]; /** Opens the baby's overview (D7). */ onOpen?: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), collections = useBaby().records.filter((row) => row.kind === "collection"),
-    age = babyAgeCard(child.birth_date!, now);
-  if (!age) return <TipSection title="For this age" view="now" rows={tips} />;
-  const title = age.unit === "week" ? `Week ${age.age}` : `${age.age} months`;
-  return <FadeUp>
-    <View style={{ backgroundColor: c.hero, borderRadius: radii.hero, padding: 22, gap: 16 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 12 }}>
-        <Text accessibilityRole="header" maxFontSizeMultiplier={1.5} style={{ ...weekStyle, fontSize: 40, lineHeight: 46, color: c.text }}>{title}</Text>
-        <PressTarget accessibilityRole="button" accessibilityLabel="Milestones" accessibilityHint="CDC’s list, and your keepsakes" hitSlop={4} onPress={() => router.push("/milestones")}
-          style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Icon name="ribbon-outline" size={18} color={c.accentText} />
-          <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>Milestones</Text>
-        </PressTarget>
-      </View>
-      {/* Right under the age, so her page is one tap from Today whatever the facts below run to. */}
-      {onOpen && <PressTarget accessibilityRole="button" accessibilityLabel={`${child.name.trim() || "Your baby"}’s page`} accessibilityHint="Photos, visits, growth, shots and firsts" onPress={onOpen}
-        style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <View style={{ flexShrink: 1 }}><Copy kind="label" tone="accent">{`${child.name.trim() || "Your baby"}’s page`}</Copy></View>
-        <Icon name="chevron-forward" size={17} color={c.accentText} />
-      </PressTarget>}
-      <AgeFacts age={age} />
-      <View style={{ height: 1, backgroundColor: c.border }} />
-      <View style={{ gap: 4 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-          <View style={{ flex: 1 }}><Copy kind="heading">Saved for this age</Copy></View>
-          {tips.length > 0 && <SeeAll view="now" title="Saved for this age" />}
-        </View>
-        {tips.length ? tips.slice(0, 3).map((row) => <MiniTip key={row.id} row={row} topic={tipTopic(row, collections)} />)
-          : <Copy kind="small" tone="muted">Tips you save for this age show up here.</Copy>}
-      </View>
-    </View>
-  </FadeUp>;
 }
 
 function SeeAll({ view, title }: { view: string; title: string }) {

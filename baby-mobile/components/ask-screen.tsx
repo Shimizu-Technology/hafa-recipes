@@ -153,7 +153,7 @@ function AskChat({ back }: { back: boolean }) {
   const [screenFocused, setScreenFocused] = useState(false);
   useFocusEffect(useCallback(() => { setScreenFocused(true); return () => setScreenFocused(false); }, []));
   const b = useBaby(),
-    params = useLocalSearchParams<{ record_id?: string; date?: string }>(),
+    params = useLocalSearchParams<{ record_id?: string; date?: string; question?: string }>(),
     { fontScale, height } = useWindowDimensions(),
     composerMinimum = Math.max(46, Math.ceil(17 * fontScale * 1.45 + 24)),
     chat = useAskSession(params.record_id, screenFocused, params.date),
@@ -209,6 +209,15 @@ function AskChat({ back }: { back: boolean }) {
     dictating = holdsAudio(dictation.state) || dictation.state.phase === "ready",
     recordingBar = dictation.state.phase !== "idle" && dictation.state.phase !== "ready";
   useEffect(() => () => { focusing.current++; }, [screenFocused, showHistory, shownChat]);
+  // A question handed over by a link (the age page's "Ask about 3 weeks") goes in the box, never sent, and only once the
+  // chat is ready, into an empty box: a draft she already has there stays as she left it.
+  const offered = useRef(false);
+  useEffect(() => {
+    if (offered.current || !params.question || !screenFocused || chat.resolving) return;
+    offered.current = true;
+    const now = chat.live();
+    if (!now.question.trim() && !now.messages.length && !turn) chat.setQuestion(params.question.slice(0, limit));
+  }, [params.question, screenFocused, chat.resolving]);
   const available = b.state.bootstrap!.ai_available && b.state.bootstrap!.profile.ai_consent,
     canSend = !busy && !chat.resolving && !turn && !!question.trim() && !over && !dictating,
     retrying = !!error && !!chat.requestId && !turn,

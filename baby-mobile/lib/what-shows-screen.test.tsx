@@ -65,12 +65,20 @@ describe("Buttons & cards", () => {
     setup([newborn]);
     await mount();
     // Note is Add's now (D2), so it's here only while it's on. Custom stays.
-    expect(switches().map((n) => n.props.accessibilityLabel).sort()).toEqual([...trackersFor("born").filter((t) => t.id !== "note").map((t) => t.label), "First two weeks: what most babies do", "Photos & papers, until you choose some photos for Today"].sort());
+    expect(switches().map((n) => n.props.accessibilityLabel).sort()).toEqual([...trackersFor("born").filter((t) => t.id !== "note").map((t) => t.label), "Age card: what’s common at this age", "Photos & papers, until you choose some photos for Today"].sort());
     expect(named("Custom").props.value).toBe(false);
     expect(named("Diaper").props.value).toBe(true);
     // Today's own cards come back here, kept on this phone.
-    expect(named("First two weeks: what most babies do").props.value).toBe(true);
+    expect(named("Age card: what’s common at this age").props.value).toBe(true);
     expect(named("Pumping").props.value).toBe(false);
+  });
+  it("shows the age card as off for whoever hid “Day N”, and switching it on clears both", async () => {
+    const b = setup([newborn]);
+    b.state = { ...b.state, hiddenToday: ["day_of_life", "this_week"] };
+    await mount();
+    expect(named("Age card: what’s common at this age").props.value).toBe(false);
+    await act(async () => named("Age card: what’s common at this age").props.onValueChange(true));
+    expect(b.state.hiddenToday).toEqual(["this_week"]);
   });
   it("D2: keeps a Note she switched on here, so its tile can still go", async () => {
     setup([{ ...newborn, details: { tracking: { note: true } } }]);

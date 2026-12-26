@@ -1,0 +1,23 @@
+import { useBaby } from "@/lib/context";
+import { messageFor } from "@/lib/models";
+import { careWrite, logCare } from "@/lib/quick-care";
+import { keyDate } from "@/lib/tracker";
+import { visitEvent, type WellVisit } from "@/lib/well-visits";
+import { tap, useToast } from "@/components/ui";
+
+/** Puts a suggested checkup on the child's calendar, all day on its date as an appointment she can move, with Undo. */
+export function useAddVisit() {
+  const b = useBaby(), toast = useToast();
+  return async (visit: Pick<WellVisit, "title">, childId: string, day: string, birthDate?: string | null) => {
+    if (birthDate && day < birthDate)
+      return toast(`Choose a date from ${keyDate(birthDate).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}.`);
+    const { title, child_id, occurred_at, data } = visitEvent(visit, childId, day, b.state.bootstrap!.profile.timezone);
+    try {
+      const undo = await logCare(b, { ...careWrite("event", child_id, data, occurred_at), title });
+      tap("success");
+      toast("Added to your calendar.", { label: "Undo", onPress: async () => {
+        try { await undo(); } catch (e) { toast(messageFor(e)); }
+      } });
+    } catch (e) { toast(messageFor(e)); }
+  };
+}

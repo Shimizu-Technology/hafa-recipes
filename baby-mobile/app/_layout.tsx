@@ -174,6 +174,7 @@ export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => vo
         <Stack.Screen name="well-visits" />
         <Stack.Screen name="growth" />
         <Stack.Screen name="ask-entry" />
+        <Stack.Screen name="age" />
         <Stack.Screen name="more" />
         <Stack.Screen name="photos" />
         <Stack.Screen name="photo" />

@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+import { ageQuestion, ageWords, bornLine, checkupWhen, latestFacts, nextCheckup, pageLink } from "./age-card";
+import type { BabyRecord, Child } from "./models";
+
+const juniper = { id: "juniper", name: "Juniper", revision: 1, birth_date: "2026-12-04", due_date: null } as unknown as Child;
+const today = new Date(2026, 11, 25), todayKey = "2026-12-25", zone = "Pacific/Guam";
+const now = new Date("2026-12-25T06:00:00+10:00");
+const row = (id: string, kind: BabyRecord["kind"], occurred_at: string, data: BabyRecord["data"] = {}, child_id = "juniper", title = ""): BabyRecord =>
+  ({ id, kind, title, body: "", child_id, occurred_at, data, revision: 1, created_at: occurred_at, updated_at: occurred_at }) as BabyRecord;
+const visit = (id: string, title: string, day: string) =>
+  row(id, "event", `${day}T00:00:00+10:00`, { all_day: true, timezone: zone, category: "appointment", attendees: [] }, "juniper", title);
+
+describe("the age in words", () => {
+  it("says her actual age, and the question Ask opens with", () => {
+    expect(ageWords(juniper, today)).toBe("3 weeks");
+    expect(ageQuestion(juniper, today)).toBe("What’s common at 3 weeks for Juniper?");
+    expect(ageQuestion({ ...juniper, name: "  " }, today)).toBe("What’s common at 3 weeks?");
+    expect(ageQuestion({ ...juniper, birth_date: "2026-12-25" }, today)).toBe("What’s common on the first day for Juniper?");
+    expect(pageLink("baby", "3 weeks")).toBe("What’s common at 3 weeks");
+    expect(pageLink("school", "7 years")).toBe("Checkups and safety at 7 years");
+  });
+  it("names her and her birth date, with her age from the due date when she was born early", () => {
+    expect(bornLine(juniper, today)).toBe("Juniper · born Dec 4");
+    expect(bornLine({ ...juniper, name: "" }, today)).toBe("Born Dec 4");
+    expect(bornLine({ ...juniper, birth_date: "2025-12-04" }, today)).toBe("Juniper · born Dec 4, 2025");
+    const early = { ...juniper, birth_date: "2026-10-30", details: { weeks_at_birth: 34 } } as unknown as Child;
+    expect(bornLine(early, today)).toMatch(/^Juniper · born Oct 30 · \d+ weeks from due date$/);
+  });
+});
+
+describe("the next checkup", () => {
+  it("is AAP's next age, suggested, until she books it", () => {
+    const next = nextCheckup([], juniper, todayKey, zone);
+    expect(next).toMatchObject({ title: "1-month well visit", day: "2027-01-04", onCalendar: false });
+    expect(checkupWhen(next, todayKey)).toBe("Around Jan 4, 2027 · suggested by AAP");
+  });
+  it("is the checkup she booked, by its name, never a sick visit on a nearby date", () => {
+    const booked = nextCheckup([visit("v1", "Ear check", "2026-12-28"), visit("v2", "1 month checkup", "2027-01-06")], juniper, todayKey, zone);
+    expect(booked).toMatchObject({ title: "1 month checkup", day: "2027-01-06", onCalendar: true });
+    expect(checkupWhen(booked, todayKey)).toBe("Booked · Jan 6, 2027");
+    // Only the sick visit: the suggestion stands.
+    expect(nextCheckup([visit("v1", "Ear check", "2026-12-28")], juniper, todayKey, zone).title).toBe("1-month well visit");
+  });
+  it("knows a suggestion already on the calendar, so it isn't offered twice", () => {
+    expect(nextCheckup([visit("v3", "1-month well visit", "2027-01-04")], juniper, todayKey, zone).onCalendar).toBe(true);
+  });
+  it("after the 5-year visit is the yearly checkup, with no date made up", () => {
+    const seven = { ...juniper, birth_date: "2019-06-01" } as Child, yearly = nextCheckup([], seven, todayKey, zone);
+    expect(yearly).toEqual({ title: "Yearly checkup", day: null, onCalendar: false });
+    expect(checkupWhen(yearly, todayKey)).toBe("");
+  });
+});
+
+describe("right now", () => {
+  const rows = [
+    row("f1", "feeding", "2026-12-25T01:40:00+10:00", { method: "breast", side: "left" }),
+    row("f0", "feeding", "2026-12-24T22:00:00+10:00", { method: "breast", side: "right" }),
+    row("d1", "diaper", "2026-12-25T02:00:00+10:00", { type: "wet" }),
+    row("d0", "diaper", "2026-12-24T23:00:00+10:00", { type: "dirty" }),
+    row("s1", "sleep", "2026-12-25T00:10:00+10:00", { end_at: "2026-12-25T01:30:00+10:00" }),
+    row("g1", "growth", "2026-12-20T10:00:00+10:00", { weight: 8.125, weight_unit: "lb" }),
+    // Her twin's, newer: never hers.
+    row("f9", "feeding", "2026-12-25T05:00:00+10:00", { method: "bottle" }, "kai"),
+    row("d9", "diaper", "2026-12-25T05:10:00+10:00", { type: "both" }, "kai"),
+  ];
+  const facts = latestFacts(rows, juniper, now, { timeZone: zone, todayKey });
+  it("gives each latest fact once, with its time and its log, and never a total", () => {
+    expect(facts.map((fact) => fact.key)).toEqual(["feed", "diaper", "sleep", "weight"]);
+    expect(facts.map((fact) => fact.record?.id)).toEqual(["f1", "d1", "s1", "g1"]);
+    expect(facts[0].title).toBe("Last feed 1:40 AM");
+    expect(facts[2].title).toBe("Awake since 1:30 AM");
+    expect(facts[3]).toMatchObject({ title: "Latest weight 8 lb 2 oz", detail: "Dec 20" });
+    const text = facts.map((fact) => `${fact.title} ${fact.detail}`).join(" ");
+    expect(text).not.toMatch(/\b\d+ (feeds?|diapers?|pee|poo)\b|today|percentile|average|normal|on track|behind/i);
+  });
+  it("keeps each twin to their own logs", () => {
+    const kai = latestFacts(rows, { ...juniper, id: "kai" }, now, { timeZone: zone, todayKey });
+    expect(kai.map((fact) => fact.record?.id)).toEqual(["f9", "d9"]);
+  });
+  it("says a sleep still running is asleep, and leaves feeds, diapers and sleep out for an older child", () => {
+    const asleep = latestFacts([...rows, row("s2", "sleep", "2026-12-25T05:30:00+10:00")], juniper, now, { timeZone: zone, todayKey });
+    expect(asleep.find((fact) => fact.key === "sleep")!.title).toBe("Asleep since 5:30 AM");
+    expect(latestFacts(rows, juniper, now, { timeZone: zone, todayKey, care: false }).map((fact) => fact.key)).toEqual(["weight"]);
+    expect(latestFacts([], juniper, now, { timeZone: zone, todayKey })).toEqual([]);
+  });
+});

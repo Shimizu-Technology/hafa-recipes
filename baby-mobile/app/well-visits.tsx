@@ -17,7 +17,7 @@ import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
 import { shotTimeZone, useVisitInfo } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
-import { appointmentDay, babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
+import { appointmentDay, babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
 import { Button, Copy, Empty, Field, Grouped, Loading, Notice, PressTarget, QuietRow, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
@@ -26,6 +26,7 @@ import { Disclosure } from "@/components/disclosure";
 import { MedicalSource } from "@/components/medical-source";
 import { Sheet, SheetProblem } from "@/components/sheet";
 import { useMinuteClock } from "@/components/care-glance";
+import { useAddVisit } from "@/components/add-visit";
 
 const dayName = (key: string) => keyDate(key).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
 
@@ -43,7 +44,7 @@ export default function WellVisits() {
 }
 
 function VisitHistory() {
-  const b = useBaby(), c = useColors(), toast = useToast(), minute = useMinuteClock(),
+  const b = useBaby(), c = useColors(), toast = useToast(), minute = useMinuteClock(), putOnCalendar = useAddVisit(),
     timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(minute, timeZone), todayKey = dayKey(today),
     // Opened from a baby's page, it's that baby's, whoever Today shows, and the choice stays on this screen (D7).
     params = useLocalSearchParams<{ child?: string }>(),
@@ -93,18 +94,7 @@ function VisitHistory() {
     } catch (e) { setProblem(messageFor(e)); }
     finally { saving.current = false; setBusy(false); }
   }
-  async function addVisit(visit: WellVisit, visitDay: string) {
-    if (!childId) return;
-    if (child?.birth_date && visitDay < child.birth_date) return toast(`Choose a date from ${dayName(child.birth_date)}.`);
-    const { title, child_id, occurred_at, data } = visitEvent(visit, childId, visitDay, timeZone);
-    try {
-      const undo = await logCare(b, { ...careWrite("event", child_id, data, occurred_at), title });
-      tap("success");
-      toast("Added to your calendar.", { label: "Undo", onPress: async () => {
-        try { await undo(); } catch (e) { toast(messageFor(e)); }
-      } });
-    } catch (e) { toast(messageFor(e)); }
-  }
+  const addVisit = (visit: WellVisit, visitDay: string) => childId ? putOnCalendar(visit, childId, visitDay, child?.birth_date) : undefined;
   // The visit each shot was given at, named beside its date.
   const visitInfo = useVisitInfo({ records: pendingRecords(b.state), api: b.api },
     care.all.filter(row => row.data.label === shotLabel && row.child_id === childId).map(row => row.data.event_id as string | undefined), care.answer?.seq);

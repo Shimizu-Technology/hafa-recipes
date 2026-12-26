@@ -1,7 +1,7 @@
 import { HealthNote } from "./health-note";
 import { useState } from "react";
 import { View } from "react-native";
-import { ageContent, ageHasDraft, canPreview, factSources, sourceName, weekContent, weekHasDraft, type BabyAge } from "@/lib/weekly-content";
+import { canPreview, factSources, sourceName, weekContent, weekHasDraft } from "@/lib/weekly-content";
 import { Copy, PressTarget, radii, useColors } from "./ui";
 import { Disclosure } from "./disclosure";
 import { MedicalSource } from "./medical-source";
@@ -59,34 +59,6 @@ export function WeekFacts({ week, waiting = true }: { week: number;
           <Copy kind="small" tone="muted">{`Sizes: ${batch.size_source.used}`}</Copy>
           {batch.size_source.urls.map((url, index) => <MedicalSource key={url} source={`${sourceName(url)}, table ${index + 1}`} url={url} />)}
         </>}
-      </View>
-    </Disclosure>
-  </View>;
-}
-
-/** The same gate, after birth: what's typically happening at this age, or the waiting line and nothing else. */
-export function AgeFacts({ age }: { age: BabyAge }) {
-  const [preview, setPreview] = useState(false), found = ageContent(age, { preview }),
-    previewing = preview && !!found && !found.batch.approved;
-  const toggle = canPreview() && ageHasDraft(age) && !found?.batch.approved && <PreviewToggle preview={preview} noun="lines" onPress={() => setPreview(!preview)} />;
-  if (!found) return <View style={{ gap: 8 }}>
-    <Copy kind="small" tone="muted">No facts for this age.</Copy>
-    {toggle}
-  </View>;
-  const { batch, content } = found, links = [...new Set([...content.items, batch.note].flatMap(factSources))];
-  return <View style={{ gap: 12 }}>
-    {toggle}
-    {previewing && <Copy kind="label" tone="error">Development only. Not reviewed by a doctor.</Copy>}
-    <View style={{ gap: 8 }}>
-      {content.items.map((item) => <Copy key={item.text} limit={factTextLimit}>{item.text}</Copy>)}
-    </View>
-    <Copy kind="small" tone="muted" limit={factTextLimit}>{batch.note.text}</Copy>
-    <Copy kind="small" tone="muted" limit={factTextLimit}>These ages count from birth. If your baby was born early, ask your doctor about adjusted age.</Copy>
-    <MedicalSource source="AAP, adjusted age" url="https://www.healthychildren.org/English/ages-stages/baby/preemie/Pages/Preemie-Milestones.aspx" />
-    <HealthNote />
-    <Disclosure title="Sources">
-      <View style={{ gap: 2 }}>
-        {links.map((url) => <MedicalSource key={url} source={sourceName(url)} url={url} />)}
       </View>
     </Disclosure>
   </View>;
