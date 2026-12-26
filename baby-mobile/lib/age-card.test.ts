@@ -44,10 +44,19 @@ describe("the next checkup", () => {
   it("knows a suggestion already on the calendar, so it isn't offered twice", () => {
     expect(nextCheckup([visit("v3", "1-month well visit", "2027-01-04")], juniper, todayKey, zone).onCalendar).toBe(true);
   });
+  it("doesn't suggest a checkup she has already been to", () => {
+    // The 1-month visit came early, on Dec 22: the next suggestion is the 2-month one.
+    expect(nextCheckup([visit("v4", "1-month well visit", "2026-12-22")], juniper, todayKey, zone)).toMatchObject({ title: "2-month well visit", day: "2027-02-04" });
+  });
   it("after the 5-year visit is the yearly checkup, with no date made up", () => {
     const seven = { ...juniper, birth_date: "2019-06-01" } as Child, yearly = nextCheckup([], seven, todayKey, zone);
     expect(yearly).toEqual({ title: "Yearly checkup", day: null, onCalendar: false });
     expect(checkupWhen(yearly, todayKey)).toBe("");
+  });
+  it("is a booked yearly checkup after 5, by its name", () => {
+    const six = { ...juniper, birth_date: "2020-06-01" } as Child;
+    expect(nextCheckup([visit("v5", "6 year checkup", "2027-01-12")], six, todayKey, zone)).toMatchObject({ title: "6 year checkup", day: "2027-01-12", onCalendar: true });
+    expect(nextCheckup([visit("v6", "Dentist", "2027-01-12")], six, todayKey, zone).day).toBeNull();
   });
 });
 
@@ -82,5 +91,17 @@ describe("right now", () => {
     expect(asleep.find((fact) => fact.key === "sleep")!.title).toBe("Asleep since 5:30 AM");
     expect(latestFacts(rows, juniper, now, { timeZone: zone, todayKey, care: false }).map((fact) => fact.key)).toEqual(["weight"]);
     expect(latestFacts([], juniper, now, { timeZone: zone, todayKey })).toEqual([]);
+  });
+  it("compares times as moments, counts what was just tapped, and skips a weight from before the birth", () => {
+    const mixed = [row("da", "diaper", "2026-12-25T02:00:00+10:00", { type: "wet" }),
+      // Written in another zone, and later as a moment, though it sorts earlier as text.
+      row("db", "diaper", "2026-12-24T16:30:00Z", { type: "dirty" }),
+      // Tapped 30 seconds after the minute clock's last tick.
+      row("fa", "feeding", "2026-12-25T06:00:30+10:00", { method: "bottle" }),
+      row("gx", "growth", "2026-11-20T10:00:00+10:00", { weight: 7, weight_unit: "lb" })];
+    const got = latestFacts(mixed, juniper, now, { timeZone: zone, todayKey });
+    expect(got.find((fact) => fact.key === "diaper")!.record!.id).toBe("db");
+    expect(got.find((fact) => fact.key === "feed")!.record!.id).toBe("fa");
+    expect(got.find((fact) => fact.key === "weight")).toBeUndefined();
   });
 });

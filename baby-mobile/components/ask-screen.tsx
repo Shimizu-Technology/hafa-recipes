@@ -153,10 +153,11 @@ function AskChat({ back }: { back: boolean }) {
   const [screenFocused, setScreenFocused] = useState(false);
   useFocusEffect(useCallback(() => { setScreenFocused(true); return () => setScreenFocused(false); }, []));
   const b = useBaby(),
-    params = useLocalSearchParams<{ record_id?: string; date?: string; question?: string }>(),
+    params = useLocalSearchParams<{ record_id?: string; date?: string; question?: string; child?: string }>(),
+    linkedChild = b.state.bootstrap!.children.some((one) => one.id === params.child) ? params.child : undefined,
     { fontScale, height } = useWindowDimensions(),
     composerMinimum = Math.max(46, Math.ceil(17 * fontScale * 1.45 + 24)),
-    chat = useAskSession(params.record_id, screenFocused, params.date),
+    chat = useAskSession(params.record_id, screenFocused, params.date, linkedChild),
     { question, messages, history, showHistory, busy, error, send, openHistory, load, turn } = chat;
   useAnswerAnnouncement(turn, messages);
   // The chat follows its end as messages come. Opening or closing an answer's entries holds it still, so the list she

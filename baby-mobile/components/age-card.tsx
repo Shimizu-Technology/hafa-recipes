@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
@@ -22,15 +23,18 @@ const ageStyle = { fontFamily: fonts.display, fontSize: 40, lineHeight: 46, font
 export function AgeCard({ child, today, now }: { child: Child; /** The profile's calendar day. */ today: Date; /** The moment, which `agePage` puts on the family's clock itself. */ now: Date }) {
   const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), timeZone = b.state.bootstrap!.profile.timezone,
     { hidden, hide } = useHide("age_card", "Age card"),
-    page = agePage(child.birth_date, { developmentDate: developmentDate(child, today), now, timeZone });
-  if (hidden || !page) return null;
-  const todayKey = dayKey(today), checkup = nextCheckup(pendingRecords(b.state), child, todayKey, timeZone),
+    page = agePage(child.birth_date, { developmentDate: developmentDate(child, today), now, timeZone }), todayKey = dayKey(today),
+    // Today redraws each minute and on every log; the calendar only matters when records change.
+    checkup = useMemo(() => page ? nextCheckup(pendingRecords(b.state), child, todayKey, timeZone) : null,
+      [b.state.records, b.state.outbox, child.id, child.birth_date, todayKey, timeZone, !!page]);
+  if (hidden || !page || !checkup) return null;
+  const when = checkupWhen(checkup, todayKey),
     line = page.variant === "baby" ? page.card : page.cardSafety, words = ageWords(child, today),
     // A caregiver can't reach Buttons & cards, where a hidden card comes back, so only a parent hides it.
     parent = canChangeBaby(b.state.bootstrap, child), link = pageLink(page.variant, words);
   return <View style={{ backgroundColor: c.hero, borderRadius: radii.hero, paddingHorizontal: 20, paddingVertical: 16, gap: 12 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 12 }}>
-      <Text accessibilityRole="header" maxFontSizeMultiplier={1.5} style={{ ...ageStyle, color: c.text, flexShrink: 1 }}>{words}</Text>
+      <Text key={fontScale} accessibilityRole="header" maxFontSizeMultiplier={1.5} style={{ ...ageStyle, color: c.text, flexShrink: 1 }}>{words}</Text>
       {parent && <HideLink label="Hide the age card" onPress={hide} />}
     </View>
     <View style={{ marginTop: -8 }}><Copy numeric kind="small" tone="muted">{bornLine(child, today)}</Copy></View>
@@ -41,13 +45,13 @@ export function AgeCard({ child, today, now }: { child: Child; /** The profile's
     <View style={{ height: 1, backgroundColor: c.border }} />
     <View accessible style={{ gap: 2 }}>
       <Copy kind="label">{`Next: ${checkup.title}`}</Copy>
-      {!!checkupWhen(checkup, todayKey) && <Copy numeric kind="small" tone="muted">{checkupWhen(checkup, todayKey)}</Copy>}
+      {!!when && <Copy numeric kind="small" tone="muted">{when}</Copy>}
     </View>
     <PressTarget accessibilityRole="button" accessibilityLabel={link} accessibilityHint="Opens the age page" hitSlop={4}
       onPress={() => router.push({ pathname: "/age", params: { child: child.id } })}
       style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
       <View style={{ flexShrink: 1 }}><Copy kind="label" tone="accent">{link}</Copy></View>
-      <Icon key={fontScale} name="chevron-forward" size={17} color={c.accentText} />
+      <Icon name="chevron-forward" size={17} color={c.accentText} />
     </PressTarget>
   </View>;
 }

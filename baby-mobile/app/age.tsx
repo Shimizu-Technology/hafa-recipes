@@ -2,8 +2,8 @@ import { View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import type { Child } from "@/lib/models";
-import { agePage, ageGuide, type AgePage, type GuideLine, type GuideTopic } from "../lib/age-guide";
-import { ageQuestion, ageWords, atAge, bornLine, checkupWhen, latestFacts, nextCheckup } from "../lib/age-card";
+import { agePage, ageGuide, sourceName, type AgePage, type GuideLine, type GuideTopic } from "../lib/age-guide";
+import { ageQuestion, ageWords, atAge, bornLine, checkupWhen, latestFacts, nextCheckup, shortDay, type Latest } from "../lib/age-card";
 import { askV2Active } from "../lib/ask-sources";
 import { babyDoctorListed } from "../lib/contacts";
 import { olderCareChild, olderChild } from "../lib/child-home";
@@ -27,6 +27,8 @@ import { Button, Copy, Grouped, Notice, Row, Screen, Section } from "../componen
 
 const topicNames: Partial<Record<GuideTopic, string>> = { feeding: "Feeding", sleep: "Sleep", diapers: "Diapers", body: "Body", doing: "May start doing" };
 const anyTimeWorried = "Any time you’re worried, call the doctor.";
+const placeholders = { feed: "Last feed", diaper: "Last diaper", sleep: "Sleep", weight: "Latest weight" } as const;
+const factIcons = { feed: kindIcon.feeding, diaper: kindIcon.diaper, sleep: kindIcon.sleep, weight: kindIcon.growth } as const;
 
 function Lines({ lines }: { lines: readonly GuideLine[] }) {
   return <View style={{ gap: 10 }}>{lines.map((line) => <View key={line.text}>
@@ -50,7 +52,7 @@ export default function AgeScreen() {
     {child.birth_date && keyDate(child.birth_date) <= today ? <Notice>Nothing for this age yet.</Notice>
       : canChangeBaby(bootstrap, child) ? <>
         <Copy>{`Add ${name ? `${name}’s` : "the"} birth date to see what’s common at this age.`}</Copy>
-        <Button title="Add the birth date" onPress={() => router.push({ pathname: "/child", params: { id: child.id } })} />
+        <Button title="Add the birth date" onPress={() => router.push({ pathname: "/child", params: { id: child.id, edit: "1" } })} />
       </> : <Notice>A parent adds the baby’s details, and this page fills in.</Notice>}
   </Screen>;
   return <AgeDetails child={child} page={page} now={now} today={today} />;
@@ -58,13 +60,17 @@ export default function AgeScreen() {
 
 function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; now: Date; today: Date }) {
   const b = useBaby(), bootstrap = b.state.bootstrap!, timeZone = bootstrap.profile.timezone, todayKey = dayKey(today),
-    care = useTodayCare({ child: child.id }), growth = useGrowthCare(child.id), tips = useTimingTips(child, "now", 5, today),
+    // Feeds, diapers and sleep stop at 4, and nothing here polls: a late read changes a row's words, never the layout.
+    careShown = !olderCareChild(child, today), care = useTodayCare({ child: child.id, poll: false, skip: !careShown }),
+    growth = useGrowthCare(child.id), tips = useTimingTips(child, "now", 5, today),
     addVisit = useAddVisit(),
     parent = canChangeBaby(bootstrap, child), name = child.name.trim(), words = ageWords(child, today),
     title = name ? `${name} ${atAge(words)}` : atAge(words)[0].toUpperCase() + atAge(words).slice(1),
     facts = latestFacts([...care.all, ...growth.all], child, now,
-      { timeZone, units: b.units, todayKey, care: !olderCareChild(child, today) }),
+      { timeZone, units: b.units, todayKey, care: careShown }),
     checkup = nextCheckup(pendingRecords(b.state), child, todayKey, timeZone), when = checkupWhen(checkup, todayKey),
+    slots = [...(careShown ? ["feed", "diaper", "sleep"] as const : []), "weight"] as const,
+    reading = (key: Latest["key"]) => !offline && (key === "weight" ? !growth.read && !growth.error : !care.read && !care.error),
     early = !!developmentDate(child, today), weeks = child.details?.weeks_at_birth,
     doctor = child.details?.doctor, question = ageQuestion(child, today),
     offline = b.online === false || b.unreachable,
@@ -75,10 +81,13 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
     <Section title="Right now">
       <Copy kind="small" tone="muted">The latest from the logs, with when.</Copy>
       <Grouped>
-        {facts.map((fact) => <Row key={fact.key} title={fact.title} detail={fact.detail || undefined} numericTitle numericDetail wrap
-          icon={fact.key === "feed" ? kindIcon.feeding : fact.key === "diaper" ? kindIcon.diaper : fact.key === "sleep" ? kindIcon.sleep : kindIcon.growth}
-          onPress={() => openFact(fact.record)} />)}
-        <Row title={checkup.day ? `Next visit ${checkup.booked ? "" : "around "}${keyDate(checkup.day).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "Next visit"}
+        {slots.map((key) => {
+          const fact = facts.find((one) => one.key === key), icon = factIcons[key];
+          // Still being read: the row keeps its place, quietly, so nothing below it moves when the answer comes.
+          if (!fact) return reading(key) ? <Row key={key} title={placeholders[key]} detail="Checking the logs…" icon={icon} /> : null;
+          return <Row key={key} title={fact.title} detail={fact.detail || undefined} numericTitle numericDetail wrap icon={icon} onPress={() => openFact(fact.record)} />;
+        })}
+        <Row title={checkup.day ? `Next visit ${checkup.booked ? "" : "around "}${shortDay(checkup.day, todayKey)}` : "Next visit"}
           detail={[checkup.title, checkup.booked ? "booked" : checkup.onCalendar ? "on your calendar" : "not booked yet"].join(" · ")} numericTitle wrap icon="calendar-outline"
           onPress={() => checkup.booked ? router.push({ pathname: "/event/[id]", params: { id: checkup.booked.event_id, at: checkup.booked.original_start } })
             : router.push({ pathname: "/well-visits", params: { child: child.id } })} />
@@ -93,7 +102,7 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
         {topic === "doing" && page.topics.doing.some((line) => line.cdc_words) && <Copy kind="small" tone="muted">{cdc.attribution}</Copy>}
       </View>)}
       {parent && asksWeeksAtBirth(child, today) &&
-        <Button variant="ghost" title="Born early? Add weeks at birth" onPress={() => router.push({ pathname: "/child", params: { id: child.id, field: "weeks" } })} />}
+        <Button variant="ghost" title="Born early? Add weeks at birth" onPress={() => router.push({ pathname: "/child", params: { id: child.id, edit: "1", field: "weeks" } })} />}
     </Section>}
     <Section title="Next checkup">
       <View style={{ gap: 2 }}>
@@ -117,19 +126,19 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
         : <Copy kind="small" tone="muted">No doctor’s number saved yet. Help has the numbers your family saved.</Copy>}
     </Section>
     <Grouped>
-      {!isCaregiver(bootstrap) && askV2Active(bootstrap) && <Row title={`Ask about ${words === "Born today" ? "the first days" : words}`} wrap wrapDetail icon="sparkles-outline"
+      {parent && !isCaregiver(bootstrap) && askV2Active(bootstrap) && <Row title={`Ask about ${words === "Born today" ? "the first days" : words}`} wrap wrapDetail icon="sparkles-outline"
         detail={offline ? `“${question}” Ask needs a connection to answer.` : `“${question}”`} hint="Opens Ask with this question, not sent"
-        onPress={() => router.push({ pathname: "/ask-entry", params: { question } })} />}
+        onPress={() => router.push({ pathname: "/ask-entry", params: { question, child: child.id } })} />}
       <Row title={olderChild(child, today) ? "Firsts & memories" : "Milestones"} icon={kindIcon.milestone}
         detail={(calendarAge(child.birth_date, today)?.months ?? 0) < 2 ? "CDC’s list starts at 2 months" : "CDC’s list, and your keepsakes"}
         onPress={() => router.push({ pathname: "/milestones", params: { child: child.id } })} />
       <Row title="Saved for this age" icon="bookmark-outline" numericDetail
         detail={tips.rows.length ? `${tips.rows.length}${tips.rows.length >= 5 ? "+" : ""} saved` : "Tips you save for this age show up here"}
-        onPress={() => router.navigate({ pathname: "/library", params: { view: "now", at: String(Date.now()) } })} />
+        onPress={() => router.navigate({ pathname: "/library", params: { view: "now", child: child.id, at: String(Date.now()) } })} />
     </Grouped>
     <HealthNote />
     <Disclosure title="Sources" detail={`Read ${keyDate(ageGuide.read_on).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}. Not reviewed by a doctor.`}>
-      <View>{sources.map((line) => <MedicalSource key={line.url} source={line.source} url={line.url} />)}</View>
+      <View>{sources.map((line) => <MedicalSource key={line.url} source={sourceName(line)} url={line.url} />)}</View>
     </Disclosure>
   </Screen>;
 }

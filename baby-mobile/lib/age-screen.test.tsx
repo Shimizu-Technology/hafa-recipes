@@ -5,7 +5,11 @@ import type { BabyRecord, Child } from "./models";
 
 const m = vi.hoisted(() => ({ params: {} as { child?: string }, children: [] as unknown[], spaces: undefined as unknown, care: [] as unknown[], growth: [] as unknown[],
   events: [] as unknown[], tips: [] as unknown[],
-  care_: (options: { kinds?: string[] } = {}) => ({ all: options.kinds?.includes("growth") ? m.growth : m.care, error: "" }), push: vi.fn(), navigate: vi.fn(), addVisit: vi.fn(), online: true, ask: true, now: new Date("2026-12-25T06:00:00+10:00") }));
+  read: true, reads: [] as { kinds?: string[]; poll?: boolean; skip?: boolean }[],
+  care_: (options: { kinds?: string[]; poll?: boolean; skip?: boolean } = {}) => {
+    m.reads.push(options);
+    return { all: options.skip ? [] : options.kinds?.includes("growth") ? m.growth : m.care, read: m.read, error: "" };
+  }, push: vi.fn(), navigate: vi.fn(), addVisit: vi.fn(), online: true, ask: true, now: new Date("2026-12-25T06:00:00+10:00") }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push, navigate: m.navigate }, useLocalSearchParams: () => m.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: m.online, unreachable: false, units: "us", state: { selectedChild: null, outbox: [], bootstrap: {
@@ -45,7 +49,7 @@ const rowTitled = (title: string) => all("Row").find((n) => n.props.title === ti
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  Object.assign(m, { params: { child: "juniper" }, children: [juniper], spaces: family("parent"), care: [], growth: [], events: [], tips: [], online: true, ask: true,
+  Object.assign(m, { params: { child: "juniper" }, children: [juniper], spaces: family("parent"), care: [], growth: [], events: [], tips: [], online: true, ask: true, read: true, reads: [],
     now: new Date("2026-12-25T06:00:00+10:00") });
   m.push.mockClear(); m.navigate.mockClear(); m.addVisit.mockClear();
 });
@@ -70,7 +74,7 @@ describe("Juniper at 3 weeks", () => {
     m.growth = [row("g1", "growth", "2026-12-20T10:00:00+10:00", { weight: 8.125, weight_unit: "lb" })];
     await mount();
     const facts = all("Row").map((n) => n.props.title);
-    expect(facts.slice(0, 4)).toEqual(["Last feed 1:40 AM", "Last diaper 2:00 AM", "Latest weight 8 lb 2 oz", "Next visit around Jan 4"]);
+    expect(facts.slice(0, 4)).toEqual(["Last feed 1:40 AM", "Last diaper 2:00 AM", "Latest weight 8 lb 2 oz", "Next visit around Jan 4, 2027"]);
     const rightNow = textIn(all("Section")[0]);
     expect(rightNow).not.toMatch(/\b\d+ (feeds?|diapers?)\b|today|percentile|average|on track|behind|normal/i);
     await act(async () => rowTitled("Last feed 1:40 AM")!.props.onPress());
@@ -82,6 +86,50 @@ describe("Juniper at 3 weeks", () => {
     await act(async () => all("Button").find((n) => n.props.title === "Add to calendar")!.props.onPress());
     expect(m.addVisit).toHaveBeenCalledWith(expect.objectContaining({ title: "1-month well visit" }), "juniper", "2027-01-04", "2026-12-04");
   });
+  it("opens the profile's edit form, not its overview, to add weeks at birth or the birth date", async () => {
+    await mount();
+    await act(async () => all("Button").find((n) => n.props.title === "Born early? Add weeks at birth")!.props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "juniper", edit: "1", field: "weeks" } });
+    await act(async () => renderer!.unmount());
+    m.children = [{ ...juniper, birth_date: null, due_date: "2027-02-01" }];
+    await mount();
+    await act(async () => all("Button").find((n) => n.props.title === "Add the birth date")!.props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "juniper", edit: "1" } });
+  });
+  it("opens Saved for this age on her, without changing the baby Today shows", async () => {
+    await mount();
+    await act(async () => rowTitled("Saved for this age")!.props.onPress());
+    expect(m.navigate).toHaveBeenCalledWith({ pathname: "/library", params: expect.objectContaining({ view: "now", child: "juniper" }) });
+  });
+  it("keeps each fact's row in place while the logs are read, reads once with no polling, and skips feeds from 4", async () => {
+    m.read = false;
+    m.care = [row("f1", "feeding", "2026-12-25T01:40:00+10:00", { method: "bottle" })];
+    await mount();
+    const rows = all("Row").slice(0, 4);
+    expect(rows.map((n) => n.props.title)).toEqual(["Last feed 1:40 AM", "Last diaper", "Sleep", "Latest weight"]);
+    expect(rows.slice(1).map((n) => [n.props.detail, n.props.onPress])).toEqual(Array(3).fill(["Checking the logs…", undefined]));
+    expect(m.reads.every((read) => read.poll === false || read.kinds?.includes("growth"))).toBe(true);
+    expect(m.reads.some((read) => !read.kinds && read.poll === false && !read.skip)).toBe(true);
+    await act(async () => renderer!.unmount());
+    m.online = false;
+    await mount();
+    expect(words()).not.toContain("Checking the logs");
+    await act(async () => renderer!.unmount());
+    m.online = true; m.reads = [];
+    m.children = [{ ...juniper, birth_date: "2022-06-01" }];
+    await mount();
+    expect(m.reads.find((read) => !read.kinds)).toMatchObject({ skip: true, poll: false });
+    expect(all("Row").map((n) => n.props.title)).not.toEqual(expect.arrayContaining(["Last feed", "Last diaper", "Sleep"]));
+  });
+  it("names each source's page in Sources", async () => {
+    await mount();
+    const listed = all("Disclosure")[0].findAll((n) => String(n.type) === "MedicalSource").map((n) => n.props.source);
+    expect(listed.length).toBeGreaterThan(1);
+    expect(new Set(listed).size).toBe(listed.length);
+    // The fever line's source already names its page; every other one gets its page's name after the publisher.
+    for (const source of listed) expect(["CDC", "MedlinePlus", "AAP, HealthyChildren.org"]).not.toContain(source);
+    expect(listed.join(" ")).not.toContain("undefined");
+  });
   it("doesn't ask for weeks at birth when a saved due date already says she came at term", async () => {
     m.children = [{ ...juniper, due_date: "2026-12-06" }];
     await mount();
@@ -92,7 +140,7 @@ describe("Juniper at 3 weeks", () => {
     const ask = rowTitled("Ask about 3 weeks")!;
     expect(ask.props.detail).toBe("“What’s common at 3 weeks for Juniper?”");
     await act(async () => ask.props.onPress());
-    expect(m.push).toHaveBeenCalledWith({ pathname: "/ask-entry", params: { question: "What’s common at 3 weeks for Juniper?" } });
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/ask-entry", params: { question: "What’s common at 3 weeks for Juniper?", child: "juniper" } });
     await act(async () => renderer!.unmount());
     m.online = false;
     await mount();
@@ -119,6 +167,12 @@ describe("a caregiver", () => {
     expect(all("CallContact")).toHaveLength(1);
     expect(buttons()).not.toEqual(expect.arrayContaining(["Write a question for it"]));
     expect(buttons().filter((title) => ["Write a question for it", "Add to calendar", "Born early? Add weeks at birth", "Add the doctor’s number"].includes(title))).toEqual([]);
+    expect(rowTitled("Ask about 3 weeks")).toBeUndefined();
+  });
+  it("offers Ask only for a baby you're a parent of", async () => {
+    m.spaces = family("parent");
+    m.children = [{ ...juniper, space_id: "elsewhere" }];
+    await mount();
     expect(rowTitled("Ask about 3 weeks")).toBeUndefined();
   });
   it("is told where numbers are when no doctor's number is saved, where a parent can add one", async () => {

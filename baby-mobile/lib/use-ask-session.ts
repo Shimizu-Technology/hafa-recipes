@@ -119,13 +119,14 @@ export async function patiently<T>(ask: () => Promise<T>, { valid, online, slow,
  */
 const firstSends = new Map<string, number>(), unknownStart = 0;
 const draftSessions = new WeakMap<object, Map<string, DraftSession>>();
-export function useAskSession(recordId?: string, active = true, focusDate?: string) {
+/** `childId`, from a link for one baby, asks about her instead of the baby Today shows. */
+export function useAskSession(recordId?: string, active = true, focusDate?: string, childId?: string) {
   const [attempt, setAttempt] = useState(0);
-  const b = useBaby(),
+  const b = useBaby(), child = childId ?? b.state.selectedChild,
     key = JSON.stringify([b.owner, b.state.bootstrap?.generation, b.api.lease(),
-      b.state.bootstrap?.profile.ai_consent, b.state.selectedChild, recordId ?? null, attempt, focusDate ?? null]);
-  const live = useRef({ b, key, active });
-  live.current = { b, key, active };
+      b.state.bootstrap?.profile.ai_consent, child, recordId ?? null, attempt, focusDate ?? null]);
+  const live = useRef({ b, key, active, child });
+  live.current = { b, key, active, child };
   const mounted = useRef(true), sequence = useRef(0), initialized = useRef(false), working = useRef(false), historyRequest = useRef(0),
     token = useRef(Symbol("Ask screen")),
     owned = useRef<{ entry: DraftSession; key: string; version: number } | undefined>(undefined),
@@ -135,7 +136,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     waiting = useRef<AbortController | undefined>(undefined), asleep = useRef(false), resumeLater = useRef<(() => void) | undefined>(undefined);
   function stopWaiting() { waiting.current?.abort(); waiting.current = undefined; resumeLater.current = undefined; }
   const initial: Session = {
-    context: { scope: "all", record_id: recordId ?? null, child_id: b.state.selectedChild, ...(focusDate ? { focus_date: focusDate } : {}) },
+    context: { scope: "all", record_id: recordId ?? null, child_id: child, ...(focusDate ? { focus_date: focusDate } : {}) },
     messages: [], question: "", resolving: !!recordId,
   };
   const [session, setSession] = useState<Session>(initial),
@@ -258,7 +259,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     setHistory([]); setShowHistory(false); setError("");
     const row = account.records.find((item) => item.id === recordId);
     if (!recordId) {
-      const context: AskContext = { scope: "all", record_id: null, child_id: account.state.selectedChild, ...(focusDate ? { focus_date: focusDate } : {}) };
+      const context: AskContext = { scope: "all", record_id: null, child_id: child, ...(focusDate ? { focus_date: focusDate } : {}) };
       if (focusDate) focus.current = { context, messages: [] };
       activate(context);
       // A day opens at once; its last conversation follows if she hasn't started anything yet.
@@ -311,7 +312,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
   function selectScope(scope: Scope) {
     if (!live.current.active) return;
     stash(); stopWaiting(); sequence.current++;
-    activate({ scope, record_id: null, child_id: live.current.b.state.selectedChild });
+    activate({ scope, record_id: null, child_id: live.current.child });
   }
   /**
    * The switch on a screen opened for one entry or day: "entry" asks about it, "all" about everything.
@@ -324,7 +325,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     if ((to === "entry") === onEntry && (to === "entry" || general)) return;
     stash(); stopWaiting(); sequence.current++;
     const next = to === "entry" ? parked.current.focus ?? home
-      : parked.current.all ?? { context: { scope: "all", record_id: null, child_id: live.current.b.state.selectedChild }, messages: [] };
+      : parked.current.all ?? { context: { scope: "all", record_id: null, child_id: live.current.child }, messages: [] };
     activate(next.context, next.conversation, next.messages, next.title);
     setShowHistory(false);
   }
@@ -461,7 +462,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     for (const side of ["focus", "all"] as const) if (parked.current[side]?.conversation === id) parked.current[side] = side === "focus" && focus.current ? focus.current : undefined;
     if (current.current.conversation === id) {
       void operation.account.saveDraft(askDraftKey(current.current.context, id), null, operation.valid).catch(() => undefined);
-      const context = { scope: "all" as const, record_id: null, child_id: live.current.b.state.selectedChild };
+      const context = { scope: "all" as const, record_id: null, child_id: live.current.child };
       activate(context);
       setShowHistory(true);
     }
@@ -474,7 +475,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
       // On a screen opened for one entry, a new chat stays on it. Anywhere else it is a general chat,
       // whatever the conversation on screen searched: scope has no other control now.
       onEntry = (!!recordId && prior.context.record_id === recordId) || (!!focusDate && prior.context.focus_date === focusDate);
-    activate(onEntry ? prior.context : { scope: "all", record_id: null, child_id: live.current.b.state.selectedChild },
+    activate(onEntry ? prior.context : { scope: "all", record_id: null, child_id: live.current.child },
       undefined, [], onEntry ? prior.focusedTitle : undefined);
     setShowHistory(false);
     update({ ...current.current, requestId: undefined });

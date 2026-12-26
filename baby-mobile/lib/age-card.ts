@@ -1,6 +1,7 @@
 import type { BabyRecord, Child, EventOccurrence } from "./models";
 import { babyAge, careGlance } from "./care-glance";
 import { careSummary, friendlyTime } from "./care-format";
+import { newestFirst } from "./feed-reducer";
 import { measuredOn } from "./growth-chart";
 import { bornEarlyLine } from "./timing";
 import { keyDate } from "./tracker";
@@ -46,13 +47,17 @@ export interface Checkup {
 }
 
 /**
- * The next checkup: one she booked that's a well visit (by its name, never its date), else the next AAP age, else the
- * yearly checkup. A booked checkup wins when it's the suggested one, or comes before it.
+ * The next checkup: one she booked that's a well visit (by its name, never its date), else the next AAP age she hasn't
+ * been to, else the yearly checkup. A booked checkup wins when it's the suggested one, or comes before it.
  */
 export function nextCheckup(records: readonly BabyRecord[], child: Pick<Child, "id" | "birth_date">, todayKey: string, timeZone?: string | null): Checkup {
   const calendar = babyVisits(records as BabyRecord[], child.id, child.birth_date!, todayKey, timeZone),
-    suggested = visitsFrom(child.birth_date!, todayKey).upcoming[0],
-    booked = calendar.booked.find((item) => wellVisits.visits.some((visit) => sameCheckup(item.title, visit))),
+    // A checkup she has already been to (early, say) isn't suggested again.
+    suggested = visitsFrom(child.birth_date!, todayKey).upcoming.find((one) => !calendar.done.some((item) => sameCheckup(item.title, one.visit))),
+    // Past the schedule, a booked "6 year checkup" or "Yearly checkup" is the next one.
+    years = Number(todayKey.slice(0, 4)) - Number(child.birth_date!.slice(0, 4)),
+    yearly = suggested ? [] : [{ title: "Yearly checkup" }, ...[years - 1, years, years + 1].map((age) => ({ title: `${age} year checkup` }))],
+    booked = calendar.booked.find((item) => [...wellVisits.visits, ...yearly].some((visit) => sameCheckup(item.title, visit))),
     bookedDay = booked && appointmentDay(booked, timeZone);
   if (booked && (!suggested || sameCheckup(booked.title, suggested.visit) || bookedDay! <= suggested.day))
     return { title: booked.title, day: bookedDay!, booked, onCalendar: true };
@@ -61,7 +66,8 @@ export function nextCheckup(records: readonly BabyRecord[], child: Pick<Child, "
   return { title: "Yearly checkup", day: null, onCalendar: false };
 }
 
-const shortDay = (key: string, todayKey: string) => keyDate(key).toLocaleDateString(undefined,
+/** "Jan 6", with the year when it isn’t this year's. */
+export const shortDay = (key: string, todayKey: string) => keyDate(key).toLocaleDateString(undefined,
   { month: "short", day: "numeric", ...(key.slice(0, 4) === todayKey.slice(0, 4) ? {} : { year: "numeric" }) });
 /** "Booked · Jan 8", "Around Jan 4 · suggested by AAP", or nothing to add for a yearly checkup. */
 export function checkupWhen(checkup: Checkup, todayKey: string) {
@@ -84,12 +90,14 @@ export interface Latest {
  */
 export function latestFacts(rows: readonly BabyRecord[], child: Pick<Child, "id" | "birth_date" | "details">, now: Date,
   { timeZone, units, todayKey, care = true }: { timeZone?: string | null; units?: DisplayUnits; todayKey: string; care?: boolean }): Latest[] {
-  const mine = rows.filter((row) => row.child_id === child.id && Date.parse(row.occurred_at) <= now.getTime()),
+  // The clock ticks once a minute, and what she just tapped is newer than its last tick.
+  const mine = rows.filter((row) => row.child_id === child.id && Date.parse(row.occurred_at) <= now.getTime() + 60_000),
     glance = careGlance(mine, child.id, now, timeZone),
-    diaper = [...mine].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).find((row) => row.kind === "diaper"),
+    diaper = [...mine].sort(newestFirst).find((row) => row.kind === "diaper"),
     sleep = glance.openSleep ?? glance.lastSleep,
     summary = (row: BabyRecord) => careSummary(row.kind, row.data, row.occurred_at, now, timeZone, units),
-    weight = measuredOn(mine, child, null, "weight", timeZone, todayKey, undefined, units).filter((point) => point.day <= todayKey).at(-1),
+    weight = measuredOn(mine, child, null, "weight", timeZone, todayKey, undefined, units)
+      .filter((point) => point.day >= child.birth_date! && point.day <= todayKey).at(-1),
     facts: Latest[] = [];
   if (care && glance.lastFeed) facts.push({ key: "feed", title: `Last feed ${friendlyTime(glance.lastFeed.occurred_at, now, timeZone)}`, detail: summary(glance.lastFeed), record: glance.lastFeed });
   if (care && diaper) facts.push({ key: "diaper", title: `Last diaper ${friendlyTime(diaper.occurred_at, now, timeZone)}`, detail: summary(diaper), record: diaper });

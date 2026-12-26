@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const scope = vi.hoisted(() => ({ push: vi.fn(), open: vi.fn(async (_url: string) => undefined), fontScale: 1, params: {} as { question?: string }, focused: false,
+const scope = vi.hoisted(() => ({ push: vi.fn(), open: vi.fn(async (_url: string) => undefined), fontScale: 1, params: {} as { question?: string; child?: string }, focused: false, sessionArgs: [] as unknown[],
   baby: { state: { bootstrap: { ai_available: false, children: [], profile: { ai_consent: false } } }, records: [], commit: vi.fn(async () => undefined), sync: vi.fn() },
   chat: { question: "", messages: [] as { role: string; content: string; help?: string; rich_message?: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "" },
 }));
@@ -25,7 +25,7 @@ vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 vi.mock("@/lib/models", () => ({ kindName: {} }));
 vi.mock("./use-dictation", () => ({ useDictation: () => ({ state: { phase: "idle", takes: [], current: 0, levels: [], nearCeiling: false, sendAfter: false }, available: false }) }));
 vi.mock("../components/dictation-bar", () => ({ DictationBar: "DictationBar", MicButton: "MicButton" }));
-vi.mock("@/lib/use-ask-session", () => ({ useAskSession: () => scope.chat, askDraftKey: (context: unknown) => JSON.stringify(context) }));
+vi.mock("@/lib/use-ask-session", () => ({ useAskSession: (...args: unknown[]) => { scope.sessionArgs = args; return scope.chat; }, askDraftKey: (context: unknown) => JSON.stringify(context) }));
 vi.mock("../components/tab-stack", () => ({ HelpButton: "HelpButton", HeaderIconButton: "HeaderIconButton", HeaderPill: "HeaderPill", TabActions: "TabActions", headerActions: () => ({}) }));
 vi.mock("@/components/ui", () => ({
   Button: "Button", HeaderAction: "HeaderAction", Card: "Card", FilterChips: "FilterChips", Copy: "Copy", Grouped: "Grouped",
@@ -186,6 +186,19 @@ describe("a question handed over by a link", () => {
     await act(async () => { renderer = create(<AskScreen back />); });
     expect(chat.setQuestion).not.toHaveBeenCalled();
     expect(chat.question).toBe("Is her rash ok?");
+  });
+  it("asks about the baby the link was for, and only one this phone knows", async () => {
+    const children = scope.baby.state.bootstrap.children as unknown[];
+    children.push({ id: "juniper", name: "Juniper" });
+    try {
+      scope.params = { ...scope.params, child: "juniper" };
+      await act(async () => { renderer = create(<AskScreen back />); });
+      expect(scope.sessionArgs[3]).toBe("juniper");
+      await act(async () => renderer!.unmount());
+      scope.params = { ...scope.params, child: "gone" };
+      await act(async () => { renderer = create(<AskScreen back />); });
+      expect(scope.sessionArgs[3]).toBeUndefined();
+    } finally { children.length = 0; }
   });
   it("waits for the chat to be ready, so a draft still loading isn't written over", async () => {
     chat.resolving = true;

@@ -31,7 +31,9 @@ export interface AgeBand {
   topics: Partial<Record<GuideTopic, StoredLine[]>>;
 }
 export const ageGuide = guide as unknown as {
-  batch: string; approved: boolean; read_on: string; topics: GuideTopic[]; emergency: GuideLine; bands: AgeBand[];
+  batch: string; approved: boolean; read_on: string; topics: GuideTopic[];
+  /** Each source page's name, by its address, for the Sources list. */
+  pages: Record<string, string>; emergency: GuideLine; bands: AgeBand[];
 };
 export const ageBands: readonly AgeBand[] = ageGuide.bands;
 /** Shown once approved, as the other content batches are; a development build may preview a batch still in review. */
@@ -39,6 +41,11 @@ export const guideVisible = (preview = false, batch: { approved: boolean } = age
 
 /** The fever rule and wording already in the app (#880), on actual age: under 12 weeks, call right away. */
 export const feverLine: GuideLine = { text: babyFeverCallLine, source: babyFeverCallSource, url: babyFeverCallUrl, page_date: "2022-12-02" };
+/** A link's name in Sources: who published it, and which page. The fever line's source names its page already. */
+export function sourceName(line: Pick<GuideLine, "source" | "url">) {
+  const ages = cdc.ages.find((age) => age.url === line.url), page = ageGuide.pages[line.url] ?? (ages && `Milestones by ${ages.label}`);
+  return page ? `${line.source}: ${page}` : line.source;
+}
 
 const milestoneItems = new Map(cdc.ages.flatMap((age) => age.domains.flatMap((domain) =>
   domain.items.map((item) => [item.id, { text: item.text, source: "CDC", url: age.url, page_date: age.page_date, cdc_words: true }] as const))));

@@ -37,15 +37,22 @@ export default function Library() {
   const [lastChange, setLastChange] = useState<{ record: BabyRecord; added: string[] } | null>(null);
   const [undoing, setUndoing] = useState(false), undoBusy = useRef(false), [scan, setScan] = useState(0);
   const toast = useToast(), [deciding, setDeciding] = useState(""), decidingRef = useRef(false),
-    [chooseFor, setChooseFor] = useState<string[]>([]), params = useLocalSearchParams<{ view?: string; at?: string }>();
-  const today = profileToday(new Date(), b.state.bootstrap?.profile.timezone), tipsChild = timingChild(b.state, today),
+    [chooseFor, setChooseFor] = useState<string[]>([]), params = useLocalSearchParams<{ view?: string; at?: string; child?: string }>();
+  // A link for one baby (the age page) shows her saved posts without changing the baby Today shows. Another view ends it.
+  const [linked, setLinked] = useState<string>(), linkedChild = b.state.bootstrap?.children.find((child) => child.id === linked),
+    listChild = linked === undefined ? b.state.selectedChild : linked || null;
+  const today = profileToday(new Date(), b.state.bootstrap?.profile.timezone), tipsChild = linkedChild ?? timingChild(b.state, today),
     context = timingContext(tipsChild, today), timedView = view === "now" || view === "upcoming",
     timed = timedView && tipsChild && context ? { mode: view, childId: tipsChild.id, context } as const : undefined;
-  useEffect(() => { if (params.view && ["inbox", "all", "now", "upcoming", "categories"].includes(params.view)) chooseView(params.view); },
+  useEffect(() => {
+    if (!params.view || !["inbox", "all", "now", "upcoming", "categories"].includes(params.view)) return;
+    chooseView(params.view);
+    setLinked(b.state.bootstrap?.children.some((child) => child.id === params.child) ? params.child : undefined);
+  },
     [params.view, params.at]);
   // For now and Coming up need a current week or age; without one (a past due date, a removed child) show everything.
   useEffect(() => { if (timedView && !context) chooseView("all"); }, [timedView, !!context]);
-  const history = useLibraryHistory({ kind: "source", childId: b.state.selectedChild, query: q,
+  const history = useLibraryHistory({ kind: "source", childId: listChild, query: q,
     collectionId: collection || undefined, uncategorized: view === "inbox", timing: timed });
   const rows = timed?.mode === "upcoming" ? [...history.rows].sort(byStart(timed.context.stage)) : history.rows,
     // A post with an unsynced save keeps its suggestion until the save reaches the server.
@@ -53,17 +60,17 @@ export default function Library() {
   // All saved reads as shelves: what's for this week, then each category, then what isn't sorted. Search and the other
   // chips keep the flat list. Select keeps whichever is showing, with each row a checkbox at its own size (UI-07).
   const shelves = view === "all" && !collection && !q && !!rows.length,
-    now = useLibraryHistory({ kind: "source", childId: b.state.selectedChild, query: "",
+    now = useLibraryHistory({ kind: "source", childId: listChild, query: "",
       timing: tipsChild && context ? { mode: "now", childId: tipsChild.id, context } : undefined }, shelves && !!context);
   const categories = useLibraryHistory({ kind: "collection", childId: null, query: "" }),
     knownCategories = [...categories.rows, ...b.records.filter((row) => row.kind === "collection")];
   const category = categories.rows.find((r) => r.id === collection);
-  const grouped = useMemo(() => savedSections(b.records, categories.rows, b.state.selectedChild), [b.records, categories.rows, b.state.selectedChild]),
+  const grouped = useMemo(() => savedSections(b.records, categories.rows, listChild), [b.records, categories.rows, listChild]),
     pendingIds = new Set(b.state.outbox.flatMap((m) => m.type === "save" ? [m.record.id] : [])), pending = (id: string) => pendingIds.has(id);
   const drafts = Object.entries(b.state.drafts).filter(([, d]) => d.kind === "source" &&
     (d.title.trim() || d.body.trim() || d.data.url || d.files.length));
   function chooseView(value: string) {
-    setView(value); setCollection(""); setSelected([]); setSelecting(false); setError(""); setChooseFor([]);
+    setView(value); setCollection(""); setSelected([]); setSelecting(false); setError(""); setChooseFor([]); setLinked(undefined);
   }
   function openCategory(id: string) {
     chooseView("categories"); setCollection(id);
@@ -145,7 +152,7 @@ export default function Library() {
       <HeaderSearch value={q} onChange={setQ} placeholder="Search Saved" />
       <SyncStatus reserve />
     </View>
-    <ChildFilter scroll />
+    <ChildFilter scroll chosen={linked === undefined ? undefined : linked || null} onChoose={linked === undefined ? undefined : setLinked} />
     <FilterChips value={collection ? `topic:${collection}` : view} label="Saved" options={[
       { label: "All saved", value: "all" },
       ...(context ? [{ label: "For now", value: "now" }, { label: "Coming up", value: "upcoming" }] : []),
