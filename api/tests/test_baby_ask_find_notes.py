@@ -10,10 +10,12 @@ from app.domains.baby.ask_safety import boundary, classify
 from app.domains.baby.ask_tools import (
     AskTools,
     first_tools,
+    log_terms,
     permissions_for,
     search_terms,
     written_reads,
 )
+from app.domains.baby.chat import bounded
 from tests import test_baby_access as foundation
 from tests.test_baby_ask_tools import GUAM, HEADERS, PRIVATE, TODAY, add, add_child, make_tools, run
 from tests.test_baby_ask_v2 import answered, stub, tool_call  # noqa: F401
@@ -105,9 +107,17 @@ def test_saved_reading_and_general_questions_still_leave_the_journal_out(questio
 
 
 def test_any_word_for_the_cord_stump_finds_a_note_that_used_another():
-    for query in ("stump", "umbilical cord", "belly button thing", "her cord"):
-        assert {"umbilical", "cord", "stump"} <= set(search_terms(query))
+    for query in ("stump", "umbilical cord", "belly button thing", "her cord", "navel"):
+        assert {"umbilical", "cord", "stump", "belly button", "navel"} <= set(search_terms(query))
     assert search_terms("sleep recording") == ["sleep", "recording"]
+    long = search_terms("when did her belly button stump finally come off after that second pediatrician visit")
+    assert len(long) == 10 and "cord" in long
+    assert "d3" in log_terms("belly button D3 drops")
+
+
+def test_a_long_note_is_cut_around_the_cord_and_not_around_a_recording():
+    text = "according to the recording " + "x " * 1500 + "her cord fell off " + "y " * 1500
+    assert "her cord fell off" in bounded(text, ["cord"], 1000)
 
 
 async def consent(baby_api):
@@ -136,7 +146,8 @@ async def test_ask_answers_from_a_titled_journal_entry(baby_api, stub):  # noqa:
 async def test_asking_about_the_stump_finds_the_note_about_the_cord(baby_api):
     child = await add_child(baby_api, HEADERS, name="Juniper")
     entry = await add(baby_api, HEADERS, kind="journal", title=NOTE, body="", child_id=child)
-    await add(baby_api, HEADERS, kind="journal", title="First walk", body="Around the village", child_id=child)
+    for number in range(13):  # Newer, and "cord" is only inside another word.
+        await add(baby_api, HEADERS, kind="journal", title=f"Recorded her song {number}", body="According to Nana", child_id=child)
     tools = AskTools(user_id="owner", client="3", personal_space_id=None, family=False, generation=1, zone=GUAM,
                      tracked={"records": {}, "children": {}}, child_id=UUID(child), question="Did the stump fall off yet?",
                      child_names=("Juniper",), focus=Focus(UUID(child), True))

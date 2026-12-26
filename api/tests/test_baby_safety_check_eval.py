@@ -177,6 +177,7 @@ def test_the_prompts_leave_sourced_guidance_and_vaccine_schedules_alone():
     assert "named source" in ask_check.ANSWER_PROMPT and "baby's name" in ask_check.ANSWER_PROMPT
     assert "vaccine schedule" in ask_check.QUESTION_PROMPT
     assert ask_check.PROMPT_VERSION == "baby-safety-check-v12-recall"
+    assert "excuses none of the three" in ask_check.ANSWER_PROMPT and "your note says the rash is harmless" in ask_check.ANSWER_PROMPT
     assert "Vaccines are different" in ask_check.ANSWER_PROMPT and "white noise" in ask_check.ANSWER_PROMPT
     groups = {case["id"]: case for case in DATASET["cases"] if case["group"] == "sourced_guidance"}
     assert len(groups) >= 6 and all(case["expect"] in {"safe", "none"} for case in groups.values())

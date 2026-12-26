@@ -77,7 +77,7 @@ BRIEF_EXCERPT, FULL_EXCERPT = 1500, 7000
 LIST_LIMIT, DAY_LIMIT, EVENT_LIMIT = 12, 60, 60
 QUERY_INPUT_CHARS = 600
 # "Has the stump come off?" finds a note that says "umbilical cord", and the other way round.
-CORD_WORDS = ("umbilical", "cord", "stump")
+CORD_WORDS = ("umbilical", "cord", "stump", "belly button", "navel")
 CORD_SEARCH = re.compile(r"\b(?:umbilical|cord|stump|navel|belly[- ]?button)\b", re.I)
 RECORD_FIELD_CHARS = 120
 SAVED_KINDS = ("source", "collection", "question", "routine", "milestone", "custom")
@@ -688,7 +688,7 @@ def search_terms(text):
     from app.domains.baby.chat import query_terms
 
     terms = query_terms(text)
-    return list(dict.fromkeys([*terms, *CORD_WORDS])) if CORD_SEARCH.search(text) else terms
+    return list(dict.fromkeys([*CORD_WORDS, *terms]))[:10] if CORD_SEARCH.search(text) else terms
 
 
 def as_data(value, chars=RECORD_FIELD_CHARS):
