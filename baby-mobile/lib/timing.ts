@@ -119,16 +119,26 @@ export function babyAgeWeeks(birthDate: string, now = new Date()) {
  * 3 to 24. The days between the end of week 12 and three full months show month 3. Past 24 months there's no card.
  */
 export function babyAgeCard(birthDate: string, now = new Date()): { unit: "week" | "month"; age: number } | null {
+  const age = calendarAge(birthDate, now);
+  if (!age) return null;
+  if (age.days < 84) return { unit: "week", age: Math.floor(age.days / 7) + 1 };
+  return age.months > 24 ? null : { unit: "month", age: Math.max(3, age.months) };
+}
+
+/**
+ * Whole days and completed calendar months from the birth date to `now`'s calendar day (day 0 is the birth date), or
+ * nothing with no date or one still to come. Born on the 31st, the month turns on the last day of a shorter month.
+ */
+export function calendarAge(birthDate: string | null | undefined, now = new Date()) {
   const birth = localDay(birthDate), today = startOfDay(now);
   if (!birth) return null;
+  // Rounded, since a day across a daylight-saving change isn't 24 hours.
   const days = Math.round((today.getTime() - birth.getTime()) / day);
   if (days < 0) return null;
-  if (days < 84) return { unit: "week", age: Math.floor(days / 7) + 1 };
-  // Born on the 31st, the month turns on the last day of a shorter month.
   const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate(),
     months = (today.getFullYear() - birth.getFullYear()) * 12 + today.getMonth() - birth.getMonth()
       - (today.getDate() < Math.min(birth.getDate(), monthEnd) ? 1 : 0);
-  return months > 24 ? null : { unit: "month", age: Math.max(3, months) };
+  return { days, months };
 }
 
 export const weeksToMonths = (weeks: number) => Math.round((weeks * 12) / 52);
