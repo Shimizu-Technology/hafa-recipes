@@ -134,6 +134,20 @@ export function babyAgeCard(birthDate: string, now = new Date()): { unit: "week"
 }
 
 /**
+ * Whole days and completed calendar months from the birth date to `now`'s calendar day (day 0 is the birth date), or
+ * nothing with no date or one still to come. Months count as `babyAge` and `olderChild` count them, so the guide never
+ * says "2 months" under a name that still says "8 weeks old": born on the 31st, a shorter month turns on the next 1st.
+ */
+export function calendarAge(birthDate: string | null | undefined, now = new Date()) {
+  const birth = localDay(birthDate), today = startOfDay(now);
+  if (!birth) return null;
+  // Rounded, since a day across a daylight-saving change isn't 24 hours.
+  const days = Math.round((today.getTime() - birth.getTime()) / day);
+  return days < 0 ? null : { days, months: (today.getFullYear() - birth.getFullYear()) * 12 + today.getMonth() - birth.getMonth()
+    - (today.getDate() < birth.getDate() ? 1 : 0) };
+}
+
+/**
  * How early a baby was born, for counting development from the due date. AAP ("Corrected Age for Preemies") subtracts the
  * weeks born early (40 less the weeks at birth) from the actual age "during the first 2 years": that's her actual age, so
  * this stops on the second birthday (as `olderChild` counts it), not at 24 months from the due date. Only under 37 completed weeks.
