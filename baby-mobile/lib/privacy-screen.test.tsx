@@ -58,3 +58,8 @@ it("says who in a family sees what, and opens the full policy", async () => {
   act(() => renderer!.root.findAll((n) => (n.type as unknown) === "Button").find((n) => n.props.title === "Read the full privacy policy")!.props.onPress());
   expect(openURL).toHaveBeenCalledWith("https://shimizu-technology.com/hafa-baby/privacy");
 });
+it("says location comes out of photos and videos, and that older videos may keep theirs", async () => {
+  account.current = null;
+  await act(async () => { renderer = create(<Privacy />); });
+  expect(words()).toMatch(/We remove the hidden location and camera details from the photos and videos you add\. Videos you added with an earlier version of the app may still have theirs\./);
+});

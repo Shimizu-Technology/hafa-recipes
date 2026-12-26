@@ -16,7 +16,8 @@ export default function Privacy() {
           information or track you across other apps and websites.
         </Copy>
         <Copy>
-          We remove the hidden location and camera details from the photos and videos you add.
+          We remove the hidden location and camera details from the photos and videos you add. Videos you added
+          with an earlier version of the app may still have theirs.
         </Copy>
         <Copy>
           Your Håfa account also works in Recipes and Workouts, but Baby’s Ask doesn’t read anything from them. A child’s
