@@ -46,19 +46,20 @@ export const knownPlayableVideo = (id: string) => playableVideo(knownTypes.get(i
 /**
  * What an entry holds, by type where that's known. A diaper, milestone or bottle takes photos only (Edit offers no files for one). A concern's
  * saved items can be either: once their metadata is read they're photos or files, and until then attachments (which `photoWords`
- * counts as photos, as the album does). Waiting copies are known.
+ * counts as photos, as the album does). Waiting copies are known. `videos` are the ones among `files` known to be videos.
  */
 export function attachmentTally(row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
   const ids = row.data.attachment_ids ?? [], localPhotos = waiting.filter((file) => file.mime_type.startsWith("image/")).length,
-    localFiles = waiting.length - localPhotos;
+    localFiles = waiting.length - localPhotos,
+    videos = ids.filter(knownVideo).length + waiting.filter((file) => file.mime_type.startsWith("video/")).length;
   if (row.kind === "spit_up" || row.kind === "diaper" || row.kind === "milestone" || bottlePhotos(row)) {
     // The app adds only photos to these, but the API takes any file, so a PDF read as one is counted as a file.
     const files = ids.filter(knownNotPhoto).length;
-    return { photos: ids.length - files + localPhotos, files: files + localFiles, attachments: 0 };
+    return { photos: ids.length - files + localPhotos, files: files + localFiles, videos, attachments: 0 };
   }
   const types = ids.map((id) => knownTypes.get(id)), photos = types.filter((type) => type?.startsWith("image/")).length,
     unknown = types.filter((type) => !type).length;
-  return { photos: localPhotos + photos, files: localFiles + ids.length - photos - unknown, attachments: unknown };
+  return { photos: localPhotos + photos, files: localFiles + ids.length - photos - unknown, videos, attachments: unknown };
 }
 /** How many photos or files an entry holds, saved and waiting. */
 export const photoCount = (row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) => {
@@ -70,11 +71,14 @@ const counted = (count: number, one: string) => (count ? `${count} ${one}${count
  * A diaper, concern, moment or milestone row's quiet mark: "1 photo", "1 paper", "2 photos · 1 paper", or nothing. Other rows
  * stay as they were. It counts the way the album sorts (`isPaper`): a file this phone has read isn't an image is a paper, and
  * every other one is a photo, so Journal, Tracker and the birth record say the same of one entry whichever opened it first.
+ * A video is a video. A list reads only the first item's type, so beside a known video the unread ones are "more": they may be
+ * videos too.
  */
 export function photoWords(row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
   if (!holdsPhotos(row)) return "";
-  const { photos, files, attachments } = attachmentTally(row, waiting);
-  return [counted(photos + attachments, "photo"), counted(files, "paper")].filter(Boolean).join(" · ");
+  const { photos, files, videos, attachments } = attachmentTally(row, waiting),
+    unread = (row.data.attachment_ids ?? []).filter((id) => !knownTypes.has(id)).length, more = videos ? unread : 0;
+  return [counted(photos + attachments - more, "photo"), counted(videos, "video"), counted(files - videos, "paper"), more ? `${more} more` : ""].filter(Boolean).join(" · ");
 }
 /**
  * What the doctor summary says in place of what's attached. No image ever goes on the page. "Photos" only when every one
