@@ -1,18 +1,48 @@
 import { Button, Card, Copy, Screen, Section } from "@/components/ui";
+import { Linking } from "react-native";
 import { router } from "expo-router";
 import { useBabyIfSignedIn } from "@/lib/context";
 import { ASK_CONSENT_BODY, micOffered } from "@/lib/ai-consent";
+import { cleansVideo } from "@/lib/video-native";
+/** The full policy. This page is the short version in the app, so a change to one is a change to both. */
+const POLICY_URL = "https://shimizu-technology.com/hafa-baby/privacy";
 export default function Privacy() {
   const bootstrap = useBabyIfSignedIn()?.state.bootstrap, askV2 = !!bootstrap?.ask_consent_version, mic = micOffered(bootstrap);
   return (
     <Screen title="Privacy" subtitle="Privacy & processing in Håfa Baby" back>
       <Section title="Your information">
         <Copy>
-          Håfa Baby stores the profiles, care entries, journal writing, sources, files, routines, and conversations you
-          choose to save. Each account has its own private information. A baby profile is part of the parent’s account
-          and has no login.
+          Håfa Baby saves what you enter or add: profiles, care logs, journal entries, photos, videos, papers, saved posts
+          and Ask chats. Some of it is sensitive health information about you and your child. We don’t show ads, sell your
+          information or track you across other apps and websites.
         </Copy>
-        <Copy>Using the same Håfa account does not connect your Recipes or Workouts history to Baby’s assistant.</Copy>
+        <Copy>
+          {/* A build from before videos were cleaned can still get this page over the air. */}
+          {cleansVideo("video/quicktime")
+            ? "We remove the hidden location and camera details from the photos and videos you add. Videos added with an earlier version of the app may still have theirs."
+            : "We remove the hidden location and camera details from the photos you add. We don’t remove them from videos."}
+        </Copy>
+        <Copy>
+          Your Håfa account also works in Recipes and Workouts, but Baby’s Ask doesn’t read anything from them. A child’s
+          profile is a record in your space, not an account.
+        </Copy>
+      </Section>
+      <Section title="Who can see it">
+        <Copy>You start with a space only you can see. You can also create a family and invite people to it.</Copy>
+        <Copy>Parents in the family can see and change what’s in the family space, and their Ask can read it.</Copy>
+        <Copy>
+          Caregivers can log care and see care logs, routines, the calendar and the child’s profile. For a doctor visit,
+          they see its name, time, place and who’s going, but not its notes, results or papers. For other events, they see
+          the notes too.
+        </Copy>
+        <Copy>
+          Caregivers can’t see saved posts, doctor questions, journal entries, Birth day entries, your list of people to
+          call, or most photos. A parent can choose to show a moment or a milestone’s photos to them.
+        </Copy>
+        <Copy>
+          Only you can see your Ask chats and anything marked Just me. If you leave a family, what you logged there stays
+          with it.
+        </Copy>
       </Section>
       <Section title="Optional AI">
         <Copy>
@@ -51,11 +81,25 @@ export default function Privacy() {
       </Section>
       <Section title="Control & deletion">
         <Copy>
-          You can edit or delete records, export your saved Baby data, withdraw AI permission, and delete the whole Baby
-          space from Settings. Deleting Baby data leaves Recipes, Workouts, and your login intact. Deleting the entire
-          Håfa account removes information across the Håfa apps.
+          Journal entries, milestones and doctor questions you delete stay in Recently Deleted for 30 days, with everything
+          attached to them, then are erased. So does a photo, video or paper you take off any entry. Other entries and
+          their videos and PDFs are erased right away, but their photos, and papers you photographed, stay for the 30 days. Ask chats are erased right away.
+        </Copy>
+        <Copy>
+          In Settings, under Privacy & data, you can export your saved Baby data, withdraw AI permission, delete your
+          Baby data or delete your entire Håfa account.
+        </Copy>
+        <Copy>
+          Deleting your Baby data leaves Recipes, Workouts and your login. If you’re in a family, leave it or delete it
+          first. What you logged in a family you leave stays with its parents.
+        </Copy>
+        <Copy>
+          Deleting your entire Håfa account removes your information from all three apps, except what you logged in a
+          family, which stays with its parents. If you’re the family’s last parent, the family is erased too.
         </Copy>
       </Section>
+      <Button secondary title="Read the full privacy policy" icon="open-outline"
+        onPress={() => void Linking.openURL(POLICY_URL).catch(() => undefined)} />
       <Button secondary title="About the health information" onPress={() => router.push("/health-information")} />
       <Card tone="soft">
         <Copy kind="heading">Care decisions stay with you and your clinician.</Copy>
