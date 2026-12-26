@@ -3,6 +3,8 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const account = vi.hoisted(() => ({ current: null as null | { state: { bootstrap: { ask_consent_version: number | null; dictation?: { available: boolean } } } } }));
+const openURL = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("react-native", () => ({ Linking: { openURL } }));
 vi.mock("expo-router", () => ({ router: {} }));
 vi.mock("@/lib/context", () => ({ useBabyIfSignedIn: () => account.current }));
 vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "NEW ASK WORDS",
@@ -46,4 +48,13 @@ it("says nothing about a mic where there's none: today's server, an older one, o
     act(() => renderer?.unmount());
   }
   renderer = undefined;
+});
+it("says who in a family sees what, and opens the full policy", async () => {
+  account.current = null;
+  await act(async () => { renderer = create(<Privacy />); });
+  expect(words()).toMatch(/Caregivers can log care .* They can’t see saved posts, doctor questions, journal entries/);
+  expect(words()).toMatch(/Only you can see your Ask chats and anything marked Just me/);
+  expect(words()).toMatch(/Recently Deleted for 30 days/);
+  act(() => renderer!.root.findAll((n) => (n.type as unknown) === "Button").find((n) => n.props.title === "Read the full privacy policy")!.props.onPress());
+  expect(openURL).toHaveBeenCalledWith("https://shimizu-technology.com/hafa-baby/privacy");
 });
