@@ -3,7 +3,7 @@ import { babyAge, careGlance } from "./care-glance";
 import { careSummary, friendlyTime } from "./care-format";
 import { newestFirst } from "./feed-reducer";
 import { measuredOn } from "./growth-chart";
-import { bornEarlyLine } from "./timing";
+import { bornEarlyLine, thenBornEarly } from "./timing";
 import { keyDate } from "./tracker";
 import { appointmentDay, babyVisits, sameCheckup, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "./well-visits";
 import type { DisplayUnits } from "./units";
@@ -22,9 +22,7 @@ export const atAge = (words: string) => words === "Born today" ? "on the first d
 export function bornLine(child: Pick<Child, "name" | "birth_date" | "due_date" | "details">, today: Date) {
   const birth = keyDate(child.birth_date!),
     born = `born ${birth.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(birth.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) })}`,
-    name = child.name.trim(), early = bornEarlyLine(child, today),
-    // "born" is said once: here its own "born 6 weeks early" follows the date.
-    line = early.startsWith("born ") ? `${born}, ${early.slice(5)}` : [born, early].filter(Boolean).join(" · ");
+    name = child.name.trim(), line = thenBornEarly(born, bornEarlyLine(child, today));
   return name ? `${name} · ${line}` : line[0].toUpperCase() + line.slice(1);
 }
 /** Where the card and the page link: what's common, and from 6 only checkups and safety. */

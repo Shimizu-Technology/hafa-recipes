@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { emptyState, type BabyRecord, type LocalFile, type Mutation } from "./models";
 import { inAppWords, photoCount, photoWords, rememberAttachmentType, waitingFiles } from "./concerns";
 
@@ -112,13 +112,15 @@ describe("one count for one entry wherever it's listed (QA build 73 P1)", () => 
 
 describe("an entry's videos", () => {
   const video = { mime_type: "video/quicktime" } as const;
-  it("says a video is a video, on its way or saved, never a paper or a photo", () => {
-    expect(photoWords(row("journal", {}), [video])).toBe("1 video");
-    expect(photoWords(row("milestone", {}), [image("x"), video, video])).toBe("1 photo · 2 videos");
+  beforeEach(() => {
     rememberAttachmentType("clip", "video/quicktime");
     rememberAttachmentType("clip-2", "video/mp4");
     rememberAttachmentType("clip-pdf", "application/pdf");
     rememberAttachmentType("clip-photo", "image/webp");
+  });
+  it("says a video is a video, on its way or saved, never a paper or a photo", () => {
+    expect(photoWords(row("journal", {}), [video])).toBe("1 video");
+    expect(photoWords(row("milestone", {}), [image("x"), video, video])).toBe("1 photo · 2 videos");
     for (const kind of ["journal", "milestone"] as const) {
       expect(photoWords(row(kind, { attachment_ids: ["clip"] }))).toBe("1 video");
       expect(photoWords(row(kind, { attachment_ids: ["clip-photo", "clip", "clip-2", "clip-pdf"] }))).toBe("1 photo · 2 videos · 1 paper");
@@ -132,6 +134,7 @@ describe("an entry's videos", () => {
   });
   it("still counts them among what an entry holds", () => {
     expect(photoCount(row("journal", { attachment_ids: ["clip", "clip-unread-1"] }), [video])).toBe(3);
-    expect(inAppWords(row("journal", { attachment_ids: ["clip"] }))).toBe("Attachments in the app.");
+    // A milestone's unread item is taken for a photo, so this one is only an attachment because it's known to be a video.
+    expect(inAppWords(row("milestone", { attachment_ids: ["clip"] }))).toBe("Attachments in the app.");
   });
 });

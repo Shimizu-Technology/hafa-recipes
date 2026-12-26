@@ -200,9 +200,12 @@ export function asksWeeksAtBirth(child: Pick<Child, "birth_date" | "due_date" | 
     && !developmentDate(child, now) && !olderChild({ birth_date: child.birth_date }, now);
 }
 
+/** `bornEarlyLine` after what comes before it. Words that already say "born" aren't followed by its own: "Born today, 6 weeks early · due Jan 15". */
+export const thenBornEarly = (first: string, early: string) =>
+  /^born /i.test(first) && early.startsWith("born ") ? `${first}, ${early.slice(5)}` : [first, early].filter(Boolean).join(" · ");
 /** The age under a baby's name: actual age first, then, for a baby born early, the age from the due date. */
 export const ageLine = (child: Pick<Child, "birth_date" | "due_date" | "details">, now = new Date()) =>
-  [babyAge(child, now), bornEarlyLine(child, now)].filter(Boolean).join(" · ");
+  thenBornEarly(babyAge(child, now), bornEarlyLine(child, now));
 
 export const weeksToMonths = (weeks: number) => Math.round((weeks * 12) / 52);
 export const monthsToWeeks = (months: number) => Math.round((months * 52) / 12);
