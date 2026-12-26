@@ -27,12 +27,20 @@ func header(_ type: String, version: UInt8) -> Data {
 }
 func location() -> Data { box("udta", [box("\u{a9}xyz", be(UInt64(place.utf8.count), 2) + be(0, 2) + Data(place.utf8)), box("\u{a9}mak", Data(camera.utf8))]) }
 func handler(_ type: String) -> Data { full("hdlr", be(0, 4) + Data(type.utf8) + Data(count: 12)) }
-/// A track whose one chunk of `size` bytes is at `offset`. The `meta` kind stands for a timed location track.
+/// A track with one sample in each chunk, at these (offset, size). The `meta` kind stands for a timed location track.
+/// `entry` is its sample description, `inner` boxes go into its media, information and sample table.
+func track(_ kind: String, _ chunks: [(UInt64, UInt64)], wide: Bool = false, extra: [Data] = [], entry: Data? = nil,
+           inner: [Data] = [], runs: [UInt64] = [1], sizes: Data? = nil) -> Data {
+  let count = be(UInt64(chunks.count), 4)
+  let offsets = wide ? full("co64", count + chunks.map { be($0.0, 8) }.reduce(Data(), +)) : full("stco", count + chunks.map { be($0.0, 4) }.reduce(Data(), +))
+  let stsc = full("stsc", be(UInt64(runs.count), 4) + runs.map { be($0, 4) + be(1, 4) + be(1, 4) }.reduce(Data(), +))
+  let stsz = sizes ?? full("stsz", be(0, 4) + count + chunks.map { be($0.1, 4) }.reduce(Data(), +))
+  let stsd = full("stsd", be(entry == nil ? 0 : 1, 4) + (entry ?? Data()))
+  let table = box("stbl", [stsd, full("stts", be(0, 4)), stsc, stsz, offsets] + inner)
+  return box("trak", [header("tkhd", version: 0)] + extra + [box("mdia", [header("mdhd", version: 1), handler(kind)] + inner + [box("minf", inner + [table])])])
+}
 func track(_ kind: String, offset: UInt64, size: UInt64, wide: Bool = false, extra: [Data] = []) -> Data {
-  let chunks = wide ? full("co64", be(1, 4) + be(offset, 8)) : full("stco", be(1, 4) + be(offset, 4))
-  let table = box("stbl", [full("stsd", be(0, 4)), full("stts", be(0, 4)), full("stsc", be(1, 4) + be(1, 4) + be(1, 4) + be(1, 4)),
-                          full("stsz", be(0, 4) + be(1, 4) + be(size, 4)), chunks])
-  return box("trak", [header("tkhd", version: 0)] + extra + [box("mdia", [header("mdhd", version: 1), handler(kind), box("minf", [table])])])
+  track(kind, [(offset, size)], wide: wide, extra: extra)
 }
 
 /// A file in a folder of its own, so a test can see what else was left there. `discard` removes the folder.
@@ -48,7 +56,13 @@ func contains(_ url: URL, _ text: String) throws -> Bool {
   try Data(contentsOf: url, options: .alwaysMapped).range(of: Data(text.utf8)) != nil
 }
 
-/// Hand-built movies: moov before and after mdat, a track's own metadata, a timed location track, and a top-level XMP box.
+/// What must come through untouched: an HDR picture's description, an edit list and a track reference.
+let picture = box("hvc1", Data(count: 78) + box("colr", Data("nclx".utf8) + be(9, 2) + be(18, 2) + be(9, 2) + Data([0])) + box("dvcC", Data(repeating: 7, count: 24)))
+let edits = box("edts", [full("elst", be(1, 4) + be(600, 4) + be(0, 4) + be(0x10000, 4))])
+let references = box("tref", [box("cdsc", be(2, 4))])
+
+/// Hand-built movies: moov before and after mdat, metadata in the movie, its tracks and their media (`meco`, `uuid`,
+/// `udta`), a timed location track and a top-level XMP box.
 func handBuilt(moovFirst: Bool) throws {
   let video = Data(repeating: 0x5A, count: 64), timed = Data(place.utf8) + Data(camera.utf8)
   let ftyp = box("ftyp", Data("qt  ".utf8) + be(0, 4) + Data("qt  ".utf8))
@@ -56,8 +70,9 @@ func handBuilt(moovFirst: Bool) throws {
   func movie(_ media: UInt64) -> Data {
     box("moov", [header("mvhd", version: 0), location(),
                  box("meta", [handler("mdta"), box("ilst", Data(camera.utf8))]),
-                 track("vide", offset: media, size: UInt64(video.count),
-                       extra: [box("meta", [handler("mdir"), box("ilst", Data(place.utf8))]), location()]),
+                 box("meco", [box("meta", [handler("mdir"), box("ilst", Data(place.utf8))])]),
+                 track("vide", [(media, UInt64(video.count))], extra: [edits, references, box("meta", [handler("mdir"), box("ilst", Data(place.utf8))]), location()],
+                       entry: picture, inner: [box("uuid", Data(repeating: 1, count: 16) + Data(place.utf8)), location()]),
                  track("meta", offset: media + UInt64(video.count), size: UInt64(timed.count))])
   }
   // The movie's length doesn't depend on where its chunks are, so its offsets can be worked out first.
@@ -66,16 +81,14 @@ func handBuilt(moovFirst: Bool) throws {
   let url = temporary(moovFirst ? "first.mov" : "last.mov")
   defer { discard(url) }
   try file.write(to: url)
-  try require(try BabyVideoMetadata.strip(url, check: true) > 0, "check found nothing")
-  try require(try Data(contentsOf: url) == file, "check wrote to the file")
   let removed = try BabyVideoMetadata.strip(url)
   let after = try Data(contentsOf: url)
   try require(after.count == file.count, "the file changed length")
   try require(!(try contains(url, place)) && !(try contains(url, camera)), "location or camera left behind (\(moovFirst))")
-  try require(after.range(of: video) != nil, "the picture's bytes changed")
-  let start = after.range(of: video)!.lowerBound
-  try require(start == file.range(of: video)!.lowerBound, "the picture moved")
-  try require(!(try contains(url, "udta")) && !(try contains(url, "uuid")), "a metadata box is still named")
+  for kept in [video, picture, edits, references] {
+    try require(after.range(of: kept)?.lowerBound == file.range(of: kept)!.lowerBound, "picture, HDR, edit list or reference changed")
+  }
+  for name in ["udta", "uuid", "meco", "ilst"] { try require(!(try contains(url, name)), "a \(name) box is still named") }
   // mvhd, tkhd: times 0, duration kept. mdhd (version 1): the same, 64-bit.
   let mvhd = after.range(of: Data("mvhd".utf8))!.upperBound
   try require(after[mvhd + 4..<mvhd + 12] == Data(count: 8) && after[mvhd + 16..<mvhd + 20] == be(600, 4), "mvhd times or duration")
@@ -83,8 +96,7 @@ func handBuilt(moovFirst: Bool) throws {
   try require(after[tkhd + 4..<tkhd + 12] == Data(count: 8) && after[tkhd + 16..<tkhd + 20] == be(600, 4), "tkhd times or the next field")
   let mdhd = after.range(of: Data("mdhd".utf8))!.upperBound
   try require(after[mdhd + 4..<mdhd + 20] == Data(count: 16) && after[mdhd + 24..<mdhd + 32] == be(600, 8), "mdhd times or duration")
-  try require(after.range(of: Data("vide".utf8)) != nil, "the picture's track went too")
-  try require(removed >= 8, "expected every box, track and time, got \(removed)")
+  try require(removed >= 12, "expected every box, track and time, got \(removed)")
   try require(try BabyVideoMetadata.strip(url) == 0 && (try Data(contentsOf: url)) == after, "a second pass changed something")
 }
 
@@ -118,23 +130,40 @@ func largeFile() throws {
   try require(try reader.readToEnd()?.range(of: Data(place.utf8)) == nil, "moov still holds the location")
 }
 
-/// Files it can't follow are refused and left exactly as they were.
-func malformed() throws {
+/// Files it doesn't fully understand are refused in place and left exactly as they were (`clean` then copies them).
+func refused() throws {
   let ftyp = box("ftyp", Data("isom".utf8) + be(0, 4))
   let good = box("moov", [header("mvhd", version: 0), location()])
-  var truncatedTable = track("meta", offset: 0, size: 4)
+  // mdat's contents start at 24: 16 bytes of ftyp, 8 of mdat's header.
+  let media = box("mdat", Data(count: 20_000)), m: UInt64 = 24
+  var truncatedTable = track("meta", offset: m, size: 4)
   truncatedTable.replaceSubrange(truncatedTable.count - 8..<truncatedTable.count - 4, with: be(9, 4))  // stco says 9 chunks
+  var newVersion = header("mvhd", version: 0)
+  newVersion[8] = 2
+  let scattered = (0..<9_000).map { (m + UInt64($0) * 2, UInt64(1)) }
   let cases: [(String, Data)] = [
     ("no moov", ftyp + box("mdat", Data(count: 16))),
     ("child past its parent", ftyp + be(16, 4) + Data("moov".utf8) + be(64, 4) + Data("udta".utf8)),
     ("size under its header", ftyp + be(4, 4) + Data("moov".utf8) + Data(count: 8)),
     ("64-bit size under its header", ftyp + be(1, 4) + Data("moov".utf8) + be(8, 8)),
     ("box past the file", ftyp + good + be(1 << 20, 4) + Data("free".utf8)),
-    ("timed track outside mdat", ftyp + box("moov", [header("mvhd", version: 0), track("meta", offset: 4, size: 4)])),
-    ("chunk count past its table", ftyp + box("mdat", Data(count: 8)) + box("moov", [truncatedTable])),
-    ("timed track in a fragmented file", ftyp + box("moov", [track("meta", offset: 0, size: 4), box("mvex")]) + box("moof")),
-    ("timed track over the picture", ftyp + box("mdat", Data(count: 8)) + box("moov", [track("vide", offset: 24, size: 4), track("meta", offset: 24, size: 4)])),
+    ("two movies", ftyp + media + good + box("moov", [track("vide", offset: m, size: 64)])),
+    ("fragmented, location in a fragment", ftyp + box("moov", [track("vide", offset: m, size: 4), box("mvex")]) + box("moof", [box("traf", [location()])]) + media),
+    ("a fragment index", ftyp + good + box("mfra")),
+    ("a fragment the movie doesn't announce", ftyp + good + box("moof", [box("traf", [location()])])),
+    ("a movie that announces fragments", ftyp + box("moov", [header("mvhd", version: 0), box("mvex")])),
     ("compressed movie", ftyp + box("moov", [box("cmov")])),
+    ("unknown header version", ftyp + box("moov", [newVersion])),
+    ("first chunk 0", ftyp + media + box("moov", [track("vide", [(m, 4)], runs: [0])])),
+    ("chunk runs out of order", ftyp + media + box("moov", [track("vide", [(m, 4)], runs: [1, 1])])),
+    ("a kept track's table it can't read", ftyp + media + box("moov", [track("vide", [(m, 4)], sizes: box("stz2", Data(count: 12)))])),
+    ("chunk count past its table", ftyp + media + box("moov", [truncatedTable])),
+    ("timed track outside mdat", ftyp + box("moov", [header("mvhd", version: 0), track("meta", offset: 4, size: 4)])),
+    ("timed track on the picture's start", ftyp + media + box("moov", [track("vide", offset: m, size: 4), track("meta", offset: m, size: 4)])),
+    ("timed track inside a picture chunk", ftyp + media + box("moov", [track("vide", offset: m, size: 1000), track("meta", offset: m + 100, size: 64)])),
+    ("overlapping timed chunks over a picture chunk", ftyp + media + box("moov", [track("meta", [(m + 100, 400), (m + 200, 50)]), track("vide", offset: m + 300, size: 10)])),
+    ("a chunk past the end of numbers", ftyp + media + box("moov", [track("meta", offset: UInt64.max - 2, size: 8, wide: true)])),
+    ("too many scattered writes", ftyp + media + box("moov", [track("meta", scattered)])),
     ("empty", Data()),
     ("only a stray header", Data([0, 0, 0])),
   ]
@@ -255,27 +284,32 @@ func clip(moovFirst: Bool) async throws {
   try require(try BabyVideoMetadata.strip(url) == 0, "a second pass found more")
 }
 
-/// One it can't edit in place (here, more metadata than it zeroes) is copied without it when `rewrite` is set.
+/// One it can't edit in place (here, more metadata than it zeroes, and a name with no extension) is copied without it,
+/// kept at the protection the original had.
 func rewritten() async throws {
-  let url = temporary("rewrite.mov")
+  let url = temporary("copy-id-Video")
   defer { discard(url) }
   try await writeClip(url, moovFirst: false)
-  let duration = try await AVURLAsset(url: url).load(.duration)
+  let duration = try await AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: "video/quicktime"]).load(.duration)
   let handle = try FileHandle(forUpdating: url)
   let end = try handle.seekToEnd()
   try handle.write(contentsOf: be(80 * 1024 * 1024, 4) + Data("uuid".utf8) + Data(place.utf8))
   try handle.truncate(atOffset: end + 80 * 1024 * 1024)
   try handle.close()
-  let held = try Data(contentsOf: url, options: .alwaysMapped).count
+  // Not this Mac's default for a new file, so only carrying the original's over can pass. The phone's is
+  // completeUntilFirstUserAuthentication (keepVideo's), where a new file gets NSFileProtectionComplete.
+  let protection = FileProtectionType.completeUnlessOpen
+  try FileManager.default.setAttributes([.protectionKey: protection], ofItemAtPath: url.path)
   do {
-    _ = try await BabyVideoMetadata.clean(url, rewrite: false, check: false)
+    _ = try BabyVideoMetadata.strip(url)
     throw TestFailure("an oversized box was zeroed in place")
   } catch is BabyVideoMetadata.Unsupported {}
-  try require(try Data(contentsOf: url, options: .alwaysMapped).count == held, "a refused file changed")
-  try require(try await BabyVideoMetadata.clean(url, rewrite: true, check: false) == 1, "the copy wasn't made")
-  let after = AVURLAsset(url: url)
+  try require(try await BabyVideoMetadata.clean(url, quickTime: true) == 1, "the copy wasn't made")
+  let after = AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: "video/quicktime"])
   try require(try await readsNoLocation(after) && !(try contains(url, place)), "the copy kept its location")
   try require(try await after.load(.duration) == duration, "the copy's duration changed")
+  try require(try FileManager.default.attributesOfItem(atPath: url.path)[.protectionKey] as? FileProtectionType == protection,
+              "the copy lost the original's protection")
   let leftovers = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path).filter { $0.hasPrefix(".clean-") }
   try require(leftovers.isEmpty, "the copy left a file behind")
 }
@@ -286,7 +320,7 @@ struct BabyVideoMetadataTests {
     try handBuilt(moovFirst: true)
     try handBuilt(moovFirst: false)
     try largeFile()
-    try malformed()
+    try refused()
     try await clip(moovFirst: true)
     try await clip(moovFirst: false)
     try await rewritten()

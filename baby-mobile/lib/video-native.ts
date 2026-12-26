@@ -18,11 +18,11 @@ interface BabyVideoNative {
   keepVideo(owner: string, source: string, name: string): Promise<string>;
   exportVideo(source: string): Promise<string | null>;
   /**
-   * Takes where and when a video was made, and the camera, out of a copy this app keeps, in place
-   * (ios/BabyVideoMetadata.swift): how many things it took out. `rewrite`: one it can't edit in place is copied without
-   * them instead, so its size can change. `check`: only counts them. Builds before it have none.
+   * Takes where and when a video was made, and the camera, out of a copy this app is about to keep
+   * (ios/BabyVideoMetadata.swift): in place, or as a copy that takes its place, so its size can change. Throws
+   * `ERR_UNCLEAN_VIDEO` when it can't; a locked phone or a full one keeps its own error. Builds before it have none.
    */
-  cleanVideo?(source: string, rewrite: boolean, check: boolean): Promise<number>;
+  cleanVideo?(source: string, mime: string): Promise<number>;
 }
 
 let bridge: BabyVideoNative | null | undefined;
@@ -35,8 +35,8 @@ export function nativeVideo() {
   } catch { return bridge = null; }
 }
 
-/** This phone takes the location out of this kind of video before it's kept or sent. */
+/** This phone takes the location out of this kind of video before it's kept. */
 export const cleansVideo = (mime: string) => (mime === "video/mp4" || mime === "video/quicktime") && !!nativeVideo()?.cleanVideo;
-export const uncleanVideo = (sent: boolean) => Error(sent
-  ? "This video’s location couldn’t be removed, so it wasn’t sent. Remove it, then add it again."
-  : "This video’s location couldn’t be removed, so it wasn’t added. Try again, or choose another video.");
+/** Coded so a share that holds one is set aside, like one too big, rather than holding up the shares behind it. */
+export const uncleanVideo = () => Object.assign(Error("This video’s location couldn’t be removed, so it wasn’t added. Try again, or choose another video."),
+  { code: "unclean_video" });

@@ -12,7 +12,7 @@ import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
-import { ApiError, type BabyApi, type Fence } from "./api";
+import type { BabyApi, Fence } from "./api";
 import { accessFence, backupState, birthDraftHidden } from "./family-access";
 import type { DeviceState, LocalFile } from "./models";
 import { storageKey } from "./vault";
@@ -41,28 +41,33 @@ export async function preserveFile(
     const mime = supportedFileMime(file.mimeType, file.name ?? file.uri);
     if (!mime)
       throw Object.assign(Error("Choose an image, PDF, audio, or video file."), { code: "unsupported_file" });
-    const size = Platform.OS === "web" ? file.size : new File(file.uri).size;
-    if (size != null && size > maxFileBytes && !file.multipartVideo)
-      throw Object.assign(Error("Choose a file smaller than 25 MB."), { code: "file_too_large" });
+    // Where a WebM video was made can't be taken out on the phone, and nothing here needs one.
+    if (mime === "video/webm" && nativeVideo()?.cleanVideo)
+      throw Object.assign(Error("Choose an MP4 or QuickTime video."), { code: "unsupported_file" });
+    let size = Platform.OS === "web" ? file.size : new File(file.uri).size;
+    const tooBig = () => Object.assign(Error("Choose a file smaller than 25 MB."), { code: "file_too_large" });
+    if (size != null && size > maxFileBytes && !file.multipartVideo) throw tooBig();
     const id = Crypto.randomUUID(),
       name = (file.name ?? "attachment").replace(/[^a-zA-Z0-9._-]/g, "_");
     if (Platform.OS === "web") return { id, uri: file.uri, name, mime_type: mime, size };
-    // A video loses where and when it was made, and the camera, as it's kept: this copy, never her library's original,
-    // and before it's on a draft, so one cut off halfway is let go with the rest that never got there. A build that
-    // can't (this code over the air on an older one) keeps it as it was.
-    const cleaning = cleansVideo(mime);
+    if (cleansVideo(mime)) {
+      file = await withoutLocation(file, mime, id + "-" + name);
+      // A video copied to take them out can change size.
+      size = new File(file.uri).size;
+      if (size > maxFileBytes && !file.multipartVideo) throw tooBig();
+    }
     const uri = await inTurn(async () => {
-      let uri = directory(owner) + id + "-" + name;
+      if (file.multipartVideo) {
+        const native = nativeVideo();
+        if (!native?.keepVideo) throw Error("Update Håfa Baby to save this video.");
+        const saved = await native.keepVideo(storageKey(owner), file.uri, id + "-" + name);
+        justMade.add(saved);
+        return saved;
+      }
+      const uri = directory(owner) + id + "-" + name;
+      await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
       try {
-        if (file.multipartVideo) {
-          const native = nativeVideo();
-          if (!native?.keepVideo) throw Error("Update Håfa Baby to save this video.");
-          uri = await native.keepVideo(storageKey(owner), file.uri, id + "-" + name);
-        } else {
-          await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
-          await (file.temporary ? FileSystem.moveAsync : FileSystem.copyAsync)({ from: file.uri, to: uri });
-        }
-        if (cleaning) await nativeVideo()!.cleanVideo!(uri, true, false).catch(() => { throw uncleanVideo(false); });
+        await (file.temporary ? FileSystem.moveAsync : FileSystem.copyAsync)({ from: file.uri, to: uri });
         justMade.add(uri);
         return uri;
       } catch (error) {
@@ -70,13 +75,33 @@ export async function preserveFile(
         throw error;
       }
     });
-    // An unusual one is copied to take them out, which can change its size.
-    return { id, uri, name, mime_type: mime, size: cleaning ? new File(uri).size : size, ...(file.multipartVideo ? { video_upload_id: id } : {}) };
+    return { id, uri, name, mime_type: mime, size, ...(file.multipartVideo ? { video_upload_id: id } : {}) };
   } catch (error) {
     // A copy made for this that isn't kept is let go too.
     await dropTemporary(file);
     throw error;
   }
+}
+/** Where a video's details are taken out, until it's kept or let go. */
+const beingCleaned = () => `${FileSystem.cacheDirectory}BabyVideoClean/`;
+/**
+ * A video loses where and when it was made, and the camera, before it's kept: only once it's done is it moved to where
+ * it counts, so one cut off halfway is never kept. It's this app's own copy, made now if it isn't one already (a share's,
+ * or a picked file's), never her library's original. Not held in turn with clearing: a long one can take a while.
+ */
+async function withoutLocation<T extends { uri: string; temporary?: boolean }>(file: T, mime: string, name: string): Promise<T> {
+  const working = file.temporary ? file : { ...file, uri: beingCleaned() + name, temporary: true };
+  try {
+    if (working !== file) {
+      await FileSystem.makeDirectoryAsync(beingCleaned(), { intermediates: true });
+      await FileSystem.copyAsync({ from: file.uri, to: working.uri });
+    }
+    await nativeVideo()!.cleanVideo!(working.uri, mime);
+  } catch (error) {
+    if (working !== file) await dropTemporary(working);
+    throw (error as { code?: string }).code === "ERR_UNCLEAN_VIDEO" ? uncleanVideo() : error;
+  }
+  return working;
 }
 /** Deletes a copy made only to be kept, such as a smaller photo, if it's still where it was made. */
 export async function dropTemporary(file: { uri: string; temporary?: boolean }) {
@@ -138,7 +163,6 @@ export async function uploadFile(api: BabyApi, file: LocalFile, generation: Fenc
     const blob = await (await fetch(file.uri)).blob();
     body.append("file", blob, file.name);
   } else {
-    await sendableVideo(api, file);
     const original = new File(file.uri);
     Object.defineProperties(original, {
       name: { value: file.name },
@@ -149,20 +173,6 @@ export async function uploadFile(api: BabyApi, file: LocalFile, generation: Fenc
     body.append("file", original);
   }
   return api.upload(body, generation, file.id);
-}
-/**
- * A video kept by a build that left its location in goes without it, edited in place. Unless an earlier try already
- * reached the API: a changed file would be refused as a different one, so the same bytes are sent again to find it.
- */
-async function sendableVideo(api: BabyApi, file: LocalFile) {
-  if (!cleansVideo(file.mime_type)) return;
-  const native = nativeVideo()!, clean = (check: boolean) => native.cleanVideo!(file.uri, false, check).catch(() => { throw uncleanVideo(true); });
-  if (!(await clean(true))) return;
-  const reached = await api.attachment(file.id).then(() => true, (error: unknown) => {
-    if (error instanceof ApiError && !error.local && error.status === 404) return false;
-    throw error;
-  });
-  if (!reached) await clean(false);
 }
 /** Bytes left on the phone, or null where it can't say. */
 export async function freeBytes(): Promise<number | null> {
@@ -184,8 +194,9 @@ export function clearFiles(owner: string, staying?: () => ReadonlySet<string>, r
   return inTurn(async () => {
     const retired = retiring?.(), keep = new Set([...(staying?.() ?? []), ...(staying ? [...justMade].filter((uri) => !retired?.has(uri)) : [])]);
     justMade.clear();
-    // Signed out or erased: any smaller photo made but never kept goes too.
+    // Signed out or erased: any smaller photo, or video being cleaned, made but never kept goes too.
     if (!staying) await FileSystem.deleteAsync(madeSmaller(), { idempotent: true }).catch(() => undefined);
+    if (!staying) await FileSystem.deleteAsync(beingCleaned(), { idempotent: true }).catch(() => undefined);
     // Signed out or erased: every voice recording on this phone went first, at sign-out's or erase's own start, while
     // this was surely her account (lib/context.tsx). This can come later, once someone else may be signed in and
     // recording: only this account's go here, any she made since included.

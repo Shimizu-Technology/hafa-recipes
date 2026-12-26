@@ -175,7 +175,7 @@ export function ShareCapture() {
           } catch (failure) {
             // Trying again can never work for these, and every share behind this one would wait. Today's card says what happened.
             const code = (failure as { code?: string }).code;
-            if (!native || !current() || (code !== "file_too_large" && code !== "unsupported_file")) throw failure;
+            if (!native || !current() || (code !== "file_too_large" && code !== "unsupported_file" && code !== "unclean_video")) throw failure;
             if (!(await blockShare(native.token, code))) throw failure;
             settle("blocked");
             sharesChanged();

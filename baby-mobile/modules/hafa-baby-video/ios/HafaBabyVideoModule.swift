@@ -11,14 +11,13 @@ struct VideoPart: Record {
 }
 
 enum BabyVideoError: LocalizedError {
-  case unreadable, exportFailed, prepareFailed, metadataFailed
+  case unreadable, exportFailed, prepareFailed
 
   var errorDescription: String? {
     switch self {
     case .unreadable: return "This video couldn’t be read. Choose it again from Photos."
     case .exportFailed: return "This video couldn’t be prepared at 1080p. Try Original quality."
     case .prepareFailed: return "This phone couldn’t prepare the next part. Check available space, then retry."
-    case .metadataFailed: return "This video’s location couldn’t be removed."
     }
   }
 }
@@ -64,14 +63,16 @@ public final class HafaBabyVideoModule: Module {
     AsyncFunction("exportVideo") { (source: URL) async throws -> String? in
       try await Self.exportVideo(source)
     }
-    // Only a copy in this app's own folders, never her library's original: lib/files.ts calls it on what it keeps.
-    AsyncFunction("cleanVideo") { (source: URL, rewrite: Bool, check: Bool) async throws -> Int in
+    // Only a copy in this app's own folders, never her library's original: lib/files.ts calls it before keeping one.
+    AsyncFunction("cleanVideo") { (source: URL, mime: String) async throws -> Int in
       let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).resolvingSymlinksInPath().path + "/"
-      guard source.isFileURL, source.resolvingSymlinksInPath().path.hasPrefix(home) else { throw BabyVideoError.unreadable }
+      guard source.isFileURL, source.resolvingSymlinksInPath().path.hasPrefix(home),
+        mime == "video/mp4" || mime == "video/quicktime" else { throw BabyVideoError.unreadable }
       do {
-        return try await BabyVideoMetadata.clean(source, rewrite: rewrite, check: check)
-      } catch {
-        throw BabyVideoError.metadataFailed
+        return try await BabyVideoMetadata.clean(source, quickTime: mime == "video/quicktime")
+      } catch is BabyVideoMetadata.Unsupported {
+        // Only this is "couldn't be cleaned": a locked phone or a full one keeps its own error.
+        throw Exception(name: "UncleanVideo", description: "This video’s location couldn’t be removed.", code: "ERR_UNCLEAN_VIDEO")
       }
     }
   }

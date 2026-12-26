@@ -334,7 +334,7 @@ it("says when a claimed share couldn't be written, and keeps it", async () => {
   expect(scope.acknowledge).not.toHaveBeenCalledWith("claimed-b");
   stop();
 });
-it.each(["file_too_large", "unsupported_file"])("sets aside a capture the app can never take (%s), and the one behind it still arrives", async (code) => {
+it.each(["file_too_large", "unsupported_file", "unclean_video"])("sets aside a capture the app can never take (%s), and the one behind it still arrives", async (code) => {
   const account = setup(); scope.block.mockClear();
   scope.pending.mockResolvedValueOnce({ ...payload("big"), files: [{ path: "file:///big.mov", fileName: "big.mov", mimeType: "video/quicktime" }] }).mockResolvedValueOnce(payload("next"));
   scope.copy.mockRejectedValueOnce(Object.assign(Error("no"), { code }));

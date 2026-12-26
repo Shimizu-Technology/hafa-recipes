@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, MovedError, type BabyApi, type Fence } from "./api";
-import { cleansVideo, nativeVideo, uncleanVideo } from "./video-native";
+import { nativeVideo } from "./video-native";
 import { supportedFileMime } from "./file-type";
 import type { Attachment, DeviceState, LocalFile } from "./models";
 import { localFiles } from "./outbox";
@@ -93,11 +93,8 @@ export async function advanceVideo(api: BabyApi, file: VideoFile, fence: Fence, 
   const allowed = () => { api.assertLease(lease); return current(); };
   const active = await native.parts(id);
   if (!allowed()) return;
-  const video = await api.videoStatus(id).catch(async (error: unknown) => {
+  const video = await api.videoStatus(id).catch((error: unknown) => {
     if (!hasStatus(error, 404) || !allowed()) throw error;
-    // None of it has gone: one kept by a build that left its location in goes without it, in place, at the same size.
-    if (!active.length && cleansVideo(file.mime_type))
-      await native.cleanVideo!(file.uri, false, false).catch(() => { throw uncleanVideo(true); });
     return start();
   });
   if (!allowed()) return;

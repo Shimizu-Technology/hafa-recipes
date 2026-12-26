@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type BabyApi } from "./api";
+import type { BabyApi } from "./api";
+import { lockedStorage } from "./models";
 import type { DeviceState } from "./models";
 
 const native = vi.hoisted(() => ({ list: vi.fn(), makeDirectory: vi.fn(), write: vi.fn(), download: vi.fn(), size: 3, copy: vi.fn(), remove: vi.fn(), move: vi.fn(), print: vi.fn(), share: vi.fn(), bytes: vi.fn(async () => new Uint8Array([65, 66, 67])), wipeAudio: vi.fn(async () => undefined) }));
@@ -375,67 +376,67 @@ describe("private native upload compatibility", () => {
 
 describe("a video's location", () => {
   const keepVideo = vi.fn(async (_owner: string, _source: string, name: string) => "file:///app/BabyQueuedVideos/owner/" + name);
+  const picked = { uri: "file:///cache/ImagePicker/picked.mov", name: "Juniper.mov", mimeType: "video/quicktime", temporary: true, multipartVideo: true };
   beforeEach(() => {
     native.size = 3;
     native.copy.mockReset(); native.move.mockReset(); native.remove.mockReset().mockResolvedValue(undefined);
     keepVideo.mockClear();
     video.module = { keepVideo, cleanVideo: vi.fn().mockResolvedValue(2), videoDirectory: (owner) => "file:///app/BabyQueuedVideos/" + owner + "/" };
-    vi.stubGlobal("FormData", class { append() {} });
   });
-  afterEach(() => { video.module = null; vi.unstubAllGlobals(); });
+  afterEach(() => { video.module = null; });
 
-  it("is taken out of the copy as it's kept, before it's anything she has, and its size read after", async () => {
+  it("is taken out before the video counts as kept, so keeping gives it its protection, and its size is read after", async () => {
     const order: string[] = [];
-    keepVideo.mockImplementationOnce(async (_owner, _source, name) => { order.push("keep"); return "file:///app/BabyQueuedVideos/owner/" + name; });
     video.module!.cleanVideo!.mockImplementationOnce(async () => { order.push("clean"); native.size = 9; return 2; });
-    const kept = await preserveFile("local-parent", { uri: "file:///cache/picked.mov", name: "Juniper.mov", mimeType: "video/quicktime", temporary: true, multipartVideo: true });
-    expect(order).toEqual(["keep", "clean"]);
-    expect(video.module!.cleanVideo).toHaveBeenCalledWith(kept.uri, true, false);
+    keepVideo.mockImplementationOnce(async (_owner, _source, name) => { order.push("keep"); return "file:///app/BabyQueuedVideos/owner/" + name; });
+    const kept = await preserveFile("local-parent", picked);
+    expect(order).toEqual(["clean", "keep"]);
+    expect(video.module!.cleanVideo).toHaveBeenCalledWith(picked.uri, "video/quicktime");
+    expect(keepVideo).toHaveBeenCalledWith(expect.any(String), picked.uri, "copy-id-Juniper.mov");
     expect(kept).toMatchObject({ size: 9, video_upload_id: kept.id });
-    // A short one kept whole, from Files or a share, is its own copy too: never the file it came from.
+  });
+
+  it("is taken out of this app's own copy of a share or a picked file, never the file it came from", async () => {
     const small = await preserveFile("local-parent", { uri: "file:///shared/clip.mp4", mimeType: "video/mp4" });
-    expect(native.copy).toHaveBeenCalledWith({ from: "file:///shared/clip.mp4", to: small.uri });
-    expect(video.module!.cleanVideo).toHaveBeenLastCalledWith(small.uri, true, false);
-    // A photo or a recording isn't a video it edits.
+    const working = "file:///cache/BabyVideoClean/copy-id-attachment";
+    expect(native.copy).toHaveBeenCalledWith({ from: "file:///shared/clip.mp4", to: working });
+    expect(video.module!.cleanVideo).toHaveBeenCalledExactlyOnceWith(working, "video/mp4");
+    expect(native.move).toHaveBeenCalledWith({ from: working, to: small.uri });
+    // A recording isn't a video it edits.
     await preserveFile("local-parent", { uri: "file:///shared/voice.m4a", mimeType: "audio/mp4" });
-    expect(video.module!.cleanVideo).toHaveBeenCalledTimes(2);
+    expect(video.module!.cleanVideo).toHaveBeenCalledOnce();
   });
 
-  it("isn't kept when it can't be taken out, and nothing is left behind", async () => {
-    video.module!.cleanVideo!.mockRejectedValue(Error("unsupported"));
-    await expect(preserveFile("local-parent", { uri: "file:///cache/picked.mov", name: "Juniper.mov", mimeType: "video/quicktime", temporary: true, multipartVideo: true }))
-      .rejects.toThrow("location couldn’t be removed, so it wasn’t added");
-    expect(native.remove).toHaveBeenCalledWith("file:///app/BabyQueuedVideos/owner/copy-id-Juniper.mov", { idempotent: true });
-    await expect(preserveFile("local-parent", { uri: "file:///shared/clip.mp4", mimeType: "video/mp4" })).rejects.toThrow("wasn’t added");
-    expect(native.remove).toHaveBeenCalledWith(expect.stringContaining("copy-id-attachment"), { idempotent: true });
+  it("isn't kept when it can't be taken out: she's told, and nothing made for it is left", async () => {
+    video.module!.cleanVideo!.mockRejectedValue(Object.assign(Error("This video’s location couldn’t be removed."), { code: "ERR_UNCLEAN_VIDEO" }));
+    await expect(preserveFile("local-parent", picked)).rejects.toMatchObject({ code: "unclean_video",
+      message: "This video’s location couldn’t be removed, so it wasn’t added. Try again, or choose another video." });
+    expect(keepVideo).not.toHaveBeenCalled();
+    expect(native.remove).toHaveBeenCalledWith(picked.uri, { idempotent: true });
+    await expect(preserveFile("local-parent", { uri: "file:///shared/clip.mp4", mimeType: "video/mp4" })).rejects.toMatchObject({ code: "unclean_video" });
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/BabyVideoClean/copy-id-attachment", { idempotent: true });
+    expect(native.move).not.toHaveBeenCalled();
   });
 
-  it("is kept as before on a build that can't take it out", async () => {
+  it("passes a locked phone's error on as it is, so it's retried quietly", async () => {
+    const locked = Error("The file couldn’t be opened. NSCocoaErrorDomain Code=257");
+    video.module!.cleanVideo!.mockRejectedValueOnce(locked);
+    await expect(preserveFile("local-parent", picked)).rejects.toBe(locked);
+    expect(lockedStorage(locked)).toBe(true);
+  });
+
+  it("checks 25 MB again once it's taken out, since a copy can grow", async () => {
+    video.module!.cleanVideo!.mockImplementationOnce(async () => { native.size = 25 * 1024 * 1024 + 1; return 1; });
+    await expect(preserveFile("local-parent", { uri: "file:///shared/clip.mp4", mimeType: "video/mp4" })).rejects.toMatchObject({ code: "file_too_large" });
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/BabyVideoClean/copy-id-attachment", { idempotent: true });
+  });
+
+  it("refuses WebM, whose location the phone can't take out, and keeps videos as before on a build that can't", async () => {
+    await expect(preserveFile("local-parent", { uri: "file:///shared/clip.webm", mimeType: "video/webm" })).rejects.toMatchObject({ code: "unsupported_file" });
     video.module = { keepVideo };
-    const kept = await preserveFile("local-parent", { uri: "file:///cache/picked.mov", name: "Juniper.mov", mimeType: "video/quicktime", temporary: true, multipartVideo: true });
+    const kept = await preserveFile("local-parent", picked);
     expect(kept).toMatchObject({ size: 3, uri: "file:///app/BabyQueuedVideos/owner/copy-id-Juniper.mov" });
-  });
-
-  it("is taken out of one an older build kept, before it's sent, unless an earlier try already reached the API", async () => {
-    const upload = vi.fn(async () => ({ id: "server-file" }));
-    const file = { id: "kept-before", uri: "file:///private/clip.mp4", name: "clip.mp4", mime_type: "video/mp4" };
-    const clean = video.module!.cleanVideo!;
-    const attachment = vi.fn().mockRejectedValueOnce(new ApiError("Attachment unavailable", 404)).mockResolvedValueOnce({ id: file.id });
-    const api = { upload, attachment } as unknown as BabyApi;
-    await uploadFile(api, file, 1);
-    expect(clean.mock.calls).toEqual([[file.uri, false, true], [file.uri, false, false]]);
-    clean.mockClear();
-    await uploadFile(api, file, 1);
-    expect(clean.mock.calls).toEqual([[file.uri, false, true]]);
-    // Nothing to take out (one this build kept): the API isn't asked.
-    clean.mockClear().mockResolvedValueOnce(0);
-    await uploadFile(api, file, 1);
-    expect(attachment).toHaveBeenCalledTimes(2);
-    expect(upload).toHaveBeenCalledTimes(3);
-    // Can't: nothing is sent.
-    clean.mockRejectedValueOnce(Error("unsupported"));
-    await expect(uploadFile(api, file, 1)).rejects.toThrow("so it wasn’t sent");
-    expect(upload).toHaveBeenCalledTimes(3);
+    await expect(preserveFile("local-parent", { uri: "file:///shared/clip.webm", mimeType: "video/webm" })).resolves.toMatchObject({ mime_type: "video/webm" });
   });
 });
 
@@ -446,10 +447,10 @@ describe("clearing what's retired", () => {
   it("takes the whole directory when nothing is staying, and of the voice recordings only this account's", async () => {
     dictation.indexList.mockClear();
     await clearFiles("owner");
-    // Signed out or erased: a smaller photo made but never kept goes too. Every voice recording on the phone went first,
+    // Signed out or erased: a smaller photo, or a video being cleaned, made but never kept goes too. Every voice recording on the phone went first,
     // at sign-out's or erase's own start, while this was surely her account (lib/context.tsx). This cleanup can come
     // later, once someone else may be signed in and recording (CodeRabbit c): it forgets only this account's.
-    expect(removed()).toEqual(new Set(["file:///cache/ImageManipulator", directory("owner")]));
+    expect(removed()).toEqual(new Set(["file:///cache/ImageManipulator", "file:///cache/BabyVideoClean/", directory("owner")]));
     expect(native.wipeAudio).not.toHaveBeenCalled();
     expect(dictation.indexClear).not.toHaveBeenCalled();
     expect(dictation.indexList).toHaveBeenCalled();
