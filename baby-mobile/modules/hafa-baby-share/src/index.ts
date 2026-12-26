@@ -35,7 +35,7 @@ export interface WaitingShare {
   shared_at: string;
   kept_until: string;
   /** Why the app can never take this one. */
-  blocked?: "file_too_large" | "unsupported_file" | "unreadable";
+  blocked?: "file_too_large" | "unsupported_file" | "unclean_video" | "unreadable";
 }
 const bridge = requireOptionalNativeModule<{
   noteSignedIn(): Promise<void>;

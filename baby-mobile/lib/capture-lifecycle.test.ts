@@ -8,7 +8,7 @@ import { keepInPersonal, noFamilyAccessMessage, notSentMessage } from "./outbox"
 const scope = vi.hoisted(() => ({
   account: null as unknown, foreground: null as null | ((state: string) => void),
   alerts: [] as { title: string; message?: string; buttons: { text: string; onPress?: () => void }[] }[],
-  params: { kind: "journal" }, native: true,
+  params: { kind: "journal" }, native: true, appState: "active",
   pending: vi.fn(), returnClaim: vi.fn(), acknowledge: vi.fn(), block: vi.fn(async (..._: unknown[]) => true), copy: vi.fn(), remove: vi.fn(),
   push: vi.fn(), dismiss: vi.fn(), reset: vi.fn(), toast: vi.fn(),
   stock: { hasShareIntent: false, shareIntent: { webUrl: "", text: "", files: [] as unknown[] } },
@@ -17,7 +17,7 @@ vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, View: "View", Image: "Image",
   Alert: { alert: (title: string, message: string, buttons = []) => scope.alerts.push({ title, message, buttons }) },
-  AppState: { addEventListener: (_: string, fn: (state: string) => void) => {
+  AppState: { get currentState() { return scope.appState; }, addEventListener: (_: string, fn: (state: string) => void) => {
     scope.foreground = fn; return { remove() { scope.foreground = null; } };
   } },
 }));
@@ -61,7 +61,7 @@ vi.mock("../components/ui", () => import("@/components/ui"));
 vi.mock("../components/delete-entry", () => ({ useDeleteEntry: () => null, screensToLeave: () => 1 }));
 import Edit from "../app/edit";
 import { ShareCapture, sharedSourceTitle } from "../components/share-capture";
-import { onClaimSettled } from "./share-session-state";
+import { onClaimSettled, sharesChanged } from "./share-session-state";
 let renderer: ReactTestRenderer | undefined;
 function held<T>() { let release!: (value: T) => void; const promise = new Promise<T>((resolve) => { release = resolve; }); return { promise, release }; }
 function setup() {
@@ -97,7 +97,7 @@ const composer = () => renderer!.root.findAll((node) => String(node.type) === "J
 const payload = (token = "capture-A", files: unknown[] = []) => ({ token, capture_id: token, record_id: token,
   scope: "disposable-local-parent:1", occurred_at: "2026-10-21T07:50:00.123Z", url: "https://example.test/advice", text: "Saved tip", files });
 beforeEach(() => {
-  vi.useFakeTimers(); vi.clearAllMocks(); scope.alerts = []; scope.native = true;
+  vi.useFakeTimers(); vi.clearAllMocks(); scope.alerts = []; scope.native = true; scope.appState = "active";
   scope.stock = { hasShareIntent: false, shareIntent: { webUrl: "", text: "", files: [] } };
   scope.pending.mockResolvedValue(null); scope.acknowledge.mockReturnValue(true); scope.remove.mockResolvedValue(undefined);
   scope.copy.mockImplementation(async (_owner, file) => ({ id: file.uri, uri: "file:///private/" + file.name,
@@ -334,7 +334,7 @@ it("says when a claimed share couldn't be written, and keeps it", async () => {
   expect(scope.acknowledge).not.toHaveBeenCalledWith("claimed-b");
   stop();
 });
-it.each(["file_too_large", "unsupported_file"])("sets aside a capture the app can never take (%s), and the one behind it still arrives", async (code) => {
+it.each(["file_too_large", "unsupported_file", "unclean_video"])("sets aside a capture the app can never take (%s), and the one behind it still arrives", async (code) => {
   const account = setup(); scope.block.mockClear();
   scope.pending.mockResolvedValueOnce({ ...payload("big"), files: [{ path: "file:///big.mov", fileName: "big.mov", mimeType: "video/quicktime" }] }).mockResolvedValueOnce(payload("next"));
   scope.copy.mockRejectedValueOnce(Object.assign(Error("no"), { code }));
@@ -342,6 +342,62 @@ it.each(["file_too_large", "unsupported_file"])("sets aside a capture the app ca
   expect(scope.block).toHaveBeenCalledExactlyOnceWith("big", code);
   expect(account.state.outbox.map(m => m.id)).toEqual(["share-save:next"]);
   expect(scope.alerts).toEqual([]);
+});
+it.each([["ERR_FILE_NOT_READABLE", "background"], ["ERR_VIDEO_INTERRUPTED", "inactive"]])("says nothing when a shared video stops because she locked the phone or left (%s), and adds it when she's back", async (code, state) => {
+  const account = setup(), settled: string[] = [], stop = onClaimSettled((token, outcome) => settled.push(`${token}:${outcome}`));
+  const video = { ...payload("clip"), scope: "disposable-local-parent:1:personal", claimed: true, files: [{ path: "file:///a.mov", fileName: "a.mov", mimeType: "video/quicktime" }] };
+  scope.appState = state; scope.pending.mockResolvedValueOnce(video);
+  scope.copy.mockRejectedValueOnce(Object.assign(Error("stopped"), { code }));
+  await mount(ShareCapture);
+  expect(scope.alerts).toEqual([]);
+  expect(settled).toEqual([]);
+  expect(scope.block).not.toHaveBeenCalled();
+  expect(scope.acknowledge).not.toHaveBeenCalled();
+  scope.appState = "active"; scope.pending.mockResolvedValueOnce(video).mockResolvedValue(null);
+  await act(async () => { scope.foreground?.("active"); });
+  expect(account.state.outbox.map(m => m.id)).toEqual(["share-save:clip"]);
+  expect(settled).toEqual(["clip:saved"]);
+  stop();
+});
+it("goes again quietly when she's already back by the time the video says it was cut short", async () => {
+  const account = setup(), { promise, release } = held<void>();
+  const video = { ...payload("clip"), files: [{ path: "file:///a.mov", fileName: "a.mov", mimeType: "video/quicktime" }] };
+  scope.pending.mockResolvedValueOnce(video);
+  scope.copy.mockImplementationOnce(async () => { await promise; throw Object.assign(Error("stopped"), { code: "ERR_VIDEO_INTERRUPTED" }); });
+  await mount(ShareCapture);
+  await act(async () => { scope.foreground?.("active"); });
+  scope.pending.mockResolvedValueOnce(video).mockResolvedValue(null);
+  await act(async () => { release(); await vi.advanceTimersByTimeAsync(10); });
+  expect(scope.alerts).toEqual([]);
+  expect(account.state.outbox.map(m => m.id)).toEqual(["share-save:clip"]);
+});
+it("doesn't look again behind the lock when another look was asked for before the phone locked", async () => {
+  const account = setup(), { promise, release } = held<void>();
+  const video = { ...payload("clip"), files: [{ path: "file:///a.mov", fileName: "a.mov", mimeType: "video/quicktime" }] };
+  scope.pending.mockResolvedValueOnce(video);
+  scope.copy.mockImplementationOnce(async () => { await promise; throw Object.assign(Error("stopped"), { code: "ERR_FILE_NOT_READABLE" }); });
+  await mount(ShareCapture);
+  await act(async () => { sharesChanged(); });
+  scope.appState = "background";
+  // Behind the lock, the native module says only this.
+  scope.pending.mockRejectedValue(Error("Your shared source needs another attempt."));
+  await act(async () => { release(); await vi.advanceTimersByTimeAsync(1000); });
+  expect(scope.pending).toHaveBeenCalledTimes(1);
+  expect(scope.alerts).toEqual([]);
+  scope.appState = "active"; scope.pending.mockResolvedValue(null).mockResolvedValueOnce(video);
+  await act(async () => { scope.foreground?.("active"); });
+  expect(account.state.outbox.map(m => m.id)).toEqual(["share-save:clip"]);
+});
+it("says a share waits for room when the phone is full, and still says so while the app is open and a file can't be read", async () => {
+  setup(); const files = [{ path: "file:///a.mov", fileName: "a.mov", mimeType: "video/quicktime" }];
+  scope.pending.mockResolvedValueOnce({ ...payload("clip"), files });
+  scope.copy.mockRejectedValueOnce(Object.assign(Error("full"), { code: "ERR_VIDEO_DISK_FULL" }));
+  await mount(ShareCapture);
+  scope.pending.mockResolvedValueOnce({ ...payload("clip"), files });
+  scope.copy.mockRejectedValueOnce(Object.assign(Error("locked"), { code: "ERR_FILE_NOT_READABLE" }));
+  await act(async () => { scope.foreground?.("active"); });
+  expect(scope.alerts.map(a => a.message)).toEqual(["Your phone is almost out of space. Free up some room, then open the app again.",
+    "Håfa Baby couldn’t finish saving it. Open the app again to try again."]);
 });
 it("lets go of a capture with nothing in it, so the one behind still arrives", async () => {
   const account = setup();

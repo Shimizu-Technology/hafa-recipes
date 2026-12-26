@@ -25,9 +25,14 @@ enum BabyVideoError: LocalizedError {
 public final class HafaBabyVideoModule: Module {
   private static let queued = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("BabyQueuedVideos", isDirectory: true)
+  /// Where a video's details are taken out (lib/files.ts copies there too).
+  private static let cleaning = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("BabyVideoClean", isDirectory: true)
 
   public func definition() -> ModuleDefinition {
     Name("HafaBabyVideo")
+    // As the app opens, before JavaScript can call cleanVideo: a copy a closed app left there may still have its location.
+    OnCreate { BabyVideoMetadata.sweep(Self.cleaning) }
 
     AsyncFunction("parts") { (id: String) async -> [[String: Int]] in
       await BabyVideoSession.shared.parts(id)
@@ -62,6 +67,26 @@ public final class HafaBabyVideoModule: Module {
     }
     AsyncFunction("exportVideo") { (source: URL) async throws -> String? in
       try await Self.exportVideo(source)
+    }
+    // Only a copy in this app's own folders, never her library's original: lib/files.ts calls it before keeping one.
+    // Each way it can stop has its own code, so the app knows it in any language. What she reads is lib/video-native.ts
+    // `cleaningError`: Expo hands the app this description with its own debug text around it.
+    AsyncFunction("cleanVideo") { (source: URL, mime: String) async throws -> Int in
+      let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).resolvingSymlinksInPath().path + "/"
+      guard source.isFileURL, source.resolvingSymlinksInPath().path.hasPrefix(home),
+        mime == "video/mp4" || mime == "video/quicktime" else { throw BabyVideoError.unreadable }
+      do {
+        return try await BabyVideoMetadata.clean(source, quickTime: mime == "video/quicktime", folder: Self.cleaning)
+      } catch is BabyVideoMetadata.Unsupported {
+        throw Exception(name: "UncleanVideo", description: "This video’s location couldn’t be removed.", code: "ERR_UNCLEAN_VIDEO")
+      } catch BabyVideoMetadata.Stopped.locked {
+        // lib/models.ts `lockedFileAccess` knows this code, so a share waits for the phone to be unlocked.
+        throw Exception(name: "VideoLocked", description: "Your phone is locked, so this video couldn’t be read. Unlock it and try again.", code: "ERR_FILE_NOT_READABLE")
+      } catch BabyVideoMetadata.Stopped.full {
+        throw Exception(name: "VideoDiskFull", description: "Your phone is almost out of space. Free up some room, then add the video again.", code: "ERR_VIDEO_DISK_FULL")
+      } catch BabyVideoMetadata.Stopped.interrupted {
+        throw Exception(name: "VideoInterrupted", description: "Preparing this video was interrupted. Try again.", code: "ERR_VIDEO_INTERRUPTED")
+      }
     }
   }
 
@@ -110,6 +135,9 @@ public final class HafaBabyVideoModule: Module {
     let target = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
     exporter.outputURL = target
     exporter.outputFileType = .mp4
+    // Without where and when it was made, or the camera. lib/files.ts takes what's left out as it keeps the result.
+    exporter.metadata = []
+    exporter.metadataItemFilter = .forSharing()
     exporter.shouldOptimizeForNetworkUse = true
     await exporter.export()
     guard exporter.status == .completed else {

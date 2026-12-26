@@ -63,7 +63,7 @@ final class BabyShareStore {
     var expiryNoticed: Date? = nil
     // Someone signed in and said this no-owner capture was theirs. It keeps its share time, and never counts as permission for AI.
     var claimed: Bool? = nil
-    // The app can never take this one: `file_too_large`, `unsupported_file` or `unreadable`. It stays until removed, behind nothing and in front of nothing.
+    // The app can never take this one: `file_too_large`, `unsupported_file`, `unclean_video` or `unreadable`. It stays until removed, behind nothing and in front of nothing.
     var blocked: String? = nil
     // A lapsed login retains this owner tag, but only for the original 30-day window.
     var lapsed: Bool? = nil
@@ -440,7 +440,7 @@ final class BabyShareStore {
   // A capture of this account's that can never be delivered, set aside so it can't hold up the ones behind it.
   func block(_ token: String, reason: String) throws -> Bool {
     try locked {
-      guard ["file_too_large", "unsupported_file", "unreadable"].contains(reason), let id = token.split(separator: ":").first.map(String.init),
+      guard ["file_too_large", "unsupported_file", "unclean_video", "unreadable"].contains(reason), let id = token.split(separator: ":").first.map(String.init),
         UUID(uuidString: id) != nil, var value = try? manifest(id), value.token == token, value.scope != nil,
         value.epoch == (try epoch()), Self.sameOwner(value.scope, scope()) else { return false }
       value.blocked = reason

@@ -5,7 +5,7 @@ import { useShareIntentContext } from "expo-share-intent";
 import { useBaby } from "@/lib/context";
 import { preserveFile, removeLocal } from "@/lib/files";
 import { addMutation } from "@/lib/outbox";
-import type { LocalFile, Mutation, Profile } from "@/lib/models";
+import { lockedStorage, type LocalFile, type Mutation, type Profile } from "@/lib/models";
 import { stockShareScope } from "../lib/stock-share-scope";
 import { captureBelongs, captureDestination, captureGeneration, captureStale, shareDestination, shareOwner } from "../lib/share-scope";
 import { holdsSpace } from "../lib/family-access";
@@ -175,7 +175,7 @@ export function ShareCapture() {
           } catch (failure) {
             // Trying again can never work for these, and every share behind this one would wait. Today's card says what happened.
             const code = (failure as { code?: string }).code;
-            if (!native || !current() || (code !== "file_too_large" && code !== "unsupported_file")) throw failure;
+            if (!native || !current() || (code !== "file_too_large" && code !== "unsupported_file" && code !== "unclean_video")) throw failure;
             if (!(await blockShare(native.token, code))) throw failure;
             settle("blocked");
             sharesChanged();
@@ -189,9 +189,17 @@ export function ShareCapture() {
       } catch (failure) {
         // The first bootstrap ending a lease mid-write isn't a failure to tell her about: it goes again as soon as this one's done.
         if (failure instanceof ApiError && failure.local) { retry = true; return; }
+        // The phone locked, or she left while a video was being prepared: it goes again by itself when she's back.
+        const code = (failure as { code?: string }).code;
+        if ((AppState.currentState !== "active" || again) && (lockedStorage(failure) || code === "ERR_VIDEO_INTERRUPTED")) {
+          // A look asked for before she left would only meet the same lock: coming back starts one.
+          if (AppState.currentState !== "active") again = false;
+          return;
+        }
         settle("failed");
-        if (alive) Alert.alert("Your share is still on this phone",
-          "Håfa Baby couldn’t finish saving it. Open the app again to try again.");
+        if (alive) Alert.alert("Your share is still on this phone", code === "ERR_VIDEO_DISK_FULL"
+          ? "Your phone is almost out of space. Free up some room, then open the app again."
+          : "Håfa Baby couldn’t finish saving it. Open the app again to try again.");
       } finally {
         running = false;
         if ((retry || again) && alive) setTimeout(() => void drain(), retry ? 500 : 0);

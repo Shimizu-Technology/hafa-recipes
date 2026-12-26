@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BabyApi } from "./api";
+import { lockedStorage, messageFor } from "./models";
 import type { DeviceState } from "./models";
 
 const native = vi.hoisted(() => ({ list: vi.fn(), makeDirectory: vi.fn(), write: vi.fn(), download: vi.fn(), size: 3, copy: vi.fn(), remove: vi.fn(), move: vi.fn(), print: vi.fn(), share: vi.fn(), bytes: vi.fn(async () => new Uint8Array([65, 66, 67])), wipeAudio: vi.fn(async () => undefined) }));
@@ -41,6 +42,13 @@ vi.mock("expo-image-manipulator", () => ({
   } },
 }));
 vi.mock("expo-print", () => ({ printToFileAsync: native.print }));
+// No video module unless a test gives one, as on Android, the web and builds without it.
+const video = vi.hoisted(() => ({ module: null as null | { keepVideo?: ReturnType<typeof vi.fn>; cleanVideo?: ReturnType<typeof vi.fn>; videoDirectory?: (owner: string) => string } }));
+vi.mock("./video-native", async (original) => {
+  const real = await original<typeof import("./video-native")>();
+  return { ...real, nativeVideo: () => video.module,
+    cleansVideo: (mime: string) => (mime === "video/mp4" || mime === "video/quicktime") && !!video.module?.cleanVideo };
+});
 import { readdirSync, readFileSync } from "node:fs";
 import { clearFiles, directory, wipeDictation, dropTemporary, exportDeviceBackup, exportFile, exportOnePagePdf, fileDigest, fitOnePagePdf, openAttachment, preserveFile, sendablePhoto, shareOnePagePdf, uploadFile } from "./files";
 
@@ -366,6 +374,84 @@ describe("private native upload compatibility", () => {
   });
 });
 
+describe("a video's location", () => {
+  const keepVideo = vi.fn(async (_owner: string, _source: string, name: string) => "file:///app/BabyQueuedVideos/owner/" + name);
+  const picked = { uri: "file:///cache/ImagePicker/picked.mov", name: "Juniper.mov", mimeType: "video/quicktime", temporary: true, multipartVideo: true };
+  beforeEach(() => {
+    native.size = 3;
+    native.copy.mockReset(); native.move.mockReset(); native.remove.mockReset().mockResolvedValue(undefined);
+    keepVideo.mockClear();
+    video.module = { keepVideo, cleanVideo: vi.fn().mockResolvedValue(2), videoDirectory: (owner) => "file:///app/BabyQueuedVideos/" + owner + "/" };
+  });
+  afterEach(() => { video.module = null; });
+
+  it("is taken out before the video counts as kept, so keeping gives it its protection, and its size is read after", async () => {
+    const order: string[] = [];
+    video.module!.cleanVideo!.mockImplementationOnce(async () => { order.push("clean"); native.size = 9; return 2; });
+    keepVideo.mockImplementationOnce(async (_owner, _source, name) => { order.push("keep"); return "file:///app/BabyQueuedVideos/owner/" + name; });
+    const kept = await preserveFile("local-parent", picked);
+    expect(order).toEqual(["clean", "keep"]);
+    expect(video.module!.cleanVideo).toHaveBeenCalledWith(picked.uri, "video/quicktime");
+    expect(keepVideo).toHaveBeenCalledWith(expect.any(String), picked.uri, "copy-id-Juniper.mov");
+    expect(kept).toMatchObject({ size: 9, video_upload_id: kept.id });
+  });
+
+  it("is taken out of this app's own copy of a share or a picked file, never the file it came from", async () => {
+    const small = await preserveFile("local-parent", { uri: "file:///shared/clip.mp4", mimeType: "video/mp4" });
+    const working = "file:///cache/BabyVideoClean/copy-id-attachment";
+    expect(native.copy).toHaveBeenCalledWith({ from: "file:///shared/clip.mp4", to: working });
+    expect(video.module!.cleanVideo).toHaveBeenCalledExactlyOnceWith(working, "video/mp4");
+    expect(native.move).toHaveBeenCalledWith({ from: working, to: small.uri });
+    // A recording isn't a video it edits.
+    await preserveFile("local-parent", { uri: "file:///shared/voice.m4a", mimeType: "audio/mp4" });
+    expect(video.module!.cleanVideo).toHaveBeenCalledOnce();
+  });
+
+  it("isn't kept when it can't be taken out: she's told, and nothing made for it is left", async () => {
+    video.module!.cleanVideo!.mockRejectedValue(Object.assign(Error("This video’s location couldn’t be removed."), { code: "ERR_UNCLEAN_VIDEO" }));
+    await expect(preserveFile("local-parent", picked)).rejects.toMatchObject({ code: "unclean_video",
+      message: "This video’s location couldn’t be removed, so it wasn’t added. Try again, or choose another video." });
+    expect(keepVideo).not.toHaveBeenCalled();
+    expect(native.remove).toHaveBeenCalledWith(picked.uri, { idempotent: true });
+    await expect(preserveFile("local-parent", { uri: "file:///shared/clip.mp4", mimeType: "video/mp4" })).rejects.toMatchObject({ code: "unclean_video" });
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/BabyVideoClean/copy-id-attachment", { idempotent: true });
+    expect(native.move).not.toHaveBeenCalled();
+  });
+
+  it("passes a locked phone, a full one, or one cut short on with its own code, so it's never called unclean", async () => {
+    // As Expo hands them over: coded, so no phone language changes what they mean, with its own debug text for a message.
+    const native = (code: string, name: string) => Object.assign(Error("FunctionCallException: Calling the 'cleanVideo' function has failed (at ExpoModulesCore/ConcurrentFunctionDefinition.swift:88)\n"
+      + `→ Caused by: ${name}: Some description. (at HafaBabyVideo/HafaBabyVideoModule.swift:85)`), { code });
+    const said: Error[] = [];
+    for (const error of [native("ERR_FILE_NOT_READABLE", "VideoLocked"), native("ERR_VIDEO_DISK_FULL", "VideoDiskFull"), native("ERR_VIDEO_INTERRUPTED", "VideoInterrupted"), native("ERR_SOMETHING", "Else")]) {
+      video.module!.cleanVideo!.mockRejectedValueOnce(error);
+      const told = await preserveFile("local-parent", picked).then(() => { throw Error("kept"); }, (failure: Error) => failure);
+      expect(told).toMatchObject({ code: error.code, cause: error });
+      said.push(told);
+    }
+    expect(said.map(messageFor)).toEqual(["Your phone is locked, so this video couldn’t be read. Unlock it and try again.",
+      "Your phone is almost out of space. Free up some room, then add the video again.", "Preparing this video was interrupted. Try again.",
+      "This video couldn’t be prepared, so it wasn’t added. Try again, or choose another video."]);
+    // A locked phone's waits quietly for it to be unlocked; a full one says what happened.
+    expect(said.map(error => lockedStorage(error))).toEqual([true, false, false, false]);
+    expect(keepVideo).not.toHaveBeenCalled();
+  });
+
+  it("checks 25 MB again once it's taken out, since a copy can grow", async () => {
+    video.module!.cleanVideo!.mockImplementationOnce(async () => { native.size = 25 * 1024 * 1024 + 1; return 1; });
+    await expect(preserveFile("local-parent", { uri: "file:///shared/clip.mp4", mimeType: "video/mp4" })).rejects.toMatchObject({ code: "file_too_large" });
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/BabyVideoClean/copy-id-attachment", { idempotent: true });
+  });
+
+  it("refuses WebM, whose location the phone can't take out, and keeps videos as before on a build that can't", async () => {
+    await expect(preserveFile("local-parent", { uri: "file:///shared/clip.webm", mimeType: "video/webm" })).rejects.toMatchObject({ code: "unsupported_file" });
+    video.module = { keepVideo };
+    const kept = await preserveFile("local-parent", picked);
+    expect(kept).toMatchObject({ size: 3, uri: "file:///app/BabyQueuedVideos/owner/copy-id-Juniper.mov" });
+    await expect(preserveFile("local-parent", { uri: "file:///shared/clip.webm", mimeType: "video/webm" })).resolves.toMatchObject({ mime_type: "video/webm" });
+  });
+});
+
 describe("clearing what's retired", () => {
   beforeEach(() => { native.remove.mockReset().mockResolvedValue(undefined); native.list.mockReset(); });
   const removed = () => new Set(native.remove.mock.calls.map(([uri]) => uri));
@@ -373,10 +459,10 @@ describe("clearing what's retired", () => {
   it("takes the whole directory when nothing is staying, and of the voice recordings only this account's", async () => {
     dictation.indexList.mockClear();
     await clearFiles("owner");
-    // Signed out or erased: a smaller photo made but never kept goes too. Every voice recording on the phone went first,
+    // Signed out or erased: a smaller photo, or a video being cleaned, made but never kept goes too. Every voice recording on the phone went first,
     // at sign-out's or erase's own start, while this was surely her account (lib/context.tsx). This cleanup can come
     // later, once someone else may be signed in and recording (CodeRabbit c): it forgets only this account's.
-    expect(removed()).toEqual(new Set(["file:///cache/ImageManipulator", directory("owner")]));
+    expect(removed()).toEqual(new Set(["file:///cache/ImageManipulator", "file:///cache/BabyVideoClean/", directory("owner")]));
     expect(native.wipeAudio).not.toHaveBeenCalled();
     expect(dictation.indexClear).not.toHaveBeenCalled();
     expect(dictation.indexList).toHaveBeenCalled();
