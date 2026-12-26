@@ -78,6 +78,44 @@ describe("the list", () => {
   });
 });
 
+describe("a baby born early", () => {
+  // Six months old on the family's Mar 10, born at 28 weeks: four months from the due date.
+  const early = { id: "kid", name: "Juniper", birth_date: "2026-09-05", due_date: null, details: { weeks_at_birth: 28 } } as unknown as Child;
+  const ageChips = () => renderer!.root.findAllByType("FilterChips" as never).find((node) => node.props.label === "Age")!;
+  it("opens at the age from the due date, says so once, and links AAP", async () => {
+    m.child = early;
+    await mount();
+    expect(ageChips().props.value).toBe("4mo");
+    expect(words()).toContain("Juniper was born early, so this list opens at the age counted from the due date.");
+    expect(renderer!.root.findAll((n) => String(n.type) === "MedicalSource").map((n) => n.props.url))
+      .toContain("https://www.healthychildren.org/English/ages-stages/baby/preemie/Pages/Corrected-Age-For-Preemies.aspx");
+    expect(words()).not.toContain("These lists count age from birth");
+    expect(words()).not.toContain("Born early? Add weeks at birth");
+  });
+  it("opens at the birth age for a baby born at term, with no line about it", async () => {
+    m.child = { ...early, details: { weeks_at_birth: 37 } };
+    await mount();
+    expect(ageChips().props.value).toBe("6mo");
+    expect(words()).not.toContain("was born early");
+    expect(words()).not.toContain("Born early? Add weeks at birth");
+  });
+  it("doesn't ask before the birth", async () => {
+    m.child = { ...early, birth_date: null, due_date: "2027-06-01", details: {} };
+    await mount();
+    expect(words()).not.toContain("Born early? Add weeks at birth");
+  });
+  it("asks a parent with no weeks saved, and opens Edit details at them; never a caregiver", async () => {
+    await mount();
+    await act(async () => button("Born early? Add weeks at birth").props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "kid", edit: "1", field: "weeks" } });
+    await act(async () => renderer!.unmount());
+    m.child = { ...born, space_id: "fam" };
+    m.spaces = [{ id: "fam", kind: "family", role: "caregiver", generation: 1 }];
+    await mount();
+    expect(words()).not.toContain("Born early? Add weeks at birth");
+  });
+});
+
 describe("Firsts & memories for an older child", () => {
   it("opens on the selected child's saved milestones in date order, with their age at each one", async () => {
     m.others = [juniper];
@@ -169,7 +207,7 @@ describe("checking one off", () => {
     expect(after.findIndex((one) => one[1] === second.text)).toBe(before.findIndex((one) => one[1] === second.text));
     expect(row(first.text).findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toEqual([first.text, "February 20, 2027"]);
     expect(sheet().props.visible).toBe(false);
-    expect(renderer!.root.findAll((n) => ["DateTimePicker", "Modal", "Button"].includes(String(n.type)) && n.props.title !== "Add a first")).toEqual([]);
+    expect(renderer!.root.findAll((n) => ["DateTimePicker", "Modal", "Button"].includes(String(n.type)) && !["Add a first", "Born early? Add weeks at birth"].includes(n.props.title))).toEqual([]);
   });
   it("reads as checked to VoiceOver with its date, and a second tap opens its choices over the page", async () => {
     m.rows = [saved()];

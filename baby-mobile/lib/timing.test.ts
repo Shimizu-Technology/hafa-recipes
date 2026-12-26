@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { optimisticRecord, type BabyRecord, type Child, type Relevance } from "./models";
 import {
-  babyAgeCard, babyAgeWeeks, byStart, careChild, careLogsStarted, dueLine, matchesTiming, pregnancyProgress, profileToday, relevanceFromForm, timingChild, timingContext, timingForm,
+  ageLine, babyAgeCard, babyAgeWeeks, bornEarlyLine, byStart, careChild, developmentDate, careLogsStarted, dueLine, matchesTiming, pregnancyProgress, profileToday, relevanceFromForm, timingChild, timingContext, timingForm,
   timingLabel, tipTopic, todayStage,
 } from "./timing";
-import { glanceChild } from "./care-glance";
+import { babyAge, glanceChild } from "./care-glance";
 
 const today = new Date(2026, 10, 1, 9, 30);
 const tip = (id: string, relevance?: Relevance | null, extra = {}): BabyRecord => optimisticRecord({
@@ -179,5 +179,83 @@ describe("babyAgeCard", () => {
     expect(babyAgeCard("2026-12-10", at(2029, 1, 10))).toBeNull();
     expect(babyAgeCard("2026-12-10", at(2026, 12, 9))).toBeNull();
     expect(babyAgeCard("", at(2026, 12, 9))).toBeNull();
+  });
+});
+
+describe("a baby born early", () => {
+  const at = (key: string) => new Date(`${key}T09:30:00`);
+  const baby = (weeks?: number | null, due: string | null = null, birth = "2026-11-01") =>
+    ({ birth_date: birth, due_date: due, details: weeks === undefined ? {} : { weeks_at_birth: weeks } });
+  it("counts from the day she'd have been 40 weeks, under 37 whole weeks only", () => {
+    expect(developmentDate(baby(34), at("2026-12-26"))).toBe("2026-12-13");
+    expect(developmentDate(baby(36), at("2026-12-26"))).toBe("2026-11-29");
+    expect(developmentDate(baby(37), at("2026-12-26"))).toBeNull();
+    expect(developmentDate(baby(22), at("2026-12-26"))).toBe("2027-03-07");
+  });
+  it("uses the due date to the day when that's all there is: 36 weeks 6 days counts, 37 weeks doesn't", () => {
+    expect(developmentDate(baby(undefined, "2026-11-23"), at("2026-12-26"))).toBe("2026-11-23");
+    expect(developmentDate(baby(undefined, "2026-11-22"), at("2026-12-26"))).toBeNull();
+    // Weeks decide, so 37 weeks stays term whatever the due date says.
+    expect(developmentDate(baby(37, "2026-11-23"), at("2026-12-26"))).toBeNull();
+  });
+  it("takes the saved due date's day when it agrees with the weeks, and counts from birth when they disagree", () => {
+    expect(developmentDate(baby(34, "2026-12-15"), at("2026-12-26"))).toBe("2026-12-15");
+    expect(developmentDate(baby(34, "2026-11-05"), at("2026-12-26"))).toBeNull();
+    expect(developmentDate(baby(34, "2026-10-20"), at("2026-12-26"))).toBeNull(); // Due before the birth.
+    expect(developmentDate(baby(undefined, "2026-10-20"), at("2026-12-26"))).toBeNull();
+  });
+  it("holds the due date to the same limits as the weeks, and says how early by the date it shows", () => {
+    expect(developmentDate(baby(22, "2027-03-21"), at("2026-12-26"))).toBeNull(); // 20 weeks by the due date.
+    expect(developmentDate(baby(36, "2026-11-15"), at("2026-11-02"))).toBeNull(); // 38 weeks by the due date.
+    expect(ageLine(baby(34, "2026-11-29"), at("2026-11-02"))).toBe("1 day old · born 4 weeks early · due Nov 29");
+    expect(ageLine(baby(undefined, "2026-11-23"), at("2026-11-02"))).toBe("1 day old · born 3 weeks early · due Nov 23");
+  });
+  it("leaves out what can't be right or isn't there", () => {
+    for (const child of [baby(21), baby(45), baby(33.5), baby(null), baby(undefined), baby(undefined, "2027-03-08"),
+      { ...baby(34), birth_date: null }, { ...baby(34), birth_date: "2027-01-02" }, null])
+      expect(developmentDate(child, at("2026-12-26"))).toBeNull();
+  });
+  it("reads as the age from the due date, and before that day as how early with the due date", () => {
+    expect(ageLine(baby(34), at("2026-12-01"))).toBe("4 weeks old · born 6 weeks early · due Dec 13");
+    expect(ageLine(baby(34), at("2026-12-13"))).toBe("6 weeks old · due date today");
+    expect(ageLine(baby(34), at("2026-12-14"))).toBe("6 weeks old · 1 day from due date");
+    expect(ageLine(baby(34), at("2027-01-24"))).toBe("2 months old · 6 weeks from due date");
+    expect(ageLine(baby(34), at("2027-06-01"))).toBe("7 months old · 5 months from due date");
+  });
+  it("stops on the second birthday, as the age under their name turns to years", () => {
+    expect(bornEarlyLine(baby(30, null, "2025-01-10"), at("2027-01-09"))).toBe("21 months from due date");
+    expect(bornEarlyLine(baby(30, null, "2025-01-10"), at("2027-01-10"))).toBe("");
+    expect(ageLine(baby(30, null, "2025-01-10"), at("2027-01-10"))).toBe("2 years old");
+    expect(developmentDate(baby(30, null, "2024-02-29"), at("2026-02-28"))).toBe("2024-05-09");
+    expect(developmentDate(baby(30, null, "2024-02-29"), at("2026-03-01"))).toBeNull();
+  });
+  it("counts from the calendar day for a birth on the 31st, over a short month's end", () => {
+    const end = baby(36, null, "2026-01-31");
+    expect(developmentDate(end, at("2026-02-01"))).toBe("2026-02-28");
+    expect(bornEarlyLine(end, at("2026-04-28"))).toBe("8 weeks from due date");
+    expect(bornEarlyLine(end, at("2026-05-28"))).toBe("3 months from due date");
+  });
+  it("keeps calendar days over a clock change, on the family's day", () => {
+    const zone = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      const early = baby(30, null, "2026-02-20");
+      expect(developmentDate(early, new Date(2026, 3, 30, 23, 30))).toBe("2026-05-01");
+      expect(bornEarlyLine(early, new Date(2026, 4, 1, 0, 30))).toBe("due date today");
+      // Already May 1 in Guam while it's still April 30 in New York.
+      const guam = profileToday(new Date("2026-04-30T15:30:00Z"), "Pacific/Guam");
+      expect(bornEarlyLine(early, new Date("2026-04-30T15:30:00Z"))).toBe("born 10 weeks early · due May 1");
+      expect(bornEarlyLine(early, guam)).toBe("due date today");
+    } finally { process.env.TZ = zone; }
+  });
+  it("is each twin's own", () => {
+    const first = { ...baby(32), name: "Juniper" }, second = { ...baby(null), name: "Twin" };
+    expect(ageLine(first, at("2027-01-01"))).toBe("2 months old · 5 days from due date");
+    expect(ageLine(second, at("2027-01-01"))).toBe("2 months old");
+  });
+  it("changes nothing for a baby born at term", () => {
+    for (const child of [baby(39), baby(37, "2026-11-10"), baby(undefined, "2026-11-05"), baby(undefined)])
+      for (const day of ["2026-11-01", "2026-12-26", "2027-08-01"])
+        expect(ageLine(child, at(day))).toBe(babyAge(child, at(day)));
   });
 });

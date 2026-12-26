@@ -15,9 +15,13 @@ export const milestones = cdc;
 export type MilestoneAge = (typeof cdc.ages)[number];
 export type Milestone = MilestoneAge["domains"][number]["items"][number];
 
-/** The first list at or after this child's completed months, or the last one once they're past it. */
-export function openingAge(birthDate: string | null | undefined, today: Date, ages: readonly MilestoneAge[] = cdc.ages) {
-  const [year, month, date] = (birthDate ?? "").split("-").map(Number);
+/**
+ * The first list at or after this child's completed months, or the last one once they're past it. `countFrom` is the birth
+ * date, or for a baby born early the day they'd have been 40 weeks (`developmentDate`), as AAP counts development. Only the
+ * list it opens at moves: the dates she saves, `pastCdcLists`, visits and growth keep to the birth date.
+ */
+export function openingAge(countFrom: string | null | undefined, today: Date, ages: readonly MilestoneAge[] = cdc.ages) {
+  const [year, month, date] = (countFrom ?? "").split("-").map(Number);
   if (!year || !month || !date) return ages[0];
   const months = (today.getFullYear() - year) * 12 + today.getMonth() + 1 - month - (today.getDate() < date ? 1 : 0);
   return ages.find((age) => age.months >= months) ?? ages[ages.length - 1];
