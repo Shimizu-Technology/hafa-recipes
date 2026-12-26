@@ -143,7 +143,9 @@ enum BabyShareSheetState: Equatable {
   // Asked before a file is copied. What can't be delivered must never get into the queue. The 25 MB is lib/files.ts's and the API's.
   static let maxFileBytes = 25 * 1024 * 1024
   static func refusal(mimeType: String?, name: String?, size: Int?) -> BabyShareSheetState? {
-    guard canonicalMime(mimeType, name: name) != nil else { return .unsupported }
+    // The API takes WebM, but where a WebM video was made can't be taken out on the phone, so the app refuses it
+    // (lib/files.ts): better said here than set aside later.
+    guard let mime = canonicalMime(mimeType, name: name), mime != "video/webm" else { return .unsupported }
     if let size, size > maxFileBytes { return .tooBig }
     return nil
   }

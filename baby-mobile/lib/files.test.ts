@@ -418,11 +418,20 @@ describe("a video's location", () => {
     expect(native.move).not.toHaveBeenCalled();
   });
 
-  it("passes a locked phone's error on as it is, so it's retried quietly", async () => {
-    const locked = Error("The file couldn’t be opened. NSCocoaErrorDomain Code=257");
-    video.module!.cleanVideo!.mockRejectedValueOnce(locked);
-    await expect(preserveFile("local-parent", picked)).rejects.toBe(locked);
-    expect(lockedStorage(locked)).toBe(true);
+  it("passes a locked phone, a full one, or one cut short on with its own code, so it's never called unclean", async () => {
+    // The native module's errors (HafaBabyVideoModule.swift): coded, so no phone language changes what they mean.
+    const coded = (code: string, message: string) => Object.assign(Error(message), { code });
+    const locked = coded("ERR_FILE_NOT_READABLE", "Your phone is locked, so this video couldn’t be read. Unlock it and try again.");
+    const full = coded("ERR_VIDEO_DISK_FULL", "Your phone is almost out of space. Free up some room, then add the video again.");
+    const cut = coded("ERR_VIDEO_INTERRUPTED", "Preparing this video was interrupted. Try again.");
+    for (const error of [locked, full, cut]) {
+      video.module!.cleanVideo!.mockRejectedValueOnce(error);
+      await expect(preserveFile("local-parent", picked)).rejects.toBe(error);
+      expect(error).not.toMatchObject({ code: "unclean_video" });
+    }
+    // A locked phone's waits quietly for it to be unlocked; the others say what happened.
+    expect([locked, full, cut].map(error => lockedStorage(error))).toEqual([true, false, false]);
+    expect(keepVideo).not.toHaveBeenCalled();
   });
 
   it("checks 25 MB again once it's taken out, since a copy can grow", async () => {

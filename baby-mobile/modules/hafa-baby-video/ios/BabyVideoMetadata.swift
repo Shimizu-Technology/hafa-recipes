@@ -17,27 +17,33 @@ import Foundation
 enum BabyVideoMetadata {
   /// The file isn't laid out in a way this edits safely. Nothing was written.
   struct Unsupported: Error {}
+  /// What stopped it wasn't the file: try again once the phone is unlocked, has room, or is left to finish.
+  enum Stopped: Error { case locked, full, interrupted }
 
   private static let maxBoxes = 1_000_000
-  /// About four seconds of scattered writes on a phone; more is quicker as a copy.
-  private static let maxWrites = 8_192
+  /// Only so a crafted file can't run for ever: four hours of an iPhone video with three timed tracks at two chunks a
+  /// second is about 86,400 writes.
+  private static let maxWrites = 1_000_000
   private static let maxZeroed: UInt64 = 64 * 1024 * 1024
   private static let containers: Set<String> = ["udta", "meta", "uuid", "meco"]
   private static let queue = DispatchQueue(label: "baby.video.metadata", qos: .userInitiated)
 
-  /// In place when it can be; otherwise a passthrough copy of its tracks without their metadata takes its place, made
-  /// beside it and kept at its protection. Then its size can change. A copy that doesn't pass `strip` too is refused.
-  /// Unsupported means it couldn't be cleaned; any other error (a locked phone, no space) is the file system's own.
-  static func clean(_ url: URL, quickTime: Bool) async throws -> Int {
+  /// In place when it can be; otherwise a passthrough copy of its tracks without their metadata takes its place, made in
+  /// `folder` at the original's protection. Then its size can change. A copy that doesn't pass `strip` too is refused.
+  /// Unsupported means it can't be cleaned; Stopped, that the phone stopped it.
+  static func clean(_ url: URL, quickTime: Bool, folder: URL) async throws -> Int {
     do {
       return try await background { try strip(url) }
-    } catch is Unsupported {
+    } catch let error where !(error is Unsupported) {
+      throw stopped(error).map { $0 as Error } ?? error
+    } catch {
       let type: AVFileType = quickTime ? .mov : .mp4
       // The name may have no extension: the type is told, not guessed.
       let asset = AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: quickTime ? "video/quicktime" : "video/mp4"])
       guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough),
         exporter.supportedFileTypes.contains(type) else { throw Unsupported() }
-      let target = url.deletingLastPathComponent().appendingPathComponent(".clean-\(UUID().uuidString).\(quickTime ? "mov" : "mp4")")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let target = folder.appendingPathComponent(".clean-\(UUID().uuidString).\(quickTime ? "mov" : "mp4")")
       defer { try? FileManager.default.removeItem(at: target) }
       exporter.metadata = []
       exporter.metadataItemFilter = .forSharing()
@@ -45,18 +51,49 @@ enum BabyVideoMetadata {
       exporter.outputFileType = type
       await exporter.export()
       guard exporter.status == .completed else {
-        if let error = exporter.error as NSError?, error.code == AVError.diskFull.rawValue || error.code == NSFileWriteOutOfSpaceError {
-          throw error
-        }
-        throw Unsupported()
+        if exporter.status == .cancelled { throw Stopped.interrupted }
+        throw exporter.error.flatMap(stopped) ?? Unsupported()
       }
-      _ = try await background { try strip(target) }
-      let protection = try FileManager.default.attributesOfItem(atPath: url.path)[.protectionKey]
-      // The export's own protection (the app's default, NSFileProtectionComplete) would stop a locked phone's upload.
-      _ = try FileManager.default.replaceItemAt(url, withItemAt: target, options: .usingNewMetadataOnly)
-      if let protection { try FileManager.default.setAttributes([.protectionKey: protection], ofItemAtPath: url.path) }
+      do {
+        _ = try await background { try strip(target) }
+        // The export's own protection (the app's default, NSFileProtectionComplete) would stop a locked phone's upload.
+        if let protection = try FileManager.default.attributesOfItem(atPath: url.path)[.protectionKey] {
+          try FileManager.default.setAttributes([.protectionKey: protection], ofItemAtPath: target.path)
+        }
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: target, options: .usingNewMetadataOnly)
+      } catch let error where !(error is Unsupported) {
+        throw stopped(error).map { $0 as Error } ?? error
+      }
       return 1
     }
+  }
+
+  /// A locked phone, a full one, or one that broke off the work, read from the error or any it wraps.
+  /// Empties `folder` of what a closed app left there. Nothing in it is kept: a kept video has been moved out.
+  static func sweep(_ folder: URL) {
+    try? FileManager.default.removeItem(at: folder)
+  }
+
+  static func stopped(_ error: Error) -> Stopped? {
+    var next: NSError? = error as NSError
+    for _ in 0..<8 {
+      guard let error = next else { return nil }
+      switch (error.domain, error.code) {
+      case (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError), (AVFoundationErrorDomain, AVError.diskFull.rawValue),
+           (NSPOSIXErrorDomain, Int(ENOSPC)):
+        return .full
+      case (NSCocoaErrorDomain, NSFileReadNoPermissionError), (NSCocoaErrorDomain, NSFileWriteNoPermissionError),
+           (NSPOSIXErrorDomain, Int(EPERM)), (NSPOSIXErrorDomain, Int(EACCES)):
+        return .locked
+      // -11847: AVErrorOperationInterrupted, the app sent to the background mid-export (named only on iOS).
+      case (AVFoundationErrorDomain, -11847), (NSCocoaErrorDomain, NSUserCancelledError),
+           (NSPOSIXErrorDomain, Int(ECANCELED)):
+        return .interrupted
+      default:
+        next = error.userInfo[NSUnderlyingErrorKey] as? NSError
+      }
+    }
+    return nil
   }
 
   /// Off Swift's shared threads: the work is blocking file I/O.
@@ -66,7 +103,7 @@ enum BabyVideoMetadata {
 
   /// The number of boxes, tracks and times it removed: 0 when there was nothing to remove.
   @discardableResult
-  static func strip(_ url: URL) throws -> Int {
+  static func strip(_ url: URL, writes limit: Int = maxWrites) throws -> Int {
     let reader = try Reader(url)
     defer { try? reader.handle.close() }
     var plan = Plan()
@@ -84,15 +121,17 @@ enum BabyVideoMetadata {
       default: if containers.contains(child.type) { plan.blank(child) }
       }
     }
-    // No byte zeroed may be any kept track's. Both sorted by start, a sweep finds any overlap, even among zeroed
+    // No byte written may be any kept track's. Both sorted by start, a sweep finds any overlap, even among written
     // ranges that overlap each other: one is passed over only once it ends before the chunk starts.
-    let zeroed = (plan.ranges + plan.bodies).sorted { $0.lowerBound < $1.lowerBound }, chunks = kept.sorted { $0.lowerBound < $1.lowerBound }
+    let names = plan.freed.map { $0 + 4..<$0 + 8 }
+    let zeroed = (plan.ranges + plan.bodies + plan.fields + names).sorted { $0.lowerBound < $1.lowerBound }
+    let chunks = kept.sorted { $0.lowerBound < $1.lowerBound }
     var index = 0
     for chunk in chunks {
       while index < zeroed.count, zeroed[index].upperBound <= chunk.lowerBound { index += 1 }
       if index < zeroed.count, zeroed[index].lowerBound < chunk.upperBound { throw Unsupported() }
     }
-    guard plan.ranges.count + plan.bodies.count + plan.fields.count <= maxWrites else { throw Unsupported() }
+    guard zeroed.count <= limit else { throw Unsupported() }
     var total: UInt64 = 0
     for range in plan.ranges + plan.bodies + plan.fields {
       let (sum, overflow) = total.addingReportingOverflow(range.upperBound - range.lowerBound)
@@ -104,7 +143,7 @@ enum BabyVideoMetadata {
     defer { try? handle.close() }
     // Samples and times first, then the names, then what the renamed boxes held: each step on disk before the next.
     try zero(plan.ranges + plan.fields, handle)
-    for start in plan.freed {
+    for start in plan.freed.sorted() {
       try handle.seek(toOffset: start + 4)
       try handle.write(contentsOf: Data("free".utf8))
     }
@@ -113,15 +152,26 @@ enum BabyVideoMetadata {
     return plan.count
   }
 
+  /// In file order, with ranges that touch written as one (a timed chunk of each track usually sits beside the next),
+  /// one `pwrite` each, so the phone reads ahead instead of seeking back and forth between tracks.
   private static func zero(_ ranges: [Range<UInt64>], _ handle: FileHandle) throws {
     let zeros = Data(count: 1024 * 1024)
-    for range in ranges {
-      try handle.seek(toOffset: range.lowerBound)
-      var left = range.upperBound - range.lowerBound
-      while left > 0 {
-        let count = Int(min(left, UInt64(zeros.count)))
-        try handle.write(contentsOf: zeros.prefix(count))
-        left -= UInt64(count)
+    let merged = ranges.sorted { $0.lowerBound < $1.lowerBound }.reduce(into: [Range<UInt64>]()) { result, range in
+      if let last = result.last, range.lowerBound <= last.upperBound {
+        result[result.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+      } else {
+        result.append(range)
+      }
+    }
+    try zeros.withUnsafeBytes { buffer in
+      for range in merged {
+        var at = range.lowerBound
+        while at < range.upperBound {
+          let count = Int(min(range.upperBound - at, UInt64(buffer.count)))
+          let written = pwrite(handle.fileDescriptor, buffer.baseAddress, count, off_t(at))
+          guard written > 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+          at += UInt64(written)
+        }
       }
     }
     try handle.synchronize()
@@ -130,28 +180,18 @@ enum BabyVideoMetadata {
   /// A timed metadata track goes whole, samples and all. Any other keeps its media and loses its metadata boxes.
   private static func track(_ trak: Box, _ reader: Reader, _ plan: inout Plan, _ kept: inout [Range<UInt64>],
                             _ media: [Range<UInt64>]) throws {
-    var inner = Plan(), handler: String?, chunks: [Range<UInt64>]?
-    for child in try reader.boxes(trak.payload, trak.end) {
-      if child.type == "tkhd" { try inner.times(child, reader) }
-      if containers.contains(child.type) { inner.blank(child) }
-      guard child.type == "mdia" else { continue }
-      for part in try reader.boxes(child.payload, child.end) {
-        if part.type == "mdhd" { try inner.times(part, reader) }
-        if part.type == "hdlr" {
-          guard part.end - part.payload >= 12, try reader.bytes(part.payload, 1)[0] == 0 else { throw Unsupported() }
-          handler = String(decoding: try reader.bytes(part.payload + 8, 4), as: UTF8.self)
-        }
-        if containers.contains(part.type) { inner.blank(part) }
-        guard part.type == "minf" else { continue }
-        for info in try reader.boxes(part.payload, part.end) {
-          if containers.contains(info.type) { inner.blank(info) }
-          guard info.type == "stbl" else { continue }
-          for table in try reader.boxes(info.payload, info.end) where containers.contains(table.type) { inner.blank(table) }
-          chunks = try chunkRanges(info, reader)
-        }
-      }
-    }
-    guard let chunks else { throw Unsupported() }
+    // Exactly one of each, so nothing a player reads is left unread here.
+    var inner = Plan()
+    let children = try reader.boxes(trak.payload, trak.end), mdia = try one(children, ["mdia"])
+    let parts = try reader.boxes(mdia.payload, mdia.end), hdlr = try one(parts, ["hdlr"]), minf = try one(parts, ["minf"])
+    let infos = try reader.boxes(minf.payload, minf.end), stbl = try one(infos, ["stbl"])
+    let tables = try reader.boxes(stbl.payload, stbl.end)
+    guard hdlr.end - hdlr.payload >= 12, try reader.bytes(hdlr.payload, 1)[0] == 0 else { throw Unsupported() }
+    let handler = String(decoding: try reader.bytes(hdlr.payload + 8, 4), as: UTF8.self)
+    for child in children where child.type == "tkhd" { try inner.times(child, reader) }
+    for part in parts where part.type == "mdhd" { try inner.times(part, reader) }
+    for box in children + parts + infos + tables where containers.contains(box.type) { inner.blank(box) }
+    let chunks = try chunkRanges(tables, reader)
     guard handler == "meta" else {
       kept += chunks
       plan.absorb(inner)
@@ -166,10 +206,9 @@ enum BabyVideoMetadata {
   }
 
   /// Every chunk of a track as [start, end), from its sample table. One that doesn't add up is refused.
-  private static func chunkRanges(_ stbl: Box, _ reader: Reader) throws -> [Range<UInt64>] {
-    let table = try reader.boxes(stbl.payload, stbl.end)
-    guard let stsz = table.first(where: { $0.type == "stsz" }), let stsc = table.first(where: { $0.type == "stsc" }),
-      let stco = table.first(where: { $0.type == "stco" || $0.type == "co64" }), stsz.end - stsz.payload >= 12 else { throw Unsupported() }
+  private static func chunkRanges(_ table: [Box], _ reader: Reader) throws -> [Range<UInt64>] {
+    let stsz = try one(table, ["stsz", "stz2"]), stsc = try one(table, ["stsc"]), stco = try one(table, ["stco", "co64"])
+    guard stsz.type == "stsz", stsz.end - stsz.payload >= 12 else { throw Unsupported() }
     for box in [stsz, stsc, stco] { if try reader.bytes(box.payload, 1)[0] != 0 { throw Unsupported() } }
     let head = try reader.bytes(stsz.payload + 4, 8)
     let fixed = head.number(0, 4), sampleCount = Int(head.number(4, 4))
@@ -201,6 +240,12 @@ enum BabyVideoMetadata {
     }
     guard sample == sampleCount else { throw Unsupported() }
     return ranges
+  }
+
+  private static func one(_ boxes: [Box], _ types: Set<String>) throws -> Box {
+    let found = boxes.filter { types.contains($0.type) }
+    guard found.count == 1 else { throw Unsupported() }
+    return found[0]
   }
 
   private struct Box {

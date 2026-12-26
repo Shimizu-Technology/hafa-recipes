@@ -82,7 +82,8 @@ export async function preserveFile(
     throw error;
   }
 }
-/** Where a video's details are taken out, until it's kept or let go. */
+/** Where a video's details are taken out, until it's kept or let go. ios/HafaBabyVideoModule.swift makes its copies here too,
+ * and empties it as the app opens, before anything can be cleaned. */
 const beingCleaned = () => `${FileSystem.cacheDirectory}BabyVideoClean/`;
 /**
  * A video loses where and when it was made, and the camera, before it's kept: only once it's done is it moved to where

@@ -742,6 +742,9 @@ struct BabyShareStoreTests {
       try check(try store.blocked(owner: "owner-a").isEmpty, "and it's gone")
       try store.publish(["big again"], id: UUID().uuidString)
       try check(try store.block(store.pending()!.token, reason: "unsupported_file"), "set aside again")
+      try store.publish(["a video whose location can't be removed"], id: UUID().uuidString)
+      try check(try store.block(store.pending()!.token, reason: "unclean_video"), "a video whose location can't be removed is set aside")
+      try check(try store.blocked(owner: "owner-a").contains { $0.blocked == "unclean_video" }, "and its owner is told why")
       try store.clear()
       try check(try store.blocked(owner: "owner-a").isEmpty, "sign-out clears these too")
     }
