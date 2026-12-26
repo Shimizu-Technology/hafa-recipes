@@ -7,7 +7,13 @@ import pytest
 
 from app.domains.baby.ask_child import Focus, needs_child
 from app.domains.baby.ask_safety import boundary, classify
-from app.domains.baby.ask_tools import AskTools, first_tools, permissions_for, written_reads
+from app.domains.baby.ask_tools import (
+    AskTools,
+    first_tools,
+    permissions_for,
+    search_terms,
+    written_reads,
+)
 from tests import test_baby_access as foundation
 from tests.test_baby_ask_tools import GUAM, HEADERS, PRIVATE, TODAY, add, add_child, make_tools, run
 from tests.test_baby_ask_v2 import answered, stub, tool_call  # noqa: F401
@@ -98,6 +104,12 @@ def test_saved_reading_and_general_questions_still_leave_the_journal_out(questio
     assert not reads(question) & {"journal", "log_notes"} and first_tools(question, reads(question)) == []
 
 
+def test_any_word_for_the_cord_stump_finds_a_note_that_used_another():
+    for query in ("stump", "umbilical cord", "belly button thing", "her cord"):
+        assert {"umbilical", "cord", "stump"} <= set(search_terms(query))
+    assert search_terms("sleep recording") == ["sleep", "recording"]
+
+
 async def consent(baby_api):
     await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
 
@@ -118,6 +130,18 @@ async def test_ask_answers_from_a_titled_journal_entry(baby_api, stub):  # noqa:
     first = next(sent for sent in stub.sent if sent.get("tools"))
     assert first["tool_choice"] == {"type": "function", "name": "journal"}
     assert NOTE in json.dumps(stub.sent)
+
+
+@needs_database
+async def test_asking_about_the_stump_finds_the_note_about_the_cord(baby_api):
+    child = await add_child(baby_api, HEADERS, name="Juniper")
+    entry = await add(baby_api, HEADERS, kind="journal", title=NOTE, body="", child_id=child)
+    await add(baby_api, HEADERS, kind="journal", title="First walk", body="Around the village", child_id=child)
+    tools = AskTools(user_id="owner", client="3", personal_space_id=None, family=False, generation=1, zone=GUAM,
+                     tracked={"records": {}, "children": {}}, child_id=UUID(child), question="Did the stump fall off yet?",
+                     child_names=("Juniper",), focus=Focus(UUID(child), True))
+    found = await run(baby_api, tools, "journal", query="stump", from_date=None, to_date=None)
+    assert [item["id"] for item in found["entries"]] == [entry]
 
 
 @needs_database

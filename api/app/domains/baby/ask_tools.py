@@ -76,6 +76,9 @@ QUESTION_TOOL_BYTES = 120_000
 BRIEF_EXCERPT, FULL_EXCERPT = 1500, 7000
 LIST_LIMIT, DAY_LIMIT, EVENT_LIMIT = 12, 60, 60
 QUERY_INPUT_CHARS = 600
+# "Has the stump come off?" finds a note that says "umbilical cord", and the other way round.
+CORD_WORDS = ("umbilical", "cord", "stump")
+CORD_SEARCH = re.compile(r"\b(?:umbilical|cord|stump|navel|belly[- ]?button)\b", re.I)
 RECORD_FIELD_CHARS = 120
 SAVED_KINDS = ("source", "collection", "question", "routine", "milestone", "custom")
 # Care logs, searched by what was written on them. Calendar events have their own tool.
@@ -684,7 +687,8 @@ def without_saved_refs(value):
 def search_terms(text):
     from app.domains.baby.chat import query_terms
 
-    return query_terms(text)
+    terms = query_terms(text)
+    return list(dict.fromkeys([*terms, *CORD_WORDS])) if CORD_SEARCH.search(text) else terms
 
 
 def as_data(value, chars=RECORD_FIELD_CHARS):
