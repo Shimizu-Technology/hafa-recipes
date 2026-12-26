@@ -121,13 +121,15 @@ describe("right now", () => {
     expect(latestFacts([weighed], juniper, new Date("2026-12-04T21:00:00Z"), { timeZone: "America/Los_Angeles", todayKey: "2026-12-04", visitInfo: () => clinic })
       .find((fact) => fact.key === "weight")).toMatchObject({ record: { id: "gv" } });
   });
-  it("compares times as moments, counts what was just tapped, and skips a weight from before the birth", () => {
+  it("compares times as moments, counts what was just tapped, and skips a weight from before the birth or still to come", () => {
     const mixed = [row("da", "diaper", "2026-12-25T02:00:00+10:00", { type: "wet" }),
       // Written in another zone, and later as a moment, though it sorts earlier as text.
       row("db", "diaper", "2026-12-24T16:30:00Z", { type: "dirty" }),
       // Tapped 30 seconds after the minute clock's last tick.
       row("fa", "feeding", "2026-12-25T06:00:30+10:00", { method: "bottle" }),
-      row("gx", "growth", "2026-11-20T10:00:00+10:00", { weight: 7, weight_unit: "lb" })];
+      row("gx", "growth", "2026-11-20T10:00:00+10:00", { weight: 7, weight_unit: "lb" }),
+      // Dated by mistake for later than now.
+      row("gf", "growth", "2026-12-25T09:00:00+10:00", { weight: 9, weight_unit: "lb" })];
     const got = latestFacts(mixed, juniper, now, { timeZone: zone, todayKey });
     expect(got.find((fact) => fact.key === "diaper")!.record!.id).toBe("db");
     expect(got.find((fact) => fact.key === "feed")!.record!.id).toBe("fa");

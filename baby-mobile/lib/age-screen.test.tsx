@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BabyRecord, Child } from "./models";
 
 const m = vi.hoisted(() => ({ params: {} as { child?: string }, children: [] as unknown[], spaces: undefined as unknown, care: [] as unknown[], growth: [] as unknown[],
-  events: [] as unknown[], tips: [] as unknown[],
+  events: [] as unknown[], tips: [] as unknown[], tipsFor: [] as unknown[],
   kept: () => Promise.resolve(true as boolean), careError: "", growthError: "", refresh: vi.fn(async (_options?: { keepError?: boolean }) => undefined), selected: null as string | null,
   read: true, reads: [] as { kinds?: string[]; poll?: boolean; skip?: boolean }[],
   care_: (options: { kinds?: string[]; poll?: boolean; skip?: boolean } = {}) => {
@@ -18,7 +18,7 @@ vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: m.online, unreachabl
   children: m.children, spaces: m.spaces, personal_space_id: "p", ask_consent_version: m.ask ? 2 : undefined, profile: { timezone: "Pacific/Guam", ai_consent: true, ai_consent_version: 2 } } } }) }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: m.care_ }));
 vi.mock("../lib/today-care", () => ({ useTodayCare: m.care_ }));
-vi.mock("../lib/use-timing-tips", () => ({ useTimingTips: () => ({ rows: m.tips }) }));
+vi.mock("../lib/use-timing-tips", () => ({ useTimingTips: (...args: unknown[]) => { m.tipsFor = args; return { rows: m.tips }; } }));
 vi.mock("../lib/outbox", () => ({ pendingRecords: () => m.events }));
 vi.mock("../lib/use-events", () => ({ keepEvents: () => m.kept() }));
 vi.mock("../lib/visit-titles", () => ({ useVisitInfo: () => () => undefined }));
@@ -120,6 +120,8 @@ describe("Juniper at 3 weeks", () => {
     m.tips = ["a", "b", "c", "d"].map((id) => ({ ...row(id, "source", "2026-12-20T00:00:00+10:00"), title: `Tip ${id}` }));
     await mount();
     expect(rowTitled("Tip a")).toBeDefined();
+    // Hers and the ones for no one in particular, never the other baby's.
+    expect(m.tipsFor).toEqual([expect.objectContaining({ id: "juniper" }), "now", 5, expect.any(Date), true]);
     expect(rowTitled("See all in Saved")).toBeUndefined();
   });
   it("waits for the calendar read before saying a checkup isn't booked or offering to add it, except offline", async () => {
