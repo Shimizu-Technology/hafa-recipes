@@ -3,7 +3,7 @@ import { Stack, router } from "expo-router";
 import { View } from "react-native";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
-import { sleepGlanceDetail, babyAge, careGlance } from "@/lib/care-glance";
+import { sleepGlanceDetail, careGlance } from "@/lib/care-glance";
 import { friendlyTime } from "@/lib/care-format";
 import { contractionLimit, runningContractions } from "../../../lib/contractions";
 import { routineToday, routineReminderLabel } from "@/lib/today-routines";
@@ -35,7 +35,7 @@ import { trackerOnForChild } from "../../../lib/trackers";
 import { BabyAgeCard, PregnancyHero, TipSection, WeekDetails } from "@/components/tips";
 import { NextEvent } from "@/components/event-row";
 import { useVisitDrafts } from "@/components/visit-sections";
-import { dueLine, pregnancyProgress, profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
+import { ageLine, dueLine, pregnancyProgress, profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { findBag, isBag, packedLine } from "../../../lib/hospital-bag";
 import { hiddenOnToday, weekPlan } from "../../../lib/this-week";
 import { BirthWelcome, DayOfLife, ThisWeek } from "../../../components/this-week";
@@ -216,7 +216,7 @@ export default function Today() {
     visitChild={older ? child ?? undefined : undefined} refreshKey={calendarRefresh} />;
   // In large text the dock fills the bottom half of a small phone, so a running sleep or what just saved leads the page.
   const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode, arrivals?: number) => (
-    <Screen title={titleText} subtitle={child && showCare ? babyAge(child, today) : undefined} numericSubtitle={showCare}
+    <Screen title={titleText} subtitle={child && showCare ? ageLine(child, today) : undefined} numericSubtitle={showCare}
       onRefresh={older ? () => setCalendarRefresh((key) => key + 1) : undefined}
       footer={footer} lead={quickStatus} leadKey={arrivals}>
       <Stack.Screen options={{ title: titleText }} />

@@ -1,5 +1,7 @@
 import type { BabyRecord, Child, DeviceState, Relevance, TimingStage } from "./models";
-import { glanceChild } from "./care-glance";
+import { babyAge, glanceChild } from "./care-glance";
+import { olderChild } from "./child-home";
+import { dayKey } from "./tracker";
 import type { Stage } from "./trackers";
 
 const day = 24 * 60 * 60_000;
@@ -130,6 +132,54 @@ export function babyAgeCard(birthDate: string, now = new Date()): { unit: "week"
       - (today.getDate() < Math.min(birth.getDate(), monthEnd) ? 1 : 0);
   return months > 24 ? null : { unit: "month", age: Math.max(3, months) };
 }
+
+/**
+ * How early a baby was born, for counting development from the due date. AAP ("Corrected Age for Preemies") subtracts the
+ * weeks born early (40 less the weeks at birth) from the actual age "during the first 2 years": that's her actual age, so
+ * this stops on the second birthday (as `olderChild` counts it), not at 24 months from the due date. Only under 37 completed weeks.
+ *
+ * Weeks at birth decides. The due date stays on the profile after the birth unless a parent changes it: when it agrees
+ * with the weeks to within two weeks it gives the exact day, and with no weeks saved it stands alone. Anything impossible
+ * (under 22 weeks or over 44), or the two far apart, counts from the birth as before. Days are calendar days on the
+ * family's clock, so a clock change never moves one.
+ */
+function bornEarly(child: Pick<Child, "birth_date" | "due_date" | "details"> | null | undefined, now: Date) {
+  const birth = localDay(child?.birth_date), due = localDay(child?.due_date), weeks = child?.details?.weeks_at_birth, today = startOfDay(now);
+  if (!birth || birth > today || olderChild({ birth_date: child!.birth_date }, today)) return null;
+  const fromDue = due ? 280 - Math.round((due.getTime() - birth.getTime()) / day) : null;
+  let days: number, early: number;
+  if (typeof weeks === "number") {
+    if (!Number.isInteger(weeks) || weeks < 22 || weeks >= 37 || (fromDue !== null && Math.abs(fromDue - weeks * 7) > 14)) return null;
+    [days, early] = [fromDue ?? weeks * 7, 40 - weeks];
+  } else {
+    if (fromDue === null || fromDue < 22 * 7 || fromDue >= 37 * 7) return null;
+    [days, early] = [fromDue, 40 - Math.floor(fromDue / 7)];
+  }
+  return { date: new Date(birth.getFullYear(), birth.getMonth(), birth.getDate() + 280 - days), weeksEarly: early };
+}
+
+/** The day a baby born early would have been 40 weeks, as YYYY-MM-DD, to count development from; `null` for everyone else. */
+export function developmentDate(child: Pick<Child, "birth_date" | "due_date" | "details"> | null | undefined, now = new Date()) {
+  const early = bornEarly(child, now);
+  return early ? dayKey(early.date) : null;
+}
+
+/**
+ * "3 weeks from due date" for a baby born early, or "born 6 weeks early · due Jan 4" before that day comes, so a corrected
+ * age is never below zero. Empty for everyone else. It always follows the actual age, never replaces it.
+ */
+export function bornEarlyLine(child: Pick<Child, "birth_date" | "due_date" | "details"> | null | undefined, now = new Date()) {
+  const early = bornEarly(child, now), today = startOfDay(now);
+  if (!early) return "";
+  if (today < early.date)
+    return `born ${early.weeksEarly} weeks early · due ${early.date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+  const age = babyAge({ birth_date: dayKey(early.date) }, today);
+  return age === "Born today" ? "due date today" : age.replace(/ old$/, " from due date");
+}
+
+/** The age under a baby's name: actual age first, then, for a baby born early, the age from the due date. */
+export const ageLine = (child: Pick<Child, "birth_date" | "due_date" | "details">, now = new Date()) =>
+  [babyAge(child, now), bornEarlyLine(child, now)].filter(Boolean).join(" · ");
 
 export const weeksToMonths = (weeks: number) => Math.round((weeks * 12) / 52);
 export const monthsToWeeks = (months: number) => Math.round((months * 52) / 12);

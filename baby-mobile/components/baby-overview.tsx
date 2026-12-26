@@ -8,8 +8,7 @@ import { useUpcomingEvents } from "../lib/use-events";
 import { useGallery } from "../lib/use-gallery";
 import { useVisitInfo } from "../lib/visit-titles";
 import { eventWhen, nextEvent } from "../lib/events";
-import { profileToday, todayStage } from "../lib/timing";
-import { babyAge } from "../lib/care-glance";
+import { ageLine, profileToday, todayStage } from "../lib/timing";
 import { growthWords } from "../lib/care-format";
 import { dayKey, keyDate, recordDay } from "../lib/tracker";
 import { birthEntries, birthWords, measurementDay } from "../lib/growth-chart";
@@ -168,7 +167,7 @@ export function BabyOverview({ child }: { child: Child }) {
     group = (keys: Line["key"][]) => keys.flatMap((key) => lines.filter((line) => line.key === key)),
     row = (line: Line) => <Row key={line.key} title={line.title} detail={line.detail} detailLines={fontScale >= 1.3 ? undefined : line.lines ?? 1} numericDetail icon={line.icon} onPress={line.open} />;
   const photoDay = photo && shortDay(recordDay(photo.record.occurred_at, timeZone), todayKey);
-  return <Screen title={child.name.trim() || "Baby"} subtitle={born ? babyAge(child, today) : undefined} numericSubtitle back
+  return <Screen title={child.name.trim() || "Baby"} subtitle={born ? ageLine(child, today) : undefined} numericSubtitle back
     action={parent ? <HeaderAction title="Edit details" onPress={() => router.push({ pathname: "/child", params: { id: child.id, edit: "1" } })} /> : undefined}>
     {/* Siblings, by name: the route changes, so back and reload stay on this child, and Today's choice stays as it was. One child shows none. */}
     {homes && <ChildFilter scroll only={child.id} onChoose={(id) => router.setParams({ id })} />}
