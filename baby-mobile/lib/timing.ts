@@ -131,6 +131,20 @@ export function babyAgeCard(birthDate: string, now = new Date()): { unit: "week"
   return months > 24 ? null : { unit: "month", age: Math.max(3, months) };
 }
 
+/**
+ * Whole days and completed calendar months from the birth date to `now`'s calendar day (day 0 is the birth date), or
+ * nothing with no date or one still to come. Months count as `babyAge` and `olderChild` count them, so the guide never
+ * says "2 months" under a name that still says "8 weeks old": born on the 31st, a shorter month turns on the next 1st.
+ */
+export function calendarAge(birthDate: string | null | undefined, now = new Date()) {
+  const birth = localDay(birthDate), today = startOfDay(now);
+  if (!birth) return null;
+  // Rounded, since a day across a daylight-saving change isn't 24 hours.
+  const days = Math.round((today.getTime() - birth.getTime()) / day);
+  return days < 0 ? null : { days, months: (today.getFullYear() - birth.getFullYear()) * 12 + today.getMonth() - birth.getMonth()
+    - (today.getDate() < birth.getDate() ? 1 : 0) };
+}
+
 export const weeksToMonths = (weeks: number) => Math.round((weeks * 12) / 52);
 export const monthsToWeeks = (months: number) => Math.round((months * 52) / 12);
 
