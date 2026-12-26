@@ -3,8 +3,9 @@ import { ApiError, createBabyApi, type BabyApi } from "./api";
 import { emptyState } from "./models";
 import { advanceVideo, cancelVideoParts, removedVideoIds } from "./video-upload";
 
-const native = vi.hoisted(() => ({ parts: vi.fn(), enqueue: vi.fn(), cancel: vi.fn() }));
-vi.mock("./video-native", () => ({ nativeVideo: () => native }));
+const native = vi.hoisted(() => ({ parts: vi.fn(), enqueue: vi.fn(), cancel: vi.fn(), cleanVideo: vi.fn() as ReturnType<typeof vi.fn> | undefined }));
+vi.mock("./video-native", () => ({ nativeVideo: () => native, cleansVideo: () => !!native.cleanVideo,
+  uncleanVideo: () => Error("This video’s location couldn’t be removed, so it wasn’t sent. Remove it, then add it again.") }));
 vi.mock("./files", () => ({}));
 vi.mock("expo-image-picker", () => ({}));
 
@@ -27,6 +28,7 @@ function api() {
 beforeEach(() => {
   vi.clearAllMocks();
   native.parts.mockResolvedValue([]);
+  native.cleanVideo = vi.fn().mockResolvedValue(0);
 });
 
 it("queues only missing parts, using exact byte offsets, then completes when storage has them", async () => {
@@ -107,4 +109,38 @@ it("can cancel an offline draft removal from the saved ID after a relaunch", asy
   expect(removedVideoIds(restored, restored)).toEqual([]);
   await Promise.all(removedVideoIds(restored, clean).map(id => cancelVideoParts(id, true)));
   expect(native.cancel).toHaveBeenCalledWith("restored-id");
+});
+
+it("takes the location out of one an older build kept before any of it is sent, and never once it's started", async () => {
+  const client = api(), order: string[] = [];
+  client.videoStatus.mockRejectedValueOnce(new ApiError("Missing", 404));
+  native.cleanVideo!.mockImplementationOnce(async () => { order.push("clean"); return 3; });
+  client.startVideo.mockImplementationOnce(async () => { order.push("start"); return uploading; });
+  await advanceVideo(client, file, 7, () => true);
+  expect(native.cleanVideo).toHaveBeenCalledWith(file.uri, false, false);
+  expect(order).toEqual(["clean", "start"]);
+  // Started on the server, or with parts still with iOS: the bytes it's sending stay as they are.
+  native.cleanVideo!.mockClear();
+  await advanceVideo(client, file, 7, () => true);
+  client.videoStatus.mockRejectedValueOnce(new ApiError("Missing", 404));
+  native.parts.mockResolvedValueOnce([{ number: 2, sent: 4 }]);
+  await advanceVideo(client, file, 7, () => true);
+  expect(native.cleanVideo).not.toHaveBeenCalled();
+});
+
+it("sends nothing of a video whose location it couldn't take out, and says so", async () => {
+  const client = api();
+  client.videoStatus.mockRejectedValueOnce(new ApiError("Missing", 404));
+  native.cleanVideo!.mockRejectedValueOnce(Error("unsupported"));
+  await expect(advanceVideo(client, file, 7, () => true)).rejects.toThrow("location couldn’t be removed, so it wasn’t sent");
+  expect(client.startVideo).not.toHaveBeenCalled();
+  expect(native.enqueue).not.toHaveBeenCalled();
+});
+
+it("starts as before on a build that can't take the location out", async () => {
+  const client = api();
+  native.cleanVideo = undefined;
+  client.videoStatus.mockRejectedValueOnce(new ApiError("Missing", 404));
+  await advanceVideo(client, file, 7, () => true);
+  expect(client.startVideo).toHaveBeenCalledOnce();
 });

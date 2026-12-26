@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BabyApi } from "./api";
+import { ApiError, type BabyApi } from "./api";
 import type { DeviceState } from "./models";
 
 const native = vi.hoisted(() => ({ list: vi.fn(), makeDirectory: vi.fn(), write: vi.fn(), download: vi.fn(), size: 3, copy: vi.fn(), remove: vi.fn(), move: vi.fn(), print: vi.fn(), share: vi.fn(), bytes: vi.fn(async () => new Uint8Array([65, 66, 67])), wipeAudio: vi.fn(async () => undefined) }));
@@ -41,6 +41,13 @@ vi.mock("expo-image-manipulator", () => ({
   } },
 }));
 vi.mock("expo-print", () => ({ printToFileAsync: native.print }));
+// No video module unless a test gives one, as on Android, the web and builds without it.
+const video = vi.hoisted(() => ({ module: null as null | { keepVideo?: ReturnType<typeof vi.fn>; cleanVideo?: ReturnType<typeof vi.fn>; videoDirectory?: (owner: string) => string } }));
+vi.mock("./video-native", async (original) => {
+  const real = await original<typeof import("./video-native")>();
+  return { ...real, nativeVideo: () => video.module,
+    cleansVideo: (mime: string) => (mime === "video/mp4" || mime === "video/quicktime") && !!video.module?.cleanVideo };
+});
 import { readdirSync, readFileSync } from "node:fs";
 import { clearFiles, directory, wipeDictation, dropTemporary, exportDeviceBackup, exportFile, exportOnePagePdf, fileDigest, fitOnePagePdf, openAttachment, preserveFile, sendablePhoto, shareOnePagePdf, uploadFile } from "./files";
 
@@ -363,6 +370,72 @@ describe("private native upload compatibility", () => {
     await expect(preserveFile("local-parent", { uri: "file:///shared/photo.heic", name: "photo.heic" }))
       .rejects.toThrow("Interrupted copy");
     expect(native.remove).toHaveBeenCalledWith(expect.stringContaining("copy-id-photo.heic"), { idempotent: true });
+  });
+});
+
+describe("a video's location", () => {
+  const keepVideo = vi.fn(async (_owner: string, _source: string, name: string) => "file:///app/BabyQueuedVideos/owner/" + name);
+  beforeEach(() => {
+    native.size = 3;
+    native.copy.mockReset(); native.move.mockReset(); native.remove.mockReset().mockResolvedValue(undefined);
+    keepVideo.mockClear();
+    video.module = { keepVideo, cleanVideo: vi.fn().mockResolvedValue(2), videoDirectory: (owner) => "file:///app/BabyQueuedVideos/" + owner + "/" };
+    vi.stubGlobal("FormData", class { append() {} });
+  });
+  afterEach(() => { video.module = null; vi.unstubAllGlobals(); });
+
+  it("is taken out of the copy as it's kept, before it's anything she has, and its size read after", async () => {
+    const order: string[] = [];
+    keepVideo.mockImplementationOnce(async (_owner, _source, name) => { order.push("keep"); return "file:///app/BabyQueuedVideos/owner/" + name; });
+    video.module!.cleanVideo!.mockImplementationOnce(async () => { order.push("clean"); native.size = 9; return 2; });
+    const kept = await preserveFile("local-parent", { uri: "file:///cache/picked.mov", name: "Juniper.mov", mimeType: "video/quicktime", temporary: true, multipartVideo: true });
+    expect(order).toEqual(["keep", "clean"]);
+    expect(video.module!.cleanVideo).toHaveBeenCalledWith(kept.uri, true, false);
+    expect(kept).toMatchObject({ size: 9, video_upload_id: kept.id });
+    // A short one kept whole, from Files or a share, is its own copy too: never the file it came from.
+    const small = await preserveFile("local-parent", { uri: "file:///shared/clip.mp4", mimeType: "video/mp4" });
+    expect(native.copy).toHaveBeenCalledWith({ from: "file:///shared/clip.mp4", to: small.uri });
+    expect(video.module!.cleanVideo).toHaveBeenLastCalledWith(small.uri, true, false);
+    // A photo or a recording isn't a video it edits.
+    await preserveFile("local-parent", { uri: "file:///shared/voice.m4a", mimeType: "audio/mp4" });
+    expect(video.module!.cleanVideo).toHaveBeenCalledTimes(2);
+  });
+
+  it("isn't kept when it can't be taken out, and nothing is left behind", async () => {
+    video.module!.cleanVideo!.mockRejectedValue(Error("unsupported"));
+    await expect(preserveFile("local-parent", { uri: "file:///cache/picked.mov", name: "Juniper.mov", mimeType: "video/quicktime", temporary: true, multipartVideo: true }))
+      .rejects.toThrow("location couldn’t be removed, so it wasn’t added");
+    expect(native.remove).toHaveBeenCalledWith("file:///app/BabyQueuedVideos/owner/copy-id-Juniper.mov", { idempotent: true });
+    await expect(preserveFile("local-parent", { uri: "file:///shared/clip.mp4", mimeType: "video/mp4" })).rejects.toThrow("wasn’t added");
+    expect(native.remove).toHaveBeenCalledWith(expect.stringContaining("copy-id-attachment"), { idempotent: true });
+  });
+
+  it("is kept as before on a build that can't take it out", async () => {
+    video.module = { keepVideo };
+    const kept = await preserveFile("local-parent", { uri: "file:///cache/picked.mov", name: "Juniper.mov", mimeType: "video/quicktime", temporary: true, multipartVideo: true });
+    expect(kept).toMatchObject({ size: 3, uri: "file:///app/BabyQueuedVideos/owner/copy-id-Juniper.mov" });
+  });
+
+  it("is taken out of one an older build kept, before it's sent, unless an earlier try already reached the API", async () => {
+    const upload = vi.fn(async () => ({ id: "server-file" }));
+    const file = { id: "kept-before", uri: "file:///private/clip.mp4", name: "clip.mp4", mime_type: "video/mp4" };
+    const clean = video.module!.cleanVideo!;
+    const attachment = vi.fn().mockRejectedValueOnce(new ApiError("Attachment unavailable", 404)).mockResolvedValueOnce({ id: file.id });
+    const api = { upload, attachment } as unknown as BabyApi;
+    await uploadFile(api, file, 1);
+    expect(clean.mock.calls).toEqual([[file.uri, false, true], [file.uri, false, false]]);
+    clean.mockClear();
+    await uploadFile(api, file, 1);
+    expect(clean.mock.calls).toEqual([[file.uri, false, true]]);
+    // Nothing to take out (one this build kept): the API isn't asked.
+    clean.mockClear().mockResolvedValueOnce(0);
+    await uploadFile(api, file, 1);
+    expect(attachment).toHaveBeenCalledTimes(2);
+    expect(upload).toHaveBeenCalledTimes(3);
+    // Can't: nothing is sent.
+    clean.mockRejectedValueOnce(Error("unsupported"));
+    await expect(uploadFile(api, file, 1)).rejects.toThrow("so it wasn’t sent");
+    expect(upload).toHaveBeenCalledTimes(3);
   });
 });
 

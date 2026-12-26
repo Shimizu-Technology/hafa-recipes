@@ -12,12 +12,12 @@ import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
-import type { BabyApi, Fence } from "./api";
+import { ApiError, type BabyApi, type Fence } from "./api";
 import { accessFence, backupState, birthDraftHidden } from "./family-access";
 import type { DeviceState, LocalFile } from "./models";
 import { storageKey } from "./vault";
 import { fileExtension, supportedFileMime } from "./file-type";
-import { nativeVideo } from "./video-native";
+import { cleansVideo, nativeVideo, uncleanVideo } from "./video-native";
 export function directory(owner: string) {
   return `${FileSystem.documentDirectory}baby/${storageKey(owner)}/`;
 }
@@ -47,18 +47,22 @@ export async function preserveFile(
     const id = Crypto.randomUUID(),
       name = (file.name ?? "attachment").replace(/[^a-zA-Z0-9._-]/g, "_");
     if (Platform.OS === "web") return { id, uri: file.uri, name, mime_type: mime, size };
+    // A video loses where and when it was made, and the camera, as it's kept: this copy, never her library's original,
+    // and before it's on a draft, so one cut off halfway is let go with the rest that never got there. A build that
+    // can't (this code over the air on an older one) keeps it as it was.
+    const cleaning = cleansVideo(mime);
     const uri = await inTurn(async () => {
-      if (file.multipartVideo) {
-        const native = nativeVideo();
-        if (!native?.keepVideo) throw Error("Update Håfa Baby to save this video.");
-        const saved = await native.keepVideo(storageKey(owner), file.uri, id + "-" + name);
-        justMade.add(saved);
-        return saved;
-      }
-      const uri = directory(owner) + id + "-" + name;
-      await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
+      let uri = directory(owner) + id + "-" + name;
       try {
-        await (file.temporary ? FileSystem.moveAsync : FileSystem.copyAsync)({ from: file.uri, to: uri });
+        if (file.multipartVideo) {
+          const native = nativeVideo();
+          if (!native?.keepVideo) throw Error("Update Håfa Baby to save this video.");
+          uri = await native.keepVideo(storageKey(owner), file.uri, id + "-" + name);
+        } else {
+          await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
+          await (file.temporary ? FileSystem.moveAsync : FileSystem.copyAsync)({ from: file.uri, to: uri });
+        }
+        if (cleaning) await nativeVideo()!.cleanVideo!(uri, true, false).catch(() => { throw uncleanVideo(false); });
         justMade.add(uri);
         return uri;
       } catch (error) {
@@ -66,7 +70,8 @@ export async function preserveFile(
         throw error;
       }
     });
-    return { id, uri, name, mime_type: mime, size, ...(file.multipartVideo ? { video_upload_id: id } : {}) };
+    // An unusual one is copied to take them out, which can change its size.
+    return { id, uri, name, mime_type: mime, size: cleaning ? new File(uri).size : size, ...(file.multipartVideo ? { video_upload_id: id } : {}) };
   } catch (error) {
     // A copy made for this that isn't kept is let go too.
     await dropTemporary(file);
@@ -133,6 +138,7 @@ export async function uploadFile(api: BabyApi, file: LocalFile, generation: Fenc
     const blob = await (await fetch(file.uri)).blob();
     body.append("file", blob, file.name);
   } else {
+    await sendableVideo(api, file);
     const original = new File(file.uri);
     Object.defineProperties(original, {
       name: { value: file.name },
@@ -143,6 +149,20 @@ export async function uploadFile(api: BabyApi, file: LocalFile, generation: Fenc
     body.append("file", original);
   }
   return api.upload(body, generation, file.id);
+}
+/**
+ * A video kept by a build that left its location in goes without it, edited in place. Unless an earlier try already
+ * reached the API: a changed file would be refused as a different one, so the same bytes are sent again to find it.
+ */
+async function sendableVideo(api: BabyApi, file: LocalFile) {
+  if (!cleansVideo(file.mime_type)) return;
+  const native = nativeVideo()!, clean = (check: boolean) => native.cleanVideo!(file.uri, false, check).catch(() => { throw uncleanVideo(true); });
+  if (!(await clean(true))) return;
+  const reached = await api.attachment(file.id).then(() => true, (error: unknown) => {
+    if (error instanceof ApiError && !error.local && error.status === 404) return false;
+    throw error;
+  });
+  if (!reached) await clean(false);
 }
 /** Bytes left on the phone, or null where it can't say. */
 export async function freeBytes(): Promise<number | null> {

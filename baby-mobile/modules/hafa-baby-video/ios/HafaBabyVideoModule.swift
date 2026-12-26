@@ -11,13 +11,14 @@ struct VideoPart: Record {
 }
 
 enum BabyVideoError: LocalizedError {
-  case unreadable, exportFailed, prepareFailed
+  case unreadable, exportFailed, prepareFailed, metadataFailed
 
   var errorDescription: String? {
     switch self {
     case .unreadable: return "This video couldn’t be read. Choose it again from Photos."
     case .exportFailed: return "This video couldn’t be prepared at 1080p. Try Original quality."
     case .prepareFailed: return "This phone couldn’t prepare the next part. Check available space, then retry."
+    case .metadataFailed: return "This video’s location couldn’t be removed."
     }
   }
 }
@@ -62,6 +63,16 @@ public final class HafaBabyVideoModule: Module {
     }
     AsyncFunction("exportVideo") { (source: URL) async throws -> String? in
       try await Self.exportVideo(source)
+    }
+    // Only a copy in this app's own folders, never her library's original: lib/files.ts calls it on what it keeps.
+    AsyncFunction("cleanVideo") { (source: URL, rewrite: Bool, check: Bool) async throws -> Int in
+      let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).resolvingSymlinksInPath().path + "/"
+      guard source.isFileURL, source.resolvingSymlinksInPath().path.hasPrefix(home) else { throw BabyVideoError.unreadable }
+      do {
+        return try await BabyVideoMetadata.clean(source, rewrite: rewrite, check: check)
+      } catch {
+        throw BabyVideoError.metadataFailed
+      }
     }
   }
 
@@ -110,6 +121,9 @@ public final class HafaBabyVideoModule: Module {
     let target = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
     exporter.outputURL = target
     exporter.outputFileType = .mp4
+    // Without where and when it was made, or the camera. lib/files.ts takes what's left out as it keeps the result.
+    exporter.metadata = []
+    exporter.metadataItemFilter = .forSharing()
     exporter.shouldOptimizeForNetworkUse = true
     await exporter.export()
     guard exporter.status == .completed else {
