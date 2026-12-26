@@ -191,7 +191,11 @@ export function ShareCapture() {
         if (failure instanceof ApiError && failure.local) { retry = true; return; }
         // The phone locked, or she left while a video was being prepared: it goes again by itself when she's back.
         const code = (failure as { code?: string }).code;
-        if ((AppState.currentState !== "active" || again) && (lockedStorage(failure) || code === "ERR_VIDEO_INTERRUPTED")) return;
+        if ((AppState.currentState !== "active" || again) && (lockedStorage(failure) || code === "ERR_VIDEO_INTERRUPTED")) {
+          // A look asked for before she left would only meet the same lock: coming back starts one.
+          if (AppState.currentState !== "active") again = false;
+          return;
+        }
         settle("failed");
         if (alive) Alert.alert("Your share is still on this phone", code === "ERR_VIDEO_DISK_FULL"
           ? "Your phone is almost out of space. Free up some room, then open the app again."

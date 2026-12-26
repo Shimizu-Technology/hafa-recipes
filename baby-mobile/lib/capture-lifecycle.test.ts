@@ -61,7 +61,7 @@ vi.mock("../components/ui", () => import("@/components/ui"));
 vi.mock("../components/delete-entry", () => ({ useDeleteEntry: () => null, screensToLeave: () => 1 }));
 import Edit from "../app/edit";
 import { ShareCapture, sharedSourceTitle } from "../components/share-capture";
-import { onClaimSettled } from "./share-session-state";
+import { onClaimSettled, sharesChanged } from "./share-session-state";
 let renderer: ReactTestRenderer | undefined;
 function held<T>() { let release!: (value: T) => void; const promise = new Promise<T>((resolve) => { release = resolve; }); return { promise, release }; }
 function setup() {
@@ -369,6 +369,23 @@ it("goes again quietly when she's already back by the time the video says it was
   scope.pending.mockResolvedValueOnce(video).mockResolvedValue(null);
   await act(async () => { release(); await vi.advanceTimersByTimeAsync(10); });
   expect(scope.alerts).toEqual([]);
+  expect(account.state.outbox.map(m => m.id)).toEqual(["share-save:clip"]);
+});
+it("doesn't look again behind the lock when another look was asked for before the phone locked", async () => {
+  const account = setup(), { promise, release } = held<void>();
+  const video = { ...payload("clip"), files: [{ path: "file:///a.mov", fileName: "a.mov", mimeType: "video/quicktime" }] };
+  scope.pending.mockResolvedValueOnce(video);
+  scope.copy.mockImplementationOnce(async () => { await promise; throw Object.assign(Error("stopped"), { code: "ERR_FILE_NOT_READABLE" }); });
+  await mount(ShareCapture);
+  await act(async () => { sharesChanged(); });
+  scope.appState = "background";
+  // Behind the lock, the native module says only this.
+  scope.pending.mockRejectedValue(Error("Your shared source needs another attempt."));
+  await act(async () => { release(); await vi.advanceTimersByTimeAsync(1000); });
+  expect(scope.pending).toHaveBeenCalledTimes(1);
+  expect(scope.alerts).toEqual([]);
+  scope.appState = "active"; scope.pending.mockResolvedValue(null).mockResolvedValueOnce(video);
+  await act(async () => { scope.foreground?.("active"); });
   expect(account.state.outbox.map(m => m.id)).toEqual(["share-save:clip"]);
 });
 it("says a share waits for room when the phone is full, and still says so while the app is open and a file can't be read", async () => {
