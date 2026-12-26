@@ -50,13 +50,18 @@ export function guideLine(line: StoredLine): GuideLine {
   return found;
 }
 
-const isDay = (value: string | null | undefined): value is string => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
+/** A real calendar day, so 2026-02-30 is unreadable rather than March 2. */
+const isDay = (value: string | null | undefined): value is string =>
+  !!value && /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00Z`).toJSON()?.slice(0, 10) === value;
 const reached = (band: AgeBand, age: { days: number; months: number }) =>
   "months" in band.starts ? age.months >= band.starts.months : age.days >= band.starts.days;
 /** The last band that has started by this age, so a band holds until the next one begins. */
 export const bandForAge = (age: { days: number; months: number }) => [...ageBands].reverse().find((band) => reached(band, age)) ?? ageBands[0];
 
-/** A child's age today on the family's clock (the profile's time zone), or nothing with no birth date or one to come. */
+/**
+ * A child's age today on the family's clock (the profile's time zone), or nothing with no birth date or one to come.
+ * `now` is the moment itself: pass `new Date()`, never `profileToday(...)`, which is already converted and would shift twice.
+ */
 export function ageToday(birthDate: string | null | undefined, now = new Date(), timeZone?: string | null) {
   return isDay(birthDate) ? calendarAge(birthDate, profileToday(now, timeZone)) : null;
 }

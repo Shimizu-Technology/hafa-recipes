@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ageBand, ageBands, ageGuide, agePage, feverLine, guideLine, guideVisible, type GuideLine, type GuideTopic } from "./age-guide";
+import { babyAge } from "./care-glance";
+import { olderChild } from "./child-home";
 import { babyFeverCallLine } from "./medical-wording";
 import { milestones } from "./milestones";
 
@@ -46,15 +48,16 @@ describe("the band on the family's clock", () => {
     expect(band("2026-12-10", at(2026, 12, 23))).toBe("week-2"); // Day 14.
     expect(band("2026-12-10", at(2026, 12, 24))).toBe("weeks-3-4");
   });
-  it("turns months on the calendar, on a shorter month's last day for a birth on the 31st", () => {
-    expect(band("2026-10-31", at(2026, 11, 29))).toBe("weeks-3-4");
-    expect(band("2026-10-31", at(2026, 11, 30))).toBe("month-1");
-    expect(band("2027-01-31", at(2027, 2, 27))).toBe("weeks-3-4");
-    expect(band("2027-01-31", at(2027, 2, 28))).toBe("month-1");
-    expect(band("2026-12-31", at(2027, 2, 27))).toBe("month-1");
-    expect(band("2026-12-31", at(2027, 2, 28))).toBe("month-2");
-    expect(band("2028-02-29", at(2029, 2, 27))).toBe("month-9");
-    expect(band("2028-02-29", at(2029, 2, 28))).toBe("month-12");
+  it("turns months as the age under their name does, on the next 1st in a month too short for the birth date", () => {
+    expect(band("2026-10-31", at(2026, 11, 30))).toBe("weeks-3-4");
+    expect(band("2026-10-31", at(2026, 12, 1))).toBe("month-1");
+    expect(band("2026-12-31", at(2027, 2, 28))).toBe("month-1");
+    expect(band("2026-12-31", at(2027, 3, 1))).toBe("month-2");
+    for (const now of [at(2030, 2, 28), at(2030, 3, 1)]) {
+      const child = { birth_date: "2028-02-29", due_date: null }, older = olderChild(child, now);
+      expect(agePage(child.birth_date, { now })!.variant).toBe(older ? "older" : "baby");
+      expect(babyAge(child, now)).toBe(older ? "2 years old" : "23 months old");
+    }
   });
   it("uses the profile's calendar day, not the phone's", () => {
     const now = new Date("2026-12-13T05:00:00Z");
@@ -64,7 +67,7 @@ describe("the band on the family's clock", () => {
     expect(band("2026-12-10", new Date("2027-01-09T14:30:00Z"), "America/Los_Angeles")).toBe("weeks-3-4");
   });
   it("has nothing with no birth date, an unreadable one, or one still to come", () => {
-    for (const birth of [null, undefined, "", "2026-1-5", "Dec 10"]) expect(ageBand(birth, at(2026, 12, 20))).toBeNull();
+    for (const birth of [null, undefined, "", "2026-1-5", "2026-02-30", "2026-13-01", "Dec 10"]) expect(ageBand(birth, at(2026, 12, 20))).toBeNull();
     expect(ageBand("2026-12-21", at(2026, 12, 20))).toBeNull();
     expect(agePage("2026-12-21", { now: at(2026, 12, 20) })).toBeNull();
     expect(agePage(null)).toBeNull();
@@ -131,11 +134,12 @@ describe("content rules", () => {
       expect(line.page_date === null || typeof line.page_date === "string").toBe(true);
     }
   });
-  it("keeps one idea a line, short enough for about two lines on a phone, and one or two lines a topic", () => {
+  it("keeps one idea a line, short enough for about two lines on a phone, and one or two lines a topic (three for a newborn's diapers)", () => {
     for (const line of shown) expect(line.text.length, line.text).toBeLessThanOrEqual(110);
     for (const one of ageBands) {
       expect(Object.keys(one.topics).every((topic) => topics.includes(topic as GuideTopic))).toBe(true);
-      for (const lines of Object.values(one.topics)) expect([1, 2]).toContain(lines.length);
+      for (const [topic, lines] of Object.entries(one.topics))
+        expect(one.id === "days-1-3" && topic === "diapers" ? [3] : [1, 2], `${one.id} ${topic}`).toContain(lines.length);
     }
   });
   it("has a checkup, a safety line and a call line in every band before school age, and feeding and doing under 2", () => {
@@ -174,6 +178,15 @@ describe("content rules", () => {
       if (/honey/i.test(text)) expect(text).toMatch(/^No honey.*before 1 year/);
       if (/\bwater\b/i.test(text) && !/heater|in or near water|near water/.test(text)) expect(months, text).toBeGreaterThanOrEqual(6);
     }
+  });
+  it("says when a newborn's color needs care, and never that cutting makes nuts, popcorn or hard vegetables safe", () => {
+    const text = (id: string, topic: GuideTopic) => ageBands.find((one) => one.id === id)!.topics[topic]!.map((line) => guideLine(line).text).join(" ");
+    expect(text("days-1-3", "body")).toMatch(/first 24 hours.*right away/);
+    expect(text("days-1-3", "call")).toMatch(/^Call right away for yellow skin in the first 24 hours/);
+    expect(text("week-2", "body")).toMatch(/lips or tongue stay blue, get emergency care/);
+    expect(text("month-1", "diapers")).toMatch(/Call about hard poop, pain or blood/);
+    for (const id of ["month-6", "month-24"]) expect(text(id, "safety")).toMatch(/Skip nuts, popcorn/);
+    for (const { text: words } of shown) if (/\bnuts\b/i.test(words)) expect(words).toMatch(/^(Choking is still a risk\. )?Skip nuts/);
   });
   it("starts with safe sleep that matches AAP and CDC: back, firm and flat, nothing soft", () => {
     expect(guideLine(ageBands[0].topics.safety![0]).text).toMatch(/back.*firm, flat.*nothing soft/);

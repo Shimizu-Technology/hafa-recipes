@@ -20,10 +20,11 @@
         ],
         "diapers": [
           {"text": "On days 1 and 2, most babies have 1 or 2 poops a day, blackish and tarry.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/breastfeeding/Pages/How-to-Tell-if-Baby-is-Getting-Enough-Milk.aspx", "page_date": "2025-01-13"},
+          {"text": "Wet diapers usually build up, from at least 1 on day 1 to 6 or more a day by days 5 to 7.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html", "page_date": "2024-10-18"},
           {"text": "A pink or brick-red stain in the first week is usually concentrated pee. Ask if it keeps showing up.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/babys-first-days-bowel-movements-and-urination.aspx", "page_date": "2024-11-14"}
         ],
         "body": [
-          {"text": "Many newborns look a little yellow (jaundice) in the first few days.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/jaundice.aspx", "page_date": "2024-08-08"},
+          {"text": "Many newborns look a little yellow (jaundice). In the first 24 hours after birth, it needs a check right away.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/jaundice.aspx", "page_date": "2024-08-08"},
           {"text": "Keep the cord stump clean and dry, with the diaper folded below it.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/bathing-skin-care/Pages/Umbilical-Cord-Care.aspx", "page_date": "2025-07-06"}
         ],
         "doing": [
@@ -39,7 +40,7 @@
           {"text": "Babies ride rear-facing in the back seat from the very first ride.", "source": "CDC", "url": "https://www.cdc.gov/child-passenger-safety/about/index.html", "page_date": "2026-04-22"}
         ],
         "call": [
-          {"text": "Call the doctor if the skin or eyes look more yellow, or your baby is hard to wake or not feeding well.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/jaundice.aspx", "page_date": "2024-08-08"},
+          {"text": "Call right away for yellow skin in the first 24 hours, yellow that deepens, trouble waking or poor feeding.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/jaundice.aspx", "page_date": "2024-08-08"},
           {"text": "Call right away if the cord stump actively bleeds.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/bathing-skin-care/Pages/Umbilical-Cord-Care.aspx", "page_date": "2025-07-06"}
         ]
       }
@@ -56,7 +57,7 @@
           {"text": "Share a room, not a bed, ideally for at least the first 6 months.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/A-Parents-Guide-to-Safe-Sleep.aspx", "page_date": "2026-09-11"}
         ],
         "diapers": [
-          {"text": "By 5 to 7 days old, most babies have 6 or more wet diapers and 3 to 4 yellow, loose poops a day.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/breastfeeding/Pages/How-to-Tell-if-Baby-is-Getting-Enough-Milk.aspx", "page_date": "2025-01-13"},
+          {"text": "By 5 to 7 days old, most babies have 6 or more wet diapers. Breastfed babies have at least 3 to 4 loose poops.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/breastfeeding/Pages/How-to-Tell-if-Baby-is-Getting-Enough-Milk.aspx", "page_date": "2025-01-13"},
           {"text": "Formula-fed babies’ poop is often tan or yellow, and green poop isn’t unusual.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/babys-first-days-bowel-movements-and-urination.aspx", "page_date": "2024-11-14"}
         ],
         "body": [
@@ -86,7 +87,7 @@
           {"text": "Follow your baby’s hunger and fullness cues rather than the clock.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/feeding-nutrition/Pages/The-First-Month-Feeding-and-Nutrition.aspx", "page_date": "2026-12-15"}
         ],
         "sleep": [
-          {"text": "If you bring your baby into your bed to feed, put your baby back in their own space before you sleep.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/A-Parents-Guide-to-Safe-Sleep.aspx", "page_date": "2026-09-11"}
+          {"text": "Feeding in your bed? Put your baby back in the crib or bassinet before you fall asleep.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/A-Parents-Guide-to-Safe-Sleep.aspx", "page_date": "2026-09-11"}
         ],
         "diapers": [
           {"text": "After the first week, a breastfed baby’s poop is often yellow and seedy, sometimes 6 or more a day.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html", "page_date": "2024-10-18"},
@@ -94,17 +95,17 @@
         ],
         "body": [
           {"text": "A soft bulge at the belly button when crying (umbilical hernia) usually closes on its own.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/bathing-skin-care/Pages/Umbilical-Cord-Care.aspx", "page_date": "2025-07-06"},
-          {"text": "Hands and feet may look bluer and feel cooler than the rest of the body.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/First-Month-Physical-Appearance-and-Growth.aspx", "page_date": "2026-04-03"}
+          {"text": "Bluish hands and feet are common. If the face, lips or tongue stay blue, get emergency care right away.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Common-Conditions-in-Newborns.aspx", "page_date": "2021-03-12"}
         ],
         "doing": [
           {"text": "Short, supervised tummy time while awake may start now, a little more each day.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/A-Parents-Guide-to-Safe-Sleep.aspx", "page_date": "2026-09-11"},
-          {"text": "Your baby may look or turn toward familiar sounds and voices.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Developmental-Milestones-1-Month.aspx", "page_date": "2026-04-21"}
+          {"text": "A voice your baby knows may get a look, or a turn of the head.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Developmental-Milestones-1-Month.aspx", "page_date": "2026-04-21"}
         ],
         "checkup": [
           {"text": "No routine checkup is listed for week 2. The next one is at 1 month.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/family-life/health-management/Pages/Well-Child-Care-A-Check-Up-for-Success.aspx", "page_date": "2026-03-17"}
         ],
         "safety": [
-          {"text": "If your baby falls asleep in a car seat, swing or sling, move them to a firm, flat surface on the back.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/A-Parents-Guide-to-Safe-Sleep.aspx", "page_date": "2026-09-11"}
+          {"text": "Asleep in a car seat, swing or sling? Move your baby as soon as you can: on the back, somewhere firm and flat.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/A-Parents-Guide-to-Safe-Sleep.aspx", "page_date": "2026-09-11"}
         ],
         "call": [
           {"text": "Call if your baby is rarely alert, doesn’t wake for feeds, or seems too tired to eat.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Common-Conditions-in-Newborns.aspx", "page_date": "2021-03-12"},
@@ -123,7 +124,7 @@
           {"text": "You can offer a pacifier at naps and bedtime. If breastfeeding, it can wait until feeding is going well.", "source": "CDC", "url": "https://www.cdc.gov/sudden-infant-death/sleep-safely/index.html", "page_date": "2024-09-17"}
         ],
         "diapers": [
-          {"text": "Some breastfed babies now poop much less often. That can be fine if stools are soft and feeding goes well.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/babys-first-days-bowel-movements-and-urination.aspx", "page_date": "2024-11-14"}
+          {"text": "From 3 to 6 weeks, some breastfed babies poop far less. That’s fine with soft stools and steady weight gain.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/babys-first-days-bowel-movements-and-urination.aspx", "page_date": "2024-11-14"}
         ],
         "body": [
           {"text": "Baby acne often shows up around weeks 3 to 5 and usually clears on its own.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/First-Month-Physical-Appearance-and-Growth.aspx", "page_date": "2026-04-03"}
@@ -154,7 +155,7 @@
           {"text": "Avoid falling asleep with your baby on a couch or armchair.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/A-Parents-Guide-to-Safe-Sleep.aspx", "page_date": "2026-09-11"}
         ],
         "diapers": [
-          {"text": "Grunting, straining and going red while pooping are common. Lying on the back makes it harder.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Pooping-By-the-Numbers.aspx", "page_date": "2024-07-11"}
+          {"text": "Straining and going red are common when poop is soft. Call about hard poop, pain or blood.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Pooping-By-the-Numbers.aspx", "page_date": "2024-07-11"}
         ],
         "body": [
           {"text": "Your baby’s body slowly stretches out from the curled-up newborn position.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/First-Month-Physical-Appearance-and-Growth.aspx", "page_date": "2026-04-03"}
@@ -195,7 +196,8 @@
           {"text": "The 2-month visit checks growth and development, with an exam and a check on how you’re feeling.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-2-Months-Old.aspx", "page_date": "2021-09-14"}
         ],
         "safety": [
-          {"text": "Rolling can start without warning, so keep a hand on your baby on a changing table, bed or couch.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-2-Months-Old.aspx", "page_date": "2021-09-14"}
+          {"text": "Rolling can start without warning, so keep a hand on your baby on a changing table, bed or couch.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-2-Months-Old.aspx", "page_date": "2021-09-14"},
+          {"text": "If your baby is already trying to roll, stop swaddling now. It can happen before 3 months.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/A-Parents-Guide-to-Safe-Sleep.aspx", "page_date": "2026-09-11"}
         ],
         "call": [
           {"text": "If your child loses a skill or you’re worried, talk to the doctor and ask about developmental screening.", "source": "CDC", "url": "https://www.cdc.gov/act-early/milestones/index.html", "page_date": "2026-12-15"}
@@ -223,7 +225,7 @@
           {"text": "There’s no routine checkup at 3 months. The next one is at 4 months.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/family-life/health-management/Pages/Well-Child-Care-A-Check-Up-for-Success.aspx", "page_date": "2026-03-17"}
         ],
         "safety": [
-          {"text": "Stop swaddling once your baby looks like they’re trying to roll, often around 3 to 4 months.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/A-Parents-Guide-to-Safe-Sleep.aspx", "page_date": "2026-09-11"}
+          {"text": "Once your baby starts trying to roll, it’s time to stop swaddling. For some, that’s before 3 months.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/A-Parents-Guide-to-Safe-Sleep.aspx", "page_date": "2026-09-11"}
         ],
         "call": [
           {"text": "Call the doctor if crying sounds unusual, like shrieks of pain, or goes on much longer than usual.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Common-Conditions-in-Newborns.aspx", "page_date": "2021-03-12"}
@@ -278,10 +280,10 @@
           {"text": "The 6-month visit checks growth and development, and may include a look at the teeth.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-6-months-old.aspx", "page_date": "2023-02-24"}
         ],
         "safety": [
-          {"text": "Whole grapes, nuts, hot dogs and hard raw vegetables are choking risks. Cut food small and stay close.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/foods-and-drinks/choking-hazards.html", "page_date": "2026-03-11"}
+          {"text": "Skip nuts, popcorn, hot dogs and hard raw vegetables. Cut up grapes, and stay close for every meal.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/foods-and-drinks/choking-hazards.html", "page_date": "2026-03-11"}
         ],
         "call": [
-          {"text": "If stools stay very loose, watery or full of mucus after slowing down solids, talk with the doctor.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/feeding-nutrition/Pages/Starting-Solid-Foods.aspx", "page_date": "2026-06-23"}
+          {"text": "If stools turn very loose, watery or full of mucus, call the doctor. Ask whether to slow down on solids.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/feeding-nutrition/Pages/Starting-Solid-Foods.aspx", "page_date": "2026-06-23"}
         ]
       }
     },
@@ -337,7 +339,7 @@
     },
     {
       "id": "month-15", "label": "15 months", "starts": {"months": 15},
-      "card": {"text": "First steps often turn into determined dashes to explore everything.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-15-Months-Old.aspx", "page_date": "2022-01-24"},
+      "card": {"text": "Many toddlers are quick on their feet now, and curious about everything.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-15-Months-Old.aspx", "page_date": "2022-01-24"},
       "topics": {
         "feeding": [
           {"text": "Offer a variety of healthy foods and let your child choose what to eat.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/foods-and-drinks/foods-and-drinks-to-encourage.html", "page_date": "2026-04-01"}
@@ -359,13 +361,13 @@
     },
     {
       "id": "month-18", "label": "18 months", "starts": {"months": 18},
-      "card": {"text": "Many toddlers explore one moment and cling to you the next.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-18-months-old.aspx", "page_date": "2022-07-21"},
+      "card": {"text": "Wanting to do it alone, then wanting you close, is common at this age.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-18-months-old.aspx", "page_date": "2022-07-21"},
       "topics": {
         "feeding": [
           {"text": "Give water and plain milk instead of sugary drinks.", "source": "CDC", "url": "https://www.cdc.gov/child-development/positive-parenting-tips/toddlers-1-2-years.html", "page_date": "2026-02-20"}
         ],
         "body": [
-          {"text": "Many children show signs of bladder and bowel control between 18 and 24 months.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/toddler/toilet-training/Pages/The-Right-Age-to-Toilet-Train.aspx", "page_date": "2022-05-24"}
+          {"text": "The first signs of being ready for the potty often show up between 18 and 24 months.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/toddler/toilet-training/Pages/The-Right-Age-to-Toilet-Train.aspx", "page_date": "2022-05-24"}
         ],
         "doing": [
           {"cdc_milestone": "cdc-18mo-points-to-show-you-something-interesting"},
@@ -400,7 +402,7 @@
           {"text": "The 2-year visit includes autism and lead screening.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-24-months-2-Years-Old.aspx", "page_date": "2026-11-06"}
         ],
         "safety": [
-          {"text": "Choking is still a risk at this age, so keep cutting food into small pieces.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-24-months-2-Years-Old.aspx", "page_date": "2026-11-06"}
+          {"text": "Choking is still a risk. Skip nuts, popcorn and hard candy, cut up grapes, and watch every meal.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/foods-and-drinks/choking-hazards.html", "page_date": "2026-03-11"}
         ],
         "call": [
           {"text": "If you’re worried about your toddler, trust your instinct and call the doctor right away.", "source": "MedlinePlus", "url": "https://medlineplus.gov/toddlerhealth.html", "page_date": "2023-05-01"}
@@ -455,7 +457,7 @@
       "card": {"text": "Many 4-year-olds ask lots of questions. Short, simple answers often work best.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-4-years-old.aspx", "page_date": "2023-03-06"},
       "topics": {
         "sleep": [
-          {"text": "Nightmares and night terrors are common at this age.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-4-years-old.aspx", "page_date": "2023-03-06"}
+          {"text": "Bad dreams and night terrors happen to many children around this age.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-4-years-old.aspx", "page_date": "2023-03-06"}
         ],
         "doing": [
           {"cdc_milestone": "cdc-4yr-says-sentences-with-four-or-more-words"},
