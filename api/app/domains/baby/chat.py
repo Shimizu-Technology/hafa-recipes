@@ -278,6 +278,10 @@ def singular(word):
     return stem if len(stem) >= 4 else word
 
 
+# Matching is by substring, but these sit inside words too common to mean them: "record", "recording", "according".
+WHOLE_WORDS = {"cord"}
+
+
 def query_terms(message):
     # Matching is by substring, so the singular form also finds the plural.
     return list(
@@ -349,7 +353,9 @@ def bounded(text, terms, limit):
     if len(text) <= limit:
         return text
     positions = [
-        match.start() for term in terms for match in re.finditer(re.escape(term), text, re.I)
+        match.start()
+        for term in terms
+        for match in re.finditer(rf"\b{term}s?\b" if term in WHOLE_WORDS else re.escape(term), text, re.I)
     ]
     if not positions:
         return text[:limit] + "\n[Additional text omitted]"
@@ -491,7 +497,8 @@ def term_matches(terms, haystack=None):
     if haystack is None:
         haystack = BabyRecord.title + " " + BabyRecord.body + " " + cast(BabyRecord.data, String)
     return [
-        haystack.ilike("%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%", escape="\\")
+        haystack.regexp_match(rf"\m{term}s?\M", "i") if term in WHOLE_WORDS
+        else haystack.ilike("%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%", escape="\\")
         for term in terms
     ]
 
