@@ -183,7 +183,7 @@ describe("content rules", () => {
     const text = (id: string, topic: GuideTopic) => ageBands.find((one) => one.id === id)!.topics[topic]!.map((line) => guideLine(line).text).join(" ");
     expect(text("days-1-3", "body")).toMatch(/first 24 hours.*right away/);
     expect(text("days-1-3", "call")).toMatch(/^Call right away for yellow skin in the first 24 hours/);
-    expect(text("week-2", "body")).toMatch(/lips or tongue stay blue, get emergency care/);
+    expect(text("week-2", "body")).toMatch(/lips or tongue look blue, get emergency care/);
     expect(text("month-1", "diapers")).toMatch(/Call about hard poop, pain or blood/);
     for (const id of ["month-6", "month-24"]) expect(text(id, "safety")).toMatch(/Skip nuts, popcorn/);
     for (const { text: words } of shown) if (/\bnuts\b/i.test(words)) expect(words).toMatch(/^(Choking is still a risk\. )?Skip nuts/);
