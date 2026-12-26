@@ -69,7 +69,8 @@ public final class HafaBabyVideoModule: Module {
       try await Self.exportVideo(source)
     }
     // Only a copy in this app's own folders, never her library's original: lib/files.ts calls it before keeping one.
-    // Each way it can stop has its own code, so the app knows it in any language.
+    // Each way it can stop has its own code, so the app knows it in any language. What she reads is lib/video-native.ts
+    // `cleaningError`: Expo hands the app this description with its own debug text around it.
     AsyncFunction("cleanVideo") { (source: URL, mime: String) async throws -> Int in
       let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).resolvingSymlinksInPath().path + "/"
       guard source.isFileURL, source.resolvingSymlinksInPath().path.hasPrefix(home),

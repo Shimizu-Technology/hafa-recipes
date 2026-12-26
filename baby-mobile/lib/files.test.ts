@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BabyApi } from "./api";
-import { lockedStorage } from "./models";
+import { lockedStorage, messageFor } from "./models";
 import type { DeviceState } from "./models";
 
 const native = vi.hoisted(() => ({ list: vi.fn(), makeDirectory: vi.fn(), write: vi.fn(), download: vi.fn(), size: 3, copy: vi.fn(), remove: vi.fn(), move: vi.fn(), print: vi.fn(), share: vi.fn(), bytes: vi.fn(async () => new Uint8Array([65, 66, 67])), wipeAudio: vi.fn(async () => undefined) }));
@@ -419,18 +419,21 @@ describe("a video's location", () => {
   });
 
   it("passes a locked phone, a full one, or one cut short on with its own code, so it's never called unclean", async () => {
-    // The native module's errors (HafaBabyVideoModule.swift): coded, so no phone language changes what they mean.
-    const coded = (code: string, message: string) => Object.assign(Error(message), { code });
-    const locked = coded("ERR_FILE_NOT_READABLE", "Your phone is locked, so this video couldn’t be read. Unlock it and try again.");
-    const full = coded("ERR_VIDEO_DISK_FULL", "Your phone is almost out of space. Free up some room, then add the video again.");
-    const cut = coded("ERR_VIDEO_INTERRUPTED", "Preparing this video was interrupted. Try again.");
-    for (const error of [locked, full, cut]) {
+    // As Expo hands them over: coded, so no phone language changes what they mean, with its own debug text for a message.
+    const native = (code: string, name: string) => Object.assign(Error("FunctionCallException: Calling the 'cleanVideo' function has failed (at ExpoModulesCore/ConcurrentFunctionDefinition.swift:88)\n"
+      + `→ Caused by: ${name}: Some description. (at HafaBabyVideo/HafaBabyVideoModule.swift:85)`), { code });
+    const said: Error[] = [];
+    for (const error of [native("ERR_FILE_NOT_READABLE", "VideoLocked"), native("ERR_VIDEO_DISK_FULL", "VideoDiskFull"), native("ERR_VIDEO_INTERRUPTED", "VideoInterrupted"), native("ERR_SOMETHING", "Else")]) {
       video.module!.cleanVideo!.mockRejectedValueOnce(error);
-      await expect(preserveFile("local-parent", picked)).rejects.toBe(error);
-      expect(error).not.toMatchObject({ code: "unclean_video" });
+      const told = await preserveFile("local-parent", picked).then(() => { throw Error("kept"); }, (failure: Error) => failure);
+      expect(told).toMatchObject({ code: error.code, cause: error });
+      said.push(told);
     }
-    // A locked phone's waits quietly for it to be unlocked; the others say what happened.
-    expect([locked, full, cut].map(error => lockedStorage(error))).toEqual([true, false, false]);
+    expect(said.map(messageFor)).toEqual(["Your phone is locked, so this video couldn’t be read. Unlock it and try again.",
+      "Your phone is almost out of space. Free up some room, then add the video again.", "Preparing this video was interrupted. Try again.",
+      "This video couldn’t be prepared, so it wasn’t added. Try again, or choose another video."]);
+    // A locked phone's waits quietly for it to be unlocked; a full one says what happened.
+    expect(said.map(error => lockedStorage(error))).toEqual([true, false, false, false]);
     expect(keepVideo).not.toHaveBeenCalled();
   });
 

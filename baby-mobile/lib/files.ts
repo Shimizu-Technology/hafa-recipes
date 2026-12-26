@@ -17,7 +17,7 @@ import { accessFence, backupState, birthDraftHidden } from "./family-access";
 import type { DeviceState, LocalFile } from "./models";
 import { storageKey } from "./vault";
 import { fileExtension, supportedFileMime } from "./file-type";
-import { cleansVideo, nativeVideo, uncleanVideo } from "./video-native";
+import { cleaningError, cleansVideo, nativeVideo } from "./video-native";
 export function directory(owner: string) {
   return `${FileSystem.documentDirectory}baby/${storageKey(owner)}/`;
 }
@@ -97,10 +97,10 @@ async function withoutLocation<T extends { uri: string; temporary?: boolean }>(f
       await FileSystem.makeDirectoryAsync(beingCleaned(), { intermediates: true });
       await FileSystem.copyAsync({ from: file.uri, to: working.uri });
     }
-    await nativeVideo()!.cleanVideo!(working.uri, mime);
+    await nativeVideo()!.cleanVideo!(working.uri, mime).catch((error: unknown) => { throw cleaningError(error); });
   } catch (error) {
     if (working !== file) await dropTemporary(working);
-    throw (error as { code?: string }).code === "ERR_UNCLEAN_VIDEO" ? uncleanVideo() : error;
+    throw error;
   }
   return working;
 }

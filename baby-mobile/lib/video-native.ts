@@ -40,3 +40,16 @@ export const cleansVideo = (mime: string) => (mime === "video/mp4" || mime === "
 /** Coded so a share that holds one is set aside, like one too big, rather than holding up the shares behind it. */
 export const uncleanVideo = () => Object.assign(Error("This video’s location couldn’t be removed, so it wasn’t added. Try again, or choose another video."),
   { code: "unclean_video" });
+/** The native module's codes for a phone that stopped it (HafaBabyVideoModule.swift), in her words. */
+const stoppedCleaning: Record<string, string> = {
+  ERR_FILE_NOT_READABLE: "Your phone is locked, so this video couldn’t be read. Unlock it and try again.",
+  ERR_VIDEO_DISK_FULL: "Your phone is almost out of space. Free up some room, then add the video again.",
+  ERR_VIDEO_INTERRUPTED: "Preparing this video was interrupted. Try again.",
+};
+/** Why `cleanVideo` failed, as she's told it. Expo's own message names Swift types and source lines, so it's only the cause. */
+export function cleaningError(error: unknown) {
+  const code = (error as { code?: string } | null)?.code;
+  if (code === "ERR_UNCLEAN_VIDEO") return uncleanVideo();
+  const told = (code && stoppedCleaning[code]) || "This video couldn’t be prepared, so it wasn’t added. Try again, or choose another video.";
+  return Object.assign(Error(told, { cause: error }), code ? { code } : {});
+}

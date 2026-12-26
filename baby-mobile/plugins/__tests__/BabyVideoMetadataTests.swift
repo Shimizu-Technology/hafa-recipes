@@ -278,6 +278,11 @@ func stops() async throws {
     _ = try await BabyVideoMetadata.clean(url, quickTime: true, folder: folder)
     throw TestFailure("a copy into a shut folder was made")
   } catch BabyVideoMetadata.Stopped.locked {}
+  // Nor can the folder itself be made, as on the first copy after the app opens and sweeps it.
+  do {
+    _ = try await BabyVideoMetadata.clean(url, quickTime: true, folder: folder.appendingPathComponent("swept", isDirectory: true))
+    throw TestFailure("a folder inside a shut one was made")
+  } catch BabyVideoMetadata.Stopped.locked {}
 }
 
 /// A short clip as the phone would keep one: a turned picture, a location, the camera, and a timed location track.

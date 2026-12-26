@@ -42,7 +42,11 @@ enum BabyVideoMetadata {
       let asset = AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: quickTime ? "video/quicktime" : "video/mp4"])
       guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough),
         exporter.supportedFileTypes.contains(type) else { throw Unsupported() }
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      do {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      } catch {
+        throw stopped(error).map { $0 as Error } ?? error
+      }
       let target = folder.appendingPathComponent(".clean-\(UUID().uuidString).\(quickTime ? "mov" : "mp4")")
       defer { try? FileManager.default.removeItem(at: target) }
       exporter.metadata = []
@@ -68,12 +72,12 @@ enum BabyVideoMetadata {
     }
   }
 
-  /// A locked phone, a full one, or one that broke off the work, read from the error or any it wraps.
   /// Empties `folder` of what a closed app left there. Nothing in it is kept: a kept video has been moved out.
   static func sweep(_ folder: URL) {
     try? FileManager.default.removeItem(at: folder)
   }
 
+  /// A locked phone, a full one, or one that broke off the work, read from the error or any it wraps.
   static func stopped(_ error: Error) -> Stopped? {
     var next: NSError? = error as NSError
     for _ in 0..<8 {
