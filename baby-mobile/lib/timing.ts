@@ -140,22 +140,22 @@ export function babyAgeCard(birthDate: string, now = new Date()): { unit: "week"
  *
  * Weeks at birth decides. The due date stays on the profile after the birth unless a parent changes it: when it agrees
  * with the weeks to within two weeks it gives the exact day, and with no weeks saved it stands alone. Anything impossible
- * (under 22 weeks or over 44), or the two far apart, counts from the birth as before. Days are calendar days on the
- * family's clock, so a clock change never moves one.
+ * (under 22 weeks), the two far apart, or a due date that says 37 weeks or more, counts from the birth as before. Days are
+ * calendar days on the family's clock, so a clock change never moves one.
  */
 function bornEarly(child: Pick<Child, "birth_date" | "due_date" | "details"> | null | undefined, now: Date) {
   const birth = localDay(child?.birth_date), due = localDay(child?.due_date), weeks = child?.details?.weeks_at_birth, today = startOfDay(now);
   if (!birth || birth > today || olderChild({ birth_date: child!.birth_date }, today)) return null;
   const fromDue = due ? 280 - Math.round((due.getTime() - birth.getTime()) / day) : null;
-  let days: number, early: number;
+  const early = (days: number) => days >= 22 * 7 && days < 37 * 7;
+  let days = fromDue;
   if (typeof weeks === "number") {
-    if (!Number.isInteger(weeks) || weeks < 22 || weeks >= 37 || (fromDue !== null && Math.abs(fromDue - weeks * 7) > 14)) return null;
-    [days, early] = [fromDue ?? weeks * 7, 40 - weeks];
-  } else {
-    if (fromDue === null || fromDue < 22 * 7 || fromDue >= 37 * 7) return null;
-    [days, early] = [fromDue, 40 - Math.floor(fromDue / 7)];
+    if (!Number.isInteger(weeks) || !early(weeks * 7) || (fromDue !== null && Math.abs(fromDue - weeks * 7) > 14)) return null;
+    days ??= weeks * 7;
   }
-  return { date: new Date(birth.getFullYear(), birth.getMonth(), birth.getDate() + 280 - days), weeksEarly: early };
+  if (days === null || !early(days)) return null;
+  // Counted from the same days as the date, so "6 weeks early · due Dec 13" always agrees with itself.
+  return { date: new Date(birth.getFullYear(), birth.getMonth(), birth.getDate() + 280 - days), weeksEarly: Math.round((280 - days) / 7) };
 }
 
 /** The day a baby born early would have been 40 weeks, as YYYY-MM-DD, to count development from; `null` for everyone else. */

@@ -204,6 +204,12 @@ describe("a baby born early", () => {
     expect(developmentDate(baby(34, "2026-10-20"), at("2026-12-26"))).toBeNull(); // Due before the birth.
     expect(developmentDate(baby(undefined, "2026-10-20"), at("2026-12-26"))).toBeNull();
   });
+  it("holds the due date to the same limits as the weeks, and says how early by the date it shows", () => {
+    expect(developmentDate(baby(22, "2027-03-21"), at("2026-12-26"))).toBeNull(); // 20 weeks by the due date.
+    expect(developmentDate(baby(36, "2026-11-15"), at("2026-11-02"))).toBeNull(); // 38 weeks by the due date.
+    expect(ageLine(baby(34, "2026-11-29"), at("2026-11-02"))).toBe("1 day old · born 4 weeks early · due Nov 29");
+    expect(ageLine(baby(undefined, "2026-11-23"), at("2026-11-02"))).toBe("1 day old · born 3 weeks early · due Nov 23");
+  });
   it("leaves out what can't be right or isn't there", () => {
     for (const child of [baby(21), baby(45), baby(33.5), baby(null), baby(undefined), baby(undefined, "2027-03-08"),
       { ...baby(34), birth_date: null }, { ...baby(34), birth_date: "2027-01-02" }, null])
@@ -223,7 +229,7 @@ describe("a baby born early", () => {
     expect(developmentDate(baby(30, null, "2024-02-29"), at("2026-02-28"))).toBe("2024-05-09");
     expect(developmentDate(baby(30, null, "2024-02-29"), at("2026-03-01"))).toBeNull();
   });
-  it("counts month ends as the age does: born on the 31st, the months turn at a short month's end", () => {
+  it("counts from the calendar day for a birth on the 31st, over a short month's end", () => {
     const end = baby(36, null, "2026-01-31");
     expect(developmentDate(end, at("2026-02-01"))).toBe("2026-02-28");
     expect(bornEarlyLine(end, at("2026-04-28"))).toBe("8 weeks from due date");

@@ -99,6 +99,11 @@ describe("a baby born early", () => {
     expect(words()).not.toContain("was born early");
     expect(words()).not.toContain("Born early? Add weeks at birth");
   });
+  it("doesn't ask before the birth", async () => {
+    m.child = { ...early, birth_date: null, due_date: "2027-06-01", details: {} };
+    await mount();
+    expect(words()).not.toContain("Born early? Add weeks at birth");
+  });
   it("asks a parent with no weeks saved, and opens Edit details at them; never a caregiver", async () => {
     await mount();
     await act(async () => button("Born early? Add weeks at birth").props.onPress());
