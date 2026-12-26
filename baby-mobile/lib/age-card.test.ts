@@ -115,6 +115,12 @@ describe("right now", () => {
     expect(latestFacts([weighed], juniper, now, { ...options, visitInfo: (id: string) => id === "clinic" ? clinic : undefined })
       .find((fact) => fact.key === "weight")).toMatchObject({ record: { id: "gv" } });
   });
+  it("shows a weight already taken at a clinic where it's a day later than here", () => {
+    const at = "2026-12-04T20:00:00Z", weighed = row("gv", "growth", at, { weight: 7.5, weight_unit: "lb", event_id: "clinic" }),
+      clinic = { title: "Newborn check", child_id: "juniper", occurred_at: at, data: { completed_test: true, timezone: zone } };
+    expect(latestFacts([weighed], juniper, new Date("2026-12-04T21:00:00Z"), { timeZone: "America/Los_Angeles", todayKey: "2026-12-04", visitInfo: () => clinic })
+      .find((fact) => fact.key === "weight")).toMatchObject({ record: { id: "gv" } });
+  });
   it("compares times as moments, counts what was just tapped, and skips a weight from before the birth", () => {
     const mixed = [row("da", "diaper", "2026-12-25T02:00:00+10:00", { type: "wet" }),
       // Written in another zone, and later as a moment, though it sorts earlier as text.

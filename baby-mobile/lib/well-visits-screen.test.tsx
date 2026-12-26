@@ -7,7 +7,7 @@ const m = vi.hoisted(() => ({ zone: "Pacific/Guam", hold: undefined as Promise<v
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, owner: "mom", state: { bootstrap: { children: m.child ? [m.child, ...m.others] : m.others, profile: { timezone: m.zone }, spaces: m.spaces }, selectedChild: null } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, owner: "mom", latest: () => ({ records: [], outbox: [] }), state: { bootstrap: { children: m.child ? [m.child, ...m.others] : m.others, profile: { timezone: m.zone }, spaces: m.spaces }, selectedChild: null } }) }));
 vi.mock("@/lib/milestones", () => import("./milestones"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/quick-care", () => ({

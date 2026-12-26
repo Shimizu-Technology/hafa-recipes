@@ -5,7 +5,7 @@ import type { BabyRecord, Child } from "./models";
 
 const m = vi.hoisted(() => ({ params: {} as { child?: string }, children: [] as unknown[], spaces: undefined as unknown, care: [] as unknown[], growth: [] as unknown[],
   events: [] as unknown[], tips: [] as unknown[],
-  kept: () => Promise.resolve(true as boolean), careError: "", growthError: "", refresh: vi.fn(async () => undefined), selected: null as string | null,
+  kept: () => Promise.resolve(true as boolean), careError: "", growthError: "", refresh: vi.fn(async (_options?: { keepError?: boolean }) => undefined), selected: null as string | null,
   read: true, reads: [] as { kinds?: string[]; poll?: boolean; skip?: boolean }[],
   care_: (options: { kinds?: string[]; poll?: boolean; skip?: boolean } = {}) => {
     m.reads.push(options);
@@ -147,6 +147,14 @@ describe("Juniper at 3 weeks", () => {
     expect(words()).toContain("The latest logs couldn’t be read");
     await act(async () => all("Button").find((n) => n.props.title === "Try again")!.props.onPress());
     expect(m.refresh).toHaveBeenCalledTimes(2);
+    // The message and its button stay put while it tries, so nothing jumps.
+    expect(m.refresh).toHaveBeenCalledWith({ keepError: true });
+    await act(async () => renderer!.unmount());
+    // The weight from the birth details isn't a log: a failed read is still said.
+    m.careError = ""; m.children = [{ ...juniper, details: { weight_at_birth_g: 3200 } }];
+    await mount();
+    expect(words()).toContain("The latest logs couldn’t be read");
+    m.careError = "No connection"; m.children = [juniper];
     await act(async () => renderer!.unmount());
     // What the phone has still shows, and nothing says it's missing.
     m.care = [row("f1", "feeding", "2026-12-25T01:40:00+10:00", { method: "bottle" })];

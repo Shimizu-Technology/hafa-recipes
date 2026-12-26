@@ -99,8 +99,9 @@ export function latestFacts(rows: readonly BabyRecord[], child: Pick<Child, "id"
     diaper = [...mine].sort(newestFirst).find((row) => row.kind === "diaper"),
     sleep = glance.openSleep ?? glance.lastSleep,
     summary = (row: BabyRecord) => careSummary(row.kind, row.data, row.occurred_at, now, timeZone, units),
+    // Already taken, by the clock: a clinic a day ahead of here can date it tomorrow.
     weight = measuredOn(mine, child, null, "weight", timeZone, todayKey, visitInfo, units)
-      .filter((point) => point.day >= child.birth_date! && point.day <= todayKey).at(-1),
+      .filter((point) => point.day >= child.birth_date! && (!!point.record || point.day <= todayKey)).at(-1),
     facts: Latest[] = [];
   if (care && glance.lastFeed) facts.push({ key: "feed", title: `Last feed ${friendlyTime(glance.lastFeed.occurred_at, now, timeZone)}`, detail: summary(glance.lastFeed), record: glance.lastFeed });
   if (care && diaper) facts.push({ key: "diaper", title: `Last diaper ${friendlyTime(diaper.occurred_at, now, timeZone)}`, detail: summary(diaper), record: diaper });

@@ -66,7 +66,7 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
   const b = useBaby(), bootstrap = b.state.bootstrap!, timeZone = bootstrap.profile.timezone, todayKey = dayKey(today),
     // Feeds, diapers and sleep stop at 4, and nothing here polls: a late read changes a row's words, never the layout.
     careShown = !olderCareChild(child, today), care = useTodayCare({ child: child.id, poll: false, skip: !careShown }),
-    growth = useGrowthCare(child.id), tips = useTimingTips(child, "now", 5, today),
+    growth = useGrowthCare(child.id), tips = useTimingTips(child, "now", 5, today, true),
     addVisit = useAddVisit(),
     parent = canChangeBaby(bootstrap, child), name = child.name.trim(), words = ageWords(child, today),
     title = name ? `${name} ${atAge(words)}` : atAge(words)[0].toUpperCase() + atAge(words).slice(1),
@@ -75,7 +75,8 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
       { timeZone, units: b.units, todayKey, care: careShown, visitInfo }),
     // A read that failed with nothing on this phone says so, rather than looking like no logs.
     careFailed = careShown && !!care.error && !facts.some((fact) => fact.key !== "weight"),
-    growthFailed = !!growth.error && !facts.some((fact) => fact.key === "weight"),
+    // The weight from the birth details is always there, so it doesn't stand in for the logs.
+    growthFailed = !!growth.error && !facts.some((fact) => fact.key === "weight" && fact.record),
     checkup = nextCheckup(pendingRecords(b.state), child, todayKey, timeZone), when = checkupWhen(checkup, todayKey),
     slots = [...(careShown ? ["feed", "diaper", "sleep"] as const : []), "weight"] as const,
     reading = (key: Latest["key"]) => !offline && (key === "weight" ? !growth.read && !growth.error : !care.read && !care.error),
@@ -111,7 +112,7 @@ function AgeDetails({ child, page, now, today }: { child: Child; page: AgePage; 
       {(careFailed || growthFailed) && <View style={{ gap: 4 }}>
         <Copy kind="small" tone="muted">The latest logs couldn’t be read, so some may be missing here.</Copy>
         <Button secondary title="Try again" busy={care.loading || growth.loading}
-          onPress={() => { if (careFailed) void care.refresh(); if (growthFailed) void growth.refresh(); }} />
+          onPress={() => { if (careFailed) void care.refresh({ keepError: true }); if (growthFailed) void growth.refresh({ keepError: true }); }} />
       </View>}
     </Section>
     {page.variant !== "school" && <Section title={`Common ${words === "Born today" ? "in the first days" : `around ${words}`}`}>
