@@ -99,6 +99,12 @@ describe("a baby born early", () => {
     expect(words()).not.toContain("was born early");
     expect(words()).not.toContain("Born early? Add weeks at birth");
   });
+  it("doesn't ask when a saved due date already says the baby was born at term", async () => {
+    m.child = { ...early, due_date: "2026-09-10", details: {} };
+    await mount();
+    expect(words()).toContain("These lists count age from birth");
+    expect(words()).not.toContain("Born early? Add weeks at birth");
+  });
   it("doesn't ask before the birth", async () => {
     m.child = { ...early, birth_date: null, due_date: "2027-06-01", details: {} };
     await mount();

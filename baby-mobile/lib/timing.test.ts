@@ -246,7 +246,7 @@ describe("a baby born early", () => {
       const guam = profileToday(new Date("2026-04-30T15:30:00Z"), "Pacific/Guam");
       expect(bornEarlyLine(early, new Date("2026-04-30T15:30:00Z"))).toBe("born 10 weeks early · due May 1");
       expect(bornEarlyLine(early, guam)).toBe("due date today");
-    } finally { process.env.TZ = zone; }
+    } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
   });
   it("is each twin's own", () => {
     const first = { ...baby(32), name: "Juniper" }, second = { ...baby(null), name: "Twin" };

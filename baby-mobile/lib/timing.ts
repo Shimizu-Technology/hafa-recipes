@@ -138,10 +138,10 @@ export function babyAgeCard(birthDate: string, now = new Date()): { unit: "week"
  * weeks born early (40 less the weeks at birth) from the actual age "during the first 2 years": that's her actual age, so
  * this stops on the second birthday (as `olderChild` counts it), not at 24 months from the due date. Only under 37 completed weeks.
  *
- * Weeks at birth decides. The due date stays on the profile after the birth unless a parent changes it: when it agrees
- * with the weeks to within two weeks it gives the exact day, and with no weeks saved it stands alone. Anything impossible
- * (under 22 weeks), the two far apart, or a due date that says 37 weeks or more, counts from the birth as before. Days are
- * calendar days on the family's clock, so a clock change never moves one.
+ * With both weeks at birth and a due date saved, each has to say 22 to 36 weeks and they have to agree within two weeks;
+ * the due date (which stays on the profile after the birth unless a parent changes it) then gives the exact day. Either one
+ * alone is enough. Anything else, such as weeks under 22 or a due date that says 37 weeks or more, counts from the birth as
+ * before. Days are calendar days on the family's clock, so a clock change never moves one.
  */
 function bornEarly(child: Pick<Child, "birth_date" | "due_date" | "details"> | null | undefined, now: Date) {
   const birth = localDay(child?.birth_date), due = localDay(child?.due_date), weeks = child?.details?.weeks_at_birth, today = startOfDay(now);
