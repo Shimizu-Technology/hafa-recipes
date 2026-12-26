@@ -175,10 +175,12 @@ describe("content rules", () => {
   it("keeps CDC's signs of too little milk in when to call for the first two weeks, and asks for help with the head", () => {
     const text = (id: string, topic: GuideTopic) => ageBands.find((one) => one.id === id)!.topics[topic]!.map((line) => guideLine(line));
     for (const id of ["days-4-7", "week-2"]) {
-      const line = text(id, "call").find((one) => /under 8 times a day most days/.test(one.text))!;
-      expect(line.text, id).toMatch(/weight keeps dropping after day 5/);
+      const line = text(id, "call").find((one) => /under 8 (times|breastfeeds) a day/.test(one.text))!;
+      expect(line.text, id).toMatch(/weight (keeps|still) dropping after day 5/);
       expect(line.url).toBe("https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html");
     }
+    // CDC's "looks a bit yellow", for the days jaundice shows most.
+    expect(text("days-4-7", "call").map((one) => one.text).join(" ")).toMatch(/skin a bit yellow/);
     expect(text("days-4-7", "body").map((one) => one.text).join(" ")).toMatch(/Support the head and neck when you lift or hold/);
   });
   it("names every source page, for the Sources list", () => {

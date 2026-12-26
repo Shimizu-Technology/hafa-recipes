@@ -128,7 +128,7 @@
         ],
         "call": [
           {"text": "Talk to the doctor right away if, by 5 days old, there are fewer than 6 pees and fewer than 3 poops a day.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html", "page_date": "2024-10-18"},
-          {"text": "Talk to the doctor if breastfeeding is under 8 times a day most days, or weight keeps dropping after day 5.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html", "page_date": "2024-10-18"},
+          {"text": "Talk to the doctor about under 8 breastfeeds a day, weight still dropping after day 5, or skin a bit yellow.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html", "page_date": "2024-10-18"},
           {"text": "Call if yellow skin spreads to the belly, arms or legs, or the whites of the eyes look yellow.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/jaundice.aspx", "page_date": "2024-08-08"}
         ]
       }
