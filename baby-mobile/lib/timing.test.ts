@@ -217,6 +217,7 @@ describe("a baby born early", () => {
       expect(developmentDate(child, at("2026-12-26"))).toBeNull();
   });
   it("reads as the age from the due date, and before that day as how early with the due date", () => {
+    expect(ageLine(baby(34), at("2026-11-01"))).toBe("Born today, 6 weeks early · due Dec 13");
     expect(ageLine(baby(34), at("2026-12-01"))).toBe("4 weeks old · born 6 weeks early · due Dec 13");
     expect(ageLine(baby(34), at("2026-12-13"))).toBe("6 weeks old · due date today");
     expect(ageLine(baby(34), at("2026-12-14"))).toBe("6 weeks old · 1 day from due date");

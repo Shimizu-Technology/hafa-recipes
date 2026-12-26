@@ -25,6 +25,10 @@ describe("the age in words", () => {
     expect(bornLine({ ...juniper, birth_date: "2025-12-04" }, today)).toBe("Juniper · born Dec 4, 2025");
     const early = { ...juniper, birth_date: "2026-10-30", details: { weeks_at_birth: 34 } } as unknown as Child;
     expect(bornLine(early, today)).toMatch(/^Juniper · born Oct 30 · \d+ weeks from due date$/);
+    // Before the due date, "born" is said once.
+    const before = { ...juniper, details: { weeks_at_birth: 34 } } as unknown as Child;
+    expect(bornLine(before, today)).toBe("Juniper · born Dec 4, 6 weeks early · due Jan 15");
+    expect(bornLine({ ...before, name: "" }, today)).toBe("Born Dec 4, 6 weeks early · due Jan 15");
   });
 });
 

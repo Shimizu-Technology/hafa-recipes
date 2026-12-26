@@ -3,7 +3,7 @@ import { babyAge, careGlance } from "./care-glance";
 import { careSummary, friendlyTime } from "./care-format";
 import { newestFirst } from "./feed-reducer";
 import { measuredOn } from "./growth-chart";
-import { bornEarlyLine } from "./timing";
+import { bornEarlyLine, thenBornEarly } from "./timing";
 import { keyDate } from "./tracker";
 import { appointmentDay, babyVisits, sameCheckup, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "./well-visits";
 import type { DisplayUnits } from "./units";
@@ -18,12 +18,12 @@ export const ageWords = (child: Pick<Child, "birth_date" | "due_date">, today: D
 /** "3 weeks" reads as "at 3 weeks"; the first day has no number to read. */
 export const atAge = (words: string) => words === "Born today" ? "on the first day" : `at ${words}`;
 
-/** "Juniper · born Dec 4 · 3 weeks from due date". An unnamed baby starts at "Born". */
+/** "Juniper · born Dec 4 · 3 weeks from due date", or "born Dec 4, 6 weeks early · due Jan 15" before that day. An unnamed baby starts at "Born". */
 export function bornLine(child: Pick<Child, "name" | "birth_date" | "due_date" | "details">, today: Date) {
   const birth = keyDate(child.birth_date!),
     born = `born ${birth.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(birth.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) })}`,
-    name = child.name.trim();
-  return [name, name ? born : born[0].toUpperCase() + born.slice(1), bornEarlyLine(child, today)].filter(Boolean).join(" · ");
+    name = child.name.trim(), line = thenBornEarly(born, bornEarlyLine(child, today));
+  return name ? `${name} · ${line}` : line[0].toUpperCase() + line.slice(1);
 }
 /** Where the card and the page link: what's common, and from 6 only checkups and safety. */
 export const pageLink = (variant: "baby" | "older" | "school", words: string) =>

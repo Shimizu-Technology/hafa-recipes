@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { emptyState, type BabyRecord, type LocalFile, type Mutation } from "./models";
 import { inAppWords, photoCount, photoWords, rememberAttachmentType, waitingFiles } from "./concerns";
 
@@ -107,5 +107,34 @@ describe("one count for one entry wherever it's listed (QA build 73 P1)", () => 
     expect(photoWords(moment)).toBe("5 photos");
     for (const id of ["m2", "m3", "m4", "m5"]) rememberAttachmentType(id, "image/heic");
     expect(photoWords(moment)).toBe("5 photos");
+  });
+});
+
+describe("an entry's videos", () => {
+  const video = { mime_type: "video/quicktime" } as const;
+  beforeEach(() => {
+    rememberAttachmentType("clip", "video/quicktime");
+    rememberAttachmentType("clip-2", "video/mp4");
+    rememberAttachmentType("clip-pdf", "application/pdf");
+    rememberAttachmentType("clip-photo", "image/webp");
+  });
+  it("says a video is a video, on its way or saved, never a paper or a photo", () => {
+    expect(photoWords(row("journal", {}), [video])).toBe("1 video");
+    expect(photoWords(row("milestone", {}), [image("x"), video, video])).toBe("1 photo · 2 videos");
+    for (const kind of ["journal", "milestone"] as const) {
+      expect(photoWords(row(kind, { attachment_ids: ["clip"] }))).toBe("1 video");
+      expect(photoWords(row(kind, { attachment_ids: ["clip-photo", "clip", "clip-2", "clip-pdf"] }))).toBe("1 photo · 2 videos · 1 paper");
+    }
+  });
+  it("doesn't call the unread ones beside a known video photos, since a list reads only the first", () => {
+    for (const kind of ["journal", "milestone"] as const) {
+      expect(photoWords(row(kind, { attachment_ids: ["clip", "clip-unread-1", "clip-unread-2"] }))).toBe("1 video · 2 more");
+      expect(photoWords(row(kind, { attachment_ids: ["clip-photo", "clip", "clip-unread-1"] }), [image("x")])).toBe("2 photos · 1 video · 1 more");
+    }
+  });
+  it("still counts them among what an entry holds", () => {
+    expect(photoCount(row("journal", { attachment_ids: ["clip", "clip-unread-1"] }), [video])).toBe(3);
+    // A milestone's unread item is taken for a photo, so this one is only an attachment because it's known to be a video.
+    expect(inAppWords(row("milestone", { attachment_ids: ["clip"] }))).toBe("Attachments in the app.");
   });
 });
