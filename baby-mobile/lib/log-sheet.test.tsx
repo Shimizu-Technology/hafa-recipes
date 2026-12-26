@@ -85,8 +85,8 @@ vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 for (const [path, names] of Object.entries({ "@/components/child-filter": ["ChildFilter"], "@/components/sync-status": ["SyncStatus", "SyncMark"], "../components/record-menu": ["DeleteQuestions"],
   "@/components/waiting-shares": ["WaitingShares"], "@/components/due-reminders": ["DueReminders"], "@/components/news-ask": ["NewsAsk"], "@/components/notify-prompt": ["NotifyPrompt"],
   "@/components/stage-options": ["BabySetupCard"], "@/components/while-you-slept": ["WhileYouSlept"], "@/components/medicine-today": ["MedicineToday"],
-  "@/components/tracker-suggestion": ["TrackerSuggestion"], "../components/this-week": ["ThisWeek", "DayOfLife", "BirthWelcome"], "@/components/event-row": ["NextEvent", "ComingUp", "EventRow", "UpcomingChildVisit"],
-  "@/components/tips": ["BabyAgeCard", "PregnancyHero", "TipSection", "WeekDetails"], "../components/date-field": ["DateField"],
+  "@/components/tracker-suggestion": ["TrackerSuggestion"], "../components/this-week": ["ThisWeek", "BirthWelcome"], "@/components/event-row": ["NextEvent", "ComingUp", "EventRow", "UpcomingChildVisit"],
+  "@/components/tips": ["PregnancyHero", "TipSection", "WeekDetails"], "@/components/age-card": ["AgeCard"], "../components/date-field": ["DateField"],
   "@/components/tracker-month": ["TrackerMonth"], "@/components/calendar-day": ["CalendarDay"], "@/components/tracker-stats": ["TrackerStats"] }))
   vi.doMock(path, () => Object.fromEntries(names.map((name) => [name, name])));
 vi.mock("@/components/visit-sections", () => ({ useVisitDrafts: () => ({ typed: {}, write() {} }) }));

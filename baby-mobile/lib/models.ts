@@ -1008,7 +1008,7 @@ export interface DeviceState {
   notifyAskSeen?: boolean;
   /** The contraction timer's "your rule is met" alert on this phone, by child id: shown until she dismisses it (`lib/labor-rule.ts`). */
   laborAlerts?: Record<string, HeldLaborAlert>;
-  /** Today's cards she chose to hide on this phone: "this_week", "day_of_life". */
+  /** Today's cards she chose to hide on this phone: "this_week", "age_card" (or "day_of_life" from before it), and per baby. */
   hiddenToday?: string[];
   /** Entries whose photos she asked to show on Today before they'd uploaded, by record and baby (`lib/today-photos.ts`). */
   todayPending?: { record: string; child: string; batch?: string; after?: string; before?: string; confirmed?: string[] }[];

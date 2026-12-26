@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ageBand, ageBands, ageGuide, agePage, feverLine, guideLine, guideVisible, type GuideLine, type GuideTopic } from "./age-guide";
+import { ageBand, ageBands, ageGuide, agePage, feverLine, guideLine, guideVisible, sourceName, type GuideLine, type GuideTopic } from "./age-guide";
 import { babyAge } from "./care-glance";
 import { olderChild } from "./child-home";
 import { babyFeverCallLine } from "./medical-wording";
@@ -134,12 +134,13 @@ describe("content rules", () => {
       expect(line.page_date === null || typeof line.page_date === "string").toBe(true);
     }
   });
-  it("keeps one idea a line, short enough for about two lines on a phone, and one or two lines a topic (three for a newborn's diapers)", () => {
+  it("keeps one idea a line, short enough for about two lines on a phone, and one or two lines a topic (three for a newborn's diapers, and for when to call in the first two weeks)", () => {
     for (const line of shown) expect(line.text.length, line.text).toBeLessThanOrEqual(110);
     for (const one of ageBands) {
       expect(Object.keys(one.topics).every((topic) => topics.includes(topic as GuideTopic))).toBe(true);
       for (const [topic, lines] of Object.entries(one.topics))
-        expect(one.id === "days-1-3" && topic === "diapers" ? [3] : [1, 2], `${one.id} ${topic}`).toContain(lines.length);
+        expect(one.id === "days-1-3" && topic === "diapers" ? [3] : topic === "call" && ["days-4-7", "week-2"].includes(one.id) ? [1, 2, 3] : [1, 2],
+          `${one.id} ${topic}`).toContain(lines.length);
     }
   });
   it("has a checkup, a safety line and a call line in every band before school age, and feeding and doing under 2", () => {
@@ -170,6 +171,22 @@ describe("content rules", () => {
     expect(text("days-1-3", "checkup")[0]).toBe("AAP suggests a first checkup no more than 48 hours after you leave the hospital.");
     expect(text("days-4-7", "diapers")[0]).toMatch(/^By 5 to 7 days old, most babies have 6 or more wet diapers/);
     expect(text("days-4-7", "call")[0]).toMatch(/fewer than 6 pees and fewer than 3 poops/);
+  });
+  it("keeps CDC's signs of too little milk in when to call for the first two weeks, and asks for help with the head", () => {
+    const text = (id: string, topic: GuideTopic) => ageBands.find((one) => one.id === id)!.topics[topic]!.map((line) => guideLine(line));
+    for (const id of ["days-4-7", "week-2"]) {
+      const line = text(id, "call").find((one) => /under 8 (times|breastfeeds) a day/.test(one.text))!;
+      expect(line.text, id).toMatch(/weight (keeps|still) dropping after day 5/);
+      expect(line.url).toBe("https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html");
+    }
+    // CDC's "looks a bit yellow", for the days jaundice shows most.
+    expect(text("days-4-7", "call").map((one) => one.text).join(" ")).toMatch(/skin a bit yellow/);
+    expect(text("days-4-7", "body").map((one) => one.text).join(" ")).toMatch(/Support the head and neck when you lift or hold/);
+  });
+  it("names every source page, for the Sources list", () => {
+    for (const line of shown) expect(sourceName(line), line.url).toMatch(/^(CDC|MedlinePlus|AAP, HealthyChildren\.org): \S/);
+    expect(sourceName(feverLine)).toBe(feverLine.source);
+    expect(Object.values(ageGuide.pages).every((name) => name.trim() && name.length <= 45)).toBe(true);
   });
   it("leaves vitamin D and iron to the baby's doctor, and keeps honey and water at the right ages", () => {
     for (const { band: one, line } of stored) {
@@ -206,4 +223,10 @@ describe("content rules", () => {
     }
     expect(() => guideLine({ cdc_milestone: "cdc-not-a-milestone" })).toThrow();
   });
+});
+
+it("keeps AAP's whole-body shaking warning beside the jittery movements at weeks 3 and 4", () => {
+  const body = ageBands.find((band) => band.id === "weeks-3-4")!.topics.body!.map(guideLine);
+  expect(body).toContainEqual(expect.objectContaining({ text: expect.stringMatching(/jittery.*whole body is shaking/),
+    source: "AAP, HealthyChildren.org", url: "https://www.healthychildren.org/English/ages-stages/baby/Pages/Movement-Birth-to-Three-Months.aspx", page_date: "2020-08-12" }));
 });

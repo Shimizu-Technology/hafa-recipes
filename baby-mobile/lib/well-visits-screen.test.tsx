@@ -7,7 +7,7 @@ const m = vi.hoisted(() => ({ zone: "Pacific/Guam", hold: undefined as Promise<v
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, owner: "mom", state: { bootstrap: { children: m.child ? [m.child, ...m.others] : m.others, profile: { timezone: m.zone }, spaces: m.spaces }, selectedChild: null } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, owner: "mom", latest: () => ({ records: [], outbox: [] }), state: { bootstrap: { children: m.child ? [m.child, ...m.others] : m.others, profile: { timezone: m.zone }, spaces: m.spaces }, selectedChild: null } }) }));
 vi.mock("@/lib/milestones", () => import("./milestones"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/quick-care", () => ({
@@ -22,6 +22,7 @@ vi.mock("@/lib/use-events", () => ({ keepEvents: () => m.keep ?? Promise.resolve
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/weekly-content", () => import("./weekly-content"));
 vi.mock("@/lib/well-visits", () => import("./well-visits"));
+vi.mock("@/components/add-visit", () => import("../components/add-visit"));
 vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",

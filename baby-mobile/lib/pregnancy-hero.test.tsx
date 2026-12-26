@@ -23,7 +23,7 @@ vi.mock("../components/ui", () => ({
   useColors: () => ({ accentText: "clay", text: "cocoa", muted: "grey", hero: "blush", border: "line", progressTrack: "track", progressFill: "fill" }),
 }));
 vi.mock("@/lib/timing", () => import("./timing"));
-import { BabyAgeCard, PregnancyHero, WeekDetails } from "../components/tips";
+import { PregnancyHero, WeekDetails } from "../components/tips";
 import { weekWaiting } from "../components/week-facts";
 
 const child = { id: "isla", name: "Isla", due_date: "2026-12-10", revision: 1 } as Child;
@@ -88,26 +88,4 @@ it("has no Saved heading at all with nothing saved", async () => {
   await act(async () => { renderer = create(React.createElement(WeekDetails, { child, now, tips: [] })); });
   expect(JSON.stringify(renderer!.toJSON())).not.toContain("Saved for week");
   expect(renderer!.root.findAll((n) => (n.type as unknown) === "PressTarget" && !String(n.props.accessibilityLabel).startsWith("Source:"))).toHaveLength(0);
-});
-
-describe("BabyAgeCard", () => {
-  const born = { ...child, birth_date: "2026-12-10", due_date: null } as Child;
-  const shown = () => JSON.stringify(renderer!.toJSON());
-  const mount = (at: Date, tips: BabyRecord[] = []) => act(async () => { renderer = create(React.createElement(BabyAgeCard, { child: born, now: at, tips })); });
-  it("names the week, shows reviewed lines, and keeps her saved tips beside it", async () => {
-    await mount(new Date(2026, 11, 20), [{ id: "t1", kind: "source", title: "Latch tips", data: {} } as BabyRecord]);
-    expect(shown()).toContain("Week 2");
-    expect(shown()).not.toContain("once a doctor");
-    expect(shown()).toContain("Crying is how your baby");
-    expect(shown()).toContain("Latch tips");
-  });
-  it("switches to months after week 12, and says where tips will go when there are none", async () => {
-    await mount(new Date(2027, 5, 10));
-    expect(shown()).toContain("6 months");
-    expect(shown()).toContain("Tips you save for this age show up here.");
-  });
-  it("past 24 months has no age card, and her tips still have a home", async () => {
-    await mount(new Date(2029, 5, 10), [{ id: "t1", kind: "source", title: "Latch tips", data: {} } as BabyRecord]);
-    expect(renderer!.root.findAll((n) => String(n.type) === "Section")[0].props.title).toBe("For this age");
-  });
 });

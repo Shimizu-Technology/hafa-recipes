@@ -1,5 +1,3 @@
-import babyMonths from "../content/baby_months_3_24.json";
-import babyWeeks from "../content/baby_weeks_1_12.json";
 import weeks3442 from "../content/weeks_34_42.json";
 import weeks433 from "../content/weeks_4_33.json";
 
@@ -40,23 +38,6 @@ export function weekContent(week: number, { preview = false, from = batches }: {
 
 /** Whether any batch holds this week at all, approved or not, so a preview is only offered where there's something to see. */
 export const weekHasDraft = (week: number) => batches.some((batch) => batch.weeks.some((one) => one.week === week));
-
-/** What's typically happening after birth, in the same form: a batch, its one switch, and a source for every line. */
-export interface AgeContent { age: number; items: WeeklyFact[] }
-export interface AgeBatch { batch: string; approved: boolean; unit: string; note: WeeklyFact; periods: AgeContent[] }
-export const ageBatches: readonly AgeBatch[] = [babyWeeks, babyMonths];
-
-export type BabyAge = { unit: "week" | "month"; age: number };
-/** This age's lines, with the batch they come from, or nothing when no approved batch covers it. */
-export function ageContent({ unit, age }: BabyAge, { preview = false, from = ageBatches }: { preview?: boolean; from?: readonly AgeBatch[] } = {}) {
-  for (const batch of from) {
-    if (batch.unit !== unit || (!batch.approved && !(preview && canPreview()))) continue;
-    const content = batch.periods.find((one) => one.age === age);
-    if (content) return { batch, content };
-  }
-  return null;
-}
-export const ageHasDraft = ({ unit, age }: BabyAge) => ageBatches.some((batch) => batch.unit === unit && batch.periods.some((one) => one.age === age));
 
 /** Every source link for a fact, the main one first. */
 export const factSources = (fact: WeeklyFact) => [fact.source_url, ...(fact.additional_source_urls ?? [])];

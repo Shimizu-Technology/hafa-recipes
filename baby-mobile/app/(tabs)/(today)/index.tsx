@@ -32,13 +32,14 @@ import { QuickLog } from "@/components/quick-log";
 import { MoreLogs } from "@/components/more-logs";
 import { TrackerSuggestion } from "@/components/tracker-suggestion";
 import { trackerOnForChild } from "../../../lib/trackers";
-import { BabyAgeCard, PregnancyHero, TipSection, WeekDetails } from "@/components/tips";
+import { PregnancyHero, TipSection, WeekDetails } from "@/components/tips";
+import { AgeCard } from "@/components/age-card";
 import { NextEvent } from "@/components/event-row";
 import { useVisitDrafts } from "@/components/visit-sections";
 import { ageLine, dueLine, pregnancyProgress, profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { findBag, isBag, packedLine } from "../../../lib/hospital-bag";
 import { hiddenOnToday, weekPlan } from "../../../lib/this-week";
-import { BirthWelcome, DayOfLife, ThisWeek } from "../../../components/this-week";
+import { BirthWelcome, ThisWeek } from "../../../components/this-week";
 import { useTimingTips } from "@/lib/use-timing-tips";
 import { careLogs, journalHome } from "../../../lib/use-open-journal";
 import { useTodayPhotoStrip } from "../../../components/today-photos";
@@ -75,7 +76,7 @@ export default function Today() {
     expecting = pregnant || stage === "needs_birth",
     // A named baby with no date could be either stage, so care only stays for one who already has some logged.
     showCare = !!child && !expecting && (stage !== "none" || latestCare.all.some((row) => row.child_id === child.id)),
-    tipsNow = useTimingTips(child, "now", 5, today),
+    tipsNow = useTimingTips(pregnant ? child : null, "now", 5, today),
     tipsNext = useTimingTips(pregnant ? child : null, "upcoming", 3, today),
     // A device timer is from an older build: it finishes the old way, on its own card, and is gone.
     timer = activeTimer(b.state),
@@ -239,6 +240,8 @@ export default function Today() {
         <Icon name="chevron-forward" size={16} color={c.muted} />
       </PressTarget>}
       {quickContent}
+      {/* Under the tiles, from bundled lines and this phone's records, so it's drawn with the page and moves nothing later. */}
+      {stage === "baby" && child && <AgeCard child={child} today={today} now={now} />}
       {/* Drawn with the page, under the tiles, so the cards that arrive later go below it. Hiding it only takes it away. */}
       {!older && !!child && parentHere && stage === "baby" && <BirthWelcome child={child} today={today} family={familySpaces(b.state.bootstrap).some((space) => space.id === child.space_id)} />}
       {/* Cards that arrive after the page has drawn go under the glance and the tiles, so one showing up never moves them. */}
@@ -266,8 +269,6 @@ export default function Today() {
           icon="time-outline" onPress={() => router.push(older && child ? { ...careLogs, params: { ...careLogs.params, child: child.id } } : careLogs)} />
         {!leadWithAlbum && albumPlace}
       </Grouped>
-      {!older && stage === "baby" && child && <DayOfLife child={child} today={today} />}
-      {!older && stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
       {/* The older child's glance has its place at the end from the first draw, so a late read can't move a control. */}
       {older && !timer && feedGlance}
       {showCare && spitUpsToday.length > 0 && <Grouped>

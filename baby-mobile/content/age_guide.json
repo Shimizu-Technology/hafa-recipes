@@ -5,6 +5,59 @@
   "read_on": "2026-12-26",
   "wording": "Our own words, one idea a line, with the page each line comes from (read live on read_on). A cdc_milestone line is CDC's own words, taken from cdc_milestones.json. AAP and HealthyChildren text is paraphrased, never copied. No vaccine list, no doses, no sleep targets.",
   "topics": ["feeding", "sleep", "diapers", "body", "doing", "checkup", "safety", "call"],
+  "pages": {
+    "https://medlineplus.gov/infantandnewbornnutrition.html": "Infant and newborn nutrition",
+    "https://medlineplus.gov/toddlerhealth.html": "Toddler health",
+    "https://www.cdc.gov/act-early/milestones/index.html": "Developmental milestones",
+    "https://www.cdc.gov/child-development/positive-parenting-tips/preschooler-3-5-years.html": "Parenting tips: preschoolers, 3 to 5 years",
+    "https://www.cdc.gov/child-development/positive-parenting-tips/toddlers-1-2-years.html": "Parenting tips: toddlers, 1 to 2 years",
+    "https://www.cdc.gov/child-development/positive-parenting-tips/toddlers-2-3-years.html": "Parenting tips: toddlers, 2 to 3 years",
+    "https://www.cdc.gov/child-passenger-safety/about/index.html": "Child passenger safety",
+    "https://www.cdc.gov/drowning/prevention/index.html": "Preventing drowning",
+    "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/how-much-and-how-often.html": "How much and how often to breastfeed",
+    "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html": "Newborn breastfeeding basics",
+    "https://www.cdc.gov/infant-toddler-nutrition/foods-and-drinks/choking-hazards.html": "Choking hazards",
+    "https://www.cdc.gov/infant-toddler-nutrition/foods-and-drinks/foods-and-drinks-to-encourage.html": "Foods and drinks to encourage",
+    "https://www.cdc.gov/infant-toddler-nutrition/foods-and-drinks/when-what-and-how-to-introduce-solid-foods.html": "When, what and how to start solid foods",
+    "https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/how-much-and-how-often.html": "How much and how often to feed formula",
+    "https://www.cdc.gov/infant-toddler-nutrition/mealtime/signs-your-child-is-hungry-or-full.html": "Signs your child is hungry or full",
+    "https://www.cdc.gov/infant-toddler-nutrition/vitamins-minerals/iron.html": "Iron",
+    "https://www.cdc.gov/infant-toddler-nutrition/vitamins-minerals/vitamin-d.html": "Vitamin D",
+    "https://www.cdc.gov/oral-health/prevention/oral-health-tips-for-children.html": "Oral health tips for children",
+    "https://www.cdc.gov/sudden-infant-death/sleep-safely/index.html": "Helping babies sleep safely",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-1-month-old.aspx": "Checkup checklist: 1 month",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-12-Months-Old.aspx": "Checkup checklist: 12 months",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-15-Months-Old.aspx": "Checkup checklist: 15 months",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-2-Months-Old.aspx": "Checkup checklist: 2 months",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-4-Months-Old.aspx": "Checkup checklist: 4 months",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-6-months-old.aspx": "Checkup checklist: 6 months",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-9-months-old.aspx": "Checkup checklist: 9 months",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/Your-Checkup-Checklist-Newborn-Visit-2-to-5-days-old.aspx": "Checkup checklist: newborn visit",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-18-months-old.aspx": "Checkup checklist: 18 months",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-24-months-2-Years-Old.aspx": "Checkup checklist: 2 years",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-3-years-old.aspx": "Checkup checklist: 3 years",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-30-months-old.aspx": "Checkup checklist: 30 months",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-4-years-old.aspx": "Checkup checklist: 4 years",
+    "https://www.healthychildren.org/English/ages-stages/Your-Childs-Checkups/Pages/your-checkup-checklist-5-years-old.aspx": "Checkup checklist: 5 years",
+    "https://www.healthychildren.org/English/ages-stages/baby/Pages/Common-Conditions-in-Newborns.aspx": "Common conditions in newborns",
+    "https://www.healthychildren.org/English/ages-stages/baby/Pages/Developmental-Milestones-1-Month.aspx": "Developmental milestones: 1 month",
+    "https://www.healthychildren.org/English/ages-stages/baby/Pages/Developmental-Milestones-3-Months.aspx": "Developmental milestones: 3 months",
+    "https://www.healthychildren.org/English/ages-stages/baby/Pages/First-Month-Physical-Appearance-and-Growth.aspx": "First month: appearance and growth",
+    "https://www.healthychildren.org/English/ages-stages/baby/Pages/Movement-Birth-to-Three-Months.aspx": "Movement milestones: birth to 3 months",
+    "https://www.healthychildren.org/English/ages-stages/baby/Pages/Pooping-By-the-Numbers.aspx": "Pooping by the numbers",
+    "https://www.healthychildren.org/English/ages-stages/baby/Pages/babys-first-days-bowel-movements-and-urination.aspx": "Baby’s first days: poop and pee",
+    "https://www.healthychildren.org/English/ages-stages/baby/Pages/jaundice.aspx": "Jaundice in newborns",
+    "https://www.healthychildren.org/English/ages-stages/baby/bathing-skin-care/Pages/Umbilical-Cord-Care.aspx": "Umbilical cord care",
+    "https://www.healthychildren.org/English/ages-stages/baby/breastfeeding/Pages/How-to-Tell-if-Baby-is-Getting-Enough-Milk.aspx": "Is a breastfed baby getting enough milk?",
+    "https://www.healthychildren.org/English/ages-stages/baby/crying-colic/Pages/Colic.aspx": "Colic",
+    "https://www.healthychildren.org/English/ages-stages/baby/feeding-nutrition/Pages/Starting-Solid-Foods.aspx": "Starting solid foods",
+    "https://www.healthychildren.org/English/ages-stages/baby/feeding-nutrition/Pages/The-First-Month-Feeding-and-Nutrition.aspx": "First month: feeding and nutrition",
+    "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/A-Parents-Guide-to-Safe-Sleep.aspx": "A parent’s guide to safe sleep",
+    "https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/Getting-Your-Baby-to-Sleep.aspx": "Getting your baby to sleep",
+    "https://www.healthychildren.org/English/ages-stages/toddler/toilet-training/Pages/The-Right-Age-to-Toilet-Train.aspx": "The right age to toilet train",
+    "https://www.healthychildren.org/English/family-life/health-management/Pages/Well-Child-Care-A-Check-Up-for-Success.aspx": "Well-child care",
+    "https://www.healthychildren.org/English/health-issues/injuries-emergencies/Pages/When-Your-Child-Needs-Emergency-Medical-Services.aspx": "When your child needs emergency care"
+  },
   "emergency": {"text": "Call 911 if your child can’t breathe, has a seizure or passes out, or you think your child is in danger.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/health-issues/injuries-emergencies/Pages/When-Your-Child-Needs-Emergency-Medical-Services.aspx", "page_date": "2025-08-18"},
   "bands": [
     {
@@ -61,7 +114,8 @@
           {"text": "Formula-fed babies’ poop is often tan or yellow, and green poop isn’t unusual.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/babys-first-days-bowel-movements-and-urination.aspx", "page_date": "2024-11-14"}
         ],
         "body": [
-          {"text": "The cord stump usually dries and falls off by around 3 weeks.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/bathing-skin-care/Pages/Umbilical-Cord-Care.aspx", "page_date": "2025-07-06"}
+          {"text": "The cord stump usually dries and falls off by around 3 weeks.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/bathing-skin-care/Pages/Umbilical-Cord-Care.aspx", "page_date": "2025-07-06"},
+          {"text": "Newborns don’t have much neck control yet. Support the head and neck when you lift or hold your baby.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Movement-Birth-to-Three-Months.aspx", "page_date": "2020-08-12"}
         ],
         "doing": [
           {"text": "Your baby may keep hands in tight fists and make jerky, quivering arm movements.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Developmental-Milestones-1-Month.aspx", "page_date": "2026-04-21"}
@@ -74,6 +128,7 @@
         ],
         "call": [
           {"text": "Talk to the doctor right away if, by 5 days old, there are fewer than 6 pees and fewer than 3 poops a day.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html", "page_date": "2024-10-18"},
+          {"text": "Talk to the doctor about under 8 breastfeeds a day, weight still dropping after day 5, or skin a bit yellow.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html", "page_date": "2024-10-18"},
           {"text": "Call if yellow skin spreads to the belly, arms or legs, or the whites of the eyes look yellow.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/jaundice.aspx", "page_date": "2024-08-08"}
         ]
       }
@@ -109,7 +164,8 @@
         ],
         "call": [
           {"text": "Call if your baby is rarely alert, doesn’t wake for feeds, or seems too tired to eat.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Common-Conditions-in-Newborns.aspx", "page_date": "2021-03-12"},
-          {"text": "Tell the doctor if a formula-fed baby still looks yellow after 2 weeks.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/jaundice.aspx", "page_date": "2024-08-08"}
+          {"text": "Tell the doctor if a formula-fed baby still looks yellow after 2 weeks.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/jaundice.aspx", "page_date": "2024-08-08"},
+          {"text": "Talk to the doctor if breastfeeding is under 8 times a day most days, or weight keeps dropping after day 5.", "source": "CDC", "url": "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html", "page_date": "2024-10-18"}
         ]
       }
     },
@@ -127,7 +183,8 @@
           {"text": "From 3 to 6 weeks, some breastfed babies poop far less. That’s fine with soft stools and steady weight gain.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/babys-first-days-bowel-movements-and-urination.aspx", "page_date": "2024-11-14"}
         ],
         "body": [
-          {"text": "Baby acne often shows up around weeks 3 to 5 and usually clears on its own.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/First-Month-Physical-Appearance-and-Growth.aspx", "page_date": "2026-04-03"}
+          {"text": "Baby acne often shows up around weeks 3 to 5 and usually clears on its own.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/First-Month-Physical-Appearance-and-Growth.aspx", "page_date": "2026-04-03"},
+          {"text": "Jerky, jittery movements are common now. Call the doctor if your baby’s whole body is shaking.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Movement-Birth-to-Three-Months.aspx", "page_date": "2020-08-12"}
         ],
         "doing": [
           {"text": "Your baby may watch faces closely and prefer bold, high-contrast patterns.", "source": "AAP, HealthyChildren.org", "url": "https://www.healthychildren.org/English/ages-stages/baby/Pages/Developmental-Milestones-1-Month.aspx", "page_date": "2026-04-21"}

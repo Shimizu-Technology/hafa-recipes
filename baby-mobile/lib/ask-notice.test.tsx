@@ -1,9 +1,9 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const scope = vi.hoisted(() => ({ push: vi.fn(), open: vi.fn(async (_url: string) => undefined), fontScale: 1,
+const scope = vi.hoisted(() => ({ push: vi.fn(), open: vi.fn(async (_url: string) => undefined), fontScale: 1, params: {} as { question?: string; child?: string }, focused: false, sessionArgs: [] as unknown[],
   baby: { state: { bootstrap: { ai_available: false, children: [], profile: { ai_consent: false } } }, records: [], commit: vi.fn(async () => undefined), sync: vi.fn() },
   chat: { question: "", messages: [] as { role: string; content: string; help?: string; rich_message?: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "" },
 }));
@@ -11,7 +11,9 @@ vi.mock("react-native", () => ({
   ActivityIndicator: "ActivityIndicator", Linking: { openURL: scope.open }, Text: "Text", TextInput: "TextInput", View: "View",
   useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 800 }),
 }));
-vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: scope.push }, useFocusEffect: () => undefined, useLocalSearchParams: () => ({}) }));
+vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: scope.push }, useLocalSearchParams: () => scope.params,
+  // Focused only where a test says, as a pushed Ask is once it's on screen.
+  useFocusEffect: (effect: () => void) => React.useEffect(() => scope.focused ? effect() : undefined, []) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.baby }));
 vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSources: "WebSources" }));
 vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
@@ -23,8 +25,8 @@ vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 vi.mock("@/lib/models", () => ({ kindName: {} }));
 vi.mock("./use-dictation", () => ({ useDictation: () => ({ state: { phase: "idle", takes: [], current: 0, levels: [], nearCeiling: false, sendAfter: false }, available: false }) }));
 vi.mock("../components/dictation-bar", () => ({ DictationBar: "DictationBar", MicButton: "MicButton" }));
-vi.mock("@/lib/use-ask-session", () => ({ useAskSession: () => scope.chat, askDraftKey: (context: unknown) => JSON.stringify(context) }));
-vi.mock("../components/tab-stack", () => ({ HeaderIconButton: "HeaderIconButton", HeaderPill: "HeaderPill", TabActions: "TabActions", headerActions: () => ({}) }));
+vi.mock("@/lib/use-ask-session", () => ({ useAskSession: (...args: unknown[]) => { scope.sessionArgs = args; return scope.chat; }, askDraftKey: (context: unknown) => JSON.stringify(context) }));
+vi.mock("../components/tab-stack", () => ({ HelpButton: "HelpButton", HeaderIconButton: "HeaderIconButton", HeaderPill: "HeaderPill", TabActions: "TabActions", headerActions: () => ({}) }));
 vi.mock("@/components/ui", () => ({
   Button: "Button", HeaderAction: "HeaderAction", Card: "Card", FilterChips: "FilterChips", Copy: "Copy", Grouped: "Grouped",
   Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: ({ children, footer, ...props }: { children?: React.ReactNode; footer?: React.ReactNode; [key: string]: unknown }) => React.createElement("Screen", props, children, footer), Section: "Section",
@@ -36,7 +38,7 @@ import published from "./ask-layout-replies.json";
 let renderer: ReactTestRenderer | undefined;
 const copy = () => renderer!.root.findAll((n) => (n.type as unknown) === "Copy").map((n) => n.props.children);
 const review = () => renderer!.root.findAll((n) => n.props.accessibilityLabel === "Review AI permission");
-beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.push.mockClear(); scope.fontScale = 1; scope.chat.messages = []; scope.chat.error = ""; });
+beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.push.mockClear(); scope.fontScale = 1; scope.chat.messages = []; scope.chat.error = ""; scope.params = {}; scope.focused = false; });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("says AI is off in one line, keeps other apps' data out, and links to the permission", async () => {
@@ -165,4 +167,76 @@ it("puts Copy under every answer", async () => {
   scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "Eleven hours" }];
   await act(async () => { renderer = create(<AskScreen />); });
   expect(renderer!.root.findAll((n) => (n.type as unknown) === "AnswerActions").map((n) => n.props.text)).toEqual(["Eleven hours"]);
+});
+
+describe("a question handed over by a link", () => {
+  const chat = scope.chat as typeof scope.chat & { setQuestion?: (text: string) => void; live?: () => typeof scope.chat; send?: () => Promise<void> };
+  beforeEach(() => {
+    scope.focused = true; scope.params = { question: "What’s common at 3 weeks for Juniper?" };
+    chat.setQuestion = vi.fn((text: string) => { chat.question = text; }); chat.live = () => chat; chat.send = vi.fn(async () => undefined);
+  });
+  afterEach(() => Object.assign(chat, { question: "", resolving: false }));
+  it("goes in an empty question box, and is never sent", async () => {
+    await act(async () => { renderer = create(<AskScreen back />); });
+    expect(chat.setQuestion).toHaveBeenCalledWith("What’s common at 3 weeks for Juniper?");
+    expect(chat.send).not.toHaveBeenCalled();
+  });
+  it("never replaces a draft she already has there", async () => {
+    chat.question = "Is her rash ok?";
+    await act(async () => { renderer = create(<AskScreen back />); });
+    expect(chat.setQuestion).not.toHaveBeenCalled();
+    expect(chat.question).toBe("Is her rash ok?");
+  });
+  it("asks about the baby the link was for, even with another baby on Today", async () => {
+    const state = scope.baby.state as { bootstrap: { children: unknown[] }; selectedChild?: string | null };
+    state.bootstrap.children.push({ id: "juniper", name: "Juniper" }, { id: "kai", name: "Kai" });
+    state.selectedChild = "kai";
+    try {
+      scope.params = { ...scope.params, child: "juniper" };
+      await act(async () => { renderer = create(<AskScreen back />); });
+      expect(scope.sessionArgs[3]).toBe("juniper");
+      expect(chat.setQuestion).toHaveBeenCalledWith("What’s common at 3 weeks for Juniper?");
+      expect(state.selectedChild).toBe("kai");
+    } finally { state.bootstrap.children.length = 0; delete state.selectedChild; }
+  });
+  it("says the baby is no longer available, never asking about another or filling in her question, for a gone baby, one you aren't a parent of, or one removed while open", async () => {
+    const state = scope.baby.state as { bootstrap: { children: unknown[]; spaces?: unknown[] }; selectedChild?: string | null };
+    const unavailable = () => renderer!.root.findAll((n) => (n.type as unknown) === "Notice").some((n) => n.props.children === "That baby’s profile is no longer available.");
+    state.bootstrap.children.push({ id: "kai", name: "Kai" });
+    state.selectedChild = "kai";
+    try {
+      scope.sessionArgs = [];
+      scope.params = { ...scope.params, child: "gone" };
+      await act(async () => { renderer = create(<AskScreen back />); });
+      expect(unavailable()).toBe(true);
+      expect(scope.sessionArgs).toEqual([]);
+      expect(chat.setQuestion).not.toHaveBeenCalled();
+      await act(async () => renderer!.unmount());
+      // A baby in a space this phone doesn't hold as a parent.
+      state.bootstrap.children.push({ id: "juniper", name: "Juniper", space_id: "theirs" });
+      state.bootstrap.spaces = [{ id: "mine", kind: "personal", role: "parent" }];
+      scope.params = { ...scope.params, child: "juniper" };
+      await act(async () => { renderer = create(<AskScreen back />); });
+      expect(unavailable()).toBe(true);
+      await act(async () => renderer!.unmount());
+      // A parent's baby opens, then she is removed while Ask is open.
+      state.bootstrap.spaces = [{ id: "mine", kind: "personal", role: "parent" }, { id: "theirs", kind: "family", role: "parent" }];
+      await act(async () => { renderer = create(<AskScreen back />); });
+      expect(unavailable()).toBe(false);
+      state.bootstrap.children = state.bootstrap.children.filter((one) => (one as { id: string }).id !== "juniper");
+      await act(async () => renderer!.update(<AskScreen back />));
+      expect(unavailable()).toBe(true);
+    } finally { state.bootstrap.children = []; delete state.bootstrap.spaces; delete state.selectedChild; }
+  });
+  it("changes nothing without a child in the link", async () => {
+    scope.sessionArgs = [];
+    await act(async () => { renderer = create(<AskScreen back />); });
+    expect(scope.sessionArgs[3]).toBeUndefined();
+    expect(chat.setQuestion).toHaveBeenCalled();
+  });
+  it("waits for the chat to be ready, so a draft still loading isn't written over", async () => {
+    chat.resolving = true;
+    await act(async () => { renderer = create(<AskScreen back />); });
+    expect(chat.setQuestion).not.toHaveBeenCalled();
+  });
 });

@@ -191,6 +191,15 @@ export function bornEarlyLine(child: Pick<Child, "birth_date" | "due_date" | "de
   return age === "Born today" ? "due date today" : age.replace(/ old$/, " from due date");
 }
 
+/**
+ * Whether "Born early? Add weeks at birth" would change anything: a born baby under 2 with nothing that already says how
+ * early (no weeks saved, no early count, and no due date, which says it on its own). Who may add them is the caller's to check.
+ */
+export function asksWeeksAtBirth(child: Pick<Child, "birth_date" | "due_date" | "details">, now = new Date()) {
+  return todayStage(child, now) === "baby" && !child.due_date && child.details?.weeks_at_birth == null
+    && !developmentDate(child, now) && !olderChild({ birth_date: child.birth_date }, now);
+}
+
 /** The age under a baby's name: actual age first, then, for a baby born early, the age from the due date. */
 export const ageLine = (child: Pick<Child, "birth_date" | "due_date" | "details">, now = new Date()) =>
   [babyAge(child, now), bornEarlyLine(child, now)].filter(Boolean).join(" · ");

@@ -20,7 +20,7 @@ import { DictationBar, MicButton } from "./dictation-bar";
 import { askStarters } from "../lib/ask-starters";
 import { profileToday, timingChild } from "../lib/timing";
 import { kindName, type Citation, type Proposal } from "@/lib/models";
-import { babyLabel, isCaregiver } from "../lib/spaces";
+import { babyLabel, canChangeBaby, isCaregiver } from "../lib/spaces";
 import { Button, Card, Copy, FilterChips, Grouped, Icon, Loading, Notice, PressTarget, Row, Screen, Section, fonts, radii, useColors, useToast } from "@/components/ui";
 import { HeaderIconButton, HeaderPill, HelpButton, TabActions, headerActions } from "./tab-stack";
 /** Where an older conversation from History searches; new chats always search everything. */
@@ -145,18 +145,24 @@ export function AskUpdateNotice({ onReview }: { onReview: () => void }) {
 }
 /** Ask isn't part of helping as a caregiver, whichever link lands here. Her own chats stay stored, for when she leaves. */
 export default function AskScreen({ back = false }: { back?: boolean }) {
-  return isCaregiver(useBaby().state.bootstrap)
-    ? <Screen title="Ask" back={back}><Notice>Ask isn’t part of helping as a caregiver. Your own chats are kept, and they’re here again if you leave the family.</Notice></Screen>
-    : <AskChat back={back} />;
+  const bootstrap = useBaby().state.bootstrap, { child } = useLocalSearchParams<{ child?: string }>(),
+    asked = child ? bootstrap?.children.find((one) => one.id === child) : undefined;
+  if (isCaregiver(bootstrap))
+    return <Screen title="Ask" back={back}><Notice>Ask isn’t part of helping as a caregiver. Your own chats are kept, and they’re here again if you leave the family.</Notice></Screen>;
+  // A link for one baby (the age page) asks about her only: gone, or not a baby this account is a parent of, it never
+  // falls back to another baby or fills in her question. Removed while open, the chat closes the same way.
+  if (child && (!asked || !canChangeBaby(bootstrap, asked)))
+    return <Screen title="Ask" back={back}><Notice>That baby’s profile is no longer available.</Notice></Screen>;
+  return <AskChat back={back} />;
 }
 function AskChat({ back }: { back: boolean }) {
   const [screenFocused, setScreenFocused] = useState(false);
   useFocusEffect(useCallback(() => { setScreenFocused(true); return () => setScreenFocused(false); }, []));
   const b = useBaby(),
-    params = useLocalSearchParams<{ record_id?: string; date?: string }>(),
+    params = useLocalSearchParams<{ record_id?: string; date?: string; question?: string; child?: string }>(),
     { fontScale, height } = useWindowDimensions(),
     composerMinimum = Math.max(46, Math.ceil(17 * fontScale * 1.45 + 24)),
-    chat = useAskSession(params.record_id, screenFocused, params.date),
+    chat = useAskSession(params.record_id, screenFocused, params.date, params.child || undefined),
     { question, messages, history, showHistory, busy, error, send, openHistory, load, turn } = chat;
   useAnswerAnnouncement(turn, messages);
   // The chat follows its end as messages come. Opening or closing an answer's entries holds it still, so the list she
@@ -209,6 +215,15 @@ function AskChat({ back }: { back: boolean }) {
     dictating = holdsAudio(dictation.state) || dictation.state.phase === "ready",
     recordingBar = dictation.state.phase !== "idle" && dictation.state.phase !== "ready";
   useEffect(() => () => { focusing.current++; }, [screenFocused, showHistory, shownChat]);
+  // A question handed over by a link (the age page's "Ask about 3 weeks") goes in the box, never sent, and only once the
+  // chat is ready, into an empty box: a draft she already has there stays as she left it.
+  const offered = useRef(false);
+  useEffect(() => {
+    if (offered.current || !params.question || !screenFocused || chat.resolving) return;
+    offered.current = true;
+    const now = chat.live();
+    if (!now.question.trim() && !now.messages.length && !turn) chat.setQuestion(params.question.slice(0, limit));
+  }, [params.question, screenFocused, chat.resolving]);
   const available = b.state.bootstrap!.ai_available && b.state.bootstrap!.profile.ai_consent,
     canSend = !busy && !chat.resolving && !turn && !!question.trim() && !over && !dictating,
     retrying = !!error && !!chat.requestId && !turn,

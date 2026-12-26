@@ -96,14 +96,15 @@ vi.mock("@/lib/use-care-summary", () => ({ useCareSummary: () => undefined }));
 vi.mock("@/lib/api", () => ({ sendsCareDetails: false }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
-vi.mock("../components/this-week", () => ({ ThisWeek: "ThisWeek", DayOfLife: "DayOfLife", BirthWelcome: "BirthWelcome" }));
+vi.mock("../components/this-week", () => ({ ThisWeek: "ThisWeek", BirthWelcome: "BirthWelcome" }));
+vi.mock("@/components/age-card", () => ({ AgeCard: "AgeCard" }));
 // As the real strip: there only for a baby she chose photos for ("baby" here), so switching babies brings it or takes it.
 vi.mock("../components/today-photos", async () => {
   const { createElement } = await import("react");
   // `albumRow`: none chosen, so the strip is her album's "Photos & papers" row.
   return { useTodayPhotoStrip: (childId?: string) => ({ strip: childId === "baby" ? createElement("TodayPhotoStrip", { albumRow: scope.albumRow }) : null, albumRow: childId === "baby" && scope.albumRow }) };
 });
-vi.mock("@/components/tips", () => ({ BabyAgeCard: "BabyAgeCard", PregnancyHero: "PregnancyHero", TipSection: "TipSection", WeekDetails: "WeekDetails" }));
+vi.mock("@/components/tips", () => ({ PregnancyHero: "PregnancyHero", TipSection: "TipSection", WeekDetails: "WeekDetails" }));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/components/event-row", () => ({ NextEvent: "NextEvent" }));
 vi.mock("@/components/visit-sections", async () => {
@@ -334,7 +335,7 @@ it("leads with the pregnancy and saved tips while pregnant, then switches to car
   expect(find("PregnancyHero", () => true)).toHaveLength(0);
   expect(find("CareGlance", () => true)).toHaveLength(1);
   expect(find("Pressable", p => p.accessibilityLabel === "Breastfeed")).toHaveLength(1);
-  expect(find("BabyAgeCard", () => true)[0].props.tips).toBeDefined();
+  expect(find("AgeCard", () => true)).toHaveLength(1);
   expect(find("TipSection", () => true)).toHaveLength(0);
   account.state.bootstrap!.children = []; await render();
   expect(find("StackScreen", () => true)[0].props.options.title).toBe("Today");
@@ -863,16 +864,16 @@ it("puts cards that arrive after Today draws under the glance and the tiles, so 
   expect(order.slice(0, first)).toEqual(expect.arrayContaining(["DueReminders", "CareGlance"]));
 });
 
-it("puts the places above the long week cards, so at the largest text they're a few swipes down (#909)", async () => {
+it("puts the one age card under the tiles, drawn with the page, and the places after it (#909)", async () => {
   const account = setup();
-  // Day of life and the age card are the week cards (both stand-ins here, so both draw).
+  // The age card is a stand-in here, so it draws.
   account.state.bootstrap!.children[0].birth_date = "2026-10-15";
   for (const fontScale of [1, 3.1]) {
     scope.fontScale = fontScale;
     await render();
-    const order = renderer!.root.findAll((n) => ["DayOfLife", "BabyAgeCard"].includes(String(n.type)) || (String(n.type) === "Row" && ["Care logs", "Journal", "Photos & papers"].includes(n.props.title)))
+    const order = renderer!.root.findAll((n) => ["AgeCard", "WhileYouSlept"].includes(String(n.type)) || (String(n.type) === "Row" && ["Care logs", "Journal", "Photos & papers"].includes(n.props.title)))
       .map((n) => String(n.type) === "Row" ? n.props.title : String(n.type));
-    expect(order, `at ${fontScale}x`).toEqual(["Journal", "Care logs", "Photos & papers", "DayOfLife", "BabyAgeCard"]);
+    expect(order, `at ${fontScale}x`).toEqual(["AgeCard", "WhileYouSlept", "Journal", "Care logs", "Photos & papers"]);
   }
   scope.fontScale = 1;
 });

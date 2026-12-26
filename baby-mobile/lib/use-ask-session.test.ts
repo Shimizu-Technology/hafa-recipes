@@ -220,6 +220,18 @@ it("restores a focused history record not in cache and reviews proposals for its
   expect(proposal.child_id).toBe("history-child");
   expect(proposal.data.enabled).toBe(false);
 });
+it("asks about the baby a link names, and a new chat or scope stays on her, while Today's baby is left alone", async () => {
+  const account = setup(); account.state.selectedChild = "global-child";
+  await act(async () => { renderer = TestRenderer.create(React.createElement(function Linked() { result = useAskSession(undefined, true, undefined, "linked-child"); return null; })); });
+  expect(result.context.child_id).toBe("linked-child");
+  await question(); await act(async () => result.send());
+  expect(account.api.chat.mock.calls[0][0]).toMatchObject({ child_id: "linked-child" });
+  await act(async () => result.startNew());
+  expect(result.context.child_id).toBe("linked-child");
+  await act(async () => result.selectScope("care"));
+  expect(result.context).toMatchObject({ scope: "care", child_id: "linked-child" });
+  expect(account.state.selectedChild).toBe("global-child");
+});
 it("resolves an uncached general entry before sending, overriding a selected child's filter and old scope", async () => {
   const account = setup(); account.state.selectedChild = "selected-child";
   await mount(); await act(async () => result.selectScope("care"));

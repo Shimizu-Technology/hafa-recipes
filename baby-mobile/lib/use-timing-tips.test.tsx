@@ -29,12 +29,12 @@ function account(records: BabyRecord[], response: () => Promise<RecordPage>) {
   scope.account = value;
   return value;
 }
-function Probe({ child, mode }: { child: Child | null; mode: "now" | "upcoming" }) {
-  seen = useTimingTips(child, mode, 5, today).rows.map((row) => row.id);
+function Probe({ child, mode, own }: { child: Child | null; mode: "now" | "upcoming"; own?: boolean }) {
+  seen = useTimingTips(child, mode, 5, today, own).rows.map((row) => row.id);
   return null;
 }
-async function mount(child: Child | null = kami, mode: "now" | "upcoming" = "now") {
-  await act(async () => { renderer = create(<Probe child={child} mode={mode} />); });
+async function mount(child: Child | null = kami, mode: "now" | "upcoming" = "now", own?: boolean) {
+  await act(async () => { renderer = create(<Probe child={child} mode={mode} own={own} />); });
 }
 const save = (record: BabyRecord) => ({ type: "save" as const, id: `m-${record.id}`, record, attempts: 0 });
 
@@ -75,4 +75,18 @@ it("answers from this phone, soonest first, when the request fails", async () =>
   await mount(kami, "upcoming");
   expect(b.api.records).toHaveBeenCalled();
   expect(seen).toEqual(["colostrum", "labor"]);
+});
+
+it("on one child's own page, asks for and shows only that child's posts and the ones for no one in particular", async () => {
+  const general = tip("general", { stage: "pregnancy" }), hers = { ...tip("hers", { stage: "pregnancy" }), child_id: "isla" },
+    his = { ...tip("his", { stage: "pregnancy" }), child_id: "kai" };
+  const b = account([general, hers, his], async () => ({ items: [hers, general], total: 2, has_more: false }));
+  await mount(kami, "now", true);
+  expect(b.api.records).toHaveBeenCalledWith({ kind: "source", timing: "now", timing_child_id: "isla", limit: 5, child_id: "isla", include_general: true });
+  expect(seen).toEqual(["hers", "general"]);
+  await act(async () => renderer!.unmount());
+  // Offline, this phone's copy leaves the other child's out too.
+  account([general, hers, his], async () => { throw new Error("offline"); });
+  await mount(kami, "now", true);
+  expect([...seen].sort()).toEqual(["general", "hers"]);
 });

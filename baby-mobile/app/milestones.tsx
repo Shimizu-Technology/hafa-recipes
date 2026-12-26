@@ -9,8 +9,7 @@ import { photoWords, waitingFiles } from "../lib/concerns";
 import { addsDiaperPhotos, canChangeBaby } from "../lib/spaces";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { amendCare, careWrite, logCare } from "@/lib/quick-care";
-import { developmentDate, profileToday, timingChild, todayStage } from "@/lib/timing";
-import { olderChild } from "../lib/child-home";
+import { asksWeeksAtBirth, developmentDate, profileToday, timingChild, todayStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
 import { dayKey, keyDate } from "@/lib/tracker";
 import { Button, Card, Copy, Empty, FilterChips, Grouped, Icon, Notice, PressTarget, Row, Screen, Section, radii, tap, useColors, useToast } from "@/components/ui";
@@ -96,7 +95,7 @@ function AvailableMilestones({ child, linked, today, timeZone }: { child: Child 
     age = milestones.ages.find((one) => one.id === ageId) ?? openingAge(counted ?? child?.birth_date, today),
     // Only a parent can add the weeks, once the baby is born, and only where they'd change something: a saved due date already
     // says whether it was early.
-    askWeeks = !!child && !counted && !child.due_date && todayStage(child, today) === "baby" && child.details?.weeks_at_birth == null && !olderChild(child, today) && canChangeBaby(b.state.bootstrap, child);
+    askWeeks = !!child && asksWeeksAtBirth(child, today) && canChangeBaby(b.state.bootstrap, child);
   async function check(item: Milestone) {
     if (!childId) return;
     tap("success");
