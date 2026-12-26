@@ -6,10 +6,11 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { acceptableDay, ageAtMilestone, checkedMilestones, customFirsts, dayOfRecord, keepsakes, milestoneInstant, milestones, openingAge, pastCdcLists, type Milestone } from "@/lib/milestones";
 import { photoWords, waitingFiles } from "../lib/concerns";
-import { addsDiaperPhotos } from "../lib/spaces";
+import { addsDiaperPhotos, canChangeBaby } from "../lib/spaces";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { amendCare, careWrite, logCare } from "@/lib/quick-care";
-import { profileToday, timingChild, todayStage } from "@/lib/timing";
+import { developmentDate, profileToday, timingChild, todayStage } from "@/lib/timing";
+import { olderChild } from "../lib/child-home";
 import { useTodayCare } from "@/lib/today-care";
 import { dayKey, keyDate } from "@/lib/tracker";
 import { Button, Card, Copy, Empty, FilterChips, Grouped, Icon, Notice, PressTarget, Row, Screen, Section, radii, tap, useColors, useToast } from "@/components/ui";
@@ -20,6 +21,8 @@ import { Disclosure } from "@/components/disclosure";
 import { MedicalSource } from "@/components/medical-source";
 import { useMinuteClock } from "@/components/care-glance";
 
+/** AAP on counting a preemie's age from the due date (page updated 2018-12-10, read 2026-12-26). */
+const correctedAgeUrl = "https://www.healthychildren.org/English/ages-stages/baby/preemie/Pages/Corrected-Age-For-Preemies.aspx";
 const longDay = (key: string) => keyDate(key).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
 
 /**
@@ -88,7 +91,12 @@ function AvailableMilestones({ child, linked, today, timeZone }: { child: Child 
     checked = checkedMilestones(care.all, childId), kept = keepsakes(checked, customFirsts(care.all, childId)),
     [chosenView, setView] = useState<string>(), [ageId, setAgeId] = useState<string | null>(null), [openId, setOpenId] = useState<string | null>(null), [menu, setMenu] = useState(false), [dating, setDating] = useState<string | null>(null),
     view = chosenView ?? (older ? "kept" : "age"), showCdcInfo = !older || view === "age",
-    age = milestones.ages.find((one) => one.id === ageId) ?? openingAge(child?.birth_date, today);
+    // Born early, the list opens at their age from the due date, as AAP suggests for the first 2 years.
+    counted = developmentDate(child, today), name = child?.name.trim() || "Your baby",
+    age = milestones.ages.find((one) => one.id === ageId) ?? openingAge(counted ?? child?.birth_date, today),
+    // Only a parent can add the weeks, once the baby is born, and only where they'd change something: a saved due date already
+    // says whether it was early.
+    askWeeks = !!child && !counted && !child.due_date && todayStage(child, today) === "baby" && child.details?.weeks_at_birth == null && !olderChild(child, today) && canChangeBaby(b.state.bootstrap, child);
   async function check(item: Milestone) {
     if (!childId) return;
     tap("success");
@@ -137,6 +145,10 @@ function AvailableMilestones({ child, linked, today, timeZone }: { child: Child 
       {view === "age" && <FilterChips label="Age" value={age.id} onChange={setAgeId} options={milestones.ages.map((one) => ({ label: one.label, value: one.id }))} />}
       {showCdcInfo && !largeText && credit}
       {view === "age" ? <>
+        {!!counted && <View style={{ gap: 4 }}>
+          <Copy kind="small">{`${name} was born early, so this list opens at the age counted from the due date.`}</Copy>
+          <MedicalSource source="AAP, corrected age for preemies" url={correctedAgeUrl} />
+        </View>}
         <Copy kind="heading">{age.heading}</Copy>
         {age.domains.map((domain) => <Section key={domain.id} title={domain.title}>
           <Grouped separatorInset={56}>
@@ -169,8 +181,12 @@ function AvailableMilestones({ child, linked, today, timeZone }: { child: Child 
       </Card>}
     </>}
     {showCdcInfo && <>
-      <Copy kind="small">These lists count age from birth. For a baby born early, ask your doctor about adjusted age when following development.</Copy>
-      <MedicalSource source="AAP, adjusted age" url="https://www.healthychildren.org/English/ages-stages/baby/preemie/Pages/Preemie-Milestones.aspx" />
+      {!counted && <>
+        <Copy kind="small">These lists count age from birth. For a baby born early, ask your doctor about adjusted age when following development.</Copy>
+        <MedicalSource source="AAP, adjusted age" url="https://www.healthychildren.org/English/ages-stages/baby/preemie/Pages/Preemie-Milestones.aspx" />
+        {askWeeks && <Button variant="ghost" title="Born early? Add weeks at birth"
+          onPress={() => router.push({ pathname: "/child", params: { id: child.id, edit: "1", field: "weeks" } })} />}
+      </>}
       <HealthNote />
     </>}
     {/* A checked line's choices open over the page, so nothing under it moves. */}

@@ -1,5 +1,7 @@
 import type { BabyRecord, Child, DeviceState, Relevance, TimingStage } from "./models";
-import { glanceChild } from "./care-glance";
+import { babyAge, glanceChild } from "./care-glance";
+import { olderChild } from "./child-home";
+import { dayKey } from "./tracker";
 import type { Stage } from "./trackers";
 
 const day = 24 * 60 * 60_000;
@@ -144,6 +146,54 @@ export function calendarAge(birthDate: string | null | undefined, now = new Date
   return days < 0 ? null : { days, months: (today.getFullYear() - birth.getFullYear()) * 12 + today.getMonth() - birth.getMonth()
     - (today.getDate() < birth.getDate() ? 1 : 0) };
 }
+
+/**
+ * How early a baby was born, for counting development from the due date. AAP ("Corrected Age for Preemies") subtracts the
+ * weeks born early (40 less the weeks at birth) from the actual age "during the first 2 years": that's her actual age, so
+ * this stops on the second birthday (as `olderChild` counts it), not at 24 months from the due date. Only under 37 completed weeks.
+ *
+ * With both weeks at birth and a due date saved, each has to say 22 to 36 weeks and they have to agree within two weeks;
+ * the due date (which stays on the profile after the birth unless a parent changes it) then gives the exact day. Either one
+ * alone is enough. Anything else, such as weeks under 22 or a due date that says 37 weeks or more, counts from the birth as
+ * before. Days are calendar days on the family's clock, so a clock change never moves one.
+ */
+function bornEarly(child: Pick<Child, "birth_date" | "due_date" | "details"> | null | undefined, now: Date) {
+  const birth = localDay(child?.birth_date), due = localDay(child?.due_date), weeks = child?.details?.weeks_at_birth, today = startOfDay(now);
+  if (!birth || birth > today || olderChild({ birth_date: child!.birth_date }, today)) return null;
+  const fromDue = due ? 280 - Math.round((due.getTime() - birth.getTime()) / day) : null;
+  const early = (days: number) => days >= 22 * 7 && days < 37 * 7;
+  let days = fromDue;
+  if (typeof weeks === "number") {
+    if (!Number.isInteger(weeks) || !early(weeks * 7) || (fromDue !== null && Math.abs(fromDue - weeks * 7) > 14)) return null;
+    days ??= weeks * 7;
+  }
+  if (days === null || !early(days)) return null;
+  // Counted from the same days as the date, so "6 weeks early · due Dec 13" always agrees with itself.
+  return { date: new Date(birth.getFullYear(), birth.getMonth(), birth.getDate() + 280 - days), weeksEarly: Math.round((280 - days) / 7) };
+}
+
+/** The day a baby born early would have been 40 weeks, as YYYY-MM-DD, to count development from; `null` for everyone else. */
+export function developmentDate(child: Pick<Child, "birth_date" | "due_date" | "details"> | null | undefined, now = new Date()) {
+  const early = bornEarly(child, now);
+  return early ? dayKey(early.date) : null;
+}
+
+/**
+ * "3 weeks from due date" for a baby born early, or "born 6 weeks early · due Jan 4" before that day comes, so a corrected
+ * age is never below zero. Empty for everyone else. It always follows the actual age, never replaces it.
+ */
+export function bornEarlyLine(child: Pick<Child, "birth_date" | "due_date" | "details"> | null | undefined, now = new Date()) {
+  const early = bornEarly(child, now), today = startOfDay(now);
+  if (!early) return "";
+  if (today < early.date)
+    return `born ${early.weeksEarly} weeks early · due ${early.date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+  const age = babyAge({ birth_date: dayKey(early.date) }, today);
+  return age === "Born today" ? "due date today" : age.replace(/ old$/, " from due date");
+}
+
+/** The age under a baby's name: actual age first, then, for a baby born early, the age from the due date. */
+export const ageLine = (child: Pick<Child, "birth_date" | "due_date" | "details">, now = new Date()) =>
+  [babyAge(child, now), bornEarlyLine(child, now)].filter(Boolean).join(" · ");
 
 export const weeksToMonths = (weeks: number) => Math.round((weeks * 12) / 52);
 export const monthsToWeeks = (months: number) => Math.round((months * 52) / 12);
