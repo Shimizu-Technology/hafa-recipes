@@ -17,7 +17,7 @@ import { KEEP_DAYS } from "./dictation";
 
 let renderer: ReactTestRenderer | undefined;
 const words = () => renderer!.root.findAll((n) => (n.type as unknown) === "Copy").map((n) => n.props.children).join(" ");
-beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
+beforeEach(() => { cleans.value = true; openURL.mockClear(); vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("opens signed out, when there is no account to read", async () => {
@@ -54,7 +54,10 @@ it("says nothing about a mic where there's none: today's server, an older one, o
 it("says who in a family sees what, and opens the full policy", async () => {
   account.current = null;
   await act(async () => { renderer = create(<Privacy />); });
-  expect(words()).toMatch(/Caregivers can log care .* They can’t see saved posts, doctor questions, journal entries/);
+  expect(words()).toMatch(/Caregivers can log care .* they see its name, time, place and who’s going, but not its notes, results or papers\. For other events, they see the notes too\./);
+  expect(words()).toMatch(/Caregivers can’t see saved posts, doctor questions, journal entries/);
+  expect(words()).toMatch(/If you’re in a family, leave it or delete it first\./);
+  expect(words()).toMatch(/If you’re the family’s last parent, the family is erased too\./);
   expect(words()).toMatch(/Only you can see your Ask chats and anything marked Just me/);
   expect(words()).toMatch(/Recently Deleted for 30 days/);
   act(() => renderer!.root.findAll((n) => (n.type as unknown) === "Button").find((n) => n.props.title === "Read the full privacy policy")!.props.onPress());
@@ -64,7 +67,7 @@ it("says location comes out of videos only on a build that takes it out, and tha
   account.current = null;
   cleans.value = true;
   await act(async () => { renderer = create(<Privacy />); });
-  expect(words()).toMatch(/We remove the hidden location and camera details from the photos and videos you add\. Videos you added with an earlier version of the app may still have theirs\./);
+  expect(words()).toMatch(/We remove the hidden location and camera details from the photos and videos you add\. Videos added with an earlier version of the app may still have theirs\./);
   await act(async () => renderer!.unmount());
   cleans.value = false;
   await act(async () => { renderer = create(<Privacy />); });

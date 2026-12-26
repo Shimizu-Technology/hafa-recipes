@@ -19,7 +19,7 @@ export default function Privacy() {
         <Copy>
           {/* A build from before videos were cleaned can still get this page over the air. */}
           {cleansVideo("video/quicktime")
-            ? "We remove the hidden location and camera details from the photos and videos you add. Videos you added with an earlier version of the app may still have theirs."
+            ? "We remove the hidden location and camera details from the photos and videos you add. Videos added with an earlier version of the app may still have theirs."
             : "We remove the hidden location and camera details from the photos you add. We don’t remove them from videos."}
         </Copy>
         <Copy>
@@ -31,8 +31,12 @@ export default function Privacy() {
         <Copy>You start with a space only you can see. You can also create a family and invite people to it.</Copy>
         <Copy>Parents in the family can see and change what’s in the family space, and their Ask can read it.</Copy>
         <Copy>
-          Caregivers can log care and see care logs, routines, basic visit times and the child’s profile. They can’t see
-          saved posts, doctor questions, journal entries, Birth day entries, private visit details, your list of people to
+          Caregivers can log care and see care logs, routines, the calendar and the child’s profile. For a doctor visit,
+          they see its name, time, place and who’s going, but not its notes, results or papers. For other events, they see
+          the notes too.
+        </Copy>
+        <Copy>
+          Caregivers can’t see saved posts, doctor questions, journal entries, Birth day entries, your list of people to
           call, or most photos. A parent can choose to show a moment or a milestone’s photos to them.
         </Copy>
         <Copy>
@@ -79,12 +83,19 @@ export default function Privacy() {
         <Copy>
           Journal entries, milestones and doctor questions you delete stay in Recently Deleted for 30 days, with everything
           attached to them, then are erased. So does a photo, video or paper you take off any entry. Other entries and
-          their videos and papers are erased right away, but their photos stay for the 30 days. Ask chats are erased right away.
+          their videos and PDFs are erased right away, but their photos, and papers you photographed, stay for the 30 days. Ask chats are erased right away.
         </Copy>
         <Copy>
-          In Settings, under Privacy & data, you can export your saved Baby data, withdraw AI permission, or delete all of
-          your Baby data. Deleting Baby data leaves Recipes, Workouts and your login. Deleting your entire Håfa account
-          removes your information from all three apps, except what you logged in a family, which stays with the other parents.
+          In Settings, under Privacy & data, you can export your saved Baby data, withdraw AI permission, delete your
+          Baby data or delete your entire Håfa account.
+        </Copy>
+        <Copy>
+          Deleting your Baby data leaves Recipes, Workouts and your login. If you’re in a family, leave it or delete it
+          first. What you logged in a family you leave stays with its parents.
+        </Copy>
+        <Copy>
+          Deleting your entire Håfa account removes your information from all three apps, except what you logged in a
+          family, which stays with its parents. If you’re the family’s last parent, the family is erased too.
         </Copy>
       </Section>
       <Button secondary title="Read the full privacy policy" icon="open-outline"
