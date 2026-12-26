@@ -3,6 +3,7 @@ import { Linking } from "react-native";
 import { router } from "expo-router";
 import { useBabyIfSignedIn } from "@/lib/context";
 import { ASK_CONSENT_BODY, micOffered } from "@/lib/ai-consent";
+import { cleansVideo } from "@/lib/video-native";
 /** The full policy. This page is the short version in the app, so a change to one is a change to both. */
 const POLICY_URL = "https://shimizu-technology.com/hafa-baby/privacy";
 export default function Privacy() {
@@ -16,8 +17,10 @@ export default function Privacy() {
           information or track you across other apps and websites.
         </Copy>
         <Copy>
-          We remove the hidden location and camera details from the photos and videos you add. Videos you added
-          with an earlier version of the app may still have theirs.
+          {/* A build from before videos were cleaned can still get this page over the air. */}
+          {cleansVideo("video/quicktime")
+            ? "We remove the hidden location and camera details from the photos and videos you add. Videos you added with an earlier version of the app may still have theirs."
+            : "We remove the hidden location and camera details from the photos you add. We don’t remove them from videos."}
         </Copy>
         <Copy>
           Your Håfa account also works in Recipes and Workouts, but Baby’s Ask doesn’t read anything from them. A child’s
