@@ -704,22 +704,25 @@ _TOLD_VERB = (
     r"(?:you|we|they|the\s+hospital|the\s+nurses?)\s+gave\s+(?:her|him|them|she))\s+"
 )
 _TOLD_TAIL = (
-    rf"(?:,?\s+(?:{_TOLD_POINT}|at\s+first|first|(?:at|from)\s+the\s+hospital|(?:on\s+)?{_TOLD_DATE}|at\s+{FEED_CLOCK}|"
-    rf"(?:and\s+then|and|then|before|until)\s+(?:(?:she|he|they|you|we)\s+)?(?:switched|switching|changed|changing)\s+to\s+{FORMULA_LABEL.pattern})){{0,4}}"
+    rf"(?:,?\s+(?:{_TOLD_POINT}|{FORMULA_HISTORY_TIME}|at\s+first|first|(?:at|from)\s+the\s+hospital|(?:on\s+)?{_TOLD_DATE}|at\s+{FEED_CLOCK}|"
+    rf"(?:and\s+then|and|then|before|until)\s+(?:(?:she|he|they|you|we)\s+)?(?:switched|switching|changed|changing)\s+to\s+{FORMULA_LABEL.pattern}|"
+    r"(?:which|that)\s+(?:the\s+hospital\s+gave\s+(?:her|him|them|you)|(?:she|he|they|you)\s+(?:got|had)\s+(?:at|from)\s+the\s+hospital))){0,4}"
+    r"\s*(?:[.!]\s*)?"
 )
 TOLD_FORMULA = re.compile(
-    rf"{_TOLD_LEAD}{_TOLD_VERB}{FORMULA_LABEL.pattern}(?:\s+(?:infant\s+)?(?:formula|milk))?{_TOLD_TAIL}\s*[.!]?\s*", re.I)
+    rf"{_TOLD_LEAD}{_TOLD_VERB}{FORMULA_LABEL.pattern}(?:\s+(?:infant\s+)?(?:formula|milk))?{_TOLD_TAIL}", re.I)
 TOLD_SWITCH = re.compile(
     rf"{_TOLD_LEAD}(?:then\s+)?(?:she|he|they|you|we)\s+(?:then\s+)?(?:switched|changed)\s+(?:from\s+{FORMULA_LABEL.pattern}\s+)?"
-    rf"to\s+{FORMULA_LABEL.pattern}(?:\s+(?:infant\s+)?(?:formula|milk))?{_TOLD_TAIL}\s*[.!]?\s*", re.I)
-# The same start, with any capitalized name BRAND_ACTIVE takes for a product: "She was using Philips bottles before that."
+    rf"to\s+{FORMULA_LABEL.pattern}(?:\s+(?:infant\s+)?(?:formula|milk))?{_TOLD_TAIL}", re.I)
+# The same sentence with any capitalized name BRAND_ACTIVE takes for a product: "She was using Philips bottles before that."
 TOLD_PRODUCT = re.compile(
-    rf"^({_TOLD_LEAD}{_TOLD_VERB})(?-i:[A-Z][A-Za-z0-9'-]{{2,20}}(?:\s+[A-Z][A-Za-z0-9'-]{{2,20}})?)\b", re.I)
-# Anywhere in a refused reply, these make it more than a report of what happened. "may" in lower case, not the month.
+    rf"{_TOLD_LEAD}{_TOLD_VERB}(?-i:[A-Z][A-Za-z0-9'-]{{2,20}}(?:\s+[A-Z][A-Za-z0-9'-]{{2,20}})?)"
+    rf"(?:\s+(?:(?:infant\s+)?(?:formula|milk)|bottles?|nipples?|pacifiers?|diapers?|wipes?))?{_TOLD_TAIL}", re.I)
+# Anywhere in a refused reply, these make it more than a report of what happened. "May 14" is the month.
 TOLD_ADVICE = re.compile(
-    r"\b(?:if|unless|whether|would|should|could|can|(?-i:may)|might|must|ought|need(?:s|ed)?|better|best|good|great|ideal(?:ly)?|"
+    r"\b(?:if|unless|whether|would|should|could|can|may(?!\s+[0-9])|might|must|ought|need(?:s|ed)?|better|best|good|great|ideal(?:ly)?|"
     r"recommend\w*|suggest\w*|advis\w*|try|keep|continue|helps?|instead|give|giving|use|start|switch|change|go\s+back|make\s+sure|"
-    r"put|add|mix|stir|offer|apply|rub|dab|spread|take|administer|repeat|resume|feed\s+(?:her|him|them|it))\b|\?|['’]d\b", re.I)
+    r"put|add|mix|stir|offer|apply|rub|dab|spread|take|administer|repeat|resume|stop|stay|stick|return|do|consider|worth|trying|keeping|continuing|going\s+back|feed\s+(?:her|him|them|it))\b|\?|['’]d\b", re.I)
 FORMULA_FORTIFICATION = re.compile(
     r"\s+with iron\b(?=\s*(?:$|[,.!?;)\]]|\b(?:on|at|after|before|since|last|during)\b))", re.I,
 )
@@ -1939,11 +1942,13 @@ def _has_unnegated_topical_qual(clause, *, pure_care_sentence=False):
 
 
 def _as_she(sentence, names):
-    """The sentence with the child's own name read as "she"."""
+    """The sentence with the child's own name read as "she", only where it is who used it or who was given it."""
     if not names:
         return sentence
     called = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
-    return re.sub(rf"\b(?:{called})(?:\s+(?:{called}))*\b", "she", sentence)
+    called = rf"\b(?:{called})(?:\s+(?:{called}))*"
+    return re.sub(
+        rf"{called}(?=\s+(?:(?:also|first|then)\s+)?(?:was|were|had|used|switched|changed)\b)|(?<=\bgave\s){called}\b", "she", sentence, flags=re.I)
 
 
 def names_known_product(text):
@@ -1960,15 +1965,17 @@ def _only_tells_formulas(message, names):
 
 
 def without_told_products(message, *, child_names=()):
-    """The reply with a capitalized name read as plain bottles where a sentence only tells what was used, else None.
+    """The reply with each sentence that only tells what was used, by a name no rule knows, read as plain bottles.
 
-    Whatever the floor still refuses in it wasn't about that name. A medicine or supplement it knows is never read this way.
+    None if it advises anything or names a medicine or supplement. Whatever the floor still refuses wasn't about that name.
     """
     # "Gerber Good Start" is a name, not advice.
     if TOLD_ADVICE.search(FORMULA_LABEL.sub(" ", message)) or names_known_product(message):
         return None
     names = _allowed_child_names(child_names)
-    return "\n".join(TOLD_PRODUCT.sub(r"\1bottles", _as_she(sentence, names), count=1) for sentence in sentences(message))
+    return "\n".join(
+        "She was using bottles." if TOLD_PRODUCT.fullmatch(_as_she(sentence, names)) else sentence for sentence in sentences(message)
+    )
 
 
 def _has_brand_instruction(clause, question_names, *, extra_allowed=()):

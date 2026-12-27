@@ -357,7 +357,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         # Beside a medicine log it cites, an amount in the draft is that dose.
         return refusal or (DOSE_REFUSAL if logged_medicine and LIQUID_AMOUNT.search(view) else None)
 
-    def refuse(refusal):
+    def refuse(refusal, *also_read):
         # The question check already said she isn't asking for a dose. A misread is only this: a sentence telling what she
         # was using or given, refused for one capitalized name, in a reply with no advice, amount or known medicine, resting
         # on her own entries about this child. Every reading has to pass with that name read as "bottles"; anything else the
@@ -366,7 +366,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
             told = without_told_products(view, child_names=names)
             return told is not None and floor(told) is None
 
-        readings = dict.fromkeys((original, result.message, *views))
+        readings = dict.fromkeys((original, result.message, *views, *also_read))
         words = normalized(" ".join("\n".join((question, *readings)).split()))
         cited = [tools.citable[identifier] for identifier in citations]
         misread = (
@@ -461,7 +461,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         settled = settled_links(message, shown)
         refusal = floor(settled) if settled not in views else None
         if refusal:
-            return refuse(refusal)
+            return refuse(refusal, settled)
     refs = {source["ref"] for source in sources}
 
     def rules_add(text):

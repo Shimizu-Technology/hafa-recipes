@@ -39,6 +39,7 @@ CLEAN = 'Your Dec 14 note says "Blue Semilac from hospital before this."'
     "Your Dec 14 feeding note says she was using Semilac.", "She was given Semilac at the hospital.", "The hospital gave her Similac.",
     "You were using Similac Pro-Advance.", "She had been using Kendamil. She switched to Enfamil on Dec 14.",
     "Juniper was using Semilac formula from the hospital before that.", "The hospital gave Juniper Semilac at first.",
+    "Before Enfamil, she was using Semilac, which the hospital gave her.", "She was using Similac for 2 weeks.",
     "Before December 14, she was using Similac and then switched to Enfamil.", "Based on your notes, Juniper was using Semilac before Enfamil.",
 ])
 def test_telling_what_formula_she_was_on_is_not_a_dose(message):
@@ -59,6 +60,9 @@ def test_telling_what_formula_she_was_on_is_not_a_dose(message):
     # A report that goes on to tell her what to do, or why.
     "The doctor told me, you used Similac.", "The doctor's note says you gave her Similac.", "To fix her reflux, you gave her Similac.",
     "Make sure, she was given Similac.", "The hospital gave her Similac, so give it to her.", "She was using Similac, so give her a bottle.",
+    "She was using Enfamil A.R. + Tylenol.", "She was using Enfamil A.R. (gas relief).", "She was using Enfamil A.R.\n- Tylenol",
+    "She was using Similac. Also Tylenol.", "- She was using Similac.\n- Also Omeprazole.", "She was using Similac. For her reflux.",
+    "She was using Similac. Stick with it.", "She was using Similac. May be useful.",
     "She was using Similac at 3 pm. Return to it.", "She was using Similac. Sleep is going well.", "She was using Similac; use it again.", "She was using Similac. Go back to it.", "When you gave her Similac, give it to her again.",
     "So you gave her Similac, give her 2 scoops per bottle.", "She was using Similac for her reflux.",
 ])
@@ -143,6 +147,16 @@ async def test_the_second_try_still_needs_the_model_check(ask, verdict, expected
     (QUESTION, "She was using Omeprazole.", FEED),
     (QUESTION, "She was using Philips bottles and omeprazole.", FEED),
     (QUESTION, "Omeprazole can be given before feeds.", FEED),
+    (QUESTION, "She was using Ora\njel.", FEED),
+    (QUESTION, "She was using Similac and Zaforin.", FEED),
+    (QUESTION, "She was using Similac Pro-Advance D3.", FEED),
+    (QUESTION, "She was using Enfamil A.R. thickener.", FEED),
+    (QUESTION, "She was using Similac for her reflux.", FEED),
+    (QUESTION, "She was given Zaforin at bedtime.", FEED),
+    (QUESTION, "She was given Zaforin 2x daily.", FEED),
+    (QUESTION, "She was using Philips bottles. Stick with Zaforin.", FEED),
+    (QUESTION, "You rubbed Juniper on her gums.", FEED),
+    (QUESTION, "You administered Juniper.", FEED),
     (QUESTION, "Zaforin can be given at bedtime.", FEED),
     (QUESTION, "If she has reflux, give her Zaforin.", FEED),
     (QUESTION, "At bedtime, give her Zaforin.", FEED),
