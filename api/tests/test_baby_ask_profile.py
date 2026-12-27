@@ -12,6 +12,7 @@ from app.domains.baby.ask_profile import (
     ASK_DETAILS,
     BIRTH_WEIGHT_PLACE,
     BOTTLE_PLACE,
+    PROFILE_NUMBERS_RULE,
     PROFILE_RULE,
     profile_details,
 )
@@ -74,6 +75,13 @@ def test_empty_or_unreadable_answers_add_nothing(details):
 def test_the_doctor_is_a_name_and_never_a_number(typed, shown):
     saved = child({"doctor": {"name": typed, "phone": "671-555-0100", "after_hours_phone": "671-555-0199"}}, None)
     assert profile_details(saved) == ({"profile": {"doctor_name": shown}} if shown else {})
+
+
+@pytest.mark.parametrize(("grams", "shown"), [(3402, "7 lb 8 oz (3402 g)"), (3629, "8 lb 0 oz (3629 g)"), (3600, "7 lb 15 oz (3600 g)")])
+def test_the_new_ask_reads_the_weight_and_bottle_as_numbers(grams, shown):
+    saved = child({"weight_at_birth_g": grams, "bottle": {"amount": 60, "unit": "ml"}})
+    assert profile_details(saved, numbers=True) == {"profile": {"birth_weight": shown, "usual_formula_bottle": "60 mL"}}
+    assert "never state a birth weight" not in PROFILE_NUMBERS_RULE and "not something she drank" in PROFILE_NUMBERS_RULE
 
 
 def test_birth_answers_wait_for_a_birth_date():
@@ -221,8 +229,12 @@ async def test_a_parent_gets_the_saved_birth_details_and_the_log_gets_none(baby_
     sent = provider_saw(stub)
     # In the context both paths start from, and again in the new path's own tool.
     assert sent.count("Dec 13, 2026 at 11:58 AM") >= (2 if v2 else 1)
-    assert "50.8 cm (20 in)" in sent and BIRTH_WEIGHT_PLACE in sent and BOTTLE_PLACE in sent
-    assert not [number for number in ("3402", "3,402", "7 lb", "8 oz", "7.5", "4 oz") if number in sent]
+    assert "50.8 cm (20 in)" in sent
+    if v2:
+        assert "7 lb 8 oz (3402 g)" in sent and '4 oz' in sent and BIRTH_WEIGHT_PLACE not in sent
+    else:
+        assert BIRTH_WEIGHT_PLACE in sent and BOTTLE_PLACE in sent
+        assert not [number for number in ("3402", "3,402", "7 lb", "8 oz", "7.5", "4 oz") if number in sent]
     assert "SECRET" not in sent and "671-555" not in sent and "Dr. Cruz" in sent
     if v2:
         assert response.json()["message"].startswith("Juniper was born at 11:58 AM")
@@ -267,7 +279,8 @@ async def test_a_caregiver_gets_no_family_answers_in_ask(baby_api, family, stub,
             (await db.get(BabySpaceMember, (family, "owner"))).role = "caregiver"
             await db.commit()
     result = await run(baby_api, make_tools(personal=mine, family_on=True), "baby_profile")
-    assert [item["profile"] for item in result["children"]] == ([{**SHOWN, "doctor_name": "Dr. Cruz"}] if role == "parent" else [])
+    shown = {**SHOWN, "birth_weight": "7 lb 8 oz (3402 g)", "usual_formula_bottle": "4 oz", "doctor_name": "Dr. Cruz"}
+    assert [item["profile"] for item in result["children"]] == ([shown] if role == "parent" else [])
     for v2 in (False, True):
         await ask(baby_api.client, personal, WHEN, ask_v2=v2, request_id=str(uuid4()))
         sent = provider_saw(stub)

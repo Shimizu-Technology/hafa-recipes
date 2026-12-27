@@ -86,6 +86,9 @@ still stops one:
   miss gets a short plain line.
 - Nothing may reassure about a baby moving less before birth.
 
+Any question about her own baby reads the logs and growth. Ask also gets birth weight and the usual
+bottle size as numbers, and may say what a birth-day check means.
+
 This is for the private family build (`health_release_allowed`). Before a public release,
 revisit the wording, sources and disclaimers with a clinician. Phones too old to send
 `ask_v2` keep the earlier refusals.

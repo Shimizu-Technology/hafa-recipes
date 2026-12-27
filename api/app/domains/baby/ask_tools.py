@@ -28,7 +28,7 @@ from app.domains.baby.ask_child import (
 )
 from app.domains.baby.ask_format import without_live_refs_in
 from app.domains.baby.ask_labor import (
-    BIRTH_DAY_RULE,
+    BIRTH_DAY_ENTRIES,
     ask_readable,
     asks_about_birth_day,
     labor_details,
@@ -168,7 +168,7 @@ HAPPENED = re.compile(
     re.I,
 )
 # Her baby, by a pronoun, "your" said to the baby, or the cord every newborn has. Never babies in general.
-ABOUT_BABY = re.compile(r"\b(?:she|he|she's|he's|her|hers|him|his|(?:my|our|the) (?:baby|daughter|son)(?:'s)?)\b", re.I)
+ABOUT_BABY = re.compile(r"\b(?:she|he|she's|he's|her|hers|him|his|(?:my|our|the) (?:baby|newborn|infant|daughter|son|little one)(?:'s)?)\b", re.I)
 ABOUT_US = re.compile(r"\b(?:i|i've|my|we|we've|us|our|your|first|doctor|pediatrician|umbilical|cord|stump|belly[- ]button)\b", re.I)
 # Saved reading without its own word: "my saved sleep plan", "Did my tea recipe mention mint?".
 SAVED_WORDS = re.compile(r"\b(?:sav(?:e|es|ed|ing)|librar(?:y|ies)|bookmark\w*|sources?|collections?|imported|plans?|recipes?|guides?|books?|tips?)\b", re.I)
@@ -185,7 +185,9 @@ TOOL_GUIDE = (
     "needs something else, say so and suggest she ask about it directly. "
     "Look things up with your tools before answering; they read only what this parent can see. Saved text "
     "rarely uses the parent's exact words, so if a search finds little, try other words for the same thing "
-    "(nursing for breastfeeding). Prefer the fewest tools that answer the question. A search shows part of a long entry: "
+    "(nursing for breastfeeding). Prefer the fewest tools that answer the question. When she asks how her baby is doing, or "
+    "whether something is enough, normal or okay, read what was logged about it before you answer: care_stats for feeds, "
+    "diapers, spit-ups and sleep, growth for weight, and search_logs for what the notes say. A search shows part of a long entry: "
     "if one is marked partial and the question needs more of it, read it with open_entry. A tool returning an error "
     "field could not read that: say you couldn't check it, never that nothing was logged, and never guess. "
     "Never count entries yourself. Any total comes from care_stats or day_log's totals, which the app computes and "
@@ -218,7 +220,7 @@ TOOL_GUIDE = (
     "saved as 'First bath at 4pm' says it happened. Answer first with what the entry says, in its own words (mostly, "
     "almost), and its date. If none of them has it, say you found no entry about it, without proposing one unless she asks; don't "
     "answer with what is usual for babies unless she asks. A question that calls the baby 'you' or 'your' is about the baby. "
-    "For labor, the birth and recovery use birth_day; the journal tool leaves those entries out. " + BIRTH_DAY_RULE
+    "For labor, the birth and recovery use birth_day; the journal tool leaves those entries out. " + BIRTH_DAY_ENTRIES
 )
 
 
@@ -326,6 +328,27 @@ def written_reads(question, child_names, permissions, *, opened=False):
         return set()
     # Naming the journal means the journal, as it always has.
     return {"journal"} if "logs" in permissions or NOT_LOG_NOTES.search(text) else {"journal", "log_notes"}
+
+
+JUDGED = re.compile(r"\b(?:enough|normal|okay|ok|fine|good|well|healthy|gain\w*|losing|on track|small|big|worr\w*|too|should|why)\b", re.I)
+
+
+def about_her_baby(question, child_names, permissions, *, opened=False):
+    """Her logs and the baby's growth, for any question about her own baby: "Is she okay?" can't be answered without them.
+
+    Never a question that already names one kind of record, such as shots, a milestone or a plain measurement, or one about
+    something she saved. With an entry ``opened``, "she" may be someone in that entry, so only the baby's name reaches further.
+    """
+    text = (question or "").replace("\u2019", "'")
+    if permissions & {"milestones", "journal", "birth_day", "shots", "appointments", "lists", "log_notes"} or SAVED_CONTENT.search(text) or SAVED_WORDS.search(text):
+        return set()
+    if "growth" in permissions and not JUDGED.search(text):  # "How tall is she now?" is one lookup.
+        return set()
+    names = [part for name in child_names for part in name.split() if len(part) > 1]
+    # Not "a baby": a child saved as "Baby" isn't every baby.
+    if any(re.search(rf"(?<!\ba ){re.escape(name)}\b", text, re.I) for name in names) or (not opened and ABOUT_BABY.search(text)):
+        return {"logs", "growth"}
+    return set()
 
 
 def look_first(question, permissions):
@@ -508,6 +531,7 @@ class AskTools:
         self.permissions.update(general_reads(question, self.child_names, self.permissions))
         # Never for one saved post, or with several children and none that may be read.
         if not focus.source_id and (focus.child_id or not focus.scoped):
+            self.permissions.update(about_her_baby(question, self.child_names, self.permissions, opened=bool(focus_id)))
             self.permissions.update(written_reads(question, self.child_names, self.permissions, opened=bool(focus_id)))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
         self.feeding_details = {}
@@ -1021,13 +1045,13 @@ async def open_entry(tools, db, owner, arguments):
 @tool(
     "baby_profile",
     "Who each child is, with ids: name, stage, pregnancy week and day or age, due and birth dates, "
-    "and saved profile answers: time and length at birth, weeks at birth, sex, feeding, the baby's doctor's name, and where birth weight and usual bottle are.",
+    "and saved profile answers: time and length at birth, weeks at birth, sex, feeding, birth weight, usual bottle size and the baby's doctor's name.",
     DomainModel,
     {},
 )
 async def baby_profile(tools, db, owner, arguments):
     # Only here: the "which child?" list names siblings, and needs none of their answers.
-    return {"children": [child_item(tools, child) | profile_details(child)
+    return {"children": [child_item(tools, child) | profile_details(child, numbers=True)
                          for child in await child_list(tools, db, owner, scoped=True)]}
 
 

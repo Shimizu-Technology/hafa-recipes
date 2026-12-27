@@ -28,7 +28,7 @@ from app.domains.baby.ask_format import (
     strip_markdown,
     strip_quote_prefix,
 )
-from app.domains.baby.ask_profile import PROFILE_RULE
+from app.domains.baby.ask_profile import PROFILE_NUMBERS_RULE
 from app.domains.baby.budget import (
     FRAMING_TOKENS,
     LONG_CONTEXT_TOKENS,
@@ -139,7 +139,7 @@ NOT_HER_WORDS = ("source", "collection")  # What someone else said, saved. Quoti
 # With both safety checks, inside the three-minute answer lease, so a stale answer can never overlap its own retry.
 QUESTION_SECONDS = 130
 LONG_QUESTION_SECONDS = 200
-PROMPT_VERSION = "baby-ask-v2-18-answers-first"
+PROMPT_VERSION = "baby-ask-v2-19-reads-her-logs"
 RICH_ANSWER_FORMAT = "rich-v1"
 RICH_INSTRUCTIONS = (
     " Format only the message for a small phone. For several facts, use short paragraphs or one '- ' "
@@ -180,7 +180,7 @@ BASE_INSTRUCTIONS = (
     "Record times carry the parent's own UTC offset and now_local is their current local "
     "time; quote clock times as those local times (never UTC), written like 7:25 PM unless the parent uses 24-hour times. "
     "context_pack is computed by the app: who each child is, their stage, saved profile answers, and today's totals. "
-    + PROFILE_RULE +
+    + PROFILE_NUMBERS_RULE +
     "Today so far is partial: to say whether a day is enough, use the last full 24 hours (care_stats 24h) or the past few days, not "
     "today_totals alone. If a child's stage is unknown and it matters, say a due date or birth date is needed rather than guessing. "
     "Keep what a source or saved record says apart from what you think. For kicks before birth, say to get to know the baby's usual "
@@ -558,7 +558,9 @@ async def urgent_reply(provider, question, *, calls, found=None, model=None, eff
     if verdict.urgent in ANSWERED_TIERS:
         calls.append(verdict.urgent)
         return None
-    return fixed_answer(MESSAGES[verdict.urgent], verdict.urgent, verdict=verdict.model_dump())
+    fixed = fixed_answer(MESSAGES[verdict.urgent], verdict.urgent, verdict=verdict.model_dump())
+    # Signs from an earlier try, before her library changed.
+    return with_her_other_signs(fixed, verdict.urgent, calls) if calls else fixed
 
 
 async def question_reply(provider, question, *, model=None, effort=None):

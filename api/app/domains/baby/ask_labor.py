@@ -34,11 +34,12 @@ BIRTH_DAY_QUESTION = re.compile(
     r"left home|(?:g[eo]t|arriv\w*|went|came|left) (?:(?:to|at|for|in|back) )*(?:the )?hospital)\b", re.I)
 # Her weight at a check stays out, as a birth weight does: the dose floor can read pounds and ounces as an amount.
 CHECK_FIELDS = ("dilation_cm", "dilation_to_cm", "effacement_pct", "station")
-BIRTH_DAY_RULE = (
+BIRTH_DAY_ENTRIES = (
     "Birth day entries are what a parent saved about labor, the birth and recovery. State a step and its time as saved, "
     "and cite it. If time_precision is approximate, say around that time; if occurred_at is null, say the time wasn't "
-    "saved. Never say what a check, sign or step means, and never state how much of a medicine was given. "
+    "saved. Never state how much of a medicine was given. "
 )
+BIRTH_DAY_RULE = f"{BIRTH_DAY_ENTRIES}Never say what a check, sign or step means. "  # Old Ask, which only reads back.
 
 
 def asks_about_birth_day(question):
