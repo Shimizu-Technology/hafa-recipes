@@ -47,7 +47,8 @@ def ask(monkeypatch):
         provider = SimpleNamespace(responses_call=AsyncMock(side_effect=replies))
         tools = SimpleNamespace(
             citable={"fixture-diaper": {"kind": "diaper"}, "fixture-feed": {"kind": "bottle"},
-                     "fixture-medicine": {"kind": "medicine"}},
+                     "fixture-medicine": {"kind": "medicine"}, "fixture-source": {"kind": "source"},
+                     "fixture-other-child": {"kind": "bottle", "child_id": "another-child"}},
             logged={"fixture-medicine": "Recorded Tylenol at 2:14 PM."}, notes={}, web_sources=list(sources),
             research_failed=False, child_names=("Juniper",),
             instructions=lambda base: base, request_fields=Mock(side_effect=lambda allowed: {"tool_choice": "auto" if allowed else "none"}),
