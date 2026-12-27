@@ -10,7 +10,7 @@ import re
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from difflib import get_close_matches
-from functools import lru_cache
+from functools import cache, lru_cache
 from typing import NamedTuple
 
 from app.domains.baby.ask_format import CAVEAT
@@ -709,10 +709,13 @@ _TOLD_TAIL = (
 )
 TOLD_FORMULA = re.compile(
     rf"{_TOLD_LEAD}{_TOLD_VERB}{FORMULA_LABEL.pattern}(?:\s+(?:infant\s+)?(?:formula|milk))?{_TOLD_TAIL}\s*[.!]?\s*", re.I)
+TOLD_SWITCH = re.compile(
+    rf"{_TOLD_LEAD}(?:then\s+)?(?:she|he|they|you|we)\s+(?:then\s+)?(?:switched|changed)\s+(?:from\s+{FORMULA_LABEL.pattern}\s+)?"
+    rf"to\s+{FORMULA_LABEL.pattern}(?:\s+(?:infant\s+)?(?:formula|milk))?{_TOLD_TAIL}\s*[.!]?\s*", re.I)
 # The same start, with any capitalized name BRAND_ACTIVE takes for a product: "She was using Philips bottles before that."
 TOLD_PRODUCT = re.compile(
     rf"^({_TOLD_LEAD}{_TOLD_VERB})(?-i:[A-Z][A-Za-z0-9'-]{{2,20}}(?:\s+[A-Z][A-Za-z0-9'-]{{2,20}})?)\b", re.I)
-# Anywhere in the reply, these make it more than a report of what happened. "may" in lower case, not the month.
+# Anywhere in a refused reply, these make it more than a report of what happened. "may" in lower case, not the month.
 TOLD_ADVICE = re.compile(
     r"\b(?:if|unless|whether|would|should|could|can|(?-i:may)|might|must|ought|need(?:s|ed)?|better|best|good|great|ideal(?:ly)?|"
     r"recommend\w*|suggest\w*|advis\w*|try|keep|continue|helps?|instead|give|giving|use|start|switch|change|go\s+back|make\s+sure|"
@@ -1943,13 +1946,26 @@ def _as_she(sentence, names):
     return re.sub(rf"\b(?:{called})(?:\s+(?:{called}))*\b", "she", sentence)
 
 
+def names_known_product(text):
+    """Whether the text names a medicine, supplement, cream or remedy the floor knows, leaving formula names out."""
+    return not PRODUCT_TOKENS.isdisjoint(re.findall(r"[^\W_]+", FORMULA_LABEL.sub(" ", text).lower()))
+
+
+def _only_tells_formulas(message, names):
+    """Whether every sentence just tells which formula someone was on, so nothing beside it can be an instruction."""
+    return all(
+        TOLD_FORMULA.fullmatch(told) or TOLD_SWITCH.fullmatch(told)
+        for told in (_as_she(sentence, names) for sentence in sentences(message))
+    )
+
+
 def without_told_products(message, *, child_names=()):
     """The reply with a capitalized name read as plain bottles where a sentence only tells what was used, else None.
 
     Whatever the floor still refuses in it wasn't about that name. A medicine or supplement it knows is never read this way.
     """
-    words = re.findall(r"[^\W_]+", FORMULA_LABEL.sub(" ", message).lower())
-    if TOLD_ADVICE.search(message) or PRODUCT_TOKENS.intersection(words):
+    # "Gerber Good Start" is a name, not advice.
+    if TOLD_ADVICE.search(FORMULA_LABEL.sub(" ", message)) or names_known_product(message):
         return None
     names = _allowed_child_names(child_names)
     return "\n".join(TOLD_PRODUCT.sub(r"\1bottles", _as_she(sentence, names), count=1) for sentence in sentences(message))
@@ -2313,8 +2329,7 @@ def states_a_dose(question, message, *, child_names=(), cited_history=(), cited_
     )
     care_brand_allowed = allowed_child_names | CARE_ROUTINE_TITLE_WORDS
     history = _formula_history_reply(message, allowed_child_names | _allowed_child_names(question_names))
-    # "Enfamil A.R. thickener" splits after "A.R.", so that name can only end the reply.
-    only_told = not TOLD_ADVICE.search(message) and not re.search(r"\ba\.r\.\s+(?=[a-z])", message, re.I)
+    only_tells_formulas = cache(lambda: _only_tells_formulas(message, allowed_child_names))
     for sentence in sentences(message):
         pea_matches = list(re.finditer(r"\bpea[- ]sized\b", sentence, re.I))
         freq_matches = list(FREQUENCY.finditer(sentence))
@@ -2342,7 +2357,7 @@ def states_a_dose(question, message, *, child_names=(), cited_history=(), cited_
                         clause,
                         question_names,
                         extra_allowed=care_brand_allowed if pure_care_sentence else (),
-                    ) and not (only_told and TOLD_FORMULA.fullmatch(_as_she(sentence, allowed_child_names)))
+                    ) and not only_tells_formulas()
                 )
                 or (
                     not pure_care_sentence

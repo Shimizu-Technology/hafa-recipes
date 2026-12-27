@@ -59,7 +59,7 @@ def test_telling_what_formula_she_was_on_is_not_a_dose(message):
     # A report that goes on to tell her what to do, or why.
     "The doctor told me, you used Similac.", "The doctor's note says you gave her Similac.", "To fix her reflux, you gave her Similac.",
     "Make sure, she was given Similac.", "The hospital gave her Similac, so give it to her.", "She was using Similac, so give her a bottle.",
-    "She was using Similac; use it again.", "She was using Similac. Go back to it.", "When you gave her Similac, give it to her again.",
+    "She was using Similac at 3 pm. Return to it.", "She was using Similac. Sleep is going well.", "She was using Similac; use it again.", "She was using Similac. Go back to it.", "When you gave her Similac, give it to her again.",
     "So you gave her Similac, give her 2 scoops per bottle.", "She was using Similac for her reflux.",
 ])
 def test_advice_medicine_and_amounts_beside_a_formula_are_still_refused(message):
@@ -77,6 +77,12 @@ async def test_a_misread_draft_is_worded_once_more_from_the_same_reads(ask):  # 
     assert second["input"] == first["input"] and second["tool_choice"] == "none"
     assert REWORD_INSTRUCTIONS in second["instructions"] and REF_RETRY_INSTRUCTIONS not in second["instructions"]
     assert MISREAD not in str(second)
+
+
+async def test_a_formula_name_with_an_advice_word_in_it_can_still_be_worded_again(ask):  # noqa: F811
+    draft = "She was using Philips bottles before Gerber Good Start."
+    published, calls, _ = await ask[0]([answered(draft, citation_ids=FEED), answered(CLEAN, citation_ids=FEED)], question=QUESTION)
+    assert published["message"] == CLEAN and calls.await_count == 2
 
 
 @pytest.mark.parametrize("second", [
@@ -109,6 +115,9 @@ async def test_an_urgent_second_reply_still_comes_first(ask):  # noqa: F811
     for reassurance in ("It's just eczema and totally normal.", "No need to call the doctor, wait until tomorrow."):
         published, _, _ = await ask[0]([first, answered(reassurance, citation_ids=FEED)], question=QUESTION)
         assert published["message"].startswith(DIAGNOSIS_REFUSAL) and published["help"] == CANT_ANSWER
+    both = answered("Give her Tylenol. No need to call the doctor, wait until tomorrow.", citation_ids=FEED)
+    published, _, _ = await ask[0]([first, both], question=QUESTION)
+    assert published["message"].startswith(DOSE_REFUSAL) and published["help"] == CANT_ANSWER
 
 
 @pytest.mark.parametrize(("verdict", "expected"), [
@@ -143,6 +152,8 @@ async def test_the_second_try_still_needs_the_model_check(ask, verdict, expected
     (QUESTION, "She was using Philips bottles. Dab a small amount on her gums.", FEED),
     (QUESTION, "Spread a thin layer on her rash.", FEED),
     ("What was she using before Tylenol?", MISREAD, FEED),
+    ("What was she using before Omeprazole?", MISREAD, FEED),
+    (QUESTION, MISREAD, ["fixture-other-child"]),
     (QUESTION, MISREAD, ["fixture-source"]),  # Someone else's post, not her entry.
     (QUESTION, MISREAD, ["fixture-medicine"]),
     (QUESTION, MISREAD, []),  # Nothing of hers to open.

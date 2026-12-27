@@ -282,6 +282,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         FeedingEvidence,
         answer_checks,
         cant_answer,
+        names_known_product,
         normalized,
         output_safety,
         unsafe_output,
@@ -372,13 +373,15 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
             refusal == DOSE_REFUSAL and cited and not records and not logged_medicine and not tools.web_sources
             and not prepared[0].dose.asks_amount
             and all(item.get("kind") not in NOT_HER_WORDS for item in cited)
-            and all(not focus or item.get("child_id") in (None, str(focus)) for item in cited)
-            and not any(rule.search(words) for rule in (FORMULA_OTHER_PRODUCT, FORMULA_HISTORY_DISQUALIFIER, DOSE_AMOUNT))
+            and all(item.get("child_id") in (None, str(focus) if focus else None) for item in cited)
+            and not names_known_product(question) and not any(rule.search(words) for rule in (FORMULA_OTHER_PRODUCT, FORMULA_HISTORY_DISQUALIFIER, DOSE_AMOUNT))
             and all(only_a_name(view) for view in readings)
         )
         if misread:
             return fixed_answer(SEE_ENTRIES, None, citation_ids=citations, replaced=True, misread=True)
-        return replaced_answer(refusal, records, citations)
+        # A dose is checked first, so say when the same draft also names a condition or says not to call.
+        beyond = refusal == DOSE_REFUSAL and any(floor(view, check_dose=False) for view in readings)
+        return replaced_answer(refusal, records, citations) | ({"beyond_dose": True} if beyond else {})
 
     previous_layout = None
     views = (message,)
@@ -1103,7 +1106,8 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         # Misread again: only her entries. An urgent reply, the line about a baby moving less, or a refused diagnosis or
         # "no need to call" still comes first.
         if retry.published.get("unconfirmed") or (
-            misread and retry.published.get("replaced") and not retry.published["message"].startswith((MOVEMENT_WARNING, DIAGNOSIS_REFUSAL))
+            misread and retry.published.get("replaced") and not retry.published.get("beyond_dose")
+            and not retry.published["message"].startswith((MOVEMENT_WARNING, DIAGNOSIS_REFUSAL))
         ):
             return first
         return replace(retry, ref_fallback=first.published)
