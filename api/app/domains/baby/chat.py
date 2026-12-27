@@ -1158,13 +1158,13 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2, 
 
 async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
     # After sign-in and access, and before anything that could say no: the AI being off, a limit, a budget, consent.
+    personal_space_id = access.personal_space_id if access.enabled else None  # Read first: a rollback below expires it.
     names = await child_names(db, access, user.id)
     long = len(body.message) > ASK_SHORT_QUESTION_CHARS
     urgent = await asyncio.to_thread(classify, body.message, names) if long else classify(body.message, names)
     calls = []  # Which "call now" words this needs, filled in by the question check and the answer.
     # "Call the doctor" shouldn't be all she gets, so the new Ask answers too. Whatever stops that, she still gets these words.
     if not urgent or (call_first(urgent) and body.ask_v2):
-        personal_space_id = access.personal_space_id if access.enabled else None
         try:
             return await _model_answer(body, user, db, generation, client, access, names, retries=retries, rich=rich,
                                        ref_retry=ref_retry, urgent=urgent, calls=calls)

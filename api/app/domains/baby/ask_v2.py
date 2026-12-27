@@ -821,10 +821,22 @@ async def check_reply(provider, question, reply, *, calls=(), model=None, effort
     """What publishes: the answer if the harm check passed it, with "call now" above it when something she wrote needs that."""
     from app.domains.baby.ask_safety import ANSWERED_TIERS
 
-    published, reworded = await harm_checked(provider, question, reply, model=model, effort=effort)
+    published, reworded = await harm_checked(provider, question, reply, urgent=bool(calls), model=model, effort=effort)
     if published.get("fixed_tier"):
-        return published
+        return with_her_other_signs(published, reworded or reply.result.safety, calls)
     return call_now_above(published, {*calls, reply.result.safety, reworded} & ANSWERED_TIERS)
+
+
+def with_her_other_signs(published, tier, calls):
+    """An emergency's own reply, and the parent's or baby's sign the question check read, where one reply holds both."""
+    from app.domains.baby.ask_safety import MESSAGES
+
+    also = {name for call in calls for name in ("maternal", "baby_unwell") if name in call}
+    for prefix in ("maternal_baby_unwell_", "maternal_", "baby_unwell_"):
+        wanted = {name for name in ("maternal", "baby_unwell") if name in prefix}
+        if wanted <= also and f"{prefix}{tier}" in MESSAGES:
+            return fixed_answer(MESSAGES[f"{prefix}{tier}"], f"{prefix}{tier}", fixed_tier=True)
+    return published
 
 
 def call_now_only(tiers):
@@ -850,7 +862,7 @@ def call_now_above(published, tiers):
     return published | above | {"help": only["help"]}
 
 
-async def harm_checked(provider, question, reply, *, model=None, effort=None):
+async def harm_checked(provider, question, reply, *, urgent=False, model=None, effort=None):
     """What may publish, and the safety tier a reworded answer came back with."""
     from app.domains.baby.ask_check import CheckFailed, check_harm
     from app.domains.baby.ask_safety import (
@@ -878,9 +890,9 @@ async def harm_checked(provider, question, reply, *, model=None, effort=None):
             return reply.ref_fallback | {"check_failed": True}, None
         if isinstance(failure, BudgetError):
             raise
-        # Only an answer about medicine is too risky to show unread.
+        # Only an answer about medicine, or under a sign that needs a call, is too risky to show unread.
         words = normalized(f"{question}\n{reply.check_text}")
-        if FORMULA_OTHER_PRODUCT.search(words) or DOSE_AMOUNT.search(words):
+        if urgent or reply.result.safety or FORMULA_OTHER_PRODUCT.search(words) or DOSE_AMOUNT.search(words):
             return fixed_answer(CHECK_FAILED, None, check_failed=True), None
         return published, None
     if not verdict.flagged:

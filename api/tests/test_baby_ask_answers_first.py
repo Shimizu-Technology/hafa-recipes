@@ -80,10 +80,10 @@ async def test_call_the_doctor_goes_above_the_answer_not_instead_of_it(baby_api,
 
 
 @needs_db
-@pytest.mark.parametrize("stop", ["question_check", "model_down", "no_consent", "attempts", "answer_check", "which_child", "unavailable"])
+@pytest.mark.parametrize("stop", ["question_check", "model_down", "no_consent", "provider_off", "attempts", "answer_check", "which_child", "unavailable"])
 async def test_she_still_gets_call_the_doctor_when_no_answer_comes(baby_api, stub, monkeypatch, stop):  # noqa: F811
     await enable(baby_api)
-    question = "She has a fever, can I give her Tylenol?"
+    question = "She has a fever, what should I do?"
     if stop == "question_check":
         stub.question_verdict, stub.replies = "", [answered(ANSWER)]
     elif stop == "model_down":
@@ -91,6 +91,8 @@ async def test_she_still_gets_call_the_doctor_when_no_answer_comes(baby_api, stu
     elif stop == "no_consent":
         await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": False})
     elif stop == "attempts":
+        monkeypatch.setattr("app.domains.baby.budget.ASK_MAX_ATTEMPTS", 0)
+    elif stop == "provider_off":
         monkeypatch.setattr(provider.BabyProvider, "enabled", property(lambda self: False))
     elif stop == "answer_check":
         stub.question_verdict, stub.answer_verdict, stub.replies = {"urgent": BABY_UNWELL}, "", [answered(ANSWER)]
@@ -247,6 +249,37 @@ async def test_an_answer_nothing_could_check_is_held_only_when_its_about_medicin
     harm[0].append(ask_check.CheckFailed("down"))
     published = await ask_v2.check_reply(None, question, draft(answer))
     assert (published["message"], published["help"]) == (answer if shown else CHECK_FAILED, None)
+
+
+@pytest.mark.parametrize(("calls", "safety", "tier"), [
+    ([URGENT_MATERNAL], "baby_er", "maternal_baby_er"), ([URGENT_MATERNAL], "poisoning", "maternal_poisoning"),
+    ([BABY_UNWELL], "poisoning", "baby_unwell_poisoning"), (["maternal_baby_unwell"], "poisoning", "maternal_baby_unwell_poisoning"),
+    ([BABY_UNWELL], "baby_emergency", "baby_emergency"), ([URGENT_MATERNAL], "harm", "harm"), ([], "baby_er", "baby_er"),
+])
+async def test_an_emergency_the_answer_reads_keeps_the_other_persons_words(calls, safety, tier):
+    fixed = ask_v2.fixed_answer(MESSAGES[safety], safety, fixed_tier=True)
+    reply = ask_v2.DraftReply(provider.AnswerOutput(message="Anything", safety=safety), fixed)
+    assert (await ask_v2.check_reply(None, "We both feel off", reply, calls=calls))["message"] == MESSAGES[tier]
+
+
+@needs_db
+async def test_a_question_still_being_answered_is_not_answered_twice(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    request_id = uuid4()
+    stub.question_verdict, stub.replies = {"urgent": BABY_UNWELL}, [answered(ANSWER)]
+    await ask(baby_api, "My newborn has a fever", request_id=str(request_id))
+    async with baby_api.sessions() as db:
+        rows = list(await db.scalars(shared.select(BabyMessage)))
+        for row in rows:
+            if row.role == "assistant":
+                await db.delete(row)
+            else:
+                row.content = {**row.content, "status": "processing", "lease_until": "2999-01-01T00:00:00+00:00"}
+        await db.commit()
+    again = await ask(baby_api, "My newborn has a fever", request_id=str(request_id))
+    assert again.status_code == 409 and "still processing" in again.text
+    async with baby_api.sessions() as db:
+        assert [row.role for row in await db.scalars(shared.select(BabyMessage))] == ["user"]
 
 
 async def test_a_reworded_answer_brings_its_own_urgent_words(harm):

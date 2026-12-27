@@ -71,7 +71,7 @@ async def test_record_reads_are_refused_for_another_question_and_never_read_unas
         "error": NOT_THIS_CHILD}
 
 
-def test_the_guide_forbids_schedules_charts_conversions_and_findings():
+def test_the_guide_forbids_calling_a_shot_due_or_making_up_findings():
     for words in ("never say a shot is due, late or missing", "never guess a percentile",
                   "never say what a visit or test found", "pending means the result hasn't come back"):
         assert words in TOOL_GUIDE
