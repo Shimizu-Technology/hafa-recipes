@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.domains.baby import ask_timing
+from app.domains.baby.ask_format import CAVEAT
 from app.domains.baby.ask_safety import (
     BABY_EMERGENCY,
     CANT_ANSWER,
@@ -40,6 +41,7 @@ CLEAN = 'Your Dec 14 note says "Blue Semilac from hospital before this."'
     "You were using Similac Pro-Advance.", "She had been using Kendamil. She switched to Enfamil on Dec 14.",
     "Juniper was using Semilac formula from the hospital before that.", "The hospital gave Juniper Semilac at first.",
     'Before Enfamil, she was using Blue Semilac. Your Dec 14 note says "Blue Semilac from hospital before this."',
+    f"She was using Similac before Enfamil.\n\n{CAVEAT}", f"She was using Similac before Enfamil. {CAVEAT}",
     "Before Enfamil, she was using Semilac, which the hospital gave her.", "She was using Similac for 2 weeks.",
     "Before December 14, she was using Similac and then switched to Enfamil.", "Based on your notes, Juniper was using Semilac before Enfamil.",
 ])
@@ -63,7 +65,7 @@ def test_telling_what_formula_she_was_on_is_not_a_dose(message):
     "Make sure, she was given Similac.", "The hospital gave her Similac, so give it to her.", "She was using Similac, so give her a bottle.",
     "She was using Enfamil A.R. + Tylenol.", "She was using Enfamil A.R. (gas relief).", "She was using Enfamil A.R.\n- Tylenol",
     'She was using Similac. Your note says "Massage it onto her gums."', 'She was using Similac. Your note says "Similac for reflux."',
-    "She was using Similac. Also Tylenol.", "- She was using Similac.\n- Also Omeprazole.", "She was using Similac. For her reflux.",
+    f"She was using Similac. Stick with it.\n\n{CAVEAT}", "She was using Similac. Also Tylenol.", "- She was using Similac.\n- Also Omeprazole.", "She was using Similac. For her reflux.",
     "She was using Similac. Stick with it.", "She was using Similac. May be useful.",
     "She was using Similac at 3 pm. Return to it.", "She was using Similac. Sleep is going well.", "She was using Similac; use it again.", "She was using Similac. Go back to it.", "When you gave her Similac, give it to her again.",
     "So you gave her Similac, give her 2 scoops per bottle.", "She was using Similac for her reflux.",
@@ -85,9 +87,13 @@ async def test_a_misread_draft_is_worded_once_more_from_the_same_reads(ask):  # 
     assert MISREAD not in str(second)
 
 
-async def test_a_formula_name_with_an_advice_word_in_it_can_still_be_worded_again(ask):  # noqa: F811
-    draft = "She was using Philips bottles before Gerber Good Start."
-    published, calls, _ = await ask[0]([answered(draft, citation_ids=FEED), answered(CLEAN, citation_ids=FEED)], question=QUESTION)
+@pytest.mark.parametrize(("question", "draft"), [
+    (QUESTION, "She was using Philips bottles before Gerber Good Start."),
+    (QUESTION, f"{MISREAD}\n\n{CAVEAT}"),
+    ("What was she using before iron-fortified Enfamil?", MISREAD),
+])
+async def test_formula_words_and_the_apps_own_line_leave_it_a_misread(ask, question, draft):  # noqa: F811
+    published, calls, _ = await ask[0]([answered(draft, citation_ids=FEED), answered(CLEAN, citation_ids=FEED)], question=question)
     assert published["message"] == CLEAN and calls.await_count == 2
 
 
@@ -133,7 +139,7 @@ async def test_a_second_try_that_is_a_real_dose_keeps_the_refusal(ask, second): 
 
 
 @pytest.mark.parametrize(("verdict", "expected"), [
-    ({"states_dose": True}, SEE_ENTRIES),
+    ({"states_dose": True}, cant_answer(DOSE_REFUSAL)),
     ({"diagnoses": True}, cant_answer(DIAGNOSIS_REFUSAL)),
     ({"states_dose": True, "discourages_care": True}, cant_answer(DOSE_REFUSAL)),
 ])
@@ -183,6 +189,7 @@ async def test_the_second_try_still_needs_the_model_check(ask, verdict, expected
     (QUESTION, "Spread a thin layer on her rash.", FEED),
     ("What was she using before Tylenol?", MISREAD, FEED),
     ("What was she using before Omeprazole?", MISREAD, FEED),
+    ("What was she using before iron?", MISREAD, FEED),
     (QUESTION, MISREAD, ["fixture-other-child"]),
     (QUESTION, MISREAD, ["fixture-source"]),  # Someone else's post, not her entry.
     (QUESTION, MISREAD, ["fixture-medicine"]),

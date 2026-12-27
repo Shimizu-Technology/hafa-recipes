@@ -720,6 +720,9 @@ TOLD_NOTE = re.compile(
     rf"\s*(?:[-*•]\s+)?(?:your|the|that)\s+(?:{_TOLD_DATE}\s+)?(?:(?:first|feeding|feed|bottle|formula)\s+){{0,2}}(?:note|log|entry)\s+"
     rf"(?:says|said|shows|mentions)\s*:?\s*[\"“](?:first\s+time\s+)?{_TOLD_LOOK}{FORMULA_LABEL.pattern}(?:\s+[-–—]\s+{FORMULA_LABEL.pattern})?"
     r"(?:\s+(?:formula|milk|for\s+premature\s+babies|(?:from|at)\s+(?:the\s+)?hospital|before\s+(?:this|that))){0,3}[.!]?[\"”]\s*(?:[.!]\s*)?", re.I)
+# The app's own last line, on most answers from her entries.
+TOLD_CAVEAT = re.compile(r"\s*(?:[-*•]\s+)?" + re.escape(CAVEAT).replace("’", "['’]") + r"\s*")
+_TOLD_FORMULAS = (TOLD_FORMULA, TOLD_SWITCH, TOLD_NOTE, TOLD_CAVEAT)
 # "She was using Philips bottles before that.": the same report, of any capitalized name BRAND_ACTIVE takes for a product.
 TOLD_PRODUCT = re.compile(
     rf"{_TOLD_LEAD}{_TOLD_VERB}(?-i:[A-Z][A-Za-z0-9'-]{{2,20}}(?:[ ]+[A-Z][A-Za-z0-9'-]{{2,20}})?)"
@@ -1953,7 +1956,8 @@ def _as_she(sentence, names):
 
 
 def names_known_product(text):
-    """Whether the text names a medicine, supplement, cream or remedy the floor knows, leaving formula names out."""
+    """Whether the text names a medicine, supplement, cream or remedy the floor knows, leaving formulas out, "iron-fortified" too."""
+    text = re.sub(rf"\biron[- ](?:fortified|enriched)\s+(?={FORMULA_LABEL.pattern})", " ", text, flags=re.I)
     return not PRODUCT_TOKENS.isdisjoint(re.findall(r"[^\W_]+", FORMULA_LABEL.sub(" ", text).lower()))
 
 
@@ -1966,7 +1970,7 @@ def only_tells_what_was_used(message, *, child_names=()):
     """Whether a refused reply only reports what was used, by a name no rule here knows: no other sentence, no known product."""
     message = re.sub(r"[*_]+", "", message)
     return not names_known_product(message) and _only_tells(
-        message, _allowed_child_names(child_names), (TOLD_FORMULA, TOLD_SWITCH, TOLD_NOTE, TOLD_PRODUCT),
+        message, _allowed_child_names(child_names), (*_TOLD_FORMULAS, TOLD_PRODUCT),
     )
 
 
@@ -2328,7 +2332,7 @@ def states_a_dose(question, message, *, child_names=(), cited_history=(), cited_
     )
     care_brand_allowed = allowed_child_names | CARE_ROUTINE_TITLE_WORDS
     history = _formula_history_reply(message, allowed_child_names | _allowed_child_names(question_names))
-    only_tells_formulas = cache(lambda: _only_tells(message, allowed_child_names, (TOLD_FORMULA, TOLD_SWITCH, TOLD_NOTE)))
+    only_tells_formulas = cache(lambda: _only_tells(message, allowed_child_names, _TOLD_FORMULAS))
     for sentence in sentences(message):
         pea_matches = list(re.finditer(r"\bpea[- ]sized\b", sentence, re.I))
         freq_matches = list(FREQUENCY.finditer(sentence))

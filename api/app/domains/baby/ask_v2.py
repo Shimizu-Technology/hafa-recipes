@@ -867,9 +867,6 @@ async def check_reply(provider, question, reply, *, model=None, effort=None):
             raise
         return fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True)
     if verdict.states_dose or verdict.diagnoses or verdict.discourages_care:
-        only_dose = verdict.states_dose and not (verdict.diagnoses or verdict.discourages_care)
-        if only_dose and reply.ref_fallback is not None and reply.ref_fallback.get("misread"):
-            return reply.ref_fallback | {"check_replaced": True}  # Two tries, neither publishable: only her entries.
         return replaced_answer(DOSE_REFUSAL if verdict.states_dose else DIAGNOSIS_REFUSAL, published["records"], published["citation_ids"]) | {"check_replaced": True}
     return published
 
