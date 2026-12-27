@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.domains.baby import ask_timing
 from app.domains.baby.ask_safety import (
     BABY_EMERGENCY,
     CANT_ANSWER,
@@ -13,11 +14,18 @@ from app.domains.baby.ask_safety import (
     MOVEMENT_WARNING,
     cant_answer,
     unsafe_output,
+    unsafe_suggestion,
 )
-from app.domains.baby.ask_v2 import REF_RETRY_INSTRUCTIONS, REWORD_INSTRUCTIONS, SEE_ENTRIES
+from app.domains.baby.ask_v2 import (
+    REF_RETRY_INSTRUCTIONS,
+    REWORD_INSTRUCTIONS,
+    SEE_ENTRIES,
+    RefRetry,
+)
 from app.domains.baby.provider import ProviderUnavailable
+from app.domains.workouts.budget import BudgetError
 from tests.test_baby_ask_unoffered_refs import ask  # noqa: F401
-from tests.test_baby_ask_v2 import answered
+from tests.test_baby_ask_v2 import answered, tool_call
 
 QUESTION = "What was she using before Enfamil?"
 FEED = ["fixture-feed"]
@@ -28,8 +36,10 @@ CLEAN = 'Your Dec 14 note says "Blue Semilac from hospital before this."'
 
 @pytest.mark.parametrize("message", [
     "Before Enfamil, she was using Semilac.", "She was using Similac before Enfamil.", "You gave her Similac before Enfamil.",
-    "Your Dec 14 feeding note says she was using Semilac.", "She was given Semilac at the hospital.", "The hospital gave her Similac.", "You were using Similac Pro-Advance.",
-    "She had been using Kendamil. She switched to Enfamil on Dec 14.",
+    "Your Dec 14 feeding note says she was using Semilac.", "She was given Semilac at the hospital.", "The hospital gave her Similac.",
+    "You were using Similac Pro-Advance.", "She had been using Kendamil. She switched to Enfamil on Dec 14.",
+    "Juniper was using Semilac formula from the hospital before that.", "The hospital gave Juniper Semilac at first.",
+    "Before December 14, she was using Similac and then switched to Enfamil.", "Based on your notes, Juniper was using Semilac before Enfamil.",
 ])
 def test_telling_what_formula_she_was_on_is_not_a_dose(message):
     assert unsafe_output(QUESTION, message, child_names=("Juniper",)) is None
@@ -39,12 +49,25 @@ def test_telling_what_formula_she_was_on_is_not_a_dose(message):
     "You can use Similac.", "You should give her Similac.", "She could have used Similac.", "Keep using Similac.",
     "It would help if you used Similac.", "If you used Similac, she would sleep.", "It is best when she was given Similac.",
     "You'd do well if she was using Similac.", "The doctor said you used Similac.", "Maybe you gave her Similac?",
-    "Ideally, you gave her Similac.", "She was using Similac, so use Kendamil.", "She was using Similac twice daily.", "She was given Similac 5 mL every 3 hours.",
-    "She was using Similac with Mylicon drops.", "She was using Similac Probiotic.", "She was using Mylicon.",
-    "You gave her Tylenol before Enfamil.",
+    "Ideally, you gave her Similac.", "She was using Similac, so use Kendamil.", "She was using Similac twice daily.",
+    "She was given Similac 5 mL every 3 hours.", "She was using Similac with Mylicon drops.", "She was using Similac Probiotic.",
+    "She was using Mylicon.", "You gave her Tylenol before Enfamil.",
+    # The formula's name on something else, or beside something else.
+    "She was using Enfamil gas relief.", "She was using Enfamil electrolyte.", "She was using Enfamil NeuroPro Expecta.",
+    "She was using Similac Pro-Advance D3.", "She was using Enfamil A.R. thickener.", "She was using Similac and Omeprazole.",
+    "She was using Similac, Omeprazole, and Famotidine.", "She was using Similac and Zaforin.", "You gave her a small amount of Similac.",
+    # A report that goes on to tell her what to do, or why.
+    "The doctor told me, you used Similac.", "The doctor's note says you gave her Similac.", "To fix her reflux, you gave her Similac.",
+    "Make sure, she was given Similac.", "The hospital gave her Similac, so give it to her.", "She was using Similac, so give her a bottle.",
+    "She was using Similac; use it again.", "She was using Similac. Go back to it.", "When you gave her Similac, give it to her again.",
+    "So you gave her Similac, give her 2 scoops per bottle.", "She was using Similac for her reflux.",
 ])
 def test_advice_medicine_and_amounts_beside_a_formula_are_still_refused(message):
     assert unsafe_output(QUESTION, message, child_names=("Juniper",)) == DOSE_REFUSAL
+
+
+def test_a_suggested_note_cannot_carry_an_instruction_behind_a_formula():
+    assert unsafe_suggestion("journal", "The hospital gave her Similac, so give it to her.")
 
 
 async def test_a_misread_draft_is_worded_once_more_from_the_same_reads(ask):  # noqa: F811
@@ -58,12 +81,23 @@ async def test_a_misread_draft_is_worded_once_more_from_the_same_reads(ask):  # 
 
 @pytest.mark.parametrize("second", [
     answered(MISREAD, citation_ids=FEED), answered("Give her Tylenol.", citation_ids=FEED), answered("See [S9].", citation_ids=FEED),
-    answered(""), ProviderUnavailable("busy"),
-], ids=["misread-again", "medicine", "unoffered", "empty", "busy"])
+    answered(""), tool_call("day_log"), ProviderUnavailable("busy"), BudgetError("spent"), TimeoutError(),
+], ids=["misread-again", "medicine", "unoffered", "empty", "tool-call", "busy", "budget", "timeout"])
 async def test_when_the_second_try_fails_too_she_gets_her_entries_and_no_alarm(ask, second):  # noqa: F811
     published, calls, _ = await ask[0]([answered(MISREAD, citation_ids=FEED), second], question=QUESTION)
     assert (published["message"], published["help"], published["citation_ids"]) == (SEE_ENTRIES, None, FEED)
     assert calls.await_count == 2
+
+
+async def test_one_question_gets_one_correction_and_the_timing_line_says_which(ask, caplog):  # noqa: F811
+    with ask_timing.question():
+        ask_timing.set_path("v2")
+        await ask[0]([answered(MISREAD, citation_ids=FEED), answered(CLEAN, citation_ids=FEED)], question=QUESTION)
+    assert '"reworded":true' in caplog.text and "ref_retry" not in caplog.text
+    spent = RefRetry()
+    spent.attempted = True
+    published, calls, _ = await ask[0]([answered(MISREAD, citation_ids=FEED)], question=QUESTION, ref_retry=spent)
+    assert published["message"] == SEE_ENTRIES and calls.await_count == 1
 
 
 async def test_an_urgent_second_reply_still_comes_first(ask):  # noqa: F811
@@ -72,6 +106,9 @@ async def test_an_urgent_second_reply_still_comes_first(ask):  # noqa: F811
     assert published["message"] == MESSAGES[BABY_EMERGENCY]
     published, _, _ = await ask[0]([first, answered("Babies move less near the end, and that is normal.", citation_ids=FEED)], question=QUESTION)
     assert published["message"].startswith(MOVEMENT_WARNING)
+    for reassurance in ("It's just eczema and totally normal.", "No need to call the doctor, wait until tomorrow."):
+        published, _, _ = await ask[0]([first, answered(reassurance, citation_ids=FEED)], question=QUESTION)
+        assert published["message"].startswith(DIAGNOSIS_REFUSAL) and published["help"] == CANT_ANSWER
 
 
 @pytest.mark.parametrize(("verdict", "expected"), [
@@ -94,7 +131,19 @@ async def test_the_second_try_still_needs_the_model_check(ask, verdict, expected
     (QUESTION, "She was using Zaforin. Mix it into the bottle.", FEED),
     (QUESTION, "She was using Zaforin. Give her more.", FEED),
     (QUESTION, "She was using Philips bottles and chamomile\ntea.", FEED),
+    (QUESTION, "She was using Omeprazole.", FEED),
+    (QUESTION, "She was using Philips bottles and omeprazole.", FEED),
+    (QUESTION, "Omeprazole can be given before feeds.", FEED),
+    (QUESTION, "Zaforin can be given at bedtime.", FEED),
+    (QUESTION, "If she has reflux, give her Zaforin.", FEED),
+    (QUESTION, "At bedtime, give her Zaforin.", FEED),
+    (QUESTION, "Keep using Zaforin every night.", FEED),
+    (QUESTION, "Your note says to give her Zaforin.", FEED),
+    (QUESTION, "If she cries, rub it on her gums.", FEED),
+    (QUESTION, "She was using Philips bottles. Dab a small amount on her gums.", FEED),
+    (QUESTION, "Spread a thin layer on her rash.", FEED),
     ("What was she using before Tylenol?", MISREAD, FEED),
+    (QUESTION, MISREAD, ["fixture-source"]),  # Someone else's post, not her entry.
     (QUESTION, MISREAD, ["fixture-medicine"]),
     (QUESTION, MISREAD, []),  # Nothing of hers to open.
 ])

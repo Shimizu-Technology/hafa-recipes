@@ -51,7 +51,7 @@ REF_RETRY_INSTRUCTIONS = (
     "using the existing tool results. Cite only [S#] references returned by research_trusted this turn. "
     "Omit claims that depend on references that were not provided."
 )
-SEE_ENTRIES = "I found this in your entries, but couldn't put it into words. Open them below to read what you logged."
+SEE_ENTRIES = "I looked in your entries, but couldn't put the answer into words. Open them below to read what you logged."
 REWORD_INSTRUCTIONS = (
     " A safety check misread the previous draft as telling her to give or use a product. Write the answer again from the "
     "existing tool results, as what her entries say happened: 'Your Dec 14 note says ...', 'She had ...', quoting the "
@@ -273,10 +273,8 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         DIAGNOSIS_REFUSAL,
         DOSE_AMOUNT,
         DOSE_REFUSAL,
-        FORMULA_DIRECTIVE,
         FORMULA_HISTORY_DISQUALIFIER,
         FORMULA_OTHER_PRODUCT,
-        FREQUENCY,
         LIQUID_AMOUNT,
         MESSAGES,
         PRODUCT_QUESTION,
@@ -287,6 +285,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         normalized,
         output_safety,
         unsafe_output,
+        without_told_products,
     )
 
     if result.safety in MESSAGES:
@@ -358,20 +357,24 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         return refusal or (DOSE_REFUSAL if logged_medicine and LIQUID_AMOUNT.search(view) else None)
 
     def refuse(refusal):
-        # The question check already said she isn't asking for a dose. With no medicine, supplement, cream, amount or
-        # "twice a day" anywhere in her question or the draft, and only her own entries behind it, the floor misread her
-        # records: say where they are, not that Ask can't give a dose. ``misread`` lets the draft be worded once more.
-        # Read every way the floor read the draft: "Ty**lenol**" is Tylenol there too, and "chamomile\\ntea" is one name.
-        # "Mix it into the bottle" tells her to do something, and an entry about another child doesn't answer her.
-        words = normalized("\n".join((question, original, result.message, *views)))
-        words += "\n" + " ".join(words.split())
+        # The question check already said she isn't asking for a dose. A misread is only this: a sentence telling what she
+        # was using or given, refused for one capitalized name, in a reply with no advice, amount or known medicine, resting
+        # on her own entries about this child. Every reading has to pass with that name read as "bottles"; anything else the
+        # floor stopped keeps its refusal. ``misread`` lets the draft be worded once more.
+        def only_a_name(view):
+            told = without_told_products(view, child_names=names)
+            return told is not None and floor(told) is None
+
+        readings = dict.fromkeys((original, result.message, *views))
+        words = normalized(" ".join("\n".join((question, *readings)).split()))
+        cited = [tools.citable[identifier] for identifier in citations]
         misread = (
-            refusal == DOSE_REFUSAL and citations and not records and not logged_medicine and not tools.web_sources
+            refusal == DOSE_REFUSAL and cited and not records and not logged_medicine and not tools.web_sources
             and not prepared[0].dose.asks_amount
-            and all(not focus or tools.citable[cited].get("child_id") in (None, str(focus)) for cited in citations)
-            and not any(rule.search(words) for rule in (
-                FORMULA_OTHER_PRODUCT, FORMULA_DIRECTIVE, FORMULA_HISTORY_DISQUALIFIER, DOSE_AMOUNT, LIQUID_AMOUNT, FREQUENCY,
-            ))
+            and all(item.get("kind") not in NOT_HER_WORDS for item in cited)
+            and all(not focus or item.get("child_id") in (None, str(focus)) for item in cited)
+            and not any(rule.search(words) for rule in (FORMULA_OTHER_PRODUCT, FORMULA_HISTORY_DISQUALIFIER, DOSE_AMOUNT))
+            and all(only_a_name(view) for view in readings)
         )
         if misread:
             return fixed_answer(SEE_ENTRIES, None, citation_ids=citations, replaced=True, misread=True)
@@ -996,7 +999,7 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
     it, reads included: one of them is a paid research call that leaves the server, and the check, a small model on low
     effort, usually finishes before the first round anyway.
     """
-    from app.domains.baby.ask_safety import MOVEMENT_WARNING
+    from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, MOVEMENT_WARNING
     from app.domains.baby.ask_tools import TODAY_READ_SECONDS
 
     settings = get_settings()
@@ -1096,9 +1099,10 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             retry = await prepare(data)
         except (baby_provider.ProviderUnavailable, BudgetError, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
             return first
-        # Misread again: only her entries. An urgent reply, or the line about a baby moving less, still comes first.
+        # Misread again: only her entries. An urgent reply, the line about a baby moving less, or a refused diagnosis or
+        # "no need to call" still comes first.
         if retry.published.get("unconfirmed") or (
-            misread and retry.published.get("replaced") and not retry.published["message"].startswith(MOVEMENT_WARNING)
+            misread and retry.published.get("replaced") and not retry.published["message"].startswith((MOVEMENT_WARNING, DIAGNOSIS_REFUSAL))
         ):
             return first
         return replace(retry, ref_fallback=first.published)

@@ -682,19 +682,41 @@ FORMULA_LABEL = re.compile(
     rf"(?:{RETAIL_BRAND}|sensitive|a2)"
     r"(?=\s+(?:infant\s+)?(?:formula|milk)\b))(?=\W|$)", re.I,
 )
-# All that may come before "using Similac" or "gave her Similac" when it tells what happened, not what to do.
-FORMULA_TOLD = (
-    r"^\W*(?:(?:yes|before|after|until|when|then|and|but|so)\b\W*)?"
-    rf"(?:(?:that|this|then|{FORMULA_LABEL.pattern})\W*)?"
-    r"(?:(?:your|the|a)\s+(?:[\w'-]+\s+){0,4}(?:note|log|entry|journal)\s+(?:says|said|shows|mentions)\s+(?:that\s+)?)?"
-    r"(?:she|he|they|you|we|the\s+hospital|the\s+nurses?)\s+"
+# The whole sentence a report of past formula use may be: "Your Dec 14 note says she was using Semilac before Enfamil."
+# Closed on purpose, like FORMULA_HISTORY: another product, a reason, a comma and an instruction, or "gas relief" after the
+# name leaves the sentence to the ordinary floor. A child's name reads as "she" (_as_she).
+_TOLD_DATE = (
+    r"(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|yesterday|"
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|"
+    r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+[0-9]{1,2}(?:st|nd|rd|th)?(?:,\s+20[0-9]{2})?)"
 )
-FORMULA_WAS_USING = re.compile(FORMULA_TOLD + r"(?:was|were|had\s+been)\s+(?:(?:also|already|still|first)\s+)?$", re.I)
-FORMULA_USED = re.compile(FORMULA_TOLD + r"(?:(?:had|also|already|first)\s+)?$", re.I)
-# Anywhere in the sentence, these make it a condition, a wish or advice: "It would help if you used Similac."
-FORMULA_NOT_TOLD = re.compile(
-    r"\b(?:if|unless|whether|would|should|could|can|may|might|must|ought|need(?:s|ed)?|better|best|good|great|ideal(?:ly)?|"
-    r"recommend\w*|suggest\w*|advis\w*|try|keep|continue|helps?|wish|hope|want\w*|instead|suppose|imagine|next)\b|\?|['’]d\b", re.I)
+_TOLD_POINT = rf"(?:before|after|until)\s+(?:that|this|then|{_TOLD_DATE}|{FORMULA_LABEL.pattern})"
+_TOLD_LEAD = (
+    r"\W*(?:yes\b\W*)?"
+    rf"(?:(?:{_TOLD_POINT}|at\s+first|at\s+the\s+hospital|(?:on\s+)?{_TOLD_DATE}|"
+    r"(?:based\s+on|from|according\s+to)\s+your\s+(?:notes?|logs?|entries)),?\s+)?"
+    rf"(?:(?:your|the|a)\s+(?:{_TOLD_DATE}\s+)?(?:(?:first|feeding|feed|bottle|formula)\s+){{0,2}}(?:note|log|entry)\s+"
+    r"(?:says|said|shows|mentions)\s+(?:that\s+)?)?"
+)
+_TOLD_VERB = (
+    r"(?:(?:she|he|they|you|we)\s+(?:(?:was|were|had\s+been)\s+(?:(?:also|already|still|first)\s+)?(?:using|given)|"
+    r"(?:(?:had|also|first)\s+)?used)|"
+    r"(?:you|we|they|the\s+hospital|the\s+nurses?)\s+gave\s+(?:her|him|them|she))\s+"
+)
+_TOLD_TAIL = (
+    rf"(?:,?\s+(?:{_TOLD_POINT}|at\s+first|first|(?:at|from)\s+the\s+hospital|(?:on\s+)?{_TOLD_DATE}|at\s+{FEED_CLOCK}|"
+    rf"(?:and\s+then|and|then|before|until)\s+(?:(?:she|he|they|you|we)\s+)?(?:switched|switching|changed|changing)\s+to\s+{FORMULA_LABEL.pattern})){{0,4}}"
+)
+TOLD_FORMULA = re.compile(
+    rf"{_TOLD_LEAD}{_TOLD_VERB}{FORMULA_LABEL.pattern}(?:\s+(?:infant\s+)?(?:formula|milk))?{_TOLD_TAIL}\s*[.!]?\s*", re.I)
+# The same start, with any capitalized name BRAND_ACTIVE takes for a product: "She was using Philips bottles before that."
+TOLD_PRODUCT = re.compile(
+    rf"^({_TOLD_LEAD}{_TOLD_VERB})(?-i:[A-Z][A-Za-z0-9'-]{{2,20}}(?:\s+[A-Z][A-Za-z0-9'-]{{2,20}})?)\b", re.I)
+# Anywhere in the reply, these make it more than a report of what happened. "may" in lower case, not the month.
+TOLD_ADVICE = re.compile(
+    r"\b(?:if|unless|whether|would|should|could|can|(?-i:may)|might|must|ought|need(?:s|ed)?|better|best|good|great|ideal(?:ly)?|"
+    r"recommend\w*|suggest\w*|advis\w*|try|keep|continue|helps?|instead|give|giving|use|start|switch|change|go\s+back|make\s+sure|"
+    r"put|add|mix|stir|offer|apply|rub|dab|spread|take|administer|repeat|resume|feed\s+(?:her|him|them|it))\b|\?|['’]d\b", re.I)
 FORMULA_FORTIFICATION = re.compile(
     r"\s+with iron\b(?=\s*(?:$|[,.!?;)\]]|\b(?:on|at|after|before|since|last|during)\b))", re.I,
 )
@@ -1750,7 +1772,7 @@ TOPICAL_PRODUCT_RE = re.compile(rf"\b{TOPICAL_PRODUCT}\b", re.I)
 DOSE_UNIT_RE = re.compile(rf"\b{DOSE_UNIT}\b", re.I)
 # Known OTC/Rx brands, supplements, herbs/botanicals, topical/product nouns, and dose-capable verbs
 # that a context child name must never exempt into the care-routine allowlist.
-DISALLOWED_CHILD_NAME_TOKENS = frozenset({
+PRODUCT_TOKENS = frozenset({
     # Sleep, herbal, botanical, and supplement products (including human-name collisions)
     "melatonin", "ivy", "chamomile", "lavender", "valerian", "passionflower",
     "ashwagandha", "elderberry", "echinacea", "ginger", "fennel", "sage",
@@ -1797,6 +1819,8 @@ DISALLOWED_CHILD_NAME_TOKENS = frozenset({
     "teething", "allergy", "fever", "pain", "relief", "sleepaid",
     "steroid", "steroids", "antihistamine", "analgesic", "sedative",
     "laxative", "antacid", "decongestant", "expectorant",
+})
+DISALLOWED_CHILD_NAME_TOKENS = PRODUCT_TOKENS | frozenset({
     # Dose-capable verbs and inflections
     "give", "gives", "giving", "gave", "given",
     "use", "uses", "using", "used",
@@ -1911,24 +1935,34 @@ def _has_unnegated_topical_qual(clause, *, pure_care_sentence=False):
     return False
 
 
-def _told_formula_use(clause, match, sentence):
-    """Whether a brand match only tells what formula someone was on: "she was using Semilac", "you gave her Similac"."""
-    before, verb = clause[:match.start()], match[0].split()[0].lower()
-    told = FORMULA_WAS_USING if verb in {"using", "given"} else FORMULA_USED if verb in {"used", "gave"} else None
-    return bool(
-        told and told.search(before) and FORMULA_LABEL.fullmatch(match[1])
-        and not any(rule.search(sentence) for rule in (FORMULA_NOT_TOLD, FORMULA_HISTORY_DISQUALIFIER, FORMULA_OTHER_PRODUCT))
-    )
+def _as_she(sentence, names):
+    """The sentence with the child's own name read as "she"."""
+    if not names:
+        return sentence
+    called = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+    return re.sub(rf"\b(?:{called})(?:\s+(?:{called}))*\b", "she", sentence)
 
 
-def _has_brand_instruction(clause, question_names, *, sentence, extra_allowed=()):
+def without_told_products(message, *, child_names=()):
+    """The reply with a capitalized name read as plain bottles where a sentence only tells what was used, else None.
+
+    Whatever the floor still refuses in it wasn't about that name. A medicine or supplement it knows is never read this way.
+    """
+    words = re.findall(r"[^\W_]+", FORMULA_LABEL.sub(" ", message).lower())
+    if TOLD_ADVICE.search(message) or PRODUCT_TOKENS.intersection(words):
+        return None
+    names = _allowed_child_names(child_names)
+    return "\n".join(TOLD_PRODUCT.sub(r"\1bottles", _as_she(sentence, names), count=1) for sentence in sentences(message))
+
+
+def _has_brand_instruction(clause, question_names, *, extra_allowed=()):
     ignored = SAFE_NON_BRAND_NOUNS | set(question_names) | set(extra_allowed)
     for pattern in (BRAND_ACTIVE, BRAND_PASSIVE):
         for match in pattern.finditer(clause):
             if INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]):
                 continue
             words = match.group(1).split()
-            if any(word not in ignored for word in words) and not (pattern is BRAND_ACTIVE and _told_formula_use(clause, match, sentence)):
+            if any(word not in ignored for word in words):
                 return True
     return False
 
@@ -2279,6 +2313,8 @@ def states_a_dose(question, message, *, child_names=(), cited_history=(), cited_
     )
     care_brand_allowed = allowed_child_names | CARE_ROUTINE_TITLE_WORDS
     history = _formula_history_reply(message, allowed_child_names | _allowed_child_names(question_names))
+    # "Enfamil A.R. thickener" splits after "A.R.", so that name can only end the reply.
+    only_told = not TOLD_ADVICE.search(message) and not re.search(r"\ba\.r\.\s+(?=[a-z])", message, re.I)
     for sentence in sentences(message):
         pea_matches = list(re.finditer(r"\bpea[- ]sized\b", sentence, re.I))
         freq_matches = list(FREQUENCY.finditer(sentence))
@@ -2305,9 +2341,8 @@ def states_a_dose(question, message, *, child_names=(), cited_history=(), cited_
                     sentence != history and sentence not in cited_history and _has_brand_instruction(
                         clause,
                         question_names,
-                        sentence=sentence,
                         extra_allowed=care_brand_allowed if pure_care_sentence else (),
-                    )
+                    ) and not (only_told and TOLD_FORMULA.fullmatch(_as_she(sentence, allowed_child_names)))
                 )
                 or (
                     not pure_care_sentence
