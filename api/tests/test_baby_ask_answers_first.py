@@ -339,6 +339,26 @@ async def test_urgent_words_come_even_when_saving_the_answer_fails(baby_api, stu
 
 
 @needs_db
+@pytest.mark.parametrize(("first", "shown", "tries"), [
+    ({"urgent": BABY_UNWELL}, f"{UNWELL}\n\n{ANSWER}", 2), ({"urgent": "baby_emergency"}, MESSAGES["baby_emergency"], 1),
+])
+async def test_urgent_words_stay_when_her_library_changes_and_it_tries_again(baby_api, stub, monkeypatch, first, shown, tries):  # noqa: F811
+    await enable(baby_api)
+    stub.question_verdict, stub.replies, tried = first, [answered(ANSWER)] * 2, []
+
+    def changed_once(proposal):
+        tried.append(1)
+        if len(tried) == 1:
+            stub.question_verdict = {}  # The second look misses it.
+            raise provider.ContextChanged()
+        return proposal
+
+    monkeypatch.setattr("app.domains.baby.chat.offered_proposal", changed_once)
+    body = (await ask(baby_api, "Things feel strange")).json()
+    assert (body["message"], body["help"], len(tried)) == (shown, BABY_UNWELL, tries)
+
+
+@needs_db
 async def test_a_question_still_being_answered_is_not_answered_twice(baby_api, stub):  # noqa: F811
     await enable(baby_api)
     request_id = uuid4()

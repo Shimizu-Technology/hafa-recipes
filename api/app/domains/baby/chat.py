@@ -1143,8 +1143,8 @@ class AnswerInProgress(HTTPException):
     """This same question is still being answered, so nothing may be saved as its answer."""
 
 
-async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
-    """One timing line per question, retries included, around the answer itself."""
+async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None, calls=()):
+    """One timing line per question, retries included, around the answer itself. ``calls``: signs an earlier try read."""
     from app.domains.baby.ask_safety import REQUEST_QUESTION, question_safety
 
     with ask_timing.question():
@@ -1152,12 +1152,13 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2, 
                  else question_safety(body.message))
         token = REQUEST_QUESTION.set(facts)
         try:
-            return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich, ref_retry=ref_retry)
+            return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich, ref_retry=ref_retry,
+                                      calls=calls)
         finally:
             REQUEST_QUESTION.reset(token)
 
 
-async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
+async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None, calls=()):
     # After sign-in and access, and before anything that could say no: the AI being off, a limit, a budget, consent.
     personal_space_id = access.personal_space_id if access.enabled else None  # Read first: a rollback below expires it.
     names = await child_names(db, access, user.id)
@@ -1165,7 +1166,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     urgent = await asyncio.to_thread(classify, body.message, names) if long else classify(body.message, names)
     # What this needs said whatever happens next, filled in by the question check and the answer: "call now" signs, and an
     # emergency's whole reply.
-    calls, emergency = [], []
+    calls, emergency = list(calls), []
     # "Call the doctor" shouldn't be all she gets, so the new Ask answers too. Whatever stops that, she still gets these words.
     if not urgent or (call_first(urgent) and body.ask_v2):
         try:
@@ -1654,11 +1655,11 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
         except HTTPException:
             await db.rollback()
         if isinstance(failure, ContextChanged):
-            if retries:
+            if retries and not emergency:  # An emergency's reply goes out now, not after another try.
                 access = await access_for(db, user.id, client=client, space_id=personal_space_id,
                                           generation=generation, write=True)
                 return await answer_chat(original_body, user, db, generation, client, access, retries=retries - 1,
-                                         rich=rich, ref_retry=ref_retry)
+                                         rich=rich, ref_retry=ref_retry, calls=calls)
             raise HTTPException(409, "Your library changed while answering; please retry") from None
         if isinstance(failure, HTTPException):
             raise failure

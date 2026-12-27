@@ -201,6 +201,19 @@ async def test_a_refusal_logs_where_it_was_refused(baby_api, stub, caplog, messa
     assert_nothing_identifying(caplog, message)
 
 
+@pytest.mark.parametrize(("published", "outcome"), [
+    ({"fixed_tier": True, "help": "harm"}, ("refused", "model_safety")),  # Old Ask's own words, or an emergency's.
+    ({"help": "baby_unwell"}, ("answered", None)),  # "Call the doctor", with the answer under it.
+])
+def test_only_a_reply_in_place_of_an_answer_is_a_refusal(caplog, published, outcome):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    with ask_timing.question():
+        ask_timing.model_starting()
+        ask_timing.published_outcome(published, None)
+    line = only_line(caplog)
+    assert (line["outcome"], line.get("reason")) == outcome
+
+
 @needs_database
 async def test_an_answer_the_check_replaces_is_a_refusal(baby_api, stub, caplog):
     caplog.set_level(logging.WARNING, logger=LOGGER)
