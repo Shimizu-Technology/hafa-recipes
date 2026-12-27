@@ -273,6 +273,8 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         DIAGNOSIS_REFUSAL,
         DOSE_AMOUNT,
         DOSE_REFUSAL,
+        FORMULA_DIRECTIVE,
+        FORMULA_HISTORY_DISQUALIFIER,
         FORMULA_OTHER_PRODUCT,
         FREQUENCY,
         LIQUID_AMOUNT,
@@ -359,11 +361,17 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         # The question check already said she isn't asking for a dose. With no medicine, supplement, cream, amount or
         # "twice a day" anywhere in her question or the draft, and only her own entries behind it, the floor misread her
         # records: say where they are, not that Ask can't give a dose. ``misread`` lets the draft be worded once more.
-        words = normalized(f"{question}\n{original}\n{result.message}")
+        # Read every way the floor read the draft: "Ty**lenol**" is Tylenol there too, and "chamomile\\ntea" is one name.
+        # "Mix it into the bottle" tells her to do something, and an entry about another child doesn't answer her.
+        words = normalized("\n".join((question, original, result.message, *views)))
+        words += "\n" + " ".join(words.split())
         misread = (
             refusal == DOSE_REFUSAL and citations and not records and not logged_medicine and not tools.web_sources
             and not prepared[0].dose.asks_amount
-            and not any(rule.search(words) for rule in (FORMULA_OTHER_PRODUCT, DOSE_AMOUNT, LIQUID_AMOUNT, FREQUENCY))
+            and all(not focus or tools.citable[cited].get("child_id") in (None, str(focus)) for cited in citations)
+            and not any(rule.search(words) for rule in (
+                FORMULA_OTHER_PRODUCT, FORMULA_DIRECTIVE, FORMULA_HISTORY_DISQUALIFIER, DOSE_AMOUNT, LIQUID_AMOUNT, FREQUENCY,
+            ))
         )
         if misread:
             return fixed_answer(SEE_ENTRIES, None, citation_ids=citations, replaced=True, misread=True)

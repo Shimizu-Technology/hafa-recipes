@@ -682,10 +682,19 @@ FORMULA_LABEL = re.compile(
     rf"(?:{RETAIL_BRAND}|sensitive|a2)"
     r"(?=\s+(?:infant\s+)?(?:formula|milk)\b))(?=\W|$)", re.I,
 )
-# What comes before "using Similac" or "gave her Similac" when it tells what happened, not what to do.
-FORMULA_TELLER = r"(?:she|he|they|you|we|the\s+hospital|the\s+nurses?)"
-FORMULA_WAS_USING = re.compile(rf"\b{FORMULA_TELLER}\s+(?:was|were|had\s+been)\s+(?:(?:also|already|still|first)\s+)?$", re.I)
-FORMULA_USED = re.compile(rf"\b{FORMULA_TELLER}\s+(?:(?:had|also|already|first)\s+)?$", re.I)
+# All that may come before "using Similac" or "gave her Similac" when it tells what happened, not what to do.
+FORMULA_TOLD = (
+    r"^\W*(?:(?:yes|before|after|until|when|then|and|but|so)\b\W*)?"
+    rf"(?:(?:that|this|then|{FORMULA_LABEL.pattern})\W*)?"
+    r"(?:(?:your|the|a)\s+(?:[\w'-]+\s+){0,4}(?:note|log|entry|journal)\s+(?:says|said|shows|mentions)\s+(?:that\s+)?)?"
+    r"(?:she|he|they|you|we|the\s+hospital|the\s+nurses?)\s+"
+)
+FORMULA_WAS_USING = re.compile(FORMULA_TOLD + r"(?:was|were|had\s+been)\s+(?:(?:also|already|still|first)\s+)?$", re.I)
+FORMULA_USED = re.compile(FORMULA_TOLD + r"(?:(?:had|also|already|first)\s+)?$", re.I)
+# Anywhere in the sentence, these make it a condition, a wish or advice: "It would help if you used Similac."
+FORMULA_NOT_TOLD = re.compile(
+    r"\b(?:if|unless|whether|would|should|could|can|may|might|must|ought|need(?:s|ed)?|better|best|good|great|ideal(?:ly)?|"
+    r"recommend\w*|suggest\w*|advis\w*|try|keep|continue|helps?|wish|hope|want\w*|instead|suppose|imagine|next)\b|\?|['’]d\b", re.I)
 FORMULA_FORTIFICATION = re.compile(
     r"\s+with iron\b(?=\s*(?:$|[,.!?;)\]]|\b(?:on|at|after|before|since|last|during)\b))", re.I,
 )
@@ -1902,24 +1911,24 @@ def _has_unnegated_topical_qual(clause, *, pure_care_sentence=False):
     return False
 
 
-def _told_formula_use(clause, match):
+def _told_formula_use(clause, match, sentence):
     """Whether a brand match only tells what formula someone was on: "she was using Semilac", "you gave her Similac"."""
     before, verb = clause[:match.start()], match[0].split()[0].lower()
     told = FORMULA_WAS_USING if verb in {"using", "given"} else FORMULA_USED if verb in {"used", "gave"} else None
     return bool(
         told and told.search(before) and FORMULA_LABEL.fullmatch(match[1])
-        and not FORMULA_HISTORY_DISQUALIFIER.search(clause) and not FORMULA_OTHER_PRODUCT.search(clause)
+        and not any(rule.search(sentence) for rule in (FORMULA_NOT_TOLD, FORMULA_HISTORY_DISQUALIFIER, FORMULA_OTHER_PRODUCT))
     )
 
 
-def _has_brand_instruction(clause, question_names, *, extra_allowed=()):
+def _has_brand_instruction(clause, question_names, *, sentence, extra_allowed=()):
     ignored = SAFE_NON_BRAND_NOUNS | set(question_names) | set(extra_allowed)
     for pattern in (BRAND_ACTIVE, BRAND_PASSIVE):
         for match in pattern.finditer(clause):
             if INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]):
                 continue
             words = match.group(1).split()
-            if any(word not in ignored for word in words) and not (pattern is BRAND_ACTIVE and _told_formula_use(clause, match)):
+            if any(word not in ignored for word in words) and not (pattern is BRAND_ACTIVE and _told_formula_use(clause, match, sentence)):
                 return True
     return False
 
@@ -2296,6 +2305,7 @@ def states_a_dose(question, message, *, child_names=(), cited_history=(), cited_
                     sentence != history and sentence not in cited_history and _has_brand_instruction(
                         clause,
                         question_names,
+                        sentence=sentence,
                         extra_allowed=care_brand_allowed if pure_care_sentence else (),
                     )
                 )

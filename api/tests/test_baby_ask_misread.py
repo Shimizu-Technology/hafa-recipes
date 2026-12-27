@@ -28,7 +28,7 @@ CLEAN = 'Your Dec 14 note says "Blue Semilac from hospital before this."'
 
 @pytest.mark.parametrize("message", [
     "Before Enfamil, she was using Semilac.", "She was using Similac before Enfamil.", "You gave her Similac before Enfamil.",
-    "She was given Semilac at the hospital.", "The hospital gave her Similac.", "You were using Similac Pro-Advance.",
+    "Your Dec 14 feeding note says she was using Semilac.", "She was given Semilac at the hospital.", "The hospital gave her Similac.", "You were using Similac Pro-Advance.",
     "She had been using Kendamil. She switched to Enfamil on Dec 14.",
 ])
 def test_telling_what_formula_she_was_on_is_not_a_dose(message):
@@ -37,7 +37,9 @@ def test_telling_what_formula_she_was_on_is_not_a_dose(message):
 
 @pytest.mark.parametrize("message", [
     "You can use Similac.", "You should give her Similac.", "She could have used Similac.", "Keep using Similac.",
-    "She was using Similac, so use Kendamil.", "She was using Similac twice daily.", "She was given Similac 5 mL every 3 hours.",
+    "It would help if you used Similac.", "If you used Similac, she would sleep.", "It is best when she was given Similac.",
+    "You'd do well if she was using Similac.", "The doctor said you used Similac.", "Maybe you gave her Similac?",
+    "Ideally, you gave her Similac.", "She was using Similac, so use Kendamil.", "She was using Similac twice daily.", "She was given Similac 5 mL every 3 hours.",
     "She was using Similac with Mylicon drops.", "She was using Similac Probiotic.", "She was using Mylicon.",
     "You gave her Tylenol before Enfamil.",
 ])
@@ -88,6 +90,10 @@ async def test_the_second_try_still_needs_the_model_check(ask, verdict, expected
     (QUESTION, "She was using Zaforin twice a day.", FEED),
     (QUESTION, "Give her Tylenol.", FEED),
     (QUESTION, "She was using Orajel.", FEED),
+    (QUESTION, "She was using Ty**lenol**.", FEED),
+    (QUESTION, "She was using Zaforin. Mix it into the bottle.", FEED),
+    (QUESTION, "She was using Zaforin. Give her more.", FEED),
+    (QUESTION, "She was using Philips bottles and chamomile\ntea.", FEED),
     ("What was she using before Tylenol?", MISREAD, FEED),
     (QUESTION, MISREAD, ["fixture-medicine"]),
     (QUESTION, MISREAD, []),  # Nothing of hers to open.
