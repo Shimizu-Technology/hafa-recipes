@@ -493,7 +493,7 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
     # A child with no kind of care ever logged has no lines: the model's answer says so.
     rest = None
     if read and ask_layout.day_lines(read) and notices is not None and ask_layout.lays_out_day(question, read, text, names):
-        read = ask_layout.mentioned(read, text)
+        read = ask_layout.mentioned(read, text) | {"called": ask_layout.called(question, read["name"])}
         rest = ask_layout.rest_of_answer(ask_layout.no_brackets(text), read)
     if rest is not None:
         plain, rich_text, words = ask_layout.day_answer(read, refs, rest, notices)
@@ -503,7 +503,8 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
                 or ask_layout.HIDDEN.search(words[0]) or ask_layout.MARKUP.search(words[0]) or not within(rules_add(words[0]), ({help_kind}, set(notices), set()))
                 or refused(words, plain, rich_text, settle, floor, listed=True)):
             return plain, rich_text, plain  # The notices are in place.
-    if laid := ask_layout.laid_out(text, refs):
+    zone = getattr(tools, "zone", None)
+    if laid := ask_layout.laid_out(text, refs, datetime.now(zone).year if zone else None):
         plain, rich_text, marked = laid
         # Tidying may not make words the answer rules would add anything more to: "I 🍼 can't tell".
         if within(rules_add(plain), rules_add(checked)) and not refused((plain, marked), plain, rich_text, settle, floor):

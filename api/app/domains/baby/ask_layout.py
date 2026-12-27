@@ -83,7 +83,7 @@ REFERS = re.compile(r"\b(?:it|its|their|they|them|this(?! (?:[0-9]+-hour )?(?:pe
 # Another day or night, once the listed day's own names are taken out: after one, "no sleep" may be about that day.
 ELSEWHERE = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|yesterday|today|tonight|tomorrow|nights?|weekend|(?:last|this|next|past|other|the|every|each|first) (?:week|month|day|time)s?|days|[0-9]{1,2}/[0-9]{1,2}|[0-9]{4}-[0-9]{2}|"
                        r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? [0-9]{1,2}|earlier|previous(?:ly)?|before|ago)\b|:$")
-KIND_NOUNS = {"feeding": re.compile(r"\b(?:bottles?|(?:breast)?feed(?:ing)?s?|nurs(?:ed|ing))\b", re.I), "diaper": re.compile(r"\b(?:diapers?|poos?|poops?|pees?)\b", re.I),
+KIND_NOUNS = {"feeding": re.compile(r"\b(?:bottles?|(?:breast)?feed(?:ing)?s?|nurs(?:ed|ing))\b", re.I), "diaper": re.compile(r"\b(?:diapers?|poos?|poops?|pees?|bowel movements?)\b", re.I),
               "spit_up": re.compile(r"\b(?:spit(?:s|ting)?[- ]ups?|vomit(?:s|ed|ing)?)\b", re.I), "sleep": re.compile(r"\b(?:sleeps?|naps?|slept|asleep)\b", re.I)}
 # "- **Feeds**: ", or "Feeds: " when the draft came through as plain text.
 ROW_LABEL = re.compile(rf"(?:[-•*] )?(?:\*\*)?({'|'.join(LABELS[:4])})(?:\*\*:|:\*\*|:)\s+", re.I)
@@ -107,8 +107,9 @@ ONE_FACT = re.compile(r"\b(?:how (?:many|much|long|often)|what times?|when|last(
 SPAN = re.compile(r"\b(\d+|two|three|four|six|eight|ten|twelve|twenty-four|few|couple(?: of)?) ?(?:hours?|hrs?|h)\b", re.I)
 NAMED_DAY = re.compile(r"\b(day before yesterday|yesterday|today)\b", re.I)
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-CALENDAR_DAY = re.compile(r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|"
-                          r"dec(?:ember)?)\.? ([0-9]{1,2})(?:st|nd|rd|th)?\b", re.I)
+MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|"
+         r"dec(?:ember)?)")
+CALENDAR_DAY = re.compile(rf"\b({MONTH})\.? ([0-9]{{1,2}})(?:st|nd|rd|th)?\b", re.I)
 GIVING = re.compile(r"\b(?:give|giving|feed (?:her|him|them)|take|taking|offer|dose\w*|dosage|should)\b", re.I)
 
 
@@ -321,8 +322,18 @@ def mentioned(read, text):
     return {**read, "said": {kind for kind, noun in KIND_NOUNS.items() if noun.search(text)}}
 
 
+def called(question, name):
+    """Her name the way the question says it: "Juniper" for "How is Juniper today?" when she's saved as Juniper Reyes."""
+    words = name.split() if isinstance(name, str) else []
+    for end in range(len(words), 0, -1):
+        first = " ".join(words[:end])
+        if re.search(rf"(?<!\w){re.escape(first)}(?!\w)", question, re.I):
+            return first
+    return name
+
+
 def day_lead(read):
-    name = read["name"]
+    name = read.get("called") or read["name"]
     if read["date"] == LAST_24H:
         return f"Here are {name}'s last 24 hours."
     day = date.fromisoformat(read["date"])
@@ -342,6 +353,15 @@ def human_numbers(text):
 
     text = DECIMAL_HOURS.sub(lambda match: spoken(match, 60), DECIMAL_MINUTES.sub(spoken, text))
     return OUNCES.sub(" oz", MILLILITERS.sub(" mL", text))
+
+
+def without_this_year(text, year):
+    """"Dec 14 at 7:45 PM", not "Dec 14, 2026 at 7:45 PM", in 2026. Words in quotes are hers, and stay as she wrote them;
+    with any other year in the answer, every year stays."""
+    if not year or set(re.findall(r"\b(?:19|20)[0-9]{2}\b", text)) != {str(year)}:
+        return text
+    return re.sub(rf"[“\"][^”\"\n]*[”\"]|(?P<day>\b{MONTH}\.? [0-9]{{1,2}}(?:st|nd|rd|th)?),? {year}\b(?! ?[-–/0-9])",
+                  lambda found: found["day"] or found[0], text, flags=re.I)
 
 
 def sentences(text):
@@ -472,12 +492,13 @@ def stated(read):
     contents = "formula" if bottles and formula == bottles else "(?:expressed )?breast[- ]milk" if bottles and milk == bottles else "bottles?"
     held = rf"(?: (?:total |logged )?(?:of|in|from|for) (?:logged )?(?:{contents}|bottles?))?"
     things = "(?: (?:diapers?|changes?|entries))?"
+    wet, dirty = "pees?|wet", "poos?|poops?|stools?|dirty|bowel movements?"
     kinds = [("Feeds", feeds, "feed(?:ing)?s?"),
              ("Feeds", bottles, rf"(?:{contents} )?(?:bottle[- ]feed(?:ing)?s?|bottles?|{'feeds?' if bottles == feeds else 'bottles?'}){held}"),
              ("Feeds", breast, "breastfeed(?:ing)?s?(?: sessions?)?|nursing sessions?"),
              ("Diapers", count(diapers), "(?:diaper|nappy) (?:changes?|entries)|diapers?|nappies|changes?"),
-             ("Diapers", count(diapers, "pee"), f"(?:with )?(?:pees?|wet){things}"),
-             ("Diapers", count(diapers, "poo"), f"(?:with )?(?:poos?|poops?|stools?|dirty){things}"),
+             ("Diapers", count(diapers, "pee"), f"(?:with )?(?:{wet}){things}"),
+             ("Diapers", count(diapers, "poo"), f"(?:with )?(?:{dirty}){things}"),
              ("Diapers", count(diapers, "dry"), f"dry{things}"), ("Spit-up", count(spit_ups), "spit-ups?"),
              ("Spit-up", count(spit_ups) - count(spit_ups, "vomits"), "spit-ups?"), ("Spit-up", count(spit_ups, "vomits"), "vomits?|vomiting"),
              ("Sleep", count(sleep, "sleeps"), "sleeps?(?: (?:sessions?|periods?|entries))?|naps?")]
@@ -505,6 +526,10 @@ def stated(read):
     facts += [(counted(number, nouns), None) for _, number, nouns in kinds if number]
     if count(diapers) == count(diapers, "pee") == count(diapers, "poo") == 1:
         facts.append((r"\b(?:with|as) (?:both )?pee and poo\b", None))
+    if (both := count(diapers, "pee") + count(diapers, "poo") - count(diapers)) > 0 and count(diapers) in (count(diapers, "pee"), count(diapers, "poo")):
+        # Every change had one of them, so the counts do say how many had both: "2 wet, and 1 also had a bowel movement".
+        other = "|".join(nouns for key, nouns in (("poo", wet), ("pee", dirty)) if count(diapers, key) == count(diapers))
+        facts.insert(0, (rf"\b{both} (?:of (?:them|those) )?(?:also )?(?:had|has|was|were|included) (?:also )?(?:a )?(?:both(?: pee and poo)?|{other})\b", None))
     if count(diapers, "pee") + count(diapers, "poo") > count(diapers):  # The counts say so. How many had both, they don't.
         # Only beside pee and poo: "You noted mucus or blood in a few. Some had both" is about something else, and so is
         # "You noted mucus and blood. She had 3 poos, and some had both".
@@ -519,11 +544,17 @@ def stated(read):
         of_it = [rf"at {re.escape(clock(latest['at']).lower())}", *([rf"(?:(?:on )?(?:the |a ){side}|(?:on )?{side}(?=[- ](?:side|breast)\b)|{bare})(?:[- ]side)?(?:[- ]breast)?(?: feed|(?: )?breastfeed(?:ing)?)?|breastfeed(?:ing)?|breast"] if side in ("left", "right") else [])]
         if latest.get("state") not in ("unknown_end", "running") and (took := minutes(number(latest.get("duration_minutes")))):
             of_it.append(rf"(?:for |lasting )?{took}")
+        if latest.get("method") == "bottle" and (size_ := number(latest.get("amount"))):
+            size = re.escape(amount(size_, "oz" if latest.get("unit") == "oz" else "mL", True).lower())
+            of_it.append(rf"{size}(?: (?:{contents}))?(?: bottle)?")  # What was in it, only when every bottle held the same.
+            facts.insert(0, (rf"^\W*latest\W+(?:{of_it[-1]})(?:(?:,| at)? {re.escape(clock(latest['at']).lower())})?(?!\w)", None))
         # "The latest was at 11:43 AM" may be about a spit-up: without the word feed, it takes the feed's side to say which.
         joins = r"(?:,|:| was| is| as| a| on the| logged| recorded)*"
-        facts.insert(0, (rf"\blatest (?:logged )?(?:{what})\b(?:{joins} (?:{'|'.join(of_it)})\b)+", None))
+        facts.insert(0, (rf"\b(?:latest|last|most recent) (?:logged )?(?:{what})\b(?:{joins} (?:{'|'.join(of_it)})\b)+", None))
         if side in ("left", "right"):
             facts.insert(0, (rf"\blatest{joins} (?:{of_it[1]})\b(?:{joins} (?:{'|'.join(of_it)})\b)*", None))
+        # A row labeled Latest that says it again: "**Latest**: Her last feed was at 9:35 AM."
+        facts.insert(0, (r"^\W*latest\W+(?=(?:the |her )?(?:latest|last|most recent)\b)", None))
     today = date.fromisoformat(read["today"])
     if read["sleeping"]:
         since = re.escape(clock(read["sleeping"][-1]).lower())
@@ -679,9 +710,10 @@ def day_answer(read, refs, rest=(), notices=()):
     return plain, rich, tuple("\n".join(row for row in published.split("\n") if row not in own) for published in (plain, marked))
 
 
-def laid_out(text, refs):
-    """(plain, rich or None, marked) for any other answer: human numbers, and long paragraphs split. None if unchanged."""
-    split = split_rows(human_numbers(text))
+def laid_out(text, refs, year=None):
+    """(plain, rich or None, marked) for any other answer: human numbers, no "2026" on this year's dates, and long
+    paragraphs split. None if unchanged."""
+    split = split_rows(human_numbers(without_this_year(text, year)))
     if split == text:
         return None
     rich = next((candidate for candidate in (split, tidy(split)) if parse_rich_answer(candidate, refs)), None)
