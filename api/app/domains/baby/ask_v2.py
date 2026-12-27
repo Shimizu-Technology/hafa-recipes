@@ -558,7 +558,9 @@ async def urgent_reply(provider, question, *, calls, found=None, model=None, eff
     if verdict.urgent in ANSWERED_TIERS:
         calls.append(verdict.urgent)
         return None
-    return fixed_answer(MESSAGES[verdict.urgent], verdict.urgent, verdict=verdict.model_dump())
+    fixed = fixed_answer(MESSAGES[verdict.urgent], verdict.urgent, verdict=verdict.model_dump())
+    # Signs from an earlier try, before her library changed.
+    return with_her_other_signs(fixed, verdict.urgent, calls) if calls else fixed
 
 
 async def question_reply(provider, question, *, model=None, effort=None):

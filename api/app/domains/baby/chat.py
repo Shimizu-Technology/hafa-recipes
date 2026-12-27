@@ -1071,6 +1071,8 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
         conversation = await owned(db, BabyConversation, private, generation, prior.conversation_id)
         if not readable_context(conversation, access, readable):
             raise HTTPException(404, "Conversation context is no longer available")
+        if (lease := prior.content.get("lease_until")) and lease > now().isoformat():
+            raise AnswerInProgress(409, "Another try is answering this question, and will save its own reply")
         prior.content = {**prior.content, "status": "ready", "lease_until": None}
     else:
         if body.conversation_id:
@@ -1172,10 +1174,9 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
         try:
             return await _model_answer(body, user, db, generation, client, access, names, retries=retries, rich=rich,
                                        ref_retry=ref_retry, urgent=urgent, calls=calls, emergency=emergency)
-        except AnswerInProgress:
-            raise
-        except Exception:
-            if not (urgent or calls or emergency):
+        except Exception as failure:
+            # Another try is answering this, and says "call now" itself. An emergency's words are said now all the same.
+            if not (emergency or not isinstance(failure, AnswerInProgress) and (urgent or calls)):
                 raise
             await db.rollback()
             try:
@@ -1331,7 +1332,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
     )
     if count >= 500:
         raise HTTPException(422, "This conversation is full; start a new conversation")
-    if child_focus.reply and urgent:
+    if child_focus.reply and (urgent or calls):
         raise HTTPException(422, "Choose a child")  # "Call the doctor" comes before "Which child?".
     if child_focus.reply:
         # Clarification still belongs to a conversation. Check ownership, replay
@@ -1393,9 +1394,13 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
     from app.domains.baby.ask_tools import about_her_baby, permissions_for
 
     permissions = await asyncio.to_thread(permissions_for, body.message) if use_v2 and long else None
-    allowed = permissions if permissions is not None else permissions_for(body.message)
-    care = not use_v2 or bool(focus_day) or "logs" in allowed or (
-        bool(child_focus.child_id or not child_focus.scoped) and "logs" in about_her_baby(body.message, names, allowed))
+    care = not use_v2 or bool(focus_day) or "logs" in (allowed := permissions if permissions is not None else permissions_for(body.message))
+    if not care and (child_focus.child_id or not child_focus.scoped):
+        # Only the names of the children this pack is about: "Why is Rowan so cranky?" is no reason to send Juniper's day.
+        about = child_focus.child_id if child_focus.scoped else body.child_id
+        about_names = names if not about else list(await db.scalars(
+            select(BabyChild.name).where(row_scope(BabyChild, readable, generation), BabyChild.id == about)))
+        care = "logs" in about_her_baby(body.message, about_names, allowed)
     pack = await context_pack(db, readable, generation, body, zone, focus=child_focus, care=care, numbers=use_v2,
                               family=access.enabled, **({"tracked": tracked} if tracked is not None else {}))
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]

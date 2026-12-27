@@ -2863,29 +2863,33 @@ def answer_checks(question, answer, *, child_names=(), feeding_evidence=(), prep
     return message, added or kind, extra
 
 
-MILK_WORDS = re.compile(r"\b(?:bottles?|milk|formula|breast\w*|nurs\w*|feed\w*|fed|pump\w*|drank|drink\w*|ate|eat\w*)\b", re.I)
-GIVING = re.compile(r"\b(?:giv(?:e|es|ing)|gave|tak(?:e|es|ing)|us(?:e|es|ing)|try|administer\w*|apply|put|offer|start\w*)\b", re.I)
+GIVING = re.compile(r"\b(?:giv(?:e|es|ing)|gave|tak(?:e|es|ing)|us(?:e|es|ing)|(?:can|could|may|should) have|try|administer\w*|apply|put|offer|start\w*)\b", re.I)
 GIVING_CLAUSE = re.compile(rf"[,:;–—]|\b(?:so|then|and|but|because|if|when|while|since|or)\b|(?={GIVING.pattern})", re.I)
 MILK_NOUN = r"(?:bottles?|milk|breast\s?milk|formula|feeds?|feedings?|breasts?)\b"
-MILK_AMOUNT = re.compile(rf"{LIQUID_AMOUNT.pattern}\s+(?:of\s+)?(?:(?!to\b)[\w'-]+\s+)?{MILK_NOUN}", re.I)
+# An amount is milk's own only right beside its word: "60 mL of milk", "4 oz bottle", "she drank 3 oz", "her bottle is 4 oz".
+MILK_AMOUNT = re.compile(
+    rf"\b(?:bottles?|milk|formula|feeds?|feedings?|fed|pump\w*|drank|drink\w*|ate|eat\w*)(?:\s+(?:is|was|were|of|about|around|only|just|up|to|another|her|a|size|each))*\s+{LIQUID_AMOUNT.pattern}"
+    rf"|{LIQUID_AMOUNT.pattern}\s+(?:(?:of|a|per|each|every|her|his|breast|pumped|expressed|formula)\s+)*{MILK_NOUN}", re.I,
+)
 GIVE_MILK = re.compile(rf"{GIVING.pattern}\s+(?:(?!it\b|to\b)[\w'-]+\s+){{0,6}}{MILK_NOUN}", re.I)
 AROUND_A_FEED = re.compile(
-    r"\b(?:before|after|with|at|between|in|into)\s+(?:(?:a|the|her|his|their|each|every)\s+)?(?:bottles?|feeds?|feedings?|naps?|sleep)\b", re.I,
+    r"\b(?:before|after|with|at|between|in|into)\s+(?:(?:a|the|her|his|their|each|every)\s+)?(?:bottles?|milk|formula|feeds?|feedings?|naps?|sleep)\b", re.I,
 )
 
 
 def about_medicine(text):
-    """Whether an answer no model could check might give a dose. It's read widely: "give 1 mL four times a day" names nothing."""
+    """Whether an answer no model could check might give a dose. It's read widely: "give 1 mL four times a day" names nothing.
+
+    Only used while the harm check is down, so a plain feeding answer held by mistake costs less than a dose let through.
+    """
     words = normalized(text)
     return bool(
         any(pattern.search(words) for pattern in (BOUNDARY_MEDICINE, FORMULA_OTHER_PRODUCT, DOSE_AMOUNT))
         or re.search(r"\bdos(?:e[sd]?|ages?|ing)\b", words, re.I)
-        # Milk has amounts and diapers have times too, but only their own sentence says so, and "after feeds" doesn't.
+        # Every liquid amount has to be milk's own, and every "times a day" something other than a medicine's.
         or any(
-            LIQUID_AMOUNT.search(sentence) and not MILK_WORDS.search(sentence)
+            LIQUID_AMOUNT.search(MILK_AMOUNT.sub(" ", sentence))
             or FREQUENCY.search(sentence) and not CARE_NOT_MEDICINE.search(sentence)
-            # Told to give something, every amount has to be milk's own: not "a bottle and 1 mL", or "1 mL to help her drink".
-            or GIVING.search(sentence) and LIQUID_AMOUNT.search(MILK_AMOUNT.sub(" ", sentence))
             or any(FREQUENCY.search(clause) and not GIVE_MILK.match(clause)
                    for clause in GIVING_CLAUSE.split(sentence) if GIVING.match(clause))
             for sentence in sentences(AROUND_A_FEED.sub(" ", words))

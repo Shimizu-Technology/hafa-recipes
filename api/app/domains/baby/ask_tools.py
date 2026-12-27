@@ -168,7 +168,7 @@ HAPPENED = re.compile(
     re.I,
 )
 # Her baby, by a pronoun, "your" said to the baby, or the cord every newborn has. Never babies in general.
-ABOUT_BABY = re.compile(r"\b(?:she|he|she's|he's|her|hers|him|his|(?:my|our|the) (?:baby|daughter|son)(?:'s)?)\b", re.I)
+ABOUT_BABY = re.compile(r"\b(?:she|he|she's|he's|her|hers|him|his|(?:my|our|the) (?:baby|newborn|infant|daughter|son|little one)(?:'s)?)\b", re.I)
 ABOUT_US = re.compile(r"\b(?:i|i've|my|we|we've|us|our|your|first|doctor|pediatrician|umbilical|cord|stump|belly[- ]button)\b", re.I)
 # Saved reading without its own word: "my saved sleep plan", "Did my tea recipe mention mint?".
 SAVED_WORDS = re.compile(r"\b(?:sav(?:e|es|ed|ing)|librar(?:y|ies)|bookmark\w*|sources?|collections?|imported|plans?|recipes?|guides?|books?|tips?)\b", re.I)
@@ -330,17 +330,23 @@ def written_reads(question, child_names, permissions, *, opened=False):
     return {"journal"} if "logs" in permissions or NOT_LOG_NOTES.search(text) else {"journal", "log_notes"}
 
 
+JUDGED = re.compile(r"\b(?:enough|normal|okay|ok|fine|good|well|healthy|gain\w*|losing|on track|small|big|worr\w*|too|should|why)\b", re.I)
+
+
 def about_her_baby(question, child_names, permissions, *, opened=False):
     """Her logs and the baby's growth, for any question about her own baby: "Is she okay?" can't be answered without them.
 
-    Never a question that already names one kind of record, such as shots or a milestone, or one about something she saved.
-    With an entry ``opened``, "she" may be someone in that entry, so only the baby's name reaches further.
+    Never a question that already names one kind of record, such as shots, a milestone or a plain measurement, or one about
+    something she saved. With an entry ``opened``, "she" may be someone in that entry, so only the baby's name reaches further.
     """
     text = (question or "").replace("\u2019", "'")
-    if permissions & {"milestones", "journal", "birth_day", "shots", "appointments", "lists"} or SAVED_CONTENT.search(text) or SAVED_WORDS.search(text):
+    if permissions & {"milestones", "journal", "birth_day", "shots", "appointments", "lists", "log_notes"} or SAVED_CONTENT.search(text) or SAVED_WORDS.search(text):
+        return set()
+    if "growth" in permissions and not JUDGED.search(text):  # "How tall is she now?" is one lookup.
         return set()
     names = [part for name in child_names for part in name.split() if len(part) > 1]
-    if any(re.search(rf"\b{re.escape(name)}\b", text, re.I) for name in names) or (not opened and ABOUT_BABY.search(text)):
+    # Not "a baby": a child saved as "Baby" isn't every baby.
+    if any(re.search(rf"(?<!\ba ){re.escape(name)}\b", text, re.I) for name in names) or (not opened and ABOUT_BABY.search(text)):
         return {"logs", "growth"}
     return set()
 

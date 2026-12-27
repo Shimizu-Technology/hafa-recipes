@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.domains.baby import ask_check, ask_safety, ask_v2, provider
+from app.domains.baby import ask_check, ask_safety, ask_v2, chat, provider
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
     CALL_MAMA,
@@ -257,6 +257,11 @@ async def test_the_answer_check_knows_whether_an_entry_backs_the_answer(harm):
     ("What about her thrush?", "Since she ate give 1 mL and call if it stays.", False),
     ("What about her thrush?", "Give 1 mL to help her drink.", False),
     ("What about her thrush?", "Give her a bottle and 1 mL every 4 hours.", False),
+    ("What about her thrush?", "Give her 1 mL and milk.", False), ("What now?", "Give her 60 mL of milk.", True),
+    ("How much famotidine?", "For a 7 lb 8 oz baby whose usual bottle is 4 oz, she can have 1.25 mL every 12 hours.", False),
+    ("How much nystatin?", "At 7 lb 8 oz, mix 1 mL into her 4 oz bottle every 6 hours.", False),
+    ("How much cephalexin?", "At 7 lb 8 oz, she needs 1.5 mL in her milk every 8 hours.", False),
+    ("Is she eating enough?", "She drank 14 oz, and her usual bottle is 4 oz. Babies her age drink about 2 to 3 oz a feed.", True),
     ("What about her thrush?", "Give it every 4 hours to help her feed.", False),
     ("How much should she have?", "Give 60 to 90 mL of milk, and feed her every 3 hours.", True),
     ("How often?", "Give her a bottle every 3 hours, and offer 90 mL of formula each time.", True),
@@ -339,23 +344,74 @@ async def test_urgent_words_come_even_when_saving_the_answer_fails(baby_api, stu
 
 
 @needs_db
-@pytest.mark.parametrize(("first", "shown", "tries"), [
-    ({"urgent": BABY_UNWELL}, f"{UNWELL}\n\n{ANSWER}", 2), ({"urgent": "baby_emergency"}, MESSAGES["baby_emergency"], 1),
+@pytest.mark.parametrize(("looks", "shown", "tries"), [
+    ([{"urgent": BABY_UNWELL}, {}], f"{UNWELL}\n\n{ANSWER}", 2), ([{"urgent": "baby_emergency"}, {}], MESSAGES["baby_emergency"], 1),
+    # Each look reads only one of the two people's signs.
+    ([{"urgent": BABY_UNWELL}, {"urgent": "poisoning"}], MESSAGES["baby_unwell_poisoning"], 2),
 ])
-async def test_urgent_words_stay_when_her_library_changes_and_it_tries_again(baby_api, stub, monkeypatch, first, shown, tries):  # noqa: F811
+async def test_urgent_words_stay_when_her_library_changes_and_it_tries_again(baby_api, stub, monkeypatch, looks, shown, tries):  # noqa: F811
     await enable(baby_api)
-    stub.question_verdict, stub.replies, tried = first, [answered(ANSWER)] * 2, []
+    stub.question_verdict, stub.replies, tried = looks[0], [answered(ANSWER)] * 2, []
 
     def changed_once(proposal):
         tried.append(1)
         if len(tried) == 1:
-            stub.question_verdict = {}  # The second look misses it.
+            stub.question_verdict = looks[1]
             raise provider.ContextChanged()
         return proposal
 
     monkeypatch.setattr("app.domains.baby.chat.offered_proposal", changed_once)
     body = (await ask(baby_api, "Things feel strange")).json()
     assert (body["message"], body["help"], len(tried)) == (shown, BABY_UNWELL, tries)
+
+
+@needs_db
+async def test_urgent_words_come_before_which_child_when_it_tries_again(baby_api, stub, monkeypatch):  # noqa: F811
+    from tests.test_baby_ask_tools import add_child
+
+    await enable(baby_api)
+    await add_child(baby_api, HEADERS, name="Juniper")
+    settle, settled = chat.settle, []
+
+    async def another_baby(*args):
+        settled.append(1)
+        return await settle(*args) if len(settled) == 1 else chat.Focus(None, True, "Which child?")
+
+    def changed(_):
+        raise provider.ContextChanged()
+
+    monkeypatch.setattr(chat, "settle", another_baby)
+    monkeypatch.setattr(chat, "offered_proposal", changed)
+    stub.question_verdict, stub.replies = {"urgent": BABY_UNWELL}, [answered(ANSWER)]
+    body = (await ask(baby_api, "Is she okay?")).json()
+    assert (body["message"], body["help"]) == (UNWELL, BABY_UNWELL)
+
+
+@needs_db
+@pytest.mark.parametrize("failure", [provider.ContextChanged(), chat.AnswerInProgress(409, "Taken over")])
+async def test_a_reply_never_ends_another_trys_lease(baby_api, stub, monkeypatch, failure):  # noqa: F811
+    """It's said, and the try that holds the question now saves its own answer."""
+    await enable(baby_api)
+    stub.question_verdict, stub.replies = {"urgent": "baby_emergency"}, [answered(ANSWER)]
+    later, check = "2999-01-01T00:00:00+00:00", ask_v2.urgent_reply
+
+    async def taken_over(*args, **kwargs):
+        async with baby_api.sessions() as db:
+            row = await db.scalar(shared.select(BabyMessage))
+            row.content = {**row.content, "lease_until": later}
+            await db.commit()
+        return await check(*args, **kwargs)
+
+    def stopped(_):
+        raise failure
+
+    monkeypatch.setattr(ask_v2, "urgent_reply", taken_over)
+    monkeypatch.setattr(chat, "offered_proposal", stopped)
+    body = (await ask(baby_api, "Things feel strange")).json()
+    assert body["message"] == MESSAGES["baby_emergency"] and body["conversation_id"] is None
+    async with baby_api.sessions() as db:
+        rows = list(await db.scalars(shared.select(BabyMessage)))
+    assert [(row.role, row.content["lease_until"]) for row in rows] == [("user", later)]
 
 
 @needs_db
@@ -401,7 +457,8 @@ async def test_a_reworded_answer_that_reads_an_emergency_gets_the_emergency_word
 
 @pytest.mark.parametrize(("question", "reads"), [
     ("Is she okay?", True), ("Why is she so gassy?", True), ("Should she have more milk?", True), ("Is Juniper gaining enough weight?", True),
-    ("Is this normal for my baby?", True), ("Has her cord fallen off?", True),
+    ("Is this normal for my baby?", True), ("Is my newborn okay?", True), ("Has her cord fallen off?", True), ("Is she tall enough?", True),
+    ("How tall is she now?", False), ("What was her head measurement?", False), ("What do the notes say about her?", False),
     ("What is tummy time?", False), ("When are her shots due?", False), ("Her first smile?", False), ("What books did I save for her?", False),
     ("What does that video say about her sleep?", False), ("What did I write in my journal about her?", False),
 ])
@@ -409,6 +466,28 @@ def test_a_question_about_her_baby_reads_the_logs_and_growth(question, reads):
     from app.domains.baby.ask_tools import about_her_baby, permissions_for
 
     assert about_her_baby(question, ("Juniper",), permissions_for(question)) == ({"logs", "growth"} if reads else set())
+
+
+def test_only_her_own_baby_by_name_reaches_past_an_open_entry():
+    from app.domains.baby.ask_tools import about_her_baby
+
+    assert about_her_baby("Is Juniper okay?", ("Juniper",), set(), opened=True) == {"logs", "growth"}
+    for question, names in (("Is she okay?", ("Juniper",)), ("Is Rowan okay?", ("Juniper",)), ("Does this apply to a baby?", ("Baby",))):
+        assert about_her_baby(question, names, set(), opened=True) == set()
+
+
+@needs_db
+async def test_a_question_about_a_sibling_doesnt_send_the_selected_babys_day(baby_api, stub):  # noqa: F811
+    from tests.test_baby_ask_tools import add, add_child
+
+    await enable(baby_api)
+    child = await add_child(baby_api, HEADERS, name="Juniper")
+    await add_child(baby_api, HEADERS, name="Rowan")
+    await add(baby_api, HEADERS, kind="feeding", title="Bottle", child_id=child, data={"method": "bottle", "amount": 60, "unit": "ml"})
+    stub.replies = [answered(ANSWER)] * 2
+    for question in ("Why is Rowan so cranky?", "Why is Juniper so cranky?"):
+        assert (await ask(baby_api, question, child_id=child)).status_code == 200
+    assert ["last_feed" in json.dumps(sent["input"]) for sent in stub.sent] == [False, True]
 
 
 @needs_db
