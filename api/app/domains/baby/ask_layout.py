@@ -109,6 +109,9 @@ NAMED_DAY = re.compile(r"\b(day before yesterday|yesterday|today)\b", re.I)
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|"
          r"dec(?:ember)?)")
+# What follows a year, never a unit: "On May 1, 2026 calories were logged" is a number of calories.
+AFTER_YEAR = (r"$|[.,;:!?)”\"\n]| \(| (?:at|and|or|to|when|while|after|before|because|she|he|they|you|your|her|his|the|with|for|from|"
+              r"in|on|as|is|was|says|said)\b")
 CALENDAR_DAY = re.compile(rf"\b({MONTH})\.? ([0-9]{{1,2}})(?:st|nd|rd|th)?\b", re.I)
 GIVING = re.compile(r"\b(?:give|giving|feed (?:her|him|them)|take|taking|offer|dose\w*|dosage|should)\b", re.I)
 
@@ -323,11 +326,16 @@ def mentioned(read, text):
 
 
 def called(question, name):
-    """Her name the way the question says it: "Juniper" for "How is Juniper today?" when she's saved as Juniper Reyes."""
+    """Her name the way the question says it: "Juniper" for "How is Juniper today?" when she's saved as Juniper Reyes.
+
+    Never cut to a word of two letters ("So far today", "My baby"), a month before a day ("May 4"), or half of a name
+    said with a hyphen ("Mary-Jane"). A three-letter one counts only written as it's saved.
+    """
     words = name.split() if isinstance(name, str) else []
     for end in range(len(words), 0, -1):
         first = " ".join(words[:end])
-        if re.search(rf"(?<!\w){re.escape(first)}(?!\w)", question, re.I):
+        said = re.search(r"(?<![\w-])" + r"[ -]".join(map(re.escape, words[:end])) + r"(?![\w-]| [0-9])", question, re.I)
+        if said and len(first) > 2 and (len(first) > 3 or said[0] == first):
             return first
     return name
 
@@ -356,12 +364,19 @@ def human_numbers(text):
 
 
 def without_this_year(text, year):
-    """"Dec 14 at 7:45 PM", not "Dec 14, 2026 at 7:45 PM", in 2026. Words in quotes are hers, and stay as she wrote them;
-    with any other year in the answer, every year stays."""
+    """"Dec 14 at 7:45 PM", not "Dec 14, 2026 at 7:45 PM", in 2026. Her own quoted words keep it, and so does an answer
+    with another year in it, or with quotes that can't be paired: single ones, or an inch mark ("20\" tall")."""
     if not year or set(re.findall(r"\b(?:19|20)[0-9]{2}\b", text)) != {str(year)}:
         return text
-    return re.sub(rf"[“\"][^”\"\n]*[”\"]|(?P<day>\b{MONTH}\.? [0-9]{{1,2}}(?:st|nd|rd|th)?),? {year}\b(?! ?[-–/0-9])",
-                  lambda found: found["day"] or found[0], text, flags=re.I)
+    if re.search(r"[0-9]\"|(?<!\w)['‘]", text) or text.count('"') % 2 or text.count("“") != text.count("”"):
+        return text
+    pieces, start, straight, curly = [], 0, 0, 0
+    for found in re.finditer(rf"\b({MONTH}\.? [0-9]{{1,2}}(?:st|nd|rd|th)?),? {year}(?={AFTER_YEAR})", text, re.I):
+        before = text[start:found.start()]
+        straight, curly = straight + before.count('"'), curly + before.count("“") - before.count("”")
+        pieces += [before, found[0] if straight % 2 or curly else found[1]]
+        start = found.end()
+    return "".join([*pieces, text[start:]])
 
 
 def sentences(text):
@@ -529,7 +544,10 @@ def stated(read):
     if (both := count(diapers, "pee") + count(diapers, "poo") - count(diapers)) > 0 and count(diapers) in (count(diapers, "pee"), count(diapers, "poo")):
         # Every change had one of them, so the counts do say how many had both: "2 wet, and 1 also had a bowel movement".
         other = "|".join(nouns for key, nouns in (("poo", wet), ("pee", dirty)) if count(diapers, key) == count(diapers))
-        facts.insert(0, (rf"\b{both} (?:of (?:them|those) )?(?:also )?(?:had|has|was|were|included) (?:also )?(?:a )?(?:both(?: pee and poo)?|{other})\b", None))
+        # Only in a sentence about diapers and nothing else logged: "2 spit-ups, and 1 also had a bowel movement" is its own fact.
+        facts.insert(0, (rf"\b{both} (?:of (?:them|those) )?(?:also )?(?:had|has|was|were|included) (?:also )?(?:a )?(?:both(?: pee and poo)?|{other})\b",
+                         lambda found: re.search(rf"\b(?:diapers?|nappies|changes?|{wet}|{dirty})\b", found.string[:found.start()])
+                         and not any(noun.search(found.string) for kind, noun in KIND_NOUNS.items() if kind != "diaper")))
     if count(diapers, "pee") + count(diapers, "poo") > count(diapers):  # The counts say so. How many had both, they don't.
         # Only beside pee and poo: "You noted mucus or blood in a few. Some had both" is about something else, and so is
         # "You noted mucus and blood. She had 3 poos, and some had both".
@@ -544,7 +562,7 @@ def stated(read):
         of_it = [rf"at {re.escape(clock(latest['at']).lower())}", *([rf"(?:(?:on )?(?:the |a ){side}|(?:on )?{side}(?=[- ](?:side|breast)\b)|{bare})(?:[- ]side)?(?:[- ]breast)?(?: feed|(?: )?breastfeed(?:ing)?)?|breastfeed(?:ing)?|breast"] if side in ("left", "right") else [])]
         if latest.get("state") not in ("unknown_end", "running") and (took := minutes(number(latest.get("duration_minutes")))):
             of_it.append(rf"(?:for |lasting )?{took}")
-        if latest.get("method") == "bottle" and (size_ := number(latest.get("amount"))):
+        if latest.get("method") == "bottle" and (size_ := number(latest.get("amount")) or 0) > 0:
             size = re.escape(amount(size_, "oz" if latest.get("unit") == "oz" else "mL", True).lower())
             of_it.append(rf"{size}(?: (?:{contents}))?(?: bottle)?")  # What was in it, only when every bottle held the same.
             facts.insert(0, (rf"^\W*latest\W+(?:{of_it[-1]})(?:(?:,| at)? {re.escape(clock(latest['at']).lower())})?(?!\w)", None))
