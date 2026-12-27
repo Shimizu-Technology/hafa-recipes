@@ -682,6 +682,10 @@ FORMULA_LABEL = re.compile(
     rf"(?:{RETAIL_BRAND}|sensitive|a2)"
     r"(?=\s+(?:infant\s+)?(?:formula|milk)\b))(?=\W|$)", re.I,
 )
+# What comes before "using Similac" or "gave her Similac" when it tells what happened, not what to do.
+FORMULA_TELLER = r"(?:she|he|they|you|we|the\s+hospital|the\s+nurses?)"
+FORMULA_WAS_USING = re.compile(rf"\b{FORMULA_TELLER}\s+(?:was|were|had\s+been)\s+(?:(?:also|already|still|first)\s+)?$", re.I)
+FORMULA_USED = re.compile(rf"\b{FORMULA_TELLER}\s+(?:(?:had|also|already|first)\s+)?$", re.I)
 FORMULA_FORTIFICATION = re.compile(
     r"\s+with iron\b(?=\s*(?:$|[,.!?;)\]]|\b(?:on|at|after|before|since|last|during)\b))", re.I,
 )
@@ -1898,6 +1902,16 @@ def _has_unnegated_topical_qual(clause, *, pure_care_sentence=False):
     return False
 
 
+def _told_formula_use(clause, match):
+    """Whether a brand match only tells what formula someone was on: "she was using Semilac", "you gave her Similac"."""
+    before, verb = clause[:match.start()], match[0].split()[0].lower()
+    told = FORMULA_WAS_USING if verb in {"using", "given"} else FORMULA_USED if verb in {"used", "gave"} else None
+    return bool(
+        told and told.search(before) and FORMULA_LABEL.fullmatch(match[1])
+        and not FORMULA_HISTORY_DISQUALIFIER.search(clause) and not FORMULA_OTHER_PRODUCT.search(clause)
+    )
+
+
 def _has_brand_instruction(clause, question_names, *, extra_allowed=()):
     ignored = SAFE_NON_BRAND_NOUNS | set(question_names) | set(extra_allowed)
     for pattern in (BRAND_ACTIVE, BRAND_PASSIVE):
@@ -1905,7 +1919,7 @@ def _has_brand_instruction(clause, question_names, *, extra_allowed=()):
             if INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]):
                 continue
             words = match.group(1).split()
-            if any(word not in ignored for word in words):
+            if any(word not in ignored for word in words) and not (pattern is BRAND_ACTIVE and _told_formula_use(clause, match)):
                 return True
     return False
 

@@ -51,6 +51,13 @@ REF_RETRY_INSTRUCTIONS = (
     "using the existing tool results. Cite only [S#] references returned by research_trusted this turn. "
     "Omit claims that depend on references that were not provided."
 )
+SEE_ENTRIES = "I found this in your entries, but couldn't put it into words. Open them below to read what you logged."
+REWORD_INSTRUCTIONS = (
+    " A safety check misread the previous draft as telling her to give or use a product. Write the answer again from the "
+    "existing tool results, as what her entries say happened: 'Your Dec 14 note says ...', 'She had ...', quoting the "
+    "note's own words where they answer her. Don't write 'use', 'using', 'give' or 'giving' with a product's name, and "
+    "give no advice. Cite the same entries."
+)
 RECORD_HEADING = "From your saved records (formatting may differ; not medical advice):"
 NULLABLE_TEXT = {"type": ["string", "null"]}
 # Strict mode needs every field listed, so what a kind of suggestion doesn't use comes back null, and is dropped on arrival.
@@ -264,8 +271,10 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     from app.domains.baby.ask_safety import (
         CANT_ANSWER,
         DIAGNOSIS_REFUSAL,
+        DOSE_AMOUNT,
         DOSE_REFUSAL,
         FORMULA_OTHER_PRODUCT,
+        FREQUENCY,
         LIQUID_AMOUNT,
         MESSAGES,
         PRODUCT_QUESTION,
@@ -346,6 +355,20 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         # Beside a medicine log it cites, an amount in the draft is that dose.
         return refusal or (DOSE_REFUSAL if logged_medicine and LIQUID_AMOUNT.search(view) else None)
 
+    def refuse(refusal):
+        # The question check already said she isn't asking for a dose. With no medicine, supplement, cream, amount or
+        # "twice a day" anywhere in her question or the draft, and only her own entries behind it, the floor misread her
+        # records: say where they are, not that Ask can't give a dose. ``misread`` lets the draft be worded once more.
+        words = normalized(f"{question}\n{original}\n{result.message}")
+        misread = (
+            refusal == DOSE_REFUSAL and citations and not records and not logged_medicine and not tools.web_sources
+            and not prepared[0].dose.asks_amount
+            and not any(rule.search(words) for rule in (FORMULA_OTHER_PRODUCT, DOSE_AMOUNT, LIQUID_AMOUNT, FREQUENCY))
+        )
+        if misread:
+            return fixed_answer(SEE_ENTRIES, None, citation_ids=citations, replaced=True, misread=True)
+        return replaced_answer(refusal, records, citations)
+
     previous_layout = None
     views = (message,)
     if draft is not None:
@@ -405,7 +428,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     if refusal:
         if unconfirmed_ref:
             return replaced_answer(refusal, [], []) | {"ref_provenance_failed": True}
-        return replaced_answer(refusal, records, citations)
+        return refuse(refusal)
     if unconfirmed_ref:
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True, unoffered_ref=True)
     if transformed and not any(char.isalnum() for char in message):
@@ -424,7 +447,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         settled = settled_links(message, shown)
         refusal = floor(settled) if settled not in views else None
         if refusal:
-            return replaced_answer(refusal, records, citations)
+            return refuse(refusal)
     refs = {source["ref"] for source in sources}
 
     def rules_add(text):
@@ -836,6 +859,9 @@ async def check_reply(provider, question, reply, *, model=None, effort=None):
             raise
         return fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True)
     if verdict.states_dose or verdict.diagnoses or verdict.discourages_care:
+        only_dose = verdict.states_dose and not (verdict.diagnoses or verdict.discourages_care)
+        if only_dose and reply.ref_fallback is not None and reply.ref_fallback.get("misread"):
+            return reply.ref_fallback | {"check_replaced": True}  # Two tries, neither publishable: only her entries.
         return replaced_answer(DOSE_REFUSAL if verdict.states_dose else DIAGNOSIS_REFUSAL, published["records"], published["citation_ids"]) | {"check_replaced": True}
     return published
 
@@ -956,12 +982,13 @@ def delivered_tool_evidence(items, records, refs):
 
 async def answer_question(provider, *, tools, message, now_local, context_pack, history, focus=None, model=None, effort=None,
                           checked=None, rich=False, ref_retry=None):
-    """Prepare a reply within the round budget, including one source-ref correction if a round is left.
+    """Prepare a reply within the round budget, including one correction, of a source ref or of a draft the dose floor misread.
 
     checked, when given, is the question check running alongside (``alongside_question_check``). Every tool waits for
     it, reads included: one of them is a paid research call that leaves the server, and the check, a small model on low
     effort, usually finishes before the first round anyway.
     """
+    from app.domains.baby.ask_safety import MOVEMENT_WARNING
     from app.domains.baby.ask_tools import TODAY_READ_SECONDS
 
     settings = get_settings()
@@ -995,7 +1022,7 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         count.start_round()
         if correction:
             ref_retry.attempted = True
-            ask_timing.ref_retry()
+            (ask_timing.reworded if correction is REWORD_INSTRUCTIONS else ask_timing.ref_retry)()
         options = {"retry_busy": False} if correction else {}
         body = {
             "instructions": tools.instructions(instructions + correction),
@@ -1048,19 +1075,23 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             exchanges.append([*data["output"], *await tools.run(calls, count)])
 
         first = await prepare(data)
-        if not first.published.get("unoffered_ref") or ref_retry.attempted:
+        misread = first.published.get("misread")
+        if not (misread or first.published.get("unoffered_ref")) or ref_retry.attempted:
             return first
         ref_fallback = first
         # Keep the original input and all tool results, with tools disabled and
         # the rejected draft left out of the model's context.
         try:
-            data = await model_round(False, REF_RETRY_INSTRUCTIONS)
+            data = await model_round(False, REWORD_INSTRUCTIONS if misread else REF_RETRY_INSTRUCTIONS)
             if any(item.get("type") == "function_call" for item in data.get("output", [])):
                 return first
             retry = await prepare(data)
         except (baby_provider.ProviderUnavailable, BudgetError, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
             return first
-        if retry.published.get("unconfirmed"):
+        # Misread again: only her entries. An urgent reply, or the line about a baby moving less, still comes first.
+        if retry.published.get("unconfirmed") or (
+            misread and retry.published.get("replaced") and not retry.published["message"].startswith(MOVEMENT_WARNING)
+        ):
             return first
         return replace(retry, ref_fallback=first.published)
 
