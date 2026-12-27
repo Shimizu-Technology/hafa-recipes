@@ -1065,6 +1065,9 @@ async def test_answer_chat_excludes_untrusted_history_in_both_ask_v1_and_v2_with
     async def fake_none(*args, **kwargs):
         return None
 
+    async def fake_check_reply(provider, question, draft, **kwargs):
+        return draft.published
+
     monkeypatch.setattr(ask_gate, "health_release_allowed", lambda uid: True)
     monkeypatch.setattr(ask_gate, "ask_v2_allowed", lambda profile, uid: True)
     monkeypatch.setattr(chat, "ask_v2_allowed", lambda profile, uid: True)
@@ -1086,7 +1089,7 @@ async def test_answer_chat_excludes_untrusted_history_in_both_ask_v1_and_v2_with
     monkeypatch.setattr(ask_v2, "checked_old_answer_reply", fake_none)
     monkeypatch.setattr(ask_v2, "urgent_reply", fake_none)
     monkeypatch.setattr(ask_v2, "answer_question", fake_v2_answer)
-    monkeypatch.setattr(ask_v2, "check_reply", fake_none)
+    monkeypatch.setattr(ask_v2, "check_reply", fake_check_reply)
 
     db = FakeDB()
     req_id = uuid4()

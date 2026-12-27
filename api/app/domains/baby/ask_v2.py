@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 MAX_OUTPUT_TOKENS = 2_400
 MAX_QUOTES, QUOTE_CHARS = 3, 2000
+MAX_CHECKED_RECORDS = 12
 COULD_NOT_CONFIRM_RECORD = "I couldn't confirm that from your records."
 COULD_NOT_CONFIRM_SOURCE = "I couldn't confirm that from trusted sources."
 REF_RETRY_INSTRUCTIONS = (
@@ -783,8 +784,9 @@ class DraftReply:
     result: AnswerOutput
     published: dict
     check_text: str | None = None
-    cites_records: bool = False  # An entry of her own the app really read, not a saved post.
+    cited_records: tuple = ()  # What her own cited entries about a medicine say, for the harm check.
     ref_fallback: dict | None = None
+    first_tier: str | None = None  # The sign read by a draft this one replaced over a citation.
     # Words this answer again from the same tool results, given what the harm check stopped, or None if it can't.
     revise: Callable[[str, Callable], Awaitable["DraftReply | None"]] | None = None
 
@@ -815,8 +817,26 @@ def prepare_reply(question, result, tools, *, child_names=None, rich=False, revi
     if body := notes.get("body"):
         # What she will read, the app's lines included, and the model's words as written if any were left out.
         draft = body if body.split() == draft.split() else f"{body}\n\n{draft}"
-    cites = any(tools.citable[identifier].get("kind") not in NOT_HER_WORDS for identifier in published["citation_ids"])
-    return DraftReply(result, published, "\n".join([draft, *strings_in(result.proposal or {})]), cites)
+    return DraftReply(result, published, "\n".join([draft, *strings_in(result.proposal or {})]), cited_texts(published, tools))
+
+
+def cited_texts(published, tools):
+    """The entries of her own this cites that are about a medicine, so an amount she saved can be told from one made up.
+
+    Nothing else from her records goes to the harm check, and a saved post isn't her own entry.
+    """
+    from app.domains.baby.ask_safety import about_medicine
+
+    found = []
+    for identifier in dict.fromkeys(published["citation_ids"]):
+        item = tools.citable[identifier]
+        if item.get("kind") in NOT_HER_WORDS:
+            continue
+        said = [tools.logged.get(identifier), item.get("title"), item.get("excerpt"), tools.notes.get(identifier)]
+        text = "\n".join(dict.fromkeys(part[:QUOTE_CHARS] for part in said if part))
+        if identifier in tools.logged or about_medicine(text):
+            found.append(text)
+    return tuple(found[:MAX_CHECKED_RECORDS])
 
 
 async def check_reply(provider, question, reply, *, calls=None, model=None, effort=None):
@@ -879,13 +899,13 @@ async def harm_checked(provider, question, reply, calls, *, model=None, effort=N
     )
 
     published = reply.published
-    if reply.check_text is None:
-        return published, reply.result.safety
 
     async def check(draft):
-        if draft.result.safety in ANSWERED_TIERS:
-            calls.append(draft.result.safety)
-        return await check_harm(provider, question, draft.check_text, cites_records=draft.cites_records, model=model, effort=effort)
+        """The verdict, or None for a draft with nothing to check."""
+        calls.extend(tier for tier in (draft.first_tier, draft.result.safety) if tier in ANSWERED_TIERS)
+        if draft.check_text is None:
+            return None
+        return await check_harm(provider, question, draft.check_text, cited_records=draft.cited_records, model=model, effort=effort)
 
     try:
         verdict = await check(reply)
@@ -898,6 +918,8 @@ async def harm_checked(provider, question, reply, calls, *, model=None, effort=N
         if calls or about_medicine(f"{question}\n{reply.check_text}"):
             return fixed_answer(CHECK_FAILED, None, check_failed=True), None
         return published, None
+    if verdict is None:
+        return published, reply.result.safety
     if not verdict.flagged:
         return published, None
     reason = next(name for name in REWRITE_INSTRUCTIONS if getattr(verdict, name))
@@ -1113,7 +1135,7 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
                 draft = await prepare(data)
                 if draft.published.get("fixed_tier"):
                     return draft  # It read an emergency this time: the app's own words for that.
-                if draft.check_text is None or (await check(draft)).flagged:
+                if (verdict := await check(draft)) is None or verdict.flagged:
                     return None
         except (baby_provider.ProviderUnavailable, BudgetError, CheckFailed, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
             return None
@@ -1151,7 +1173,7 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         # A second draft refused for anything else keeps that refusal, as a first one would.
         if retry.published.get("unconfirmed"):
             return first
-        return replace(retry, ref_fallback=first.published)
+        return replace(retry, ref_fallback=first.published, first_tier=first.result.safety)
 
     try:
         seconds = LONG_QUESTION_SECONDS if len(message) > ASK_SHORT_QUESTION_CHARS else QUESTION_SECONDS

@@ -1415,7 +1415,8 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
         **({"focus_date": focus_day} if focus_day else {}),
         "status": "processing",
         "attempts": prior.content.get("attempts", 0) + 1,
-        "lease_until": (now() + timedelta(minutes=5 if long else 3)).isoformat(),
+        # If this run dies, a retry can't wait minutes to say "call now".
+        "lease_until": (now() + (timedelta(seconds=2 * CALL_FIRST_SECONDS) if urgent else timedelta(minutes=5 if long else 3))).isoformat(),
     }
     await touch(prior, access.target)
     answer_lease = prior.content["lease_until"]

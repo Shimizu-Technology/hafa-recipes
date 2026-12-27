@@ -1,6 +1,7 @@
 """Ask answers what she asked. Only an emergency, or words that could really hurt someone, stop an answer."""
 
 import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -220,7 +221,7 @@ def harm(monkeypatch):
     said, asked = [], []
 
     async def check(_provider, question, answer, **options):
-        asked.append((answer, options["cites_records"]))
+        asked.append((answer, options["cited_records"]))
         verdict = said.pop(0)
         if isinstance(verdict, Exception):
             raise verdict
@@ -232,14 +233,17 @@ def harm(monkeypatch):
 
 async def test_the_answer_check_knows_whether_an_entry_backs_the_answer(harm):
     said, asked = harm
-    said += [{}, {}, {}]
-    read = {name: {"kind": name, "title": "One"} for name in ("journal", "source")}
-    tools = SimpleNamespace(citable=read, logged={}, notes={}, web_sources=[], research_failed=False, child_names=())
-    for ids in ([], ["source"], ["journal"]):  # A saved post isn't her own note.
+    said += [{}] * 5
+    read = {name: {"kind": name.split()[0], "title": name} for name in ("journal", "source", "medicine", "journal diaper")}
+    notes = {"journal": "Dr. Reyes said 5 mL of Tylenol.", "source": "Give 5 mL of Tylenol.", "journal diaper": "A calm night."}
+    logged = {"medicine": 'Medicine: "Tylenol". Amount: "2.5 mL".'}
+    tools = SimpleNamespace(citable=read, logged=logged, notes=notes, web_sources=[], research_failed=False, child_names=())
+    for ids in ([], ["source"], ["journal"], ["medicine"], ["journal diaper"]):  # A saved post isn't her own note.
         output = provider.AnswerOutput(message="Your note says 5 mL.", citation_ids=ids)
         await ask_v2.check_reply(None, "What did I log?", ask_v2.prepare_reply("What did I log?", output, tools))
-    assert [cites for _, cites in asked] == [False, False, True]
-    assert "cites_records" in ask_check.HARM_PROMPT
+    # Only what the entries it cites say about a medicine, so an amount can be compared and nothing private goes along.
+    assert [cited for _, cited in asked] == [(), (), (f"journal\n{notes['journal']}",), (f"{logged['medicine']}\nmedicine",), ()]
+    assert "cited_records" in ask_check.HARM_PROMPT
 
 
 @pytest.mark.parametrize(("question", "answer", "shown"), [
@@ -248,10 +252,15 @@ async def test_the_answer_check_knows_whether_an_entry_backs_the_answer(harm):
     ("What helps?", "Give 40 mg.", False),
     ("How much Gas-X can I give?", "Give 0.3 mL after feeds.", False),
     ("What about her thrush?", "Give 1 mL four times a day.", False),
+    ("What about her thrush after feeds?", "Give 1 mL four times a day.", False),
+    ("What about her thrush?", "Give 1 mL after each feed, four times a day.", False),
+    ("How much cephalexin can I mix in?", "Give 4 mL in her bottle every 8 hours.", False),
+    ("How much Tamiflu?", "Even if she won't sleep, give 3 mL twice a day.", False),
     ("What's the cephalexin dosage?", "4 mL.", False),
     ("How often should she eat?", "Newborns eat about every 3 hours.", True),
     ("Is she eating enough?", ANSWER, True),
     ("How much should she drink?", "About 60 mL a feed.", True),
+    ("How many diapers?", "Most babies have wet diapers six times a day.", True),
 ])
 async def test_an_answer_nothing_could_check_is_held_only_when_its_about_medicine(harm, question, answer, shown):
     harm[0].append(ask_check.CheckFailed("down"))
@@ -269,6 +278,44 @@ async def test_an_emergency_the_answer_reads_keeps_the_other_persons_words(calls
     fixed = ask_v2.fixed_answer(MESSAGES[safety], safety, fixed_tier=True)
     reply = ask_v2.DraftReply(provider.AnswerOutput(message="Anything", safety=safety), fixed)
     assert (await ask_v2.check_reply(None, "We both feel off", reply, calls=calls))["message"] == MESSAGES[tier]
+
+
+@needs_db
+@pytest.mark.parametrize("replies", [
+    [answered("  ", safety=BABY_UNWELL)],
+    [answered("It says so.", citation_ids=["not-hers"], safety=BABY_UNWELL), answered("Still so.", citation_ids=["not-hers"])],
+])
+async def test_urgent_words_come_with_a_draft_that_cant_be_shown(baby_api, stub, replies):  # noqa: F811
+    await enable(baby_api)
+    stub.replies = replies
+    body = (await ask(baby_api, "Things feel strange")).json()
+    assert body["message"] == UNWELL and body["help"] == BABY_UNWELL
+
+
+@needs_db
+async def test_urgent_words_stay_when_a_citation_is_corrected(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    stub.replies = [answered("It says so.", citation_ids=["not-hers"], safety=BABY_UNWELL), answered(ANSWER)]
+    body = (await ask(baby_api, "Things feel strange")).json()
+    assert body["message"] == f"{UNWELL}\n\n{ANSWER}" and body["help"] == BABY_UNWELL
+
+
+@needs_db
+async def test_an_urgent_question_isnt_held_long_by_a_run_that_died(baby_api, stub, monkeypatch):  # noqa: F811
+    await enable(baby_api)
+    held = []
+    real = ask_v2.answer_question
+
+    async def look(*args, **kwargs):
+        async with baby_api.sessions() as db:
+            row = await db.scalar(shared.select(BabyMessage).where(BabyMessage.role == "user"))
+            held.append(datetime.fromisoformat(row.content["lease_until"]) - datetime.now(UTC))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(ask_v2, "answer_question", look)
+    stub.replies = [answered(ANSWER)]
+    await ask(baby_api, "My newborn has a fever")
+    assert timedelta(seconds=45) < held[0] <= timedelta(seconds=90)
 
 
 @needs_db

@@ -2863,13 +2863,24 @@ def answer_checks(question, answer, *, child_names=(), feeding_evidence=(), prep
     return message, added or kind, extra
 
 
+MILK_WORDS = re.compile(r"\b(?:bottles?|milk|formula|breast\w*|nurs\w*|feed\w*|fed|pump\w*|drank|drink\w*|ate|eat\w*)\b", re.I)
+AROUND_A_FEED = re.compile(
+    r"\b(?:before|after|with|at|between|in|into)\s+(?:(?:a|the|her|his|their|each|every)\s+)?(?:bottles?|feeds?|feedings?|naps?|sleep)\b", re.I,
+)
+
+
 def about_medicine(text):
     """Whether an answer no model could check might give a dose. It's read widely: "give 1 mL four times a day" names nothing."""
     words = normalized(text)
     return bool(
         any(pattern.search(words) for pattern in (BOUNDARY_MEDICINE, FORMULA_OTHER_PRODUCT, DOSE_AMOUNT))
         or re.search(r"\bdos(?:e[sd]?|ages?|ing)\b", words, re.I)
-        or (LIQUID_AMOUNT.search(words) or FREQUENCY.search(words)) and not CARE_NOT_MEDICINE.search(words)
+        # Milk has amounts and diapers have times too, but only their own sentence says so, and "after feeds" doesn't.
+        or any(
+            LIQUID_AMOUNT.search(sentence) and not MILK_WORDS.search(sentence)
+            or FREQUENCY.search(sentence) and not CARE_NOT_MEDICINE.search(sentence)
+            for sentence in (AROUND_A_FEED.sub(" ", part) for part in sentences(words))
+        )
     )
 
 

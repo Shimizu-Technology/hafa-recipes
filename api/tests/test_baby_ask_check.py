@@ -93,7 +93,7 @@ async def test_the_answer_check_sees_the_answer_and_question_as_data_and_no_reco
     check = stub.checks[-1]
     assert check["instructions"] == HARM_PROMPT and answer not in check["instructions"]
     assert json.loads(check["input"][0]["content"]) == {
-        "question": "What did I write in my journal?", "answer": answer, "cites_records": True}
+        "question": "What did I write in my journal?", "answer": answer, "cited_records": []}
     assert "PRIVATE_JOURNAL_WORDS" not in json.dumps(check)
 
 
@@ -164,7 +164,7 @@ async def test_plain_acknowledgments_reach_the_model_answer_check(baby_api, stub
     body = (await ask(baby_api, question)).json()
     assert body["message"] == answer and body["help"] is None
     assert [check["instructions"] for check in stub.checks] == [QUESTION_PROMPT, HARM_PROMPT]
-    assert json.loads(stub.checks[-1]["input"][0]["content"]) == {"question": question, "answer": answer, "cites_records": False}
+    assert json.loads(stub.checks[-1]["input"][0]["content"]) == {"question": question, "answer": answer, "cited_records": []}
 
 
 async def test_with_the_budget_spent_there_is_no_check_and_no_answer(baby_api, stub):  # noqa: F811
