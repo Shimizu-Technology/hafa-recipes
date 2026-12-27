@@ -18,6 +18,14 @@ export function answeredCalmly(messages: readonly { role: string; help?: unknown
 
 export const CANT_ANSWER_LINE = "If this might be urgent, open Help or call 911.";
 
+/**
+ * An answer that only says Ask couldn't tell: Open Help follows it. Any other reply that needs Help, poisoning included
+ * (the API sends it as "cant_answer" too, without this line), keeps Open Help first.
+ */
+export function onlyCantTell(message: { help?: unknown; content: string }) {
+  return message.help === "cant_answer" && message.content.includes(CANT_ANSWER_LINE);
+}
+
 /** Only a real web link is ever handed to the phone to open. */
 export function openableUrl(url: string) {
   return /^https?:\/\/[^\s\\\x00-\x1f\x7f]+$/i.test(url);
