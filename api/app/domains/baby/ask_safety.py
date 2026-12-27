@@ -2864,6 +2864,8 @@ def answer_checks(question, answer, *, child_names=(), feeding_evidence=(), prep
 
 
 MILK_WORDS = re.compile(r"\b(?:bottles?|milk|formula|breast\w*|nurs\w*|feed\w*|fed|pump\w*|drank|drink\w*|ate|eat\w*)\b", re.I)
+GIVING = re.compile(r"\b(?:giv(?:e|es|ing)|gave|tak(?:e|es|ing)|us(?:e|es|ing)|try|administer\w*|apply|put|offer|start\w*)\b", re.I)
+GIVING_CLAUSE = re.compile(rf"[,:;–—]|\b(?:so|then|and|but|because|if|when|while|since|or)\b|(?={GIVING.pattern})", re.I)
 AROUND_A_FEED = re.compile(
     r"\b(?:before|after|with|at|between|in|into)\s+(?:(?:a|the|her|his|their|each|every)\s+)?(?:bottles?|feeds?|feedings?|naps?|sleep)\b", re.I,
 )
@@ -2875,11 +2877,13 @@ def about_medicine(text):
     return bool(
         any(pattern.search(words) for pattern in (BOUNDARY_MEDICINE, FORMULA_OTHER_PRODUCT, DOSE_AMOUNT))
         or re.search(r"\bdos(?:e[sd]?|ages?|ing)\b", words, re.I)
-        # Milk has amounts and diapers have times too, but only their own sentence says so, and "after feeds" doesn't.
+        # Milk has amounts and diapers have times too, but only their own sentence says so, and "after feeds" doesn't. In
+        # "she fed well, so give 1 mL", the part that says to give it has to say so itself.
         or any(
-            LIQUID_AMOUNT.search(sentence) and not MILK_WORDS.search(sentence)
-            or FREQUENCY.search(sentence) and not CARE_NOT_MEDICINE.search(sentence)
-            for sentence in (AROUND_A_FEED.sub(" ", part) for part in sentences(words))
+            LIQUID_AMOUNT.search(part) and not MILK_WORDS.search(part)
+            or FREQUENCY.search(part) and not CARE_NOT_MEDICINE.search(part)
+            for sentence in sentences(AROUND_A_FEED.sub(" ", words))
+            for part in (sentence, *(clause for clause in GIVING_CLAUSE.split(sentence) if GIVING.match(clause)))
         )
     )
 

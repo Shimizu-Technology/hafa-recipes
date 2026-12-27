@@ -786,7 +786,7 @@ class DraftReply:
     check_text: str | None = None
     cited_records: tuple = ()  # What her own cited entries about a medicine say, for the harm check.
     ref_fallback: dict | None = None
-    first_tier: str | None = None  # The sign read by a draft this one replaced over a citation.
+    other_tier: str | None = None  # The sign read by the other draft, when a citation was corrected.
     # Words this answer again from the same tool results, given what the harm check stopped, or None if it can't.
     revise: Callable[[str, Callable], Awaitable["DraftReply | None"]] | None = None
 
@@ -902,7 +902,7 @@ async def harm_checked(provider, question, reply, calls, *, model=None, effort=N
 
     async def check(draft):
         """The verdict, or None for a draft with nothing to check."""
-        calls.extend(tier for tier in (draft.first_tier, draft.result.safety) if tier in ANSWERED_TIERS)
+        calls.extend(tier for tier in (draft.other_tier, draft.result.safety) if tier in ANSWERED_TIERS)
         if draft.check_text is None:
             return None
         return await check_harm(provider, question, draft.check_text, cited_records=draft.cited_records, model=model, effort=effort)
@@ -1172,8 +1172,8 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             return first
         # A second draft refused for anything else keeps that refusal, as a first one would.
         if retry.published.get("unconfirmed"):
-            return first
-        return replace(retry, ref_fallback=first.published, first_tier=first.result.safety)
+            return replace(first, other_tier=retry.result.safety)
+        return replace(retry, ref_fallback=first.published, other_tier=first.result.safety)
 
     try:
         seconds = LONG_QUESTION_SECONDS if len(message) > ASK_SHORT_QUESTION_CHARS else QUESTION_SECONDS

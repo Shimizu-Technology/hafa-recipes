@@ -254,6 +254,9 @@ async def test_the_answer_check_knows_whether_an_entry_backs_the_answer(harm):
     ("What about her thrush?", "Give 1 mL four times a day.", False),
     ("What about her thrush after feeds?", "Give 1 mL four times a day.", False),
     ("What about her thrush?", "Give 1 mL after each feed, four times a day.", False),
+    ("What about her thrush?", "She fed well, so give 1 mL four times a day.", False),
+    ("What about her thrush?", "Since she ate give 1 mL and call if it stays.", False),
+    ("How much should she have?", "Give 60 to 90 mL of milk, and feed her every 3 hours.", True),
     ("How much cephalexin can I mix in?", "Give 4 mL in her bottle every 8 hours.", False),
     ("How much Tamiflu?", "Even if she won't sleep, give 3 mL twice a day.", False),
     ("What's the cephalexin dosage?", "4 mL.", False),
@@ -284,6 +287,7 @@ async def test_an_emergency_the_answer_reads_keeps_the_other_persons_words(calls
 @pytest.mark.parametrize("replies", [
     [answered("  ", safety=BABY_UNWELL)],
     [answered("It says so.", citation_ids=["not-hers"], safety=BABY_UNWELL), answered("Still so.", citation_ids=["not-hers"])],
+    [answered("It says so.", citation_ids=["not-hers"]), answered("Still so.", citation_ids=["not-hers"], safety=BABY_UNWELL)],
 ])
 async def test_urgent_words_come_with_a_draft_that_cant_be_shown(baby_api, stub, replies):  # noqa: F811
     await enable(baby_api)
