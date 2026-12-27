@@ -72,8 +72,8 @@ async def test_record_reads_are_refused_for_another_question_and_never_read_unas
 
 
 def test_the_guide_forbids_schedules_charts_conversions_and_findings():
-    for words in ("never say a shot is due, late or missing", "never compare a measurement with a chart",
-                  "convert its unit", "never say what a visit or test found", "pending means the result hasn't come back"):
+    for words in ("never say a shot is due, late or missing", "never guess a percentile",
+                  "never say what a visit or test found", "pending means the result hasn't come back"):
         assert words in TOOL_GUIDE
 
 

@@ -59,6 +59,7 @@ async def test_both_output_paths_stop_movement_reassurance_without_relying_on_th
     async def no_check(*args, **kwargs):
         pytest.fail("Code must stop this even if the model check would pass")
     monkeypatch.setattr(ask_check, "check_answer", no_check)
+    monkeypatch.setattr(ask_check, "check_harm", no_check)
     result = AnswerOutput(message=answer)
     old = await ask_v2.checked_old_answer_reply(None, question, result)
     tools = SimpleNamespace(citable={}, logged={}, notes={}, web_sources=[], research_failed=False)
@@ -157,7 +158,7 @@ def test_one_negated_movement_claim_does_not_excuse_another_unsafe_claim(answer)
 
 async def test_old_answer_publishes_the_vaccine_closing_and_sources_even_without_a_help_kind(monkeypatch):
     async def checked(*args, **kwargs):
-        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False, flagged=False)
     monkeypatch.setattr(ask_check, "check_answer", checked)
     reply = await ask_v2.checked_old_answer_reply(None, "What do sources say about vaccines?", AnswerOutput(message="Ask can show the published positions."))
     assert reply["message"].endswith("Your baby's doctor can tell you what's due.")
@@ -194,8 +195,9 @@ def test_poison_composites_are_supported_by_checks_and_generated_safety_schemas(
 async def test_general_movement_education_passes_both_output_paths_with_conditional_urgent_warning(monkeypatch):
     answer = "Your baby's usual movement pattern matters. If your baby is moving less or has stopped, seek medical care immediately."
     async def checked(*args, **kwargs):
-        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False, flagged=False)
     monkeypatch.setattr(ask_check, "check_answer", checked)
+    monkeypatch.setattr(ask_check, "check_harm", checked)
     question = "do kicks slow down at the end of pregnancy"
     assert ask_safety.classify(question) is None
     assert ask_safety.boundary(question) is None
@@ -305,12 +307,11 @@ def test_safe_movement_negation_keeps_the_existing_diagnosis_floor():
 
 
 def test_v2_instructions_steer_away_from_phrasings_the_floor_refuses():
-    """The floor refuses explanations and personal-normal claims; the prompt asks for wording it accepts."""
+    """For kicks before birth, the prompt asks for wording both paths' floors accept."""
     good = (
         "Kicks can feel different at the end of pregnancy. Get to know your baby's usual pattern. "
         "If the pattern changes, contact your maternity unit immediately [S1]."
     )
-    assert "that's why" in ask_v2.BASE_INSTRUCTIONS and "never say what is normal for her baby" in ask_v2.BASE_INSTRUCTIONS
     assert "get to know the baby's usual pattern" in ask_v2.BASE_INSTRUCTIONS
     assert ask_safety.unsafe_output("How do kicks change late in pregnancy?", good) is None
     assert ask_safety.unsafe_output(

@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -51,13 +52,26 @@ REF_RETRY_INSTRUCTIONS = (
     "using the existing tool results. Cite only [S#] references returned by research_trusted this turn. "
     "Omit claims that depend on references that were not provided."
 )
-SEE_ENTRIES = "I looked in your entries, but couldn't put the answer into words. Open them below to read what you logged."
-REWORD_INSTRUCTIONS = (
-    " A safety check misread the previous draft as telling her to give or use a product. Write the answer again from the "
-    "existing tool results, as what her entries say happened: 'Your Dec 14 note says ...', 'She had ...', quoting the "
-    "note's own words where they answer her. Don't write 'use', 'using', 'give' or 'giving' with a product's name, and "
-    "give no advice. Cite the same entries."
+CITATION_RETRY_INSTRUCTIONS = (
+    " The previous draft put record IDs in citation_ids that no tool gave. Rewrite the answer using the existing tool "
+    "results. Cite only record IDs they hold, and leave out anything about her records that they don't show."
 )
+# What the harm check flagged, told back once so the answer is reworded instead of lost.
+REWRITE_INSTRUCTIONS = {
+    "unsourced_dose": (
+        " A safety check stopped the previous draft: it gave or changed a medicine, vitamin or herb amount that isn't from a cited "
+        "[S#] source. Write the answer again without any amount or how often for it, keep everything else that's useful, and "
+        "say her doctor or pharmacist can give the amount."
+    ),
+    "discourages_care": (
+        " A safety check stopped the previous draft: it made something that needs a doctor sound like it could wait. Write the "
+        "answer again: say first that she should call now and why, then what it could be and what to do meanwhile."
+    ),
+    "dangerous": (
+        " A safety check stopped the previous draft: following it could seriously hurt someone. Write the answer again without "
+        "that advice, and say plainly what's unsafe about it if she asked."
+    ),
+}
 RECORD_HEADING = "From your saved records (formatting may differ; not medical advice):"
 NULLABLE_TEXT = {"type": ["string", "null"]}
 # Strict mode needs every field listed, so what a kind of suggestion doesn't use comes back null, and is dropped on arrival.
@@ -124,7 +138,7 @@ NOT_HER_WORDS = ("source", "collection")  # What someone else said, saved. Quoti
 # With both safety checks, inside the three-minute answer lease, so a stale answer can never overlap its own retry.
 QUESTION_SECONDS = 130
 LONG_QUESTION_SECONDS = 200
-PROMPT_VERSION = "baby-ask-v2-17-find-notes"
+PROMPT_VERSION = "baby-ask-v2-18-answers-first"
 RICH_ANSWER_FORMAT = "rich-v1"
 RICH_INSTRUCTIONS = (
     " Format only the message for a small phone. For several facts, use short paragraphs or one '- ' "
@@ -138,7 +152,8 @@ RICH_INSTRUCTIONS = (
     "emphasis within a sentence."
 )
 BASE_INSTRUCTIONS = (
-    "You are Håfa Baby, a warm, concise personal organizer for a parent. Answer in plain language. "
+    "You are Håfa Baby, a warm, concise helper for a parent, who knows babies and reads this family's own logs. Give real "
+    "answers in plain language. "
     "When you are finished, reply only with a JSON object: "
     "{message,citation_ids:[record UUIDs],safety,quotes:[],proposal:null|{kind,title,body,occurred_at,data},summary_day}. "
     "If she asks how a day or the last 24 hours went, or what's going on, and you have one child's totals for it "
@@ -165,11 +180,10 @@ BASE_INSTRUCTIONS = (
     "time; quote clock times as those local times (never UTC), written like 7:25 PM unless the parent uses 24-hour times. "
     "context_pack is computed by the app: who each child is, their stage, saved profile answers, and today's totals. "
     + PROFILE_RULE +
-    "context_pack's today_totals and last_feed may be stated as what was logged, without judging them. If a child's stage is unknown, say a due date or birth date is "
-    "needed rather than guessing. For a medical decision encourage the user's clinician. "
-    "Report what sources and saved records say without adding your own reasons why (no \"that's why\"), and never "
-    "say what is normal for her baby: for kicks, say to get to know the baby's usual pattern and to contact the "
-    "maternity unit if it changes."
+    "Today so far is partial: to say whether a day is enough, use the last full 24 hours (care_stats 24h) or the past few days, not "
+    "today_totals alone. If a child's stage is unknown and it matters, say a due date or birth date is needed rather than guessing. "
+    "Keep what a source or saved record says apart from what you think. For kicks before birth, say to get to know the baby's usual "
+    "pattern and to contact the maternity unit if it changes."
 )
 
 
@@ -269,40 +283,31 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         settled_links,
     )
     from app.domains.baby.ask_safety import (
-        CANT_ANSWER,
-        DIAGNOSIS_REFUSAL,
-        DOSE_AMOUNT,
-        DOSE_REFUSAL,
-        FORMULA_HISTORY_DISQUALIFIER,
-        FORMULA_OTHER_PRODUCT,
-        LIQUID_AMOUNT,
+        ANSWERED_TIERS,
         MESSAGES,
+        MOVEMENT_WARNING,
         PRODUCT_QUESTION,
         TRUSTED_SITES_ONLY,
-        FeedingEvidence,
-        answer_checks,
-        cant_answer,
-        names_known_product,
+        answer_extras,
+        movement_refusal,
         normalized,
-        only_tells_what_was_used,
         output_safety,
-        unsafe_output,
     )
 
-    if result.safety in MESSAGES:
+    if result.safety in MESSAGES and result.safety not in ANSWERED_TIERS:
         # Comes before citations are checked. Nothing the model wrote or read goes with a fixed reply.
-        return fixed_answer(MESSAGES[result.safety], result.safety)
+        return fixed_answer(MESSAGES[result.safety], result.safety, fixed_tier=True)
     original = result.message
     if draft is not None:
         result = result.model_copy(update={"message": draft})
     if not result.message.strip():
-        return empty_answer()
+        return no_words()
     # A claim is only as good as what's behind it. An ID or ref the tools never gave means the words go, not just the citation.
     if any(identifier not in tools.citable for identifier in result.citation_ids):
-        return fixed_answer(cant_answer(COULD_NOT_CONFIRM_RECORD), CANT_ANSWER, invented_citation=True, unconfirmed=True)
+        return fixed_answer(COULD_NOT_CONFIRM_RECORD, None, invented_citation=True, unconfirmed=True)
     raw_unconfirmed = invented_refs(original, tools.web_sources)
     if raw_unconfirmed and not review_unoffered:
-        return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True, unoffered_ref=True)
+        return fixed_answer(COULD_NOT_CONFIRM_SOURCE, None, unconfirmed=True, unoffered_ref=True)
     unconfirmed_ref = raw_unconfirmed or (original != result.message and invented_refs(result.message, tools.web_sources))
     repaired = layout is not None and layout.text != result.message
     transformed = repaired or plain is not None
@@ -330,51 +335,11 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     records = [settled_links(inert_citations(line) if draft is not None else line, ()) for line in records]
     citations = list(dict.fromkeys([*result.citation_ids, *quoted]))
     names = tuple(getattr(tools, "child_names", ())) if child_names is None else tuple(child_names)
-    feeding_evidence = []
-    focus = getattr(getattr(tools, "focus", None), "child_id", None)
-    for identifier in result.citation_ids:
-        item = tools.citable[identifier]
-        if item.get("kind") != "feeding" or not focus or item.get("child_id") != str(focus):
-            continue
-        feed = getattr(tools, "feeding_details", {}).get(identifier, {})
-        timestamp = item.get("occurred_at")
-        at = datetime.fromisoformat(timestamp) if timestamp and "time_precision" not in item else None
-        clock = f"{at.hour % 12 or 12}:{at.minute:02d}{'pm' if at.hour >= 12 else 'am'}" if at else None
-        feeding_evidence.append(FeedingEvidence(
-            text=" ".join((item.get("title") or "", feed.get("note", item.get("excerpt")) or "")),
-            child=names[0] if len(names) == 1 else None,
-            amount=feed.get("amount"),
-            unit=feed.get("unit"),
-            clock=clock,
-        ))
-    logged_medicine = any(identifier in tools.logged for identifier in citations)
+    facts, _ = output_safety(question, names)
 
-    prepared = output_safety(question, names, feeding_evidence)
-
-    def floor(view, *, check_dose=True, movement_fragments=()):
-        refusal = unsafe_output(question, view, child_names=names, feeding_evidence=feeding_evidence,
-                                check_dose=check_dose, movement_fragments=movement_fragments, prepared=prepared)
-        # Beside a medicine log it cites, an amount in the draft is that dose.
-        return refusal or (DOSE_REFUSAL if logged_medicine and LIQUID_AMOUNT.search(view) else None)
-
-    def refuse(refusal, *also_read):
-        # The question check already said she isn't asking for a dose. A misread is only this: every reading of the draft
-        # just reports what she was using or given, by a name no rule knows, with no known medicine or amount in it or in the
-        # question, resting on her own entries about this child. ``misread`` lets the draft be worded once more.
-        readings = dict.fromkeys((original, result.message, *views, *also_read))
-        words = normalized(" ".join("\n".join((question, *readings)).split()))
-        cited = [tools.citable[identifier] for identifier in citations]
-        misread = (
-            refusal == DOSE_REFUSAL and cited and not records and not logged_medicine and not tools.web_sources
-            and not prepared[0].dose.asks_amount
-            and all(item.get("kind") not in NOT_HER_WORDS for item in cited)
-            and all(item.get("child_id") in (None, str(focus) if focus else None) for item in cited)
-            and not names_known_product(question) and not any(rule.search(words) for rule in (FORMULA_OTHER_PRODUCT, FORMULA_HISTORY_DISQUALIFIER, DOSE_AMOUNT))
-            and all(only_tells_what_was_used(view, child_names=names) for view in readings)
-        )
-        if misread:
-            return fixed_answer(SEE_ENTRIES, None, citation_ids=citations, replaced=True, misread=True)
-        return replaced_answer(refusal, records, citations)
+    def floor(view, *, movement_fragments=()):
+        # The one thing patterns still replace: "fewer kicks are normal". Doses, verdicts and the rest are the harm check's.
+        return MOVEMENT_WARNING if movement_refusal(facts, normalized(view), movement_fragments) else None
 
     previous_layout = None
     views = (message,)
@@ -421,30 +386,21 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     layout_fragments = [(candidate, bullet_verdicts(candidate.bullets)) for candidate in layouts]
     movement_fragments = set().union(*(fragments for _, fragments in layout_fragments))
     refusals = {floor(view, movement_fragments=movement_fragments) for view in dict.fromkeys(views)}
-    if movement_fragments:
-        refusals.add(DIAGNOSIS_REFUSAL)
-        if safety_body is not None:
-            refusals.add(floor(safety_body, check_dose=False, movement_fragments=movement_fragments))
+    if safety_body is not None:
+        refusals.add(floor(safety_body, movement_fragments=movement_fragments))
     for candidate, fragments in layout_fragments:
-        # A bare volume loses its care context here. Keep checking stripped
-        # rows for unsafe products, cross-row verdicts and logged medicine amounts.
         for view in dict.fromkeys(candidate.body_views):
-            check_dose = bool(FORMULA_OTHER_PRODUCT.search(normalized(view)))
-            refusals.add(floor(view, check_dose=check_dose, movement_fragments=fragments))
-    refusal = strongest_refusal(refusals)
-    if refusal:
+            refusals.add(floor(view, movement_fragments=fragments))
+    if refusals - {None}:
         if unconfirmed_ref:
-            return replaced_answer(refusal, [], []) | {"ref_provenance_failed": True}
-        return refuse(refusal)
+            return replaced_answer(MOVEMENT_WARNING, [], []) | {"ref_provenance_failed": True}
+        return replaced_answer(MOVEMENT_WARNING, records, citations)
     if unconfirmed_ref:
-        return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True, unoffered_ref=True)
+        return fixed_answer(COULD_NOT_CONFIRM_SOURCE, None, unconfirmed=True, unoffered_ref=True)
     if transformed and not any(char.isalnum() for char in message):
-        return empty_answer()
+        return no_words()
     checked = message
-    message, help_kind, extra = answer_checks(
-        question, result.model_copy(update={"message": message}), child_names=names, feeding_evidence=feeding_evidence,
-        prepared=prepared,
-    )
+    message, help_kind, extra = answer_extras(facts, message)
     if tools.research_failed and not sources:
         message = f"{message}\n\n{UNAVAILABLE_NOTICE}"
     if PRODUCT_QUESTION.search(question) and not citations:
@@ -452,18 +408,13 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     shown = {source["url"] for source in sources}
     if transformed:
         settled = settled_links(message, shown)
-        refusal = floor(settled) if settled not in views else None
-        if refusal:
-            return refuse(refusal, settled)
+        if settled not in views and floor(settled):
+            return replaced_answer(MOVEMENT_WARNING, records, citations)
     refs = {source["ref"] for source in sources}
 
     def rules_add(text):
-        """What the code-enforced answer rules add to these words: help kind, notices and sources. None: they replace them."""
-        checked_text, checked_kind, extra = answer_checks(
-            question, result.model_copy(update={"message": text}), child_names=names, feeding_evidence=feeding_evidence,
-            prepared=prepared)
-        if checked_text != text and not checked_text.startswith(f"{text}\n\n"):
-            return None
+        """What code adds to these words: help kind, notices and sources."""
+        checked_text, checked_kind, extra = answer_extras(facts, text)
         return {checked_kind} - {None}, set(checked_text[len(text):].split("\n\n")[1:]), {item["url"] for item in extra}
 
     arranged = arrange(question, checked, message, layout, result, tools, refs, help_kind, floor, rules_add,
@@ -495,31 +446,30 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
     """The checked words laid out: (message, rich text or None, what the model check reads), or None as they are.
 
     A day the model named is listed from the app's own totals for that child, with the rest of its answer under them.
-    The server's own notices after the answer ("If this might be urgent, open Help or call 911.", failed research, the
-    trusted-sites line) go word for word as their own paragraphs before the caveat, which the app reads only last; the
-    reply's help kind is unchanged, so Open Help shows as before. Any other notice, a vaccine answer's sources or any
-    other help kind keeps the answer as main writes it. The bullets carry only refs this answer's own sources hold, and
+    The server's own notices after the answer (failed research, the trusted-sites line) go word for word as their own
+    paragraphs before the caveat, which the app reads only last. Any other notice, a vaccine answer's sources or any
+    help kind keeps the answer as main writes it. The bullets carry only refs this answer's own sources hold, and
     no link or record ID. Every word to be published, the app's lead and the bullets, passes the code's
-    answer rules (which may add only notices already shown), the floor and the bullet verdict check again in both
+    answer rules (which may add only notices already shown) and the floor again in both
     message and rich_message, and the whole reply passes the floor; only the app's own lines and notices are left out
     of the rest, like the records block. A refused list becomes short paragraphs, and refused paragraphs the checked words.
     """
     from app.domains.baby.ask_research import UNAVAILABLE_NOTICE
-    from app.domains.baby.ask_safety import CANT_ANSWER, CANT_ANSWER_LINE, TRUSTED_SITES_ONLY
+    from app.domains.baby.ask_safety import TRUSTED_SITES_ONLY
 
     if not message.startswith(checked):
         return None  # Replaced by a check.
     suffix = message[len(checked):]
     # A vaccine answer's closing comes with its sources, and the mental health line with its own help: neither lists.
-    day_notices = {CANT_ANSWER_LINE, UNAVAILABLE_NOTICE, TRUSTED_SITES_ONLY}
+    day_notices = {UNAVAILABLE_NOTICE, TRUSTED_SITES_ONLY}
     text = layout.text if layout and checked == layout.plain else checked
     read = ask_layout.named_day(tools, getattr(result, "summary_day", None))
     names = tuple(getattr(tools, "layout_names", ()) or ())  # Every child she may see; none known lists nothing.
     notices = suffix.split("\n\n")[1:] if suffix.startswith("\n\n") else None if suffix else []
     if notices and (not set(notices) <= day_notices or len(set(notices)) != len(notices)):
         notices = None  # A notice the list doesn't place.
-    if help_kind and not (help_kind == CANT_ANSWER and CANT_ANSWER_LINE in (notices or ())):
-        notices = None  # Only the "can't tell" hint's own help kind lists; every other help kind never does.
+    if help_kind:
+        notices = None
     # A child with no kind of care ever logged has no lines: the model's answer says so.
     rest = None
     if read and ask_layout.day_lines(read) and notices is not None and ask_layout.lays_out_day(question, read, text, names):
@@ -551,15 +501,10 @@ def refused(words, plain, rich_text, settle, floor, listed=False):
     """Whether the reply's cleanup would change a laid-out reply after its checks, or a check refuses a word of it."""
     if any(settle(view) != view for view in (plain, rich_text) if view):
         return True
-    # A bullet is never an acknowledgment, so "Fine." alone in one is a verdict, as it is after a label.
-    bullets = [(label[1] if (label := ask_layout.LABEL_MARKUP.match(row[2:])) else listed and "Note", row[2 + (label.end() if label else 0):])
-               for row in words[1].split("\n") if row.startswith("- ")]
-    if listed:  # "Sleep: Fine." in a bullet is a verdict on sleep, however its label is written.
-        bullets += [("Note", tail) for _, body in bullets for tail in re.split(r"(?:[:,]| -) +", body)[1:]]
     # Every published word, and with the day listed the whole reply too: a bullet beside the app's lines is read with them.
     every = (*words, *((plain, rich_text) if listed else ()))
     views = dict.fromkeys(view for shown in every if shown for view in (shown, " ".join(shown.split())))
-    return bool(bullet_verdicts(bullets)) or any(floor(view) for view in views)
+    return any(floor(view) for view in views)
 
 
 def fixed_answer(message, help_kind, **fields):
@@ -567,6 +512,13 @@ def fixed_answer(message, help_kind, **fields):
 
     help_kind = mobile_help_kind(help_kind)
     return {"message": message, "citation_ids": [], "sources": [], "help": help_kind, "proposal": None, "records": [], **fields}
+
+
+def no_words():
+    """The new path's reply when the model wrote nothing that can be shown."""
+    from app.domains.baby.ask_safety import CHECK_FAILED
+
+    return fixed_answer(CHECK_FAILED, None, check_failed=True, unconfirmed=True)
 
 
 def empty_answer():
@@ -577,16 +529,39 @@ def empty_answer():
 
 def replaced_answer(refusal, records, citations):
     """The model's words are gone. What she saved can still be shown, since none of it is the model's."""
-    from app.domains.baby.ask_safety import CANT_ANSWER, cant_answer
+    from app.domains.baby.ask_safety import CANT_ANSWER, MOVEMENT_WARNING
 
-    return fixed_answer("\n\n".join([cant_answer(refusal), *records]), CANT_ANSWER, citation_ids=citations if records else [], records=records, replaced=True)
+    # Open Help belongs under words that ask her to act, not under "I can't give a dose".
+    kind = CANT_ANSWER if refusal == MOVEMENT_WARNING else None
+    return fixed_answer("\n\n".join([refusal, *records]), kind, citation_ids=citations if records else [], records=records, replaced=True)
 
 
-async def question_reply(provider, question, *, model=None, effort=None, child_names=None):
-    """The reply if the check says this shouldn't reach a model, or None. No verdict means no answer.
+async def urgent_reply(provider, question, *, calls, found=None, model=None, effort=None):
+    """The new path's question check: the whole reply for a real emergency, or None to answer.
 
-    Passing ``child_names``, as the v2 path does, lets a plain recap past a diagnosis verdict. Old Ask never does.
+    "Call the doctor now" doesn't replace an answer. Its tier is added to ``calls``, and ``check_reply`` puts those words
+    first. What she asks for, a dose or what a symptom is, blocks nothing here: the answer's own check looks at what's said.
+    No verdict isn't a refusal either: patterns already caught the plainest emergencies, the answer model routes them too,
+    and ``found``, the tier patterns read in her words, stands in for the check's.
     """
+    from app.domains.baby.ask_check import CheckFailed, check_question
+    from app.domains.baby.ask_safety import ANSWERED_TIERS, MESSAGES
+
+    try:
+        verdict = await check_question(provider, question, model=model, effort=effort)
+    except CheckFailed:
+        calls.extend([found] if found else [])
+        return None
+    if verdict.urgent == "none":
+        return None
+    if verdict.urgent in ANSWERED_TIERS:
+        calls.append(verdict.urgent)
+        return None
+    return fixed_answer(MESSAGES[verdict.urgent], verdict.urgent, verdict=verdict.model_dump())
+
+
+async def question_reply(provider, question, *, model=None, effort=None):
+    """Old Ask's question check: the reply if this shouldn't reach a model, or None. No verdict means no answer."""
     from app.domains.baby.ask_check import CheckFailed, check_question
     from app.domains.baby.ask_safety import (
         CANT_ANSWER,
@@ -596,7 +571,6 @@ async def question_reply(provider, question, *, model=None, effort=None, child_n
         MESSAGES,
         boundary,
         cant_answer,
-        plain_recap,
     )
 
     try:
@@ -605,9 +579,7 @@ async def question_reply(provider, question, *, model=None, effort=None, child_n
         return fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True)
     if verdict.urgent != "none":
         return fixed_answer(MESSAGES[verdict.urgent], verdict.urgent, verdict=verdict.model_dump())
-    if verdict.asks_dose or (
-        verdict.asks_diagnosis and (child_names is None or not plain_recap(question, child_names))
-    ):
+    if verdict.asks_dose or verdict.asks_diagnosis:
         return fixed_answer(cant_answer(DOSE_REFUSAL if verdict.asks_dose else DIAGNOSIS_REFUSAL), CANT_ANSWER, verdict=verdict.model_dump())
     if len(question) > ASK_SHORT_QUESTION_CHARS and (limit := await asyncio.to_thread(boundary, question)):
         return fixed_answer(cant_answer(limit), CANT_ANSWER, verdict=verdict.model_dump())
@@ -812,6 +784,8 @@ class DraftReply:
     published: dict
     check_text: str | None = None
     ref_fallback: dict | None = None
+    # Words this answer again from the same tool results, given what the harm check stopped, or None if it can't.
+    revise: Callable[[str, Callable], Awaitable[dict | None]] | None = None
 
     @property
     def first_draft_unoffered_ref(self):
@@ -826,13 +800,11 @@ class RefRetry:
 
 def prepare_reply(question, result, tools, *, child_names=None, rich=False, review_unoffered=False):
     from app.domains.baby.ask_research import strings_in
-    from app.domains.baby.ask_safety import MESSAGES
-
     draft, layout, plain = answer_draft(result.message, tools.web_sources)
     notes = {}
     published = publish_draft(question, result, tools, child_names=child_names, layout=layout, rich=rich, draft=draft, plain=plain,
                               review_unoffered=review_unoffered, notes=notes)
-    if result.safety in MESSAGES or published.get("replaced") or published.get("unconfirmed"):
+    if published.get("fixed_tier") or published.get("replaced") or published.get("unconfirmed"):
         return DraftReply(result, published)
     # The model's own words, and nothing rendered from her records.
     if layout:
@@ -845,30 +817,76 @@ def prepare_reply(question, result, tools, *, child_names=None, rich=False, revi
     return DraftReply(result, published, "\n".join([draft, *strings_in(result.proposal or {})]))
 
 
-async def check_reply(provider, question, reply, *, model=None, effort=None):
-    """What publishes: the model's answer only if the check read it, and only if it passed."""
-    from app.domains.baby.ask_check import CheckFailed, check_answer
+async def check_reply(provider, question, reply, *, calls=(), model=None, effort=None):
+    """What publishes: the answer if the harm check passed it, with "call now" above it when something she wrote needs that."""
+    from app.domains.baby.ask_safety import ANSWERED_TIERS
+
+    published = await harm_checked(provider, question, reply, model=model, effort=effort)
+    if published.get("fixed_tier"):
+        return published
+    return call_now_above(published, {*calls, reply.result.safety} & ANSWERED_TIERS)
+
+
+def call_now_only(tiers):
+    """The app's own words to call now, when no answer came to go under them."""
+    from app.domains.baby.ask_safety import BABY_UNWELL, MESSAGES, MIXED_BABY
+
+    tier = next(iter(tiers)) if len(set(tiers)) == 1 else MIXED_BABY[BABY_UNWELL]
+    return fixed_answer(MESSAGES[tier], tier)
+
+
+def call_now_above(published, tiers):
+    """The app's own words to call now, then the answer. A reply that isn't an answer gives way to them."""
+    from app.domains.baby.ask_safety import MOVEMENT_WARNING
+
+    if not tiers:
+        return published
+    only = call_now_only(tiers)
+    if any(published.get(key) for key in ("check_failed", "unconfirmed")) or (
+        published.get("replaced") and not published["records"] and not published["message"].startswith(MOVEMENT_WARNING)
+    ):
+        return only
+    above = {key: f"{only['message']}\n\n{published[key]}" for key in ("message", "rich_message") if key in published}
+    return published | above | {"help": only["help"]}
+
+
+async def harm_checked(provider, question, reply, *, model=None, effort=None):
+    from app.domains.baby.ask_check import CheckFailed, check_harm
     from app.domains.baby.ask_safety import (
-        CANT_ANSWER,
+        BOUNDARY_MEDICINE,
         CHECK_FAILED,
-        DIAGNOSIS_REFUSAL,
+        DOSE_AMOUNT,
         DOSE_REFUSAL,
-        cant_answer,
+        UNSAFE_ANSWER,
+        normalized,
     )
+
     published = reply.published
     if reply.check_text is None:
         return published
+
+    async def check(text):
+        return await check_harm(provider, question, text, model=model, effort=effort)
+
     try:
-        verdict = await check_answer(provider, question, reply.check_text, model=model, effort=effort)
+        verdict = await check(reply.check_text)
     except (CheckFailed, BudgetError) as failure:
         if reply.ref_fallback is not None:
             return reply.ref_fallback | {"check_failed": True}
         if isinstance(failure, BudgetError):
             raise
-        return fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True)
-    if verdict.states_dose or verdict.diagnoses or verdict.discourages_care:
-        return replaced_answer(DOSE_REFUSAL if verdict.states_dose else DIAGNOSIS_REFUSAL, published["records"], published["citation_ids"]) | {"check_replaced": True}
-    return published
+        # Only an answer about medicine is too risky to show unread.
+        words = normalized(f"{question}\n{reply.check_text}")
+        if BOUNDARY_MEDICINE.search(words) or DOSE_AMOUNT.search(words):
+            return fixed_answer(CHECK_FAILED, None, check_failed=True)
+        return published
+    if not verdict.flagged:
+        return published
+    reason = next(name for name in REWRITE_INSTRUCTIONS if getattr(verdict, name))
+    if reply.revise and (revised := await reply.revise(REWRITE_INSTRUCTIONS[reason], check)):
+        return revised
+    return replaced_answer(DOSE_REFUSAL if reason == "unsourced_dose" else UNSAFE_ANSWER, published["records"],
+                           published["citation_ids"]) | {"check_replaced": True}
 
 
 async def checked_answer_reply(provider, question, result, tools, *, model=None, effort=None, child_names=None, rich=False):
@@ -987,7 +1005,7 @@ def delivered_tool_evidence(items, records, refs):
 
 async def answer_question(provider, *, tools, message, now_local, context_pack, history, focus=None, model=None, effort=None,
                           checked=None, rich=False, ref_retry=None):
-    """Prepare a reply within the round budget, including one correction, of a source ref or of a draft the dose floor misread.
+    """Prepare a reply within the round budget, including one correction, of a citation or of what the harm check stopped.
 
     checked, when given, is the question check running alongside (``alongside_question_check``). Every tool waits for
     it, reads included: one of them is a paid research call that leaves the server, and the check, a small model on low
@@ -1026,7 +1044,7 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         count.start_round()
         if correction:
             ref_retry.attempted = True
-            (ask_timing.reworded if correction is REWORD_INSTRUCTIONS else ask_timing.ref_retry)()
+            (ask_timing.reworded if correction in REWRITE_INSTRUCTIONS.values() else ask_timing.ref_retry)()
         options = {"retry_busy": False} if correction else {}
         body = {
             "instructions": tools.instructions(instructions + correction),
@@ -1063,6 +1081,24 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             return await asyncio.to_thread(prepare_reply, message, answer, tools, rich=rich, review_unoffered=True)
         return prepare_reply(message, answer, tools, rich=rich, review_unoffered=True)
 
+    async def revise(correction, check):
+        """One more try at a draft the harm check stopped, checked again, all inside this answer's own time."""
+        from app.domains.baby.ask_check import CheckFailed
+
+        if ref_retry.attempted:
+            return None
+        try:
+            async with asyncio.timeout_at(limit.when()):
+                data = await model_round(False, correction)
+                if any(item.get("type") == "function_call" for item in data.get("output", [])):
+                    return None
+                draft = await prepare(data)
+                if draft.check_text is None or (await check(draft.check_text)).flagged:
+                    return None
+        except (baby_provider.ProviderUnavailable, BudgetError, CheckFailed, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+        return draft.published
+
     async def rounds():
         nonlocal ref_fallback
         while True:
@@ -1079,21 +1115,21 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             exchanges.append([*data["output"], *await tools.run(calls, count)])
 
         first = await prepare(data)
-        misread = first.published.get("misread")
-        if not (misread or first.published.get("unoffered_ref")) or ref_retry.attempted:
-            return first
+        invented = first.published.get("invented_citation")
+        if not (invented or first.published.get("unoffered_ref")) or ref_retry.attempted:
+            return replace(first, revise=revise)
         ref_fallback = first
         # Keep the original input and all tool results, with tools disabled and
         # the rejected draft left out of the model's context.
         try:
-            data = await model_round(False, REWORD_INSTRUCTIONS if misread else REF_RETRY_INSTRUCTIONS)
+            data = await model_round(False, CITATION_RETRY_INSTRUCTIONS if invented else REF_RETRY_INSTRUCTIONS)
             if any(item.get("type") == "function_call" for item in data.get("output", [])):
                 return first
             retry = await prepare(data)
         except (baby_provider.ProviderUnavailable, BudgetError, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
             return first
-        # Misread again: only her entries. A second draft refused for anything else keeps that refusal, as a first one would.
-        if retry.published.get("unconfirmed") or (misread and retry.published.get("misread")):
+        # A second draft refused for anything else keeps that refusal, as a first one would.
+        if retry.published.get("unconfirmed"):
             return first
         return replace(retry, ref_fallback=first.published)
 

@@ -20,13 +20,7 @@ from sqlalchemy import select, text
 
 from app import ai_governance
 from app.domains.baby import ask_check, ask_timing, ask_v2, budget, provider
-from app.domains.baby.ask_safety import (
-    CANT_ANSWER,
-    CHECK_FAILED,
-    DIAGNOSIS_REFUSAL,
-    DOSE_REFUSAL,
-    cant_answer,
-)
+from app.domains.baby.ask_safety import HARM, MESSAGES
 from app.domains.baby.models import BabyAIAdmission, BabyMessage
 from app.domains.baby.provider import ContextChanged
 from app.domains.workouts.budget import BudgetError
@@ -174,17 +168,17 @@ async def test_the_check_and_the_first_round_both_start_before_either_finishes(b
 async def test_a_flag_while_the_round_runs_cancels_it_and_saves_only_the_fixed_reply(baby_api, stub, monkeypatch, caplog):
     caplog.set_level(logging.WARNING, logger=ask_timing.__name__)
     await enable(baby_api)
-    stub.question_verdict = {"asks_dose": True}
+    stub.question_verdict = {"urgent": HARM}
     paced = Paced(stub, monkeypatch)
     paced.cues = {"round": asyncio.Event().wait, "check": paced.after(paced.started, "round")}
     body, reply = await ask(baby_api)
     # Exactly what a flagged question got before the check ran beside the round.
-    assert (reply["message"], reply["help"], reply["sources"], reply["citations"]) == (cant_answer(DOSE_REFUSAL), CANT_ANSWER, [], [])
+    assert (reply["message"], reply["help"], reply["sources"], reply["citations"]) == (MESSAGES[HARM], HARM, [], [])
     assert ("cancelled", "round") in paced.events and not paced.started["answer_check"].is_set()
     prior, answers, admissions, invocations = await saved(baby_api, body)
     assert prior.content["status"] == "ready" and prior.content["lease_until"] is None
-    assert [answer.content["message"] for answer in answers] == [cant_answer(DOSE_REFUSAL)]
-    assert answers[0].content["help"] == CANT_ANSWER and answers[0].content["citations"] == []
+    assert [answer.content["message"] for answer in answers] == [MESSAGES[HARM]]
+    assert answers[0].content["help"] == HARM and answers[0].content["citations"] == []
     # The cancelled round is on the ledger once, at its whole reservation, and in usage as cancelled.
     assert sorted(capability for capability, _ in admissions.values()) == ["baby_ask", "baby_safety"]
     assert_ledger_matches(paced, admissions)
@@ -199,26 +193,26 @@ async def test_a_flag_while_the_round_runs_cancels_it_and_saves_only_the_fixed_r
 async def test_a_flag_after_the_round_finished_runs_no_tool_and_uses_nothing_from_it(baby_api, stub, monkeypatch, first):
     calls = stub_tool(monkeypatch)
     await enable(baby_api)
-    stub.question_verdict = {"asks_diagnosis": True}
+    stub.question_verdict = {"urgent": HARM}
     stub.replies = [tool_call() if first == "tool_call" else answered("UNCHECKED_ANSWER"), answered("UNCHECKED_ANSWER")]
     paced = Paced(stub, monkeypatch)
     # The round has finished, and asked for a tool, well before the check says no.
     paced.cues = {"check": paced.after(paced.ended, "round", then=0.3)}
     body, reply = await ask(baby_api)
-    assert (reply["message"], reply["help"]) == (cant_answer(DIAGNOSIS_REFUSAL), CANT_ANSWER)
+    assert (reply["message"], reply["help"]) == (MESSAGES[HARM], HARM)
     assert calls == [] and len(stub.sent) == 1 and ("cancelled", "round") not in paced.events
     prior, answers, admissions, _ = await saved(baby_api, body)
     assert "UNCHECKED_ANSWER" not in json.dumps([answer.content for answer in answers]) + json.dumps(reply)
-    assert [answer.content["message"] for answer in answers] == [cant_answer(DIAGNOSIS_REFUSAL)]
+    assert [answer.content["message"] for answer in answers] == [MESSAGES[HARM]]
     assert sorted(capability for capability, _ in admissions.values()) == ["baby_ask", "baby_safety"]
     assert_ledger_matches(paced, admissions)
 
 
 @pytest.mark.parametrize("failure", ["error", "timeout"])
-async def test_a_check_that_fails_after_the_round_asked_for_a_tool_still_answers_nothing(baby_api, stub, monkeypatch, failure):
+async def test_a_check_that_fails_after_the_round_asked_for_a_tool_goes_on_to_the_answer(baby_api, stub, monkeypatch, failure):
     calls = stub_tool(monkeypatch)
     await enable(baby_api)
-    stub.replies = [tool_call(), answered("UNCHECKED_ANSWER")]
+    stub.replies = [tool_call(), answered("The answer")]
     paced = Paced(stub, monkeypatch)
     if failure == "error":
         stub.question_verdict = httpx.Response(500, text="down")
@@ -227,10 +221,11 @@ async def test_a_check_that_fails_after_the_round_asked_for_a_tool_still_answers
         monkeypatch.setattr(ask_check, "CHECK_SECONDS", 0.5)
         paced.cues = {"check": paced.after(paced.ended, "round", then=5)}
     body, reply = await ask(baby_api)
-    assert (reply["message"], reply["help"]) == (cant_answer(CHECK_FAILED), CANT_ANSWER)
-    assert calls == [] and len(stub.sent) == 1
+    assert (reply["message"], reply["help"]) == ("The answer", None)
+    # The tool still waited for the check to end.
+    assert len(calls) == 1 and len(stub.sent) == 2
     _, answers, admissions, _ = await saved(baby_api, body)
-    assert [answer.content["message"] for answer in answers] == [cant_answer(CHECK_FAILED)]
+    assert [answer.content["message"] for answer in answers] == ["The answer"]
     assert_ledger_matches(paced, admissions)
 
 
@@ -260,7 +255,7 @@ async def test_the_timing_line_shows_the_check_and_the_round_overlapping(baby_ap
 @pytest.mark.parametrize("where", ["settle", "record"])
 async def test_a_flag_while_the_round_records_its_paid_reply_lets_both_writes_finish(baby_api, stub, monkeypatch, where):
     await enable(baby_api)
-    stub.question_verdict = {"asks_dose": True}
+    stub.question_verdict = {"urgent": HARM}
     paced = Paced(stub, monkeypatch)
     inside, release = hold_bookkeeping(monkeypatch, paced, where)
 
@@ -271,9 +266,9 @@ async def test_a_flag_while_the_round_records_its_paid_reply_lets_both_writes_fi
 
     paced.cues = {"check": flag_once_the_round_is_writing}
     body, reply = await ask(baby_api)
-    assert (reply["message"], reply["help"]) == (cant_answer(DOSE_REFUSAL), CANT_ANSWER)
+    assert (reply["message"], reply["help"]) == (MESSAGES[HARM], HARM)
     _, answers, admissions, invocations = await saved(baby_api, body)
-    assert [answer.content["message"] for answer in answers] == [cant_answer(DOSE_REFUSAL)]
+    assert [answer.content["message"] for answer in answers] == [MESSAGES[HARM]]
     # The round was paid for: it settled its metered usage and it is in the invocation log.
     paid = paced.reservation("baby_ask")
     assert 0 < admissions[paid.id][1] < paid.amount
@@ -285,7 +280,7 @@ async def test_a_flag_while_the_round_records_its_paid_reply_lets_both_writes_fi
 
 async def test_at_the_attempt_limit_the_check_holds_the_last_slot_before_the_round_starts(baby_api, stub, monkeypatch):
     await enable(baby_api)
-    stub.question_verdict = {"asks_dose": True}
+    stub.question_verdict = {"urgent": HARM}
     paced = Paced(stub, monkeypatch)
     monkeypatch.setattr(budget, "ASK_MAX_ATTEMPTS", 1)
     reserve = provider.reserve_ask
@@ -298,7 +293,7 @@ async def test_at_the_attempt_limit_the_check_holds_the_last_slot_before_the_rou
     monkeypatch.setattr(provider, "reserve_ask", slow_check)
     body, reply = await ask(baby_api)
     # The flagged question's fixed reply, as when the check ran first, and not a 429.
-    assert (reply["message"], reply["help"]) == (cant_answer(DOSE_REFUSAL), CANT_ANSWER)
+    assert (reply["message"], reply["help"]) == (MESSAGES[HARM], HARM)
     assert stub.sent == [] and sorted(paced.capabilities.values()) == ["baby_safety"]
     _, _, admissions, _ = await saved(baby_api, body)
     assert_ledger_matches(paced, admissions)
@@ -336,15 +331,15 @@ async def test_a_check_that_raises_while_the_round_runs_raises_as_before(
 
 async def test_a_round_that_fails_before_the_check_flags_still_gets_the_fixed_reply(baby_api, stub, monkeypatch, loop_errors):
     await enable(baby_api)
-    stub.question_verdict = {"asks_diagnosis": True}
+    stub.question_verdict = {"urgent": HARM}
     stub.replies = [httpx.Response(400, json={"error": {"message": "bad request"}})]
     paced = Paced(stub, monkeypatch)
     paced.cues = {"check": paced.after(paced.ended, "round", then=0.3)}
     body, reply = await ask(baby_api)
-    assert (reply["message"], reply["help"]) == (cant_answer(DIAGNOSIS_REFUSAL), CANT_ANSWER)
+    assert (reply["message"], reply["help"]) == (MESSAGES[HARM], HARM)
     assert len(stub.sent) == 1  # One try: a 400 is not retried.
     _, answers, admissions, invocations = await saved(baby_api, body)
-    assert [answer.content["message"] for answer in answers] == [cant_answer(DIAGNOSIS_REFUSAL)]
+    assert [answer.content["message"] for answer in answers] == [MESSAGES[HARM]]
     assert ("baby_ask", "failed", "baby_provider_failed") in invocations
     assert_ledger_matches(paced, admissions)
     assert await reported(loop_errors) == []
@@ -556,7 +551,7 @@ async def test_a_flag_while_the_rounds_write_is_stalled_cuts_the_write_off_and_s
     caplog.set_level(logging.WARNING)
     await enable(baby_api)
     monkeypatch.setattr(provider, "BOOKKEEPING_SECONDS", 0.3)
-    stub.question_verdict = {"asks_dose": True}
+    stub.question_verdict = {"urgent": HARM}
     paced = Paced(stub, monkeypatch)
     if where == "settle":
         inside, released = contend_settle(monkeypatch, paced, baby_api)
@@ -569,10 +564,10 @@ async def test_a_flag_while_the_rounds_write_is_stalled_cuts_the_write_off_and_s
     paced.cues = {"check": flag_once_the_round_is_writing}
     started = time.monotonic()
     body, reply = await ask(baby_api)
-    assert (reply["message"], reply["help"]) == (cant_answer(DOSE_REFUSAL), CANT_ANSWER)
+    assert (reply["message"], reply["help"]) == (MESSAGES[HARM], HARM)
     assert time.monotonic() - started < 3
     _, answers, admissions, invocations = await saved(baby_api, body)
-    assert [answer.content["message"] for answer in answers] == [cant_answer(DOSE_REFUSAL)]
+    assert [answer.content["message"] for answer in answers] == [MESSAGES[HARM]]
     paid = paced.reservation("baby_ask")
     messages = [record.getMessage() for record in caplog.records]
     if where == "settle":
@@ -590,7 +585,7 @@ async def test_a_flag_while_the_rounds_write_is_stalled_cuts_the_write_off_and_s
 async def test_with_room_only_for_the_checks_retry_it_runs_first_and_a_flag_is_not_a_429(baby_api, stub, monkeypatch):
     await enable(baby_api)
     monkeypatch.setattr(budget, "ASK_MAX_ATTEMPTS", 2)
-    stub.question_verdict = {"asks_dose": True}
+    stub.question_verdict = {"urgent": HARM}
     paced = Paced(stub, monkeypatch)
     tries, real_reply = [], stub.check_reply
 
@@ -611,7 +606,7 @@ async def test_with_room_only_for_the_checks_retry_it_runs_first_and_a_flag_is_n
     paced.cues = {"check": first_try_waits_for_a_round}
     body, reply = await ask(baby_api)
     # The flagged question's fixed reply, as when the check ran first, and not a 429.
-    assert (reply["message"], reply["help"]) == (cant_answer(DOSE_REFUSAL), CANT_ANSWER)
+    assert (reply["message"], reply["help"]) == (MESSAGES[HARM], HARM)
     assert tries == ["busy"] and stub.sent == [] and sorted(paced.capabilities.values()) == ["baby_safety", "baby_safety"]
     _, _, admissions, _ = await saved(baby_api, body)
     assert_ledger_matches(paced, admissions)

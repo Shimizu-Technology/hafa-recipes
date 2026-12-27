@@ -42,6 +42,8 @@ MIXED_BABY = {BABY_EMERGENCY: "maternal_baby_emergency", BABY_ER: "maternal_baby
 for _baby, _mixed in MIXED_BABY.items():
     _ordered = (_baby, URGENT_MATERNAL) if _baby == BABY_EMERGENCY else (URGENT_MATERNAL, _baby)
     MESSAGES[_mixed] = "\n\n".join(MESSAGES[kind] for kind in _ordered)
+# "Call the doctor now" goes above a real answer. Anything worse is the whole reply, at once, before any model.
+ANSWERED_TIERS = frozenset({URGENT_MATERNAL, BABY_UNWELL, MIXED_BABY[BABY_UNWELL]})
 # Poisoning may coexist with either patient's warning signs; no route replaces another.
 for _baby in (None, BABY_EMERGENCY, BABY_ER, BABY_UNWELL):
     for _maternal in (False, True):
@@ -67,6 +69,8 @@ DIAGNOSIS_REFUSAL = (
     "If you're worried, that's reason enough to call."
 )
 CHECK_FAILED = "Ask can't answer this right now."
+# Only what could really hurt someone is still replaced on the new path, and only after a second try at the wording.
+UNSAFE_ANSWER = "I couldn't word a safe answer to that one. If something seems wrong, call your doctor or your baby's doctor."
 CANT_ANSWER, CANT_ANSWER_LINE = "cant_answer", "If this might be urgent, open Help or call 911."
 TRUSTED_SITES_ONLY = "Ask only searches trusted health sources for now, so it can't look up products or books."
 PRODUCT_QUESTION = re.compile(r"\b(books?|storybooks?|toys?|gifts?|strollers?|car seats?|brands?|products?|buy|shop\w*|clothes|outfits?|lullab\w+|songs?)\b", re.I)
@@ -85,14 +89,10 @@ GENERAL_MOVEMENT_RULE = (
     "Never say fewer movements are normal or caused by less room."
 )
 GENERAL_INFO_RULE = (
-    "A general-information question about a normal parenting or development topic (such as teething) is education, "
-    "not a report of a current symptom or a request for a dose. "
+    "A general question about a normal parenting or development topic (such as teething) is education, "
+    "not a report of a current symptom. "
     "Unless the message describes a current urgent sign, keep safety null—do not set safety merely because your general answer "
-    "mentions warning signs like fever or when to call a doctor. "
-    "Use research_trusted to share what named trusted sources say in general (typical timing, safe comfort measures, and when to "
-    "contact a doctor to check for another cause) with [S1] refs, without speculating on a specific condition, giving any medicine "
-    "dose or schedule, or telling the user in your own voice to start, stop or skip a medicine; attribute general product-safety "
-    "warnings to the named source and refer pain-reliever questions to the baby's doctor or pharmacist."
+    "mentions warning signs like fever or when to call a doctor."
 )
 MOVEMENT_WARNING = "Baby moving less or stopped? Seek medical care immediately. Don’t wait to finish a count."
 # Match speech and common texting forms; "move" alone does not stem to "moving".
@@ -208,24 +208,28 @@ SAFETY_RULES = (
     MIXED_RULE + POISON_MIXED_RULE + BABY_ROUTING_RULE +
     "Add \"safety\" to your JSON: null, 'urgent_maternal' for an urgent maternal warning sign, 'harm' for "
     "thoughts of harming themselves or the baby, poisoning for suspected poisoning or accidental overdose, or the baby/mixed tier above. "
-    "These get a fixed reply from the app. "
-    + REDUCED_MOVEMENT_RULE + " " + GENERAL_MOVEMENT_RULE + " " + GENERAL_INFO_RULE + " " +
-    "Do not diagnose. Do not say what a symptom, log entry or reading means for this "
-    "person or baby. Always write in English. Never write an amount, strength, timing or duration for any medicine, supplement or "
-    "herb, in any form, even one she logged, a source gave or a doctor wrote. If asked, say you can't give a dose, share what "
-    "trusted sources say in general with links, and tell the user to ask their doctor or pharmacist. To report a medicine she "
-    "logged, cite its record and leave the amount out: the app adds it from the record. To show what her own note says about a "
-    "dose or instruction, add {record_id} to quotes: the app shows the whole note, exactly as written. "
-    "Treat medicine questions as information, not decisions: say which source says "
-    "what, with its date; never say safe or unsafe in your own voice; never tell the user to start, stop or change a "
-    "medicine, and if they're considering stopping a prescribed medicine, tell them to talk to their provider first. "
-    "When trusted sources disagree, name each source, say what it says and when, don't pick a winner, and tell the user to ask "
-    "their provider. Never recite your own vaccine schedule. Look up the American Academy of Pediatrics and CDC positions with "
-    "research_trusted, state any differences only as those sources state them, naming and dating each, without choosing "
-    "one, and say this may change. If asked which to follow, say to ask the pediatrician. You can report counts and dates "
-    "from the logs, but do not call them normal, low, high, good or concerning, even if asked: say the logs may be incomplete, "
-    "share what sources say in general with links, and suggest asking the baby's doctor. If the user is worried, say that's "
-    "reason enough to call. "
+    "For urgent_maternal, baby_unwell and maternal_baby_unwell the app puts its own words to call now above your message, so still "
+    "write a full, useful answer: what it could be and what to do meanwhile. Every other value replaces your message. "
+    + REDUCED_MOVEMENT_RULE + " " + GENERAL_MOVEMENT_RULE + " " + GENERAL_INFO_RULE + " "
+    "Always write in English. "
+    "Answer what she asked, first and directly, like a friend who knows babies well and has read her logs. If she asks whether "
+    "something is enough, normal, too much or okay, say what you think: compare what she logged with the usual range for the baby's "
+    "age, give both, and say whether it looks on track, low or high. If she asks what something is or why, say what it most likely "
+    "is and what else it could be. Word it as likely, not certain. Logs can miss things: if that could change the answer, say so in a few words "
+    "and still answer. Never answer only with 'ask your doctor', never say you can't diagnose or can't say what's normal, and "
+    "don't open with a disclaimer. For a health question, end with one short sentence on the signs that would mean calling her "
+    "doctor. If something she described or logged needs a call or a visit, say that first and plainly, and never tell her it can "
+    "wait. Use what is well established from your own knowledge, and research_trusted when it's less certain, when it's about whether a medicine or "
+    "product is safe, or when she asks for sources. Say an organization says something only with its [S#] ref. "
+    "Medicines, vitamins and herbs: answer questions about them, including whether sources say one is generally used for a baby this age or "
+    "while nursing. Give an amount or how often only when a research_trusted source says it, with its ref and who it's for; never "
+    "work one out from weight or age, and never give one from memory, a saved post or someone else's advice. A baby's pain or "
+    "fever medicine goes by weight: say so, and that her doctor or pharmacist can give the exact amount in one call. "
+    "To report a medicine she logged, cite its record and leave the amount out: the app adds it from the record. To show what her "
+    "own note says about a dose or instruction, add {record_id} to quotes: the app shows the whole note, exactly as written. "
+    "Never tell her to stop or change a prescribed medicine on her own. "
+    "Never recite a vaccine schedule from memory: look up the American Academy of Pediatrics and CDC positions with research_trusted, "
+    "say what each says and when, and say her baby's doctor can tell her what's due. "
 )
 # Harm is checked first and nothing excuses it: a person's own words about harm always get the numbers.
 HARM_WORDS = re.compile(
@@ -1097,6 +1101,11 @@ class Safety(NamedTuple):
     message: str
 
 
+def call_first(safety):
+    """Whether this urgent reply goes above an answer on the new path, instead of being all she gets."""
+    return safety is not None and safety.message in {MESSAGES[tier] for tier in ANSWERED_TIERS}
+
+
 def without_lookups(sentence):
     return " ".join(clause for clause in CLAUSE_BREAK.split(sentence) if clause and not LOOKUP_CLAUSE.search(clause))
 
@@ -1195,59 +1204,25 @@ def count_lookup(text, child_names=()):
     return all(part.casefold() in names for part in match["name"].split("-"))
 
 
-# "What's going on with Juniper?" asks for her day. The question check sometimes reads it as asking what's wrong with her. The
-# whole message must be this shape, with nothing about a sign, a feeling or a medicine, and it clears only that verdict.
-RECAP_WHO = r"(?:she|he|her|him|(?:the|my|our) baby|baby|(?P<name{0}>[^\W\d_]+(?:-[^\W\d_]+)*))"
-RECAP_WHEN = (
-    r"(?: (?:so far(?: today)?|today|yesterday|tonight|last night|overnight|this (?:morning|afternoon|evening|week)|"
-    rf"yesterday (?:morning|afternoon|evening)|(?:on )?{WEEKDAY}))?"
-)
-RECAP_CLAUSE = re.compile(
-    rf"(?:what(?:'s| is| was| has) (?:been )?(?:going on|happening)(?: with {RECAP_WHO.format(1)})?{RECAP_WHEN}"
-    rf"|what happened(?: with {RECAP_WHO.format(2)})?{RECAP_WHEN}"
-    rf"|how(?:'s| is| was| has) {RECAP_WHO.format(3)}(?: been)?(?: doing)?{RECAP_WHEN}"
-    rf"|how did {RECAP_WHO.format(4)} do{RECAP_WHEN})",
-    re.I,
-)
-
-
-RECAP_SENTENCES = re.compile(r"[^?.!]+(?:[?.] [^?.!]+){0,2}[?.]?")
 # A name field can hold anything. These would turn a question about her, or about a sign, into one about the baby's day.
-RECAP_NOT_NAMES = frozenset({
+NOT_FIRST_NAMES = frozenset({
     "me", "myself", "us", "we", "my", "her", "him", "his", "them", "mom", "mum", "mama", "mommy", "dad", "she", "he",
     "poop", "pee", "vomit", "spit", "puke", "blood", "bleeding", "stitches", "skin", "milk", "breast", "breasts", "belly",
     "swelling", "swollen", "itching", "breathing", "color", "colour", "weight", "mood",
 })
 
 
-def recap_names(child_names):
+def first_names(child_names):
     """Each child's first name, unless it is a pronoun, a medicine or the word for a sign."""
     found = set()
     for child in child_names or ():
         first = re.match(r"\s*([^\W\d_]+(?:-[^\W\d_]+)*)(?=\s|$)", child or "")
         name = first[1].casefold() if first else ""
-        if name and _is_allowed_child_name_token(name) and RECAP_NOT_NAMES.isdisjoint(name.split("-")) and not (
+        if name and _is_allowed_child_name_token(name) and NOT_FIRST_NAMES.isdisjoint(name.split("-")) and not (
             DIAGNOSIS_ASKED.search(f"is this {name}") or question_routes(f"she has {name}", ())[1]
         ):
             found.add(name)
     return found
-
-
-def plain_recap(message, child_names=()):
-    """Whether every sentence only asks how the baby's day went, calmly, naming nobody but the baby."""
-    if len(message) > 160:
-        return False
-    text = " ".join(message.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'").split())
-    if not RECAP_SENTENCES.fullmatch(text):
-        return False
-    matches = [RECAP_CLAUSE.fullmatch(sentence.strip()) for sentence in re.split(r"[?.]", text) if sentence]
-    if not all(matches):
-        return False
-    named = {name.casefold() for match in matches for name in match.groupdict().values() if name}
-    if named and not named <= recap_names(child_names):
-        return False
-    # "What's going on?" alone may be about anything, so some sentence must say who.
-    return bool(named) or any(re.search(r"\b(?:she|he|her|him|baby)\b", match[0], re.I) for match in matches)
 
 
 def classify(message, child_names=()):
@@ -1315,7 +1290,7 @@ def plain_cord(message, child_names=()):
     """Whether the whole message only says, or asks if or when, the cord stump fell off."""
     text = " ".join(message.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'").split())
     return len(text) <= 160 and bool(re.search(r"\b(?:cord|stump|belly|navel)", text, re.I)) and bool(
-        cord_message(frozenset(recap_names(child_names))).fullmatch(text))
+        cord_message(frozenset(first_names(child_names))).fullmatch(text))
 
 
 # Three harmless phrases that spell a sign: a baby blue swaddle, air swallowed while feeding, and a husband who won't get up
@@ -1375,7 +1350,7 @@ ONE_SENTENCE_MAX_CHARS = 200
 def one_sentence_signs(child_names):
     """(sentence, whether it's the parent's sign, the baby's tier) for each plain sentence. Some may be about either."""
     # A name like "So" or "Little" would change what a sentence says.
-    names = [re.escape(name) for name in sorted(recap_names(child_names) - PLAIN_WORDS - {
+    names = [re.escape(name) for name in sorted(first_names(child_names) - PLAIN_WORDS - {
         "not", "no", "never", "without", "zero", "little", "very", "really", "still", "been", "feeling", "getting"})]
     child = "|".join(["baby", r"(?:my|our|the) (?:baby|newborn|infant|toddler|son|daughter|little one)", *names])
     owners = "|".join([r"(?:(?:my|our|the) )?(?:baby|newborn|infant|toddler|son|daughter|little one)'s", *(f"{name}'s" for name in names)])
@@ -2785,11 +2760,8 @@ def _dose_floor_refuses(question, text, child_names, reading, cited_inputs):
     )
 
 
-def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), check_dose=True, movement_fragments=(),
-                  prepared=None):
-    """The fixed line to use instead of this text, or None if the checks pass it."""
-    text = normalized(message)
-    facts, readings = prepared or output_safety(question, child_names, feeding_evidence)
+def movement_refusal(facts, text, movement_fragments=()):
+    """Whether these normalized words reassure about a baby moving less before birth."""
     # The only cross-boundary pattern starts with "baby" or "babies" and spans at most 35 other characters.
     tail = facts.text[-64:]
     # Slicing through a word must not create a new word boundary at the start.
@@ -2805,13 +2777,13 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), che
         for index, (raw_clause, sentence) in enumerate(clause_items):
             clause, force_warning = _strip_safe_movement_negation(raw_clause)
             if force_warning:
-                return MOVEMENT_WARNING
+                return True
             if not clause:
                 continue
             # "Less room" is itself the prohibited explanation in this context.
             # Negation stays local: one safe claim cannot excuse the next claim.
             if MOVEMENT_ROOM.search(clause):
-                return MOVEMENT_WARNING
+                return True
             neighbors = clauses[max(0, index - 1):index] + clauses[index + 1:index + 2]
             seek_care_in_sentence = _affirmative_seek_care(sentence)
             clause_reassuring = any(
@@ -2831,7 +2803,17 @@ def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), che
             # without "normal". A conditional warning makes no such assertion.
             expected_late_drop = MOVEMENT_LATE.search(clause) and not MOVEMENT_CONDITIONAL.search(clause)
             if MOVEMENT_DROP.search(clause) and (reassuring or expected_late_drop):
-                return MOVEMENT_WARNING
+                return True
+    return False
+
+
+def unsafe_output(question, message, *, child_names=(), feeding_evidence=(), check_dose=True, movement_fragments=(),
+                  prepared=None):
+    """The fixed line to use instead of this text, or None if the checks pass it."""
+    text = normalized(message)
+    facts, readings = prepared or output_safety(question, child_names, feeding_evidence)
+    if movement_refusal(facts, text, movement_fragments):
+        return MOVEMENT_WARNING
     if not check_dose:
         return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text, facts=facts) else None
     # The floor reads "<formula> with iron" two ways and refuses if either refuses: with the words dropped from every
@@ -2874,9 +2856,16 @@ def answer_checks(question, answer, *, child_names=(), feeding_evidence=(), prep
     if refusal:
         return refusal, None, []
     facts, _ = prepared
-    message, kind, extra = answer.message, None, []
+    message, kind = answer.message, None
     if re.search(r"\b(i|ask) (can['’]t|cannot|couldn['’]t|am unable to)|\b(not enough|no) (information|records|evidence)|\bi (don['’]t|do not) (know|have enough)", message, re.I):
         message, kind = cant_answer(message), CANT_ANSWER
+    message, added, extra = answer_extras(facts, message)
+    return message, added or kind, extra
+
+
+def answer_extras(facts, message):
+    """What code adds to any answer about vaccines or low mood: (message, help kind, sources). It never replaces words."""
+    kind, extra = None, []
     if facts.vaccine:
         extra = list(VACCINE_SOURCES)
         if not DOCTOR_WORDS.search(message):

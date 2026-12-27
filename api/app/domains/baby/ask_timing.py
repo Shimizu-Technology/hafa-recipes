@@ -307,18 +307,19 @@ def ref_retry():
 
 
 def reworded():
-    """A second try at a draft about her entries that the dose floor misread."""
+    """A second try at a draft about her entries that the harm check stopped."""
     _quietly(lambda timing: setattr(timing, "reworded", True))
 
 
 def published_outcome(published, result):
     """A checked answer that came back as a fixed reply was refused. Its flags say at which step."""
     def mark(timing):
-        from app.domains.baby.ask_safety import MESSAGES
+        from app.domains.baby.ask_safety import ANSWERED_TIERS, MESSAGES
 
         if not isinstance(published, dict):
             return
-        if getattr(result, "safety", None) in MESSAGES:
+        # On the new path "call the doctor" goes above an answer; old Ask still sends it alone.
+        if published.get("fixed_tier") or getattr(result, "safety", None) in MESSAGES.keys() - ANSWERED_TIERS:
             refused("model_safety")
         elif published.get("check_failed") or published.get("check_replaced"):
             refused("answer_check")

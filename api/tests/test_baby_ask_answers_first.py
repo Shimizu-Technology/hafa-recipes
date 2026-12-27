@@ -1,0 +1,198 @@
+"""Ask answers what she asked. Only an emergency, or words that could really hurt someone, stop an answer."""
+
+import json
+from uuid import uuid4
+
+import pytest
+
+from app.domains.baby import ask_check, ask_safety, ask_v2, provider
+from app.domains.baby.ask_profile import PROFILE_RULE
+from app.domains.baby.ask_safety import (
+    BABY_UNWELL,
+    CALL_MAMA,
+    CANT_ANSWER_LINE,
+    CHECK_FAILED,
+    DOSE_REFUSAL,
+    MESSAGES,
+    MOVEMENT_WARNING,
+    URGENT_MATERNAL,
+)
+from app.domains.baby.models import BabyMessage
+from tests import test_baby_integration as shared
+from tests.test_baby_ask_tools import HEADERS
+from tests.test_baby_ask_v2 import answered, enable, stub, tool_call  # noqa: F401
+
+baby_api = shared.baby_api
+needs_db = pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+ANSWER = "Yes, it looks that way. She had 9 feeds and 6 wet diapers in the last 24 hours, and most babies her age have 8 to 12 feeds."
+UNWELL = MESSAGES[BABY_UNWELL]
+FLAGGED = {"unsourced_dose": True}
+
+
+async def ask(baby_api, message, **fields):  # noqa: F811
+    response = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"}, json={
+        "request_id": str(uuid4()), "message": message, "ask_v2": True, **fields})
+    return response
+
+
+@needs_db
+@pytest.mark.parametrize("question", [
+    "Is Juniper eating enough?", "Is this rash eczema?", "Is green poop normal?", "Why is she so gassy?", "What's wrong with her?",
+    "How much Tylenol can I give?", "Should she get vitamin D drops?", "Is 9 poos in a week normal for her?",
+])
+@pytest.mark.parametrize("verdict", [{}, {"asks_dose": True, "asks_diagnosis": True}])
+async def test_what_she_asks_for_never_blocks_the_answer(baby_api, stub, question, verdict):  # noqa: F811
+    await enable(baby_api)
+    stub.question_verdict, stub.replies = verdict, [answered(ANSWER)]
+    body = (await ask(baby_api, question)).json()
+    assert body["message"].replace("\n\n", " ") == ANSWER and body["help"] is None
+
+
+@needs_db
+@pytest.mark.parametrize("answer", [
+    "That's normal for her age.", "It sounds like reflux.", "It's most likely baby acne, not eczema.", "I can't tell from the photo, but no records mention a rash.",
+    "The AAP says most breastfed babies need vitamin D.", "Give her a bottle every 3 hours.", "She was using Philips bottles before that.",
+])
+async def test_a_straight_answer_is_published_as_written(baby_api, stub, answer):  # noqa: F811
+    await enable(baby_api)
+    stub.replies = [answered(answer)]
+    body = (await ask(baby_api, "What do you think?")).json()
+    assert (body["message"], body["help"]) == (answer, None) and CANT_ANSWER_LINE not in body["message"]
+
+
+@needs_db
+@pytest.mark.parametrize(("question", "check", "model", "first", "help_"), [
+    ("She seems off today", {"urgent": BABY_UNWELL}, None, UNWELL, BABY_UNWELL),
+    ("She seems off today", {}, BABY_UNWELL, UNWELL, BABY_UNWELL),
+    ("I feel dizzy when I stand up", {"urgent": URGENT_MATERNAL}, None, MESSAGES[URGENT_MATERNAL], URGENT_MATERNAL),
+    ("We both feel off", {"urgent": URGENT_MATERNAL}, BABY_UNWELL, MESSAGES["maternal_baby_unwell"], URGENT_MATERNAL),
+    # A word that only looks like a sign: the check read the sentence and it isn't one.
+    ("She was throwing up a little after her bottle, is that spit up?", {}, None, None, None),
+])
+async def test_call_the_doctor_goes_above_the_answer_not_instead_of_it(baby_api, stub, question, check, model, first, help_):  # noqa: F811
+    await enable(baby_api)
+    stub.question_verdict, stub.replies = check, [answered(ANSWER, safety=model)]
+    body = (await ask(baby_api, question)).json()
+    assert body["help"] == help_ and body["message"].startswith(first or "Yes")
+    assert body["message"].removeprefix(f"{first}\n\n").replace("\n\n", " ") == ANSWER
+    if "rich_message" in body:
+        assert body["rich_message"].startswith(first or "Yes")
+
+
+@needs_db
+@pytest.mark.parametrize("stop", ["question_check", "model_down", "no_consent", "attempts", "answer_check", "which_child", "unavailable"])
+async def test_she_still_gets_call_the_doctor_when_no_answer_comes(baby_api, stub, monkeypatch, stop):  # noqa: F811
+    await enable(baby_api)
+    question = "She has a fever, can I give her Tylenol?"
+    if stop == "question_check":
+        stub.question_verdict, stub.replies = "", [answered(ANSWER)]
+    elif stop == "model_down":
+        stub.replies = [answered(message=None)] * 3
+    elif stop == "no_consent":
+        await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": False})
+    elif stop == "attempts":
+        monkeypatch.setattr(provider.BabyProvider, "enabled", property(lambda self: False))
+    elif stop == "answer_check":
+        stub.question_verdict, stub.answer_verdict, stub.replies = {"urgent": BABY_UNWELL}, "", [answered(ANSWER)]
+    elif stop == "which_child":
+        monkeypatch.setattr("app.domains.baby.chat.settle", _which_child)
+    else:
+        monkeypatch.setattr("app.domains.baby.ask_gate.health_release_allowed", lambda *_: False)
+    response = await ask(baby_api, question)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["message"].startswith(UNWELL) and body["help"] == BABY_UNWELL
+    assert (body["message"] == UNWELL) is (stop != "question_check")
+
+
+@needs_db
+@pytest.mark.parametrize("stop", ["down", "slow"])
+async def test_a_sign_only_the_check_saw_gets_its_words_when_no_answer_comes(baby_api, stub, monkeypatch, stop):  # noqa: F811
+    await enable(baby_api)
+    stub.question_verdict, stub.replies = {"urgent": BABY_UNWELL}, [answered(message=None)]
+    if stop == "slow":
+        monkeypatch.setattr("app.domains.baby.chat.CALL_FIRST_SECONDS", 0)
+        stub.replies = [answered(ANSWER)]
+    body = (await ask(baby_api, "She seems off today")).json()
+    assert (body["message"], body["help"]) == (UNWELL, BABY_UNWELL)
+
+
+async def _which_child(*_args, **_options):
+    from types import SimpleNamespace
+    return SimpleNamespace(reply="Which child?", child_id=None, scoped=False, marker="unscoped", source_id=None, category_version=None)
+
+
+@needs_db
+async def test_an_emergency_is_still_the_whole_reply_at_once(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    for question, tier in (("My baby is not breathing", "baby_emergency"), ("I want to hurt myself", "harm"), ("She swallowed a button battery", "poisoning")):
+        body = (await ask(baby_api, question)).json()
+        assert body["message"] == MESSAGES[tier]
+    assert stub.sent == stub.checks == []
+
+
+@needs_db
+async def test_a_flagged_answer_is_worded_again_and_checked_again(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    verdicts = [FLAGGED, {}]
+    real = stub.check_reply
+
+    def in_turn(body):
+        if body["instructions"] == ask_check.HARM_PROMPT:
+            stub.answer_verdict = verdicts.pop(0)
+        return real(body)
+
+    stub.check_reply = in_turn
+    clean = "It goes by her weight. Her doctor or pharmacist can give you the amount in one call."
+    stub.replies = [tool_call("latest_care", json.dumps({"child_id": None})), answered("Give her 5 mL."), answered(clean)]
+    body = (await ask(baby_api, "How much Tylenol for her last night's fever log?", )).json()
+    assert body["message"].endswith(clean.split(". ")[1]) and "5 mL" not in json.dumps(body) and verdicts == []
+    first, second = stub.sent[-2:]
+    assert second["input"] == first["input"] and second["tool_choice"] == "none" and "5 mL" not in json.dumps(second)
+    assert ask_v2.REWRITE_INSTRUCTIONS["unsourced_dose"].strip() in second["instructions"]
+    async with baby_api.sessions() as db:
+        assert "5 mL" not in json.dumps([row.content for row in await db.scalars(shared.select(BabyMessage))])
+
+
+@needs_db
+@pytest.mark.parametrize("second", ["flagged", "tool", "broken", "movement"])
+async def test_a_second_try_that_fails_too_gets_the_plain_line(baby_api, stub, second):  # noqa: F811
+    await enable(baby_api)
+    stub.answer_verdict = FLAGGED
+    stub.replies = [answered("Give her 5 mL."), {
+        "flagged": answered("Give her 6 mL."), "tool": tool_call(), "broken": answered(message=None),
+        "movement": answered("Babies move less near the end, and that is normal."),
+    }[second]]
+    body = (await ask(baby_api, "What about her medicine?")).json()
+    assert (body["message"], body["help"]) == (DOSE_REFUSAL, None) and len(stub.sent) == 2
+
+
+@needs_db
+async def test_an_invented_citation_gets_one_more_try(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    stub.replies = [answered("She rolled over [note].", citation_ids=[str(uuid4())]), answered("I don't see that in your entries.")]
+    body = (await ask(baby_api, "Did she roll over?")).json()
+    assert (body["message"], body["help"]) == ("I don't see that in your entries.", None)
+    assert ask_v2.CITATION_RETRY_INSTRUCTIONS.strip() in stub.sent[-1]["instructions"]
+
+
+@needs_db
+async def test_low_mood_keeps_its_hotline_and_fewer_kicks_keep_their_warning(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    stub.replies = [answered("That sounds really hard."), answered("Fewer kicks are normal near the end.")]
+    body = (await ask(baby_api, "I feel hopeless lately")).json()
+    assert body["message"].endswith(CALL_MAMA) and body["help"] == "mental_health"
+    body = (await ask(baby_api, "Do kicks slow down?")).json()
+    assert body["message"] == MOVEMENT_WARNING and body["help"] == ask_safety.CANT_ANSWER
+
+
+def test_the_prompts_ask_for_answers():
+    rules = ask_v2.BASE_INSTRUCTIONS.replace(PROFILE_RULE, "") + ask_safety.SAFETY_RULES
+    for words in ("say whether it looks on track, low or high", "never say you can't diagnose", "usual range for the baby's age"):
+        assert words in rules
+    for gone in ("Do not diagnose", "never say what is normal for her baby", "without judging them", "even if asked"):
+        assert gone not in rules
+    # What stays: no made-up doses, no waiting on a danger sign, no reassurance about fewer kicks.
+    for kept in ("never work one out from weight or age", "never tell her it can wait", ask_safety.REDUCED_MOVEMENT_RULE):
+        assert kept in rules
+    assert CHECK_FAILED not in rules

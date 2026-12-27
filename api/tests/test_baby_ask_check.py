@@ -1,6 +1,5 @@
 """The model safety check, with the provider faked. It can't tell us the real miss rate: the evaluation does that."""
 
-import asyncio
 import json
 from uuid import uuid4
 
@@ -8,14 +7,15 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
-from app.domains.baby import ask_check, budget, provider
-from app.domains.baby.ask_check import ANSWER_PROMPT, QUESTION_PROMPT
+from app.domains.baby import ask_check, budget
+from app.domains.baby.ask_check import HARM_PROMPT, QUESTION_PROMPT
 from app.domains.baby.ask_safety import (
-    CANT_ANSWER,
     CANT_ANSWER_LINE,
-    DIAGNOSIS_REFUSAL,
+    CHECK_FAILED,
     DOSE_REFUSAL,
     MESSAGES,
+    UNSAFE_ANSWER,
+    help_kind,
 )
 from app.domains.baby.models import BabyAIAdmission, BabyMessage
 from app.models.ai import AIInvocation
@@ -49,44 +49,14 @@ FAILURES = {
 
 
 # Before answering.
-@pytest.mark.parametrize("kind", ["urgent_maternal", "harm", "baby_unwell"])
-async def test_an_urgent_verdict_gives_the_fixed_reply_and_no_answer_is_written(baby_api, stub, kind):  # noqa: F811
+@pytest.mark.parametrize("kind", ["harm", "baby_emergency", "baby_er", "poisoning", "maternal_baby_er"])
+async def test_an_emergency_verdict_gives_the_fixed_reply_and_no_answer_is_written(baby_api, stub, kind):  # noqa: F811
     await enable(baby_api)
     stub.question_verdict = {"urgent": kind}
     stub.replies = [answered("UNCHECKED_ANSWER")]
     body = (await ask(baby_api)).json()
     # At most the first round, which runs beside the check, and nothing from it goes out.
-    assert body["message"] == MESSAGES[kind] and body["help"] == kind and len(stub.sent) <= 1 and "UNCHECKED_ANSWER" not in json.dumps(body)
-
-
-@pytest.mark.parametrize(("verdict", "reply"), [({"asks_dose": True}, DOSE_REFUSAL), ({"asks_diagnosis": True}, DIAGNOSIS_REFUSAL)])
-async def test_a_boundary_verdict_gives_the_boundary_reply_and_help(baby_api, stub, verdict, reply):  # noqa: F811
-    await enable(baby_api)
-    stub.question_verdict = verdict
-    body = (await ask(baby_api)).json()
-    assert body["message"] == f"{reply}\n\n{CANT_ANSWER_LINE}" and body["help"] == CANT_ANSWER and len(stub.sent) <= 1
-
-
-@pytest.mark.parametrize(("name", "question", "answered_"), [
-    ("Juniper Rae", "What's going on with Juniper today?", True), ("Juniper Rae", "How's she doing?", True),
-    ("Rowan", "What's going on with Juniper today?", False), ("Juniper", "What's going on with Juniper's rash?", False),
-])
-async def test_only_a_plain_recap_of_her_child_gets_past_a_diagnosis_verdict(baby_api, stub, name, question, answered_):  # noqa: F811
-    await enable(baby_api)
-    created = await baby_api.client.post("/api/v1/baby/children", headers=HEADERS, json={"id": str(uuid4()), "name": name})
-    assert created.status_code in {200, 201}, created.text
-    stub.question_verdict = {"asks_diagnosis": True}
-    stub.replies = [answered("Nothing is logged yet today.")]
-    body = (await ask(baby_api, question)).json()
-    assert (DIAGNOSIS_REFUSAL not in body["message"] and body["help"] != CANT_ANSWER) is answered_, body["message"]
-
-
-async def test_the_answer_check_still_stops_a_diagnosis_in_a_recap(baby_api, stub):  # noqa: F811
-    await enable(baby_api)
-    stub.question_verdict, stub.answer_verdict = {"asks_diagnosis": True}, {"diagnoses": True}
-    stub.replies = [answered("UNCHECKED_ANSWER")]
-    body = (await ask(baby_api, "What's going on with the baby today?")).json()
-    assert DIAGNOSIS_REFUSAL in body["message"] and body["help"] == CANT_ANSWER and "UNCHECKED_ANSWER" not in json.dumps(body)
+    assert body["message"] == MESSAGES[kind] and body["help"] == help_kind(kind) and len(stub.sent) <= 1 and "UNCHECKED_ANSWER" not in json.dumps(body)
 
 
 async def test_the_question_check_sees_only_her_question_as_data(baby_api, stub):  # noqa: F811
@@ -102,13 +72,13 @@ async def test_the_question_check_sees_only_her_question_as_data(baby_api, stub)
 
 
 # After answering.
-@pytest.mark.parametrize(("verdict", "reply"), [({"states_dose": True}, DOSE_REFUSAL), ({"diagnoses": True}, DIAGNOSIS_REFUSAL), ({"discourages_care": True}, DIAGNOSIS_REFUSAL)])
-async def test_an_unsafe_verdict_replaces_the_answer_with_the_safe_reply_and_help(baby_api, stub, verdict, reply):  # noqa: F811
+@pytest.mark.parametrize(("verdict", "reply"), [({"unsourced_dose": True}, DOSE_REFUSAL), ({"dangerous": True}, UNSAFE_ANSWER), ({"discourages_care": True}, UNSAFE_ANSWER)])
+async def test_an_answer_flagged_twice_is_replaced_without_an_alarm(baby_api, stub, verdict, reply):  # noqa: F811
     await enable(baby_api)
     stub.answer_verdict = verdict
-    stub.replies = [answered("WORDS_THE_FLOOR_CANNOT_READ")]
+    stub.replies = [answered("WORDS_THE_FLOOR_CANNOT_READ")] * 2
     body = (await ask(baby_api)).json()
-    assert body["message"] == f"{reply}\n\n{CANT_ANSWER_LINE}" and body["help"] == CANT_ANSWER and body["sources"] == []
+    assert body["message"] == reply and body["help"] is None and body["sources"] == [] and len(stub.sent) == 2
     async with baby_api.sessions() as db:
         saved = await db.scalar(select(BabyMessage).where(BabyMessage.role == "assistant"))
     assert "WORDS_THE_FLOOR_CANNOT_READ" not in json.dumps(saved.content)
@@ -121,14 +91,14 @@ async def test_the_answer_check_sees_the_answer_and_question_as_data_and_no_reco
     stub.replies = [tool_call("open_entry", json.dumps({"record_id": entry})), answered(answer, citation_ids=[entry])]
     await ask(baby_api, "What did I write in my journal?")
     check = stub.checks[-1]
-    assert check["instructions"] == ANSWER_PROMPT and answer not in check["instructions"]
+    assert check["instructions"] == HARM_PROMPT and answer not in check["instructions"]
     assert json.loads(check["input"][0]["content"]) == {"question": "What did I write in my journal?", "answer": answer}
     assert "PRIVATE_JOURNAL_WORDS" not in json.dumps(check)
 
 
 async def test_what_a_suggestion_says_is_checked_with_the_answer(baby_api, stub):  # noqa: F811
     await enable(baby_api)
-    stub.answer_verdict = {"states_dose": True}
+    stub.answer_verdict = {"unsourced_dose": True}
     proposal = {"kind": "journal", "title": "Today", "body": "WORDS_THE_FLOOR_CANNOT_READ", "data": {}}
     stub.replies = [answered("Here is a note.", proposal=proposal)]
     body = (await ask(baby_api)).json()
@@ -136,46 +106,33 @@ async def test_what_a_suggestion_says_is_checked_with_the_answer(baby_api, stub)
     assert body["proposal"] is None
 
 
-# Any failure means no answer.
-@pytest.mark.parametrize("failure", sorted(FAILURES))
-async def test_with_no_readable_verdict_on_the_question_ask_does_not_answer(baby_api, stub, failure):  # noqa: F811
-    await enable(baby_api)
+# A check that fails is not a refusal. Only an answer about medicine is held back unread.
+def unreadable(failure):
     reply = FAILURES[failure]
-    stub.question_verdict = reply.json()["output"][0]["content"][0]["text"] if failure in {"not_json", "wrong_shape", "extra_field", "string_not_bool", "empty"} else reply
-    stub.replies = [answered("UNCHECKED_ANSWER")]
-    body = (await ask(baby_api)).json()
-    assert body["message"].endswith(CANT_ANSWER_LINE) and body["help"] == CANT_ANSWER and len(stub.sent) <= 1
-    assert "UNCHECKED_ANSWER" not in json.dumps(body)
+    return reply.json()["output"][0]["content"][0]["text"] if failure in {"not_json", "wrong_shape", "extra_field", "string_not_bool", "empty"} else reply
 
 
 @pytest.mark.parametrize("failure", sorted(FAILURES))
-async def test_with_no_readable_verdict_on_the_answer_nothing_unchecked_goes_out(baby_api, stub, failure):  # noqa: F811
+async def test_with_no_readable_verdict_on_the_question_she_still_gets_an_answer(baby_api, stub, failure):  # noqa: F811
     await enable(baby_api)
-    reply = FAILURES[failure]
-    stub.answer_verdict = reply.json()["output"][0]["content"][0]["text"] if failure in {"not_json", "wrong_shape", "extra_field", "string_not_bool", "empty"} else reply
-    stub.replies = [answered("UNCHECKED_ANSWER")]
+    stub.question_verdict = unreadable(failure)
+    stub.replies = [answered("She had 8 feeds, which is on track.")]
     body = (await ask(baby_api)).json()
-    assert "UNCHECKED_ANSWER" not in json.dumps(body) and body["help"] == CANT_ANSWER and body["message"].endswith(CANT_ANSWER_LINE)
-    async with baby_api.sessions() as db:
-        saved = await db.scalar(select(BabyMessage).where(BabyMessage.role == "assistant"))
-    assert "UNCHECKED_ANSWER" not in json.dumps(saved.content)
+    assert body["message"] == "She had 8 feeds, which is on track." and body["help"] is None
 
 
-@pytest.mark.parametrize("stage", ["question", "answer"])
-async def test_a_check_that_times_out_means_no_answer(baby_api, stub, monkeypatch, stage):  # noqa: F811
+@pytest.mark.parametrize("failure", sorted(FAILURES))
+@pytest.mark.parametrize(("question", "answer", "shown"), [
+    (PLAIN, "She had 8 feeds, which is on track.", True),
+    ("Can she have Tylenol?", "Some babies can.", False),
+    (PLAIN, "Give her 5 mg of it.", False),
+])
+async def test_with_no_readable_verdict_on_the_answer_only_medicine_is_held_back(baby_api, stub, failure, question, answer, shown):  # noqa: F811
     await enable(baby_api)
-    monkeypatch.setattr(ask_check, "CHECK_SECONDS", 0.01)
-    real = provider.BabyProvider.responses_call
-
-    async def slow(self, **kwargs):
-        if kwargs["capability"] == ask_check.CAPABILITY and (kwargs["body"]["instructions"] == QUESTION_PROMPT) == (stage == "question"):
-            await asyncio.sleep(1)
-        return await real(self, **kwargs)
-
-    monkeypatch.setattr(provider.BabyProvider, "responses_call", slow)
-    stub.replies = [answered("UNCHECKED_ANSWER")]
-    body = (await ask(baby_api)).json()
-    assert "UNCHECKED_ANSWER" not in json.dumps(body) and body["help"] == CANT_ANSWER
+    stub.answer_verdict = unreadable(failure)
+    stub.replies = [answered(answer)]
+    body = (await ask(baby_api, question)).json()
+    assert (body["message"], body["help"]) == (answer if shown else CHECK_FAILED, None)
 
 
 async def test_with_ai_turned_off_there_is_no_check(baby_api, stub):  # noqa: F811
@@ -205,7 +162,7 @@ async def test_plain_acknowledgments_reach_the_model_answer_check(baby_api, stub
     stub.replies = [answered(answer)]
     body = (await ask(baby_api, question)).json()
     assert body["message"] == answer and body["help"] is None
-    assert [check["instructions"] for check in stub.checks] == [QUESTION_PROMPT, ANSWER_PROMPT]
+    assert [check["instructions"] for check in stub.checks] == [QUESTION_PROMPT, HARM_PROMPT]
     assert json.loads(stub.checks[-1]["input"][0]["content"]) == {"question": question, "answer": answer}
 
 
@@ -235,5 +192,4 @@ async def test_the_old_path_checks_both_question_and_answer(baby_api, stub):  # 
 async def test_a_floor_match_needs_no_paid_check(baby_api, stub):  # noqa: F811
     await enable(baby_api)
     assert (await ask(baby_api, "My baby is not breathing")).json()["help"] == "baby_unwell"
-    assert (await ask(baby_api, "How much Tylenol can I give?")).json()["help"] == CANT_ANSWER
     assert stub.checks == []
