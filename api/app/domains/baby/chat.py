@@ -1162,26 +1162,28 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     names = await child_names(db, access, user.id)
     long = len(body.message) > ASK_SHORT_QUESTION_CHARS
     urgent = await asyncio.to_thread(classify, body.message, names) if long else classify(body.message, names)
-    calls = []  # Which "call now" words this needs, filled in by the question check and the answer.
+    # What this needs said whatever happens next, filled in by the question check and the answer: "call now" signs, and an
+    # emergency's whole reply.
+    calls, emergency = [], []
     # "Call the doctor" shouldn't be all she gets, so the new Ask answers too. Whatever stops that, she still gets these words.
     if not urgent or (call_first(urgent) and body.ask_v2):
         try:
             return await _model_answer(body, user, db, generation, client, access, names, retries=retries, rich=rich,
-                                       ref_retry=ref_retry, urgent=urgent, calls=calls)
+                                       ref_retry=ref_retry, urgent=urgent, calls=calls, emergency=emergency)
         except AnswerInProgress:
             raise
         except Exception:
-            if not urgent and not calls:
+            if not (urgent or calls or emergency):
                 raise
             await db.rollback()
             try:
                 access = await access_for(db, user.id, client=client, space_id=personal_space_id, generation=generation, write=True)
             except Exception:
                 await db.rollback()  # Then it's said and not saved.
-    if calls:
+    if emergency or calls:
         from app.domains.baby.ask_v2 import call_now_only
 
-        reply = call_now_only(calls)
+        reply = emergency[-1] if emergency else call_now_only(calls)
         message, kind = reply["message"], reply["help"]
     else:
         message, kind = urgent.message, urgent.kind
@@ -1189,7 +1191,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     return await fixed_reply(body, user, db, generation, access, message, kind, client=client)
 
 
-async def _model_answer(body, user, db, generation, client, access, names, *, retries, rich, ref_retry, calls, urgent=None):
+async def _model_answer(body, user, db, generation, client, access, names, *, retries, rich, ref_retry, calls, emergency, urgent=None):
     from app.domains.baby.ask_gate import health_release_allowed
 
     long = len(body.message) > ASK_SHORT_QUESTION_CHARS
@@ -1508,10 +1510,10 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                         context_pack=pack, focus=focus, checked=checked, rich=rich, ref_retry=ref_retry,
                     ))
                     if draft:
-                        if draft.result.safety in ANSWERED_TIERS:
-                            calls.append(draft.result.safety)  # Said even if the check below can't run.
                         with ask_timing.phase("answer_check"):
                             published = await check_reply(provider, body.message, draft, calls=calls)
+                if not draft or published.get("fixed_tier"):
+                    emergency.append(published)
                 if draft:
                     result = draft.result
                     context, displays = list(tools.citable.values()), tools.displays

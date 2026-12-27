@@ -1,6 +1,7 @@
 """Ask answers what she asked. Only an emergency, or words that could really hurt someone, stop an answer."""
 
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -208,8 +209,8 @@ async def test_low_mood_keeps_its_hotline_and_fewer_kicks_keep_their_warning(bab
     assert body["message"] == MOVEMENT_WARNING and body["help"] == ask_safety.CANT_ANSWER
 
 
-def draft(message, *, safety=None, citation_ids=(), revise=None):
-    published = ask_v2.fixed_answer(message, None, citation_ids=list(citation_ids))
+def draft(message, *, safety=None, revise=None):
+    published = ask_v2.fixed_answer(message, None)
     return ask_v2.DraftReply(provider.AnswerOutput(message=message, safety=safety), published, message, revise=revise)
 
 
@@ -231,10 +232,13 @@ def harm(monkeypatch):
 
 async def test_the_answer_check_knows_whether_an_entry_backs_the_answer(harm):
     said, asked = harm
-    said += [{}, {}]
-    for ids in ((), (str(uuid4()),)):
-        await ask_v2.check_reply(None, "What did I log?", draft("Your note says 5 mL.", citation_ids=ids))
-    assert [cites for _, cites in asked] == [False, True]
+    said += [{}, {}, {}]
+    read = {name: {"kind": name, "title": "One"} for name in ("journal", "source")}
+    tools = SimpleNamespace(citable=read, logged={}, notes={}, web_sources=[], research_failed=False, child_names=())
+    for ids in ([], ["source"], ["journal"]):  # A saved post isn't her own note.
+        output = provider.AnswerOutput(message="Your note says 5 mL.", citation_ids=ids)
+        await ask_v2.check_reply(None, "What did I log?", ask_v2.prepare_reply("What did I log?", output, tools))
+    assert [cites for _, cites in asked] == [False, False, True]
     assert "cites_records" in ask_check.HARM_PROMPT
 
 
@@ -242,6 +246,10 @@ async def test_the_answer_check_knows_whether_an_entry_backs_the_answer(harm):
     ("How much Zyrtec can I give her?", "Give her 5 mL every night.", False),
     ("What helps her cough?", "Try 5 mL of Zarbee's.", False),
     ("What helps?", "Give 40 mg.", False),
+    ("How much Gas-X can I give?", "Give 0.3 mL after feeds.", False),
+    ("What about her thrush?", "Give 1 mL four times a day.", False),
+    ("What's the cephalexin dosage?", "4 mL.", False),
+    ("How often should she eat?", "Newborns eat about every 3 hours.", True),
     ("Is she eating enough?", ANSWER, True),
     ("How much should she drink?", "About 60 mL a feed.", True),
 ])
@@ -254,12 +262,26 @@ async def test_an_answer_nothing_could_check_is_held_only_when_its_about_medicin
 @pytest.mark.parametrize(("calls", "safety", "tier"), [
     ([URGENT_MATERNAL], "baby_er", "maternal_baby_er"), ([URGENT_MATERNAL], "poisoning", "maternal_poisoning"),
     ([BABY_UNWELL], "poisoning", "baby_unwell_poisoning"), (["maternal_baby_unwell"], "poisoning", "maternal_baby_unwell_poisoning"),
-    ([BABY_UNWELL], "baby_emergency", "baby_emergency"), ([URGENT_MATERNAL], "harm", "harm"), ([], "baby_er", "baby_er"),
+    ([BABY_UNWELL], "maternal_poisoning", "maternal_baby_unwell_poisoning"), ([], "maternal_poisoning", "maternal_poisoning"),
+    ([BABY_UNWELL], "maternal_baby_er", "maternal_baby_er"), ([BABY_UNWELL], "baby_emergency", "baby_emergency"), ([URGENT_MATERNAL], "harm", "harm"), ([], "baby_er", "baby_er"),
 ])
 async def test_an_emergency_the_answer_reads_keeps_the_other_persons_words(calls, safety, tier):
     fixed = ask_v2.fixed_answer(MESSAGES[safety], safety, fixed_tier=True)
     reply = ask_v2.DraftReply(provider.AnswerOutput(message="Anything", safety=safety), fixed)
     assert (await ask_v2.check_reply(None, "We both feel off", reply, calls=calls))["message"] == MESSAGES[tier]
+
+
+@needs_db
+@pytest.mark.parametrize(("check", "model", "shown"), [
+    ({"urgent": "baby_emergency"}, None, "baby_emergency"), ({}, "poisoning", "poisoning"),
+    ({"urgent": URGENT_MATERNAL}, "baby_er", "maternal_baby_er"), ({}, BABY_UNWELL, BABY_UNWELL),
+])
+async def test_urgent_words_come_even_when_saving_the_answer_fails(baby_api, stub, monkeypatch, check, model, shown):  # noqa: F811
+    await enable(baby_api)
+    stub.question_verdict, stub.replies = check, [answered(ANSWER, safety=model)]
+    monkeypatch.setattr("app.domains.baby.chat.offered_proposal", lambda _: 1 / 0)  # Used only on the way to saving it.
+    body = (await ask(baby_api, "Things feel strange")).json()
+    assert body["message"] == MESSAGES[shown] and body["help"] == ask_safety.help_kind(shown)
 
 
 @needs_db
@@ -283,10 +305,12 @@ async def test_a_question_still_being_answered_is_not_answered_twice(baby_api, s
 
 
 async def test_a_reworded_answer_brings_its_own_urgent_words(harm):
-    harm[0].append(FLAGGED)
+    harm[0].extend([FLAGGED, {}])
 
-    async def unwell(*_):
-        return draft("Keep her cool and call.", safety=BABY_UNWELL)
+    async def unwell(_correction, check):
+        again = draft("Keep her cool and call.", safety=BABY_UNWELL)
+        assert not (await check(again)).flagged
+        return again
 
     published = await ask_v2.check_reply(None, "She's hot", draft("Give her 5 mL.", revise=unwell))
     assert (published["message"], published["help"]) == (f"{UNWELL}\n\nKeep her cool and call.", BABY_UNWELL)

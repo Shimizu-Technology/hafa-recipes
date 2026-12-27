@@ -2863,6 +2863,16 @@ def answer_checks(question, answer, *, child_names=(), feeding_evidence=(), prep
     return message, added or kind, extra
 
 
+def about_medicine(text):
+    """Whether an answer no model could check might give a dose. It's read widely: "give 1 mL four times a day" names nothing."""
+    words = normalized(text)
+    return bool(
+        any(pattern.search(words) for pattern in (BOUNDARY_MEDICINE, FORMULA_OTHER_PRODUCT, DOSE_AMOUNT))
+        or re.search(r"\bdos(?:e[sd]?|ages?|ing)\b", words, re.I)
+        or (LIQUID_AMOUNT.search(words) or FREQUENCY.search(words)) and not CARE_NOT_MEDICINE.search(words)
+    )
+
+
 def answer_extras(facts, message):
     """What code adds to any answer about vaccines or low mood: (message, help kind, sources). It never replaces words."""
     kind, extra = None, []

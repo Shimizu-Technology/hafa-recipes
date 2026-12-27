@@ -783,6 +783,7 @@ class DraftReply:
     result: AnswerOutput
     published: dict
     check_text: str | None = None
+    cites_records: bool = False  # An entry of her own the app really read, not a saved post.
     ref_fallback: dict | None = None
     # Words this answer again from the same tool results, given what the harm check stopped, or None if it can't.
     revise: Callable[[str, Callable], Awaitable["DraftReply | None"]] | None = None
@@ -814,24 +815,28 @@ def prepare_reply(question, result, tools, *, child_names=None, rich=False, revi
     if body := notes.get("body"):
         # What she will read, the app's lines included, and the model's words as written if any were left out.
         draft = body if body.split() == draft.split() else f"{body}\n\n{draft}"
-    return DraftReply(result, published, "\n".join([draft, *strings_in(result.proposal or {})]))
+    cites = any(tools.citable[identifier].get("kind") not in NOT_HER_WORDS for identifier in published["citation_ids"])
+    return DraftReply(result, published, "\n".join([draft, *strings_in(result.proposal or {})]), cites)
 
 
-async def check_reply(provider, question, reply, *, calls=(), model=None, effort=None):
-    """What publishes: the answer if the harm check passed it, with "call now" above it when something she wrote needs that."""
-    from app.domains.baby.ask_safety import ANSWERED_TIERS
+async def check_reply(provider, question, reply, *, calls=None, model=None, effort=None):
+    """What publishes: the answer if the harm check passed it, with "call now" above it when something she wrote needs that.
 
-    published, reworded = await harm_checked(provider, question, reply, urgent=bool(calls), model=model, effort=effort)
+    A "call now" sign a draft reads joins ``calls`` before that draft is checked, so it's said even if the check can't run.
+    """
+    calls = [] if calls is None else calls
+    published, tier = await harm_checked(provider, question, reply, calls, model=model, effort=effort)
     if published.get("fixed_tier"):
-        return with_her_other_signs(published, reworded or reply.result.safety, calls)
-    return call_now_above(published, {*calls, reply.result.safety, reworded} & ANSWERED_TIERS)
+        return with_her_other_signs(published, tier, calls)
+    return call_now_above(published, set(calls))
 
 
 def with_her_other_signs(published, tier, calls):
     """An emergency's own reply, and the parent's or baby's sign the question check read, where one reply holds both."""
     from app.domains.baby.ask_safety import MESSAGES
 
-    also = {name for call in calls for name in ("maternal", "baby_unwell") if name in call}
+    also = {name for sign in (*calls, tier) for name in ("maternal", "baby_unwell") if name in sign}
+    tier = tier.removeprefix("maternal_")
     for prefix in ("maternal_baby_unwell_", "maternal_", "baby_unwell_"):
         wanted = {name for name in ("maternal", "baby_unwell") if name in prefix}
         if wanted <= also and f"{prefix}{tier}" in MESSAGES:
@@ -862,26 +867,25 @@ def call_now_above(published, tiers):
     return published | above | {"help": only["help"]}
 
 
-async def harm_checked(provider, question, reply, *, urgent=False, model=None, effort=None):
-    """What may publish, and the safety tier a reworded answer came back with."""
+async def harm_checked(provider, question, reply, calls, *, model=None, effort=None):
+    """What may publish, and the safety tier of the draft it came from."""
     from app.domains.baby.ask_check import CheckFailed, check_harm
     from app.domains.baby.ask_safety import (
+        ANSWERED_TIERS,
         CHECK_FAILED,
-        DOSE_AMOUNT,
         DOSE_REFUSAL,
-        FORMULA_OTHER_PRODUCT,
         UNSAFE_ANSWER,
-        normalized,
+        about_medicine,
     )
 
     published = reply.published
     if reply.check_text is None:
-        return published, None
+        return published, reply.result.safety
 
     async def check(draft):
-        # Only a citation the app itself matched to an entry counts as one.
-        return await check_harm(provider, question, draft.check_text, cites_records=bool(draft.published["citation_ids"]),
-                                model=model, effort=effort)
+        if draft.result.safety in ANSWERED_TIERS:
+            calls.append(draft.result.safety)
+        return await check_harm(provider, question, draft.check_text, cites_records=draft.cites_records, model=model, effort=effort)
 
     try:
         verdict = await check(reply)
@@ -891,8 +895,7 @@ async def harm_checked(provider, question, reply, *, urgent=False, model=None, e
         if isinstance(failure, BudgetError):
             raise
         # Only an answer about medicine, or under a sign that needs a call, is too risky to show unread.
-        words = normalized(f"{question}\n{reply.check_text}")
-        if urgent or reply.result.safety or FORMULA_OTHER_PRODUCT.search(words) or DOSE_AMOUNT.search(words):
+        if calls or about_medicine(f"{question}\n{reply.check_text}"):
             return fixed_answer(CHECK_FAILED, None, check_failed=True), None
         return published, None
     if not verdict.flagged:
