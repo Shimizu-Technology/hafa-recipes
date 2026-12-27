@@ -97,18 +97,18 @@ function Question({ text, failed = false }: { text: string; failed?: boolean }) 
  * The entries an answer used, folded to one row with how many. A tap opens the same list under it, and closes it again.
  */
 function FromYourEntries({ citations, action, onToggle }: { citations: Citation[];
-  /** Sits beside the row, or under it at the largest text sizes, and stays there when the list opens below. */
+  /** Sits beside the row, or after it and its open list at larger text sizes, where the row needs the whole width. */
   action: ReactNode;
   /** Told before it opens or closes, so the chat holds still rather than following its end. */
   onToggle: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), [open, setOpen] = useState(false), count = citations.length;
   // At 2× and up the words take the whole width, with the count and chevron under them, as Row does. "entries", its
   // longest word, then fits even on a 320pt phone at the largest size, so it never needs to be set smaller.
-  const full = fontScale >= 2;
+  const full = fontScale >= 2, stacked = fontScale >= 1.5;
   const toggle = () => { onToggle(); setOpen(!open); };
   return <View style={{ gap: 8 }}>
-    <View style={full ? { gap: 8 } : { flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <View style={full ? undefined : { flex: 1, minWidth: 0 }}>
+    <View style={stacked ? undefined : { flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={stacked ? undefined : { flex: 1, minWidth: 0 }}>
         <Grouped>
           <PressTarget accessibilityRole="button" accessibilityLabel={`From your entries, ${count}`}
             accessibilityHint={open ? "Hides the list" : "Shows the entries this answer used"}
@@ -121,7 +121,7 @@ function FromYourEntries({ citations, action, onToggle }: { citations: Citation[
           </PressTarget>
         </Grouped>
       </View>
-      {action}
+      {!stacked && action}
     </View>
     {open && <Grouped>{citations.map((citation, sourceIndex) => (
       <Row
@@ -133,6 +133,7 @@ function FromYourEntries({ citations, action, onToggle }: { citations: Citation[
         onPress={() => router.push({ pathname: "/record/[id]", params: { id: citation.id } })}
       />
     ))}</Grouped>}
+    {stacked && action}
   </View>;
 }
 
@@ -268,7 +269,7 @@ function AskChat({ back }: { back: boolean }) {
       title={focused ? "Ask about this" : "Ask"}
       subtitle={focusedDay ? friendlyDate(focusedDay) : focused ? chat.focusedTitle ?? "Your selected saved entry"
         // What Ask is for is said until she has asked something; then the chat starts at the top.
-        : !showHistory && (messages.length || turn) ? undefined : "Find what you saved and make sense of your notes."}
+        : showHistory || messages.length || turn ? undefined : "Find what you saved and make sense of your notes."}
       followEnd={!showHistory && (messages.length > 0 || !!turn || (busy && !chat.resolving)) && !held}
       footer={<View style={{ gap: 10 }}>
         {needsHelp && large && <>

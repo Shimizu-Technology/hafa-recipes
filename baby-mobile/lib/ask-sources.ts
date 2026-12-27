@@ -18,12 +18,16 @@ export function answeredCalmly(messages: readonly { role: string; help?: unknown
 
 export const CANT_ANSWER_LINE = "If this might be urgent, open Help or call 911.";
 
+/** Words of a reply that asks her to act now. */
+const actNow = /\b(?:911|988|1-?800|poison\w*|emergenc\w*|urgent\w*|immediate\w*|right away|seek|now|don['’]t wait|moving less)\b/i;
+
 /**
- * An answer that only says Ask couldn't tell: Open Help follows it. Any other reply that needs Help, poisoning included
- * (the API sends it as "cant_answer" too, without this line), keeps Open Help first.
+ * An answer that only says Ask couldn't tell: Open Help follows it. The API sends poisoning and a baby moving less as
+ * "cant_answer" too, so a reply that says anything about acting now keeps Open Help first.
  */
 export function onlyCantTell(message: { help?: unknown; content: string }) {
-  return message.help === "cant_answer" && message.content.includes(CANT_ANSWER_LINE);
+  return message.help === "cant_answer" && message.content.includes(CANT_ANSWER_LINE)
+    && !actNow.test(message.content.replace(CANT_ANSWER_LINE, ""));
 }
 
 /** Only a real web link is ever handed to the phone to open. */

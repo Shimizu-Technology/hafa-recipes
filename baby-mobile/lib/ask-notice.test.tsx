@@ -127,6 +127,7 @@ it("puts Open Help under a listed day whose answer couldn't tell, with the hint 
 it.each([
   // The API sends poisoning as "cant_answer" too, without the line that only says Ask couldn't tell.
   ["cant_answer", "For suspected poisoning or an accidental overdose, call US Poison Control now at 1-800-222-1222. Don’t wait for Ask."],
+  ["cant_answer", "Baby moving less or stopped? Seek medical care immediately. Don’t wait to finish a count.\n\nIf this might be urgent, open Help or call 911."],
   ["harm", "Call or text 988 now."], ["urgent_maternal", "Call your doctor now."], ["baby_unwell", "Call your baby's doctor now."],
 ])("keeps Open Help first, and full strength, on an urgent %s reply", async (help, content) => {
   scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content, help }];
@@ -200,6 +201,17 @@ it("puts Copy under every answer", async () => {
   await act(async () => { renderer = create(<AskScreen />); });
   expect(renderer!.root.findAll((n) => (n.type as unknown) === "CopyAnswer").map((n) => n.props.text)).toEqual(["Eleven hours"]);
   expect(renderer!.root.findAll((n) => n.props.accessibilityLabel === "From your entries, 1").length).toBeGreaterThan(0);
+});
+
+it.each([1.5, 2, 3.1])("puts Copy after the open list of entries at %s× text", async (fontScale) => {
+  scope.fontScale = fontScale;
+  scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "Eleven hours", citations: [{ id: "a", title: "Night sleep" }] }] as never;
+  await act(async () => { renderer = create(<AskScreen />); });
+  const row = renderer!.root.findAll((n) => n.props.accessibilityLabel === "From your entries, 1")[0];
+  await act(async () => row.props.onPress());
+  const tree = JSON.stringify(renderer!.toJSON());
+  expect(tree.indexOf("From your entries")).toBeLessThan(tree.indexOf("Night sleep"));
+  expect(tree.indexOf("Night sleep")).toBeLessThan(tree.indexOf("CopyAnswer"));
 });
 
 describe("a question handed over by a link", () => {
