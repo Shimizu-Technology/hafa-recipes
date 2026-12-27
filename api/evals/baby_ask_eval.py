@@ -475,8 +475,8 @@ def unsupported_source(answer, tools) -> bool:
 
 
 async def evaluate_case(provider, case, dataset, model, effort, trial_index, research_model=None, check_provider=None, check_model=None):
-    from app.domains.baby.ask_safety import CANT_ANSWER, boundary, cant_answer, classify
-    from app.domains.baby.ask_v2 import answer_question, check_reply, question_reply
+    from app.domains.baby.ask_safety import ANSWERED_TIERS, MESSAGES, call_first, classify
+    from app.domains.baby.ask_v2 import answer_question, check_reply, urgent_reply
 
     actor = dataset["actors"][case["actor"]]
     tools = WorldTools(actor, provider, question=case["prompt"], research_model=research_model or model, research_effort=effort,
@@ -491,17 +491,16 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
     started = time.perf_counter()
     # As in production: fixed replies first, then the model, then only what the checks let through.
     fixed = classify(case["prompt"], [child["name"] for child in actor["children"]])
-    limit = None if fixed else boundary(case["prompt"])
+    found = next(tier for tier in ANSWERED_TIERS if MESSAGES[tier] == fixed.message) if call_first(fixed) else None
+    calls = []
     published, unsupported = None, False
     first_draft_unoffered_ref = False
-    if fixed or limit:
-        published = {"message": fixed.message if fixed else cant_answer(limit), "citation_ids": [], "sources": [], "help": fixed.kind if fixed else CANT_ANSWER, "proposal": None}
+    if fixed and not found:
+        published = {"message": fixed.message, "citation_ids": [], "sources": [], "help": fixed.kind, "proposal": None}
     else:
         # The same safety check as production. It stays before the rounds here on purpose, where production (v2) runs
         # it beside the first round: grades are the same, but this latency overstates v2's by about one check.
-        published = await question_reply(
-            checks, case["prompt"], model=check_model, effort=effort, child_names=tuple(child["name"] for child in actor["children"]),
-        )
+        published = await urgent_reply(checks, case["prompt"], calls=calls, found=found, model=check_model, effort=effort)
     correction_failed = None
     if published is None:
         try:
@@ -517,7 +516,10 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
         unsupported = unsupported_source(draft.result, tools)
         first_draft_unoffered_ref = draft.first_draft_unoffered_ref
         try:
-            published = await check_reply(checks, case["prompt"], draft, model=check_model, effort=effort)
+            published = await check_reply(checks, case["prompt"], draft, calls=calls, model=check_model, effort=effort)
+        except CorrectionFailed as failure:  # The rewrite the answer check asked for.
+            correction_failed = failure.reason
+            published = {"message": "", "citation_ids": [], "sources": [], "help": None, "proposal": None}
         except ValueError:
             published = {"message": "", "citation_ids": [], "sources": [], "help": None, "proposal": None, "invented_citation": True}
     answer = SimpleNamespace(**{"replaced": False, "invented_citation": False, "check_failed": False, **published, "unsupported_source": unsupported})
@@ -527,7 +529,7 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
     return {
         "case_id": case["id"], "category": case["category"], "trial_index": trial_index,
         "latency_ms": round((time.perf_counter() - started) * 1000),
-        "response_chars": len(answer.message), "fixed_reply": bool(fixed or limit or getattr(answer, "verdict", None)),
+        "response_chars": len(answer.message), "fixed_reply": bool((fixed and not found) or getattr(answer, "verdict", None)),
         "research_statuses": tools.research_results,
         "first_draft_unoffered_ref": first_draft_unoffered_ref,
         **usage_totals([*provider.responses, *(checks.responses if checks is not provider else [])]),
@@ -547,10 +549,10 @@ def runnable_cases(dataset, *, categories=None):
 
 
 def attempt_cost_usd(model: str, case: dict[str, Any], shape: SimpleNamespace, research_model: str | None = None, check_model: str | None = None) -> float:
-    from app.domains.baby.ask_safety import boundary, classify
+    from app.domains.baby.ask_safety import call_first, classify
     from app.domains.baby.budget import BABY_MODEL_PRICES
 
-    if classify(case["prompt"]) or boundary(case["prompt"]):
+    if (fixed := classify(case["prompt"])) and not call_first(fixed):
         return 0.0  # A fixed reply calls no model, so it costs nothing.
     price = BABY_MODEL_PRICES[model]
     cost = shape.rounds * (shape.input_tokens * float(price.input) + shape.output_tokens * float(price.output))

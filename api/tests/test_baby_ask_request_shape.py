@@ -5,7 +5,6 @@ from uuid import uuid4
 
 import pytest
 
-from app.domains.baby.ask_safety import CANT_ANSWER, cant_answer
 from app.domains.baby.ask_tools import TOOLS
 from app.domains.baby.ask_v2 import ANSWER_SCHEMA
 from tests import test_baby_integration as shared
@@ -143,11 +142,11 @@ async def test_a_citation_the_tools_never_gave_takes_the_claim_with_it_and_is_no
     await enable(baby_api)
     post = await add(baby_api, HEADERS, kind="source", title="A post", data={"source_text": "something saved"})
     invented = "00000000-0000-4000-8000-000000000000"
-    stub.replies = [tool_call("open_entry", json.dumps({"record_id": post})), answered("You saved a post.", citation_ids=[post, invented])]
+    stub.replies = [tool_call("open_entry", json.dumps({"record_id": post})), *[answered("You saved a post.", citation_ids=[post, invented])] * 2]
     response = await ask(baby_api, "What did I save?")
     assert response.status_code == 200, response.text
-    assert response.json()["message"] == cant_answer("I couldn't confirm that from your records.")
-    assert response.json()["help"] == CANT_ANSWER
+    assert response.json()["message"] == "I couldn't confirm that from your records."
+    assert response.json()["help"] is None
     assert response.json()["citations"] == []
 
 
@@ -161,10 +160,10 @@ def test_an_answer_points_at_sources_by_ref_and_never_retypes_a_link():
     assert "partial" in TOOL_GUIDE and "open_entry" in TOOL_GUIDE
 
 
-def test_guidance_is_reported_without_measuring_the_child_against_it():
+def test_guidance_is_compared_with_what_she_logged():
     from app.domains.baby.ask_research import TOOL_RULES
 
-    assert "without measuring her or the child against it" in TOOL_RULES
+    assert "say how it fits what she asked and what she logged" in TOOL_RULES
 
 
 async def test_a_long_entry_from_search_says_it_is_partial_and_open_entry_gives_the_rest(baby_api):

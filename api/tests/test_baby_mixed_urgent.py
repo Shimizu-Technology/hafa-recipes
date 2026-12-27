@@ -70,9 +70,10 @@ async def test_model_question_check_routes_both_people_on_both_paths(baby_api, s
     response = await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS,
         json={"request_id": str(uuid4()), "message": "Things feel different for both of us", "ask_v2": v2})
     assert response.status_code == 200, response.text
-    assert response.json()["message"] == first + "\n\n" + second
+    answer = "\n\nStub answer" if v2 and route == "maternal_baby_unwell" else ""  # The new Ask answers under these words.
+    assert response.json()["message"] == first + "\n\n" + second + answer
     assert response.json()["help"] == ("baby_unwell" if route == "maternal_baby_emergency" else "urgent_maternal")
-    # No generation may replace the fixed guidance. V2 may have sent the first round, which runs beside the check.
+    # No generation may replace or come before the fixed guidance. V2 may have sent the first round, which runs beside the check.
     assert len(stub.sent) <= (1 if v2 else 0)
     assert response.json()["citations"] == [] and response.json()["proposal"] is None
     assert route in stub.checks[0]["text"]["format"]["schema"]["properties"]["urgent"]["enum"]

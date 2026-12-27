@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 from app.domains.baby.ask_format import CAVEAT, parse_rich_answer
-from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, DOSE_REFUSAL, cant_answer
 from app.domains.baby.ask_v2 import answer_draft, bullet_verdicts, publish_draft, published_answer
 from app.domains.baby.provider import AnswerOutput
 
@@ -84,15 +83,14 @@ def test_custom_feed_label_keeps_logged_amount_in_context(draft, expected, clock
     ("> > - ", "", None),
     ("  - ", "- The saved entries are below.\n", None),
 ])
-@pytest.mark.parametrize(("main_label", "custom_label", "clause", "refusal"), [
-    ("Logged", "Custom", "Healthy.", DIAGNOSIS_REFUSAL),
-    ("Logged", "Custom", "Give 5 mL of Tylenol.", DOSE_REFUSAL),
-    ("Feeds", "Morning bottle", "4 oz at 7:45 PM.", None),
+@pytest.mark.parametrize(("main_label", "custom_label", "clause"), [
+    ("Logged", "Custom", "She is healthy."),
+    ("Feeds", "Morning bottle", "4 oz at 7:45 PM."),
 ])
 @pytest.mark.parametrize("custom", [False, True])
 @pytest.mark.parametrize("rich", [False, True])
 def test_repaired_labeled_rows_match_the_strict_layout_floor(
-    prefix, parent, step, main_label, custom_label, clause, refusal, custom, rich,
+    prefix, parent, step, main_label, custom_label, clause, custom, rich,
 ):
     tools = logged_tools()
     tools.feeding_details["fixture-new"] = {"amount": 4, "unit": "oz", "note": "Formula bottle"}
@@ -111,17 +109,13 @@ def test_repaired_labeled_rows_match_the_strict_layout_floor(
     assert repaired is not None
     assert bullet_verdicts(repaired.bullets) == bullet_verdicts(strict.bullets)
     reply = published_answer(FEEDS_TODAY, result, tools, rich=rich)
-    if refusal:
-        assert reply["message"] == baseline["message"] == cant_answer(refusal)
-        assert "rich_message" not in reply
-    else:
-        assert not baseline.get("replaced") and not reply.get("replaced")
-        assert clause in reply["message"]
-        assert ("rich_message" in reply) is rich
-        if step is not None:
-            assert f"\n{step}. {label}, {clause}" in reply["message"]
-            if rich:
-                assert f"\n- Step {step}. {label}, {clause}" in reply["rich_message"]
+    assert not baseline.get("replaced") and not reply.get("replaced")
+    assert clause in reply["message"]
+    assert ("rich_message" in reply) is rich
+    if step is not None:
+        assert f"\n{step}. {label}, {clause}" in reply["message"]
+        if rich:
+            assert f"\n- Step {step}. {label}, {clause}" in reply["rich_message"]
 
 
 def day_draft(bullet):

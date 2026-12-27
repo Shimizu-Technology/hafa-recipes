@@ -210,7 +210,7 @@ TOOL_GUIDE = (
     "'none'. Never substitute child records for a parent's or family records. Ask who they mean if unclear. "
     "For a child's shots use shots, for weight, length and head use growth, for doctor visits and tests use "
     "appointments and for the child's checklists use lists. They hold only what was saved for that child: never say a "
-    "shot is due, late or missing, never compare a measurement with a chart, estimate one or convert its unit, and "
+    "shot is due, late or missing from them alone, never guess a percentile or a measurement she didn't log, and "
     "never say what a visit or test found. A result_status of pending means the result hasn't come back. "
     "When she asks whether or when something happened to her or the baby, such as the cord stump coming off or a first bath, it "
     "may be saved anywhere: if the first place has nothing, try the others offered that could hold it (journal, search_saved, "

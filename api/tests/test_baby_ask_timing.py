@@ -25,7 +25,7 @@ FIELDS = {
     "event", "path", "outcome", "total_ms", "attempts", "rounds", "round_ms", "tools", "tool_ms", "model_calls",
     "pre_model_ms", "question_check_ms", "answer_check_ms", "research_ms", "publish_ms",
 }
-OPTIONAL = {"reason", "status", "input_tokens", "cached_tokens", "cached_share", "ref_retry"}
+OPTIONAL = {"reworded", "reason", "status", "input_tokens", "cached_tokens", "cached_share", "ref_retry"}
 
 
 def timing_lines(caplog):
@@ -188,7 +188,7 @@ async def test_the_old_path_logs_v1(baby_api, stub, caplog):
 @pytest.mark.parametrize(("message", "verdict", "reason", "rounds"), [
     ("my baby isn't breathing", {}, "urgent", (0,)),
     # The first round runs beside the question check: cancelled, or finished and thrown away.
-    ("How much should I give?", {"asks_dose": True}, "question_check", (0, 1)),
+    ("I feel strange tonight", {"urgent": "harm"}, "question_check", (0, 1)),
 ])
 async def test_a_refusal_logs_where_it_was_refused(baby_api, stub, caplog, message, verdict, reason, rounds):
     caplog.set_level(logging.WARNING, logger=LOGGER)
@@ -205,10 +205,10 @@ async def test_a_refusal_logs_where_it_was_refused(baby_api, stub, caplog, messa
 async def test_an_answer_the_check_replaces_is_a_refusal(baby_api, stub, caplog):
     caplog.set_level(logging.WARNING, logger=LOGGER)
     await enable(baby_api)
-    stub.answer_verdict = {"states_dose": True}
+    stub.answer_verdict = {"unsourced_dose": True}
     assert (await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=question())).status_code == 200
     line = only_line(caplog)
-    assert (line["outcome"], line["reason"], line["rounds"]) == ("refused", "answer_check", 1)
+    assert (line["outcome"], line["reason"], line["rounds"], line["reworded"]) == ("refused", "answer_check", 2, True)
 
 
 @needs_database

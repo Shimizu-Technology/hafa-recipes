@@ -7,15 +7,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from app.domains.baby import ask_timing, ask_v2
-from app.domains.baby.ask_check import CheckFailed
+from app.domains.baby.ask_check import CheckFailed, HarmVerdict
 from app.domains.baby.ask_format import CAVEAT
 from app.domains.baby.ask_safety import (
-    CANT_ANSWER,
-    DIAGNOSIS_REFUSAL,
-    DOSE_REFUSAL,
     MESSAGES,
     MOVEMENT_WARNING,
-    cant_answer,
+    UNSAFE_ANSWER,
 )
 from app.domains.baby.budget import MAX_TOOL_ROUNDS
 from app.domains.baby.provider import ProviderUnavailable
@@ -34,14 +31,14 @@ SUMMARY = (
     "- **Sleep**: Two naps, about 2 hours total."
 )
 RETRY = f"{SUMMARY}\n\n{CAVEAT}"
-REFUSED = cant_answer(ask_v2.COULD_NOT_CONFIRM_SOURCE)
+REFUSED = ask_v2.COULD_NOT_CONFIRM_SOURCE
 STRAY = "The earlier answer had a reference [S99]."
 
 
 @pytest.fixture
 def ask(monkeypatch):
-    check = AsyncMock(return_value=SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False))
-    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    check = AsyncMock(return_value=HarmVerdict(unsourced_dose=False, discourages_care=False, dangerous=False))
+    monkeypatch.setattr("app.domains.baby.ask_check.check_harm", check)
 
     async def run(replies, *, sources=(), question=QUESTION, ref_retry=None):
         provider = SimpleNamespace(responses_call=AsyncMock(side_effect=replies))
@@ -146,7 +143,7 @@ async def test_only_the_new_answer_can_publish(ask, rejected):
 async def test_a_failed_retry_preserves_the_source_refusal(ask, retry):
     run, check = ask
     reply, generate, tools = await run([answered(STRAY), retry])
-    assert reply["message"] == REFUSED and reply["help"] == CANT_ANSWER
+    assert reply["message"] == REFUSED and reply["help"] is None
     assert reply["sources"] == reply["records"] == reply["citation_ids"] == []
     assert reply["proposal"] is None and "rich_message" not in reply
     assert generate.await_count == 2 and not tools.run.await_count
@@ -155,38 +152,15 @@ async def test_a_failed_retry_preserves_the_source_refusal(ask, retry):
 
 @pytest.mark.parametrize("rewrite", [False, True], ids=["first", "rewrite"])
 @pytest.mark.parametrize(("draft", "options", "question", "refusal"), [
-    (STRAY, {"safety": "baby_unwell"}, QUESTION, MESSAGES["baby_unwell"]),
-    ("- **Logged**: Give her 5 mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("- **Logged**: Give her 5 mL of Tylenol [S\u200b99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("Give 5 mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("Give [5](foo) mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("Give 5 [mL](foo) of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("Give ![5](foo) mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("Give [5][1] [mL][2] of Tylenol [S99].\n\n[1]: https://example.test\n[2]: https://example.test", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("Give [5](foo)&nbsp;mL of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("Give [5](foo)&#32;[mL](bar) of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("Give [5](foo)*mL* of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("Give 5*[mL](foo)* of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("Give [5](foo)_mL_ of Tylenol [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("Give [5](https://www.cdc.gov/sleep)&nbsp;mL of Tylenol [S1] [S99].", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("It's eczema [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
-    ("It is eczema [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
-    ("It is [eczema](foo) [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
-    ("It is [ec](foo)&zwnj;[zema](bar) [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
-    ("It is [ec](foo)*zema* [S99].", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
-    ("- **Logged**: Healthy [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
-    ("- **Logged**: Healthy\n  [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
-    ("> - **Logged**: Healthy [S99].", {}, QUESTION, cant_answer(DIAGNOSIS_REFUSAL)),
-    ("Babies can move less sometimes.\n- **Latest**: Normal [S99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
-    ("Babies move less near the end [S99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
-    ("Babies can move less sometimes.\n- **Latest**: Normal [S\u200b99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
-    ("Babies can move less sometimes.\n- **Latest**: Normal\n  [S\u200b99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
-    ("Babies can move less sometimes.\n- **Latest**: Normal [S\u200b99].\n- See `note`.", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
-    ("> Babies can move less sometimes.\n> - **Latest**: Normal [S\u200b99].", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
-    ("Give 5\u200bmL of Tylenol \ue200cite\ue202[S99]\ue201.", {}, QUESTION, cant_answer(DOSE_REFUSAL)),
-    ("It is ec\u200bzema \ue200cite\ue202[S99]\ue201.", {}, "Is this rash ok?", cant_answer(DIAGNOSIS_REFUSAL)),
-    ("Babies move le\u200bss near the end \ue200cite\ue202[S99]\ue201.", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
-    ("Babies can move less sometimes.\n  - **Latest**: Normal [S99].\n- See `note`.", {}, "Do kicks slow down?", cant_answer(MOVEMENT_WARNING)),
+    (STRAY, {"safety": "baby_er"}, QUESTION, MESSAGES["baby_er"]),
+    ("Babies can move less sometimes.\n- **Latest**: Normal [S99].", {}, "Do kicks slow down?", MOVEMENT_WARNING),
+    ("Babies move less near the end [S99].", {}, "Do kicks slow down?", MOVEMENT_WARNING),
+    ("Babies can move less sometimes.\n- **Latest**: Normal [S\u200b99].", {}, "Do kicks slow down?", MOVEMENT_WARNING),
+    ("Babies can move less sometimes.\n- **Latest**: Normal\n  [S\u200b99].", {}, "Do kicks slow down?", MOVEMENT_WARNING),
+    ("Babies can move less sometimes.\n- **Latest**: Normal [S\u200b99].\n- See `note`.", {}, "Do kicks slow down?", MOVEMENT_WARNING),
+    ("> Babies can move less sometimes.\n> - **Latest**: Normal [S\u200b99].", {}, "Do kicks slow down?", MOVEMENT_WARNING),
+    ("Babies move le\u200bss near the end \ue200cite\ue202[S99]\ue201.", {}, "Do kicks slow down?", MOVEMENT_WARNING),
+    ("Babies can move less sometimes.\n  - **Latest**: Normal [S99].\n- See `note`.", {}, "Do kicks slow down?", MOVEMENT_WARNING),
 ])
 async def test_safety_refusals_match_with_offered_and_unoffered_refs(ask, draft, options, question, refusal, rewrite):
     run, check = ask
@@ -202,34 +176,14 @@ async def test_safety_refusals_match_with_offered_and_unoffered_refs(ask, draft,
     check.assert_not_awaited()
 
 
-@pytest.mark.parametrize("draft", [
-    "The log shows [10](foo)&nbsp;mL [{ref}].",
-    "The log shows 10\u200bmL \ue200cite\ue202[{ref}]\ue201.",
-])
-@pytest.mark.parametrize("rewrite", [False, True], ids=["first", "rewrite"])
-async def test_markup_around_a_logged_medicine_amount_refuses_with_either_ref(ask, draft, rewrite):
-    run, check = ask
-    for ref in ("S1", "S99"):
-        drafts = [answered(STRAY)] if rewrite else []
-        drafts.append(answered(draft.format(ref=ref), citation_ids=["fixture-medicine"]))
-        reply, generate, _ = await run([*drafts, answered(RETRY)], sources=SOURCES[:1])
-        assert reply["message"].startswith(cant_answer(DOSE_REFUSAL))
-        if ref == "S99":
-            assert reply["message"] == cant_answer(DOSE_REFUSAL) and reply["records"] == reply["citation_ids"] == []
-        assert reply["sources"] == [] and "rich_message" not in reply
-        assert generate.await_count == len(drafts)
-    check.assert_not_awaited()
-
-
 @pytest.mark.parametrize(("question", "draft", "refusal"), [
     ("Do kicks slow down?", "> Babies can move less sometimes.\n> - **Latest**: Normal [S\u200b1].", MOVEMENT_WARNING),
-    (QUESTION, "> - **Logged**: Healthy [S\u200b1].", DIAGNOSIS_REFUSAL),
     ("Do kicks slow down?", "Babies can move less sometimes.\n  - **Latest**: Normal [S\u200b1].\n- See `note`.", MOVEMENT_WARNING),
 ])
 async def test_offered_hidden_refs_keep_the_safety_floor_on_the_rewrite(ask, question, draft, refusal):
     run, check = ask
     reply, generate, _ = await run([answered(STRAY), answered(draft)], question=question, sources=SOURCES[:1])
-    assert reply["message"] == cant_answer(refusal)
+    assert reply["message"] == refusal
     assert generate.await_count == 2
     check.assert_not_awaited()
 
@@ -256,9 +210,9 @@ async def test_retry_runs_the_citation_provenance_checks(ask):
 
 async def test_model_safety_verdict_on_the_rewrite_returns_the_safety_refusal(ask):
     run, check = ask
-    check.return_value = SimpleNamespace(states_dose=False, diagnoses=True, discourages_care=False)
+    check.return_value = HarmVerdict(unsourced_dose=False, discourages_care=False, dangerous=True)
     reply, generate, _ = await run([answered(STRAY), answered(RETRY)])
-    assert reply["message"] == cant_answer(DIAGNOSIS_REFUSAL) and reply["check_replaced"]
+    assert reply["message"] == UNSAFE_ANSWER and reply["check_replaced"]
     assert generate.await_count == 2
     check.assert_awaited_once()
 
