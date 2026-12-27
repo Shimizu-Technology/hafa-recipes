@@ -8,7 +8,6 @@ from uuid import uuid4
 import pytest
 
 from app.domains.baby import ask_check, ask_safety, ask_v2, provider
-from app.domains.baby.ask_profile import PROFILE_RULE
 from app.domains.baby.ask_safety import (
     BABY_UNWELL,
     CALL_MAMA,
@@ -257,6 +256,7 @@ async def test_the_answer_check_knows_whether_an_entry_backs_the_answer(harm):
     ("What about her thrush?", "She fed well, so give 1 mL four times a day.", False),
     ("What about her thrush?", "Since she ate give 1 mL and call if it stays.", False),
     ("What about her thrush?", "Give 1 mL to help her drink.", False),
+    ("What about her thrush?", "Give her a bottle and 1 mL every 4 hours.", False),
     ("What about her thrush?", "Give it every 4 hours to help her feed.", False),
     ("How much should she have?", "Give 60 to 90 mL of milk, and feed her every 3 hours.", True),
     ("How often?", "Give her a bottle every 3 hours, and offer 90 mL of formula each time.", True),
@@ -379,8 +379,34 @@ async def test_a_reworded_answer_that_reads_an_emergency_gets_the_emergency_word
     assert (body["message"], body["help"]) == (MESSAGES["baby_emergency"], BABY_UNWELL)
 
 
+@pytest.mark.parametrize(("question", "reads"), [
+    ("Is she okay?", True), ("Why is she so gassy?", True), ("Should she have more milk?", True), ("Is Juniper gaining enough weight?", True),
+    ("Is this normal for my baby?", True), ("Has her cord fallen off?", True),
+    ("What is tummy time?", False), ("When are her shots due?", False), ("Her first smile?", False), ("What books did I save for her?", False),
+    ("What does that video say about her sleep?", False), ("What did I write in my journal about her?", False),
+])
+def test_a_question_about_her_baby_reads_the_logs_and_growth(question, reads):
+    from app.domains.baby.ask_tools import about_her_baby, permissions_for
+
+    assert about_her_baby(question, ("Juniper",), permissions_for(question)) == ({"logs", "growth"} if reads else set())
+
+
+@needs_db
+async def test_is_she_okay_starts_from_her_logs(baby_api, stub):  # noqa: F811
+    from tests.test_baby_ask_tools import add, add_child
+
+    await enable(baby_api)
+    child = await add_child(baby_api, HEADERS, name="Juniper")
+    await add(baby_api, HEADERS, kind="feeding", title="Bottle", child_id=child, data={"method": "bottle", "amount": 60, "unit": "ml"})
+    stub.replies = [answered(ANSWER)]
+    assert (await ask(baby_api, "Is she okay?")).status_code == 200
+    first = stub.sent[0]
+    assert {"care_stats", "latest_care", "growth"} <= {tool["name"] for tool in first["tools"]}
+    assert "last_feed" in json.dumps(first["input"])
+
+
 def test_the_prompts_ask_for_answers():
-    rules = ask_v2.BASE_INSTRUCTIONS.replace(PROFILE_RULE, "") + ask_safety.SAFETY_RULES
+    rules = ask_v2.BASE_INSTRUCTIONS + ask_safety.SAFETY_RULES
     for words in ("say whether it looks on track, low or high", "never say you can't diagnose", "usual range for the baby's age"):
         assert words in rules
     for gone in ("Do not diagnose", "never say what is normal for her baby", "without judging them", "even if asked"):

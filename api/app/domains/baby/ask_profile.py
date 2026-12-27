@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from app.domains.baby.schemas import ChildDetails, plain_phone
 
 CM_PER_INCH = 2.54
+GRAMS_PER_OUNCE = 28.349523125
 # Everything Ask sends from `details`, named one by one so a new field is never sent by default. Each is one a caregiver's
 # copy of the baby shows too. The doctor is a name only (`doctor_name`): no request to a model carries a care contact's
 # number (test_baby_contacts.py). Left out on purpose: `hospital`, which is the parents' alone; and who's expecting, her
@@ -16,16 +17,28 @@ CM_PER_INCH = 2.54
 ASK_DETAILS = (
     "sex", "birth_time", "weight_at_birth_g", "length_at_birth_cm", "weeks_at_birth", "feeding", "bottle",
 )
-# Where a saved answer is, for the two whose numbers the dose floor (ask_safety.py) reads as a liquid amount: "7 lb 8 oz",
-# or "It's 60 mL." The model never gets those numbers, so the floor needs no exception for them.
+# Where a saved answer is, for the two whose numbers old Ask's dose floor (ask_safety.py) reads as a liquid amount: "7 lb
+# 8 oz", or "It's 60 mL." Its model never gets those numbers, so the floor needs no exception. The new Ask gets them.
 BIRTH_WEIGHT_PLACE = "saved on the baby's page, in Growth under At birth"
 BOTTLE_PLACE = "saved on the baby's page, under Usual formula bottle"
-PROFILE_RULE = (
+BORN_RULE = (
     "A child's profile holds answers a parent saved: born is the local date and time of birth, so state it as written and "
-    "never convert it. birth_weight and usual_formula_bottle only say where the answer is: if asked for either, say it's on "
+    "never convert it. "
+)
+DOCTOR_RULE = (
+    "doctor_name is the baby's doctor, not the parent's own; phone numbers are never here, so for one say it's saved "
+    "in the app. If an answer isn't there, say it isn't saved in the child's profile. "
+)
+PROFILE_RULE = (
+    f"{BORN_RULE}"
+    "birth_weight and usual_formula_bottle only say where the answer is: if asked for either, say it's on "
     "the baby's page, under At birth or Usual formula bottle, and never state a birth weight or usual bottle size as a "
-    "number. doctor_name is the baby's doctor, not the parent's own; phone numbers are never here, so for one say it's saved "
-    "in the app. If an answer isn't there, say it isn't saved in the child's profile. State these as saved, without judging them. "
+    f"number. {DOCTOR_RULE}State these as saved, without judging them. "
+)
+# The new Ask reads the numbers too, so it can say how a baby's growth or feeds compare.
+PROFILE_NUMBERS_RULE = (
+    f"{BORN_RULE}birth_weight is what the baby weighed at birth, and usual_formula_bottle is how big a bottle usually is, "
+    f"not something she drank. {DOCTOR_RULE}"
 )
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 FEEDING_WORDS = {"nursing": "nursing", "bottle": "bottle", "both": "nursing and bottle"}
@@ -65,8 +78,14 @@ def birth_clock(value):
         return None
 
 
-def profile_details(child):
-    """``{"profile": {...}}`` in plain words, or nothing at all when nothing is saved."""
+def weight_words(grams):
+    """ "7 lb 8 oz (3402 g)", so neither unit has to be worked out."""
+    pounds, ounces = divmod(round(grams / GRAMS_PER_OUNCE, 1), 16)
+    return f"{pounds:g} lb {ounces:.3g} oz ({grams:g} g)"
+
+
+def profile_details(child, *, numbers=False):
+    """``{"profile": {...}}`` in plain words, or nothing at all when nothing is saved. ``numbers`` is for the new Ask."""
     stored = child.details if isinstance(child.details, dict) else {}
     saved = {key: value for key in ASK_DETAILS if (value := saved_answer(stored, key)) is not None}
     shown = {}
@@ -78,7 +97,7 @@ def profile_details(child):
             # The clock where the baby was born, so no time zone is applied.
             shown["born"] = born_words(child.birth_date, clock)
         if "weight_at_birth_g" in saved:
-            shown["birth_weight"] = BIRTH_WEIGHT_PLACE
+            shown["birth_weight"] = weight_words(saved["weight_at_birth_g"]) if numbers else BIRTH_WEIGHT_PLACE
         if "length_at_birth_cm" in saved:
             length = saved["length_at_birth_cm"]
             shown["birth_length"] = f"{length:g} cm ({round(length / CM_PER_INCH, 1):g} in)"
@@ -87,7 +106,9 @@ def profile_details(child):
     if "feeding" in saved:
         shown["feeding"] = FEEDING_WORDS[saved["feeding"]]
     if "bottle" in saved:
-        shown["usual_formula_bottle"] = BOTTLE_PLACE
+        bottle = saved["bottle"]
+        shown["usual_formula_bottle"] = (
+            f"{bottle.amount:g} {'mL' if bottle.unit == 'ml' else 'oz'}" if numbers else BOTTLE_PLACE)
     if name := doctor_name(stored):
         shown["doctor_name"] = name
     return {"profile": shown} if shown else {}

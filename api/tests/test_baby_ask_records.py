@@ -50,10 +50,11 @@ def offered(question):
     ("Summarize my tea post", None, False),
 ])
 def test_only_record_words_offer_the_child_record_reads(question, records, logs):
-    expected = {records} if records else set()
+    # Growth comes with any other question about her baby, to compare against.
+    expected = {records} if records else {"growth"} if logs and "she" in question else set()
     assert ("logs" in permissions_for(question)) is logs
     assert (RECORD_TOOLS & offered(question)) == expected
-    if expected:
+    if records:
         assert needs_child(question, [])
 
 

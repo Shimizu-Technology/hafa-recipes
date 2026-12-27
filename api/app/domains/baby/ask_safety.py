@@ -2884,15 +2884,13 @@ def about_medicine(text):
         or any(
             LIQUID_AMOUNT.search(sentence) and not MILK_WORDS.search(sentence)
             or FREQUENCY.search(sentence) and not CARE_NOT_MEDICINE.search(sentence)
-            or any(gives_unnamed(clause) for clause in GIVING_CLAUSE.split(sentence) if GIVING.match(clause))
+            # Told to give something, every amount has to be milk's own: not "a bottle and 1 mL", or "1 mL to help her drink".
+            or GIVING.search(sentence) and LIQUID_AMOUNT.search(MILK_AMOUNT.sub(" ", sentence))
+            or any(FREQUENCY.search(clause) and not GIVE_MILK.match(clause)
+                   for clause in GIVING_CLAUSE.split(sentence) if GIVING.match(clause))
             for sentence in sentences(AROUND_A_FEED.sub(" ", words))
         )
     )
-
-
-def gives_unnamed(clause):
-    """Whether "give ..." has an amount or a time that isn't milk's own, as in "give 1 mL to help her drink"."""
-    return bool(LIQUID_AMOUNT.search(MILK_AMOUNT.sub(" ", clause)) or FREQUENCY.search(clause) and not GIVE_MILK.match(clause))
 
 
 def answer_extras(facts, message):

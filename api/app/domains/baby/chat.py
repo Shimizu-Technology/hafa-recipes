@@ -729,7 +729,8 @@ async def care_context(db, owner, generation, child_id, zone, *, tracked=None):
     return {"last_feed": feed, "today_totals": totals}, bool(logged)
 
 
-async def context_pack(db, owner, generation, request, zone, *, tracked=None, focus=UNSCOPED, care=True, family=False):
+async def context_pack(db, owner, generation, request, zone, *, tracked=None, focus=UNSCOPED, care=True, numbers=False,
+                       family=False):
     """Facts computed by code, kept out of the citable records and free of record IDs.
 
     ``care`` is whether this question may read care logs at all, as its tools would be. In a family, logs no child
@@ -758,7 +759,7 @@ async def context_pack(db, owner, generation, request, zone, *, tracked=None, fo
         for key in ("due_date", "birth_date"):
             if getattr(child, key):
                 entry[key] = getattr(child, key).isoformat()
-        entry.update(profile_details(child))
+        entry.update(profile_details(child, numbers=numbers))
         if with_care:
             care, logged = await care_context(db, owner, generation, child.id, zone, tracked=tracked)
             # A baby's empty day is news; an unborn child's is not.
@@ -1388,13 +1389,13 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
             if row.id in kept or (row.content or {}).get(CHILD_SCOPE_KEY) == scope_marker])
     # The care sent before any tool call is only what this question's own tools could read: "Her first smile?" gets
     # no feeds. The old path has no tools, so it keeps its care, less the logs no child was given in a family.
-    from app.domains.baby.ask_tools import permissions_for
+    from app.domains.baby.ask_tools import about_her_baby, permissions_for
 
     permissions = await asyncio.to_thread(permissions_for, body.message) if use_v2 and long else None
-    care = not use_v2 or bool(focus_day) or "logs" in (
-        permissions if permissions is not None else permissions_for(body.message)
-    )
-    pack = await context_pack(db, readable, generation, body, zone, focus=child_focus, care=care,
+    allowed = permissions if permissions is not None else permissions_for(body.message)
+    care = not use_v2 or bool(focus_day) or "logs" in allowed or (
+        bool(child_focus.child_id or not child_focus.scoped) and "logs" in about_her_baby(body.message, names, allowed))
+    pack = await context_pack(db, readable, generation, body, zone, focus=child_focus, care=care, numbers=use_v2,
                               family=access.enabled, **({"tracked": tracked} if tracked is not None else {}))
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
     context, displays, requested_range = [], {}, None
