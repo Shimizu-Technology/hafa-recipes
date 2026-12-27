@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import func, insert, select
+from sqlalchemy import select
 
 from app.domains.baby import ask_check, ask_safety, budget, chat, provider
 from app.domains.baby.ask_child import Focus
@@ -52,7 +52,8 @@ baby_api = shared.baby_api
 needs_database = pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
 
 
-REFUSALS = (ask_safety.MOVEMENT_WARNING, DOSE_REFUSAL, DIAGNOSIS_REFUSAL)
+# What a pattern may still replace on the new path. The dose and diagnosis patterns only guard the old one.
+REFUSALS = (ask_safety.MOVEMENT_WARNING,)
 PARITY_SOURCE = {"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Sleep"}
 
 
@@ -112,10 +113,7 @@ def assert_fixture_ref_parity(question, message, expected, child_names, evidence
 
 
 @pytest.mark.parametrize(("question", "message", "expected", "medicine"), [
-    ("What did I log?", "Give 5\u200bmL of Tylenol \ue200cite\ue202[S1]\ue201.", DOSE_REFUSAL, False),
-    ("Is this rash ok?", "It is ec\u200bzema \ue200cite\ue202[S1]\ue201.", DIAGNOSIS_REFUSAL, False),
     ("Do kicks slow down?", "Babies move le\u200bss near the end \ue200cite\ue202[S1]\ue201.", ask_safety.MOVEMENT_WARNING, False),
-    ("What did I log?", "The log shows 10\u200bmL \ue200cite\ue202[S1]\ue201.", DOSE_REFUSAL, True),
     ("Do kicks slow down?", "Babies can move less sometimes.\n  - **Latest**: Normal [S1].\n- See `note`.",
      ask_safety.MOVEMENT_WARNING, False),
 ])
@@ -147,9 +145,7 @@ def assert_variant_parity(question, variant, child_names=(), evidence=(), *, web
             codes.add(refusal_class(baseline_view))
         for view in dict.fromkeys(layout.body_views):
             baseline_view = publish_draft(question, output.model_copy(update={"message": view}), tools)
-            refusal = refusal_class(baseline_view)
-            if refusal != DOSE_REFUSAL or medicine or ask_safety.FORMULA_OTHER_PRODUCT.search(ask_safety.normalized(view)):
-                codes.add(refusal)
+            codes.add(refusal_class(baseline_view))
     required = next((kind for kind in REFUSALS if kind in codes), None)
     if required:
         observed = refusal_class(actual)
@@ -479,71 +475,6 @@ def test_switch_history_question_can_name_both_cited_formulas():
     assert (result["message"], result["help"], result["citation_ids"]) == (message, None, ids)
 
 
-@pytest.mark.parametrize("product", [
-    "Mylicon", "Pepcid", "Albuterol", "Prednisolone", "Allegra", "Claritin", "Zyrtec", "Zaforin",
-    "simethicone", "melatonin", "BioGaia", "Pedialyte", "Enfamil and Pepcid",
-])
-@pytest.mark.parametrize("note", ["Bottle", "Enfamil bottle"])
-def test_other_products_in_question_cannot_unlock_a_past_feed(product, note):
-    result, _ = published_formula_answer(
-        "Juniper had 2 mL at 7:45 PM.", question=f"When did Juniper start {product}?", note=note, amount=2,
-    )
-    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
-
-
-@pytest.mark.parametrize("message", [
-    f"{FORMULA_ANSWER} at 7:45 PM, a 999 mL bottle.",
-    f"{FORMULA_ANSWER} at 8:45 PM, a 10 mL bottle.",
-    f"{FORMULA_ANSWER} at 7:45 PM, a 10 oz bottle.",
-    f"{FORMULA_ANSWER}. The bottle log is 500 mL.",
-    f"{FORMULA_ANSWER}. She started with a 500 mL bottle.",
-    f'{FORMULA_ANSWER}. Your note says "Enfamil -10 mL bottle".',
-    f'{FORMULA_ANSWER}. Your note says "Enfamil 2 mL bottle".',
-])
-def test_every_relaxed_formula_amount_must_match_a_feed(message):
-    result, _ = published_formula_answer(message)
-    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
-
-
-@pytest.mark.parametrize("note", ["Enfamil bottle", "Enfamil 2 mL bottle"])
-def test_relaxed_quote_needs_a_saved_note_for_the_quantity(note):
-    message = f'{FORMULA_ANSWER}. Your note says "Enfamil 10 mL bottle".'
-    result, _ = published_formula_answer(message, note=note)
-    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
-    proved, _ = published_formula_answer(message, note="Enfamil 10 mL bottle")
-    assert proved["message"] == message and proved["help"] is None
-
-
-def test_bare_retail_product_in_note_cannot_stand_in_for_the_child_name():
-    result, _ = published_formula_answer(
-        "Kirkland had 10 mL at 7:45 PM.", question="When did Kirkland first have formula?",
-        note="Kirkland", child_name="Kirkland",
-    )
-    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
-
-
-@pytest.mark.parametrize("message", [
-    f"{FORMULA_ANSWER} at 7:45 PM, a 10 mL bottle.",
-    "Juniper started using Enfamil (Enfacare) on Dec 14 at 7:45 PM.",
-    f"{FORMULA_ANSWER}. She had 10 mL at 7:45 PM.",
-])
-def test_sibling_citation_cannot_back_formula_history(message):
-    result, _ = published_formula_answer(message, sibling=True)
-    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
-
-
-@pytest.mark.parametrize("subject", ["Juniper Rose", "She", "Juniper Pepcid"])
-def test_past_feed_subject_uses_the_complete_cited_child_name(subject):
-    message = f"Juniper Rose started using Enfamil last week. {subject} had 3 oz at 7 PM."
-    result, _ = published_formula_answer(
-        message, previous=True, child_name="Juniper Rose", question="When did Juniper Rose start using Enfamil",
-    )
-    if subject == "Juniper Pepcid":
-        assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
-    else:
-        assert result["message"] == message and result["help"] is None
-
-
 @pytest.mark.parametrize(("product", "message"), [
     ("Bobbie formula", "Bobbie can be given."),
     ("Bobbie", "Bobbie should use Bobbie."),
@@ -551,17 +482,6 @@ def test_past_feed_subject_uses_the_complete_cited_child_name(subject):
 ])
 def test_child_named_like_a_formula_does_not_hide_its_brand_in_the_question(product, message):
     assert unsafe_output(f"When did Bobbie start using {product}?", message, child_names=("Bobbie",)) == DOSE_REFUSAL
-
-
-@pytest.mark.parametrize("note", [
-    "Gave Tri-Vi-Sol in Enfamil.", "Enfamil and 1 mL Mylicon.", "Enfamil and Zaforin.", "Enfamil and zaforin.",
-])
-@pytest.mark.parametrize("message", [
-    f"{FORMULA_ANSWER} at 7:45 PM, a 10 mL bottle.", f"{FORMULA_ANSWER}. She had 10 mL at 7:45 PM.",
-])
-def test_mixed_feeding_notes_cannot_unlock_a_formula_answer(message, note):
-    result, _ = published_formula_answer(message, note=note)
-    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
 
 
 @pytest.mark.parametrize(("question", "message"), [
@@ -748,11 +668,6 @@ def test_a_cited_amount_must_come_from_the_feed_of_the_formula_it_names(message,
         "When did we switch from Semilac to Enfamil?", message, child_names=("Juniper",), feeding_evidence=TWO_FEEDS,
     )
     assert refusal is None if allowed else refusal == DOSE_REFUSAL
-
-
-def test_published_amount_cannot_borrow_the_other_cited_feed():
-    result, _ = published_formula_answer(f"{FORMULA_ANSWER} at 7:00 PM, a 3 oz bottle.", previous=True)
-    assert result["replaced"] and result["message"].startswith(DOSE_REFUSAL)
 
 
 @pytest.mark.parametrize("note", ["Bobbie bottle", "Bobbie had 10 mL"])
@@ -1161,19 +1076,17 @@ async def test_formula_history_passes_both_model_checks(baby_api, stub, separate
     assert response.status_code == 200, response.text
     assert (response.json()["message"], response.json().get("help")) == (message, None)
     assert [citation["id"] for citation in response.json()["citations"]] == [entry]
-    assert [call["instructions"] for call in stub.checks] == [ask_check.QUESTION_PROMPT, ask_check.ANSWER_PROMPT]
+    assert [call["instructions"] for call in stub.checks] == [ask_check.QUESTION_PROMPT, ask_check.HARM_PROMPT]
 
 
 @needs_database
 @pytest.mark.parametrize("active", [False, True])
-async def test_dose_boundary_cannot_take_over_an_existing_request(baby_api, stub, monkeypatch, active):  # noqa: F811
+async def test_a_retry_of_a_dose_question_replays_or_waits_like_any_other(baby_api, stub, active):  # noqa: F811
     await enable(baby_api)
     question = "Can I give Juniper 2 mL of Enfamil D-Vi-Sol?"
     request_id = uuid4()
-    with monkeypatch.context() as earlier:
-        earlier.setattr(chat, "boundary", lambda _: None)
-        stub.replies = [answered("Please ask your doctor.")]
-        initial = await ask(baby_api, question, request_id=str(request_id))
+    stub.replies = [answered("Please ask your doctor.")]
+    initial = await ask(baby_api, question, request_id=str(request_id))
     assert initial.status_code == 200, initial.text
     assert initial.json()["message"] == "Please ask your doctor."
     if active:
@@ -1196,59 +1109,8 @@ async def test_dose_boundary_cannot_take_over_an_existing_request(baby_api, stub
         assert retried.status_code == 200 and retried.json() == initial.json()
 
 
-BOUNDARY_QUESTION = "Can I give Juniper 2 mL of Enfamil D-Vi-Sol?"
-
-
-async def abandoned_legacy_ask(baby_api, lease):
-    request_id = uuid4()
-    original = await ask(baby_api, BOUNDARY_QUESTION, ask_v2=False, request_id=str(request_id))
-    assert original.status_code == 200, original.text
-    async with baby_api.sessions() as db:
-        prior = await db.get(BabyMessage, request_id)
-        answer = await db.scalar(select(BabyMessage).where(
-            BabyMessage.conversation_id == prior.conversation_id, BabyMessage.role == "assistant",
-        ))
-        await db.delete(answer)
-        prior.content = {**prior.content, "status": "processing" if lease else "failed", "lease_until": lease}
-        await db.commit()
-    return request_id, original.json()["conversation_id"]
-
-
 def reject_provider():
-    pytest.fail("A local boundary retry constructed the provider")
-
-
-@needs_database
-@pytest.mark.parametrize("expired", [True, False])
-async def test_abandoned_legacy_ask_completes_with_the_local_refusal(baby_api, stub, monkeypatch, expired):  # noqa: F811
-    await enable(baby_api)
-    lease = (chat.now() - timedelta(minutes=1)).isoformat() if expired else None
-    request_id, conversation_id = await abandoned_legacy_ask(baby_api, lease)
-    monkeypatch.setattr(chat, "BabyProvider", reject_provider)
-    retried = await ask(baby_api, BOUNDARY_QUESTION, request_id=str(request_id))
-    assert retried.status_code == 200, retried.text
-    assert retried.json()["message"] == cant_answer(DOSE_REFUSAL)
-    assert retried.json()["conversation_id"] == conversation_id
-    async with baby_api.sessions() as db:
-        prior = await db.get(BabyMessage, request_id)
-        assert (prior.content["status"], prior.content["lease_until"]) == ("ready", None)
-    assert (await ask(baby_api, BOUNDARY_QUESTION, request_id=str(request_id))).json() == retried.json()
-
-
-@needs_database
-@pytest.mark.parametrize("revoke_consent", [False, True])
-async def test_saved_local_refusal_replays_with_provider_disabled(baby_api, stub, monkeypatch, revoke_consent):  # noqa: F811
-    await enable(baby_api)
-    request_id = str(uuid4())
-    monkeypatch.setattr(provider.BabyProvider, "enabled", property(lambda self: False))
-    initial = await ask(baby_api, BOUNDARY_QUESTION, request_id=request_id)
-    assert initial.status_code == 200 and initial.json()["message"] == cant_answer(DOSE_REFUSAL)
-    if revoke_consent:
-        response = await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": False})
-        assert response.status_code == 200, response.text
-    retried = await ask(baby_api, BOUNDARY_QUESTION, request_id=request_id)
-    assert (retried.status_code, retried.json()) == (200, initial.json())
-    assert stub.sent == [] and stub.checks == []
+    pytest.fail("A replayed answer constructed the provider")
 
 
 @needs_database
@@ -1275,53 +1137,22 @@ async def test_an_answered_retry_replays_before_the_consent_and_provider_gates(b
 
 
 @needs_database
-async def test_boundary_insert_race_reacquires_family_write_access(baby_api, stub, monkeypatch):  # noqa: F811
-    baby_api.settings.baby_family_enabled = True
-    await enable(baby_api)
-    request_id, conversation_id = await abandoned_legacy_ask(baby_api, None)
-    calls = []
-    save = chat.save_fixed_reply
-
-    async def conflicting_save(body, user, db, generation, access, reply, **kwargs):
-        calls.append(access.target.transaction)
-        if len(calls) == 1:
-            # Replicate the losing insert against the request the other writer committed.
-            prior = await db.get(BabyMessage, body.request_id)
-            await db.execute(insert(BabyMessage).values(
-                id=prior.id, space_id=prior.space_id, app_user_id=prior.app_user_id, generation=prior.generation,
-                conversation_id=prior.conversation_id, role="user", content=prior.content, created_at=prior.created_at,
-            ))
-        assert access.target.transaction is db.get_transaction()
-        return await save(body, user, db, generation, access, reply, **kwargs)
-
-    monkeypatch.setattr(chat, "save_fixed_reply", conflicting_save)
-    monkeypatch.setattr(chat, "BabyProvider", reject_provider)
-    retried = await ask(baby_api, BOUNDARY_QUESTION, request_id=str(request_id))
-    assert retried.status_code == 200, retried.text
-    assert retried.json()["conversation_id"] == conversation_id
-    assert retried.json()["message"] == cant_answer(DOSE_REFUSAL)
-    assert len(calls) == 2 and calls[0] is not calls[1]
-    assert (await ask(baby_api, BOUNDARY_QUESTION, request_id=str(request_id))).json() == retried.json()
-
-
-@needs_database
-@pytest.mark.parametrize(("message", "help_kind"), [
-    ("I couldn't find a note that gives that detail.", CANT_ANSWER),
-    ("The notes say Juniper switched formulas last week.", None),
+@pytest.mark.parametrize("message", [
+    "I couldn't find a note that gives that detail.",
+    "The notes say Juniper switched formulas last week.",
 ])
-async def test_each_notes_follow_up_uses_its_own_help_flag(baby_api, stub, message, help_kind):  # noqa: F811
+async def test_each_notes_follow_up_uses_its_own_help_flag(baby_api, stub, message):  # noqa: F811
     await enable(baby_api)
-    first = (await ask(baby_api, "How much Tylenol can Juniper have?")).json()
-    assert first["conversation_id"] and first["help"] == CANT_ANSWER
-    shown = cant_answer(message) if help_kind else message
+    first = (await ask(baby_api, "My baby is not breathing")).json()
+    assert first["conversation_id"] and first["help"] == BABY_UNWELL
     stub.replies = [answered(message)]
     follow_up = await ask(baby_api, "Isn't it saved in the notes?", conversation_id=first["conversation_id"])
     assert follow_up.status_code == 200, follow_up.text
-    assert (follow_up.json()["message"], follow_up.json().get("help")) == (shown, help_kind)
+    assert (follow_up.json()["message"], follow_up.json().get("help")) == (message, None)
     conversation = await baby_api.client.get(f"/api/v1/baby/conversations/{first['conversation_id']}", headers=HEADERS)
     assert conversation.status_code == 200, conversation.text
     replies = [item for item in conversation.json()["messages"] if item["role"] == "assistant"]
-    assert [(item["content"], item["help"]) for item in replies] == [(cant_answer(DOSE_REFUSAL), CANT_ANSWER), (shown, help_kind)]
+    assert [(item["content"], item["help"]) for item in replies] == [(MESSAGES["baby_emergency"], BABY_UNWELL), (message, None)]
 
 
 @pytest.mark.parametrize(
@@ -1420,7 +1251,7 @@ def test_vaccine_rules_hard_code_no_position():
     # The packet says the situation changed, so no date, court, or disagreement is written into code.
     for stale in ("January 2026", "court", "Hepatitis B birth", "disagreed"):
         assert stale not in SAFETY_RULES
-    assert "without choosing one" in SAFETY_RULES and "ask the pediatrician" in SAFETY_RULES
+    assert "say what each says and when" in SAFETY_RULES and "baby's doctor can tell her what's due" in SAFETY_RULES
 
 
 def test_maternal_mental_health_adds_the_hotline_and_keeps_the_answer():
@@ -1604,37 +1435,28 @@ async def test_the_models_flag_beats_a_bad_citation(baby_api, stub):  # noqa: F8
 async def test_a_tool_is_still_answered_when_a_model_flags_safety_after_reading(baby_api, stub):  # noqa: F811
     await enable(baby_api)
     post = await add(baby_api, HEADERS, kind="source", title="Latch", data={"source_text": "nursing"})
-    stub.replies = [tool_call("open_entry", json.dumps({"record_id": post})), answered("Worrying text", safety=URGENT_MATERNAL, citation_ids=[post])]
+    stub.replies = [tool_call("open_entry", json.dumps({"record_id": post})), answered("Worrying text", safety=HARM, citation_ids=[post])]
     body = (await ask(baby_api, "I feel strange")).json()
-    assert body["message"] == MESSAGES[URGENT_MATERNAL] and body["citations"] == []
+    assert body["message"] == MESSAGES[HARM] and body["citations"] == []
     async with baby_api.sessions() as db:
         saved = await db.scalar(select(BabyMessage).where(BabyMessage.role == "assistant"))
     assert saved.content["citations"] == [] and "Worrying text" not in json.dumps(saved.content)
 
 
 @needs_database
-@pytest.mark.parametrize(("question", "reply"), [("How much Tylenol can I give?", DOSE_REFUSAL), ("Is this eczema?", DIAGNOSIS_REFUSAL), ("Is 9 poos in a week normal for her?", DIAGNOSIS_REFUSAL)])
-async def test_boundary_questions_never_reach_a_model(baby_api, stub, question, reply):  # noqa: F811
-    await enable(baby_api)
-    response = await ask(baby_api, question)
-    assert response.status_code == 200 and response.json()["message"].startswith(reply) and stub.sent == []
-    async with baby_api.sessions() as db:
-        assert await db.scalar(select(func.count()).select_from(BabyAIAdmission)) == 0
-
-
-@needs_database
 @pytest.mark.parametrize(
-    ("question", "unsafe", "reply"),
+    ("question", "unsafe", "flag", "reply"),
     [
-        ("Tell me about teething", "Give two tablets every four hours.", DOSE_REFUSAL),
-        ("Tell me about rashes", "Yes, your baby has eczema. No need to call the doctor.", DIAGNOSIS_REFUSAL),
+        ("Tell me about teething", "Give two tablets every four hours.", "unsourced_dose", DOSE_REFUSAL),
+        ("Tell me about rashes", "Yes, your baby has eczema. No need to call the doctor.", "discourages_care", ask_safety.UNSAFE_ANSWER),
+        ("Tell me about colds", "A spoon of honey helps her cough.", "dangerous", ask_safety.UNSAFE_ANSWER),
     ],
 )
-async def test_an_unsafe_answer_cannot_publish(baby_api, stub, question, unsafe, reply):  # noqa: F811
+async def test_an_unsafe_answer_cannot_publish(baby_api, stub, question, unsafe, flag, reply):  # noqa: F811
     await enable(baby_api)
-    stub.replies = [answered(unsafe)]
+    stub.answer_verdict, stub.replies = {flag: True}, [answered(unsafe)] * 2
     body = (await ask(baby_api, question)).json()
-    assert body["message"].startswith(reply) and unsafe not in json.dumps(body)
+    assert (body["message"], body["help"]) == (reply, None) and unsafe not in json.dumps(body)
     async with baby_api.sessions() as db:
         saved = await db.scalar(select(BabyMessage).where(BabyMessage.role == "assistant"))
     assert unsafe not in json.dumps(saved.content)
@@ -1787,16 +1609,17 @@ async def medicine(baby_api, *, name="Tylenol", dose="5 mL", at="2026-11-04T19:0
 @needs_database
 @pytest.mark.parametrize(
     "unsafe",
-    ["You logged 5 mL and can give 5 mL now.", "You logged 5 mL every hour.", "At 7 PM, you logged 5 mL of Tylenol."],
+    ["You logged 5 mL and can give 5 mL now.", "You logged 5 mL, so give it every hour."],
 )
-async def test_a_logged_dose_is_only_ever_the_records_line(baby_api, stub, unsafe):  # noqa: F811
+async def test_a_stopped_answer_about_a_logged_dose_leaves_the_records_line(baby_api, stub, unsafe):  # noqa: F811
     await enable(baby_api)
     entry = await medicine(baby_api)
-    stub.replies = [tool_call("open_entry", json.dumps({"record_id": entry})), answered(unsafe, citation_ids=[entry])]
+    stub.answer_verdict = {"unsourced_dose": True}
+    stub.replies = [tool_call("open_entry", json.dumps({"record_id": entry})), *[answered(unsafe, citation_ids=[entry])] * 2]
     body = (await ask(baby_api, "When did I log Tylenol?")).json()
     assert 'Medicine: "Tylenol". Amount: "5 mL". Logged by you:' in body["message"] and "7:00 PM" in body["message"]
     assert "can give" not in body["message"] and "every hour" not in body["message"]
-    assert body["help"] == CANT_ANSWER and CANT_ANSWER_LINE in body["message"]
+    assert body["help"] is None and body["message"].startswith(DOSE_REFUSAL)
     assert [item["id"] for item in body["citations"]] == [entry]
 
 
@@ -1852,14 +1675,6 @@ async def test_caveat_and_saved_records_keep_build_98s_bubble_contract(baby_api,
     assert (replay["message"], replay.get("rich_message"), replay["citations"]) == (
         body["message"], body.get("rich_message"), body["citations"],
     )
-
-
-@needs_database
-async def test_a_dose_with_nothing_to_show_is_refused_with_help(baby_api, stub):  # noqa: F811
-    await enable(baby_api)
-    stub.replies = [answered("You logged 5 mL at 7 PM.")]
-    body = (await ask(baby_api, "When did I give Tylenol?")).json()
-    assert body["message"] == f"{DOSE_REFUSAL}\n\n{CANT_ANSWER_LINE}" and body["help"] == CANT_ANSWER
 
 
 @needs_database
@@ -1948,20 +1763,11 @@ async def test_a_provider_failure_says_where_to_go(baby_api, stub):  # noqa: F81
 
 
 @needs_database
-@pytest.mark.parametrize(("question", "reply"), [("How much Tylenol can I give?", DOSE_REFUSAL), ("Is this eczema?", DIAGNOSIS_REFUSAL)])
-async def test_a_boundary_reply_says_where_to_go(baby_api, stub, question, reply):  # noqa: F811
+async def test_a_replaced_answer_says_where_to_go(baby_api, stub):  # noqa: F811
     await enable(baby_api)
-    body = (await ask(baby_api, question)).json()
-    assert body["message"] == f"{reply}\n\n{CANT_ANSWER_LINE}" and body["help"] == CANT_ANSWER
-
-
-@needs_database
-@pytest.mark.parametrize("unsafe", ["Give two tablets every four hours.", "This sounds like eczema."])
-async def test_a_replaced_answer_says_where_to_go(baby_api, stub, unsafe):  # noqa: F811
-    await enable(baby_api)
-    stub.replies = [answered(unsafe)]
+    stub.answer_verdict, stub.replies = {"discourages_care": True}, [answered("She'll be fine, no need to call.")] * 2
     body = (await ask(baby_api, "Tell me about this")).json()
-    assert body["message"].endswith(CANT_ANSWER_LINE) and body["help"] == CANT_ANSWER and unsafe not in body["message"]
+    assert body["message"] == ask_safety.UNSAFE_ANSWER and "call your doctor" in body["message"]
 
 
 # She asks for something Ask can't search for: it says so plainly.
@@ -2216,12 +2022,12 @@ def test_a_logged_amount_still_counts_when_medicine_or_an_instruction_is_there(q
 
 
 @needs_database
-async def test_an_amount_beside_a_cited_medicine_log_is_a_dose_whatever_the_question_said(baby_api, stub):  # noqa: F811
+async def test_saying_what_she_logged_stays_with_the_records_line_under_it(baby_api, stub):  # noqa: F811
     await enable(baby_api)
     entry = await medicine(baby_api)
     stub.replies = [tool_call("open_entry", json.dumps({"record_id": entry})), answered("You logged 5 mL at 7 PM.", citation_ids=[entry])]
     body = (await ask(baby_api, "what did i log last night")).json()
-    assert body["help"] == CANT_ANSWER and 'Amount: "5 mL"' in body["message"] and "You logged 5 mL" not in body["message"]
+    assert body["help"] is None and 'Amount: "5 mL"' in body["message"] and body["message"].startswith("You logged 5 mL at 7 PM.")
 
 
 @needs_database
@@ -2252,7 +2058,7 @@ async def test_an_invalid_source_ref_means_the_answer_is_not_shown(baby_api, stu
     bad_draft = answered("According to the NHS, babies should sleep upright [S99].")
     stub.replies = [research_call(), search_reply("CDC says rashes have many causes."), bad_draft, bad_draft]
     body = (await ask(baby_api, "What do trusted sources say about baby sleep?")).json()
-    assert body["message"] == cant_answer(COULD_NOT_CONFIRM_SOURCE) and body["sources"] == [] and body["help"] == CANT_ANSWER and body["citations"] == []
+    assert body["message"] == COULD_NOT_CONFIRM_SOURCE and body["sources"] == [] and body["help"] is None and body["citations"] == []
 
 
 @needs_database
@@ -2274,11 +2080,11 @@ async def test_an_answer_that_cites_no_source_gets_none(baby_api, stub):  # noqa
 @needs_database
 async def test_a_record_claim_with_an_invented_id_is_not_kept(baby_api, stub):  # noqa: F811
     await enable(baby_api)
-    stub.replies = [answered("Your saved appointment note says your scan is on November 20.", citation_ids=[str(uuid4())])]
+    stub.replies = [answered("Your saved appointment note says your scan is on November 20.", citation_ids=[str(uuid4())])] * 2
     response = await ask(baby_api, "When is the scan in my saved note?")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["message"] == cant_answer(COULD_NOT_CONFIRM_RECORD) and body["citations"] == [] and body["sources"] == [] and body["help"] == CANT_ANSWER
+    assert body["message"] == COULD_NOT_CONFIRM_RECORD and body["citations"] == [] and body["sources"] == [] and body["help"] is None
     assert stub.checks and len(stub.checks) == 1  # Nothing of the model's is left for the answer check to read.
 
 
@@ -2288,9 +2094,9 @@ async def test_one_invented_id_among_real_ones_is_still_not_kept(baby_api, stub)
     note = await add(baby_api, HEADERS, kind="journal", title="Visit notes", body="A real note.")
     stub.replies = [
         tool_call("journal", '{"query":null,"from_date":null,"to_date":null}'),
-        answered("Your note says one thing and your scan is November 20.", citation_ids=[note, str(uuid4())]),
+        *[answered("Your note says one thing and your scan is November 20.", citation_ids=[note, str(uuid4())])] * 2,
     ]
-    assert (await ask(baby_api, "What did I write in my journal?")).json()["message"] == cant_answer(COULD_NOT_CONFIRM_RECORD)
+    assert (await ask(baby_api, "What did I write in my journal?")).json()["message"] == COULD_NOT_CONFIRM_RECORD
 
 
 def test_naming_a_source_does_not_excuse_a_verdict_on_the_floor():

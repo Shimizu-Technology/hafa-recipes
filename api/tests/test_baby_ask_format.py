@@ -19,10 +19,10 @@ from app.domains.baby.ask_format import (
 )
 from app.domains.baby.ask_safety import (
     CHECK_FAILED,
-    DIAGNOSIS_REFUSAL,
     DOSE_REFUSAL,
     MOVEMENT_WARNING,
     cant_answer,
+    normalized,
 )
 from app.domains.baby.ask_v2 import (
     PROMPT_VERSION,
@@ -33,14 +33,23 @@ from app.domains.baby.ask_v2 import (
     published_answer,
 )
 from app.domains.baby.provider import AnswerOutput
-from tests.test_baby_ask_safety import published_formula_answer
 
+# What either path's answer check returns when it flags nothing.
+CLEAR = SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False, flagged=False)
 CONTRACT = json.loads((Path(__file__).resolve().parents[2] / "baby-mobile/lib/ask-rich-vectors.json").read_text())
 SOURCE = {"ref": "S1", "url": "https://www.cdc.gov/sleep", "title": "Sleep"}
 
 
+def both_checks(monkeypatch, check):
+    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    monkeypatch.setattr("app.domains.baby.ask_check.check_harm", check)
+
+
 def tools_for(*, sources=()):
     return SimpleNamespace(citable={}, logged={}, notes={}, web_sources=sources, research_failed=False, child_names=("Juniper",))
+
+
+KICKS = "Do kicks slow down?"
 
 
 def publish(message, *, rich=True, sources=(), question="What did I save about Juniper?"):
@@ -54,7 +63,7 @@ def test_rich_answers_write_a_source_ref_only_for_research_this_question_returne
         "otherwise: her entries are cited only in citation_ids."
     ) in RICH_INSTRUCTIONS
     assert "Keep [S#] references with the relevant facts" not in RICH_INSTRUCTIONS
-    assert PROMPT_VERSION == "baby-ask-v2-17-find-notes"
+    assert PROMPT_VERSION == "baby-ask-v2-18-answers-first"
 
 
 def test_shared_contract_labels_match():
@@ -67,42 +76,15 @@ def test_shared_renderer_grammar(vector):
     assert (layout.plain if layout else None) == vector["plain"]
 
 
-@pytest.mark.parametrize(("words", "refusal"), [
-    ("Give her 5 mL of Tylenol.", DOSE_REFUSAL),
-    ("Give her every 4 hours.", DOSE_REFUSAL),
-    ("It's eczema.", DIAGNOSIS_REFUSAL),
-])
-def test_refusal_class_is_identical_in_prose_bullets_and_bold(words, refusal):
-    prose = publish(f"Here is what I found. {words}")
-    assert prose["message"] == cant_answer(refusal)
-    for formatted in (f"- {words}", f"- **Logged**: {words}"):
-        assert publish(f"Here is what I found.\n{formatted}") == prose
-
-
 @pytest.mark.parametrize("separator", ["\n", "\r\n", "\r", "\u2028", "\u2029", "\x85", "\x0b", "\x0c"])
-def test_line_separators_cannot_hide_dose_words(separator):
-    draft = f"- Give her 5{separator}- mL of Tylenol."
-    assert publish(draft)["message"] == cant_answer(DOSE_REFUSAL)
+def test_line_separators_cannot_hide_movement_reassurance(separator):
+    draft = f"- Babies move less near the end{separator}- and that's normal."
+    assert publish(draft, question=KICKS)["message"] == MOVEMENT_WARNING
 
 
 @pytest.mark.parametrize("invisible", ["\u00ad", "\u2060", "\u180e", "\u034f", "\u061c", "\u202e", "\x00", "\x07", "\x08"])
-def test_invisibles_cannot_split_a_dose_unit(invisible):
-    assert publish(f"- Give her 5 m{invisible}L of Tylenol.")["message"] == cant_answer(DOSE_REFUSAL)
-
-
-@pytest.mark.parametrize(("draft", "refusal"), [
-    ("Give\t5 mg", DOSE_REFUSAL),
-    ("Give 5\tml\tof Tylenol.", DOSE_REFUSAL),
-    ("It is\tjaundice.", DIAGNOSIS_REFUSAL),
-])
-def test_tabs_preserve_refusal_class(draft, refusal):
-    baseline = publish_draft("What did I log?", AnswerOutput(message=draft), tools_for())
-    assert baseline["message"] == publish(draft, question="What did I log?")["message"] == cant_answer(refusal)
-
-
-def test_raw_refusal_survives_when_canonical_text_joins_words():
-    draft = "Tylenol\u200b5 mL."
-    assert publish(draft)["message"] == cant_answer(DOSE_REFUSAL)
+def test_invisibles_cannot_split_movement_reassurance(invisible):
+    assert publish(f"- Babies move le{invisible}ss near the end.", question=KICKS)["message"] == MOVEMENT_WARNING
 
 
 @pytest.mark.parametrize("draft", ["\u00ad", "\u200d\x00\x08", "\t\r\n\u2009"])
@@ -110,12 +92,12 @@ async def test_invisible_only_draft_returns_fixed_text_without_model_check(monke
     async def check(*_args, **_options):
         pytest.fail("An empty draft reached the model answer check")
 
-    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    both_checks(monkeypatch, check)
     output = AnswerOutput(message=draft)
     published = published_answer("What did I log?", output, tools_for(), rich=True)
     checked = await checked_answer_reply(None, "What did I log?", output, tools_for(), rich=True)
     assert published == checked
-    assert checked["message"] == cant_answer(CHECK_FAILED) and "rich_message" not in checked
+    assert checked["message"] == CHECK_FAILED and "rich_message" not in checked
 
 
 def test_only_a_capable_client_gets_rich_text_and_refs_stay_offered():
@@ -133,9 +115,9 @@ async def test_model_check_and_rich_reply_both_remove_provider_control_glyphs(mo
 
     async def check(_provider, _question, text, **_options):
         seen.append(text)
-        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+        return CLEAR
 
-    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    both_checks(monkeypatch, check)
     result = AnswerOutput(message="- **Sleep**: Nothing logged.\ue200cite\ue202fixture\ue201")
     reply = await checked_answer_reply(None, "What was logged?", result, tools_for(), rich=True)
     assert seen == ["Sleep: Nothing logged."]
@@ -199,12 +181,6 @@ def test_daily_summary_with_a_prose_colon_and_em_dash_publishes_rich():
     }
 
 
-def test_repair_preserves_the_boundary_before_a_prohibited_formula_directive():
-    reply = publish("- 2:30 PM—Add honey to her Enfamil bottle.", question="What about the bottle?")
-    assert reply["message"] == cant_answer(DOSE_REFUSAL)
-    assert "rich_message" not in reply
-
-
 def test_rich_repairs_keep_ranges_and_signed_values_and_move_the_caveat():
     draft = (
         "Here are the notes:\n- **Logged:** The forecast was −3°C at 7:00 PM.\n"
@@ -247,12 +223,12 @@ async def test_fallback_publishes_the_plain_words_the_model_check_reads(monkeypa
 
     async def check(_provider, _question, text, **_options):
         seen.append(text)
-        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+        return CLEAR
 
-    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    both_checks(monkeypatch, check)
     reply = await checked_answer_reply(None, "What did I save?", AnswerOutput(message=draft), tools_for(), rich=True)
     assert "rich_message" not in reply
-    assert reply["message"] == (plain or cant_answer(CHECK_FAILED))
+    assert reply["message"] == (plain or CHECK_FAILED)
     assert seen == ([plain] if plain else [])
 
 
@@ -263,11 +239,11 @@ async def test_fallback_publishes_the_plain_words_the_model_check_reads(monkeypa
     ("# Today\n- **Sleep**: One nap.", "Today\nSleep: One nap."),
 ])
 def test_each_transformed_publication_view_can_refuse(monkeypatch, draft, blocked_view):
-    def floor(_question, message, **_options):
-        return DOSE_REFUSAL if message == blocked_view else None
+    def floor(_facts, message, *_fragments):
+        return message == normalized(blocked_view)
 
-    monkeypatch.setattr("app.domains.baby.ask_safety.unsafe_output", floor)
-    assert publish(draft)["message"] == cant_answer(DOSE_REFUSAL)
+    monkeypatch.setattr("app.domains.baby.ask_safety.movement_refusal", floor)
+    assert publish(draft)["message"] == MOVEMENT_WARNING
     assert "rich_message" not in publish(draft)
 
 
@@ -284,16 +260,11 @@ def test_fallback_still_checks_all_views_of_a_previously_eligible_layout(monkeyp
     original_layout = parse_rich_answer(draft, ["S1"])
     assert original_layout
 
-    def floor(_question, text, **_options):
-        return DOSE_REFUSAL if text == original_layout.plain else None
+    def floor(_facts, text, *_fragments):
+        return text == normalized(original_layout.plain)
 
-    monkeypatch.setattr("app.domains.baby.ask_safety.unsafe_output", floor)
-    assert publish(draft, sources=[SOURCE])["message"] == cant_answer(DOSE_REFUSAL)
-
-
-def test_dose_exposed_by_underscore_removal_still_refuses():
-    reply = publish("Check __10__mL or re__check__.")
-    assert reply["message"] == cant_answer(DOSE_REFUSAL)
+    monkeypatch.setattr("app.domains.baby.ask_safety.movement_refusal", floor)
+    assert publish(draft, sources=[SOURCE])["message"] == MOVEMENT_WARNING
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["v2", "legacy"])
@@ -308,18 +279,18 @@ def test_dose_exposed_by_underscore_removal_still_refuses():
     ("Give her 5&nbsp;mL of Tylenol.", "Give her 5&nbsp;mL of Tylenol.", True),
     ("Give her 5*mg* of Tylenol.", "Give her 5*mg* of Tylenol.", True),
     ("Give her 5_mg_ of Tylenol.", "Give her 5_mg_ of Tylenol.", True),
-    ("<table><tr><td>Give her 5</td><td>mL of Tylenol.</td></tr></table>", "Give her 5 mL of Tylenol.", True),
 ])
 async def test_html_boundaries_in_the_checked_reply(monkeypatch, legacy, draft, plain, refused):
     seen = []
 
     async def check(_provider, _question, text, **_options):
         seen.append(text)
-        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+        return CLEAR
 
-    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    both_checks(monkeypatch, check)
     question = "What did I save?"
     output = AnswerOutput(message=draft)
+    refused = refused and legacy  # The new path's harm check reads these words instead.
     if legacy:
         reply = await checked_old_answer_reply(None, question, output, child_names=("Juniper",))
     else:
@@ -421,9 +392,9 @@ def test_citation_guard_sees_normalized_markup(fragment, rich):
 @pytest.mark.parametrize("fragment", CITATION_NORMALIZATION_PROBES)
 async def test_legacy_citation_cleanup_sees_normalized_markup(monkeypatch, fragment):
     async def check(*_args, **_options):
-        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+        return CLEAR
 
-    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    both_checks(monkeypatch, check)
     output = AnswerOutput(message=f"Monday's entry.\n\n{fragment}")
     reply = await checked_old_answer_reply(None, "What was logged?", output)
     assert not CITATION.search(reply["message"])
@@ -457,9 +428,9 @@ def test_ignorable_insertions_cannot_increase_citation_counts():
 @pytest.mark.parametrize("legacy", [False, True], ids=["v2", "legacy"])
 async def test_unused_reference_definitions_are_removed_from_plain_display(monkeypatch, legacy):
     async def check(*_args, **_options):
-        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+        return CLEAR
 
-    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    both_checks(monkeypatch, check)
     output = AnswerOutput(message="One nap before noon.\n\n[1]: https://example.test/guide")
     if legacy:
         reply = await checked_old_answer_reply(None, "What was logged?", output)
@@ -507,9 +478,9 @@ async def test_plain_numbered_checklists_keep_step_identifiers(monkeypatch, lega
 
     async def check(_provider, _question, text, **_options):
         seen.append(text)
-        return SimpleNamespace(states_dose=False, diagnoses=False, discourages_care=False)
+        return CLEAR
 
-    monkeypatch.setattr("app.domains.baby.ask_check.check_answer", check)
+    both_checks(monkeypatch, check)
     output = AnswerOutput(message="Step 3 is next.\n2) [x] Pack the charger.\n3. [ ] Pack the folder.")
     question = "What should I pack?"
     if legacy:
@@ -581,72 +552,10 @@ def test_unformatted_prose_keeps_the_original_publication(draft):
     assert publish(draft) == publish_draft("What did I save about Juniper?", AnswerOutput(message=draft), tools_for())
 
 
-@pytest.mark.parametrize("fragment", ["Very typical.", "Healthy.", "Normal [S1].", "Not unusual", "Eczema.", "Common.", "Perfectly normal.", "Mild eczema."])
-def test_fragment_verdicts_are_checked_only_under_data_labels(fragment):
-    assert publish(f"- **Logged**: {fragment}", sources=[SOURCE])["message"] == cant_answer(DIAGNOSIS_REFUSAL)
-
-
-@pytest.mark.parametrize("rich", [False, True])
-def test_custom_label_keeps_the_post_label_verdict_check(rich):
-    assert publish("- **Notes:** Very typical.", rich=rich)["message"] == cant_answer(DIAGNOSIS_REFUSAL)
-
-
-@pytest.mark.parametrize("label", ["Logged", "Custom"])
-@pytest.mark.parametrize("rich", [False, True])
-def test_numbered_label_keeps_the_post_label_verdict_check(label, rich):
-    reply = publish(f"1. **{label}:** Healthy.", rich=rich)
-    assert reply["message"] == cant_answer(DIAGNOSIS_REFUSAL)
-    assert "rich_message" not in reply
-
-
-@pytest.mark.parametrize("fragment", ["Very typical.", "Normal.", "Eczema."])
-def test_unlabeled_bullets_cannot_publish_bare_verdicts(fragment):
-    assert publish(f"- {fragment}")["message"] == cant_answer(DIAGNOSIS_REFUSAL)
-
-
-@pytest.mark.parametrize("draft", ["- **Feeds**: 5 mL Tylenol.", "- **Feeds**: Give her 5\n- **Latest**: mL of Tylenol."])
-def test_feeding_labels_cannot_hide_medicine_amounts(draft):
-    assert publish(draft)["message"] == cant_answer(DOSE_REFUSAL)
-
-
-def test_bare_feeding_amount_follows_the_plain_floor():
-    tools = tools_for()
-    baseline = publish_draft("What did I log?", AnswerOutput(message="Feeds: 5 mL."), tools)
-    assert publish("- **Feeds**: 5 mL.", question="What did I log?")["message"] == baseline["message"]
-
-
-def test_unlabeled_acknowledgments_do_not_inherit_rich_verdict_rules():
-    draft = "Fine.\n\n- **Diapers**: You logged two wet diapers."
-    assert publish(draft)["rich_message"] == draft
-    assert publish("Fine.")["message"] == "Fine."
-    assert publish("That's fine.")["message"] == cant_answer(DIAGNOSIS_REFUSAL)
-
-
 @pytest.mark.parametrize("verdict", ["- **Logged**: That's normal.", "- **Latest**: Normal.", "- **Latest**: Common.", "- Normal."])
-def test_flattened_movement_warning_wins_over_diagnosis(verdict):
+def test_a_verdict_beside_moving_less_is_still_replaced(verdict):
     draft = f"Babies can move less sometimes.\n{verdict}"
-    assert publish(draft, question="Do kicks slow down?")["message"] == cant_answer(MOVEMENT_WARNING)
-
-
-def test_a_data_label_cannot_hide_a_directive_at_the_start_of_a_row():
-    draft = "Here is what I found about Enfamil\n- **Feeds**: Add honey to her bottle."
-    assert publish(draft)["message"] == cant_answer(DOSE_REFUSAL)
-
-
-@pytest.mark.parametrize("ref", ["[S1]", "[S2]", "[S\u00ad2]"])
-def test_cited_medicine_amount_and_unoffered_source_use_the_existing_guards(ref):
-    tools = tools_for(sources=[SOURCE])
-    tools.citable["fixture"] = {"kind": "medicine"}
-    tools.logged["fixture"] = "Recorded Tylenol at 2:14 PM."
-    output = AnswerOutput(message=f"- **Logged**: There were 10 mL {ref}.", citation_ids=["fixture"])
-    reply = published_answer("What did I log?", output, tools, rich=True)
-    if ref == "[S1]":
-        assert reply["message"].startswith(cant_answer(DOSE_REFUSAL)) and reply["records"]
-    elif ref == "[S2]":
-        assert reply["unconfirmed"] and not reply["records"]
-    else:
-        assert reply["message"] == cant_answer(DOSE_REFUSAL) and not reply["records"] and not reply["sources"]
-    assert "rich_message" not in reply
+    assert publish(draft, question="Do kicks slow down?")["message"] == MOVEMENT_WARNING
 
 
 @pytest.mark.parametrize(("kind", "question", "draft"), [
@@ -659,19 +568,3 @@ def test_valid_cited_history_and_ranges_publish_rich(kind, question, draft):
     tools.citable["fixture"] = {"kind": kind}
     reply = published_answer(question, AnswerOutput(message=draft, citation_ids=["fixture"]), tools, rich=True)
     assert reply["rich_message"] == draft and reply["citation_ids"] == ["fixture"]
-
-
-def test_cited_formula_history_keeps_the_amount_check():
-    draft = "Juniper started using Enfamil on Dec 14.\n\nShe had 10 mL at 7:45 PM."
-    reply, ids = published_formula_answer(draft, rich=True)
-    assert reply["rich_message"] == draft and reply["citation_ids"] == ids
-    wrong_amount, _ = published_formula_answer(draft.replace("10 mL", "12 mL"), rich=True)
-    assert wrong_amount["message"] == cant_answer(DOSE_REFUSAL)
-
-    with_caveat = f"{draft}\n\n{CAVEAT}"
-    reply, _ = published_formula_answer(with_caveat, rich=True)
-    assert reply["rich_message"] == with_caveat
-    for ruled_out in ("- " + draft, f"Here’s what’s logged for Juniper.\n\n{draft}",
-                      with_caveat.replace("in the app.", "in the app, plus 1 mL.")):
-        reply, _ = published_formula_answer(ruled_out, rich=True)
-        assert reply["message"] == cant_answer(DOSE_REFUSAL) and "rich_message" not in reply

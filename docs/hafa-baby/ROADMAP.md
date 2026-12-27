@@ -71,9 +71,24 @@ history replay and the recheck before an answer is saved). It sees what the app 
 that parent: shared steps reach every parent in the family, a private check reaches only
 its author's Ask, and a caregiver's Ask reads none. Recovered private photos, a step with
 no child, and her weight at a check stay out. The journal tool still leaves these entries
-out, Ask can't open a chat on one, and it never suggests one. The dose filter is
-unchanged, so a recovery note naming a pain reliever and a time ("ibuprofen at 3 PM") can
-still have Ask's own wording replaced by the dose refusal.
+out, Ask can't open a chat on one, and it never suggests one.
+
+**Ask answers first (Leon, Dec 27).** Ask kept refusing ordinary questions ("Is she eating
+enough?"), so it now answers them: it compares the logs with the usual range for the baby's
+age, says whether that looks on track, low or high, and says what a symptom most likely is.
+What a question asks for blocks nothing, and word patterns no longer replace an answer. What
+still stops one:
+- A real emergency, suspected poisoning or thoughts of harm gets the fixed 911, Poison
+  Control or 988 reply at once.
+- "Call the doctor now" signs keep that line, above the answer instead of in place of it.
+- Each answer gets one model check for a medicine amount with no source, waving off a danger
+  sign, or dangerous advice. A flagged answer is written again once and rechecked; a second
+  miss gets a short plain line.
+- Nothing may reassure about a baby moving less before birth.
+
+This is for the private family build (`health_release_allowed`). Before a public release,
+revisit the wording, sources and disclaimers with a clinician. Phones too old to send
+`ask_v2` keep the earlier refusals.
 
 **Organize everything waiting.** Saved shows one card when posts are `saved` (never processed, because automatic organizing was off) or `failed`. One tap, after the usual AI consent, reads them all through the ordinary `POST /imports` with `record_id`, the same request as "Read with AI". The phone hands the outbox at most three at a time, leaving room in the API's five-waiting limit for new shares, and keeps the run in device state (`organizeRun`) so it continues after a relaunch. A refusal for the daily allowance or AI spending window stops the run and leaves the rest saved for tomorrow; a full queue waits two minutes; a post refused for itself is counted as needing a look. No new endpoint, flag or migration.
 

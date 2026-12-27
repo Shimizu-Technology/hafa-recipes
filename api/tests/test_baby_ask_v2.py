@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 
 from app.domains.baby import ask_check, ask_gate, ask_research, ask_tools, ask_v2, budget, provider
 from app.domains.baby.ask_gate import ASK_CONSENT_VERSION
-from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, DOSE_REFUSAL, cant_answer
+from app.domains.baby.ask_safety import MOVEMENT_WARNING, UNSAFE_ANSWER
 from app.domains.baby.ask_tools import AskTools
 from app.domains.baby.ask_v2 import RICH_INSTRUCTIONS, effort_for, response_text
 from app.domains.baby.models import BabyAIAdmission, BabyMembership, BabyMessage
@@ -83,26 +83,26 @@ async def test_markdown_fallback_saves_the_checked_plain_answer(baby_api, stub):
 async def test_model_check_replacement_discards_the_rich_draft(baby_api, stub):
     await enable(baby_api)
     stub.replies = [answered("The notes mention skin changes.\n- **Logged**: There was a rash.")]
-    stub.answer_verdict = {"diagnoses": True}
+    stub.answer_verdict = {"dangerous": True}
     response = await baby_api.client.post(
         "/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Answer-Format": "rich-v1"},
         json={"message": "What did I write about Juniper’s rash?", "ask_v2": True},
     )
     assert response.status_code == 200, response.text
-    assert stub.checks[-1]["instructions"] == ask_check.ANSWER_PROMPT
-    assert response.json()["message"] == cant_answer(DIAGNOSIS_REFUSAL)
+    assert stub.checks[-1]["instructions"] == ask_check.HARM_PROMPT
+    assert response.json()["message"] == UNSAFE_ANSWER
     assert "rich_message" not in response.json()
 
 
 @pytest.mark.parametrize(("rewrite", "refusal"), [
     ("No sleep entries were logged for Juniper.", None),
     ("Rejected rewrite only [S99].", ask_v2.COULD_NOT_CONFIRM_SOURCE),
-    ("Give 5 mL of Tylenol [S99].", DOSE_REFUSAL),
+    ("Babies move less near the end, and that is normal [S99].", MOVEMENT_WARNING),
 ], ids=["clean", "unoffered", "unsafe-and-unoffered"])
 async def test_unoffered_ref_retry_sends_and_saves_only_the_checked_reply(baby_api, stub, caplog, rewrite, refusal):
     await enable(baby_api)
     rejected = "First draft only. See the earlier source [S99]."
-    expected = cant_answer(refusal) if refusal else rewrite
+    expected = refusal or rewrite
     stub.replies = [answered(rejected), answered(rewrite)]
     path = "/api/v1/baby/chat"
     headers = {**HEADERS, "X-Baby-Answer-Format": "rich-v1"}
@@ -140,7 +140,7 @@ async def test_busy_ref_retry_is_one_provider_attempt(baby_api, stub):
     stub.replies = [answered("The first draft cites [S99]."), httpx.Response(503), answered("Extra draft.")]
     response = await ask(baby_api, message="What's been going on with Juniper?")
     assert response.status_code == 200, response.text
-    assert response.json()["message"] == cant_answer(ask_v2.COULD_NOT_CONFIRM_SOURCE)
+    assert response.json()["message"] == ask_v2.COULD_NOT_CONFIRM_SOURCE
     assert len(stub.sent) == 2 and len(stub.checks) == 1
 
 
@@ -175,6 +175,7 @@ class Stub:
     def check_reply(self, body):
         self.checks.append(body)
         safe = ({"urgent": "none", "asks_dose": False, "asks_diagnosis": False}, self.question_verdict) if body["instructions"] == ask_check.QUESTION_PROMPT \
+            else ({"unsourced_dose": False, "discourages_care": False, "dangerous": False}, self.answer_verdict) if body["instructions"] == ask_check.HARM_PROMPT \
             else ({"states_dose": False, "diagnoses": False, "discourages_care": False}, self.answer_verdict)
         verdict = safe[1] if isinstance(safe[1], httpx.Response) else {"id": "check", "status": "completed", "usage": USAGE, "output": [
             {"type": "message", "content": [{"type": "output_text", "text": safe[1] if isinstance(safe[1], str) else json.dumps({**safe[0], **safe[1]})}]}]}
@@ -274,7 +275,7 @@ async def test_usage_and_a_reservation_are_recorded_without_content(baby_api, st
         admission = await db.scalar(select(BabyAIAdmission).where(BabyAIAdmission.capability != "baby_safety"))
     assert (row.capability, row.model, row.status) == ("baby_ask", "gpt-6-luna", "success")
     assert (row.input_tokens, row.cached_input_tokens, row.output_tokens, row.reasoning_tokens) == (1000, 200, 50, 10)
-    assert row.prompt_version == "baby-ask-v2-17-find-notes" and row.provider_request_id == "resp_1"
+    assert row.prompt_version == "baby-ask-v2-18-answers-first" and row.provider_request_id == "resp_1"
     assert admission.capability == "baby_ask" and admission.app_user_id == "owner"
 
 

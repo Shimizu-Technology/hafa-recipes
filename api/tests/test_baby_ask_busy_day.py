@@ -56,11 +56,11 @@ def test_an_invented_citation_late_in_a_long_list_is_still_caught():
     assert published.get("invented_citation") and published["citation_ids"] == [] and "Here is the day" not in published["message"]
 
 
-def test_a_medicine_log_late_in_a_long_list_still_refuses_an_amount():
+def test_a_medicine_log_late_in_a_long_list_still_gets_its_line():
     cited = ids(provider.MAX_CITATIONS + 1)
     result = AnswerOutput(message="The bottle was 4 oz at noon.", citation_ids=cited)
     published = ask_v2.published_answer("Summarize the last day", result, checked_tools(cited, logged=cited[-1:]))
-    assert published.get("replaced") and "4 oz" not in published["message"]
+    assert not published.get("replaced") and "Medicine: 5 mL" in published["message"]
 
 
 def test_citations_are_still_strings():

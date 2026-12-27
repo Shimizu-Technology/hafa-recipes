@@ -106,8 +106,9 @@ it("keeps the actual urgent answer and Help free of status and disclosure at lar
 });
 
 it("puts Open Help under a listed day whose answer couldn't tell, with the hint before the caveat", async () => {
-  // As the API publishes it (api/tests/test_baby_ask_layout.py, "notice_cant_tell" in ask-layout-replies.json).
-  const reply = published.replies.find((item) => item.name === "notice_cant_tell")!.rich;
+  // Answers saved before Ask answered first keep this hint; the API no longer adds it to a listed day.
+  const reply = published.replies.find((item) => item.name === "notice_cant_tell")!.rich
+    .replace("\n\nThis only reflects", "\n\nIf this might be urgent, open Help or call 911.\n\nThis only reflects");
   const plain = reply.replace(/- \*\*([^*]+)\*\*:/g, "$1:").replace(/\n- /g, "\n");
   scope.chat.messages = [{ role: "user", content: "How did yesterday go? Did she eat less than the day before?" },
     { role: "assistant", content: plain, rich_message: reply, help: "cant_answer" }];

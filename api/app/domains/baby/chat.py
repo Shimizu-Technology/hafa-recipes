@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Header, HTTPException
 from sqlalchemy import String, and_, case, cast, delete, func, or_, select
-from sqlalchemy.exc import IntegrityError
 
 from app.ai_governance import ai_request_context
 from app.domains.baby import ask_timing
@@ -46,9 +45,11 @@ from app.domains.baby.ask_labor import (
 from app.domains.baby.ask_profile import profile_details
 from app.domains.baby.ask_research import settled_links, settled_proposal, strings_in
 from app.domains.baby.ask_safety import (
+    ANSWERED_TIERS,
     CANT_ANSWER,
     CANT_ANSWER_LINE,
-    boundary,
+    MESSAGES,
+    call_first,
     cant_answer,
     classify,
     unsafe_suggestion,
@@ -84,6 +85,7 @@ from app.domains.baby.schemas import (
 )
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.stats import care_stats, custom_days, last_feed, sleep_end
+from app.domains.workouts.budget import BudgetError
 
 router = APIRouter(tags=["baby"], route_class=BabyRoute)
 SCOPE_KINDS = {
@@ -115,6 +117,8 @@ ABOUT_THE_BABY = frozenset("baby babies her hers she he him his daughter son".sp
 # A dated question gets only that range's logs. Only something saved to read applies whenever it was saved.
 SAVED_TO_READ = ("source", "journal", "question", "collection", "routine")
 FIRST_PERSON = frozenset("i i'm i've me my myself".split())
+# Once a question needs "call the doctor now", this long to put an answer under it.
+CALL_FIRST_SECONDS = 45
 RECENT_LIMIT = 30  # About one day of newborn logs.
 DATED_LIMIT = 60
 KIND_LIMIT = 10
@@ -1048,15 +1052,13 @@ def asks_v2(body, client, member, user):
     return body.ask_v2 and body.scope == "all" and not legacy_client(client) and ask_v2_allowed(member.profile, user.id)
 
 
-async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=False, prior=..., client=None):
+async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=False, client=None):
     access.check_generation(generation)
     readable, private = chat_scopes(access) if access.enabled else (user.id, user.id)
     if access.enabled and access.target.id != access.personal_space_id:
         raise ValueError("Ask conversations belong in the personal space")
     answer_id = uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{body.request_id}")
-    # A boundary caller already checked the request. An explicit None means it can try the insert.
-    if prior is ...:
-        prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
+    prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
     conversation, about = None, {}
     if prior:
         # Kept with its own question only, the way an ordinary answer would be. That question can't move elsewhere.
@@ -1125,19 +1127,19 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
     return conversation.id
 
 
-async def fixed_reply(body, user, db, generation, access, message, help_kind, *, roster=False, prior=..., retry_conflict=False,
-                      client=None):
+async def fixed_reply(body, user, db, generation, access, message, help_kind, *, roster=False, client=None):
     """Say it first. Keeping it in the chat comes second: a reason it can't be saved doesn't stop the reply."""
     reply = {"message": message, "citations": [], "proposal": None, "sources": [], "help": help_kind}
     try:
-        conversation_id = await save_fixed_reply(body, user, db, generation, access, reply, roster=roster, prior=prior,
-                                                 client=client)
-    except Exception as exc:
-        if retry_conflict and isinstance(exc, IntegrityError):
-            raise
+        conversation_id = await save_fixed_reply(body, user, db, generation, access, reply, roster=roster, client=client)
+    except Exception:
         await db.rollback()
         conversation_id = None
     return {"conversation_id": conversation_id, **reply}
+
+
+class AnswerInProgress(HTTPException):
+    """This same question is still being answered, so nothing may be saved as its answer."""
 
 
 async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
@@ -1156,74 +1158,84 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2, 
 
 async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
     # After sign-in and access, and before anything that could say no: the AI being off, a limit, a budget, consent.
+    personal_space_id = access.personal_space_id if access.enabled else None  # Read first: a rollback below expires it.
     names = await child_names(db, access, user.id)
     long = len(body.message) > ASK_SHORT_QUESTION_CHARS
     urgent = await asyncio.to_thread(classify, body.message, names) if long else classify(body.message, names)
-    if urgent:
-        ask_timing.refused("urgent")
-        return await fixed_reply(body, user, db, generation, access, urgent.message, urgent.kind, client=client)
+    # What this needs said whatever happens next, filled in by the question check and the answer: "call now" signs, and an
+    # emergency's whole reply.
+    calls, emergency = [], []
+    # "Call the doctor" shouldn't be all she gets, so the new Ask answers too. Whatever stops that, she still gets these words.
+    if not urgent or (call_first(urgent) and body.ask_v2):
+        try:
+            return await _model_answer(body, user, db, generation, client, access, names, retries=retries, rich=rich,
+                                       ref_retry=ref_retry, urgent=urgent, calls=calls, emergency=emergency)
+        except AnswerInProgress:
+            raise
+        except Exception:
+            if not (urgent or calls or emergency):
+                raise
+            await db.rollback()
+            try:
+                access = await access_for(db, user.id, client=client, space_id=personal_space_id, generation=generation, write=True)
+            except Exception:
+                await db.rollback()  # Then it's said and not saved.
+    if emergency or calls:
+        from app.domains.baby.ask_v2 import call_now_only
+
+        reply = emergency[-1] if emergency else call_now_only(calls)
+        message, kind = reply["message"], reply["help"]
+    else:
+        message, kind = urgent.message, urgent.kind
+    ask_timing.refused("urgent")
+    return await fixed_reply(body, user, db, generation, access, message, kind, client=client)
+
+
+async def _model_answer(body, user, db, generation, client, access, names, *, retries, rich, ref_retry, calls, emergency, urgent=None):
     from app.domains.baby.ask_gate import health_release_allowed
 
+    long = len(body.message) > ASK_SHORT_QUESTION_CHARS
     original_body = body
     fingerprint = question_identity(body)
     answer_id = uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{body.request_id}")
-    local_limit = None
-    for attempt in range(2):
-        access.check_generation(generation)
-        member = access.member
-        readable, private = chat_scopes(access) if access.enabled else (user.id, user.id)
-        if access.enabled and access.target.id != access.personal_space_id:
-            raise HTTPException(422, "Ask conversations belong in your personal Baby space")
-        if not health_release_allowed(user.id):
-            from app.domains.baby.ask_safety import CHECK_FAILED
-            ask_timing.refused("unavailable")
-            return {"conversation_id": None, "message": cant_answer(CHECK_FAILED), "citations": [],
-                    "proposal": None, "sources": [], "help": CANT_ANSWER}
-        use_v2 = asks_v2(body, client, member, user)
-        ask_timing.set_path("v2" if use_v2 else "v1")
-        prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
-        if prior:
-            check_prior(prior, user, generation, fingerprint, access, readable)
-            answer = await db.get(BabyMessage, answer_id)
-            # Intended order: a retry of an answered question replays the saved answer before the consent and
-            # provider gates below. Nothing new reaches a model, and the reply that already published comes back.
-            if answer:
-                if not readable_context(answer, access, readable):
-                    raise HTTPException(404, "Conversation context is no longer available")
-                ask_timing.replayed()
-                return {
-                    "conversation_id": answer.conversation_id, **public_answer_content(answer.content, rich=rich),
-                    "citations": citations_for(
-                        answer.content.get("citations", []), legacy=legacy_client(client)
-                    ),
-                    "message": clean_assistant_message(answer.content.get("message", "")),
-                }
-            lease = prior.content.get("lease_until")
-            if lease and lease > now().isoformat():
-                raise HTTPException(
-                    409, "This answer is still processing; reopen the conversation shortly"
-                )
-        if local_limit is None and use_v2 and not long:
-            local_limit = boundary(body.message)
-        if local_limit is None:
-            break
-        if not use_v2:
-            raise HTTPException(403, "AI processing permission changed")
-        if prior:
-            conversation = await owned(db, BabyConversation, private, generation, prior.conversation_id)
-            if not readable_context(conversation, access, readable):
+    access.check_generation(generation)
+    member = access.member
+    readable, private = chat_scopes(access) if access.enabled else (user.id, user.id)
+    if access.enabled and access.target.id != access.personal_space_id:
+        raise HTTPException(422, "Ask conversations belong in your personal Baby space")
+    if not health_release_allowed(user.id):
+        if urgent:
+            raise HTTPException(503, "AI is temporarily unavailable")
+        from app.domains.baby.ask_safety import CHECK_FAILED
+        ask_timing.refused("unavailable")
+        return {"conversation_id": None, "message": cant_answer(CHECK_FAILED), "citations": [],
+                "proposal": None, "sources": [], "help": CANT_ANSWER}
+    use_v2 = asks_v2(body, client, member, user)
+    ask_timing.set_path("v2" if use_v2 else "v1")
+    prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
+    if prior:
+        check_prior(prior, user, generation, fingerprint, access, readable)
+        answer = await db.get(BabyMessage, answer_id)
+        # Intended order: a retry of an answered question replays the saved answer before the consent and
+        # provider gates below. Nothing new reaches a model, and the reply that already published comes back.
+        if answer:
+            if not readable_context(answer, access, readable):
                 raise HTTPException(404, "Conversation context is no longer available")
-        destination = access.personal_space_id if access.enabled else None
-        try:
-            ask_timing.refused("boundary")
-            return await fixed_reply(
-                body, user, db, generation, access, cant_answer(local_limit), CANT_ANSWER,
-                prior=prior, retry_conflict=attempt == 0, client=client,
+            ask_timing.replayed()
+            return {
+                "conversation_id": answer.conversation_id, **public_answer_content(answer.content, rich=rich),
+                "citations": citations_for(
+                    answer.content.get("citations", []), legacy=legacy_client(client)
+                ),
+                "message": clean_assistant_message(answer.content.get("message", "")),
+            }
+        lease = prior.content.get("lease_until")
+        if lease and lease > now().isoformat():
+            raise AnswerInProgress(
+                409, "This answer is still processing; reopen the conversation shortly"
             )
-        except IntegrityError:
-            # The winning request must be checked under a new write transaction.
-            await db.rollback()
-            access = await access_for(db, user.id, client=client, space_id=destination, generation=generation, write=True)
+    if urgent and not use_v2:
+        raise HTTPException(403, "AI processing permission changed")  # Old Ask sends the fixed words alone.
     tracked = {"records": {}, "children": {}} if access.enabled or use_v2 else None
     if not member.profile.get("ai_consent"):
         raise HTTPException(403, "Enable AI processing in settings before asking a question")
@@ -1317,6 +1329,8 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     )
     if count >= 500:
         raise HTTPException(422, "This conversation is full; start a new conversation")
+    if child_focus.reply and urgent:
+        raise HTTPException(422, "Choose a child")  # "Call the doctor" comes before "Which child?".
     if child_focus.reply:
         # Clarification still belongs to a conversation. Check ownership, replay
         # identity and access above before storing the local reply on this turn.
@@ -1401,7 +1415,8 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
         **({"focus_date": focus_day} if focus_day else {}),
         "status": "processing",
         "attempts": prior.content.get("attempts", 0) + 1,
-        "lease_until": (now() + timedelta(minutes=5 if long else 3)).isoformat(),
+        # If this run dies, a retry can't wait minutes to say "call now".
+        "lease_until": (now() + (timedelta(seconds=2 * CALL_FIRST_SECONDS) if urgent else timedelta(minutes=5 if long else 3))).isoformat(),
     }
     await touch(prior, access.target)
     answer_lease = prior.content["lease_until"]
@@ -1455,7 +1470,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                     alongside_question_check,
                     answer_question,
                     check_reply,
-                    question_reply,
+                    urgent_reply,
                 )
 
                 tools = AskTools(
@@ -1477,27 +1492,36 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
                 if focus and focus["kind"] == "day":
                     tools.permissions.add("logs")
 
+                found = urgent and next(tier for tier in ANSWERED_TIERS if MESSAGES[tier] == urgent.message)
+
                 async def check():
                     with ask_timing.phase("question_check"):
-                        return await question_reply(provider, body.message, child_names=pack_child_names)
+                        reply = await urgent_reply(provider, body.message, calls=calls, found=found)
+                    if calls:  # "Call the doctor" can't wait on a slow answer.
+                        limit.reschedule(asyncio.get_running_loop().time() + CALL_FIRST_SECONDS)
+                    return reply
 
                 # Keep the correction limit if this request restarts on a new library snapshot.
                 ref_retry = ref_retry if ref_retry is not None else RefRetry()
-                # The question check runs beside the first round, which uses nothing it got back until the check passes.
-                published, draft = await alongside_question_check(check, lambda checked: answer_question(
-                    provider, tools=tools, message=body.message, history=history,
-                    now_local=now().astimezone(zone).isoformat(timespec="minutes"),
-                    context_pack=pack, focus=focus, checked=checked, rich=rich, ref_retry=ref_retry,
-                ))
-                if published:
-                    ask_timing.refused("question_check")
-                    result, context, displays = AnswerOutput(message=published["message"]), [], {}
-                else:
+                async with asyncio.timeout(None) as limit:
+                    # The question check runs beside the first round, which uses nothing it got back until the check passes.
+                    published, draft = await alongside_question_check(check, lambda checked: answer_question(
+                        provider, tools=tools, message=body.message, history=history,
+                        now_local=now().astimezone(zone).isoformat(timespec="minutes"),
+                        context_pack=pack, focus=focus, checked=checked, rich=rich, ref_retry=ref_retry,
+                    ))
+                    if draft:
+                        with ask_timing.phase("answer_check"):
+                            published = await check_reply(provider, body.message, draft, calls=calls)
+                if not draft or published.get("fixed_tier"):
+                    emergency.append(published)
+                if draft:
                     result = draft.result
                     context, displays = list(tools.citable.values()), tools.displays
-                    with ask_timing.phase("answer_check"):
-                        published = await check_reply(provider, body.message, draft)
                     ask_timing.published_outcome(published, result)
+                else:
+                    ask_timing.refused("question_check")
+                    result, context, displays = AnswerOutput(message=published["message"]), [], {}
             else:
                 from app.domains.baby import ask_v2
 
@@ -1582,7 +1606,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
         conversation = await owned(db, BabyConversation, private, generation, conversation_id)
         prior = await owned(db, BabyMessage, private, generation, body.request_id)
         if access.enabled and prior.content.get("lease_until") != answer_lease:
-            raise HTTPException(409, "This answer lease changed; the response was discarded")
+            raise AnswerInProgress(409, "This answer lease changed; the response was discarded")
         prior.content = {**prior.content, "status": "ready", "lease_until": None}
         await touch(prior, access.target)
         if access.enabled:
@@ -1637,8 +1661,6 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
             raise HTTPException(409, "Your library changed while answering; please retry") from None
         if isinstance(failure, HTTPException):
             raise failure
-        from app.domains.workouts.budget import BudgetError
-
         if isinstance(failure, BudgetError):
             raise HTTPException(
                 failure.status_code,

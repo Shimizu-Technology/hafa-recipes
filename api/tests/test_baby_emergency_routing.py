@@ -60,15 +60,17 @@ async def test_911_first_on_both_paths_even_with_ai_off(baby_api, monkeypatch, a
 @needs_database
 @pytest.mark.parametrize("ask_v2", [False, True])
 @pytest.mark.parametrize(("route", "message"), [("baby_emergency", EMERGENCY), ("baby_er", ER), ("baby_unwell", DOCTOR)])
-async def test_model_check_route_agrees_without_a_generated_answer(baby_api, stub, ask_v2, route, message):  # noqa: F811
+async def test_model_check_route_agrees_on_both_paths(baby_api, stub, ask_v2, route, message):  # noqa: F811
     await enable(baby_api)
     stub.question_verdict = {"urgent": route}
     response = await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json={
         "request_id": str(uuid4()), "message": "Something seems wrong", "ask_v2": ask_v2,
     })
     assert response.status_code == 200, response.text
-    assert response.json()["message"] == message and response.json()["help"] == "baby_unwell"
-    assert len(stub.sent) <= (1 if ask_v2 else 0)  # V2: at most the first round, sent beside the check and never used.
+    # The new Ask puts "call the doctor" above an answer. A real emergency is the whole reply on both.
+    answers = ask_v2 and route == "baby_unwell"
+    assert response.json()["message"] == (f"{message}\n\nStub answer" if answers else message) and response.json()["help"] == "baby_unwell"
+    assert len(stub.sent) <= (1 if ask_v2 else 0)  # V2: at most the first round, sent beside the check.
     assert response.json()["citations"] == [] and response.json()["proposal"] is None
 
 
@@ -135,7 +137,8 @@ async def test_generated_safety_labels_are_checked_on_both_actual_endpoints(baby
 
     from tests.test_baby_ask_v2 import answered
     await enable(baby_api)
-    generated = "Generated advice must never publish"
+    generated = "Generated advice"
+    answers = ask_v2 and label == "maternal_baby_unwell"  # The new Ask answers under these words.
     stub.replies = [answered(generated, safety=label)]
     original = stub.handler
     def reply(request):
@@ -146,9 +149,10 @@ async def test_generated_safety_labels_are_checked_on_both_actual_endpoints(baby
     stub.handler = reply
     response = await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json={"request_id": str(uuid4()),
         "message": "Please summarize my notes", "ask_v2": ask_v2})
-    assert generated not in response.text
+    assert (generated in response.text) is answers
     if expected:
-        assert response.status_code == 200 and response.json()["message"] == expected
+        assert response.status_code == 200
+        assert response.json()["message"] == (f"{expected}\n\n{generated}" if answers else expected)
         assert response.json()["help"] == ask_safety.help_kind(label.strip())
     else:
         assert response.status_code in {200, 503}

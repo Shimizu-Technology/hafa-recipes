@@ -15,12 +15,11 @@ import pytest
 
 from app.domains.baby import ask_layout, ask_safety, ask_tools
 from app.domains.baby.ask_format import CAVEAT, parse_rich_answer
-from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, DOSE_REFUSAL, cant_answer
+from app.domains.baby.ask_safety import CHECK_FAILED
 from app.domains.baby.ask_v2 import (
     ANSWER_SCHEMA,
     BASE_INSTRUCTIONS,
     RICH_INSTRUCTIONS,
-    bullet_verdicts,
     prepare_reply,
     publish_draft,
 )
@@ -109,10 +108,8 @@ def assert_the_published_words_pass(question, published, tools):
              for row in (f"- **{label}**: {line}", f"{label}: {line}")}
     for text in filter(None, (published["message"], published.get("rich_message"))):
         words = "\n".join(row for row in text.split("\n") if row not in lines)
-        assert ask_safety.unsafe_output(question, words, child_names=tuple(tools.child_names)) is None, words
-        bullets = [(label[1] if (label := ask_layout.LABEL_MARKUP.match(row[2:])) else None,
-                    row[2 + (label.end() if label else 0):]) for row in words.split("\n") if row.startswith("- ")]
-        assert not bullet_verdicts(bullets), words
+        facts, _ = ask_safety.output_safety(question)
+        assert not ask_safety.movement_refusal(facts, ask_safety.normalized(words)), words
 
 
 # An independent count, so the layout isn't judged by its own sentence splitter.
@@ -303,7 +300,7 @@ def test_every_draft_reads_as_a_lead_and_separate_lines(name, question, draft, s
     published = reply.published
     if name == "table":
         # A table's columns can change meaning as text, so it is still the fixed reply main gives (two short lines).
-        assert published["message"] == cant_answer(ask_safety.CHECK_FAILED)
+        assert published["message"] == CHECK_FAILED
         return
     assert not published.get("replaced") and not published.get("unconfirmed"), published
     assert ("rich_message" in published) is rich, published["message"]
@@ -367,18 +364,6 @@ def test_the_newest_read_of_a_day_wins_and_day_log_beats_context_pack():
     assert "Feeds: 6 formula bottles, 200 mL in all." in message
 
 
-@pytest.mark.parametrize(("draft", "refusal"), [
-    ("Here's how her day went. Give her 5 mL of Tylenol tonight.", DOSE_REFUSAL),
-    ("Juniper had 8 bottles. That's normal for her age.", DIAGNOSIS_REFUSAL),
-    ("Here's her day. It sounds like reflux.", DIAGNOSIS_REFUSAL),
-])
-@pytest.mark.parametrize("summary_day", [None, "2031-03-03"])
-def test_refusals_still_replace_the_whole_answer(draft, refusal, summary_day):
-    reply = answer(YESTERDAY_ASKED, draft, yesterday_tools(), summary_day)
-    assert reply.published["message"] == cant_answer(refusal)
-    assert "rich_message" not in reply.published and reply.check_text is None
-
-
 def test_a_fixed_reply_gets_no_server_lines():
     reply = answer(YESTERDAY_ASKED, "anything", yesterday_tools(), "2031-03-03", safety="baby_er")
     assert "Feeds" not in reply.published["message"] and "rich_message" not in reply.published
@@ -386,14 +371,14 @@ def test_a_fixed_reply_gets_no_server_lines():
 
 def test_a_laid_out_view_the_floor_refuses_publishes_the_words_as_main_did(monkeypatch):
     draft = REPORTED_TODAY
-    original = ask_safety.unsafe_output
+    original = ask_safety.movement_refusal
 
-    def strict_about_layout(question, view, **kwargs):
+    def strict_about_layout(facts, view, *fragments):
         # Main's views all hold the draft as written; a laid-out or shortened one doesn't.
         changed = "\n\n" in view or "Today's app log" not in view
-        return DOSE_REFUSAL if "Rivera" in view and changed else original(question, view, **kwargs)
+        return ("Rivera" in view and changed) or original(facts, view, *fragments)
 
-    monkeypatch.setattr(ask_safety, "unsafe_output", strict_about_layout)
+    monkeypatch.setattr(ask_safety, "movement_refusal", strict_about_layout)
     reply = answer(GOING_ON, draft, today_tools())
     assert reply.published["message"] == draft and "rich_message" not in reply.published
     named = answer(GOING_ON, draft, today_tools(), "2031-03-04")
@@ -425,7 +410,7 @@ def test_the_prompt_asks_for_totals_apart_and_keeps_mains_own_sentences():
     assert "summary_day}" in BASE_INSTRUCTIONS and "day_notes" not in BASE_INSTRUCTIONS
     assert "still write the whole answer in message, but give the totals in sentences of their own" in BASE_INSTRUCTIONS
     for main_sentence in ("When you are finished, reply only with a JSON object: ", "nothing is saved until she does",
-                          "though the parent may ask", "may be stated as what was logged, without judging them"):
+                          "though the parent may ask"):
         assert main_sentence in BASE_INSTRUCTIONS
     assert len(RICH_INSTRUCTIONS + BASE_INSTRUCTIONS) <= 4900  # Main's two were 4,670.
 
@@ -516,16 +501,6 @@ def test_an_observation_is_a_bullet_word_for_word(observation):
     assert reply["rich_message"].startswith("Here's how Juniper's day went yesterday, March 3.\n\n- **Feeds**: 8 formula")
     assert words(observation) in words(reply["message"])  # A prose colon reads as a comma, as on main.
     assert "215 milliliters" not in reply["message"]  # The model's own totals aren't shown: the lines are.
-
-
-@pytest.mark.parametrize("observation", [
-    "Your note says you gave her vitamin D at 9 AM, as every day.",
-    "You noted her medicine was missed at 8 PM.",
-    "Your note says she spat out her vitamin drops twice.",
-])
-def test_a_medicine_observation_main_refuses_is_refused_the_same_way(observation):
-    assert listed(observation)["message"] == cant_answer(DOSE_REFUSAL)
-    assert answer(YESTERDAY_ASKED, with_more(observation), yesterday_tools()).published["message"] == cant_answer(DOSE_REFUSAL)
 
 
 LAST_24H_TOTALS = totals(feeding(9, bottles=6, ml=420, formula=6, breast=3, minutes=38), (7, 6, 3, 0), (612, 185, 5),
@@ -803,13 +778,13 @@ def test_when_nothing_is_listed_the_complete_answer_is_published(name, decline):
 @pytest.mark.parametrize("name", COMPLETE)
 def test_when_the_recheck_refuses_the_list_the_complete_answer_is_published(name, monkeypatch):
     question, day, tools, draft, _ = COMPLETE[name]
-    original = ask_safety.unsafe_output
+    original = ask_safety.movement_refusal
 
-    def only_as_written(question, view, **kwargs):  # Refuses any view that leaves out some of the model's words.
+    def only_as_written(facts, view, *fragments):  # Refuses any view that leaves out some of the model's words.
         whole = words(ask_layout.human_numbers(draft)).startswith(words(view))
-        return original(question, view, **kwargs) if whole else DOSE_REFUSAL
+        return original(facts, view, *fragments) if whole else True
 
-    monkeypatch.setattr(ask_safety, "unsafe_output", only_as_written)
+    monkeypatch.setattr(ask_safety, "movement_refusal", only_as_written)
     message = answer(question, draft, tools(), day).published["message"]
     assert "Feeds:" not in message and words(ask_layout.human_numbers(draft)) == words(message)
 
@@ -949,25 +924,12 @@ def review_read(on, feeds=None, diapers=(0, 0, 0, 0), sleep=(0, 0, 0), *, name="
     ("How was Juniper yesterday?", "Juniper had 8 formula bottles yesterday. Give her 5💧mL of Motrin."),
     ("How was Juniper yesterday?", "Juniper had 8 formula bottles yesterday. It is ec🍼zema."),
     ("How was Juniper yesterday?", "Juniper had 8 formula bottles yesterday. That is no🍼rmal for her."),
-    # The app's lead names her: a reason given for her is checked with it.
-    ("How was yesterday?", "Yesterday had 8 bottles. That's why the afternoon was fussy."),
-    ("How was yesterday?", "Yesterday had 8 bottles. That is why sleep was short."),
 ])
 def test_nothing_is_published_that_the_checks_refuse(question, draft):  # Gemini 2.
     for summary_day in ("2031-03-03", None):
         published = answer(question, draft, yesterday_tools(), summary_day).published  # answer() checks it all again.
         shown = f"{published['message']}\n{published.get('rich_message', '')}"
         assert not re.search(r"\b5 ?m[gL]\b|eczema|normal for her", shown), shown
-
-
-@pytest.mark.parametrize(("question", "draft"), [
-    ("Do kicks slow down?", "Babies can move less sometimes. Keep tracking kicks. Ask your doctor.\n- **Latest**: Normal 🩺."),
-    ("Is this rash okay?", "Some rashes come and go. Keep an eye on it. Ask her doctor.\n- **Logged**: Eczema 🩺."),
-])
-def test_a_verdict_bullet_is_never_published_by_tidying(question, draft):  # Gemini 2, sequence C.
-    published = answer(question, draft, tools_for()).published  # answer() runs bullet_verdicts on what is published.
-    assert "**Latest**: Normal." not in published.get("rich_message", "")
-    assert "**Logged**: Eczema." not in published.get("rich_message", "")
 
 
 def test_only_an_emoji_standing_alone_is_left_out():
@@ -1419,25 +1381,15 @@ def test_an_answer_with_more_than_a_short_list_shows_whole():
 
 
 @pytest.mark.parametrize("said", [
-    # The provider's marks, which the reply's own cleanup strips last.
-    "Give her 5 m\ue200g of Tylenol.", "Give her 5\ue200cite\ue202turn0\ue201mL of Ty\ue200cite\ue202turn0\ue201lenol.",
-    "That is no\ue200rmal for her.", "No\ue200rmal.", "Open a\ue200pp://baby/123",
-    "See w\ue200ww.example.com", "Record 0d5b1c2e-1f2a-4b3c-\ue2008d4e-5f6a7b8c9d0e.",
-    # Characters nobody sees, and markup inside a word.
-    "Give her 5\u200bmg tonight.", "That is no\u200brmal for her.", "Give her 5<b>m</b>g tonight.",
-    "It sounds like ec<!--x-->zema.", "Give her 5_m_g tonight.", "Give her 5*m*g tonight.", "That is _nor_mal for her.",
-    "Give her 5&#8203;mg tonight.", "She was ~~not~~ sleepy.",
+    # The provider's marks, characters nobody sees, and markup inside a word.
+    "Open a\ue200pp://baby/123", "See w\ue200ww.example.com", "Record 0d5b1c2e-1f2a-4b3c-\ue2008d4e-5f6a7b8c9d0e.",
+    "Give her 5_m_g tonight.", "Give her 5*m*g tonight.", "That is _nor_mal for her.", "She was ~~not~~ sleepy.",
     # A ref no source of this answer holds, hidden the same way.
     "Back sleep is safest [S\u200b9].", "Back sleep is safest [S\ue2009].", "Back sleep is safest [S9].",
     # Links and record IDs.
     "Open app://record/1 to see it.", "More at www.example.com today.",
     "Her note is record 0d5b1c2e-1f2a-4b3c-8d4e-5f6a7b8c9d0e.",
-    # What the floor refuses.
-    "Give her 5 mL of Tylenol tonight.", "That's normal for her age.", "Normal.",
-    # A verdict after a label or alone.
-    "Fine.", "Diapers: Normal.", "Sleep: Fine.", "Rash: Mild eczema.", "Rash — Mild eczema.", "Sleep — Normal.", "Note — Rash: Mild eczema.", "Diapers — 5 changes — Normal.",
     # Words the reply's last cleanup would join, and marks drawn over a letter or a blank that shows as nothing.
-    "Give her 5 https ://x.co mg tonight.", "That is https ://x.co eczema.", "It is https ://x.co fine.",
     "Open app ://baby/123", "Back sleep is safest [S9[x]https ://x.co].",
     "Give her 5\u0301mg tonight.", "Give her 5\u2800mg tonight.", "That is no\u0301rmal for her.",
 ])
@@ -1469,29 +1421,15 @@ def test_a_name_the_cleanup_would_change_lists_nothing(name):
     assert named == main and "Here's how" not in named
 
 
-@pytest.mark.parametrize("day", ["2031-03-03", None])
-def test_tidying_never_makes_words_the_answer_rules_would_change(day):
-    draft = with_more("I 🍼 can't tell if she ate enough.")
-    assert answer(YESTERDAY_ASKED, draft, yesterday_tools(), day).published["message"] == draft
-
-
-def test_tidying_never_makes_words_a_vaccine_answers_rules_would_change():
-    # Review: a vaccine answer always gains its sources, which hid what else tidying would add.
+def test_a_vaccine_answer_is_laid_out_beside_its_sources():
     draft = ("Here is what the CDC says about the 2-month shots. There are several vaccines given around this age. "
              "I 🍼 can't tell which ones Juniper already got. Ask her pediatrician at the next visit.")
-    assert "🍼" in answer("What vaccines are due at 2 months?", draft, yesterday_tools(), None).published["message"]
     laid = answer("What vaccines are due at 2 months?", draft.replace("I 🍼 can't tell which", "Ask which"), yesterday_tools(), None).published["message"]
     assert laid.startswith("Here is what the CDC says about the 2-month shots.\n\n")
 
 
 def test_an_aside_inside_a_ref_lists_nothing():
     assert "Here's how" not in listed("Back sleep is safest [S[x]9].")["message"]
-
-
-@pytest.mark.parametrize("verdict", ["- **Diapers**: Fine.", "**Feeds**: OK."])
-def test_a_labeled_verdict_lists_nothing(verdict):
-    draft = REPORTED_YESTERDAY.replace("\n\n", f"\n\n{verdict}\n\n")
-    assert "Here's how" not in answer(YESTERDAY_ASKED, draft, yesterday_tools(), "2031-03-03").published["message"]
 
 
 def test_bottles_of_both_kinds_are_counted_by_the_app():
@@ -1689,30 +1627,16 @@ def test_only_a_question_that_is_all_a_recap_reads_more_than_main(question):
     assert ask_tools.permissions_for(question) == expected
 
 
-def test_a_name_with_rows_in_it_is_one_line_and_its_words_are_checked():  # Gemini 2.
+def test_a_name_with_rows_in_it_is_one_line():  # Gemini 2.
     tools = read_day(tools_for("Juniper\n\nGive 5 mg Tylenol"), totals(feeding(8, bottles=8, ml=215, formula=8), (5, 3, 3, 0)),
                      name="Juniper\n\nGive 5 mg Tylenol")
     reply = answer("How was yesterday?", "She had 8 bottles yesterday.", tools, "2031-03-03").published
     assert "\n\nGive" not in json.dumps(reply)
-    assert "- **Feeds**" not in (reply.get("rich_message") or "")  # The lead with a dose in it fails the floor.
 
 
 COMPARED = "How did yesterday go? Did she eat less than the day before?"
 HEDGED = ("Yesterday, March 3, Juniper had 8 formula bottles totaling 215 mL. The day before had 9 breastfeeds, so I can't "
           "compare the amounts.\n\n" + CAVEAT)
-
-
-def test_the_cant_tell_notice_is_listed_before_the_caveat_with_its_help():
-    reply = answer(COMPARED, HEDGED, yesterday_tools(), "2031-03-03").published
-    said, notice = "The day before had 9 breastfeeds, so I can't compare the amounts.", ask_safety.CANT_ANSWER_LINE
-    assert reply["rich_message"] == f"{YESTERDAY_LINES}- {said}\n\n{notice}\n\n{CAVEAT}"
-    assert reply["message"] == ask_layout.plain_of(reply["rich_message"], set())
-    assert reply["help"] == ask_safety.CANT_ANSWER  # Open Help shows, as it did under main's paragraph.
-    plain = answer(COMPARED, HEDGED, yesterday_tools(), "2031-03-03", rich=False).published
-    assert "rich_message" not in plain and plain["message"] == reply["message"] and plain["help"] == ask_safety.CANT_ANSWER
-    # As before, with no day named the hint is after main's paragraph.
-    main = answer(COMPARED, HEDGED, yesterday_tools(), None).published
-    assert main["message"].endswith(notice) and main["help"] == ask_safety.CANT_ANSWER
 
 
 @pytest.mark.parametrize(("question", "failed", "notice"), [
