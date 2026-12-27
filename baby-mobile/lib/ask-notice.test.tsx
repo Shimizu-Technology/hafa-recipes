@@ -128,6 +128,8 @@ it.each([
   // The API sends poisoning as "cant_answer" too, without the line that only says Ask couldn't tell.
   ["cant_answer", "For suspected poisoning or an accidental overdose, call US Poison Control now at 1-800-222-1222. Don’t wait for Ask."],
   ["cant_answer", "Baby moving less or stopped? Seek medical care immediately. Don’t wait to finish a count.\n\nIf this might be urgent, open Help or call 911."],
+  ["cant_answer", "I can't tell from the records. Go to the ER.\n\nIf this might be urgent, open Help or call 911."],
+  ["cant_answer", "I can't tell from the records. Take her to the hospital.\n\nIf this might be urgent, open Help or call 911."],
   ["harm", "Call or text 988 now."], ["urgent_maternal", "Call your doctor now."], ["baby_unwell", "Call your baby's doctor now."],
 ])("keeps Open Help first, and full strength, on an urgent %s reply", async (help, content) => {
   scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content, help }];
@@ -137,6 +139,14 @@ it.each([
   expect(buttons[0].props.secondary).toBeUndefined();
   const tree = JSON.stringify(renderer!.toJSON());
   expect(tree.indexOf("Open Help")).toBeLessThan(tree.indexOf("AnswerText"));
+});
+
+it("puts Open Help under the reply when Ask just couldn't answer right now", async () => {
+  scope.chat.messages = [{ role: "user", content: "Q" },
+    { role: "assistant", content: "Ask can't answer this right now.\n\nIf this might be urgent, open Help or call 911.", help: "cant_answer" }];
+  await act(async () => { renderer = create(<AskScreen />); });
+  const help = renderer!.root.findAll((n) => (n.type as unknown) === "Button" && n.props.title === "Open Help");
+  expect(help.map((button) => button.props.secondary)).toEqual([true]);
 });
 
 it("says what Ask is for only until she has asked something", async () => {
