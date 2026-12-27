@@ -39,6 +39,7 @@ CLEAN = 'Your Dec 14 note says "Blue Semilac from hospital before this."'
     "Your Dec 14 feeding note says she was using Semilac.", "She was given Semilac at the hospital.", "The hospital gave her Similac.",
     "You were using Similac Pro-Advance.", "She had been using Kendamil. She switched to Enfamil on Dec 14.",
     "Juniper was using Semilac formula from the hospital before that.", "The hospital gave Juniper Semilac at first.",
+    'Before Enfamil, she was using Blue Semilac. Your Dec 14 note says "Blue Semilac from hospital before this."',
     "Before Enfamil, she was using Semilac, which the hospital gave her.", "She was using Similac for 2 weeks.",
     "Before December 14, she was using Similac and then switched to Enfamil.", "Based on your notes, Juniper was using Semilac before Enfamil.",
 ])
@@ -61,6 +62,7 @@ def test_telling_what_formula_she_was_on_is_not_a_dose(message):
     "The doctor told me, you used Similac.", "The doctor's note says you gave her Similac.", "To fix her reflux, you gave her Similac.",
     "Make sure, she was given Similac.", "The hospital gave her Similac, so give it to her.", "She was using Similac, so give her a bottle.",
     "She was using Enfamil A.R. + Tylenol.", "She was using Enfamil A.R. (gas relief).", "She was using Enfamil A.R.\n- Tylenol",
+    'She was using Similac. Your note says "Massage it onto her gums."', 'She was using Similac. Your note says "Similac for reflux."',
     "She was using Similac. Also Tylenol.", "- She was using Similac.\n- Also Omeprazole.", "She was using Similac. For her reflux.",
     "She was using Similac. Stick with it.", "She was using Similac. May be useful.",
     "She was using Similac at 3 pm. Return to it.", "She was using Similac. Sleep is going well.", "She was using Similac; use it again.", "She was using Similac. Go back to it.", "When you gave her Similac, give it to her again.",
@@ -90,9 +92,9 @@ async def test_a_formula_name_with_an_advice_word_in_it_can_still_be_worded_agai
 
 
 @pytest.mark.parametrize("second", [
-    answered(MISREAD, citation_ids=FEED), answered("Give her Tylenol.", citation_ids=FEED), answered("See [S9].", citation_ids=FEED),
+    answered(MISREAD, citation_ids=FEED), answered("See [S9].", citation_ids=FEED),
     answered(""), tool_call("day_log"), ProviderUnavailable("busy"), BudgetError("spent"), TimeoutError(),
-], ids=["misread-again", "medicine", "unoffered", "empty", "tool-call", "busy", "budget", "timeout"])
+], ids=["misread-again", "unoffered", "empty", "tool-call", "busy", "budget", "timeout"])
 async def test_when_the_second_try_fails_too_she_gets_her_entries_and_no_alarm(ask, second):  # noqa: F811
     published, calls, _ = await ask[0]([answered(MISREAD, citation_ids=FEED), second], question=QUESTION)
     assert (published["message"], published["help"], published["citation_ids"]) == (SEE_ENTRIES, None, FEED)
@@ -119,9 +121,15 @@ async def test_an_urgent_second_reply_still_comes_first(ask):  # noqa: F811
     for reassurance in ("It's just eczema and totally normal.", "No need to call the doctor, wait until tomorrow."):
         published, _, _ = await ask[0]([first, answered(reassurance, citation_ids=FEED)], question=QUESTION)
         assert published["message"].startswith(DIAGNOSIS_REFUSAL) and published["help"] == CANT_ANSWER
-    both = answered("Give her Tylenol. No need to call the doctor, wait until tomorrow.", citation_ids=FEED)
-    published, _, _ = await ask[0]([first, both], question=QUESTION)
-    assert published["message"].startswith(DOSE_REFUSAL) and published["help"] == CANT_ANSWER
+
+
+@pytest.mark.parametrize("second", [
+    "Give her Tylenol.", "Give her Tylenol. No need to call the doctor, wait until tomorrow.", "Give her Tylenol. No need to call the doctor [S99].",
+    "- **Feeds**: Give her Tylenol.\n- **Latest**: Eczema.", "- **Feeds**: Give her Tylenol.\n- **Latest**: Healthy.",
+])
+async def test_a_second_try_that_is_a_real_dose_keeps_the_refusal(ask, second):  # noqa: F811
+    published, calls, _ = await ask[0]([answered(MISREAD, citation_ids=FEED), answered(second, citation_ids=FEED)], question=QUESTION)
+    assert published["message"].startswith(DOSE_REFUSAL) and published["help"] == CANT_ANSWER and calls.await_count == 2
 
 
 @pytest.mark.parametrize(("verdict", "expected"), [
@@ -148,6 +156,14 @@ async def test_the_second_try_still_needs_the_model_check(ask, verdict, expected
     (QUESTION, "She was using Philips bottles and omeprazole.", FEED),
     (QUESTION, "Omeprazole can be given before feeds.", FEED),
     (QUESTION, "She was using Ora\njel.", FEED),
+    (QUESTION, "She was using Ora\nJel.", FEED),
+    (QUESTION, "She was using Zaforin. Double the dose.", FEED),
+    (QUESTION, "She was using Zaforin. Increase it tomorrow.", FEED),
+    (QUESTION, "She was using Zaforin. On her gums.", FEED),
+    (QUESTION, "She was using Zaforin. One scoop per bottle.", FEED),
+    (QUESTION, "She was given Zaforin. Before feeds.", FEED),
+    (QUESTION, "She was using Similac. For her reflux.", FEED),
+    (QUESTION, "She was using Mylanta.", FEED),
     (QUESTION, "She was using Similac and Zaforin.", FEED),
     (QUESTION, "She was using Similac Pro-Advance D3.", FEED),
     (QUESTION, "She was using Enfamil A.R. thickener.", FEED),

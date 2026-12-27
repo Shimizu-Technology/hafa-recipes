@@ -284,9 +284,9 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         cant_answer,
         names_known_product,
         normalized,
+        only_tells_what_was_used,
         output_safety,
         unsafe_output,
-        without_told_products,
     )
 
     if result.safety in MESSAGES:
@@ -358,14 +358,9 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         return refusal or (DOSE_REFUSAL if logged_medicine and LIQUID_AMOUNT.search(view) else None)
 
     def refuse(refusal, *also_read):
-        # The question check already said she isn't asking for a dose. A misread is only this: a sentence telling what she
-        # was using or given, refused for one capitalized name, in a reply with no advice, amount or known medicine, resting
-        # on her own entries about this child. Every reading has to pass with that name read as "bottles"; anything else the
-        # floor stopped keeps its refusal. ``misread`` lets the draft be worded once more.
-        def only_a_name(view):
-            told = without_told_products(view, child_names=names)
-            return told is not None and floor(told) is None
-
+        # The question check already said she isn't asking for a dose. A misread is only this: every reading of the draft
+        # just reports what she was using or given, by a name no rule knows, with no known medicine or amount in it or in the
+        # question, resting on her own entries about this child. ``misread`` lets the draft be worded once more.
         readings = dict.fromkeys((original, result.message, *views, *also_read))
         words = normalized(" ".join("\n".join((question, *readings)).split()))
         cited = [tools.citable[identifier] for identifier in citations]
@@ -375,13 +370,11 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
             and all(item.get("kind") not in NOT_HER_WORDS for item in cited)
             and all(item.get("child_id") in (None, str(focus) if focus else None) for item in cited)
             and not names_known_product(question) and not any(rule.search(words) for rule in (FORMULA_OTHER_PRODUCT, FORMULA_HISTORY_DISQUALIFIER, DOSE_AMOUNT))
-            and all(only_a_name(view) for view in readings)
+            and all(only_tells_what_was_used(view, child_names=names) for view in readings)
         )
         if misread:
             return fixed_answer(SEE_ENTRIES, None, citation_ids=citations, replaced=True, misread=True)
-        # A dose is checked first, so say when the same draft also names a condition or says not to call.
-        beyond = refusal == DOSE_REFUSAL and any(floor(view, check_dose=False) for view in readings)
-        return replaced_answer(refusal, records, citations) | ({"beyond_dose": True} if beyond else {})
+        return replaced_answer(refusal, records, citations)
 
     previous_layout = None
     views = (message,)
@@ -1003,7 +996,6 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
     it, reads included: one of them is a paid research call that leaves the server, and the check, a small model on low
     effort, usually finishes before the first round anyway.
     """
-    from app.domains.baby.ask_safety import DIAGNOSIS_REFUSAL, MOVEMENT_WARNING
     from app.domains.baby.ask_tools import TODAY_READ_SECONDS
 
     settings = get_settings()
@@ -1103,12 +1095,8 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             retry = await prepare(data)
         except (baby_provider.ProviderUnavailable, BudgetError, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
             return first
-        # Misread again: only her entries. An urgent reply, the line about a baby moving less, or a refused diagnosis or
-        # "no need to call" still comes first.
-        if retry.published.get("unconfirmed") or (
-            misread and retry.published.get("replaced") and not retry.published.get("beyond_dose")
-            and not retry.published["message"].startswith((MOVEMENT_WARNING, DIAGNOSIS_REFUSAL))
-        ):
+        # Misread again: only her entries. A second draft refused for anything else keeps that refusal, as a first one would.
+        if retry.published.get("unconfirmed") or (misread and retry.published.get("misread")):
             return first
         return replace(retry, ref_fallback=first.published)
 
