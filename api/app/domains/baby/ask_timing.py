@@ -63,6 +63,7 @@ class AskTiming:
         self.model_calls = self.input_tokens = self.cached_tokens = 0
         self.usage_seen = False
         self.ref_retry = False
+        self.reworded = False
         # When the current attempt started waiting for its first model call; None once it reached one.
         self.awaiting_model = self.started
 
@@ -111,6 +112,8 @@ class AskTiming:
             fields["reason"] = self.reason
         if self.ref_retry:
             fields["ref_retry"] = True
+        if self.reworded:
+            fields["reworded"] = True
         if fields["outcome"] == "error" and _int(self.status):
             fields["status"] = self.status
         if fields["outcome"] in {"error", "timeout"} and isinstance(self.failure, str) and _REASON.fullmatch(self.failure):
@@ -301,6 +304,11 @@ def replayed():
 
 def ref_retry():
     _quietly(lambda timing: setattr(timing, "ref_retry", True))
+
+
+def reworded():
+    """A second try at a draft about her entries that the dose floor misread."""
+    _quietly(lambda timing: setattr(timing, "reworded", True))
 
 
 def published_outcome(published, result):

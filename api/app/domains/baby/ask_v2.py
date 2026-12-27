@@ -51,6 +51,13 @@ REF_RETRY_INSTRUCTIONS = (
     "using the existing tool results. Cite only [S#] references returned by research_trusted this turn. "
     "Omit claims that depend on references that were not provided."
 )
+SEE_ENTRIES = "I looked in your entries, but couldn't put the answer into words. Open them below to read what you logged."
+REWORD_INSTRUCTIONS = (
+    " A safety check misread the previous draft as telling her to give or use a product. Write the answer again from the "
+    "existing tool results, as what her entries say happened: 'Your Dec 14 note says ...', 'She had ...', quoting the "
+    "note's own words where they answer her. Don't write 'use', 'using', 'give' or 'giving' with a product's name, and "
+    "give no advice. Cite the same entries."
+)
 RECORD_HEADING = "From your saved records (formatting may differ; not medical advice):"
 NULLABLE_TEXT = {"type": ["string", "null"]}
 # Strict mode needs every field listed, so what a kind of suggestion doesn't use comes back null, and is dropped on arrival.
@@ -264,7 +271,9 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     from app.domains.baby.ask_safety import (
         CANT_ANSWER,
         DIAGNOSIS_REFUSAL,
+        DOSE_AMOUNT,
         DOSE_REFUSAL,
+        FORMULA_HISTORY_DISQUALIFIER,
         FORMULA_OTHER_PRODUCT,
         LIQUID_AMOUNT,
         MESSAGES,
@@ -273,7 +282,9 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         FeedingEvidence,
         answer_checks,
         cant_answer,
+        names_known_product,
         normalized,
+        only_tells_what_was_used,
         output_safety,
         unsafe_output,
     )
@@ -346,6 +357,25 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         # Beside a medicine log it cites, an amount in the draft is that dose.
         return refusal or (DOSE_REFUSAL if logged_medicine and LIQUID_AMOUNT.search(view) else None)
 
+    def refuse(refusal, *also_read):
+        # The question check already said she isn't asking for a dose. A misread is only this: every reading of the draft
+        # just reports what she was using or given, by a name no rule knows, with no known medicine or amount in it or in the
+        # question, resting on her own entries about this child. ``misread`` lets the draft be worded once more.
+        readings = dict.fromkeys((original, result.message, *views, *also_read))
+        words = normalized(" ".join("\n".join((question, *readings)).split()))
+        cited = [tools.citable[identifier] for identifier in citations]
+        misread = (
+            refusal == DOSE_REFUSAL and cited and not records and not logged_medicine and not tools.web_sources
+            and not prepared[0].dose.asks_amount
+            and all(item.get("kind") not in NOT_HER_WORDS for item in cited)
+            and all(item.get("child_id") in (None, str(focus) if focus else None) for item in cited)
+            and not names_known_product(question) and not any(rule.search(words) for rule in (FORMULA_OTHER_PRODUCT, FORMULA_HISTORY_DISQUALIFIER, DOSE_AMOUNT))
+            and all(only_tells_what_was_used(view, child_names=names) for view in readings)
+        )
+        if misread:
+            return fixed_answer(SEE_ENTRIES, None, citation_ids=citations, replaced=True, misread=True)
+        return replaced_answer(refusal, records, citations)
+
     previous_layout = None
     views = (message,)
     if draft is not None:
@@ -405,7 +435,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
     if refusal:
         if unconfirmed_ref:
             return replaced_answer(refusal, [], []) | {"ref_provenance_failed": True}
-        return replaced_answer(refusal, records, citations)
+        return refuse(refusal)
     if unconfirmed_ref:
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True, unoffered_ref=True)
     if transformed and not any(char.isalnum() for char in message):
@@ -424,7 +454,7 @@ def publish_draft(question, result, tools, *, child_names=None, layout=None, ric
         settled = settled_links(message, shown)
         refusal = floor(settled) if settled not in views else None
         if refusal:
-            return replaced_answer(refusal, records, citations)
+            return refuse(refusal, settled)
     refs = {source["ref"] for source in sources}
 
     def rules_add(text):
@@ -493,7 +523,7 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
     # A child with no kind of care ever logged has no lines: the model's answer says so.
     rest = None
     if read and ask_layout.day_lines(read) and notices is not None and ask_layout.lays_out_day(question, read, text, names):
-        read = ask_layout.mentioned(read, text)
+        read = ask_layout.mentioned(read, text) | {"called": ask_layout.called(question, read["name"])}
         rest = ask_layout.rest_of_answer(ask_layout.no_brackets(text), read)
     if rest is not None:
         plain, rich_text, words = ask_layout.day_answer(read, refs, rest, notices)
@@ -503,7 +533,8 @@ def arrange(question, checked, message, layout, result, tools, refs, help_kind, 
                 or ask_layout.HIDDEN.search(words[0]) or ask_layout.MARKUP.search(words[0]) or not within(rules_add(words[0]), ({help_kind}, set(notices), set()))
                 or refused(words, plain, rich_text, settle, floor, listed=True)):
             return plain, rich_text, plain  # The notices are in place.
-    if laid := ask_layout.laid_out(text, refs):
+    zone = getattr(tools, "zone", None)
+    if laid := ask_layout.laid_out(text, refs, datetime.now(zone).year if zone else None):
         plain, rich_text, marked = laid
         # Tidying may not make words the answer rules would add anything more to: "I 🍼 can't tell".
         if within(rules_add(plain), rules_add(checked)) and not refused((plain, marked), plain, rich_text, settle, floor):
@@ -956,7 +987,7 @@ def delivered_tool_evidence(items, records, refs):
 
 async def answer_question(provider, *, tools, message, now_local, context_pack, history, focus=None, model=None, effort=None,
                           checked=None, rich=False, ref_retry=None):
-    """Prepare a reply within the round budget, including one source-ref correction if a round is left.
+    """Prepare a reply within the round budget, including one correction, of a source ref or of a draft the dose floor misread.
 
     checked, when given, is the question check running alongside (``alongside_question_check``). Every tool waits for
     it, reads included: one of them is a paid research call that leaves the server, and the check, a small model on low
@@ -995,7 +1026,7 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         count.start_round()
         if correction:
             ref_retry.attempted = True
-            ask_timing.ref_retry()
+            (ask_timing.reworded if correction is REWORD_INSTRUCTIONS else ask_timing.ref_retry)()
         options = {"retry_busy": False} if correction else {}
         body = {
             "instructions": tools.instructions(instructions + correction),
@@ -1048,19 +1079,21 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
             exchanges.append([*data["output"], *await tools.run(calls, count)])
 
         first = await prepare(data)
-        if not first.published.get("unoffered_ref") or ref_retry.attempted:
+        misread = first.published.get("misread")
+        if not (misread or first.published.get("unoffered_ref")) or ref_retry.attempted:
             return first
         ref_fallback = first
         # Keep the original input and all tool results, with tools disabled and
         # the rejected draft left out of the model's context.
         try:
-            data = await model_round(False, REF_RETRY_INSTRUCTIONS)
+            data = await model_round(False, REWORD_INSTRUCTIONS if misread else REF_RETRY_INSTRUCTIONS)
             if any(item.get("type") == "function_call" for item in data.get("output", [])):
                 return first
             retry = await prepare(data)
         except (baby_provider.ProviderUnavailable, BudgetError, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
             return first
-        if retry.published.get("unconfirmed"):
+        # Misread again: only her entries. A second draft refused for anything else keeps that refusal, as a first one would.
+        if retry.published.get("unconfirmed") or (misread and retry.published.get("misread")):
             return first
         return replace(retry, ref_fallback=first.published)
 
