@@ -314,12 +314,10 @@ def reworded():
 def published_outcome(published, result):
     """A checked answer that came back as a fixed reply was refused. Its flags say at which step."""
     def mark(timing):
-        from app.domains.baby.ask_safety import ANSWERED_TIERS, MESSAGES
-
         if not isinstance(published, dict):
             return
-        # On the new path "call the doctor" goes above an answer; old Ask still sends it alone.
-        if published.get("fixed_tier") or getattr(result, "safety", None) in MESSAGES.keys() - ANSWERED_TIERS:
+        # On the new path "call the doctor" goes above an answer; old Ask sends it alone, as a fixed tier.
+        if published.get("fixed_tier"):
             refused("model_safety")
         elif published.get("check_failed") or published.get("check_replaced"):
             refused("answer_check")

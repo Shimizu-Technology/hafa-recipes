@@ -1084,7 +1084,7 @@ async def test_answer_chat_excludes_untrusted_history_in_both_ask_v1_and_v2_with
     monkeypatch.setattr(BabyProvider, "answer", fake_v1_answer)
     monkeypatch.setattr(ask_v2, "old_path_reply", fake_none)
     monkeypatch.setattr(ask_v2, "checked_old_answer_reply", fake_none)
-    monkeypatch.setattr(ask_v2, "question_reply", fake_none)
+    monkeypatch.setattr(ask_v2, "urgent_reply", fake_none)
     monkeypatch.setattr(ask_v2, "answer_question", fake_v2_answer)
     monkeypatch.setattr(ask_v2, "check_reply", fake_none)
 

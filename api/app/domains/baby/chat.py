@@ -64,7 +64,6 @@ from app.domains.baby.provider import (
     AnswerOutput,
     BabyProvider,
     ContextChanged,
-    ProviderUnavailable,
     budget_failure_message,
 )
 from app.domains.baby.queries import (
@@ -1162,24 +1161,35 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     names = await child_names(db, access, user.id)
     long = len(body.message) > ASK_SHORT_QUESTION_CHARS
     urgent = await asyncio.to_thread(classify, body.message, names) if long else classify(body.message, names)
-    if not urgent:
-        return await _model_answer(body, user, db, generation, client, access, names, retries=retries, rich=rich, ref_retry=ref_retry)
-    personal_space_id = access.personal_space_id if access.enabled else None
-    if call_first(urgent) and asks_v2(body, client, access.member, user):
-        # "Call the doctor" shouldn't be all she gets, so the new Ask answers too. Whatever stops that, she still gets these words.
+    calls = []  # Which "call now" words this needs, filled in by the question check and the answer.
+    # "Call the doctor" shouldn't be all she gets, so the new Ask answers too. Whatever stops that, she still gets these words.
+    if not urgent or (call_first(urgent) and body.ask_v2):
+        personal_space_id = access.personal_space_id if access.enabled else None
         try:
             return await _model_answer(body, user, db, generation, client, access, names, retries=retries, rich=rich,
-                                       ref_retry=ref_retry, urgent=urgent)
+                                       ref_retry=ref_retry, urgent=urgent, calls=calls)
         except AnswerInProgress:
             raise
         except Exception:
+            if not urgent and not calls:
+                raise
             await db.rollback()
-            access = await access_for(db, user.id, client=client, space_id=personal_space_id, generation=generation, write=True)
+            try:
+                access = await access_for(db, user.id, client=client, space_id=personal_space_id, generation=generation, write=True)
+            except Exception:
+                await db.rollback()  # Then it's said and not saved.
+    if calls:
+        from app.domains.baby.ask_v2 import call_now_only
+
+        reply = call_now_only(calls)
+        message, kind = reply["message"], reply["help"]
+    else:
+        message, kind = urgent.message, urgent.kind
     ask_timing.refused("urgent")
-    return await fixed_reply(body, user, db, generation, access, urgent.message, urgent.kind, client=client)
+    return await fixed_reply(body, user, db, generation, access, message, kind, client=client)
 
 
-async def _model_answer(body, user, db, generation, client, access, names, *, retries, rich, ref_retry, urgent=None):
+async def _model_answer(body, user, db, generation, client, access, names, *, retries, rich, ref_retry, calls, urgent=None):
     from app.domains.baby.ask_gate import health_release_allowed
 
     long = len(body.message) > ASK_SHORT_QUESTION_CHARS
@@ -1222,6 +1232,8 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
             raise AnswerInProgress(
                 409, "This answer is still processing; reopen the conversation shortly"
             )
+    if urgent and not use_v2:
+        raise HTTPException(403, "AI processing permission changed")  # Old Ask sends the fixed words alone.
     tracked = {"records": {}, "children": {}} if access.enabled or use_v2 else None
     if not member.profile.get("ai_consent"):
         raise HTTPException(403, "Enable AI processing in settings before asking a question")
@@ -1454,7 +1466,6 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                     RefRetry,
                     alongside_question_check,
                     answer_question,
-                    call_now_only,
                     check_reply,
                     urgent_reply,
                 )
@@ -1478,7 +1489,6 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                 if focus and focus["kind"] == "day":
                     tools.permissions.add("logs")
 
-                calls = []  # Which "call now" words go above the answer.
                 found = urgent and next(tier for tier in ANSWERED_TIERS if MESSAGES[tier] == urgent.message)
 
                 async def check():
@@ -1490,22 +1500,18 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
 
                 # Keep the correction limit if this request restarts on a new library snapshot.
                 ref_retry = ref_retry if ref_retry is not None else RefRetry()
-                published = draft = None
-                try:
-                    async with asyncio.timeout(None) as limit:
-                        # The question check runs beside the first round, which uses nothing it got back until the check passes.
-                        published, draft = await alongside_question_check(check, lambda checked: answer_question(
-                            provider, tools=tools, message=body.message, history=history,
-                            now_local=now().astimezone(zone).isoformat(timespec="minutes"),
-                            context_pack=pack, focus=focus, checked=checked, rich=rich, ref_retry=ref_retry,
-                        ))
-                        if draft:
-                            with ask_timing.phase("answer_check"):
-                                published = await check_reply(provider, body.message, draft, calls=calls)
-                except (ProviderUnavailable, BudgetError, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
-                    if not calls:
-                        raise
-                    published, draft = call_now_only(calls), None
+                async with asyncio.timeout(None) as limit:
+                    # The question check runs beside the first round, which uses nothing it got back until the check passes.
+                    published, draft = await alongside_question_check(check, lambda checked: answer_question(
+                        provider, tools=tools, message=body.message, history=history,
+                        now_local=now().astimezone(zone).isoformat(timespec="minutes"),
+                        context_pack=pack, focus=focus, checked=checked, rich=rich, ref_retry=ref_retry,
+                    ))
+                    if draft:
+                        if draft.result.safety in ANSWERED_TIERS:
+                            calls.append(draft.result.safety)  # Said even if the check below can't run.
+                        with ask_timing.phase("answer_check"):
+                            published = await check_reply(provider, body.message, draft, calls=calls)
                 if draft:
                     result = draft.result
                     context, displays = list(tools.citable.values()), tools.displays

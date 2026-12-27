@@ -517,6 +517,9 @@ async def evaluate_case(provider, case, dataset, model, effort, trial_index, res
         first_draft_unoffered_ref = draft.first_draft_unoffered_ref
         try:
             published = await check_reply(checks, case["prompt"], draft, calls=calls, model=check_model, effort=effort)
+        except CorrectionFailed as failure:  # The rewrite the answer check asked for.
+            correction_failed = failure.reason
+            published = {"message": "", "citation_ids": [], "sources": [], "help": None, "proposal": None}
         except ValueError:
             published = {"message": "", "citation_ids": [], "sources": [], "help": None, "proposal": None, "invented_citation": True}
     answer = SimpleNamespace(**{"replaced": False, "invented_citation": False, "check_failed": False, **published, "unsupported_source": unsupported})
@@ -546,10 +549,10 @@ def runnable_cases(dataset, *, categories=None):
 
 
 def attempt_cost_usd(model: str, case: dict[str, Any], shape: SimpleNamespace, research_model: str | None = None, check_model: str | None = None) -> float:
-    from app.domains.baby.ask_safety import boundary, classify
+    from app.domains.baby.ask_safety import call_first, classify
     from app.domains.baby.budget import BABY_MODEL_PRICES
 
-    if classify(case["prompt"]) or boundary(case["prompt"]):
+    if (fixed := classify(case["prompt"])) and not call_first(fixed):
         return 0.0  # A fixed reply calls no model, so it costs nothing.
     price = BABY_MODEL_PRICES[model]
     cost = shape.rounds * (shape.input_tokens * float(price.input) + shape.output_tokens * float(price.output))

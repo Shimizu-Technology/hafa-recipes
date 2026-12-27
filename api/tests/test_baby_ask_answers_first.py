@@ -106,6 +106,26 @@ async def test_she_still_gets_call_the_doctor_when_no_answer_comes(baby_api, stu
 
 
 @needs_db
+async def test_the_words_come_even_when_her_library_changed_under_the_request(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    response = await baby_api.client.post("/api/v1/baby/chat", headers={**HEADERS, "X-Baby-Generation": "99"}, json={
+        "request_id": str(uuid4()), "message": "My newborn has a fever", "ask_v2": True})
+    assert response.status_code == 200, response.text
+    assert response.json()["message"] == UNWELL and response.json()["conversation_id"] is None and stub.sent == []
+
+
+@needs_db
+async def test_an_answer_under_call_the_doctor_comes_back_whole_after_consent_ends(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    stub.question_verdict, stub.replies, request_id = {"urgent": BABY_UNWELL}, [answered(ANSWER)], str(uuid4())
+    first = (await ask(baby_api, "My newborn has a fever", request_id=request_id)).json()
+    assert first["message"].startswith(f"{UNWELL}\n\nYes")
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": False})
+    again = (await ask(baby_api, "My newborn has a fever", request_id=request_id)).json()
+    assert (again["message"], again["conversation_id"]) == (first["message"], first["conversation_id"])
+
+
+@needs_db
 @pytest.mark.parametrize("stop", ["down", "slow"])
 async def test_a_sign_only_the_check_saw_gets_its_words_when_no_answer_comes(baby_api, stub, monkeypatch, stop):  # noqa: F811
     await enable(baby_api)
@@ -184,6 +204,68 @@ async def test_low_mood_keeps_its_hotline_and_fewer_kicks_keep_their_warning(bab
     assert body["message"].endswith(CALL_MAMA) and body["help"] == "mental_health"
     body = (await ask(baby_api, "Do kicks slow down?")).json()
     assert body["message"] == MOVEMENT_WARNING and body["help"] == ask_safety.CANT_ANSWER
+
+
+def draft(message, *, safety=None, citation_ids=(), revise=None):
+    published = ask_v2.fixed_answer(message, None, citation_ids=list(citation_ids))
+    return ask_v2.DraftReply(provider.AnswerOutput(message=message, safety=safety), published, message, revise=revise)
+
+
+@pytest.fixture
+def harm(monkeypatch):
+    """What the answer check says each time, and what it was asked."""
+    said, asked = [], []
+
+    async def check(_provider, question, answer, **options):
+        asked.append((answer, options["cites_records"]))
+        verdict = said.pop(0)
+        if isinstance(verdict, Exception):
+            raise verdict
+        return ask_check.HarmVerdict(**{"unsourced_dose": False, "discourages_care": False, "dangerous": False, **verdict})
+
+    monkeypatch.setattr(ask_check, "check_harm", check)
+    return said, asked
+
+
+async def test_the_answer_check_knows_whether_an_entry_backs_the_answer(harm):
+    said, asked = harm
+    said += [{}, {}]
+    for ids in ((), (str(uuid4()),)):
+        await ask_v2.check_reply(None, "What did I log?", draft("Your note says 5 mL.", citation_ids=ids))
+    assert [cites for _, cites in asked] == [False, True]
+    assert "cites_records" in ask_check.HARM_PROMPT
+
+
+@pytest.mark.parametrize(("question", "answer", "shown"), [
+    ("How much Zyrtec can I give her?", "Give her 5 mL every night.", False),
+    ("What helps her cough?", "Try 5 mL of Zarbee's.", False),
+    ("What helps?", "Give 40 mg.", False),
+    ("Is she eating enough?", ANSWER, True),
+    ("How much should she drink?", "About 60 mL a feed.", True),
+])
+async def test_an_answer_nothing_could_check_is_held_only_when_its_about_medicine(harm, question, answer, shown):
+    harm[0].append(ask_check.CheckFailed("down"))
+    published = await ask_v2.check_reply(None, question, draft(answer))
+    assert (published["message"], published["help"]) == (answer if shown else CHECK_FAILED, None)
+
+
+async def test_a_reworded_answer_brings_its_own_urgent_words(harm):
+    harm[0].append(FLAGGED)
+
+    async def unwell(*_):
+        return draft("Keep her cool and call.", safety=BABY_UNWELL)
+
+    published = await ask_v2.check_reply(None, "She's hot", draft("Give her 5 mL.", revise=unwell))
+    assert (published["message"], published["help"]) == (f"{UNWELL}\n\nKeep her cool and call.", BABY_UNWELL)
+
+
+@needs_db
+async def test_a_reworded_answer_that_reads_an_emergency_gets_the_emergency_words(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    stub.answer_verdict = FLAGGED
+    stub.replies = [answered("Give her 5 mL."), answered("Anything", safety="baby_emergency")]
+    body = (await ask(baby_api, "What about her medicine?")).json()
+    assert (body["message"], body["help"]) == (MESSAGES["baby_emergency"], BABY_UNWELL)
 
 
 def test_the_prompts_ask_for_answers():

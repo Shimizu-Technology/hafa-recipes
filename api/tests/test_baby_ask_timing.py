@@ -208,7 +208,7 @@ async def test_an_answer_the_check_replaces_is_a_refusal(baby_api, stub, caplog)
     stub.answer_verdict = {"unsourced_dose": True}
     assert (await baby_api.client.post("/api/v1/baby/chat", headers=HEADERS, json=question())).status_code == 200
     line = only_line(caplog)
-    assert (line["outcome"], line["reason"], line["rounds"]) == ("refused", "answer_check", 1)
+    assert (line["outcome"], line["reason"], line["rounds"], line["reworded"]) == ("refused", "answer_check", 2, True)
 
 
 @needs_database

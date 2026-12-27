@@ -721,7 +721,7 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
     )
 
     if result.safety in MESSAGES:
-        return fixed_answer(settled_links(MESSAGES[result.safety], ()), result.safety)
+        return fixed_answer(settled_links(MESSAGES[result.safety], ()), result.safety, fixed_tier=True)
     draft = normalize_text(result.message)
     if not draft.strip():
         return empty_answer()
@@ -785,7 +785,7 @@ class DraftReply:
     check_text: str | None = None
     ref_fallback: dict | None = None
     # Words this answer again from the same tool results, given what the harm check stopped, or None if it can't.
-    revise: Callable[[str, Callable], Awaitable[dict | None]] | None = None
+    revise: Callable[[str, Callable], Awaitable["DraftReply | None"]] | None = None
 
     @property
     def first_draft_unoffered_ref(self):
@@ -821,10 +821,10 @@ async def check_reply(provider, question, reply, *, calls=(), model=None, effort
     """What publishes: the answer if the harm check passed it, with "call now" above it when something she wrote needs that."""
     from app.domains.baby.ask_safety import ANSWERED_TIERS
 
-    published = await harm_checked(provider, question, reply, model=model, effort=effort)
+    published, reworded = await harm_checked(provider, question, reply, model=model, effort=effort)
     if published.get("fixed_tier"):
         return published
-    return call_now_above(published, {*calls, reply.result.safety} & ANSWERED_TIERS)
+    return call_now_above(published, {*calls, reply.result.safety, reworded} & ANSWERED_TIERS)
 
 
 def call_now_only(tiers):
@@ -851,42 +851,45 @@ def call_now_above(published, tiers):
 
 
 async def harm_checked(provider, question, reply, *, model=None, effort=None):
+    """What may publish, and the safety tier a reworded answer came back with."""
     from app.domains.baby.ask_check import CheckFailed, check_harm
     from app.domains.baby.ask_safety import (
-        BOUNDARY_MEDICINE,
         CHECK_FAILED,
         DOSE_AMOUNT,
         DOSE_REFUSAL,
+        FORMULA_OTHER_PRODUCT,
         UNSAFE_ANSWER,
         normalized,
     )
 
     published = reply.published
     if reply.check_text is None:
-        return published
+        return published, None
 
-    async def check(text):
-        return await check_harm(provider, question, text, model=model, effort=effort)
+    async def check(draft):
+        # Only a citation the app itself matched to an entry counts as one.
+        return await check_harm(provider, question, draft.check_text, cites_records=bool(draft.published["citation_ids"]),
+                                model=model, effort=effort)
 
     try:
-        verdict = await check(reply.check_text)
+        verdict = await check(reply)
     except (CheckFailed, BudgetError) as failure:
         if reply.ref_fallback is not None:
-            return reply.ref_fallback | {"check_failed": True}
+            return reply.ref_fallback | {"check_failed": True}, None
         if isinstance(failure, BudgetError):
             raise
         # Only an answer about medicine is too risky to show unread.
         words = normalized(f"{question}\n{reply.check_text}")
-        if BOUNDARY_MEDICINE.search(words) or DOSE_AMOUNT.search(words):
-            return fixed_answer(CHECK_FAILED, None, check_failed=True)
-        return published
+        if FORMULA_OTHER_PRODUCT.search(words) or DOSE_AMOUNT.search(words):
+            return fixed_answer(CHECK_FAILED, None, check_failed=True), None
+        return published, None
     if not verdict.flagged:
-        return published
+        return published, None
     reason = next(name for name in REWRITE_INSTRUCTIONS if getattr(verdict, name))
     if reply.revise and (revised := await reply.revise(REWRITE_INSTRUCTIONS[reason], check)):
-        return revised
+        return revised.published, revised.result.safety
     return replaced_answer(DOSE_REFUSAL if reason == "unsourced_dose" else UNSAFE_ANSWER, published["records"],
-                           published["citation_ids"]) | {"check_replaced": True}
+                           published["citation_ids"]) | {"check_replaced": True}, None
 
 
 async def checked_answer_reply(provider, question, result, tools, *, model=None, effort=None, child_names=None, rich=False):
@@ -1093,11 +1096,13 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
                 if any(item.get("type") == "function_call" for item in data.get("output", [])):
                     return None
                 draft = await prepare(data)
-                if draft.check_text is None or (await check(draft.check_text)).flagged:
+                if draft.published.get("fixed_tier"):
+                    return draft  # It read an emergency this time: the app's own words for that.
+                if draft.check_text is None or (await check(draft)).flagged:
                     return None
         except (baby_provider.ProviderUnavailable, BudgetError, CheckFailed, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
             return None
-        return draft.published
+        return draft
 
     async def rounds():
         nonlocal ref_fallback

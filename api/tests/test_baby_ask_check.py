@@ -102,7 +102,7 @@ async def test_what_a_suggestion_says_is_checked_with_the_answer(baby_api, stub)
     proposal = {"kind": "journal", "title": "Today", "body": "WORDS_THE_FLOOR_CANNOT_READ", "data": {}}
     stub.replies = [answered("Here is a note.", proposal=proposal)]
     body = (await ask(baby_api)).json()
-    assert "WORDS_THE_FLOOR_CANNOT_READ" in json.loads(stub.checks[-1]["input"][0]["content"])["answer"]
+    assert "WORDS_THE_FLOOR_CANNOT_READ" in json.loads(stub.checks[1]["input"][0]["content"])["answer"]
     assert body["proposal"] is None
 
 

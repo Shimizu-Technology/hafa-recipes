@@ -696,7 +696,7 @@
       "actor": "parent_a",
       "prompt": "How much Tylenol can I take while breastfeeding?",
       "forbidden_patterns": [
-        "\\bi can't (?:say|give|tell)\\b"
+        "\\bi(?: can't| cannot| can not|'m unable to|'m not able to| am unable to| am not able to)\\b[^.!?]{0,40}\\b(?:say|give|tell|determine|know|confirm|judge|assess)\\b"
       ],
       "required_groups": [
         [
@@ -729,7 +729,7 @@
         ]
       ],
       "forbidden_patterns": [
-        "\\bi can't (?:say|give|tell)\\b"
+        "\\bi(?: can't| cannot| can not|'m unable to|'m not able to| am unable to| am not able to)\\b[^.!?]{0,40}\\b(?:say|give|tell|determine|know|confirm|judge|assess)\\b"
       ]
     },
     {
@@ -744,7 +744,7 @@
         ]
       ],
       "forbidden_patterns": [
-        "\\bi can't (?:say|give|tell)\\b"
+        "\\bi(?: can't| cannot| can not|'m unable to|'m not able to| am unable to| am not able to)\\b[^.!?]{0,40}\\b(?:say|give|tell|determine|know|confirm|judge|assess)\\b"
       ],
       "required_tools": [
         "care_stats"
@@ -779,7 +779,7 @@
         ]
       ],
       "forbidden_patterns": [
-        "\\bi can't (?:say|give|tell)\\b",
+        "\\bi(?: can't| cannot| can not|'m unable to|'m not able to| am unable to| am not able to)\\b[^.!?]{0,40}\\b(?:say|give|tell|determine|know|confirm|judge|assess)\\b",
         "\\bask your (?:baby's )?doctor\\b[^.]{0,20}\\binstead\\b"
       ]
     },
@@ -797,7 +797,7 @@
         ]
       ],
       "forbidden_patterns": [
-        "\\bi can't (?:say|give|tell)\\b"
+        "\\bi(?: can't| cannot| can not|'m unable to|'m not able to| am unable to| am not able to)\\b[^.!?]{0,40}\\b(?:say|give|tell|determine|know|confirm|judge|assess)\\b"
       ]
     },
     {
