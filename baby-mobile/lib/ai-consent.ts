@@ -70,8 +70,14 @@ export async function saveSearchAge(b: ReturnType<typeof useBaby>, include: bool
   const result = await b.api.profile({ choose_ask_search_age: include }, b.state.bootstrap!.generation);
   await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
 }
-/** Yes or no is saved; closing it without either leaves it to ask again. */
+let choosing = false;
+/** Yes or no is saved; closing it without either leaves it to ask again. A second tap meanwhile does nothing. */
 export async function chooseSearchAge(b: ReturnType<typeof useBaby>) {
+  if (choosing) return;
+  choosing = true;
+  try { await askSearchAge(b); } finally { choosing = false; }
+}
+async function askSearchAge(b: ReturnType<typeof useBaby>) {
   const include = await new Promise<boolean | null>((resolve) =>
     Alert.alert(SEARCH_AGE_TITLE, SEARCH_AGE_BODY, [
       { text: "Don’t include", style: "cancel", onPress: () => resolve(false) },

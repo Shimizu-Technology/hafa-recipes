@@ -469,7 +469,7 @@ contract is documented in the [API README](../../api/README.md#baby-ask-dictatio
 
 **Consent versioning:** `ai_consent: true` alone doesn't authorize a new provider or web search. Add `ai_consent_version` to the profile. `BABY_ASK_V2` runs only for people who acknowledged the current version, and everyone else stays on the existing path. Changing provider (for example, if Haiku wins) bumps the version.
 
-**Baby's age in a web search (Dec 28):** `profile.ask_search_age` is each parent's own yes or no, separate from the version above, so nobody loses Ask by not answering. It's unset until she chooses, only `choose_ask_search_age` changes it, and turning AI off clears it. After a yes, a trusted-site search also carries a rough age from code, such as "3 weeks old": never a name, a birth date or a count of days, and never when more than one baby could be meant. The app asks once in Ask and keeps the switch in Settings, Privacy & data.
+**Baby's age in a web search (Dec 28):** `profile.ask_search_age` is each parent's own yes or no, separate from the version above, so nobody loses Ask by not answering. It's unset until she chooses, only `choose_ask_search_age` changes it, and turning AI off ends it (it holds only for the `consent_epoch` it was given in). After a yes, a trusted-site search also carries a rough age from code, such as "3 weeks old": never a name, a birth date or a count of days, and never when more than one baby could be meant. The app asks once in Ask and keeps the switch in Settings, Privacy & data.
 
 ## Batch D: five things to add, each with one name and one home (plan, Dec 9)
 

@@ -255,7 +255,8 @@ def strings_in(value):
 
 AGE_GIVEN = re.compile(
     r"\b(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[\s-]*(?:days?|weeks?|wks?|months?|mos?|years?|yrs?)[\s-]*olds?\b"
-    r"|\b\d+\s*(?:wo|mo|yo)\b", re.I)
+    r"|\b\d+\s*(?:wo|mo|yo)\b"
+    r"|(?:\b(?:at|is|was|turn(?:s|ed)?|hits?)|['’]s)\s+\d+[\s-]*(?:days?|weeks?|wks?|months?|mos?|years?|yrs?)\b", re.I)
 
 
 def clean_query(query, *, names=()):
@@ -285,7 +286,7 @@ def rough_age(days):
     if days < 7:
         return "less than a week old"
     weeks, months, years = days // 7, days * 12 // 365, days // 365
-    count, unit = (weeks, "week") if days < 84 else (months, "month") if days < 730 else (years, "year")
+    count, unit = (weeks, "week") if days < 92 else (months, "month") if days < 730 else (years, "year")
     return f"{count} {unit}{'' if count == 1 else 's'} old"
 
 

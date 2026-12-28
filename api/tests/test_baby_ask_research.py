@@ -234,18 +234,19 @@ async def test_the_request_holds_only_the_query_and_the_allowlist(settings):
 
 
 @pytest.mark.parametrize(("days", "expected"), [
-    (0, "less than a week old"), (6, "less than a week old"), (7, "1 week old"), (24, "3 weeks old"), (83, "11 weeks old"),
-    (84, "2 months old"), (365, "12 months old"), (729, "23 months old"), (730, "2 years old"),
+    (0, "less than a week old"), (6, "less than a week old"), (7, "1 week old"), (24, "3 weeks old"), (91, "13 weeks old"),
+    (92, "3 months old"), (365, "12 months old"), (729, "23 months old"), (730, "2 years old"),
 ])
 def test_an_age_is_only_ever_rough(days, expected):
     assert ask_research.rough_age(days) == expected
 
 
 async def test_a_rough_age_goes_on_its_own_line_unless_she_wrote_one(settings):
-    provider = Provider(*[search_reply() for _ in range(4)])
-    for query in ("How much should she sleep?", "How much should a 3 week old sleep?", "Is my four-year-old's cold a risk?"):
+    provider = Provider(*[search_reply() for _ in range(5)])
+    for query in ("Can a baby have water at 6 months?", "She's 4 months now can she have water?","How much should she sleep?", "How much should a 3 week old sleep?", "Is my four-year-old's cold a risk?"):
         await ask_research.search(provider, query=query, age="6 weeks old")
     assert [body["input"] for body in provider.bodies] == [
+        "Can a baby have water at 6 months?", "She's 4 months now can she have water?",
         "How much should she sleep?\n\nThe asker's baby is 6 weeks old.",
         "How much should a 3 week old sleep?", "Is my four-year-old's cold a risk?"]
 
@@ -314,6 +315,7 @@ async def choose_age(baby_api, value):
     assert response.status_code == 200, response.text
 
 
+@needs_database
 async def test_a_search_carries_her_babys_rough_age_only_once_she_says_so(baby_api, stub):  # noqa: F811
     await enable(baby_api)
     born = (datetime.now(ZoneInfo("Pacific/Guam")).date() - timedelta(days=24)).isoformat()
@@ -325,8 +327,14 @@ async def test_a_search_carries_her_babys_rough_age_only_once_she_says_so(baby_a
     assert born not in outbound and "Juniper" not in outbound and child not in outbound
     await choose_age(baby_api, False)
     assert await searched(baby_api, stub) == ["How much should she sleep?"]
+    # AI off and on again starts without it, even after a yes.
+    await choose_age(baby_api, True)
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": False})
+    await enable(baby_api)
+    assert await searched(baby_api, stub) == ["How much should she sleep?"]
 
 
+@needs_database
 async def test_no_age_before_birth_or_when_the_baby_isnt_settled(baby_api, stub):  # noqa: F811
     await enable(baby_api)
     await choose_age(baby_api, True)

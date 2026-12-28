@@ -107,6 +107,7 @@ it.each([
   ["the baby isn't born", withAge({ children: [{ ...born[0], birth_date: null }] }), false],
   ["she hasn't read what Ask does", withAge({}, {}, 0), false],
   ["AI is off", withAge({}, { ai_consent: false }), false],
+  ["she's helping as a caregiver", withAge({ spaces: [{ id: "f", kind: "family", role: "caregiver", status: "active" }] }), false],
 ])("asks about the baby's age in searches when %s: %s", (_label, bootstrap, expected) => {
   expect(needsSearchAgeChoice(bootstrap)).toBe(expected);
 });
@@ -119,6 +120,11 @@ it("saves yes or no about the baby's age, and nothing when it's only closed", as
     await done;
     expect(b.api.profile).toHaveBeenCalledWith({ choose_ask_search_age: saved }, 3);
   }
+  const failing = baby(true, vi.fn(async () => { throw new Error("offline"); })), failed = chooseSearchAge(failing), shown = alert.calls.length;
+  await chooseSearchAge(failing);
+  expect(alert.calls).toHaveLength(shown);
+  press("Include");
+  await expect(failed).rejects.toThrow("offline");
   const b = baby(true), done = chooseSearchAge(b);
   alert.calls.at(-1)!.options!.onDismiss!();
   await done;

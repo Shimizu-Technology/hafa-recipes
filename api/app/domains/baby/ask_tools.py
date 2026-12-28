@@ -27,6 +27,7 @@ from app.domains.baby.ask_child import (
     unassigned_log,
 )
 from app.domains.baby.ask_format import without_live_refs_in
+from app.domains.baby.ask_gate import search_age_choice
 from app.domains.baby.ask_labor import (
     BIRTH_DAY_ENTRIES,
     ask_readable,
@@ -1523,7 +1524,7 @@ async def people_names(tools, db, owner):
 async def search_age(tools, db, owner):
     """The rough age of the one baby this question can be about, and only if she chose to let a search include it."""
     member = await db.get(BabyMembership, tools.user_id)
-    if not member or (member.profile or {}).get("ask_search_age") is not True:
+    if not member or search_age_choice(member) is not True:
         return None
     children = await child_list(tools, db, owner, scoped=True)
     days = child_item(tools, children[0]).get("baby_age_days") if len(children) == 1 else None

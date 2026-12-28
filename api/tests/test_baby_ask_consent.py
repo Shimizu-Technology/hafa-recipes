@@ -135,6 +135,19 @@ async def test_including_her_babys_age_is_her_own_choice(baby_api, monkeypatch):
     await save(choose_ask_search_age=True)
     assert await save(ai_consent=False) is None
     assert await save(ai_consent=True, acknowledge_ai_consent_version=ASK_CONSENT_VERSION) is None
+    # The same when the release running then didn't know this choice: the old yes is still stored, and counts for nothing.
+    await save(choose_ask_search_age=True)
+    async with baby_api.sessions() as db:
+        member = await db.get(BabyMembership, "owner")
+        assert member.profile["ask_search_age"] is True
+        member.consent_epoch += 2
+        await db.commit()
+    assert await save(display_name="Kai") is None
+    shown = (await c.post("/api/v1/baby/bootstrap")).json()["profile"]
+    assert "ask_search_age" not in shown and "ask_search_age_epoch" not in shown
+    # Turning AI on and saying yes in one save counts.
+    await save(ai_consent=False)
+    assert await save(ai_consent=True, acknowledge_ai_consent_version=ASK_CONSENT_VERSION, choose_ask_search_age=True) is True
 
 
 @needs_database

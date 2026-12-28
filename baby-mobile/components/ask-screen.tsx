@@ -138,7 +138,7 @@ export function AskUpdateNotice({ onReview, age = false }: { onReview: () => voi
       <Copy kind="small" tone="muted" limit={noticeTextLimit}>{age ? "Ask can include your baby’s rough age when it searches health sites."
         : `${ASK_UPDATE_TITLE}: it can look through everything you can see, and search trusted sites online.`}</Copy>
     </View>
-    <PressTarget accessibilityRole="button" accessibilityLabel={age ? "Choose whether searches include your baby’s age" : "Review what Ask can do"} onPress={onReview}
+    <PressTarget accessibilityRole="button" accessibilityLabel={age ? "Review whether searches include your baby’s age" : "Review what Ask can do"} onPress={onReview}
       style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center" }}>
       <Text key={fontScale} maxFontSizeMultiplier={noticeTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.accentText }}>Review</Text>
     </PressTarget>
@@ -269,7 +269,7 @@ function AskChat({ back }: { back: boolean }) {
         </>}
         {!available && !urgentReply && !(needsHelp && large) && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
         {available && !urgentReply && !(needsHelp && large) && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
-        {available && !urgentReply && !(needsHelp && large) && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={() => void chooseSearchAge(b).catch((e) => toast(messageFor(e)))} />}
+        {available && !needsHelp && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={() => void chooseSearchAge(b).catch((e) => toast(messageFor(e)))} />}
         {/* Capped at 1.5× so, at the largest text sizes, the switch stays one short row above the question box. */}
         {!!home && !showHistory && <View style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap disabled={dictating} maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
           onChange={(value) => chat.switchFocus(value === "entry" ? "entry" : "all")}
