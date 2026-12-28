@@ -250,6 +250,10 @@ class Profile(DomainModel):
     auto_process_epoch: Annotated[int, Field(strict=True, ge=0)] = 0
     # Which disclosure this person acknowledged. Only the acknowledgment below raises it.
     ai_consent_version: Annotated[int, Field(strict=True, ge=0)] = 0
+    # Whether Ask may add her baby's rough age to a web search. None until she chooses, and nothing is added until she says yes.
+    # Read it with `search_age_choice`: it holds only while `ask_search_age_epoch` is still her consent epoch.
+    ask_search_age: StrictBool | None = Field(default=None, exclude_if=lambda value: value is None)
+    ask_search_age_epoch: int | None = Field(default=None, exclude_if=lambda value: value is None)
     # Where her new entries start: shared with the family (the default) or Just me. Only the starting choice on the write
     # screen, so nothing saved moves when it changes, and caregivers are never shown anything because of it.
     new_entries_shared: StrictBool = True
@@ -270,7 +274,8 @@ class Profile(DomainModel):
 # Stored with the profile and never sent back: a client that saves what it read can't touch them.
 # `contacts` is here too: every build saves its whole cached profile, so one in the response would come back from a phone
 # that read it a while ago and undo a newer edit, and ProfilePatch refuses a key it doesn't know.
-SERVER_PROFILE_FIELDS = {"family_disclosures", "family_phones", "older_client_at", "older_client_confirmed_at", "contacts", "contacts_revision"}
+SERVER_PROFILE_FIELDS = {"family_disclosures", "family_phones", "older_client_at", "older_client_confirmed_at", "contacts", "contacts_revision",
+                         "ask_search_age_epoch"}
 
 
 class ProfilePatch(DomainModel):
@@ -289,6 +294,9 @@ class ProfilePatch(DomainModel):
     # Apps send their whole cached profile back, so this field never changes anything.
     ai_consent_version: Annotated[int, Field(strict=True, ge=0)] | None = None
     acknowledge_ai_consent_version: Annotated[int, Field(strict=True, ge=1)] | None = None
+    # The same: a cached copy changes nothing, so an older phone can't turn it back on. Only the choice below does.
+    ask_search_age: StrictBool | None = None
+    choose_ask_search_age: StrictBool | None = None
 
     @model_validator(mode="after")
     def one_way_to_choose_today(self):

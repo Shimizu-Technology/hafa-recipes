@@ -978,7 +978,7 @@ async def test_research_history_not_sent_handles_punctuated_trusted_url_and_stri
     assert result["failures"] == {} and result["tool_calls"] == ["research_trusted"]
     assert result["research_statuses"] == ["ok"]
     research_body = next(body for body in provider.bodies if body.get("tools") and body["tools"][0].get("type") == "web_search")
-    assert research_body["input"] == "Research coping ideas"
+    assert research_body["input"] == "Research coping ideas\n\nThe asker's baby is 3 weeks old."
     assert "purple canoe" not in json.dumps(research_body).lower()
 
 

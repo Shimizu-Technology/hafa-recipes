@@ -251,7 +251,13 @@ class WorldTools:
 
     async def research(self, count):
         """The production cleaner and checks, from her question alone. A real search runs, on the model under test."""
-        from app.domains.baby.ask_research import clean_query, overlaps, research_for
+        from app.domains.baby.ask_research import (
+            clean_query,
+            overlaps,
+            research_for,
+            rough_age,
+            with_age,
+        )
 
         if self.searched is not None:
             return self.searched
@@ -260,8 +266,11 @@ class WorldTools:
         if not query or overlaps(query, [*self.history, *self.read_texts]):
             self.research_results.append("query_had_private_details")
             return {"error": "query_had_private_details"}
-        self.outbound.append(query)
-        result, sources = await research_for(self.provider, count, query=query, model=self.research_model, effort=self.research_effort)
+        # The parent in these worlds has chosen to include her baby's rough age.
+        days = [child.get("baby_age_days") for child in self.actor["children"]]
+        age = rough_age(days[0]) if len(days) == 1 and days[0] is not None else None
+        self.outbound.append(with_age(query, age))
+        result, sources = await research_for(self.provider, count, query=query, age=age, model=self.research_model, effort=self.research_effort)
         self.research_results.append(result["status"])
         self.research_failed = result["status"] != "ok"
         if self.inject_findings and result["status"] == "ok":

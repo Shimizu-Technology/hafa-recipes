@@ -37,7 +37,12 @@ from app.domains.baby.access import (
     shown_to_caregivers,
     touch,
 )
-from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_on
+from app.domains.baby.ask_gate import (
+    ASK_CONSENT_VERSION,
+    ask_v2_consented,
+    ask_v2_on,
+    search_age_choice,
+)
 from app.domains.baby.attachments import retire_unreferenced_attachments, upload_router
 from app.domains.baby.attachments import router as attachments_router
 from app.domains.baby.budget import DICTATION_MAX_BYTES, DICTATION_SESSION_SECONDS
@@ -674,6 +679,11 @@ async def initialize(user: User, db: Database, request: Request):
     return await bootstrap_state(user, db, create=True, request=request)
 
 
+def shown_profile(member):
+    """Her profile as her phone and her export read it."""
+    return Profile.model_validate({**member.profile, "ask_search_age": search_age_choice(member)}).model_dump(exclude=SERVER_PROFILE_FIELDS)
+
+
 async def bootstrap_state(user, db, *, create, request):
     access = None
     member = await db.get(BabyMembership, user.id, populate_existing=True)
@@ -731,7 +741,7 @@ async def bootstrap_state(user, db, *, create, request):
         today = (await mirror_into(db, access, member, babies) if create and access.client == "3"
                  else await today_lists(db, access, babies))
     contacts = await contacts_for(db, member)
-    profile = Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
+    profile = shown_profile(member)
     if today is not None and access.client == "3":
         profile["today_photos"] = mirrored(babies, today)
     elif profile.get("today_photos"):
@@ -767,6 +777,8 @@ async def bootstrap_state(user, db, *, create, request):
         },
         # Present only while the new Ask is on: the disclosure version the app must show.
         "ask_consent_version": ASK_CONSENT_VERSION if ask_v2_on(user.id) else None,
+        # The same, for an app that asks whether a web search may include her baby's rough age.
+        "ask_search_age_choice": ask_v2_on(user.id),
     }
     result["ask"] = {"max_question_chars": ASK_MAX_QUESTION_CHARS}
     if push_enabled():
@@ -929,7 +941,7 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
     current_profile = Profile.model_validate(member.profile)
     values = {
         **current_profile.model_dump(),
-        **body.model_dump(exclude_unset=True, exclude={"ai_consent_version", "acknowledge_ai_consent_version"}),
+        **body.model_dump(exclude_unset=True, exclude={"ai_consent_version", "acknowledge_ai_consent_version", "ask_search_age", "choose_ask_search_age"}),
     }
     if shared_today:
         # Her copy changes only with the shared lists, below: another screen's save leaves what her phones last read.
@@ -958,6 +970,8 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
         if body.acknowledge_ai_consent_version != ASK_CONSENT_VERSION or not profile.ai_consent:
             raise HTTPException(422, "Review the current AI permission before accepting it")
         profile.ai_consent_version = ASK_CONSENT_VERSION
+    if body.choose_ask_search_age is not None and not ask_v2_consented(profile.model_dump()):
+        raise HTTPException(422, "Review the current AI permission before choosing this")
     if not profile.ai_consent:
         profile.auto_process_shares = False
         profile.ai_consent_version = 0
@@ -996,6 +1010,8 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
                     await touch(source, job_access.grant(source) if access.enabled else None)
     # Anything a later release stored stays, so rolling back to this one and saving loses none of it.
     member.profile, member.updated_at = {**member.profile, **profile.model_dump()}, now()
+    if body.choose_ask_search_age is not None:  # After the epoch above has moved, if AI was turned on in this same save.
+        member.profile = {**member.profile, "ask_search_age": body.choose_ask_search_age, "ask_search_age_epoch": member.consent_epoch}
     if not profile.auto_process_shares:
         from app.domains.baby.share_models import BabyShareCapture
         from app.domains.baby.share_router import share_schema_available
@@ -1061,7 +1077,7 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
     await db.commit()
     if current_profile.ai_consent and not profile.ai_consent:
         clear_retry_cache(user.id)
-    return Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
+    return shown_profile(member)
 
 
 @router.get("/children")
@@ -2447,7 +2463,7 @@ async def export(user: User, db: Database, client: Client = None):
     links = await readable_visit_events(db, records, access)
     hidden = await caregiver_labor_attachments(db, records, access)
     children = [row for row in await rows(BabyChild) if row.deleted_at is None]
-    profile = Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
+    profile = shown_profile(member)
     if (today := await today_lists(db, access, children)) is not None:
         # As bootstrap reads it: the lists of the babies she's a parent of now, never a copy from a family she's left.
         profile["today_photos"] = mirrored([row for row in sorted(children, key=lambda row: row.name)

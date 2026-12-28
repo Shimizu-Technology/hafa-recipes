@@ -22,11 +22,13 @@ from app.domains.baby.ask_child import (
     category_posts,
     general_event,
     is_general,
+    names_a_child,
     record_condition,
     scoped_records,
     unassigned_log,
 )
 from app.domains.baby.ask_format import without_live_refs_in
+from app.domains.baby.ask_gate import search_age_choice
 from app.domains.baby.ask_labor import (
     BIRTH_DAY_ENTRIES,
     ask_readable,
@@ -38,10 +40,13 @@ from app.domains.baby.ask_labor import (
 )
 from app.domains.baby.ask_profile import profile_details
 from app.domains.baby.ask_research import (
+    AGE_GIVEN,
+    OTHER_CHILD,
     TOOL_RULES,
     clean_query,
     overlaps,
     research_for,
+    rough_age,
     strings_in,
 )
 from app.domains.baby.ask_safety import SAFETY_RULES, must_research_first
@@ -697,7 +702,7 @@ class AskTools:
         return self.searched
 
     async def search_once(self, pending, count):
-        result, sources = await research_for(self.provider, count, query=pending.query)
+        result, sources = await research_for(self.provider, count, query=pending.query, age=pending.age)
         if result["status"] != "ok":
             self.research_failed = True
             return result
@@ -845,6 +850,7 @@ def child_item(tools, child):
 
 class PendingResearch(NamedTuple):
     query: str
+    age: str | None = None
 
 
 class ChoiceNeeded(Exception):
@@ -1518,6 +1524,20 @@ async def people_names(tools, db, owner):
     return names
 
 
+async def search_age(tools, db, owner):
+    """The rough age of the one baby this question can be about, and only if she chose to let a search include it."""
+    member = await db.get(BabyMembership, tools.user_id)
+    if not member or search_age_choice(member) is not True:
+        return None
+    children = await child_list(tools, db, owner, scoped=True)
+    others = [child.name for child in await child_list(tools, db, owner) if child not in children]
+    # Her whole question, since the cleaned one may have lost an age or a name she wrote.
+    if AGE_GIVEN.search(tools.question) or OTHER_CHILD.search(tools.question) or names_a_child(tools.question, others):
+        return None
+    days = child_item(tools, children[0]).get("baby_age_days") if len(children) == 1 else None
+    return None if days is None else rough_age(days)
+
+
 @tool(
     "research_trusted",
     "Search trusted health sites for the parent's own question, as she asked it. Takes nothing from you.",
@@ -1530,4 +1550,4 @@ async def research_tool(tools, db, owner, arguments):
     if not query or clean_query(query, names=tools.names) != query or overlaps(query, [*tools.history, *tools.read_texts]):
         tools.research_failed = True
         return unavailable("query_had_private_details")
-    return PendingResearch(query)
+    return PendingResearch(query, await search_age(tools, db, owner))

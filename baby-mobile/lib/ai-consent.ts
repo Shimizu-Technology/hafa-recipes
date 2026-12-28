@@ -1,6 +1,7 @@
 import { Alert, Platform } from "react-native";
 import type { useBaby } from "./context";
 import type { Bootstrap } from "./models";
+import { isCaregiver } from "./spaces";
 
 export const AI_CONSENT_TITLE = "Allow optional AI processing?";
 /**
@@ -25,6 +26,7 @@ export const ASK_CONSENT_BODY =
   "When you use Ask, OpenAI receives your question, the Baby records Ask looks up to answer it, and recent conversation. " +
   "When Ask searches the web, a search query made only from your question is sent to OpenAI's web search. " +
   "Personal or sensitive details in your question may remain in that query, even after filtering. " +
+  "Your baby's rough age goes with it only if you choose that separately. " +
   "If you share a family space, every parent's Ask can use what's shared there. Your private journal goes only to your own Ask. " +
   "Recipes and Workouts data are not included. You can turn this off at any time in Settings.";
 export const ASK_UPDATE_TITLE = "Ask can now do more";
@@ -47,6 +49,35 @@ export function consentCopy(bootstrap: Bootstrap | null | undefined) {
 export function needsAskAcknowledgment(bootstrap: Bootstrap | null | undefined) {
   return !!bootstrap?.ask_consent_version && !!bootstrap.profile.ai_consent &&
     bootstrap.profile.ai_consent_version !== bootstrap.ask_consent_version;
+}
+
+export const SEARCH_AGE_TITLE = "Include your baby’s age in searches?";
+export const SEARCH_AGE_BODY =
+  "When Ask searches health sites, it can add your baby’s rough age, like “3 weeks old”, so what it finds fits better. " +
+  "OpenAI's web search receives it with your question. Your baby’s name and birth date are never added. " +
+  "You can change this at any time in Settings.";
+/** The new Ask is on for her, and the API can include a baby's rough age in a search. Ask isn't part of helping as a caregiver. */
+export function searchAgeOffered(bootstrap: Bootstrap | null | undefined) {
+  return !!bootstrap?.ask_search_age_choice && !!bootstrap.ask_consent_version && !!bootstrap.profile.ai_consent &&
+    !needsAskAcknowledgment(bootstrap) && !isCaregiver(bootstrap);
+}
+/** Asked once: while she hasn't said yes or no, and there's a baby with an age. */
+export function needsSearchAgeChoice(bootstrap: Bootstrap | null | undefined) {
+  return searchAgeOffered(bootstrap) && bootstrap!.profile.ask_search_age == null &&
+    bootstrap!.children.some((child) => !!child.birth_date);
+}
+export async function saveSearchAge(b: ReturnType<typeof useBaby>, include: boolean) {
+  const result = await b.api.profile({ choose_ask_search_age: include }, b.state.bootstrap!.generation);
+  await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
+}
+/** Yes or no is saved; closing it without either leaves it to ask again. */
+export async function chooseSearchAge(b: ReturnType<typeof useBaby>) {
+  const include = await new Promise<boolean | null>((resolve) =>
+    Alert.alert(SEARCH_AGE_TITLE, SEARCH_AGE_BODY, [
+      { text: "Don’t include", style: "cancel", onPress: () => resolve(false) },
+      { text: "Include", onPress: () => resolve(true) },
+    ], { onDismiss: () => resolve(null) }));
+  if (include !== null) await saveSearchAge(b, include);
 }
 
 /** Ask in place instead of sending people to Settings. Resolves true only on "Allow processing". */
