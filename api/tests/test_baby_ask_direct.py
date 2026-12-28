@@ -121,6 +121,11 @@ def test_a_reference_nobody_gave_costs_only_itself():
 @pytest.mark.parametrize(("written", "shown"), [
     ("Last days:\n\n| Day | Feeds | Total |\n|---|:-:|---|\n| **Sun** | 8 | 24 oz |\n| Sat | | 21 oz |\n\nSteady.",
      "Last days:\n\n- Sun: Feeds 8, Total 24 oz\n- Sat: Total 21 oz\n\nSteady."),
+    ("| Summary |\n---\nSteady.", "| Summary |\n---\nSteady."), ("| Warning signs |\n|---|\n| Fever |", "Warning signs\n- Fever"),
+    ("| Age (months) | Weight |\n|---|---|\n| 6 | 16 lb |", "- Age (months) 6: Weight 16 lb"), ("| Day | Feeds |\n|---|---|", "Day, Feeds"),
+    ("Day | Feeds | Total\n---|---|---\n| | 8 | 24 oz |\n||9|25 oz|", "- Feeds 8, Total 24 oz\n- Feeds 9, Total 25 oz"),
+    ("| Day | Feeds |\n|---|---|\n| Sun | 8 |\n| Day | Sleep |\n|---|---|\n| Sun | 12h |", "- Sun: Feeds 8\n- Sun: Sleep 12h"),
+    ("Hot [S9](https://example.com/Fever_(infant)).", "Hot."),
     ("Use A, ~~not B~~.", "Use A, not B."), ("Read [this](https://example.com/a).", "Read this."), ("Fine [S\u200b9].", "Fine."),
 ])
 def test_formatting_the_app_cannot_draw_never_costs_the_answer(written, shown):

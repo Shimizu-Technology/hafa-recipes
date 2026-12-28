@@ -42,7 +42,7 @@ NOT_SUGGESTED = "I couldn't set that up for you to save. You can add it yourself
 UNOFFERED_NUMBER = re.compile(r"[ \t]*\[\d+\](?!\()")
 REF = re.compile(r"[ \t]*\[(S\d+)\]")
 RECORD_ID = re.compile(r"[ \t]*\[?\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b\]?", re.I)
-LINKED_REF = re.compile(r"(\[S\d+\])\([^)\n]*\)")
+LINKED_REF = re.compile(r"(\[S\d+\])\((?:[^()\n]|\([^()\n]*\))*\)")
 
 INSTRUCTIONS = (
     "You are Ask, the assistant inside Håfa Baby, a family's own pregnancy and baby app. You're talking with one of the "
@@ -112,26 +112,32 @@ class DirectAnswer(DomainModel):
 
 
 def table_cells(row):
-    return [cell.strip().replace("**", "") for cell in row.strip().strip("|").split("|")]
+    return [cell.strip().replace("**", "") for cell in row.strip().removeprefix("|").removesuffix("|").split("|")]
+
+
+def table_rule(row):
+    return "|" in row and all(map(TABLE_SEPARATOR.fullmatch, table_cells(row)))
 
 
 def drawable(message):
     """The model's words with a table as bullets, a link as its label and no strike-through: neither app draws those."""
-    rows, lines, columns = normalize_text(message).replace("~~", "").split("\n"), [], None
-    for index, row in enumerate(rows):
-        cells = table_cells(row) if "|" in row else None
-        if columns is None:
-            under = table_cells(rows[index + 1]) if cells and index + 1 < len(rows) else [""]
-            if len(under) == len(cells or ()) and all(map(TABLE_SEPARATOR.fullmatch, under)):
-                columns = cells
-            else:
-                lines.append(row)
-        elif cells is None:
+    from app.domains.baby.chat import strip_assistant_control_markers
+
+    rows, lines, columns = strip_assistant_control_markers(normalize_text(message)).replace("~~", "").split("\n"), [], None
+    for row, under, after in zip(rows, [*rows[1:], ""], [*rows[2:], "", ""], strict=False):
+        if "|" in row and not table_rule(row) and table_rule(under):
+            columns = table_cells(row)
+            if len(columns) == 1 or "|" not in after:  # Nothing below repeats these words.
+                lines.append(", ".join(filter(None, columns)))
+        elif columns is None or "|" not in row:
             columns = None
             lines.append(row)
-        elif not all(map(TABLE_SEPARATOR.fullmatch, cells)):
-            rest = ", ".join(" ".join(filter(None, pair)) for pair in zip_longest(columns[1:], cells[1:], fillvalue="") if pair[1])
-            lines.append(f"- {cells[0]}: {rest}" if rest else f"- {cells[0]}")
+        elif not table_rule(row):
+            first, *cells = table_cells(row)
+            if first[:1].isdigit() and len(columns) > 1:  # "6" says nothing without "Age (months)".
+                first = f"{columns[0]} {first}".strip()
+            rest = ", ".join(f"{head} {cell}".strip() for head, cell in zip_longest(columns[1:], cells, fillvalue="") if cell)
+            lines.append("- " + ": ".join(filter(None, (first, rest))))
     return flatten_markdown_links(LINKED_REF.sub(r"\1", "\n".join(lines)))
 
 
