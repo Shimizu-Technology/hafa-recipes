@@ -341,6 +341,9 @@
       ],
       "growth": {
         "child_id": "11111111-1111-4111-8111-111111111111",
+        "time_zone": "Pacific/Guam",
+        "status": "logged",
+        "coverage": "Measurements saved for this child, each in the unit it was recorded in, never converted. No chart or percentile: never compare with one, and never estimate between or beyond measurements.",
         "all_shown": true,
         "measurements": [
           {
@@ -352,8 +355,8 @@
               "value": 3.98,
               "unit": "kg"
             },
-            "length": null,
-            "head": null
+            "length": "not_measured",
+            "head": "not_measured"
           },
           {
             "record_id": "a0000000-0000-4000-8000-000000000052",
@@ -364,8 +367,8 @@
               "value": 3.41,
               "unit": "kg"
             },
-            "length": null,
-            "head": null
+            "length": "not_measured",
+            "head": "not_measured"
           }
         ]
       }

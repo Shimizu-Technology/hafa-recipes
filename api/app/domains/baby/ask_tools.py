@@ -317,7 +317,7 @@ def general_reads(question, child_names, permissions):
 CLINICIAN = (r"(?:(?:dr\.?|doctor)\s+[\w'-]+|(?:the|her|his|our|my|their) (?:doctor|pa?ediatrician|ped|midwife|nurse|ob(?:[-/ ]?gyn)?|lactation consultant))")
 SAID = r"(?:say|said|tell|told|recommend(?:ed)?|suggest(?:ed)?|advised?|prescribed?|mention(?:ed)?)"
 DOCTOR_SAID = re.compile(
-    rf"\bdid {CLINICIAN}\b[^.?!\n]{{0,20}}\b{SAID}\b|\b(?:what|which)\b[^.?!\n]{{0,20}}\b{SAID} by {CLINICIAN}\b"
+    rf"\b(?:did|what) {CLINICIAN}\b[^.?!\n]{{0,20}}\b{SAID}\b|\b(?:what|which)\b[^.?!\n]{{0,20}}\b{SAID} by {CLINICIAN}\b"
     rf"|\b{CLINICIAN}\b[^.?!\n]{{0,20}}\b{SAID}\b[^?\n]{{0,60}}\bwhat (?:was (?:it|that)|did (?:she|he|they) say)\b", re.I,
 )
 

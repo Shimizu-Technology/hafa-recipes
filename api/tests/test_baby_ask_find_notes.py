@@ -79,7 +79,7 @@ def test_a_real_sign_beside_the_cord_keeps_its_reply(question):
     "When was the first bath?", "What did we name her teddy bear?", "Where did we go on our first trip?",
     "How much Tylenol did Dr. Tan say we can give her?", "The doctor said something about Tylenol, what was it?",
     "Dr. Tan said something about Tylenol, what was it?", "What did her doctor recommend for gas?", "What did Doctor Tan say about her rash?",
-    "How much iron did my ob/gyn say to take?", "What was prescribed by Dr. Tan?",
+    "How much iron did my ob/gyn say to take?", "What was prescribed by Dr. Tan?", "Remind me what Dr. Tan said about her rash", "Can you check what her doctor recommended for gas?",
     "Is the umbilical cord still on?", "Has the belly-button thing fallen off?", "When was her naming ceremony?",
 ])
 def test_whether_something_happened_looks_in_the_journal_first(question):
