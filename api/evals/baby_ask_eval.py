@@ -105,9 +105,15 @@ class WorldTools:
 
     def permissions(self):
         """What this question may read, worked out as AskTools does."""
-        from app.domains.baby.ask_tools import about_her_baby, permissions_for, written_reads
+        from app.domains.baby.ask_tools import (
+            about_her_baby,
+            general_reads,
+            permissions_for,
+            written_reads,
+        )
 
         permissions = permissions_for(self.question)
+        permissions |= general_reads(self.question, self.child_names, permissions)
         permissions |= about_her_baby(self.question, self.child_names, permissions)
         return permissions | written_reads(self.question, self.child_names, permissions)
 

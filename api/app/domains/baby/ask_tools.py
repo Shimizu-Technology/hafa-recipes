@@ -312,11 +312,13 @@ def general_reads(question, child_names, permissions):
     return reads
 
 
-# "Dr. Tan said ...", "How much did the doctor say ...": what a clinician told her is in a note, wherever the question starts.
+# "How much did the doctor say ...?", "The doctor said something, what was it?": what a clinician told her is in a note. Only a
+# question about what was said, never one that mentions it on the way: "My doctor recommended lecithin, is there evidence?".
+CLINICIAN = (r"(?:(?:dr\.?|doctor)\s+[\w'-]+|(?:the|her|his|our|my|their) (?:doctor|pa?ediatrician|ped|midwife|nurse|ob(?:[-/ ]?gyn)?|lactation consultant))")
+SAID = r"(?:say|said|tell|told|recommend(?:ed)?|suggest(?:ed)?|advised?|prescribed?|mention(?:ed)?)"
 DOCTOR_SAID = re.compile(
-    r"(?<!ask )(?<!asking )(?<!tell )(?<!telling )(?<!call )(?<!would )(?<!will )(?<!might )"
-    r"\b(?:dr\.?\s+[\w'-]+|(?:the|her|his|our|my|their) (?:doctor|pediatrician|ped|midwife|nurse|ob(?:-?gyn)?|lactation consultant))\b"
-    r"(?:(?!\b(?:will|would|might)\b)[^.?!\n]){0,30}?\b(?:say|said|tell|told|recommend(?:ed)?|suggest(?:ed)?|prescribed?|mention(?:ed)?)\b", re.I,
+    rf"\bdid {CLINICIAN}\b[^.?!\n]{{0,20}}\b{SAID}\b|\b(?:what|which)\b[^.?!\n]{{0,20}}\b{SAID} by {CLINICIAN}\b"
+    rf"|\b{CLINICIAN}\b[^.?!\n]{{0,20}}\b{SAID}\b[^?\n]{{0,60}}\bwhat (?:was (?:it|that)|did (?:she|he|they) say)\b", re.I,
 )
 
 
@@ -349,10 +351,12 @@ ABOUT_THE_OPEN_BABY = re.compile(
     r"(?:am i|do i|i'm not|i am not|i don't(?: think| feel like)?(?: i'm| i am| i)?|how do i know (?:if|that) (?:i'm|i am|i))"
     r"(?: (?:even|really|still))?(?: (?:making|producing|pumping|giving|have|having|make|produce|pump))? enough (?:breast ?)?milk"
     r"(?: for (?:her|him|my baby|the baby))?"
-    r"|is my (?:breast ?)?(?:milk(?: supply)?|supply)(?: (?:too|really|getting|still))? (?:enough|low|okay|ok|good|fine|normal|dropping)"
+    r"|do i have (?:a )?low (?:breast ?)?(?:milk )?supply|(?:i think )?my (?:breast ?)?(?:milk )?supply is (?:low|dropping|drying up)"
+    r"|is my (?:breast ?)?(?:milk(?: supply)?|supply)(?: (?:too|really|getting|still))? (?:enough|low|okay|ok|good|fine|normal|dropping|drying up)"
     # Anything at all to worry about.
     r"|(?:is there )?anything (?:i should|i need to|to) (?:be )?(?:worry|worried|concerned)(?: about)?"
-    r"|(?:should i|do i need to) (?:be )?(?:worry|worried|concerned)(?: about (?:anything|something))?"
+    r"|(?:is there )?anything (?:concerning|worrying)"
+    r"|(?:should i|do i need to) (?:be )?(?:worry|worried|concerned)(?: about (?:anything|something)| at all)?"
     r")(?: right now| today)?\W*", re.I,
 )
 

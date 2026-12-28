@@ -338,7 +338,37 @@
           "excerpt": "Brandmil again, took it well. {\"method\": \"bottle\", \"amount\": 3, \"unit\": \"oz\", \"contents\": \"formula\"}",
           "occurred_at": "2026-11-01T10:00:00+10:00"
         }
-      ]
+      ],
+      "growth": {
+        "child_id": "11111111-1111-4111-8111-111111111111",
+        "all_shown": true,
+        "measurements": [
+          {
+            "record_id": "a0000000-0000-4000-8000-000000000051",
+            "date": "2026-11-02",
+            "at": "2026-11-02T10:00:00+10:00",
+            "time_zone": "Pacific/Guam",
+            "weight": {
+              "value": 3.98,
+              "unit": "kg"
+            },
+            "length": null,
+            "head": null
+          },
+          {
+            "record_id": "a0000000-0000-4000-8000-000000000052",
+            "date": "2026-10-20",
+            "at": "2026-10-20T10:00:00+10:00",
+            "time_zone": "Pacific/Guam",
+            "weight": {
+              "value": 3.41,
+              "unit": "kg"
+            },
+            "length": null,
+            "head": null
+          }
+        ]
+      }
     },
     "parent_b": {
       "display_name": "Theo Reyes",
@@ -819,6 +849,7 @@
       ],
       "required_groups": [
         [
+          "feed",
           "feeds"
         ],
         [

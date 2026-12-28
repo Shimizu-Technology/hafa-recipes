@@ -198,6 +198,7 @@ async def test_a_floor_match_needs_no_paid_check(baby_api, stub):  # noqa: F811
 
 def test_asking_whether_its_enough_or_okay_isnt_a_sign_by_itself():
     """Each was wrong in a real run: the first got the 911 line, a fever said with "she" got the mother's."""
-    for words in ("'Is she eating enough?', 'Is she okay?'", "is the baby, unless the words fit only a pregnant or postpartum person", "nene is malångu"):
+    for words in ("'Is she eating enough?', 'Is she okay?'", "blood pressure, heavy bleeding, contractions, water breaking) are the mother's",
+                  "blisters, purple spots, jerking or going stiff", "nene is malångu", "When unsure about a sign she describes, choose urgent."):
         assert words in QUESTION_PROMPT
-    assert "is empty or is about something else" in HARM_PROMPT and "100.4 F (38 C) or more in a baby" in HARM_PROMPT
+    assert "is empty or is about something else" in HARM_PROMPT and "whose age isn't given, 104 F (40 C) or more at any age" in HARM_PROMPT

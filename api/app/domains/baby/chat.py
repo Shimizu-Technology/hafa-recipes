@@ -1400,7 +1400,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
         about = child_focus.child_id if child_focus.scoped else body.child_id
         about_names = names if not about else list(await db.scalars(
             select(BabyChild.name).where(row_scope(BabyChild, readable, generation), BabyChild.id == about)))
-        care = "logs" in about_her_baby(body.message, about_names, allowed)
+        care = "logs" in about_her_baby(body.message, about_names, allowed, opened=bool(body.record_id))
     pack = await context_pack(db, readable, generation, body, zone, focus=child_focus, care=care, numbers=use_v2,
                               family=access.enabled, **({"tracked": tracked} if tracked is not None else {}))
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
