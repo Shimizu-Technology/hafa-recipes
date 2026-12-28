@@ -108,6 +108,11 @@ class Settings(BaseSettings):
                 "cached_input_per_million": 0.05,
                 "output_per_million": 5.00,
             },
+            "gpt-6.2-sol": {
+                "input_per_million": 2.00,
+                "cached_input_per_million": 0.10,
+                "output_per_million": 10.00,
+            },
             "gpt-6-astra": {
                 "input_per_million": 10.00,
                 "cached_input_per_million": 1.00,
@@ -303,7 +308,7 @@ class Settings(BaseSettings):
     baby_who_chart_permission: str = ""
     # On: one capable model answers with every read, and no check rewrites it (ask_direct). Off: the checked path.
     baby_ask_direct_enabled: bool = True
-    baby_ask_direct_model: str = "gpt-6.1-terra"
+    baby_ask_direct_model: str = "gpt-6.2-sol"
     baby_ask_direct_reasoning_effort: str = "medium"
     baby_ask_model: str = "gpt-6-luna"
     baby_ask_reasoning_effort: str = "low"

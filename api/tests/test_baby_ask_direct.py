@@ -14,6 +14,7 @@ from app.domains.baby.ask_child import Focus
 from app.domains.baby.ask_direct import EVERY_READ, NOT_SUGGESTED, DirectAnswer, published
 from app.domains.baby.ask_safety import BABY_UNWELL, HARM, MESSAGES
 from app.domains.baby.ask_tools import TOOLS, AskTools
+from app.domains.baby.budget import BABY_MODEL_PRICES
 from tests import test_baby_integration as shared
 from tests.test_baby_ask_tools import HEADERS
 from tests.test_baby_ask_v2 import answered, enable, stub, tool_call  # noqa: F401
@@ -227,3 +228,8 @@ def test_only_the_private_family_gets_it(monkeypatch, audience, on):
         baby_health_reviewed_version=ask_gate.HEALTH_REVIEW_VERSION, baby_ask_clinician_approval="x", baby_who_chart_permission="x"))
     assert ask_gate.ask_direct_on("a") is on
     assert Settings.model_fields["baby_ask_direct_enabled"].default is True
+
+
+def test_the_model_it_uses_is_priced():
+    model = Settings.model_fields["baby_ask_direct_model"].default
+    assert model in BABY_MODEL_PRICES and model in Settings.model_fields["ai_model_pricing"].default_factory()

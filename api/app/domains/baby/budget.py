@@ -53,15 +53,17 @@ class ModelPrice(NamedTuple):
     output: Decimal
 
 
-# Provider pricing pages, checked 2026-11-05. A model missing here fails closed.
+# Provider pricing pages, checked 2026-11-05; gpt-6.2-sol 2026-12-29. A model missing here fails closed.
 BABY_MODEL_PRICES = {
     "gpt-6-luna": ModelPrice(Decimal("0.10"), Decimal("0.125"), Decimal("0.50")),
     "gpt-6.1-terra": ModelPrice(Decimal("1.00"), Decimal("1.25"), Decimal("5.00")),
+    "gpt-6.2-sol": ModelPrice(Decimal("2.00"), Decimal("2.50"), Decimal("10.00")),
     "gpt-6-astra": ModelPrice(Decimal("10.00"), Decimal("12.50"), Decimal("50.00")),
     "claude-haiku-5-5": ModelPrice(Decimal("0.10"), Decimal("0.125"), Decimal("0.50")),
 }
 CACHED_INPUT_FLOORS = {"gpt-5.6-luna": Decimal("0.02"), "gpt-5.6-terra": Decimal("0.20"),
-                       "gpt-6-luna": Decimal("0.01"), "gpt-6.1-terra": Decimal("0.05"), "gpt-6-astra": Decimal("1.00")}
+                       "gpt-6-luna": Decimal("0.01"), "gpt-6.1-terra": Decimal("0.05"), "gpt-6.2-sol": Decimal("0.10"),
+                       "gpt-6-astra": Decimal("1.00")}
 # Priced so an evaluation can state its cost. It has no adapter or consent text in production.
 EVAL_ONLY_MODELS = frozenset({"claude-haiku-5-5"})
 ASK_CAPABILITIES = ("baby_ask", "baby_research", "baby_safety")
