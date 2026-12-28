@@ -287,7 +287,8 @@ function AskChat({ back }: { back: boolean }) {
         </>}
         {!available && !urgentReply && !pinsHelp && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
         {available && !urgentReply && !pinsHelp && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
-        {available && !needsHelp && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={reviewAge} />}
+        {/* At large text this fills half the screen, so it never sits over an answer there. */}
+        {available && !needsHelp && !showHistory && (!large || !messages.length) && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={reviewAge} />}
         {/* Capped at 1.5× so, at the largest text sizes, the switch stays one short row above the question box. */}
         {!!home && !showHistory && <View style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap disabled={dictating} maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
           onChange={(value) => chat.switchFocus(value === "entry" ? "entry" : "all")}

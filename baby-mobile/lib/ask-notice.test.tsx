@@ -84,6 +84,16 @@ it("offers to include the baby's age in one line of its own", async () => {
   renderer!.root.findAll((n) => n.props.accessibilityLabel === "Review whether searches include your baby’s age")[0].props.onPress();
   expect(onReview).toHaveBeenCalledTimes(1);
 });
+it.each([[1, true, false, 1], [1, false, true, 0], [1.5, false, false, 1], [1.5, true, false, 0]])("keeps the age offer off History, and off answers at large text (%s, answer %s, history %s)", async (fontScale, answered, history, shown) => {
+  const bootstrap = scope.baby.state.bootstrap;
+  scope.age = true; scope.fontScale = fontScale; scope.chat.showHistory = history;
+  scope.baby.state.bootstrap = { ...bootstrap, ai_available: true, profile: { ai_consent: true } };
+  if (answered) scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "An answer." }];
+  try {
+    await act(async () => { renderer = create(<AskScreen />); });
+    expect(renderer!.root.findAllByType(AskUpdateNotice)).toHaveLength(shown);
+  } finally { scope.age = false; scope.chat.showHistory = false; scope.baby.state.bootstrap = bootstrap; }
+});
 it.each([[undefined, 1], ["cant_answer", 0], ["baby_unwell", 0]])("in Ask, offers the baby's age unless the last answer points to help (%s)", async (help, shown) => {
   const profile = scope.baby.state.bootstrap;
   scope.age = true;
