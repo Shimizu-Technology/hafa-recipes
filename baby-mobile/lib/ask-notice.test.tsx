@@ -179,7 +179,7 @@ it("puts Open Help under the reply when Ask just couldn't answer right now", asy
   expect(help.map((button) => button.props.secondary)).toEqual([true]);
 });
 
-it.each([["", [true]], ["No connection", [undefined, undefined, true]]])("at large text, pins Help under an answer that only couldn't tell just for a failure (%s)", async (error, strengths) => {
+it.each([["", [true]], ["No connection", [undefined, true, true]]])("at large text, pins Help under an answer that only couldn't tell just for a failure (%s)", async (error, strengths) => {
   scope.fontScale = 1.5; scope.chat.error = error;
   scope.chat.messages = [{ role: "user", content: "Q" },
     { role: "assistant", content: "Ask can't answer this right now.\n\nIf this might be urgent, open Help or call 911.", help: "cant_answer" }];
