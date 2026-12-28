@@ -25,7 +25,7 @@ vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSource
 vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
 vi.mock("../components/ask-working", () => ({ AnswerActions: "AnswerActions", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));
 vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
-vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
+vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false, needsSearchAgeChoice: () => false }));
 vi.mock("@/lib/chat-citations", () => ({ citationExcerpt: () => "", readableCitations: (text: string) => text }));
 vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 vi.mock("@/lib/models", () => ({ kindName: {} }));

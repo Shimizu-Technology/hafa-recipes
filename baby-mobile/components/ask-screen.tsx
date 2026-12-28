@@ -5,7 +5,7 @@ import { afterSpeech } from "../lib/speech";
 import { Stack, router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { friendlyDate } from "@/lib/care-format";
 import { useBaby } from "@/lib/context";
-import { ASK_UPDATE_TITLE, acknowledgeAsk, needsAskAcknowledgment } from "@/lib/ai-consent";
+import { ASK_UPDATE_TITLE, acknowledgeAsk, chooseSearchAge, needsAskAcknowledgment, needsSearchAgeChoice } from "@/lib/ai-consent";
 import { CANT_ANSWER_LINE, answeredCalmly, unavailablePlaceholder } from "../lib/ask-sources";
 import { citationExcerpt, readableCitations } from "@/lib/chat-citations";
 import { AnswerText, WebSources } from "./ask-answer";
@@ -19,7 +19,7 @@ import { questionLimit, questionLimitLine } from "../lib/ask-limit";
 import { DictationBar, MicButton } from "./dictation-bar";
 import { askStarters } from "../lib/ask-starters";
 import { profileToday, timingChild } from "../lib/timing";
-import { kindName, type Citation, type Proposal } from "@/lib/models";
+import { kindName, messageFor, type Citation, type Proposal } from "@/lib/models";
 import { babyLabel, canChangeBaby, isCaregiver } from "../lib/spaces";
 import { Button, Card, Copy, FilterChips, Grouped, Icon, Loading, Notice, PressTarget, Row, Screen, Section, fonts, radii, useColors, useToast } from "@/components/ui";
 import { HeaderIconButton, HeaderPill, HelpButton, TabActions, headerActions } from "./tab-stack";
@@ -129,15 +129,16 @@ function FromYourEntries({ citations, onToggle }: { citations: Citation[];
   </View>;
 }
 
-export function AskUpdateNotice({ onReview }: { onReview: () => void }) {
+export function AskUpdateNotice({ onReview, age = false }: { onReview: () => void; age?: boolean }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
   return <View accessibilityRole="summary" style={{ flexDirection: fontScale >= 1.5 ? "column" : "row", alignItems: fontScale >= 1.5 ? "flex-start" : "center",
     gap: 10, paddingVertical: 10, paddingLeft: 14, paddingRight: 6, borderRadius: radii.notice, backgroundColor: c.tile }}>
     <Icon name="sparkles-outline" size={18} color={c.accentText} />
     <View style={{ flex: fontScale >= 1.5 ? undefined : 1 }}>
-      <Copy kind="small" tone="muted" limit={noticeTextLimit}>{ASK_UPDATE_TITLE}: it can look through everything you can see, and search trusted sites online.</Copy>
+      <Copy kind="small" tone="muted" limit={noticeTextLimit}>{age ? "Ask can include your baby’s rough age when it searches health sites."
+        : `${ASK_UPDATE_TITLE}: it can look through everything you can see, and search trusted sites online.`}</Copy>
     </View>
-    <PressTarget accessibilityRole="button" accessibilityLabel="Review what Ask can do" onPress={onReview}
+    <PressTarget accessibilityRole="button" accessibilityLabel={age ? "Choose whether searches include your baby’s age" : "Review what Ask can do"} onPress={onReview}
       style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center" }}>
       <Text key={fontScale} maxFontSizeMultiplier={noticeTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.accentText }}>Review</Text>
     </PressTarget>
@@ -268,6 +269,7 @@ function AskChat({ back }: { back: boolean }) {
         </>}
         {!available && !urgentReply && !(needsHelp && large) && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
         {available && !urgentReply && !(needsHelp && large) && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
+        {available && !urgentReply && !(needsHelp && large) && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={() => void chooseSearchAge(b).catch((e) => toast(messageFor(e)))} />}
         {/* Capped at 1.5× so, at the largest text sizes, the switch stays one short row above the question box. */}
         {!!home && !showHistory && <View style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap disabled={dictating} maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
           onChange={(value) => chat.switchFocus(value === "entry" ? "entry" : "all")}

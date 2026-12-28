@@ -42,6 +42,7 @@ from app.domains.baby.ask_research import (
     clean_query,
     overlaps,
     research_for,
+    rough_age,
     strings_in,
 )
 from app.domains.baby.ask_safety import SAFETY_RULES, must_research_first
@@ -697,7 +698,7 @@ class AskTools:
         return self.searched
 
     async def search_once(self, pending, count):
-        result, sources = await research_for(self.provider, count, query=pending.query)
+        result, sources = await research_for(self.provider, count, query=pending.query, age=pending.age)
         if result["status"] != "ok":
             self.research_failed = True
             return result
@@ -845,6 +846,7 @@ def child_item(tools, child):
 
 class PendingResearch(NamedTuple):
     query: str
+    age: str | None = None
 
 
 class ChoiceNeeded(Exception):
@@ -1518,6 +1520,16 @@ async def people_names(tools, db, owner):
     return names
 
 
+async def search_age(tools, db, owner):
+    """The rough age of the one baby this question can be about, and only if she chose to let a search include it."""
+    member = await db.get(BabyMembership, tools.user_id)
+    if not member or (member.profile or {}).get("ask_search_age") is not True:
+        return None
+    children = await child_list(tools, db, owner, scoped=True)
+    days = child_item(tools, children[0]).get("baby_age_days") if len(children) == 1 else None
+    return None if days is None else rough_age(days)
+
+
 @tool(
     "research_trusted",
     "Search trusted health sites for the parent's own question, as she asked it. Takes nothing from you.",
@@ -1530,4 +1542,4 @@ async def research_tool(tools, db, owner, arguments):
     if not query or clean_query(query, names=tools.names) != query or overlaps(query, [*tools.history, *tools.read_texts]):
         tools.research_failed = True
         return unavailable("query_had_private_details")
-    return PendingResearch(query)
+    return PendingResearch(query, await search_age(tools, db, owner))

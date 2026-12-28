@@ -19,7 +19,7 @@ vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSource
 vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
 vi.mock("../components/ask-working", () => ({ AnswerActions: "AnswerActions", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));
 vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
-vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "Ask can now do more", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
+vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "Ask can now do more", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false, needsSearchAgeChoice: () => false }));
 vi.mock("@/lib/chat-citations", () => ({ citationExcerpt: () => "", readableCitations: (text: string) => text }));
 vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 vi.mock("@/lib/models", () => ({ kindName: {} }));
@@ -74,6 +74,14 @@ it("offers the new Ask in one line, and only Review acts", async () => {
   expect(copy().join(" ")).toMatch(/search trusted sites online/);
   expect(onReview).not.toHaveBeenCalled();
   renderer!.root.findAll((n) => n.props.accessibilityLabel === "Review what Ask can do")[0].props.onPress();
+  expect(onReview).toHaveBeenCalledTimes(1);
+});
+
+it("offers to include the baby's age in one line of its own", async () => {
+  const onReview = vi.fn();
+  await act(async () => { renderer = create(<AskUpdateNotice age onReview={onReview} />); });
+  expect(copy()).toEqual(["Ask can include your baby’s rough age when it searches health sites."]);
+  renderer!.root.findAll((n) => n.props.accessibilityLabel === "Choose whether searches include your baby’s age")[0].props.onPress();
   expect(onReview).toHaveBeenCalledTimes(1);
 });
 

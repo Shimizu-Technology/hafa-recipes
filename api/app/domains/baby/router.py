@@ -37,7 +37,7 @@ from app.domains.baby.access import (
     shown_to_caregivers,
     touch,
 )
-from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_on
+from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_consented, ask_v2_on
 from app.domains.baby.attachments import retire_unreferenced_attachments, upload_router
 from app.domains.baby.attachments import router as attachments_router
 from app.domains.baby.budget import DICTATION_MAX_BYTES, DICTATION_SESSION_SECONDS
@@ -767,6 +767,8 @@ async def bootstrap_state(user, db, *, create, request):
         },
         # Present only while the new Ask is on: the disclosure version the app must show.
         "ask_consent_version": ASK_CONSENT_VERSION if ask_v2_on(user.id) else None,
+        # The same, for an app that asks whether a web search may include her baby's rough age.
+        "ask_search_age_choice": ask_v2_on(user.id),
     }
     result["ask"] = {"max_question_chars": ASK_MAX_QUESTION_CHARS}
     if push_enabled():
@@ -929,7 +931,7 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
     current_profile = Profile.model_validate(member.profile)
     values = {
         **current_profile.model_dump(),
-        **body.model_dump(exclude_unset=True, exclude={"ai_consent_version", "acknowledge_ai_consent_version"}),
+        **body.model_dump(exclude_unset=True, exclude={"ai_consent_version", "acknowledge_ai_consent_version", "ask_search_age", "choose_ask_search_age"}),
     }
     if shared_today:
         # Her copy changes only with the shared lists, below: another screen's save leaves what her phones last read.
@@ -958,9 +960,14 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
         if body.acknowledge_ai_consent_version != ASK_CONSENT_VERSION or not profile.ai_consent:
             raise HTTPException(422, "Review the current AI permission before accepting it")
         profile.ai_consent_version = ASK_CONSENT_VERSION
+    if body.choose_ask_search_age is not None:
+        if not ask_v2_consented(profile.model_dump()):
+            raise HTTPException(422, "Review the current AI permission before choosing this")
+        profile.ask_search_age = body.choose_ask_search_age
     if not profile.ai_consent:
         profile.auto_process_shares = False
         profile.ai_consent_version = 0
+        profile.ask_search_age = None
     previous_automatic = bool(
         member.profile.get("ai_consent") and member.profile.get("auto_process_shares")
     )

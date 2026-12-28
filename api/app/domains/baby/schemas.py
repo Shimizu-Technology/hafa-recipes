@@ -250,6 +250,8 @@ class Profile(DomainModel):
     auto_process_epoch: Annotated[int, Field(strict=True, ge=0)] = 0
     # Which disclosure this person acknowledged. Only the acknowledgment below raises it.
     ai_consent_version: Annotated[int, Field(strict=True, ge=0)] = 0
+    # Whether Ask may add her baby's rough age to a web search. None until she chooses, and nothing is added until she says yes.
+    ask_search_age: StrictBool | None = Field(default=None, exclude_if=lambda value: value is None)
     # Where her new entries start: shared with the family (the default) or Just me. Only the starting choice on the write
     # screen, so nothing saved moves when it changes, and caregivers are never shown anything because of it.
     new_entries_shared: StrictBool = True
@@ -289,6 +291,9 @@ class ProfilePatch(DomainModel):
     # Apps send their whole cached profile back, so this field never changes anything.
     ai_consent_version: Annotated[int, Field(strict=True, ge=0)] | None = None
     acknowledge_ai_consent_version: Annotated[int, Field(strict=True, ge=1)] | None = None
+    # The same: a cached copy changes nothing, so an older phone can't turn it back on. Only the choice below does.
+    ask_search_age: StrictBool | None = None
+    choose_ask_search_age: StrictBool | None = None
 
     @model_validator(mode="after")
     def one_way_to_choose_today(self):

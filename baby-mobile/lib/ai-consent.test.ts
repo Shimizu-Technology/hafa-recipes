@@ -9,7 +9,7 @@ vi.mock("react-native", () => ({
   Platform: alert.platform,
 }));
 
-import { AI_CONSENT_BODY, ASK_CONSENT_BODY, DICTATION_LINE, DICTATION_NOTICE_BODY, acknowledgeAsk, consentCopy, ensureAiConsent, ensureDictationConsent, needsAskAcknowledgment } from "./ai-consent";
+import { AI_CONSENT_BODY, ASK_CONSENT_BODY, DICTATION_LINE, DICTATION_NOTICE_BODY, SEARCH_AGE_BODY, acknowledgeAsk, chooseSearchAge, consentCopy, ensureAiConsent, ensureDictationConsent, needsAskAcknowledgment, needsSearchAgeChoice } from "./ai-consent";
 import { KEEP_DAYS } from "./dictation";
 
 function baby(consent: boolean, profileSave = vi.fn(async (value: { ai_consent: boolean }) => ({ ...value })), extra: Record<string, unknown> = {}) {
@@ -73,6 +73,7 @@ it("names OpenAI, web search, family sharing and the private journal", () => {
   expect(ASK_CONSENT_BODY).toMatch(/OpenAI/);
   expect(ASK_CONSENT_BODY).toMatch(/a search query made only from your question is sent to OpenAI's web search/);
   expect(ASK_CONSENT_BODY).toMatch(/Personal or sensitive details in your question may remain in that query, even after filtering/);
+  expect(ASK_CONSENT_BODY).toMatch(/rough age goes with it only if you choose that separately/);
   expect(ASK_CONSENT_BODY).not.toMatch(/names removed|none of your records/);
   expect(ASK_CONSENT_BODY).toMatch(/every parent's Ask can use what's shared/);
   expect(ASK_CONSENT_BODY).toMatch(/private journal goes only to your own Ask/);
@@ -91,6 +92,37 @@ it.each([
   ["never acknowledged", withAsk(1), true],
 ])("asks to review when %s: %s", (_label, bootstrap, expected) => {
   expect(needsAskAcknowledgment(bootstrap)).toBe(expected);
+});
+
+const born = [{ id: "a", name: "Juniper", revision: 1, birth_date: "2026-12-01" }];
+const withAge = (change: object = {}, profile: object = {}, seen = 1) => {
+  const base = withAsk(1, seen);
+  return { ...base, ask_search_age_choice: true, children: born, ...change, profile: { ...base.profile, ...profile } } as never;
+};
+it.each([
+  ["she hasn't chosen", withAge(), true],
+  ["she said yes", withAge({}, { ask_search_age: true }), false],
+  ["she said no", withAge({}, { ask_search_age: false }), false],
+  ["the API can't", withAge({ ask_search_age_choice: undefined }), false],
+  ["the baby isn't born", withAge({ children: [{ ...born[0], birth_date: null }] }), false],
+  ["she hasn't read what Ask does", withAge({}, {}, 0), false],
+  ["AI is off", withAge({}, { ai_consent: false }), false],
+])("asks about the baby's age in searches when %s: %s", (_label, bootstrap, expected) => {
+  expect(needsSearchAgeChoice(bootstrap)).toBe(expected);
+});
+
+it("saves yes or no about the baby's age, and nothing when it's only closed", async () => {
+  expect(SEARCH_AGE_BODY).toMatch(/OpenAI's web search receives it/);
+  for (const [answer, saved] of [["Include", true], ["Don’t include", false]] as const) {
+    const b = baby(true), done = chooseSearchAge(b);
+    press(answer);
+    await done;
+    expect(b.api.profile).toHaveBeenCalledWith({ choose_ask_search_age: saved }, 3);
+  }
+  const b = baby(true), done = chooseSearchAge(b);
+  alert.calls.at(-1)!.options!.onDismiss!();
+  await done;
+  expect(b.api.profile).not.toHaveBeenCalled();
 });
 
 it("acknowledges only after Allow processing, sending the version the server asked for", async () => {

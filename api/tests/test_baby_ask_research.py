@@ -2,8 +2,10 @@
 
 import json
 import re
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -231,6 +233,23 @@ async def test_the_request_holds_only_the_query_and_the_allowlist(settings):
     assert provider.searches == [("baby_research", 2)]
 
 
+@pytest.mark.parametrize(("days", "expected"), [
+    (0, "less than a week old"), (6, "less than a week old"), (7, "1 week old"), (24, "3 weeks old"), (83, "11 weeks old"),
+    (84, "2 months old"), (365, "12 months old"), (729, "23 months old"), (730, "2 years old"),
+])
+def test_an_age_is_only_ever_rough(days, expected):
+    assert ask_research.rough_age(days) == expected
+
+
+async def test_a_rough_age_goes_on_its_own_line_unless_she_wrote_one(settings):
+    provider = Provider(*[search_reply() for _ in range(4)])
+    for query in ("How much should she sleep?", "How much should a 3 week old sleep?", "Is my four-year-old's cold a risk?"):
+        await ask_research.search(provider, query=query, age="6 weeks old")
+    assert [body["input"] for body in provider.bodies] == [
+        "How much should she sleep?\n\nThe asker's baby is 6 weeks old.",
+        "How much should a 3 week old sleep?", "Is my four-year-old's cold a risk?"]
+
+
 async def test_a_research_model_can_differ_from_the_ask_model(settings):
     settings.baby_ask_research_model = "gpt-6-astra"
     seen = {}
@@ -277,6 +296,47 @@ async def test_the_search_is_only_ever_her_cleaned_question(baby_api, stub):  # 
     for private in ("Sunny", "Mina", "Reyes", "PRIVATE_JOURNAL_WORDS", "PRIVATE_SAVED_WORDS", child, post, journal):
         assert private not in outbound, private
     assert "user_location" not in outbound and "previous_response_id" not in sent[0] and sent[0]["store"] is False
+
+
+AGE_LINE = "\n\nThe asker's baby is 3 weeks old."
+
+
+async def searched(baby_api, stub, message="How much should she sleep?", **fields):  # noqa: F811
+    stub.sent.clear()
+    stub.replies = [research_call(), search_reply(), answered("It varies [S1].")]
+    result = await post_question(baby_api, message, **fields)
+    assert result.status_code == 200, result.text
+    return [body["input"] for body in research_bodies(stub)]
+
+
+async def choose_age(baby_api, value):
+    response = await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"choose_ask_search_age": value})
+    assert response.status_code == 200, response.text
+
+
+async def test_a_search_carries_her_babys_rough_age_only_once_she_says_so(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    born = (datetime.now(ZoneInfo("Pacific/Guam")).date() - timedelta(days=24)).isoformat()
+    child = await add_child(baby_api, HEADERS, name="Juniper", birth_date=born)
+    assert await searched(baby_api, stub) == ["How much should she sleep?"]
+    await choose_age(baby_api, True)
+    assert await searched(baby_api, stub) == ["How much should she sleep?" + AGE_LINE]
+    outbound = json.dumps(research_bodies(stub)[0])
+    assert born not in outbound and "Juniper" not in outbound and child not in outbound
+    await choose_age(baby_api, False)
+    assert await searched(baby_api, stub) == ["How much should she sleep?"]
+
+
+async def test_no_age_before_birth_or_when_the_baby_isnt_settled(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    await choose_age(baby_api, True)
+    today = datetime.now(ZoneInfo("Pacific/Guam")).date()
+    await add_child(baby_api, HEADERS, name="Juniper", due_date=(today + timedelta(days=60)).isoformat())
+    question = "How should babies sleep?"
+    assert await searched(baby_api, stub, question) == [question]
+    child = await add_child(baby_api, HEADERS, name="Wren", birth_date=(today - timedelta(days=24)).isoformat())
+    assert await searched(baby_api, stub, question) == []  # Ask asks which baby first, and searches nothing.
+    assert await searched(baby_api, stub, question, child_id=child) == [question + AGE_LINE]
 
 
 @pytest.mark.parametrize(

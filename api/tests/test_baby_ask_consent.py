@@ -114,6 +114,30 @@ async def test_an_acknowledgment_that_does_not_fit_is_refused(baby_api, monkeypa
 
 
 @needs_database
+async def test_including_her_babys_age_is_her_own_choice(baby_api, monkeypatch):
+    flag(monkeypatch, True)
+    c = baby_api.client
+
+    async def save(status=200, **body):
+        response = await c.patch(PROFILE, headers=shared.GEN, json=body)
+        assert response.status_code == status, response.text
+        return response.json().get("ask_search_age")
+
+    await save(422, choose_ask_search_age=True)  # AI is off
+    await save(422, ai_consent=True, choose_ask_search_age=True)  # and on, before she's read what Ask does
+    assert await save(ai_consent=True, acknowledge_ai_consent_version=ASK_CONSENT_VERSION) is None
+    assert await save(choose_ask_search_age=True) is True
+    # A cached copy, or accepting AI again, leaves her choice alone.
+    assert await save(ask_search_age=False, display_name="Kai") is True
+    assert await save(choose_ask_search_age=False) is False
+    assert await save(ask_search_age=True, ai_consent=True, acknowledge_ai_consent_version=ASK_CONSENT_VERSION) is False
+    # Turning AI off clears it, so turning AI on again never brings it back.
+    await save(choose_ask_search_age=True)
+    assert await save(ai_consent=False) is None
+    assert await save(ai_consent=True, acknowledge_ai_consent_version=ASK_CONSENT_VERSION) is None
+
+
+@needs_database
 async def test_admission_refuses_anyone_who_has_not_acknowledged(baby_api, monkeypatch):
     flag(monkeypatch, True)
     monkeypatch.setattr(budget, "AsyncSessionLocal", baby_api.sessions)
@@ -141,6 +165,7 @@ async def test_bootstrap_names_the_version_only_while_on(baby_api, monkeypatch, 
     monkeypatch.setattr(router, "ask_v2_on", lambda actor: on)
     response = await baby_api.client.post("/api/v1/baby/bootstrap")
     assert response.json()["ask_consent_version"] == expected
+    assert response.json()["ask_search_age_choice"] is on
 
 
 @needs_database
