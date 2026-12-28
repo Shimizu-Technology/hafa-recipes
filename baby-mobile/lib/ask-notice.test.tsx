@@ -5,7 +5,7 @@ vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
 const scope = vi.hoisted(() => ({ age: false, chooseAge: vi.fn(async () => undefined), push: vi.fn(), open: vi.fn(async (_url: string) => undefined), fontScale: 1, params: {} as { question?: string; child?: string }, focused: false, sessionArgs: [] as unknown[],
   baby: { state: { bootstrap: { ai_available: false, children: [], profile: { ai_consent: false } } }, records: [], commit: vi.fn(async () => undefined), sync: vi.fn() },
-  chat: { question: "", messages: [] as { role: string; content: string; help?: string; rich_message?: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "" },
+  chat: { question: "", messages: [] as { role: string; content: string; help?: string; rich_message?: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "", turn: null as { text: string; state: string; started?: number } | null },
 }));
 vi.mock("react-native", () => ({
   ActivityIndicator: "ActivityIndicator", Linking: { openURL: scope.open }, Text: "Text", TextInput: "TextInput", View: "View",
@@ -33,12 +33,13 @@ vi.mock("@/components/ui", () => ({
   useToast: () => vi.fn(), fonts: { semibold: "semibold" }, radii: { notice: 20 }, useColors: () => ({ tile: "tile", accentText: "clay", muted: "muted" }),
 }));
 import AskScreen, { AiNotice, AskUpdateNotice, CantAnswer } from "../components/ask-screen";
+import { CANT_ANSWER_LINE } from "./ask-sources";
 import published from "./ask-layout-replies.json";
 
 let renderer: ReactTestRenderer | undefined;
 const copy = () => renderer!.root.findAll((n) => (n.type as unknown) === "Copy").map((n) => n.props.children);
 const review = () => renderer!.root.findAll((n) => n.props.accessibilityLabel === "Review AI permission");
-beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.push.mockClear(); scope.fontScale = 1; scope.chat.messages = []; scope.chat.error = ""; scope.params = {}; scope.focused = false; });
+beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.push.mockClear(); scope.fontScale = 1; scope.chat.messages = []; scope.chat.error = ""; scope.chat.turn = null; scope.params = {}; scope.focused = false; });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("says AI is off in one line, keeps other apps' data out, and links to the permission", async () => {
@@ -93,6 +94,32 @@ it.each([[1, true, false, 1], [1, false, true, 0], [1.5, false, false, 1], [1.5,
     await act(async () => { renderer = create(<AskScreen />); });
     expect(renderer!.root.findAllByType(AskUpdateNotice)).toHaveLength(shown);
   } finally { scope.age = false; scope.chat.showHistory = false; scope.baby.state.bootstrap = bootstrap; }
+});
+it("keeps the age offer off a first question on its way at large text, and off a failed one", async () => {
+  const bootstrap = scope.baby.state.bootstrap;
+  scope.age = true;
+  scope.baby.state.bootstrap = { ...bootstrap, ai_available: true, profile: { ai_consent: true } };
+  try {
+    for (const [fontScale, state, shown] of [[1, "working", 1], [1.5, "working", 0], [1, "failed", 0], [1.5, "failed", 0]] as const) {
+      scope.fontScale = fontScale; scope.chat.turn = { text: "Q", state };
+      await act(async () => { renderer = create(<AskScreen />); });
+      expect(renderer!.root.findAllByType(AskUpdateNotice), `${state} at ${fontScale}`).toHaveLength(shown);
+      act(() => renderer!.unmount());
+    }
+  } finally { scope.age = false; scope.baby.state.bootstrap = bootstrap; }
+});
+it("keeps Help pinned at large text for a failed question whose error History cleared", async () => {
+  scope.fontScale = 2; scope.chat.turn = { text: "Q", state: "failed" };
+  scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: CANT_ANSWER_LINE, help: "cant_answer" }];
+  await act(async () => { renderer = create(<AskScreen />); });
+  expect(renderer!.root.findAll((n) => (n.type as unknown) === "Button" && n.props.title === "Open Help" && !n.props.secondary)).toHaveLength(1);
+});
+it("shows a History error while a failed question is still held", async () => {
+  scope.chat.turn = { text: "Q", state: "failed" }; scope.chat.showHistory = true; scope.chat.error = "History didn't load.";
+  try {
+    await act(async () => { renderer = create(<AskScreen />); });
+    expect(renderer!.root.findAllByType(CantAnswer).map((n) => n.props.error)).toEqual(["History didn't load."]);
+  } finally { scope.chat.showHistory = false; }
 });
 it.each([[undefined, 1], ["cant_answer", 0], ["baby_unwell", 0]])("in Ask, offers the baby's age unless the last answer points to help (%s)", async (help, shown) => {
   const profile = scope.baby.state.bootstrap;
