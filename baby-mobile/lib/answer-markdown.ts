@@ -5,10 +5,16 @@ export type AnswerBlock =
   | { kind: "list"; items: { marker: string; text: string; inset?: true }[] };
 export type AnswerRun = { text: string; bold: boolean };
 
-const heading = /^#{1,6}\s+(.+?)\s*#*$/;
+const heading = /^#{1,6}\s+(.+)$/;
 const bullet = /^[-*+•]\s+(.+)$/;
 const step = /^(\d{1,3})[.)]\s+(.+)$/;
 const rule = /^(?:-{3,}|\*{3,}|_{3,}|`{3,}\w*)$/;
+
+/** "> Words" without its mark. "> 100.4" is a comparison, and stays. */
+function unquoted(line: string) {
+  const words = line.startsWith(">") ? line.replace(/^[>\s]+/, "") : line;
+  return /^\d/.test(words) ? line : words;
+}
 
 /** Every line is kept: one this doesn't know is a paragraph, never dropped. */
 export function answerMarkdown(text: string): AnswerBlock[] {
@@ -16,14 +22,14 @@ export function answerMarkdown(text: string): AnswerBlock[] {
   // Whether the next plain line carries on the paragraph or list item above it.
   let open = false;
   for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
-    const line = raw.trim().replace(/^(?:>\s*)+(?!\s*\d)/, ""), last = blocks.at(-1);
+    const line = unquoted(raw.trim()), last = blocks.at(-1);
     if (!line || rule.test(line)) {
       open = false;
       continue;
     }
     const title = heading.exec(line), point = bullet.exec(line), numbered = step.exec(line);
     if (title) {
-      blocks.push({ kind: "heading", text: title[1] });
+      blocks.push({ kind: "heading", text: title[1].replace(/\s#+$/, "").trim() });
       open = false;
     } else if (point || numbered) {
       const item = point ? { marker: "•", text: point[1] } : { marker: `${numbered![1]}.`, text: numbered![2] };

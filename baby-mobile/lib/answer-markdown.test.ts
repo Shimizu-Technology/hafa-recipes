@@ -27,6 +27,13 @@ it("sets a sub-point in under its step without splitting the steps, and drops a 
     { kind: "paragraph", text: "One quiet day is fine." }, { kind: "paragraph", text: "> 100.4 is a fever" },
   ]);
 });
+it("reads a heading's own # and never stalls on a long run of marks", () => {
+  expect(answerMarkdown("## C# ##\n## Vitamin D#")).toEqual([{ kind: "heading", text: "C#" }, { kind: "heading", text: "Vitamin D#" }]);
+  const started = performance.now();
+  for (const run of ["# x" + "#".repeat(20_000) + "y", "# x" + " ".repeat(20_000) + "y", ">" + " ".repeat(20_000) + "5", "> ".repeat(10_000) + "5",
+    "*".repeat(20_001), " *a".repeat(7_000), "**a".repeat(7_000), "# #".repeat(7_000)]) for (const block of answerMarkdown(run)) if (block.kind !== "list") answerRuns(block.text);
+  expect(performance.now() - started).toBeLessThan(1_000);
+});
 it("finds the bold words and leaves no mark showing", () => {
   expect(answerRuns("She’s **3.98 kg** now")).toEqual([{ text: "She’s ", bold: false }, { text: "3.98 kg", bold: true }, { text: " now", bold: false }]);
   expect(answerRuns("**Open and *soft* `code` 2 * 3 * 4")).toEqual([{ text: "Open and soft code 2 * 3 * 4", bold: false }]);
