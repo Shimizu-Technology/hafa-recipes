@@ -345,6 +345,10 @@ async def test_no_age_before_birth_or_when_the_baby_isnt_settled(baby_api, stub)
     child = await add_child(baby_api, HEADERS, name="Wren", birth_date=(today - timedelta(days=24)).isoformat())
     assert await searched(baby_api, stub, question) == []  # Ask asks which baby first, and searches nothing.
     assert await searched(baby_api, stub, question, child_id=child) == [question + AGE_LINE]
+    # Her chosen baby isn't the only one these could be about, or she gives the age where the cleaned question drops it.
+    for about in ("How should they both sleep?", "How should Juniper sleep?", "She sleeps. " * 30 + "My baby is 6 months old. " + question):
+        sent = await searched(baby_api, stub, about, child_id=child)
+        assert len(sent) == 1 and "asker's baby" not in sent[0], about
 
 
 @pytest.mark.parametrize(

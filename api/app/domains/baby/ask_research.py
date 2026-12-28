@@ -258,6 +258,9 @@ AGE_GIVEN = re.compile(
     r"|\b\d+\s*(?:wo|mo|yo)\b"
     r"|(?:\b(?:at|is|was|turn(?:s|ed)?|hits?)|['’]s)\s+\d+[\s-]*(?:days?|weeks?|wks?|months?|mos?|years?|yrs?)\b", re.I)
 
+# Words for another child, or several: her chosen baby's age may not be the one a question with these is about.
+OTHER_CHILD = re.compile(r"\b(?:both|twins?|siblings?|brothers?|sisters?|kids?|children|toddlers?|preschoolers?)\b", re.I)
+
 
 def clean_query(query, *, names=()):
     """The only text that leaves: her question without names or identifiers. None if too little is left."""

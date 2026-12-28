@@ -22,6 +22,7 @@ from app.domains.baby.ask_child import (
     category_posts,
     general_event,
     is_general,
+    names_a_child,
     record_condition,
     scoped_records,
     unassigned_log,
@@ -39,6 +40,8 @@ from app.domains.baby.ask_labor import (
 )
 from app.domains.baby.ask_profile import profile_details
 from app.domains.baby.ask_research import (
+    AGE_GIVEN,
+    OTHER_CHILD,
     TOOL_RULES,
     clean_query,
     overlaps,
@@ -1527,6 +1530,10 @@ async def search_age(tools, db, owner):
     if not member or search_age_choice(member) is not True:
         return None
     children = await child_list(tools, db, owner, scoped=True)
+    others = [child.name for child in await child_list(tools, db, owner) if child not in children]
+    # Her whole question, since the cleaned one may have lost an age or a name she wrote.
+    if AGE_GIVEN.search(tools.question) or OTHER_CHILD.search(tools.question) or names_a_child(tools.question, others):
+        return None
     days = child_item(tools, children[0]).get("baby_age_days") if len(children) == 1 else None
     return None if days is None else rough_age(days)
 
