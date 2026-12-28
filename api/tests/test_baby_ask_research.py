@@ -251,6 +251,20 @@ async def test_a_rough_age_goes_on_its_own_line_unless_she_wrote_one(settings):
         "How much should a 3 week old sleep?", "Is my four-year-old's cold a risk?"]
 
 
+@pytest.mark.parametrize("question", [
+    "My baby is 6 weeks. Is tummy time safe?", "Can a baby have water at six months?", "She's almost 6 months, can she have water?",
+    "What should she do when she turns 4 months?", "Is my 2mo too young for sunscreen?"])
+def test_an_age_she_wrote_is_seen(question):
+    assert ask_research.AGE_GIVEN.search(question)
+
+
+@pytest.mark.parametrize("question", [
+    "Is 3 days without a poop normal?", "Is 1 week without pooping normal for a breastfed baby?", "Was 3 days of diarrhea normal?",
+    "It's 3 days since her shots and the lump is still there", "That's 2 weeks of congestion, should we call?", "Is 2 oz enough for her?"])
+def test_how_long_something_has_lasted_isnt_her_age(question):
+    assert not ask_research.AGE_GIVEN.search(question)
+
+
 async def test_a_research_model_can_differ_from_the_ask_model(settings):
     settings.baby_ask_research_model = "gpt-6-astra"
     seen = {}

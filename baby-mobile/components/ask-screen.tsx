@@ -225,6 +225,12 @@ function AskChat({ back }: { back: boolean }) {
     const now = chat.live();
     if (!now.question.trim() && !now.messages.length && !turn) chat.setQuestion(params.question.slice(0, limit));
   }, [params.question, screenFocused, chat.resolving]);
+  // One at a time, so a second tap never opens it twice or saves over an answer still on its way.
+  const reviewingAge = useRef(false), reviewAge = () => {
+    if (reviewingAge.current) return;
+    reviewingAge.current = true;
+    void chooseSearchAge(b).catch((e) => toast(messageFor(e))).finally(() => { reviewingAge.current = false; });
+  };
   const available = b.state.bootstrap!.ai_available && b.state.bootstrap!.profile.ai_consent,
     canSend = !busy && !chat.resolving && !turn && !!question.trim() && !over && !dictating,
     retrying = !!error && !!chat.requestId && !turn,
@@ -269,7 +275,7 @@ function AskChat({ back }: { back: boolean }) {
         </>}
         {!available && !urgentReply && !(needsHelp && large) && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
         {available && !urgentReply && !(needsHelp && large) && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
-        {available && !needsHelp && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={() => void chooseSearchAge(b).catch((e) => toast(messageFor(e)))} />}
+        {available && !needsHelp && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={reviewAge} />}
         {/* Capped at 1.5× so, at the largest text sizes, the switch stays one short row above the question box. */}
         {!!home && !showHistory && <View style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap disabled={dictating} maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
           onChange={(value) => chat.switchFocus(value === "entry" ? "entry" : "all")}

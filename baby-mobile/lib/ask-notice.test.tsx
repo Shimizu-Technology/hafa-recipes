@@ -93,7 +93,16 @@ it.each([[undefined, 1], ["cant_answer", 0], ["baby_unwell", 0]])("in Ask, offer
     await act(async () => { renderer = create(<AskScreen />); });
     const notices = renderer!.root.findAllByType(AskUpdateNotice);
     expect(notices).toHaveLength(shown);
-    if (shown) { await act(async () => notices[0].props.onReview()); expect(scope.chooseAge).toHaveBeenCalledOnce(); }
+    if (shown) {
+      // A second tap waits for the first answer to be saved.
+      let saved = () => {};
+      scope.chooseAge.mockImplementationOnce(() => new Promise<undefined>((resolve) => { saved = () => resolve(undefined); }));
+      await act(async () => { notices[0].props.onReview(); notices[0].props.onReview(); });
+      expect(scope.chooseAge).toHaveBeenCalledTimes(1);
+      await act(async () => saved());
+      await act(async () => notices[0].props.onReview());
+      expect(scope.chooseAge).toHaveBeenCalledTimes(2);
+    }
   } finally { scope.age = false; scope.baby.state.bootstrap = profile; }
 });
 

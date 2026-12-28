@@ -253,11 +253,14 @@ def strings_in(value):
     return []
 
 
+COUNTED = (r"(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[\s-]*"
+           r"(?:days?|weeks?|wks?|months?|mos?|years?|yrs?)")
+# An age she wrote: "3 weeks old", "at 6 months", "she's almost 4 months". Not how long something has gone on: "is 3 days
+# without a poop normal?", "it's 2 weeks since her shots".
 AGE_GIVEN = re.compile(
-    r"\b(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[\s-]*(?:days?|weeks?|wks?|months?|mos?|years?|yrs?)[\s-]*olds?\b"
-    r"|\b\d+\s*(?:wo|mo|yo)\b"
-    r"|(?:\b(?:at|is|was|turn(?:s|ed)?|hits?)|['’]s)\s+\d+[\s-]*(?:days?|weeks?|wks?|months?|mos?|years?|yrs?)\b", re.I)
-
+    rf"\b{COUNTED}[\s-]*olds?\b|\b\d+\s*(?:wo|mo|yo)\b|\b(?:at|turn(?:s|ed|ing)?)\s+{COUNTED}\b"
+    r"|\b(?:she|he|baby|babies|newborn|infant|child|daughter|son)(?:\s+(?:is|was|are)|['’]s)\s+"
+    rf"(?:(?:almost|about|nearly|around|just|now|only)\s+)*{COUNTED}\b", re.I)
 # Words for another child, or several: her chosen baby's age may not be the one a question with these is about.
 OTHER_CHILD = re.compile(r"\b(?:both|twins?|siblings?|brothers?|sisters?|kids?|children|toddlers?|preschoolers?)\b", re.I)
 

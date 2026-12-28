@@ -120,9 +120,7 @@ it("saves yes or no about the baby's age, and nothing when it's only closed", as
     await done;
     expect(b.api.profile).toHaveBeenCalledWith({ choose_ask_search_age: saved }, 3);
   }
-  const failing = baby(true, vi.fn(async () => { throw new Error("offline"); })), failed = chooseSearchAge(failing), shown = alert.calls.length;
-  await chooseSearchAge(failing);
-  expect(alert.calls).toHaveLength(shown);
+  const failing = baby(true, vi.fn(async () => { throw new Error("offline"); })), failed = chooseSearchAge(failing);
   press("Include");
   await expect(failed).rejects.toThrow("offline");
   const b = baby(true), done = chooseSearchAge(b);
