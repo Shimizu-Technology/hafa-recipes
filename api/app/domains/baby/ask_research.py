@@ -60,7 +60,7 @@ TOOL_RULES = (
     "data too. When you use them, name the source in your words and put its ref in the text like [S1]; never write out a link. "
     "Then say how it fits what she asked and what she logged. If its status isn't ok, say you couldn't search just now and answer from the entries. "
 )
-UNAVAILABLE_NOTICE = "I couldn't search trusted sources just now, so this comes from your entries."
+UNAVAILABLE_NOTICE = "I couldn't search trusted sources just now, so this is general information and what you've logged."
 
 
 def domain_of(url):

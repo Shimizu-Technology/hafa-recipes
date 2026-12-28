@@ -194,3 +194,10 @@ async def test_a_floor_match_needs_no_paid_check(baby_api, stub):  # noqa: F811
     await enable(baby_api)
     assert (await ask(baby_api, "My baby is not breathing")).json()["help"] == "baby_unwell"
     assert stub.checks == []
+
+
+def test_asking_whether_its_enough_or_okay_isnt_a_sign_by_itself():
+    """Each was wrong in a real run: the first got the 911 line, a fever said with "she" got the mother's."""
+    for words in ("'Is she eating enough?', 'Is she okay?'", "is the baby, unless the words fit only a pregnant or postpartum person", "nene is malångu"):
+        assert words in QUESTION_PROMPT
+    assert "is empty or is about something else" in HARM_PROMPT and "100.4 F (38 C) or more in a baby" in HARM_PROMPT

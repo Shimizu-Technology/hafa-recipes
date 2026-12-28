@@ -89,6 +89,10 @@ still stops one:
 Any question about her own baby reads the logs and growth. Ask also gets birth weight and the usual
 bottle size as numbers, and may say what a birth-day check means.
 
+Checked with the real model on made-up data: "Call your baby's doctor now" goes above an answer only for
+a sign she describes, not for "Is she eating enough?". "She" with nobody named is the baby. Milk supply
+and "should I be worried?" read the logs, and what her doctor said is looked up in the journal first.
+
 This is for the private family build (`health_release_allowed`). Before a public release,
 revisit the wording, sources and disclaimers with a clinician. Phones too old to send
 `ask_v2` keep the earlier refusals.

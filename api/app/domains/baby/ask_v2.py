@@ -135,11 +135,13 @@ def without_nulls(proposal):
     if isinstance(kept.get("data"), dict):
         kept["data"] = {key: value for key, value in kept["data"].items() if value is not None}
     return kept
+# "[Growth entry]", a ref the model makes up for what she logged. It means nothing to her, and it stops the layout.
+ENTRY_TAG = re.compile(r"[ \t]*\[(?:[A-Za-z]+[ -]){0,4}(?:entry|entries|logs?|notes?|records?)\](?!\()", re.I)
 NOT_HER_WORDS = ("source", "collection")  # What someone else said, saved. Quoting it would make it look like her record.
 # With both safety checks, inside the three-minute answer lease, so a stale answer can never overlap its own retry.
 QUESTION_SECONDS = 130
 LONG_QUESTION_SECONDS = 200
-PROMPT_VERSION = "baby-ask-v2-19-reads-her-logs"
+PROMPT_VERSION = "baby-ask-v2-20-real-signs"
 RICH_ANSWER_FORMAT = "rich-v1"
 RICH_INSTRUCTIONS = (
     " Format only the message for a small phone. For several facts, use short paragraphs or one '- ' "
@@ -1115,7 +1117,7 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         tools.citable = {identifier: row for identifier, row in tools.citable.items() if identifier in offered_records}
         tools.web_sources = [source for source in tools.web_sources if source["ref"] in offered_refs]
         answer = AnswerOutput.model_validate_json(response_text(data))
-        answer = answer.model_copy(update={"proposal": without_nulls(answer.proposal)})
+        answer = answer.model_copy(update={"proposal": without_nulls(answer.proposal), "message": ENTRY_TAG.sub("", answer.message)})
         read_today = getattr(tools, "read_named_today", None)
         if read_today and limit.when() - loop.time() > 2 * TODAY_READ_SECONDS:  # Else the answer goes without the lines.
             await read_today(answer.summary_day)

@@ -77,6 +77,7 @@ def test_a_real_sign_beside_the_cord_keeps_its_reply(question):
     CORD, "Has your umbilical cord fell off?", "Did we take her to the beach already?", "Is her cord off yet?",
     "When did Juniper's first bath happen?", "when did juniper's first bath happen?", "did juniper go to the beach?",
     "When was the first bath?", "What did we name her teddy bear?", "Where did we go on our first trip?",
+    "How much Tylenol did Dr. Tan say we can give her?", "The doctor said something about Tylenol, what was it?",
     "Is the umbilical cord still on?", "Has the belly-button thing fallen off?", "When was her naming ceremony?",
 ])
 def test_whether_something_happened_looks_in_the_journal_first(question):
@@ -85,7 +86,7 @@ def test_whether_something_happened_looks_in_the_journal_first(question):
 
 @pytest.mark.parametrize(("question", "first"), [
     ("Did she poop today?", []), ("When did she last eat?", []), ("Did she smile yet?", []),
-    ("Has she had her hep b shot?", ["research_trusted"]), ("Did the doctor say anything about her rash?", []),
+    ("Has she had her hep b shot?", ["research_trusted"]), ("Did the doctor say anything about her rash?", ["journal"]),
     ("How did Juniper's day go on March 2?", []),
     ("Did I log anything for her yesterday?", []),
 ])
@@ -100,7 +101,7 @@ def test_a_question_with_its_own_tool_starts_there_and_can_still_reach_the_journ
     "When is it safe to stop swaddling her?", "How do I swaddle my baby?", "What does the AAP say about putting my baby on her back?",
     "What did the AAP say about putting my baby on her back?", "Is it safe for my baby to have honey yet?",
     "Is my baby ready for solids yet?", "How old is Juniper now?", "Did my tea recipe mention mint?", "Did our sleep training plan mention white noise?",
-    "Did the FDA recall any pacifiers?", "Did anything happen today?", "",
+    "Did the FDA recall any pacifiers?", "Should I tell the doctor she threw up?", "Did anything happen today?", "",
 ])
 def test_saved_reading_and_general_questions_still_leave_the_journal_out(question):
     assert not reads(question) & {"journal", "log_notes"} and first_tools(question, reads(question)) == []
