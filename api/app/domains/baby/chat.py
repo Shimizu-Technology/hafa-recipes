@@ -48,6 +48,7 @@ from app.domains.baby.ask_safety import (
     ANSWERED_TIERS,
     CANT_ANSWER,
     CANT_ANSWER_LINE,
+    HARM,
     MESSAGES,
     call_first,
     cant_answer,
@@ -1509,6 +1510,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                 if focus and focus["kind"] == "day":
                     tools.permissions.add("logs")
 
+                found = urgent and next(tier for tier in ANSWERED_TIERS if MESSAGES[tier] == urgent.message)
                 if direct:
                     # Signs that need a call: an answer says so itself, and one that can't come in time gives way to the app's words.
                     async with asyncio.timeout(CALL_FIRST_SECONDS if urgent else None):
@@ -1516,11 +1518,14 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                             provider, tools=tools, message=body.message, history=history, context_pack=pack, focus=focus,
                             now_local=now().astimezone(zone).isoformat(timespec="minutes"), rich=rich,
                         )
+                    # Said even if saving the answer now fails.
+                    if published["help"] == HARM:
+                        emergency.append({"message": MESSAGES[HARM], "help": HARM})
+                    elif published["help"]:
+                        calls.extend(tier for tier in (found, published["help"]) if tier)
                     result = AnswerOutput(message=published["message"][:12_000])
                     context, displays = list(tools.citable.values()), tools.displays
                 else:
-                    found = urgent and next(tier for tier in ANSWERED_TIERS if MESSAGES[tier] == urgent.message)
-
                     async def check():
                         with ask_timing.phase("question_check"):
                             reply = await urgent_reply(provider, body.message, calls=calls, found=found)

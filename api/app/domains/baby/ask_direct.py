@@ -9,11 +9,13 @@ Public or paid use stays closed by ``ask_gate`` until a clinician has reviewed i
 import asyncio
 import json
 import re
+from itertools import zip_longest
 
 from pydantic import Field
 
 from app.config import get_settings
 from app.domains.baby import ask_timing
+from app.domains.baby.ask_format import TABLE_SEPARATOR, flatten_markdown_links, normalize_text
 from app.domains.baby.ask_profile import PROFILE_NUMBERS_RULE
 from app.domains.baby.ask_v2 import (
     ANSWER_SCHEMA,
@@ -39,6 +41,7 @@ CARE_KINDS = ("baby_unwell", "urgent_maternal", "harm")
 NOT_SUGGESTED = "I couldn't set that up for you to save. You can add it yourself with the + button."
 UNOFFERED_NUMBER = re.compile(r"[ \t]*\[\d+\](?!\()")
 REF = re.compile(r"[ \t]*\[(S\d+)\]")
+LINKED_REF = re.compile(r"(\[S\d+\])\([^)\n]*\)")
 
 INSTRUCTIONS = (
     "You are Ask, the assistant inside Håfa Baby, a family's own pregnancy and baby app. You're talking with one of the "
@@ -105,6 +108,30 @@ class DirectAnswer(DomainModel):
     proposal: dict | None = None
 
 
+def table_cells(row):
+    return [cell.strip().replace("**", "") for cell in row.strip().strip("|").split("|")]
+
+
+def drawable(message):
+    """The model's words with a table as bullets, a link as its label and no strike-through: neither app draws those."""
+    rows, lines, columns = normalize_text(message).replace("~~", "").split("\n"), [], None
+    for index, row in enumerate(rows):
+        cells = table_cells(row) if "|" in row else None
+        if columns is None:
+            under = table_cells(rows[index + 1]) if cells and index + 1 < len(rows) else [""]
+            if len(under) == len(cells or ()) and all(map(TABLE_SEPARATOR.fullmatch, under)):
+                columns = cells
+            else:
+                lines.append(row)
+        elif cells is None:
+            columns = None
+            lines.append(row)
+        elif not all(map(TABLE_SEPARATOR.fullmatch, cells)):
+            rest = ", ".join(" ".join(filter(None, pair)) for pair in zip_longest(columns[1:], cells[1:], fillvalue="") if pair[1])
+            lines.append(f"- {cells[0]}: {rest}" if rest else f"- {cells[0]}")
+    return flatten_markdown_links(LINKED_REF.sub(r"\1", "\n".join(lines)))
+
+
 def without_unknown_refs(message, refs):
     """The model's words, less any reference nobody gave it and any label it made up for an entry."""
     message = REF.sub(lambda match: match.group(0) if match.group(1) in refs else "", message)
@@ -125,9 +152,9 @@ def published(answer, tools, *, rich=False):
     """The reply as the app takes it: plain words, the layout build 102 draws, and the Markdown newer apps draw."""
     from app.domains.baby.ask_research import checked_answer, settled_links
 
-    message = without_unknown_refs(answer.message, {source["ref"] for source in tools.web_sources})
+    message = without_unknown_refs(drawable(answer.message), {source["ref"] for source in tools.web_sources})
     cleaned, layout, plain = answer_draft(message, tools.web_sources)
-    words = layout.plain if layout else plain if plain is not None else checked_answer(cleaned, tools.web_sources)[0]
+    words = (layout.plain if layout else plain) or checked_answer(cleaned, tools.web_sources)[0]
     if not any(char.isalnum() for char in words):
         raise ValueError("Nothing to show")
     proposal = suggested(answer.proposal, getattr(tools, "zone", None))

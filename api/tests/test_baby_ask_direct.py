@@ -11,7 +11,7 @@ from app.config import Settings
 from app.domains.baby import ask_direct, ask_gate
 from app.domains.baby.ask_child import Focus
 from app.domains.baby.ask_direct import EVERY_READ, NOT_SUGGESTED, DirectAnswer, published
-from app.domains.baby.ask_safety import BABY_UNWELL, MESSAGES
+from app.domains.baby.ask_safety import BABY_UNWELL, HARM, MESSAGES
 from app.domains.baby.ask_tools import TOOLS, AskTools
 from tests import test_baby_integration as shared
 from tests.test_baby_ask_tools import HEADERS
@@ -93,6 +93,16 @@ async def test_a_sign_that_needs_a_call_gets_the_models_answer_or_the_apps_words
     assert (await ask(baby_api, "She has a fever of 101")).json()["message"] == MESSAGES[BABY_UNWELL]
 
 
+@needs_db
+@pytest.mark.parametrize("kind", [BABY_UNWELL, HARM])
+async def test_urgent_words_come_even_when_saving_the_answer_fails(baby_api, direct, monkeypatch, kind):  # noqa: F811
+    await enable(baby_api)
+    direct.replies = [reply("Get help now.", care_now=kind)]
+    monkeypatch.setattr("app.domains.baby.chat.verify_context", lambda *_, **__: 1 / 0)
+    body = (await ask(baby_api, "Things feel strange")).json()
+    assert (body["message"], body["help"]) == (MESSAGES[kind], kind)
+
+
 def world(**fields):
     return SimpleNamespace(web_sources=[], citable={}, zone=GUAM, **fields)
 
@@ -106,6 +116,16 @@ def test_a_reference_nobody_gave_costs_only_itself():
                                    citation_ids=[known, str(uuid4())]), tools)
     assert shown["markdown"] == "She had 8 feeds. The CDC agrees [S1], and so does another."
     assert shown["citation_ids"] == [known] and [source["ref"] for source in shown["sources"]] == ["S1"]
+
+
+@pytest.mark.parametrize(("written", "shown"), [
+    ("Last days:\n\n| Day | Feeds | Total |\n|---|:-:|---|\n| **Sun** | 8 | 24 oz |\n| Sat | | 21 oz |\n\nSteady.",
+     "Last days:\n\n- Sun: Feeds 8, Total 24 oz\n- Sat: Total 21 oz\n\nSteady."),
+    ("Use A, ~~not B~~.", "Use A, not B."), ("Read [this](https://example.com/a).", "Read this."), ("Fine [S\u200b9].", "Fine."),
+])
+def test_formatting_the_app_cannot_draw_never_costs_the_answer(written, shown):
+    answer = published(DirectAnswer(message=written), world(), rich=True)
+    assert answer["markdown"] == shown and answer["message"]
 
 
 def test_no_link_the_model_writes_can_be_tapped():
