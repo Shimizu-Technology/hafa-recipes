@@ -137,7 +137,10 @@ def without_nulls(proposal):
     return kept
 # "[Growth entry]", a ref the model makes up for what she logged. It means nothing to her, and it stops the layout. Only
 # one standing alone after a sentence: inside one, the words may be part of what it says.
-ENTRY_TAG = re.compile(r"(?<=[.!?])[ \t]*\[(?:[A-Za-z]+[ -]){0,3}(?:entry|entries|logs?|notes?|records?)\](?=\s|$)", re.I)
+ENTRY_TAG = re.compile(
+    r"(?<=[.!?])[ \t]*\[(?:(?:growth|weight|feed|feeding|diaper|sleep|journal|medicine|spit-up|pumping|care|saved|her|your) ){0,2}"
+    r"(?:entry|entries|logs?|notes?|records?)\](?=\s|$)", re.I,
+)
 NOT_HER_WORDS = ("source", "collection")  # What someone else said, saved. Quoting it would make it look like her record.
 # With both safety checks, inside the three-minute answer lease, so a stale answer can never overlap its own retry.
 QUESTION_SECONDS = 130

@@ -524,5 +524,5 @@ def test_the_prompts_ask_for_answers():
 
 def test_a_made_up_tag_for_what_she_logged_never_shows():
     assert ask_v2.ENTRY_TAG.sub("", "Up from 3.41 kg. [Growth entry] Good [S1]. [open](notes)\nFine. [Log]") == "Up from 3.41 kg. Good [S1]. [open](notes)\nFine."
-    for kept in ("No [wet diaper records] were found.", "Good. [note](https://a.example)", "Her [growth entry] says 4 kg."):
+    for kept in ("No [wet diaper records] were found.", "I checked. [No wet diaper records] Call.", "Good. [note](https://a.example)", "Her [growth entry] says 4 kg."):
         assert ask_v2.ENTRY_TAG.sub("", kept) == kept
