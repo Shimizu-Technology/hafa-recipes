@@ -1,5 +1,6 @@
 """Ask's direct path: one model with every read, whose words are published as written."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 from uuid import uuid4
@@ -8,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.config import Settings
-from app.domains.baby import ask_direct, ask_gate
+from app.domains.baby import ask_direct, ask_gate, chat
 from app.domains.baby.ask_child import Focus
 from app.domains.baby.ask_direct import EVERY_READ, NOT_SUGGESTED, DirectAnswer, published
 from app.domains.baby.ask_safety import BABY_UNWELL, HARM, MESSAGES
@@ -103,6 +104,31 @@ async def test_urgent_words_come_even_when_saving_the_answer_fails(baby_api, dir
     assert (body["message"], body["help"]) == (MESSAGES[kind], kind)
 
 
+@needs_db
+async def test_a_retry_keeps_the_time_limit_of_a_sign_the_first_try_found(baby_api, direct, monkeypatch):  # noqa: F811
+    await enable(baby_api)
+    tries, real = [], chat.verify_context
+
+    async def answer(*_, **__):
+        tries.append(1)
+        if len(tries) > 1:
+            await asyncio.sleep(30)
+        return {"message": "Call her doctor now.", "markdown": "Call her doctor now.", "citation_ids": [], "sources": [],
+                "help": BABY_UNWELL, "proposal": None, "records": []}
+
+    async def changed(*args, **kwargs):
+        if len(tries) == 1:
+            raise chat.ContextChanged()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(ask_direct, "answer_directly", answer)
+    monkeypatch.setattr(chat, "verify_context", changed)
+    monkeypatch.setattr(chat, "CALL_FIRST_SECONDS", 0.2)
+    async with asyncio.timeout(10):
+        body = (await ask(baby_api, "Things feel strange")).json()
+    assert (len(tries), body["message"]) == (2, MESSAGES[BABY_UNWELL])
+
+
 def world(**fields):
     return SimpleNamespace(web_sources=[], citable={}, zone=GUAM, **fields)
 
@@ -120,11 +146,12 @@ def test_a_reference_nobody_gave_costs_only_itself():
 
 @pytest.mark.parametrize(("written", "shown"), [
     ("Last days:\n\n| Day | Feeds | Total |\n|---|:-:|---|\n| **Sun** | 8 | 24 oz |\n| Sat | | 21 oz |\n\nSteady.",
-     "Last days:\n\n- Sun: Feeds 8, Total 24 oz\n- Sat: Total 21 oz\n\nSteady."),
+     "Last days:\n\n- Day Sun: Feeds 8, Total 24 oz\n- Day Sat: Total 21 oz\n\nSteady."),
     ("| Summary |\n---\nSteady.", "| Summary |\n---\nSteady."), ("| Warning signs |\n|---|\n| Fever |", "Warning signs\n- Fever"),
     ("| Age (months) | Weight |\n|---|---|\n| 6 | 16 lb |", "- Age (months) 6: Weight 16 lb"), ("| Day | Feeds |\n|---|---|", "Day, Feeds"),
     ("Day | Feeds | Total\n---|---|---\n| | 8 | 24 oz |\n||9|25 oz|", "- Feeds 8, Total 24 oz\n- Feeds 9, Total 25 oz"),
-    ("| Day | Feeds |\n|---|---|\n| Sun | 8 |\n| Day | Sleep |\n|---|---|\n| Sun | 12h |", "- Sun: Feeds 8\n- Sun: Sleep 12h"),
+    ("| Day | Feeds |\n|---|---|\n| Sun | 8 |\n| Day | Sleep |\n|---|---|\n| Sun | 12h |", "- Day Sun: Feeds 8\n- Day Sun: Sleep 12h"),
+    ("| Avoid | Reason |\n|---|---|\n| Honey | Under 12 months |", "- Avoid Honey: Reason Under 12 months"), ("Hot [S**9**].", "Hot."),
     ("Hot [S9](https://example.com/Fever_(infant)).", "Hot."),
     ("Use A, ~~not B~~.", "Use A, not B."), ("Read [this](https://example.com/a).", "Read this."), ("Fine [S\u200b9].", "Fine."),
 ])

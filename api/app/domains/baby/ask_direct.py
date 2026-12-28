@@ -42,6 +42,7 @@ NOT_SUGGESTED = "I couldn't set that up for you to save. You can add it yourself
 UNOFFERED_NUMBER = re.compile(r"[ \t]*\[\d+\](?!\()")
 REF = re.compile(r"[ \t]*\[(S\d+)\]")
 RECORD_ID = re.compile(r"[ \t]*\[?\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b\]?", re.I)
+EMPHASISED_REF = re.compile(r"\[[*_]*S[*_]*\d[\d*_]*\]")
 LINKED_REF = re.compile(r"(\[S\d+\])\((?:[^()\n]|\([^()\n]*\))*\)")
 
 INSTRUCTIONS = (
@@ -123,7 +124,9 @@ def drawable(message):
     """The model's words with a table as bullets, a link as its label and no strike-through: neither app draws those."""
     from app.domains.baby.chat import strip_assistant_control_markers
 
-    rows, lines, columns = strip_assistant_control_markers(normalize_text(message)).replace("~~", "").split("\n"), [], None
+    message = strip_assistant_control_markers(normalize_text(message)).replace("~~", "")
+    message = EMPHASISED_REF.sub(lambda match: re.sub(r"[*_]", "", match.group(0)), message)
+    rows, lines, columns = message.split("\n"), [], None
     for row, under, after in zip(rows, [*rows[1:], ""], [*rows[2:], "", ""], strict=False):
         if "|" in row and not table_rule(row) and table_rule(under):
             columns = table_cells(row)
@@ -134,7 +137,7 @@ def drawable(message):
             lines.append(row)
         elif not table_rule(row):
             first, *cells = table_cells(row)
-            if first[:1].isdigit() and len(columns) > 1:  # "6" says nothing without "Age (months)".
+            if first and len(columns) > 1:  # "Honey" says something else without "Avoid".
                 first = f"{columns[0]} {first}".strip()
             rest = ", ".join(f"{head} {cell}".strip() for head, cell in zip_longest(columns[1:], cells, fillvalue="") if cell)
             lines.append("- " + ": ".join(filter(None, (first, rest))))

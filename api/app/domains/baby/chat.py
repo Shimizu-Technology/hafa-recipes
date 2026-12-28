@@ -1513,7 +1513,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                 found = urgent and next(tier for tier in ANSWERED_TIERS if MESSAGES[tier] == urgent.message)
                 if direct:
                     # Signs that need a call: an answer says so itself, and one that can't come in time gives way to the app's words.
-                    async with asyncio.timeout(CALL_FIRST_SECONDS if urgent else None):
+                    async with asyncio.timeout(CALL_FIRST_SECONDS if urgent or calls else None):
                         published = await answer_directly(
                             provider, tools=tools, message=body.message, history=history, context_pack=pack, focus=focus,
                             now_local=now().astimezone(zone).isoformat(timespec="minutes"), rich=rich,
