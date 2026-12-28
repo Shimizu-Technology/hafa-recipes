@@ -22,9 +22,9 @@ RECORD_LIMIT = 40
 ITEM_LIMIT = 60
 APPOINTMENT_LIMIT = 40
 SHOT_COVERAGE = ("Shots saved for this child in Håfa Baby. There is no schedule here: one not saved may still have "
-                 "been given. Never say a shot is due, late or missing.")
+                 "been given.")
 GROWTH_COVERAGE = ("Measurements saved for this child, each in the unit it was recorded in, never converted. No "
-                   "chart or percentile: never compare with one, and never estimate between or beyond measurements.")
+                   "chart or percentile is saved here.")
 APPOINTMENT_COVERAGE = ("Doctor visits and tests saved for this child in these dates, repeats expanded and changes "
                         "applied; cancelled dates are left out. Family-wide events are not included. date_passed says "
                         "only that its date has passed, not that it happened or what was found.")

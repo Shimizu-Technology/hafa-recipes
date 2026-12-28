@@ -128,9 +128,32 @@ def test_formatting_the_app_cannot_draw_never_costs_the_answer(written, shown):
     assert answer["markdown"] == shown and answer["message"]
 
 
-def test_no_link_the_model_writes_can_be_tapped():
-    shown = published(DirectAnswer(message="See https://example.com/x for more."), world())
-    assert "http" not in shown["message"] + shown["markdown"]
+@pytest.mark.parametrize("url", ["https://example.com/x", "https://www.cdc.gov/a"])
+def test_no_link_the_model_writes_can_be_tapped(url):
+    tools = world()
+    tools.web_sources = [{"ref": "S1", "url": "https://www.cdc.gov/a", "title": "A", "domain": "cdc.gov"}]
+    shown = published(DirectAnswer(message=f"See {url} for more [S1]."), tools)
+    assert "http" not in shown["message"] + shown["markdown"] and shown["message"].endswith("[S1].") and shown["sources"]
+
+
+@pytest.mark.parametrize("written", ["The CDC agrees [S[S9]1].", f"The CDC agrees [{uuid4()}].", f"The CDC agrees {uuid4()}."])
+def test_no_reference_or_record_id_is_left_or_put_together(written):
+    shown = published(DirectAnswer(message=written), world())
+    assert shown["message"] == shown["markdown"] == "The CDC agrees."
+
+
+async def test_only_this_path_lets_a_search_quote_a_fever_medicine_amount():
+    from app.domains.baby.ask_research import FEVER_MEDICINE_RULE, search
+
+    sent = []
+
+    async def responses_call(**fields):
+        sent.append(fields["body"]["instructions"])
+        return {"output": []}
+
+    for amounts in (True, False):
+        await search(SimpleNamespace(responses_call=responses_call), query="tylenol amount", model="gpt-6-luna", effort="low", amounts=amounts)
+    assert [FEVER_MEDICINE_RULE in text for text in sent] == [False, True]
 
 
 def test_an_event_takes_the_parents_time_zone_and_one_the_form_would_refuse_says_so():

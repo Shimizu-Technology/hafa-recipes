@@ -709,7 +709,7 @@ class AskTools:
         return self.searched
 
     async def search_once(self, pending, count):
-        result, sources = await research_for(self.provider, count, query=pending.query, age=pending.age)
+        result, sources = await research_for(self.provider, count, query=pending.query, age=pending.age, amounts=self.every_read)
         if result["status"] != "ok":
             self.research_failed = True
             return result
