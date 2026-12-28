@@ -1,8 +1,8 @@
-/** The simple Markdown Ask writes: headings, paragraphs, one level of bullets or steps, and bold. */
+/** The simple Markdown Ask writes: headings, paragraphs, bullets or steps with one level under them, and bold. */
 export type AnswerBlock =
   | { kind: "heading"; text: string }
   | { kind: "paragraph"; text: string }
-  | { kind: "list"; items: { marker: string; text: string }[] };
+  | { kind: "list"; items: { marker: string; text: string; inset?: true }[] };
 export type AnswerRun = { text: string; bold: boolean };
 
 const heading = /^#{1,6}\s+(.+?)\s*#*$/;
@@ -16,7 +16,7 @@ export function answerMarkdown(text: string): AnswerBlock[] {
   // Whether the next plain line carries on the paragraph or list item above it.
   let open = false;
   for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
-    const line = raw.trim(), last = blocks.at(-1);
+    const line = raw.trim().replace(/^(?:>\s*)+(?!\s*\d)/, ""), last = blocks.at(-1);
     if (!line || rule.test(line)) {
       open = false;
       continue;
@@ -27,8 +27,9 @@ export function answerMarkdown(text: string): AnswerBlock[] {
       open = false;
     } else if (point || numbered) {
       const item = point ? { marker: "•", text: point[1] } : { marker: `${numbered![1]}.`, text: numbered![2] };
-      // A blank line between two items of one list doesn't split it.
-      if (last?.kind === "list" && (last.items[0].marker === "•") === !!point) last.items.push(item);
+      // A blank line between two items of one list doesn't split it, and a point set in under an item stays with it.
+      if (last?.kind === "list" && /^\s/.test(raw)) last.items.push({ ...item, inset: true });
+      else if (last?.kind === "list" && (last.items[0].marker === "•") === !!point) last.items.push(item);
       else blocks.push({ kind: "list", items: [item] });
       open = true;
     } else if (open && last?.kind === "list") {

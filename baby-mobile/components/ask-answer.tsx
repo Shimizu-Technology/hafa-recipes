@@ -103,7 +103,7 @@ function dayRuns(lines: string[]) {
 
 /** The answer's words. Web references inside them open their page. */
 export function AnswerText({ text, richText, markdown, sources }: { text: string; richText?: string; markdown?: string; sources?: WebSource[] }) {
-  const c = useColors(), open = useOpenLink();
+  const c = useColors(), open = useOpenLink(), { fontScale } = useWindowDimensions();
   const links = (line: string, allowBareLinks = true) => answerParts(line, sources, { allowBareLinks }).map((part, index) => part.url
     ? <Text key={index} accessibilityRole="link" onPress={() => open(part.url!)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>{part.text}</Text>
     : part.text);
@@ -121,9 +121,9 @@ export function AnswerText({ text, richText, markdown, sources }: { text: string
         ? <View key={index} accessible accessibilityRole="header" style={{ paddingTop: index ? 6 : 0 }}><Copy kind="label">{words(block.text)}</Copy></View>
         : block.kind === "paragraph" ? <Copy key={index}>{words(block.text)}</Copy>
           : <View key={index} style={{ gap: 8 }}>
-            {block.items.map(({ marker, text: item }, row) => <View key={row} style={{ flexDirection: "row", gap: 10, paddingStart: 4 }}>
+            {block.items.map(({ marker, text: item, inset }, row) => <View key={row} style={{ flexDirection: "row", gap: 10, paddingStart: inset ? 32 : 4 }}>
               {/* A step's number is read out; a dot isn't. */}
-              {marker === "•" ? <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><Copy>{marker}</Copy></View> : <Copy numeric>{marker}</Copy>}
+              {marker === "•" ? <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><Copy>{marker}</Copy></View> : <View style={{ minWidth: 18 * fontScale }}><Copy numeric>{marker}</Copy></View>}
               <View style={{ flex: 1 }}><Copy>{words(item)}</Copy></View>
             </View>)}
           </View>)}

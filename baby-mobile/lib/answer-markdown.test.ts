@@ -21,6 +21,12 @@ it("shows what it doesn't know as words, and drops only rules and fences", () =>
   ]);
   expect(answerMarkdown(" \n\n")).toEqual([]);
 });
+it("sets a sub-point in under its step without splitting the steps, and drops a quote's mark", () => {
+  expect(answerMarkdown("1. Burp her\n - Upright works\n2. Rest\n\n> One quiet day is fine.\n\n> 100.4 is a fever")).toEqual([
+    { kind: "list", items: [{ marker: "1.", text: "Burp her" }, { marker: "•", text: "Upright works", inset: true }, { marker: "2.", text: "Rest" }] },
+    { kind: "paragraph", text: "One quiet day is fine." }, { kind: "paragraph", text: "> 100.4 is a fever" },
+  ]);
+});
 it("finds the bold words and leaves no mark showing", () => {
   expect(answerRuns("She’s **3.98 kg** now")).toEqual([{ text: "She’s ", bold: false }, { text: "3.98 kg", bold: true }, { text: " now", bold: false }]);
   expect(answerRuns("**Open and *soft* `code` 2 * 3 * 4")).toEqual([{ text: "Open and soft code 2 * 3 * 4", bold: false }]);
