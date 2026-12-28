@@ -89,9 +89,10 @@ still stops one:
 Any question about her own baby reads the logs and growth. Ask also gets birth weight and the usual
 bottle size as numbers, and may say what a birth-day check means.
 
-Checked with the real model on made-up data: "Call your baby's doctor now" goes above an answer only for
-a sign she describes, not for "Is she eating enough?". "She" with nobody named is the baby. Milk supply
-and "should I be worried?" read the logs, and what her doctor said is looked up in the journal first.
+"Call your baby's doctor now" is meant to go above an answer only for a sign she describes or a serious one
+in the logs, not for "Is she eating enough?" by itself. In real-model runs on made-up data that question
+still got it about 1 time in 8 with only 4 wet diapers logged. "She" with nobody named is the baby. Milk
+supply and "should I be worried?" read the logs, and what her doctor said is looked up in the journal first.
 
 This is for the private family build (`health_release_allowed`). Before a public release,
 revisit the wording, sources and disclaimers with a clinician. Phones too old to send

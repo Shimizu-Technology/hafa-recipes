@@ -314,8 +314,9 @@ def general_reads(question, child_names, permissions):
 
 # "Dr. Tan said ...", "How much did the doctor say ...": what a clinician told her is in a note, wherever the question starts.
 DOCTOR_SAID = re.compile(
+    r"(?<!ask )(?<!asking )(?<!tell )(?<!telling )(?<!call )(?<!would )(?<!will )(?<!might )"
     r"\b(?:dr\.?\s+[\w'-]+|(?:the|her|his|our|my|their) (?:doctor|pediatrician|ped|midwife|nurse|ob(?:-?gyn)?|lactation consultant))\b"
-    r"[^.?!\n]{0,30}\b(?:say|said|tell|told|recommend(?:ed)?|suggest(?:ed)?|prescribed?|mention(?:ed)?)\b", re.I,
+    r"(?:(?!\b(?:will|would|might)\b)[^.?!\n]){0,30}?\b(?:say|said|tell|told|recommend(?:ed)?|suggest(?:ed)?|prescribed?|mention(?:ed)?)\b", re.I,
 )
 
 
@@ -331,7 +332,7 @@ def written_reads(question, child_names, permissions, *, opened=False):
         return set()
     names = [part for name in child_names for part in name.split() if len(part) > 1]
     if not any(re.search(rf"\b{re.escape(name)}\b", text, re.I) for name in names) and (
-            opened or not (ABOUT_BABY.search(text) or ABOUT_US.search(text))):
+            opened or not (ABOUT_BABY.search(text) or ABOUT_US.search(text) or DOCTOR_SAID.search(text))):
         return set()
     # Naming the journal means the journal, as it always has.
     return {"journal"} if "logs" in permissions or NOT_LOG_NOTES.search(text) else {"journal", "log_notes"}
@@ -340,16 +341,19 @@ def written_reads(question, child_names, permissions, *, opened=False):
 JUDGED = re.compile(r"\b(?:enough|normal|okay|ok|fine|good|well|healthy|gain\w*|losing|on track|small|big|worr\w*|too|should|why)\b", re.I)
 
 
-# Her own milk supply is judged by the baby's weight and diapers. Not "How can I make more milk?", which asks for advice.
-MILK_SUPPLY = re.compile(
-    r"\b(?:am i|i'm|i am|do i|have i|i)\b[^.?!\n]{0,30}\benough\b[^.?!\n]{0,15}\bmilk\b|\bmy (?:breast ?)?(?:milk )?supply\b[^.?!\n]{0,30}\b(?:enough|low|okay|ok|good|fine|normal|drop\w*)\b"
-    r"|\b(?:is|was)\b[^.?!\n]{0,15}\bmy (?:breast ?)?(?:milk|supply)\b[^.?!\n]{0,20}\b(?:enough|low|okay|ok|good|fine|normal|drop\w*)\b", re.I,
-)
-
-
-# "Should I be worried about anything?" is about her baby with nobody named.
-ANY_WORRY = re.compile(
-    r"\banything\b[^.?!\n]{0,25}\b(?:worr(?:y|ied)|concerned)\b|\b(?:should i|do i need to) (?:be )?(?:worr(?:y|ied)|concerned)(?: about (?:anything|something))?\W*$", re.I,
+# Two questions about the open baby that name nobody. The whole question has to be one of these: beside any other words,
+# such as another child's rash, they could be about someone else. Not "How can I make more milk?", which asks for advice.
+ABOUT_THE_OPEN_BABY = re.compile(
+    r"\W*(?:(?:hi|hey|ok(?:ay)?|so|and|but|also|wait|please)\W+){0,3}(?:"
+    # Her milk supply, which the baby's weight and diapers show.
+    r"(?:am i|do i|i'm not|i am not|i don't(?: think| feel like)?(?: i'm| i am| i)?|how do i know (?:if|that) (?:i'm|i am|i))"
+    r"(?: (?:even|really|still))?(?: (?:making|producing|pumping|giving|have|having|make|produce|pump))? enough (?:breast ?)?milk"
+    r"(?: for (?:her|him|my baby|the baby))?"
+    r"|is my (?:breast ?)?(?:milk(?: supply)?|supply)(?: (?:too|really|getting|still))? (?:enough|low|okay|ok|good|fine|normal|dropping)"
+    # Anything at all to worry about.
+    r"|(?:is there )?anything (?:i should|i need to|to) (?:be )?(?:worry|worried|concerned)(?: about)?"
+    r"|(?:should i|do i need to) (?:be )?(?:worry|worried|concerned)(?: about (?:anything|something))?"
+    r")(?: right now| today)?\W*", re.I,
 )
 
 
@@ -366,7 +370,7 @@ def about_her_baby(question, child_names, permissions, *, opened=False):
         return set()
     names = [part for name in child_names for part in name.split() if len(part) > 1]
     # Not "a baby": a child saved as "Baby" isn't every baby.
-    if any(re.search(rf"(?<!\ba ){re.escape(name)}\b", text, re.I) for name in names) or (not opened and (ABOUT_BABY.search(text) or MILK_SUPPLY.search(text) or ANY_WORRY.search(text))):
+    if any(re.search(rf"(?<!\ba ){re.escape(name)}\b", text, re.I) for name in names) or (not opened and (ABOUT_BABY.search(text) or ABOUT_THE_OPEN_BABY.fullmatch(text))):
         return {"logs", "growth"}
     return set()
 

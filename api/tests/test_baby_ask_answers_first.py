@@ -459,7 +459,9 @@ async def test_a_reworded_answer_that_reads_an_emergency_gets_the_emergency_word
     ("Is she okay?", True), ("Why is she so gassy?", True), ("Should she have more milk?", True), ("Is Juniper gaining enough weight?", True),
     ("Is this normal for my baby?", True), ("Is my newborn okay?", True), ("Has her cord fallen off?", True), ("Is she tall enough?", True),
     ("Am I making enough milk?", True), ("Is my supply low?", True), ("Should I be worried about anything?", True), ("Is there anything to worry about?", True),
-    ("How can I make more milk?", False), ("Should I worry about SIDS?", False),
+    ("How can I make more milk?", False), ("Should I worry about SIDS?", False), ("Am I drinking enough milk?", False),
+    ("I don't think I'm making enough milk", True), ("Rowan has a rash. Should I be worried about anything?", False), ("Is there anything to worry about with Rowan?", False),
+    ("Am I making enough milk for Rowan?", False),
     ("How tall is she now?", False), ("What was her head measurement?", False), ("What do the notes say about her?", False),
     ("What is tummy time?", False), ("When are her shots due?", False), ("Her first smile?", False), ("What books did I save for her?", False),
     ("What does that video say about her sleep?", False), ("What did I write in my journal about her?", False),
@@ -519,4 +521,6 @@ def test_the_prompts_ask_for_answers():
 
 
 def test_a_made_up_tag_for_what_she_logged_never_shows():
-    assert ask_v2.ENTRY_TAG.sub("", "Up from 3.41 kg. [Growth entry] Good [S1]. [open](notes)") == "Up from 3.41 kg. Good [S1]. [open](notes)"
+    assert ask_v2.ENTRY_TAG.sub("", "Up from 3.41 kg. [Growth entry] Good [S1]. [open](notes)\nFine. [Log]") == "Up from 3.41 kg. Good [S1]. [open](notes)\nFine."
+    for kept in ("No [wet diaper records] were found.", "Good. [note](https://a.example)", "Her [growth entry] says 4 kg."):
+        assert ask_v2.ENTRY_TAG.sub("", kept) == kept
