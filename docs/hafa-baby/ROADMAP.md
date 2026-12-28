@@ -86,6 +86,14 @@ still stops one:
   miss gets a short plain line.
 - Nothing may reassure about a baby moving less before birth.
 
+Any question about her own baby reads the logs and growth. Ask also gets birth weight and the usual
+bottle size as numbers, and may say what a birth-day check means.
+
+"Call your baby's doctor now" is meant to go above an answer only for a sign she describes or a serious one
+in the logs, not for "Is she eating enough?" by itself. In real-model runs on made-up data that question
+still got it about 1 time in 8 with only 4 wet diapers logged. "She" with nobody named is the baby. Milk
+supply and "should I be worried?" read the logs, and what her doctor said is looked up in the journal first.
+
 This is for the private family build (`health_release_allowed`). Before a public release,
 revisit the wording, sources and disclaimers with a clinician. Phones too old to send
 `ask_v2` keep the earlier refusals.
@@ -460,6 +468,8 @@ contract is documented in the [API README](../../api/README.md#baby-ask-dictatio
 `budget.py` currently reserves a Chat Completions envelope under a Workouts capability, and `workouts/budget.py` only prices the two `gpt-5.6` models, so **changing `BABY_AI_MODEL` today fails closed**. Q0 adds a Baby provider and admission path: priced model list, Responses endpoint, $10-per-1,000-search charge, per-call reservations, up to 5 tool rounds per question, cancellation gates. Per-person limits stay per actor; global anonymous spend stays global.
 
 **Consent versioning:** `ai_consent: true` alone doesn't authorize a new provider or web search. Add `ai_consent_version` to the profile. `BABY_ASK_V2` runs only for people who acknowledged the current version, and everyone else stays on the existing path. Changing provider (for example, if Haiku wins) bumps the version.
+
+**Baby's age in a web search (Dec 28):** `profile.ask_search_age` is each parent's own yes or no, separate from the version above, so nobody loses Ask by not answering. It's unset until she chooses, only `choose_ask_search_age` changes it, and turning AI off ends it (it holds only for the `consent_epoch` it was given in). After a yes, a trusted-site search also carries a rough age from code, such as "3 weeks old": never a name, a birth date or a count of days, and never when more than one baby could be meant. The app asks once in Ask and keeps the switch in Settings, Privacy & data.
 
 ## Batch D: five things to add, each with one name and one home (plan, Dec 9)
 

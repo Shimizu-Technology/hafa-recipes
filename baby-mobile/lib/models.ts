@@ -8,6 +8,8 @@ export interface Profile {
   auto_process_epoch?: number;
   /** Which AI disclosure this person acknowledged; the server only raises it on acknowledgment. */
   ai_consent_version?: number;
+  /** Whether an Ask web search may include her baby's rough age. Absent until she chooses. */
+  ask_search_age?: boolean;
   /** Where her new entries start: shared with the family unless false (Just me). Only the starting choice; an older API sends none. */
   new_entries_shared?: boolean;
   /**
@@ -220,6 +222,8 @@ export interface Bootstrap {
   recently_deleted?: { days: number; deleted_entry_photos?: boolean };
   /** Set only while the new Ask is on: the disclosure version to show and acknowledge. */
   ask_consent_version?: number | null;
+  /** The API can add a baby's rough age to an Ask web search, for someone who says yes. */
+  ask_search_age_choice?: boolean;
   /** Always there from an API that keeps these. An older one doesn't send it, and the app hides them. With `care_contacts`, this is her own profile copy, which builds before #875 show; this one shows `care_contacts.contacts`. */
   contacts?: CareContacts;
   /** What a save goes against: an API that sends it keeps an after-hours number, and saves only at /care-contacts. Until then this phone offers neither. */

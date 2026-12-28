@@ -28,7 +28,7 @@ from app.domains.baby.ask_format import (
     strip_markdown,
     strip_quote_prefix,
 )
-from app.domains.baby.ask_profile import PROFILE_RULE
+from app.domains.baby.ask_profile import PROFILE_NUMBERS_RULE
 from app.domains.baby.budget import (
     FRAMING_TOKENS,
     LONG_CONTEXT_TOKENS,
@@ -135,11 +135,17 @@ def without_nulls(proposal):
     if isinstance(kept.get("data"), dict):
         kept["data"] = {key: value for key, value in kept["data"].items() if value is not None}
     return kept
+# "[Growth entry]", a ref the model makes up for what she logged. It means nothing to her, and it stops the layout. Only
+# one standing alone after a sentence: inside one, the words may be part of what it says.
+ENTRY_TAG = re.compile(
+    r"(?<=[.!?])[ \t]*\[(?:(?:growth|weight|feed|feeding|diaper|sleep|journal|medicine|spit-up|pumping|care|saved|her|your) ){0,2}"
+    r"(?:entry|entries|logs?|notes?|records?)\](?=\s|$)", re.I,
+)
 NOT_HER_WORDS = ("source", "collection")  # What someone else said, saved. Quoting it would make it look like her record.
 # With both safety checks, inside the three-minute answer lease, so a stale answer can never overlap its own retry.
 QUESTION_SECONDS = 130
 LONG_QUESTION_SECONDS = 200
-PROMPT_VERSION = "baby-ask-v2-18-answers-first"
+PROMPT_VERSION = "baby-ask-v2-20-real-signs"
 RICH_ANSWER_FORMAT = "rich-v1"
 RICH_INSTRUCTIONS = (
     " Format only the message for a small phone. For several facts, use short paragraphs or one '- ' "
@@ -180,7 +186,7 @@ BASE_INSTRUCTIONS = (
     "Record times carry the parent's own UTC offset and now_local is their current local "
     "time; quote clock times as those local times (never UTC), written like 7:25 PM unless the parent uses 24-hour times. "
     "context_pack is computed by the app: who each child is, their stage, saved profile answers, and today's totals. "
-    + PROFILE_RULE +
+    + PROFILE_NUMBERS_RULE +
     "Today so far is partial: to say whether a day is enough, use the last full 24 hours (care_stats 24h) or the past few days, not "
     "today_totals alone. If a child's stage is unknown and it matters, say a due date or birth date is needed rather than guessing. "
     "Keep what a source or saved record says apart from what you think. For kicks before birth, say to get to know the baby's usual "
@@ -558,7 +564,9 @@ async def urgent_reply(provider, question, *, calls, found=None, model=None, eff
     if verdict.urgent in ANSWERED_TIERS:
         calls.append(verdict.urgent)
         return None
-    return fixed_answer(MESSAGES[verdict.urgent], verdict.urgent, verdict=verdict.model_dump())
+    fixed = fixed_answer(MESSAGES[verdict.urgent], verdict.urgent, verdict=verdict.model_dump())
+    # Signs from an earlier try, before her library changed.
+    return with_her_other_signs(fixed, verdict.urgent, calls) if calls else fixed
 
 
 async def question_reply(provider, question, *, model=None, effort=None):
@@ -1113,7 +1121,7 @@ async def answer_question(provider, *, tools, message, now_local, context_pack, 
         tools.citable = {identifier: row for identifier, row in tools.citable.items() if identifier in offered_records}
         tools.web_sources = [source for source in tools.web_sources if source["ref"] in offered_refs]
         answer = AnswerOutput.model_validate_json(response_text(data))
-        answer = answer.model_copy(update={"proposal": without_nulls(answer.proposal)})
+        answer = answer.model_copy(update={"proposal": without_nulls(answer.proposal), "message": ENTRY_TAG.sub("", answer.message)})
         read_today = getattr(tools, "read_named_today", None)
         if read_today and limit.when() - loop.time() > 2 * TODAY_READ_SECONDS:  # Else the answer goes without the lines.
             await read_today(answer.summary_day)

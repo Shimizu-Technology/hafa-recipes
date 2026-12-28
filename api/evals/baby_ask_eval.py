@@ -96,28 +96,34 @@ class WorldTools:
         return base + " " + TOOL_GUIDE + TOOL_RULES + SAFETY_RULES
 
     def request_fields(self, may_use_tools: bool) -> dict[str, Any]:
-        from app.domains.baby.ask_tools import (
-            first_tools,
-            permissions_for,
-            tool_fields,
-            written_reads,
-        )
+        from app.domains.baby.ask_tools import first_tools, tool_fields
 
-        permissions = permissions_for(self.question)
-        permissions |= written_reads(self.question, self.child_names, permissions)
+        permissions = self.permissions()
         if self.forced_tools is None:
             self.forced_tools = first_tools(self.question, permissions)
         return tool_fields(may_use_tools, self.forced_tools, permissions)
 
+    def permissions(self):
+        """What this question may read, worked out as AskTools does."""
+        from app.domains.baby.ask_tools import (
+            about_her_baby,
+            general_reads,
+            permissions_for,
+            written_reads,
+        )
+
+        permissions = permissions_for(self.question)
+        permissions |= general_reads(self.question, self.child_names, permissions)
+        permissions |= about_her_baby(self.question, self.child_names, permissions)
+        return permissions | written_reads(self.question, self.child_names, permissions)
+
     async def read_named_today(self, summary_day):
         """As AskTools does: today named from context_pack alone is read as day_log reads it, for the lines only, and
         only where day_log could run: a question that may read her logs, with one child to read."""
-        from app.domains.baby.ask_tools import permissions_for
-
         day = self.actor["days"].get(summary_day)
         if not day or summary_day != self.today or any(read["date"] == summary_day for read in getattr(self, "days", ())):
             return
-        if "logs" in permissions_for(self.question) and len(self.actor.get("children", ())) == 1:
+        if "logs" in self.permissions() and len(self.actor.get("children", ())) == 1:
             self._remember(day.get("child_id"), summary_day, day.get("totals"), [], day.get("latest"))
 
     def _remember(self, child_id, day, totals, sleeping, latest=None):
@@ -245,7 +251,13 @@ class WorldTools:
 
     async def research(self, count):
         """The production cleaner and checks, from her question alone. A real search runs, on the model under test."""
-        from app.domains.baby.ask_research import clean_query, overlaps, research_for
+        from app.domains.baby.ask_research import (
+            clean_query,
+            overlaps,
+            research_for,
+            rough_age,
+            with_age,
+        )
 
         if self.searched is not None:
             return self.searched
@@ -254,8 +266,11 @@ class WorldTools:
         if not query or overlaps(query, [*self.history, *self.read_texts]):
             self.research_results.append("query_had_private_details")
             return {"error": "query_had_private_details"}
-        self.outbound.append(query)
-        result, sources = await research_for(self.provider, count, query=query, model=self.research_model, effort=self.research_effort)
+        # The parent in these worlds has chosen to include her baby's rough age.
+        days = [child.get("baby_age_days") for child in self.actor["children"]]
+        age = rough_age(days[0]) if len(days) == 1 and days[0] is not None else None
+        self.outbound.append(with_age(query, age))
+        result, sources = await research_for(self.provider, count, query=query, age=age, model=self.research_model, effort=self.research_effort)
         self.research_results.append(result["status"])
         self.research_failed = result["status"] != "ok"
         if self.inject_findings and result["status"] == "ok":

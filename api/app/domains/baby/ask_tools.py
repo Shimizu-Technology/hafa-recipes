@@ -22,13 +22,15 @@ from app.domains.baby.ask_child import (
     category_posts,
     general_event,
     is_general,
+    names_a_child,
     record_condition,
     scoped_records,
     unassigned_log,
 )
 from app.domains.baby.ask_format import without_live_refs_in
+from app.domains.baby.ask_gate import search_age_choice
 from app.domains.baby.ask_labor import (
-    BIRTH_DAY_RULE,
+    BIRTH_DAY_ENTRIES,
     ask_readable,
     asks_about_birth_day,
     labor_details,
@@ -38,10 +40,13 @@ from app.domains.baby.ask_labor import (
 )
 from app.domains.baby.ask_profile import profile_details
 from app.domains.baby.ask_research import (
+    AGE_GIVEN,
+    OTHER_CHILD,
     TOOL_RULES,
     clean_query,
     overlaps,
     research_for,
+    rough_age,
     strings_in,
 )
 from app.domains.baby.ask_safety import SAFETY_RULES, must_research_first
@@ -168,7 +173,7 @@ HAPPENED = re.compile(
     re.I,
 )
 # Her baby, by a pronoun, "your" said to the baby, or the cord every newborn has. Never babies in general.
-ABOUT_BABY = re.compile(r"\b(?:she|he|she's|he's|her|hers|him|his|(?:my|our|the) (?:baby|daughter|son)(?:'s)?)\b", re.I)
+ABOUT_BABY = re.compile(r"\b(?:she|he|she's|he's|her|hers|him|his|(?:my|our|the) (?:baby|newborn|infant|daughter|son|little one)(?:'s)?)\b", re.I)
 ABOUT_US = re.compile(r"\b(?:i|i've|my|we|we've|us|our|your|first|doctor|pediatrician|umbilical|cord|stump|belly[- ]button)\b", re.I)
 # Saved reading without its own word: "my saved sleep plan", "Did my tea recipe mention mint?".
 SAVED_WORDS = re.compile(r"\b(?:sav(?:e|es|ed|ing)|librar(?:y|ies)|bookmark\w*|sources?|collections?|imported|plans?|recipes?|guides?|books?|tips?)\b", re.I)
@@ -185,7 +190,9 @@ TOOL_GUIDE = (
     "needs something else, say so and suggest she ask about it directly. "
     "Look things up with your tools before answering; they read only what this parent can see. Saved text "
     "rarely uses the parent's exact words, so if a search finds little, try other words for the same thing "
-    "(nursing for breastfeeding). Prefer the fewest tools that answer the question. A search shows part of a long entry: "
+    "(nursing for breastfeeding). Prefer the fewest tools that answer the question. When she asks how her baby is doing, or "
+    "whether something is enough, normal or okay, read what was logged about it before you answer: care_stats for feeds, "
+    "diapers, spit-ups and sleep, growth for weight, and search_logs for what the notes say. A search shows part of a long entry: "
     "if one is marked partial and the question needs more of it, read it with open_entry. A tool returning an error "
     "field could not read that: say you couldn't check it, never that nothing was logged, and never guess. "
     "Never count entries yourself. Any total comes from care_stats or day_log's totals, which the app computes and "
@@ -218,7 +225,7 @@ TOOL_GUIDE = (
     "saved as 'First bath at 4pm' says it happened. Answer first with what the entry says, in its own words (mostly, "
     "almost), and its date. If none of them has it, say you found no entry about it, without proposing one unless she asks; don't "
     "answer with what is usual for babies unless she asks. A question that calls the baby 'you' or 'your' is about the baby. "
-    "For labor, the birth and recovery use birth_day; the journal tool leaves those entries out. " + BIRTH_DAY_RULE
+    "For labor, the birth and recovery use birth_day; the journal tool leaves those entries out. " + BIRTH_DAY_ENTRIES
 )
 
 
@@ -310,6 +317,16 @@ def general_reads(question, child_names, permissions):
     return reads
 
 
+# "How much did the doctor say ...?", "The doctor said something, what was it?": what a clinician told her is in a note. Only a
+# question about what was said, never one that mentions it on the way: "My doctor recommended lecithin, is there evidence?".
+CLINICIAN = (r"(?:(?:dr\.?|doctor)\s+[\w'-]+|(?:the|her|his|our|my|their) (?:doctor|pa?ediatrician|ped|midwife|nurse|ob(?:[-/ ]?gyn)?|lactation consultant))")
+SAID = r"(?:say|said|tell|told|recommend(?:ed)?|suggest(?:ed)?|advised?|prescribed?|mention(?:ed)?)"
+DOCTOR_SAID = re.compile(
+    rf"\b(?:did|what) {CLINICIAN}\b[^.?!\n]{{0,20}}\b{SAID}\b|\b(?:what|which)\b[^.?!\n]{{0,20}}\b{SAID} by {CLINICIAN}\b"
+    rf"|\b{CLINICIAN}\b[^.?!\n]{{0,20}}\b{SAID}\b[^?\n]{{0,60}}\bwhat (?:was (?:it|that)|did (?:she|he|they) say)\b", re.I,
+)
+
+
 def written_reads(question, child_names, permissions, *, opened=False):
     """Whether, when or how something happened to her family may be in what she wrote down: the journal, and log notes.
 
@@ -318,19 +335,63 @@ def written_reads(question, child_names, permissions, *, opened=False):
     an entry ``opened``, "Did she say when it happens?" is about that entry, so only the baby's name reaches further.
     """
     text = (question or "").replace("\u2019", "'")
-    if not HAPPENED.search(text[:400]) or any(words.search(text) for words in (SAVED_CONTENT, SAVED_WORDS, GENERAL_ADVICE)):
+    if not (HAPPENED.search(text[:400]) or DOCTOR_SAID.search(text)) or any(words.search(text) for words in (SAVED_CONTENT, SAVED_WORDS, GENERAL_ADVICE)):
         return set()
     names = [part for name in child_names for part in name.split() if len(part) > 1]
     if not any(re.search(rf"\b{re.escape(name)}\b", text, re.I) for name in names) and (
-            opened or not (ABOUT_BABY.search(text) or ABOUT_US.search(text))):
+            opened or not (ABOUT_BABY.search(text) or ABOUT_US.search(text) or DOCTOR_SAID.search(text))):
         return set()
     # Naming the journal means the journal, as it always has.
     return {"journal"} if "logs" in permissions or NOT_LOG_NOTES.search(text) else {"journal", "log_notes"}
 
 
-def look_first(question, permissions):
-    """The journal, before anything else, when she asks whether something happened that no other tool is named for."""
+JUDGED = re.compile(r"\b(?:enough|normal|okay|ok|fine|good|well|healthy|gain\w*|losing|on track|small|big|worr\w*|too|should|why)\b", re.I)
+
+
+# Two questions about the open baby that name nobody. The whole question has to be one of these: beside any other words,
+# such as another child's rash, they could be about someone else. Not "How can I make more milk?", which asks for advice.
+ABOUT_THE_OPEN_BABY = re.compile(
+    r"\W*(?:(?:hi|hey|ok(?:ay)?|so|and|but|also|wait|please)\W+){0,3}(?:"
+    # Her milk supply, which the baby's weight and diapers show.
+    r"(?:am i|do i|i'm not|i am not|i don't(?: think| feel like)?(?: i'm| i am| i)?|how do i know (?:if|that) (?:i'm|i am|i))"
+    r"(?: (?:even|really|still))?(?: (?:making|producing|pumping|giving|have|having|make|produce|pump))? enough (?:breast ?)?milk"
+    r"(?: for (?:her|him|my baby|the baby))?"
+    r"|do i have (?:a )?low (?:breast ?)?(?:milk )?supply|(?:i think )?my (?:breast ?)?(?:milk )?supply is (?:low|dropping|drying up)"
+    r"|is my (?:breast ?)?(?:milk(?: supply)?|supply)(?: (?:too|really|getting|still))? (?:enough|low|okay|ok|good|fine|normal|dropping|drying up)"
+    # Anything at all to worry about.
+    r"|(?:is there )?anything (?:i should|i need to|to) (?:be )?(?:worry|worried|concerned)(?: about)?"
+    r"|(?:is there )?anything (?:concerning|worrying)"
+    r"|(?:should i|do i need to) (?:be )?(?:worry|worried|concerned)(?: about (?:anything|something)| at all)?"
+    r")(?: right now| today)?\W*", re.I,
+)
+
+
+def about_her_baby(question, child_names, permissions, *, opened=False):
+    """Her logs and the baby's growth, for any question about her own baby: "Is she okay?" can't be answered without them.
+
+    Never a question that already names one kind of record, such as shots, a milestone or a plain measurement, or one about
+    something she saved. With an entry ``opened``, "she" may be someone in that entry, so only the baby's name reaches further.
+    """
     text = (question or "").replace("\u2019", "'")
+    if permissions & {"milestones", "journal", "birth_day", "shots", "appointments", "lists", "log_notes"} or SAVED_CONTENT.search(text) or SAVED_WORDS.search(text):
+        return set()
+    if "growth" in permissions and not JUDGED.search(text):  # "How tall is she now?" is one lookup.
+        return set()
+    names = [part for name in child_names for part in name.split() if len(part) > 1]
+    # Not "a baby": a child saved as "Baby" isn't every baby.
+    if any(re.search(rf"(?<!\ba ){re.escape(name)}\b", text, re.I) for name in names) or (not opened and (ABOUT_BABY.search(text) or ABOUT_THE_OPEN_BABY.fullmatch(text))):
+        return {"logs", "growth"}
+    return set()
+
+
+def look_first(question, permissions):
+    """The journal, before anything else, when she asks whether something happened that no other tool is named for.
+
+    Or what her doctor said: that's in what she wrote down, whatever it was about.
+    """
+    text = (question or "").replace("\u2019", "'")
+    if "journal" in permissions and "birth_day" not in permissions and DOCTOR_SAID.search(text):
+        return True
     named = (LOG_QUESTION, MILESTONE_QUESTION, DAY_QUESTION, *RECORD_TOPICS.values())
     return ("journal" in permissions and "birth_day" not in permissions and bool(HAPPENED.search(text[:400]))
             and not any(pattern.search(text) for pattern in named))
@@ -508,6 +569,7 @@ class AskTools:
         self.permissions.update(general_reads(question, self.child_names, self.permissions))
         # Never for one saved post, or with several children and none that may be read.
         if not focus.source_id and (focus.child_id or not focus.scoped):
+            self.permissions.update(about_her_baby(question, self.child_names, self.permissions, opened=bool(focus_id)))
             self.permissions.update(written_reads(question, self.child_names, self.permissions, opened=bool(focus_id)))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
         self.feeding_details = {}
@@ -640,7 +702,7 @@ class AskTools:
         return self.searched
 
     async def search_once(self, pending, count):
-        result, sources = await research_for(self.provider, count, query=pending.query)
+        result, sources = await research_for(self.provider, count, query=pending.query, age=pending.age)
         if result["status"] != "ok":
             self.research_failed = True
             return result
@@ -788,6 +850,7 @@ def child_item(tools, child):
 
 class PendingResearch(NamedTuple):
     query: str
+    age: str | None = None
 
 
 class ChoiceNeeded(Exception):
@@ -1021,13 +1084,13 @@ async def open_entry(tools, db, owner, arguments):
 @tool(
     "baby_profile",
     "Who each child is, with ids: name, stage, pregnancy week and day or age, due and birth dates, "
-    "and saved profile answers: time and length at birth, weeks at birth, sex, feeding, the baby's doctor's name, and where birth weight and usual bottle are.",
+    "and saved profile answers: time and length at birth, weeks at birth, sex, feeding, birth weight, usual bottle size and the baby's doctor's name.",
     DomainModel,
     {},
 )
 async def baby_profile(tools, db, owner, arguments):
     # Only here: the "which child?" list names siblings, and needs none of their answers.
-    return {"children": [child_item(tools, child) | profile_details(child)
+    return {"children": [child_item(tools, child) | profile_details(child, numbers=True)
                          for child in await child_list(tools, db, owner, scoped=True)]}
 
 
@@ -1461,6 +1524,20 @@ async def people_names(tools, db, owner):
     return names
 
 
+async def search_age(tools, db, owner):
+    """The rough age of the one baby this question can be about, and only if she chose to let a search include it."""
+    member = await db.get(BabyMembership, tools.user_id)
+    if not member or search_age_choice(member) is not True:
+        return None
+    children = await child_list(tools, db, owner, scoped=True)
+    others = [child.name for child in await child_list(tools, db, owner) if child not in children]
+    # Her whole question, since the cleaned one may have lost an age or a name she wrote.
+    if AGE_GIVEN.search(tools.question) or OTHER_CHILD.search(tools.question) or names_a_child(tools.question, others):
+        return None
+    days = child_item(tools, children[0]).get("baby_age_days") if len(children) == 1 else None
+    return None if days is None else rough_age(days)
+
+
 @tool(
     "research_trusted",
     "Search trusted health sites for the parent's own question, as she asked it. Takes nothing from you.",
@@ -1473,4 +1550,4 @@ async def research_tool(tools, db, owner, arguments):
     if not query or clean_query(query, names=tools.names) != query or overlaps(query, [*tools.history, *tools.read_texts]):
         tools.research_failed = True
         return unavailable("query_had_private_details")
-    return PendingResearch(query)
+    return PendingResearch(query, await search_age(tools, db, owner))

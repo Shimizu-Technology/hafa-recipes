@@ -5,7 +5,7 @@ import { Alert } from "react-native";
 import { router } from "expo-router";
 import { revokeShareSession } from "@/lib/share-session-state";
 import { useBaby } from "@/lib/context";
-import { ASK_CONSENT_BODY, DICTATION_LINE, micOffered, withMic } from "@/lib/ai-consent";
+import { ASK_CONSENT_BODY, DICTATION_LINE, micOffered, saveSearchAge, searchAgeOffered, withMic } from "@/lib/ai-consent";
 import { messageFor } from "@/lib/models";
 import { confirmAccountDeletion } from "@/lib/account-deletion";
 import { exportFile, forgetDictationFor, wipeDictation } from "@/lib/files";
@@ -78,6 +78,9 @@ export default function PrivacyData() {
               );
           }}
         />
+        {searchAgeOffered(b.state.bootstrap) && <Choice label="Include my baby’s rough age when Ask searches health sites" selected={profile.ask_search_age === true}
+          disabled={busy} detail="Like “3 weeks old”. Never a name or birth date."
+          onPress={() => void run(() => saveSearchAge(b, profile.ask_search_age !== true))} />}
         <Button variant="ghost" title="Read privacy details" onPress={() => router.push("/privacy")} />
         <Choice label="Automatically organize posts I share" selected={profile.auto_process_shares === true}
           disabled={busy || !profile.ai_consent}

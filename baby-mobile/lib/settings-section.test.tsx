@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ exportFile: vi.fn(), wipeDictation: vi.fn(async () => undefined), forgetDictationFor: vi.fn(async () => undefined), mine: true, exported: vi.fn(async () => ({})), latest: () => ({}), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInUnreachable: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn() }));
+const f = vi.hoisted(() => ({ ageOffered: false, age: undefined as boolean | undefined, saveAge: vi.fn(async () => undefined), exportFile: vi.fn(), wipeDictation: vi.fn(async () => undefined), forgetDictationFor: vi.fn(async () => undefined), mine: true, exported: vi.fn(async () => ({})), latest: () => ({}), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInUnreachable: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn() }));
 vi.mock("@/lib/waiting-shares", () => ({ removedWarning: (n: number) => n < 0 ? "Any shares waiting on this phone will be removed." : `${n} shares waiting here will be removed.`, waitingShareCount: async () => f.waiting, useWaitingShareCount: () => Math.max(0, f.waiting) }));
 vi.mock("react-native", () => ({ Alert: { alert: f.alert }, Linking: { openSettings: f.openSettings }, ScrollView: "ScrollView", View: "View" }));
 vi.mock("expo-router", () => ({ Redirect: "Redirect", router: { push: f.push }, useLocalSearchParams: () => ({ section: f.section }) }));
@@ -13,8 +13,9 @@ vi.mock("@/lib/files", () => ({ exportFile: f.exportFile, wipeDictation: f.wipeD
 vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "NEW ASK WORDS", DICTATION_LINE: "MIC WORDS",
   micOffered: (bootstrap?: { dictation?: { available?: boolean } }) => bootstrap?.dictation?.available === true,
   withMic: (body: string, bootstrap?: { dictation?: { available?: boolean } }) => bootstrap?.dictation?.available === true ? `${body} MIC WORDS` : body,
-  ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: true, needsSignIn: f.needsSignIn, signInUnreachable: f.signInUnreachable, signInAgain: f.signInAgain, signOut: f.signOut, sync: f.sync, owner: "me", current: () => f.mine, latest: f.latest, api: { profile: f.save, export: f.exported }, commit: async () => undefined, state: { outbox: f.outbox, heldDrafts: f.held, bootstrap: { generation: 1, ask_consent_version: f.ask, profile: { display_name: f.name, timezone: "Pacific/Guam", ai_consent: f.consent, auto_process_shares: f.auto }, children: [], reminders: f.reminders, ...f.bootstrap } } }) }));
+  ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false,
+  searchAgeOffered: () => f.ageOffered, saveSearchAge: f.saveAge }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: true, needsSignIn: f.needsSignIn, signInUnreachable: f.signInUnreachable, signInAgain: f.signInAgain, signOut: f.signOut, sync: f.sync, owner: "me", current: () => f.mine, latest: f.latest, api: { profile: f.save, export: f.exported }, commit: async () => undefined, state: { outbox: f.outbox, heldDrafts: f.held, bootstrap: { generation: 1, ask_consent_version: f.ask, profile: { display_name: f.name, timezone: "Pacific/Guam", ai_consent: f.consent, ask_search_age: f.age, auto_process_shares: f.auto }, children: [], reminders: f.reminders, ...f.bootstrap } } }) }));
 vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Choice: "Choice", Chips: "Chips", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", sectionHeadingLimit: 2.2, useColors: () => ({}), useToast: () => () => {},
 }));
@@ -204,6 +205,25 @@ it.each([[null], [1]])("with the mic offered and the new Ask at version %s, Priv
     const words = view.root.findAll((n) => (n.type as unknown) === "Copy").map((n) => [n.props.children].flat().join(" ")).join(" ");
     expect(words.includes("MIC WORDS")).toBe(true);
   } finally { f.bootstrap = before; }
+});
+it("offers the baby's age in searches only where the API can, and each tap flips it", async () => {
+  await open(<PrivacyData />);
+  const age = () => view.root.findAll((n) => String(n.type) === "Choice" && /rough age/.test(n.props.label));
+  expect(age()).toHaveLength(0);
+  act(() => view.unmount());
+  f.ageOffered = true;
+  try {
+    await open(<PrivacyData />);
+    expect(age()[0].props.selected).toBe(false);
+    await act(async () => age()[0].props.onPress());
+    expect(f.saveAge).toHaveBeenLastCalledWith(expect.anything(), true);
+    act(() => view.unmount());
+    f.age = true;
+    await open(<PrivacyData />);
+    expect(age()[0].props.selected).toBe(true);
+    await act(async () => age()[0].props.onPress());
+    expect(f.saveAge).toHaveBeenLastCalledWith(expect.anything(), false);
+  } finally { f.ageOffered = false; f.age = undefined; }
 });
 describe("a permission change sends only itself", () => {
   const choose = async (label: RegExp) => act(async () => { view.root.findAll((n) => String(n.type) === "Choice").find((n) => label.test(n.props.label))!.props.onPress(); });

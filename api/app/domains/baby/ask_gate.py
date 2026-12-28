@@ -41,5 +41,15 @@ def ask_v2_consented(profile):
     return bool(profile.get("ai_consent")) and profile.get("ai_consent_version") == ASK_CONSENT_VERSION
 
 
+def search_age_choice(member):
+    """Her yes or no to her baby's rough age in a web search, or None. It lasts only until AI is next turned off or on.
+
+    Checked against ``consent_epoch`` instead of only being cleared, so it also ends if AI was turned off while an older
+    release, which doesn't know this choice, was running.
+    """
+    choice = member.profile.get("ask_search_age")
+    return choice if isinstance(choice, bool) and member.profile.get("ask_search_age_epoch") == member.consent_epoch else None
+
+
 def ask_v2_allowed(profile, actor=None):
     return ask_v2_on(actor) and ask_v2_consented(profile)

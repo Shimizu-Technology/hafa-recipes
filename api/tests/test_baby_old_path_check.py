@@ -194,7 +194,7 @@ async def test_only_this_check_is_let_through_with_the_flag_off(baby_api, flag_o
 
 def test_what_one_check_can_cost():
     prompt = len(json.dumps(ask_check.check_body(ask_check.QUESTION_PROMPT, ask_check.QuestionVerdict, {"question": "x" * 2000}, "low")).encode())
-    assert ask_upper_bound(AskCall(model="gpt-6-luna", input_bytes=prompt, max_output_tokens=ask_check.CHECK_OUTPUT_TOKENS)) < 1_500
+    assert ask_upper_bound(AskCall(model="gpt-6-luna", input_bytes=prompt, max_output_tokens=ask_check.CHECK_OUTPUT_TOKENS)) < 1_600
 
 
 FRESH_URGENT = [

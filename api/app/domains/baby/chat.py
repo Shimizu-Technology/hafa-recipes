@@ -729,7 +729,8 @@ async def care_context(db, owner, generation, child_id, zone, *, tracked=None):
     return {"last_feed": feed, "today_totals": totals}, bool(logged)
 
 
-async def context_pack(db, owner, generation, request, zone, *, tracked=None, focus=UNSCOPED, care=True, family=False):
+async def context_pack(db, owner, generation, request, zone, *, tracked=None, focus=UNSCOPED, care=True, numbers=False,
+                       family=False):
     """Facts computed by code, kept out of the citable records and free of record IDs.
 
     ``care`` is whether this question may read care logs at all, as its tools would be. In a family, logs no child
@@ -758,7 +759,7 @@ async def context_pack(db, owner, generation, request, zone, *, tracked=None, fo
         for key in ("due_date", "birth_date"):
             if getattr(child, key):
                 entry[key] = getattr(child, key).isoformat()
-        entry.update(profile_details(child))
+        entry.update(profile_details(child, numbers=numbers))
         if with_care:
             care, logged = await care_context(db, owner, generation, child.id, zone, tracked=tracked)
             # A baby's empty day is news; an unborn child's is not.
@@ -1070,6 +1071,8 @@ async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=
         conversation = await owned(db, BabyConversation, private, generation, prior.conversation_id)
         if not readable_context(conversation, access, readable):
             raise HTTPException(404, "Conversation context is no longer available")
+        if (lease := prior.content.get("lease_until")) and lease > now().isoformat():
+            raise AnswerInProgress(409, "Another try is answering this question, and will save its own reply")
         prior.content = {**prior.content, "status": "ready", "lease_until": None}
     else:
         if body.conversation_id:
@@ -1142,8 +1145,8 @@ class AnswerInProgress(HTTPException):
     """This same question is still being answered, so nothing may be saved as its answer."""
 
 
-async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
-    """One timing line per question, retries included, around the answer itself."""
+async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None, calls=()):
+    """One timing line per question, retries included, around the answer itself. ``calls``: signs an earlier try read."""
     from app.domains.baby.ask_safety import REQUEST_QUESTION, question_safety
 
     with ask_timing.question():
@@ -1151,12 +1154,13 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2, 
                  else question_safety(body.message))
         token = REQUEST_QUESTION.set(facts)
         try:
-            return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich, ref_retry=ref_retry)
+            return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich, ref_retry=ref_retry,
+                                      calls=calls)
         finally:
             REQUEST_QUESTION.reset(token)
 
 
-async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None):
+async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None, calls=()):
     # After sign-in and access, and before anything that could say no: the AI being off, a limit, a budget, consent.
     personal_space_id = access.personal_space_id if access.enabled else None  # Read first: a rollback below expires it.
     names = await child_names(db, access, user.id)
@@ -1164,16 +1168,15 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     urgent = await asyncio.to_thread(classify, body.message, names) if long else classify(body.message, names)
     # What this needs said whatever happens next, filled in by the question check and the answer: "call now" signs, and an
     # emergency's whole reply.
-    calls, emergency = [], []
+    calls, emergency = list(calls), []
     # "Call the doctor" shouldn't be all she gets, so the new Ask answers too. Whatever stops that, she still gets these words.
     if not urgent or (call_first(urgent) and body.ask_v2):
         try:
             return await _model_answer(body, user, db, generation, client, access, names, retries=retries, rich=rich,
                                        ref_retry=ref_retry, urgent=urgent, calls=calls, emergency=emergency)
-        except AnswerInProgress:
-            raise
-        except Exception:
-            if not (urgent or calls or emergency):
+        except Exception as failure:
+            # Another try is answering this, and says "call now" itself. An emergency's words are said now all the same.
+            if not (emergency or not isinstance(failure, AnswerInProgress) and (urgent or calls)):
                 raise
             await db.rollback()
             try:
@@ -1329,7 +1332,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
     )
     if count >= 500:
         raise HTTPException(422, "This conversation is full; start a new conversation")
-    if child_focus.reply and urgent:
+    if child_focus.reply and (urgent or calls):
         raise HTTPException(422, "Choose a child")  # "Call the doctor" comes before "Which child?".
     if child_focus.reply:
         # Clarification still belongs to a conversation. Check ownership, replay
@@ -1388,13 +1391,17 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
             if row.id in kept or (row.content or {}).get(CHILD_SCOPE_KEY) == scope_marker])
     # The care sent before any tool call is only what this question's own tools could read: "Her first smile?" gets
     # no feeds. The old path has no tools, so it keeps its care, less the logs no child was given in a family.
-    from app.domains.baby.ask_tools import permissions_for
+    from app.domains.baby.ask_tools import about_her_baby, permissions_for
 
     permissions = await asyncio.to_thread(permissions_for, body.message) if use_v2 and long else None
-    care = not use_v2 or bool(focus_day) or "logs" in (
-        permissions if permissions is not None else permissions_for(body.message)
-    )
-    pack = await context_pack(db, readable, generation, body, zone, focus=child_focus, care=care,
+    care = not use_v2 or bool(focus_day) or "logs" in (allowed := permissions if permissions is not None else permissions_for(body.message))
+    if not care and (child_focus.child_id or not child_focus.scoped):
+        # Only the names of the children this pack is about: "Why is Rowan so cranky?" is no reason to send Juniper's day.
+        about = child_focus.child_id if child_focus.scoped else body.child_id
+        about_names = names if not about else list(await db.scalars(
+            select(BabyChild.name).where(row_scope(BabyChild, readable, generation), BabyChild.id == about)))
+        care = "logs" in about_her_baby(body.message, about_names, allowed, opened=bool(body.record_id))
+    pack = await context_pack(db, readable, generation, body, zone, focus=child_focus, care=care, numbers=use_v2,
                               family=access.enabled, **({"tracked": tracked} if tracked is not None else {}))
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
     context, displays, requested_range = [], {}, None
@@ -1653,11 +1660,11 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
         except HTTPException:
             await db.rollback()
         if isinstance(failure, ContextChanged):
-            if retries:
+            if retries and not emergency:  # An emergency's reply goes out now, not after another try.
                 access = await access_for(db, user.id, client=client, space_id=personal_space_id,
                                           generation=generation, write=True)
                 return await answer_chat(original_body, user, db, generation, client, access, retries=retries - 1,
-                                         rich=rich, ref_retry=ref_retry)
+                                         rich=rich, ref_retry=ref_retry, calls=calls)
             raise HTTPException(409, "Your library changed while answering; please retry") from None
         if isinstance(failure, HTTPException):
             raise failure

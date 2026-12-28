@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const scope = vi.hoisted(() => ({ push: vi.fn(), open: vi.fn(async (_url: string) => undefined), fontScale: 1, params: {} as { question?: string; child?: string }, focused: false, sessionArgs: [] as unknown[],
+const scope = vi.hoisted(() => ({ age: false, chooseAge: vi.fn(async () => undefined), push: vi.fn(), open: vi.fn(async (_url: string) => undefined), fontScale: 1, params: {} as { question?: string; child?: string }, focused: false, sessionArgs: [] as unknown[],
   baby: { state: { bootstrap: { ai_available: false, children: [], profile: { ai_consent: false } } }, records: [], commit: vi.fn(async () => undefined), sync: vi.fn() },
   chat: { question: "", messages: [] as { role: string; content: string; help?: string; rich_message?: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "" },
 }));
@@ -19,7 +19,7 @@ vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSource
 vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
 vi.mock("../components/ask-working", () => ({ CopyAnswer: "CopyAnswer", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));
 vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
-vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "Ask can now do more", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
+vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "Ask can now do more", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false, needsSearchAgeChoice: () => scope.age, chooseSearchAge: scope.chooseAge }));
 vi.mock("@/lib/chat-citations", () => ({ citationExcerpt: () => "", readableCitations: (text: string) => text }));
 vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 vi.mock("@/lib/models", () => ({ kindName: {} }));
@@ -75,6 +75,35 @@ it("offers the new Ask in one line, and only Review acts", async () => {
   expect(onReview).not.toHaveBeenCalled();
   renderer!.root.findAll((n) => n.props.accessibilityLabel === "Review what Ask can do")[0].props.onPress();
   expect(onReview).toHaveBeenCalledTimes(1);
+});
+
+it("offers to include the baby's age in one line of its own", async () => {
+  const onReview = vi.fn();
+  await act(async () => { renderer = create(<AskUpdateNotice age onReview={onReview} />); });
+  expect(copy()).toEqual(["Ask can include your baby’s rough age when it searches health sites."]);
+  renderer!.root.findAll((n) => n.props.accessibilityLabel === "Review whether searches include your baby’s age")[0].props.onPress();
+  expect(onReview).toHaveBeenCalledTimes(1);
+});
+it.each([[undefined, 1], ["cant_answer", 0], ["baby_unwell", 0]])("in Ask, offers the baby's age unless the last answer points to help (%s)", async (help, shown) => {
+  const profile = scope.baby.state.bootstrap;
+  scope.age = true;
+  scope.baby.state.bootstrap = { ...profile, ai_available: true, profile: { ai_consent: true } };
+  scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "An answer.", help }];
+  try {
+    await act(async () => { renderer = create(<AskScreen />); });
+    const notices = renderer!.root.findAllByType(AskUpdateNotice);
+    expect(notices).toHaveLength(shown);
+    if (shown) {
+      // A second tap waits for the first answer to be saved.
+      let saved = () => {};
+      scope.chooseAge.mockImplementationOnce(() => new Promise<undefined>((resolve) => { saved = () => resolve(undefined); }));
+      await act(async () => { notices[0].props.onReview(); notices[0].props.onReview(); });
+      expect(scope.chooseAge).toHaveBeenCalledTimes(1);
+      await act(async () => saved());
+      await act(async () => notices[0].props.onReview());
+      expect(scope.chooseAge).toHaveBeenCalledTimes(2);
+    }
+  } finally { scope.age = false; scope.baby.state.bootstrap = profile; }
 });
 
 it("says where to go whenever Ask can't answer", async () => {

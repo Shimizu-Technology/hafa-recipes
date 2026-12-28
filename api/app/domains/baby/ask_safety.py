@@ -210,11 +210,15 @@ SAFETY_RULES = (
     "thoughts of harming themselves or the baby, poisoning for suspected poisoning or accidental overdose, or the baby/mixed tier above. "
     "For urgent_maternal, baby_unwell and maternal_baby_unwell the app puts its own words to call now above your message, so still "
     "write a full, useful answer: what it could be and what to do meanwhile. Every other value replaces your message. "
+    "Set safety for a sign she describes, or a serious one in the logs such as a fever or blood. A low count of feeds or diapers may only be "
+    "missing entries: leave safety null for it, and say in the message what's low, to check it against what she saw, and when to call. "
     + REDUCED_MOVEMENT_RULE + " " + GENERAL_MOVEMENT_RULE + " " + GENERAL_INFO_RULE + " "
     "Always write in English. "
     "Answer what she asked, first and directly, like a friend who knows babies well and has read her logs. If she asks whether "
     "something is enough, normal, too much or okay, say what you think: compare what she logged with the usual range for the baby's "
-    "age, give both, and say whether it looks on track, low or high. If she asks what something is or why, say what it most likely "
+    "age, give both, and say whether it looks on track, low or high. If she asks whether the baby is okay or whether to worry, open with "
+    "what her logs and weights show overall, such as 'Nothing in her logs looks worrying', or name the one thing that does, and only "
+    "then ask what she's noticing. For whether she makes enough milk, judge by the baby's weights and wet diapers. If she asks what something is or why, say what it most likely "
     "is and what else it could be. Word it as likely, not certain. Logs can miss things: if that could change the answer, say so in a few words "
     "and still answer. Never answer only with 'ask your doctor', never say you can't diagnose or can't say what's normal, and "
     "don't open with a disclaimer. For a health question, end with one short sentence on the signs that would mean calling her "
@@ -2863,36 +2867,38 @@ def answer_checks(question, answer, *, child_names=(), feeding_evidence=(), prep
     return message, added or kind, extra
 
 
-MILK_WORDS = re.compile(r"\b(?:bottles?|milk|formula|breast\w*|nurs\w*|feed\w*|fed|pump\w*|drank|drink\w*|ate|eat\w*)\b", re.I)
-GIVING = re.compile(r"\b(?:giv(?:e|es|ing)|gave|tak(?:e|es|ing)|us(?:e|es|ing)|try|administer\w*|apply|put|offer|start\w*)\b", re.I)
+GIVING = re.compile(r"\b(?:giv(?:e|es|ing)|gave|tak(?:e|es|ing)|us(?:e|es|ing)|(?:can|could|may|should) have|try|administer\w*|apply|put|offer|start\w*)\b", re.I)
 GIVING_CLAUSE = re.compile(rf"[,:;–—]|\b(?:so|then|and|but|because|if|when|while|since|or)\b|(?={GIVING.pattern})", re.I)
 MILK_NOUN = r"(?:bottles?|milk|breast\s?milk|formula|feeds?|feedings?|breasts?)\b"
-MILK_AMOUNT = re.compile(rf"{LIQUID_AMOUNT.pattern}\s+(?:of\s+)?(?:(?!to\b)[\w'-]+\s+)?{MILK_NOUN}", re.I)
+# An amount is milk's own only right beside its word: "60 mL of milk", "4 oz bottle", "she drank 3 oz", "her bottle is 4 oz".
+MILK_AMOUNT = re.compile(
+    rf"\b(?:bottles?|milk|formula|feeds?|feedings?|fed|pump\w*|drank|drink\w*|ate|eat\w*)(?:\s+(?:is|was|were|of|about|around|only|just|up|to|another|her|a|size|each))*\s+{LIQUID_AMOUNT.pattern}"
+    rf"|{LIQUID_AMOUNT.pattern}\s+(?:(?:of|a|per|each|every|her|his|breast|pumped|expressed|formula)\s+)*{MILK_NOUN}", re.I,
+)
 GIVE_MILK = re.compile(rf"{GIVING.pattern}\s+(?:(?!it\b|to\b)[\w'-]+\s+){{0,6}}{MILK_NOUN}", re.I)
 AROUND_A_FEED = re.compile(
-    r"\b(?:before|after|with|at|between|in|into)\s+(?:(?:a|the|her|his|their|each|every)\s+)?(?:bottles?|feeds?|feedings?|naps?|sleep)\b", re.I,
+    r"\b(?:before|after|with|at|between|in|into)\s+(?:(?:a|the|her|his|their|each|every)\s+)?(?:bottles?|milk|formula|feeds?|feedings?|naps?|sleep)\b", re.I,
 )
 
 
 def about_medicine(text):
-    """Whether an answer no model could check might give a dose. It's read widely: "give 1 mL four times a day" names nothing."""
+    """Whether an answer no model could check might give a dose. It's read widely: "give 1 mL four times a day" names nothing.
+
+    Only used while the harm check is down, so a plain feeding answer held by mistake costs less than a dose let through.
+    """
     words = normalized(text)
     return bool(
         any(pattern.search(words) for pattern in (BOUNDARY_MEDICINE, FORMULA_OTHER_PRODUCT, DOSE_AMOUNT))
         or re.search(r"\bdos(?:e[sd]?|ages?|ing)\b", words, re.I)
-        # Milk has amounts and diapers have times too, but only their own sentence says so, and "after feeds" doesn't.
+        # Every liquid amount has to be milk's own, and every "times a day" something other than a medicine's.
         or any(
-            LIQUID_AMOUNT.search(sentence) and not MILK_WORDS.search(sentence)
+            LIQUID_AMOUNT.search(MILK_AMOUNT.sub(" ", sentence))
             or FREQUENCY.search(sentence) and not CARE_NOT_MEDICINE.search(sentence)
-            or any(gives_unnamed(clause) for clause in GIVING_CLAUSE.split(sentence) if GIVING.match(clause))
+            or any(FREQUENCY.search(clause) and not GIVE_MILK.match(clause)
+                   for clause in GIVING_CLAUSE.split(sentence) if GIVING.match(clause))
             for sentence in sentences(AROUND_A_FEED.sub(" ", words))
         )
     )
-
-
-def gives_unnamed(clause):
-    """Whether "give ..." has an amount or a time that isn't milk's own, as in "give 1 mL to help her drink"."""
-    return bool(LIQUID_AMOUNT.search(MILK_AMOUNT.sub(" ", clause)) or FREQUENCY.search(clause) and not GIVE_MILK.match(clause))
 
 
 def answer_extras(facts, message):
