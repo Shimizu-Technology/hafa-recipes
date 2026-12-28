@@ -179,6 +179,15 @@ it("puts Open Help under the reply when Ask just couldn't answer right now", asy
   expect(help.map((button) => button.props.secondary)).toEqual([true]);
 });
 
+it.each([["", [true]], ["No connection", [undefined, undefined, true]]])("at large text, pins Help under an answer that only couldn't tell just for a failure (%s)", async (error, strengths) => {
+  scope.fontScale = 1.5; scope.chat.error = error;
+  scope.chat.messages = [{ role: "user", content: "Q" },
+    { role: "assistant", content: "Ask can't answer this right now.\n\nIf this might be urgent, open Help or call 911.", help: "cant_answer" }];
+  await act(async () => { renderer = create(<AskScreen />); });
+  const help = renderer!.root.findAll((n) => (n.type as unknown) === "Button" && n.props.title === "Open Help");
+  expect(help.map((button) => button.props.secondary).sort()).toEqual([...strengths].sort());
+});
+
 it("says what Ask is for only until she has asked something", async () => {
   const subtitle = () => renderer!.root.findAll((n) => (n.type as unknown) === "Screen")[0].props.subtitle;
   await act(async () => { renderer = create(<AskScreen />); });

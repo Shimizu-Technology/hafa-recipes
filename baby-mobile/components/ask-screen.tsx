@@ -248,6 +248,8 @@ function AskChat({ back }: { back: boolean }) {
     // New chat and History stay in the header from every state. Neither can interrupt an answer on its way.
     locked = chat.resolving || busy || dictating,
     large = fontScale >= 1.5,
+    // An answer that only couldn't tell has its own quiet Open Help, so it isn't pinned a second time.
+    pinsHelp = needsHelp && large && (!!error || !latestAnswer || !onlyCantTell(latestAnswer)),
     historyTitle = showHistory ? "Done" : "History",
     // History can't open over a held recording, but Done always closes it: a kept one can be offered while it's open.
     historyLocked = chat.resolving || (dictating && !showHistory),
@@ -279,12 +281,12 @@ function AskChat({ back }: { back: boolean }) {
         : showHistory || messages.length || turn ? undefined : "Find what you saved and make sense of your notes."}
       followEnd={!showHistory && (messages.length > 0 || !!turn || (busy && !chat.resolving)) && !held}
       footer={<View style={{ gap: 10 }}>
-        {needsHelp && large && <>
+        {pinsHelp && <>
           {latestAnswer?.help === "baby_unwell" && latestAnswer.content.startsWith("Call 911 now.") && <Button title="Call 911 now" onPress={() => void Linking.openURL("tel:911").catch(() => toast("Call 911 from your phone."))} />}
           <Button title="Open Help" onPress={() => router.push("/help")} />
         </>}
-        {!available && !urgentReply && !(needsHelp && large) && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
-        {available && !urgentReply && !(needsHelp && large) && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
+        {!available && !urgentReply && !pinsHelp && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
+        {available && !urgentReply && !pinsHelp && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
         {available && !needsHelp && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={reviewAge} />}
         {/* Capped at 1.5× so, at the largest text sizes, the switch stays one short row above the question box. */}
         {!!home && !showHistory && <View style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap disabled={dictating} maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
