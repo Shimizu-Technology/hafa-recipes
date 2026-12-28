@@ -389,3 +389,9 @@ The reviewed lockfile SHA-256 is `805e3af41126bea5c4a12065f3c48aed85fdfb19a04c17
 Baby video playback uses Expo Video and needs a new native build. Expo Video adds no transitive dependencies, and the audit finding set matches the previous lock. The native bundle check verifies the SVG CSS path stays out of the app. The existing exceptions expire on January 15, 2027.
 
 The reviewed lockfile SHA-256 is `a7a55fca2d2a66333aea2654e787c13a0a849319fe61bf565c8426cae5ec72bf`.
+
+## node-forge 1.5.0 (2026-12-29)
+
+Three new advisories cover node-forge before 1.5.0. It arrives through the Expo CLI and Expo's code-signing tools, which run on the build machine. The lock moves from 1.4.4 to 1.5.0 and no exception is added. The package has no install script; the `hasInstallScript` line npm added to the lock describes this app's own `postinstall`. The existing exceptions expire on January 15, 2027.
+
+The reviewed lockfile SHA-256 is `2ae407b66fd3e4dde304aaef99287442b76801a6ea99a2cba34fde5c3a897eb4`.
