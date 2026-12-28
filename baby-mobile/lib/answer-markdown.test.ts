@@ -27,6 +27,12 @@ it("sets a sub-point in under its step without splitting the steps, and drops a 
     { kind: "paragraph", text: "One quiet day is fine." }, { kind: "paragraph", text: "> 100.4 is a fever" },
   ]);
 });
+it("keeps a comparison's sign, and a list that all starts further in at one level", () => {
+  expect(answerMarkdown(">= 100.4°F is a fever\n\n> .5 oz")).toEqual([{ kind: "paragraph", text: ">= 100.4°F is a fever" }, { kind: "paragraph", text: "> .5 oz" }]);
+  expect(answerMarkdown("  - One\n  - Two\n    - In")).toEqual([
+    { kind: "list", items: [{ marker: "•", text: "One" }, { marker: "•", text: "Two" }, { marker: "•", text: "In", inset: true }] },
+  ]);
+});
 it("reads a heading's own # and never stalls on a long run of marks", () => {
   expect(answerMarkdown("## C# ##\n## Vitamin D#")).toEqual([{ kind: "heading", text: "C#" }, { kind: "heading", text: "Vitamin D#" }]);
   const started = performance.now();
