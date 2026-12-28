@@ -1640,7 +1640,7 @@ HEDGED = ("Yesterday, March 3, Juniper had 8 formula bottles totaling 215 mL. Th
 
 
 @pytest.mark.parametrize(("question", "failed", "notice"), [
-    (YESTERDAY_ASKED, True, "I couldn't search trusted sources just now, so this comes from your entries."),
+    (YESTERDAY_ASKED, True, "I couldn't search trusted sources just now, so this is general information and what you've logged."),
     ("How was her day yesterday? Any toys she liked?", False,
      "Ask only searches trusted health sources for now, so it can't look up products or books."),
 ])

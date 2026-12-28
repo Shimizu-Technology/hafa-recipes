@@ -96,28 +96,34 @@ class WorldTools:
         return base + " " + TOOL_GUIDE + TOOL_RULES + SAFETY_RULES
 
     def request_fields(self, may_use_tools: bool) -> dict[str, Any]:
-        from app.domains.baby.ask_tools import (
-            first_tools,
-            permissions_for,
-            tool_fields,
-            written_reads,
-        )
+        from app.domains.baby.ask_tools import first_tools, tool_fields
 
-        permissions = permissions_for(self.question)
-        permissions |= written_reads(self.question, self.child_names, permissions)
+        permissions = self.permissions()
         if self.forced_tools is None:
             self.forced_tools = first_tools(self.question, permissions)
         return tool_fields(may_use_tools, self.forced_tools, permissions)
 
+    def permissions(self):
+        """What this question may read, worked out as AskTools does."""
+        from app.domains.baby.ask_tools import (
+            about_her_baby,
+            general_reads,
+            permissions_for,
+            written_reads,
+        )
+
+        permissions = permissions_for(self.question)
+        permissions |= general_reads(self.question, self.child_names, permissions)
+        permissions |= about_her_baby(self.question, self.child_names, permissions)
+        return permissions | written_reads(self.question, self.child_names, permissions)
+
     async def read_named_today(self, summary_day):
         """As AskTools does: today named from context_pack alone is read as day_log reads it, for the lines only, and
         only where day_log could run: a question that may read her logs, with one child to read."""
-        from app.domains.baby.ask_tools import permissions_for
-
         day = self.actor["days"].get(summary_day)
         if not day or summary_day != self.today or any(read["date"] == summary_day for read in getattr(self, "days", ())):
             return
-        if "logs" in permissions_for(self.question) and len(self.actor.get("children", ())) == 1:
+        if "logs" in self.permissions() and len(self.actor.get("children", ())) == 1:
             self._remember(day.get("child_id"), summary_day, day.get("totals"), [], day.get("latest"))
 
     def _remember(self, child_id, day, totals, sleeping, latest=None):

@@ -458,6 +458,12 @@ async def test_a_reworded_answer_that_reads_an_emergency_gets_the_emergency_word
 @pytest.mark.parametrize(("question", "reads"), [
     ("Is she okay?", True), ("Why is she so gassy?", True), ("Should she have more milk?", True), ("Is Juniper gaining enough weight?", True),
     ("Is this normal for my baby?", True), ("Is my newborn okay?", True), ("Has her cord fallen off?", True), ("Is she tall enough?", True),
+    ("Am I making enough milk?", True), ("Is my supply low?", True), ("Should I be worried about anything?", True), ("Is there anything to worry about?", True),
+    ("How can I make more milk?", False), ("Should I worry about SIDS?", False), ("Am I drinking enough milk?", False),
+    ("I don't think I'm making enough milk", True), ("Rowan has a rash. Should I be worried about anything?", False), ("Is there anything to worry about with Rowan?", False),
+    ("Am I making enough milk for Rowan?", False), ("How do I make enough milk?", False), ("Do I have low milk supply?", True), ("Am I making enough breastmilk?", True),
+    ("I think my supply is drying up", True), ("Should I be worried at all?", True), ("Should I be worried about anything today?", True),
+    ("Is there anything concerning?", True), ("Is there anything to worry about with SIDS?", False), ("I have a mild headache, should I be worried?", False),
     ("How tall is she now?", False), ("What was her head measurement?", False), ("What do the notes say about her?", False),
     ("What is tummy time?", False), ("When are her shots due?", False), ("Her first smile?", False), ("What books did I save for her?", False),
     ("What does that video say about her sleep?", False), ("What did I write in my journal about her?", False),
@@ -514,3 +520,9 @@ def test_the_prompts_ask_for_answers():
     for kept in ("never work one out from weight or age", "never tell her it can wait", ask_safety.REDUCED_MOVEMENT_RULE):
         assert kept in rules
     assert CHECK_FAILED not in rules
+
+
+def test_a_made_up_tag_for_what_she_logged_never_shows():
+    assert ask_v2.ENTRY_TAG.sub("", "Up from 3.41 kg. [Growth entry] Good [S1]. [open](notes)\nFine. [Log]") == "Up from 3.41 kg. Good [S1]. [open](notes)\nFine."
+    for kept in ("No [wet diaper records] were found.", "I checked. [No wet diaper records] Call.", "Good. [note](https://a.example)", "Her [growth entry] says 4 kg."):
+        assert ask_v2.ENTRY_TAG.sub("", kept) == kept

@@ -312,6 +312,16 @@ def general_reads(question, child_names, permissions):
     return reads
 
 
+# "How much did the doctor say ...?", "The doctor said something, what was it?": what a clinician told her is in a note. Only a
+# question about what was said, never one that mentions it on the way: "My doctor recommended lecithin, is there evidence?".
+CLINICIAN = (r"(?:(?:dr\.?|doctor)\s+[\w'-]+|(?:the|her|his|our|my|their) (?:doctor|pa?ediatrician|ped|midwife|nurse|ob(?:[-/ ]?gyn)?|lactation consultant))")
+SAID = r"(?:say|said|tell|told|recommend(?:ed)?|suggest(?:ed)?|advised?|prescribed?|mention(?:ed)?)"
+DOCTOR_SAID = re.compile(
+    rf"\b(?:did|what) {CLINICIAN}\b[^.?!\n]{{0,20}}\b{SAID}\b|\b(?:what|which)\b[^.?!\n]{{0,20}}\b{SAID} by {CLINICIAN}\b"
+    rf"|\b{CLINICIAN}\b[^.?!\n]{{0,20}}\b{SAID}\b[^?\n]{{0,60}}\bwhat (?:was (?:it|that)|did (?:she|he|they) say)\b", re.I,
+)
+
+
 def written_reads(question, child_names, permissions, *, opened=False):
     """Whether, when or how something happened to her family may be in what she wrote down: the journal, and log notes.
 
@@ -320,17 +330,35 @@ def written_reads(question, child_names, permissions, *, opened=False):
     an entry ``opened``, "Did she say when it happens?" is about that entry, so only the baby's name reaches further.
     """
     text = (question or "").replace("\u2019", "'")
-    if not HAPPENED.search(text[:400]) or any(words.search(text) for words in (SAVED_CONTENT, SAVED_WORDS, GENERAL_ADVICE)):
+    if not (HAPPENED.search(text[:400]) or DOCTOR_SAID.search(text)) or any(words.search(text) for words in (SAVED_CONTENT, SAVED_WORDS, GENERAL_ADVICE)):
         return set()
     names = [part for name in child_names for part in name.split() if len(part) > 1]
     if not any(re.search(rf"\b{re.escape(name)}\b", text, re.I) for name in names) and (
-            opened or not (ABOUT_BABY.search(text) or ABOUT_US.search(text))):
+            opened or not (ABOUT_BABY.search(text) or ABOUT_US.search(text) or DOCTOR_SAID.search(text))):
         return set()
     # Naming the journal means the journal, as it always has.
     return {"journal"} if "logs" in permissions or NOT_LOG_NOTES.search(text) else {"journal", "log_notes"}
 
 
 JUDGED = re.compile(r"\b(?:enough|normal|okay|ok|fine|good|well|healthy|gain\w*|losing|on track|small|big|worr\w*|too|should|why)\b", re.I)
+
+
+# Two questions about the open baby that name nobody. The whole question has to be one of these: beside any other words,
+# such as another child's rash, they could be about someone else. Not "How can I make more milk?", which asks for advice.
+ABOUT_THE_OPEN_BABY = re.compile(
+    r"\W*(?:(?:hi|hey|ok(?:ay)?|so|and|but|also|wait|please)\W+){0,3}(?:"
+    # Her milk supply, which the baby's weight and diapers show.
+    r"(?:am i|do i|i'm not|i am not|i don't(?: think| feel like)?(?: i'm| i am| i)?|how do i know (?:if|that) (?:i'm|i am|i))"
+    r"(?: (?:even|really|still))?(?: (?:making|producing|pumping|giving|have|having|make|produce|pump))? enough (?:breast ?)?milk"
+    r"(?: for (?:her|him|my baby|the baby))?"
+    r"|do i have (?:a )?low (?:breast ?)?(?:milk )?supply|(?:i think )?my (?:breast ?)?(?:milk )?supply is (?:low|dropping|drying up)"
+    r"|is my (?:breast ?)?(?:milk(?: supply)?|supply)(?: (?:too|really|getting|still))? (?:enough|low|okay|ok|good|fine|normal|dropping|drying up)"
+    # Anything at all to worry about.
+    r"|(?:is there )?anything (?:i should|i need to|to) (?:be )?(?:worry|worried|concerned)(?: about)?"
+    r"|(?:is there )?anything (?:concerning|worrying)"
+    r"|(?:should i|do i need to) (?:be )?(?:worry|worried|concerned)(?: about (?:anything|something)| at all)?"
+    r")(?: right now| today)?\W*", re.I,
+)
 
 
 def about_her_baby(question, child_names, permissions, *, opened=False):
@@ -346,14 +374,19 @@ def about_her_baby(question, child_names, permissions, *, opened=False):
         return set()
     names = [part for name in child_names for part in name.split() if len(part) > 1]
     # Not "a baby": a child saved as "Baby" isn't every baby.
-    if any(re.search(rf"(?<!\ba ){re.escape(name)}\b", text, re.I) for name in names) or (not opened and ABOUT_BABY.search(text)):
+    if any(re.search(rf"(?<!\ba ){re.escape(name)}\b", text, re.I) for name in names) or (not opened and (ABOUT_BABY.search(text) or ABOUT_THE_OPEN_BABY.fullmatch(text))):
         return {"logs", "growth"}
     return set()
 
 
 def look_first(question, permissions):
-    """The journal, before anything else, when she asks whether something happened that no other tool is named for."""
+    """The journal, before anything else, when she asks whether something happened that no other tool is named for.
+
+    Or what her doctor said: that's in what she wrote down, whatever it was about.
+    """
     text = (question or "").replace("\u2019", "'")
+    if "journal" in permissions and "birth_day" not in permissions and DOCTOR_SAID.search(text):
+        return True
     named = (LOG_QUESTION, MILESTONE_QUESTION, DAY_QUESTION, *RECORD_TOPICS.values())
     return ("journal" in permissions and "birth_day" not in permissions and bool(HAPPENED.search(text[:400]))
             and not any(pattern.search(text) for pattern in named))
