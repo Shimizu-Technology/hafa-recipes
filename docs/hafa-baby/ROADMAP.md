@@ -1933,3 +1933,18 @@ Final safety, disclosure, and release-gate audit on `main` (`7f473860`, includin
     inside the approved **$3.00** hard cap.
   - Waiting on the lead and Leon's API key decision before running. No production
     flags were changed; `BABY_ASK_V2_ENABLED` stays off in production.
+
+### December 29: Ask answers directly (private family)
+
+Leon's decision: Ask should feel like talking to a capable assistant, not a checked form. For the private family
+audience, `ask_direct.py` replaces the checked path:
+
+- One stronger model (`BABY_ASK_DIRECT_MODEL`, default `gpt-6.1-terra`) answers with every read available on every
+  question. Which reads to use is the model's choice, no longer matched from the question's wording.
+- No question check, answer check, rewrite or fixed refusal. An unknown reference or record ID is dropped, not the answer.
+- Still in place: server-side access on every read, consent, the budget, the search promise in the consent text (a
+  search is made only from her question), and the instant reply to a plainly worded emergency. If an answer to a sign
+  that needs a call can't come in time, the app's own "call now" words are sent instead.
+- `BABY_ASK_DIRECT_ENABLED=false` goes back to the checked path, with no other change.
+- Public and paid audiences never get it. **Before any public release, a clinician must review this path** or the checked one.
+- Once it has settled, remove the checked path, its patterns and their tests.

@@ -301,6 +301,10 @@ class Settings(BaseSettings):
     # Stable application user IDs, never Clerk subjects. Empty denies private-family AI.
     baby_health_private_users: str = ""
     baby_who_chart_permission: str = ""
+    # On: one capable model answers with every read, and no check rewrites it (ask_direct). Off: the checked path.
+    baby_ask_direct_enabled: bool = True
+    baby_ask_direct_model: str = "gpt-6.1-terra"
+    baby_ask_direct_reasoning_effort: str = "medium"
     baby_ask_model: str = "gpt-6-luna"
     baby_ask_reasoning_effort: str = "low"
     baby_ask_research_model: str = ""

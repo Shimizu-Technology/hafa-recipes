@@ -37,6 +37,13 @@ def ask_v2_on(actor=None):
     return ask_v2_flag_on() and health_release_allowed(actor)
 
 
+def ask_direct_on(actor=None):
+    """The unchecked answer path is for the private family only: public or paid use needs its own clinical review."""
+    settings = get_settings()
+    return (bool(getattr(settings, "baby_ask_direct_enabled", False)) and ask_v2_on(actor)
+            and getattr(settings, "baby_health_release_audience", "public") == "private_family")
+
+
 def ask_v2_consented(profile):
     return bool(profile.get("ai_consent")) and profile.get("ai_consent_version") == ASK_CONSENT_VERSION
 
