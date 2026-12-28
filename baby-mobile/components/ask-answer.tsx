@@ -1,4 +1,5 @@
 import { Linking, Text, View, useWindowDimensions } from "react-native";
+import { answerMarkdown, answerRuns } from "../lib/answer-markdown";
 import { answerParts, openableSources } from "@/lib/ask-sources";
 import type { WebSource } from "@/lib/models";
 import { Copy, Grouped, Icon, Row, fonts, useColors, useToast, type IconName } from "./ui";
@@ -101,7 +102,7 @@ function dayRuns(lines: string[]) {
 }
 
 /** The answer's words. Web references inside them open their page. */
-export function AnswerText({ text, richText, sources }: { text: string; richText?: string; sources?: WebSource[] }) {
+export function AnswerText({ text, richText, markdown, sources }: { text: string; richText?: string; markdown?: string; sources?: WebSource[] }) {
   const c = useColors(), open = useOpenLink();
   const links = (line: string, allowBareLinks = true) => answerParts(line, sources, { allowBareLinks }).map((part, index) => part.url
     ? <Text key={index} accessibilityRole="link" onPress={() => open(part.url!)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>{part.text}</Text>
@@ -110,6 +111,24 @@ export function AnswerText({ text, richText, sources }: { text: string; richText
     const matched = label.exec(line);
     return matched ? <><Text style={{ fontFamily: fonts.semibold }}>{matched[1]}</Text>{links(`: ${line.slice(matched[0].length)}`, false)}</> : links(line, false);
   };
+  const written = markdown ? answerMarkdown(markdown) : [];
+  if (written.length) {
+    const words = (line: string) => answerRuns(line).map((run, index) => run.bold
+      ? <Text key={index} style={{ fontFamily: fonts.semibold }}>{links(run.text, false)}</Text>
+      : <Text key={index}>{links(run.text, false)}</Text>);
+    return <View style={{ gap: 12 }}>
+      {written.map((block, index) => block.kind === "heading"
+        ? <View key={index} accessible accessibilityRole="header" style={{ paddingTop: index ? 6 : 0 }}><Copy kind="label">{words(block.text)}</Copy></View>
+        : block.kind === "paragraph" ? <Copy key={index}>{words(block.text)}</Copy>
+          : <View key={index} style={{ gap: 8 }}>
+            {block.items.map(({ marker, text: item }, row) => <View key={row} style={{ flexDirection: "row", gap: 10, paddingStart: 4 }}>
+              {/* A step's number is read out; a dot isn't. */}
+              {marker === "•" ? <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><Copy>{marker}</Copy></View> : <Copy numeric>{marker}</Copy>}
+              <View style={{ flex: 1 }}><Copy>{words(item)}</Copy></View>
+            </View>)}
+          </View>)}
+    </View>;
+  }
   const blocks = richText ? answerBlocks(richText, sources) : null;
   if (!blocks?.length) return <Copy>{links(text)}</Copy>;
   const bulletList = (lines: string[], key: number | string) => <View key={key} style={{ gap: 4 }}>

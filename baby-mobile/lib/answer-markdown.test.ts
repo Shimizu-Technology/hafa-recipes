@@ -1,0 +1,27 @@
+import { expect, it } from "vitest";
+import { answerMarkdown, answerRuns } from "./answer-markdown";
+
+it("reads an answer's headings, paragraphs, bullets and steps in order", () => {
+  expect(answerMarkdown("**Probably yes.** She’s gaining.\n\n## Feeds\n- 8 feeds\n- 6 wet diapers\n\n1. Burp her\n2. Hold her up\n\nCall if it’s green.")).toEqual([
+    { kind: "paragraph", text: "**Probably yes.** She’s gaining." },
+    { kind: "heading", text: "Feeds" },
+    { kind: "list", items: [{ marker: "•", text: "8 feeds" }, { marker: "•", text: "6 wet diapers" }] },
+    { kind: "list", items: [{ marker: "1.", text: "Burp her" }, { marker: "2.", text: "Hold her up" }] },
+    { kind: "paragraph", text: "Call if it’s green." },
+  ]);
+});
+it("keeps one list together across blank lines, and a wrapped line with its item", () => {
+  expect(answerMarkdown("- One\n\n- Two\n  carries on\n\nAfter")).toEqual([
+    { kind: "list", items: [{ marker: "•", text: "One" }, { marker: "•", text: "Two carries on" }] }, { kind: "paragraph", text: "After" },
+  ]);
+});
+it("shows what it doesn't know as words, and drops only rules and fences", () => {
+  expect(answerMarkdown("| a | b |\n---\n-5 to 3\n3.5 oz is fine")).toEqual([
+    { kind: "paragraph", text: "| a | b |" }, { kind: "paragraph", text: "-5 to 3\n3.5 oz is fine" },
+  ]);
+  expect(answerMarkdown(" \n\n")).toEqual([]);
+});
+it("finds the bold words and leaves no mark showing", () => {
+  expect(answerRuns("She’s **3.98 kg** now")).toEqual([{ text: "She’s ", bold: false }, { text: "3.98 kg", bold: true }, { text: " now", bold: false }]);
+  expect(answerRuns("**Open and *soft* `code` 2 * 3 * 4")).toEqual([{ text: "Open and soft code 2 * 3 * 4", bold: false }]);
+});

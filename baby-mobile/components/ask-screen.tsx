@@ -280,7 +280,7 @@ function AskChat({ back }: { back: boolean }) {
       title={focused ? "Ask about this" : "Ask"}
       subtitle={focusedDay ? friendlyDate(focusedDay) : focused ? chat.focusedTitle ?? "Your selected saved entry"
         // What Ask is for is said until she has asked something; then the chat starts at the top.
-        : showHistory || messages.length || turn ? undefined : "Find what you saved and make sense of your notes."}
+        : showHistory || messages.length || turn ? undefined : "Ask anything. It can read what you’ve logged."}
       followEnd={!showHistory && (messages.length > 0 || !!turn || (busy && !chat.resolving)) && !held}
       footer={<View style={{ gap: 10 }}>
         {pinsHelp && <>
@@ -305,7 +305,7 @@ function AskChat({ back }: { back: boolean }) {
             accessibilityLabel={focused ? `Ask about ${focusName}` : "Your question"}
             value={turn ? "" : question}
             onChangeText={chat.setQuestion}
-            placeholder={available ? fontScale >= 2.5 ? "Ask" : fontScale >= 1.5 ? "Question" : focused ? `Ask about ${focusName}…` : "Ask about your saved entries…"
+            placeholder={available ? fontScale >= 2.5 ? "Ask" : fontScale >= 1.5 ? "Question" : focused ? `Ask about ${focusName}…` : "Ask anything…"
               : unavailablePlaceholder(fontScale)}
             placeholderTextColor={c.muted}
             selectionColor={c.accentText}
@@ -383,7 +383,7 @@ function AskChat({ back }: { back: boolean }) {
           <View key={m.id ?? index} style={{ gap: 12 }}>
             {!!m.help && !onlyCantTell(m) && <Button title="Open Help" onPress={() => router.push("/help")} />}
             <AnswerText text={readableCitations(m.content, m.citations)} sources={m.sources}
-              richText={m.rich_message && readableCitations(m.rich_message, m.citations)} />
+              richText={m.rich_message && readableCitations(m.rich_message, m.citations)} markdown={m.markdown} />
             {onlyCantTell(m) && <Button secondary title="Open Help" onPress={() => router.push("/help")} />}
             {/* Open or shut for this answer in this chat only: another chat's answer in the same place starts shut. */}
             {!!m.citations?.length && <FromYourEntries key={`${thisChat}:${m.id ?? index}`} citations={m.citations} onToggle={() => setHeld(true)}

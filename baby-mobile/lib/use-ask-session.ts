@@ -393,7 +393,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
       // No id back (an urgent reply the server couldn't keep, or Ask not available to her right now): she stays in the
       // chat she was in, so her next question doesn't quietly start a new one.
       activate(snapshot.context, result.conversation_id ?? snapshot.conversation, [...snapshot.messages, { role: "user", content: text },
-        { role: "assistant", content: result.message, rich_message: result.rich_message, citations: result.citations,
+        { role: "assistant", content: result.message, rich_message: result.rich_message, markdown: result.markdown, citations: result.citations,
           proposal: result.proposal, sources: result.sources, help: result.help }], snapshot.focusedTitle);
     } catch (failure) { fail(operation, failure); }
   }

@@ -52,6 +52,15 @@ it("numbers references by the sources shown and drops any it can't link", () => 
   expect(answerParts("No links here")).toEqual([{ text: "No links here" }]);
 });
 
+it("draws a Markdown answer over its older forms, with its sources still tappable", async () => {
+  await mount(<AnswerText text="plain" richText="- rich" markdown={"## Sleep\n\n**On her back** [S1] [S7]\n\n1. Flat"} sources={[cdc]} />);
+  const words = (node: { children: unknown[] }): string => node.children.map((child) => typeof child === "string" ? child : words(child as { children: unknown[] })).join("");
+  expect(renderer!.root.findAll((n) => (n.type as unknown) === "Copy").map((n) => words(n as never))).toEqual(["Sleep", "On her back [1] ", "1.", "Flat"]);
+  const [link] = renderer!.root.findAll((n) => (n.type as unknown) === "Text" && n.props.accessibilityRole === "link");
+  await act(async () => link.props.onPress());
+  expect(scope.opened).toEqual([cdc.url]);
+});
+
 it("uses the new Ask only once this version is accepted", () => {
   const bootstrap = (version: number | null, acknowledged?: number, consent = true) => ({ generation: 1, children: [], ai_available: true, ask_consent_version: version,
     profile: { display_name: "", timezone: "UTC", ai_consent: consent, ai_consent_version: acknowledged } });
