@@ -789,8 +789,8 @@ class NotOffered(ValueError):
     """Refused on every path: the old one drops the suggestion and keeps its answer, too."""
 
 
-def reviewed_proposal(raw, *, events=False):
-    """Ask suggests a journal note, a doctor question or a one-off event, and nothing it writes skips the checks."""
+def reviewed_proposal(raw, *, events=False, as_written=False):
+    """Ask suggests a journal note, a doctor question or a one-off event. ``as_written``: she reviews its words herself, unchecked."""
     if raw is None:
         return None
     if isinstance(raw, dict) and raw.get("kind") == "routine":
@@ -806,7 +806,7 @@ def reviewed_proposal(raw, *, events=False):
     if is_event and (proposal.data.get("recurrence") or proposal.data.get("exceptions")):
         raise ValueError("A suggested event is one date; she can make it repeat while reviewing")
     written = {key: value for key, value in proposal.data.items() if key not in NOT_WRITTEN_TEXT}
-    if unsafe_suggestion(proposal.kind, proposal.title, proposal.body, *strings_in(written)):
+    if not as_written and unsafe_suggestion(proposal.kind, proposal.title, proposal.body, *strings_in(written)):
         raise NotOffered("This suggestion doesn't pass the medical checks")
     if proposal.data.get("attachment_ids"):
         raise ValueError("AI cannot attach private files")
@@ -831,10 +831,10 @@ def legacy_proposal(raw):
         return None
 
 
-def offered_proposal(raw):
+def offered_proposal(raw, *, as_written=False):
     """A suggestion the rules refuse is just left out. The answer itself is still worth having."""
     try:
-        return reviewed_proposal(raw, events=True)
+        return reviewed_proposal(raw, events=True, as_written=as_written)
     except (ValueError, TypeError, KeyError):
         return None
 
@@ -1601,7 +1601,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
             # Every one was checked above; a long list is only cut for showing.
             for identifier in list(dict.fromkeys(result.citation_ids))[:MAX_CITATIONS]
         ]
-        proposal = offered_proposal(result.proposal) if use_v2 else legacy_proposal(result.proposal)
+        proposal = offered_proposal(result.proposal, as_written=direct) if use_v2 else legacy_proposal(result.proposal)
         payload = {
             "message": clean_assistant_message(result.message) if use_v2 else settled_links(result.message, ()),
             "citations": citations,

@@ -142,6 +142,23 @@ def test_an_event_takes_the_parents_time_zone_and_one_the_form_would_refuse_says
     assert shown["proposal"] is None and shown["message"].endswith(NOT_SUGGESTED) and shown["markdown"].endswith(NOT_SUGGESTED)
 
 
+@pytest.mark.parametrize("words", ["Should Juniper take vitamin D?", "Is 2.5 mL of Tylenol right at 9 lb?"])
+def test_a_question_for_the_doctor_is_offered_whatever_it_is_about(words):
+    question = {"kind": "question", "title": words, "body": words, "occurred_at": "2027-01-08T10:00:00+10:00",
+                "data": {"timezone": "Pacific/Guam", "all_day": False, "end": None, "category": "doctor", "location": None}}
+    shown = published(DirectAnswer(message="Ready to review.", proposal=question), world())
+    assert (shown["proposal"]["title"], shown["message"]) == (words, "Ready to review.")
+
+
+@needs_db
+async def test_the_question_it_wrote_reaches_the_app(baby_api, direct):  # noqa: F811
+    await enable(baby_api)
+    question = {"kind": "question", "title": "Vitamin D", "body": "Should she take 400 IU of vitamin D a day?", "occurred_at": None,
+                "data": dict.fromkeys(("timezone", "all_day", "end", "category", "location"))}
+    direct.replies = [reply("Here it is to review.", proposal=question)]
+    assert (await ask(baby_api, "Add a question about vitamin D")).json()["proposal"]["body"] == question["body"]
+
+
 def test_a_chat_about_one_saved_post_is_offered_only_that_post():
     tools = AskTools(user_id="a", client=None, personal_space_id=None, family=False, generation=1, zone=GUAM, tracked={},
                      focus=Focus(None, True, source_id=uuid4()), permissions=EVERY_READ, every_read=True)

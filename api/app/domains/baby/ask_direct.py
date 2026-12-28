@@ -143,9 +143,12 @@ def suggested(proposal, zone):
     from app.domains.baby.chat import offered_proposal
 
     proposal = without_nulls(proposal)
-    if proposal and proposal.get("kind") == "event" and zone:
-        proposal["data"] = {**(proposal.get("data") or {}), "timezone": str(zone)}
-    return offered_proposal(proposal)
+    if proposal and proposal.get("kind") == "event":
+        if zone:
+            proposal["data"] = {**(proposal.get("data") or {}), "timezone": str(zone)}
+    elif proposal:  # Only an event has a time and those fields; the model sometimes fills them in anyway.
+        proposal = {key: proposal[key] for key in ("kind", "title", "body") if key in proposal}
+    return offered_proposal(proposal, as_written=True)
 
 
 def published(answer, tools, *, rich=False):
