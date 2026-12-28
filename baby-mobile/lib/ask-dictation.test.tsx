@@ -23,7 +23,7 @@ vi.mock("@/lib/context", () => ({ useBaby: () => scope.baby }));
 vi.mock("./speech", () => ({ afterSpeech: () => new Promise<void>((resolve) => scope.spoken.push(resolve)) }));
 vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSources: "WebSources" }));
 vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
-vi.mock("../components/ask-working", () => ({ AnswerActions: "AnswerActions", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));
+vi.mock("../components/ask-working", () => ({ CopyAnswer: "CopyAnswer", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));
 vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
 vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false, needsSearchAgeChoice: () => false }));
 vi.mock("@/lib/chat-citations", () => ({ citationExcerpt: () => "", readableCitations: (text: string) => text }));

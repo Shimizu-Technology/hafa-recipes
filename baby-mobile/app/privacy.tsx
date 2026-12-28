@@ -32,12 +32,12 @@ export default function Privacy() {
         <Copy>Parents in the family can see and change what’s in the family space, and their Ask can read it.</Copy>
         <Copy>
           Caregivers can log care and see care logs, routines, the calendar and the child’s profile. For a doctor visit,
-          they see its name, time, place and who’s going, but not its notes, results or papers. For other events, they see
-          the notes too.
+          they see its name, time, place and who’s going, but not its notes, results, papers, photos or videos. For other
+          events, they see the notes too.
         </Copy>
         <Copy>
           Caregivers can’t see saved posts, doctor questions, journal entries, Birth day entries, your list of people to
-          call, or most photos. A parent can choose to show a moment or a milestone’s photos to them.
+          call, or most photos and videos. A parent can choose to show a moment, or a milestone’s photos and videos, to them.
         </Copy>
         <Copy>
           Only you can see your Ask chats and anything marked Just me. If you leave a family, what you logged there stays

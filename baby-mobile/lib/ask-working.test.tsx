@@ -21,7 +21,7 @@ vi.mock("../components/ui", () => ({
   useColors: () => ({ surface: "surface", border: "border", accent: "accent", accentTint: "tint", accentText: "clay", outline: "outline", tile: "tile" }),
   useToast: () => (message: string) => scope.toasts.push(message),
 }));
-import { AnswerActions, AskWorking, askPhases, phaseAt, useAnswerAnnouncement } from "../components/ask-working";
+import { CopyAnswer, AskWorking, askPhases, phaseAt, useAnswerAnnouncement } from "../components/ask-working";
 import type { AskTurn } from "./use-ask-session";
 import type { ChatMessage } from "./models";
 
@@ -83,10 +83,10 @@ it("keeps the working ring still under Reduce Motion, and until the system says"
 });
 
 it("copies the answer she sees, and says so", async () => {
-  await mount(<AnswerActions text="Eleven hours [1]" />);
+  await mount(<CopyAnswer text="Eleven hours [1]" />);
   const copy = renderer!.root.find((n) => n.props.accessibilityLabel === "Copy answer");
   await act(async () => copy.props.onPress());
-  expect(copy.props.style).toMatchObject({ minHeight: 44, paddingVertical: 8 });
+  expect(copy.props.style).toMatchObject({ width: 44, height: 44 });
   expect(scope.copied).toEqual(["Eleven hours [1]"]);
   expect(scope.toasts).toEqual(["Answer copied."]);
   scope.copies = false;

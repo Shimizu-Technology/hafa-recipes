@@ -54,8 +54,9 @@ it("says nothing about a mic where there's none: today's server, an older one, o
 it("says who in a family sees what, and opens the full policy", async () => {
   account.current = null;
   await act(async () => { renderer = create(<Privacy />); });
-  expect(words()).toMatch(/Caregivers can log care .* they see its name, time, place and who’s going, but not its notes, results or papers\. For other events, they see the notes too\./);
+  expect(words()).toMatch(/Caregivers can log care .* they see its name, time, place and who’s going, but not its notes, results, papers, photos or videos\. For other events, they see the notes too\./);
   expect(words()).toMatch(/Caregivers can’t see saved posts, doctor questions, journal entries/);
+  expect(words()).toMatch(/or most photos and videos\. A parent can choose to show a moment, or a milestone’s photos and videos, to them\./);
   expect(words()).toMatch(/If you’re in a family, leave it or delete it first\./);
   expect(words()).toMatch(/If you’re the family’s last parent, the family is erased too\./);
   expect(words()).toMatch(/Only you can see your Ask chats and anything marked Just me/);

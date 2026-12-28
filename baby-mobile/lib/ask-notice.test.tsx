@@ -5,7 +5,7 @@ vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
 const scope = vi.hoisted(() => ({ age: false, chooseAge: vi.fn(async () => undefined), push: vi.fn(), open: vi.fn(async (_url: string) => undefined), fontScale: 1, params: {} as { question?: string; child?: string }, focused: false, sessionArgs: [] as unknown[],
   baby: { state: { bootstrap: { ai_available: false, children: [], profile: { ai_consent: false } } }, records: [], commit: vi.fn(async () => undefined), sync: vi.fn() },
-  chat: { question: "", messages: [] as { role: string; content: string; help?: string; rich_message?: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "" },
+  chat: { question: "", messages: [] as { role: string; content: string; help?: string; rich_message?: string }[], context: { scope: "all" }, history: [], showHistory: false, busy: false, resolving: false, error: "", turn: null as { text: string; state: string; started?: number } | null },
 }));
 vi.mock("react-native", () => ({
   ActivityIndicator: "ActivityIndicator", Linking: { openURL: scope.open }, Text: "Text", TextInput: "TextInput", View: "View",
@@ -17,7 +17,7 @@ vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: s
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.baby }));
 vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSources: "WebSources" }));
 vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
-vi.mock("../components/ask-working", () => ({ AnswerActions: "AnswerActions", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));
+vi.mock("../components/ask-working", () => ({ CopyAnswer: "CopyAnswer", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));
 vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
 vi.mock("@/lib/ai-consent", () => ({ ASK_UPDATE_TITLE: "Ask can now do more", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false, needsSearchAgeChoice: () => scope.age, chooseSearchAge: scope.chooseAge }));
 vi.mock("@/lib/chat-citations", () => ({ citationExcerpt: () => "", readableCitations: (text: string) => text }));
@@ -33,12 +33,13 @@ vi.mock("@/components/ui", () => ({
   useToast: () => vi.fn(), fonts: { semibold: "semibold" }, radii: { notice: 20 }, useColors: () => ({ tile: "tile", accentText: "clay", muted: "muted" }),
 }));
 import AskScreen, { AiNotice, AskUpdateNotice, CantAnswer } from "../components/ask-screen";
+import { CANT_ANSWER_LINE } from "./ask-sources";
 import published from "./ask-layout-replies.json";
 
 let renderer: ReactTestRenderer | undefined;
 const copy = () => renderer!.root.findAll((n) => (n.type as unknown) === "Copy").map((n) => n.props.children);
 const review = () => renderer!.root.findAll((n) => n.props.accessibilityLabel === "Review AI permission");
-beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.push.mockClear(); scope.fontScale = 1; scope.chat.messages = []; scope.chat.error = ""; scope.params = {}; scope.focused = false; });
+beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.push.mockClear(); scope.fontScale = 1; scope.chat.messages = []; scope.chat.error = ""; scope.chat.turn = null; scope.params = {}; scope.focused = false; });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("says AI is off in one line, keeps other apps' data out, and links to the permission", async () => {
@@ -83,6 +84,42 @@ it("offers to include the baby's age in one line of its own", async () => {
   expect(copy()).toEqual(["Ask can include your baby’s rough age when it searches health sites."]);
   renderer!.root.findAll((n) => n.props.accessibilityLabel === "Review whether searches include your baby’s age")[0].props.onPress();
   expect(onReview).toHaveBeenCalledTimes(1);
+});
+it.each([[1, true, false, 1], [1, false, true, 0], [1.5, false, false, 1], [1.5, true, false, 0]])("keeps the age offer off History, and off answers at large text (%s, answer %s, history %s)", async (fontScale, answered, history, shown) => {
+  const bootstrap = scope.baby.state.bootstrap;
+  scope.age = true; scope.fontScale = fontScale; scope.chat.showHistory = history;
+  scope.baby.state.bootstrap = { ...bootstrap, ai_available: true, profile: { ai_consent: true } };
+  if (answered) scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "An answer." }];
+  try {
+    await act(async () => { renderer = create(<AskScreen />); });
+    expect(renderer!.root.findAllByType(AskUpdateNotice)).toHaveLength(shown);
+  } finally { scope.age = false; scope.chat.showHistory = false; scope.baby.state.bootstrap = bootstrap; }
+});
+it("keeps the age offer off a first question on its way at large text, and off a failed one", async () => {
+  const bootstrap = scope.baby.state.bootstrap;
+  scope.age = true;
+  scope.baby.state.bootstrap = { ...bootstrap, ai_available: true, profile: { ai_consent: true } };
+  try {
+    for (const [fontScale, state, shown] of [[1, "working", 1], [1.5, "working", 0], [1, "failed", 0], [1.5, "failed", 0]] as const) {
+      scope.fontScale = fontScale; scope.chat.turn = { text: "Q", state };
+      await act(async () => { renderer = create(<AskScreen />); });
+      expect(renderer!.root.findAllByType(AskUpdateNotice), `${state} at ${fontScale}`).toHaveLength(shown);
+      act(() => renderer!.unmount());
+    }
+  } finally { scope.age = false; scope.baby.state.bootstrap = bootstrap; }
+});
+it("keeps Help pinned at large text for a failed question whose error History cleared", async () => {
+  scope.fontScale = 2; scope.chat.turn = { text: "Q", state: "failed" };
+  scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: CANT_ANSWER_LINE, help: "cant_answer" }];
+  await act(async () => { renderer = create(<AskScreen />); });
+  expect(renderer!.root.findAll((n) => (n.type as unknown) === "Button" && n.props.title === "Open Help" && !n.props.secondary)).toHaveLength(1);
+});
+it("shows a History error while a failed question is still held", async () => {
+  scope.chat.turn = { text: "Q", state: "failed" }; scope.chat.showHistory = true; scope.chat.error = "History didn't load.";
+  try {
+    await act(async () => { renderer = create(<AskScreen />); });
+    expect(renderer!.root.findAllByType(CantAnswer).map((n) => n.props.error)).toEqual(["History didn't load."]);
+  } finally { scope.chat.showHistory = false; }
 });
 it.each([[undefined, 1], ["cant_answer", 0], ["baby_unwell", 0]])("in Ask, offers the baby's age unless the last answer points to help (%s)", async (help, shown) => {
   const profile = scope.baby.state.bootstrap;
@@ -134,7 +171,7 @@ it("keeps the actual urgent answer and Help free of status and disclosure at lar
   expect(scope.open).toHaveBeenCalledWith("tel:911");
 });
 
-it("keeps Open Help above a listed day whose answer couldn't tell, with the hint before the caveat", async () => {
+it("puts Open Help under a listed day whose answer couldn't tell, with the hint before the caveat", async () => {
   // Answers saved before Ask answered first keep this hint; the API no longer adds it to a listed day.
   const reply = published.replies.find((item) => item.name === "notice_cant_tell")!.rich
     .replace("\n\nThis only reflects", "\n\nIf this might be urgent, open Help or call 911.\n\nThis only reflects");
@@ -147,8 +184,55 @@ it("keeps Open Help above a listed day whose answer couldn't tell, with the hint
   expect(answer.props.richText).toContain("- **Feeds**: ");
   const help = renderer!.root.findAll((n) => (n.type as unknown) === "Button" && n.props.title === "Open Help");
   expect(help).toHaveLength(1);
+  expect(help[0].props.secondary).toBe(true);
+  const tree = JSON.stringify(renderer!.toJSON());
+  expect(tree.indexOf("AnswerText")).toBeLessThan(tree.indexOf("Open Help"));
   await act(async () => help[0].props.onPress());
   expect(scope.push).toHaveBeenCalledWith("/help");
+});
+
+it.each([
+  // The API sends poisoning as "cant_answer" too, without the line that only says Ask couldn't tell.
+  ["cant_answer", "For suspected poisoning or an accidental overdose, call US Poison Control now at 1-800-222-1222. Don’t wait for Ask."],
+  ["cant_answer", "Baby moving less or stopped? Seek medical care immediately. Don’t wait to finish a count.\n\nIf this might be urgent, open Help or call 911."],
+  ["cant_answer", "I can't tell from the records. Go to the ER.\n\nIf this might be urgent, open Help or call 911."],
+  ["cant_answer", "I can't tell from the records. Take her to the hospital.\n\nIf this might be urgent, open Help or call 911."],
+  ["harm", "Call or text 988 now."], ["urgent_maternal", "Call your doctor now."], ["baby_unwell", "Call your baby's doctor now."],
+])("keeps Open Help first, and full strength, on an urgent %s reply", async (help, content) => {
+  scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content, help }];
+  await act(async () => { renderer = create(<AskScreen />); });
+  const buttons = renderer!.root.findAll((n) => (n.type as unknown) === "Button" && n.props.title === "Open Help");
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0].props.secondary).toBeUndefined();
+  const tree = JSON.stringify(renderer!.toJSON());
+  expect(tree.indexOf("Open Help")).toBeLessThan(tree.indexOf("AnswerText"));
+});
+
+it("puts Open Help under the reply when Ask just couldn't answer right now", async () => {
+  scope.chat.messages = [{ role: "user", content: "Q" },
+    { role: "assistant", content: "Ask can't answer this right now.\n\nIf this might be urgent, open Help or call 911.", help: "cant_answer" }];
+  await act(async () => { renderer = create(<AskScreen />); });
+  const help = renderer!.root.findAll((n) => (n.type as unknown) === "Button" && n.props.title === "Open Help");
+  expect(help.map((button) => button.props.secondary)).toEqual([true]);
+});
+
+it.each([["", [true]], ["No connection", [undefined, true, true]]])("at large text, pins Help under an answer that only couldn't tell just for a failure (%s)", async (error, strengths) => {
+  scope.fontScale = 1.5; scope.chat.error = error;
+  scope.chat.messages = [{ role: "user", content: "Q" },
+    { role: "assistant", content: "Ask can't answer this right now.\n\nIf this might be urgent, open Help or call 911.", help: "cant_answer" }];
+  await act(async () => { renderer = create(<AskScreen />); });
+  const help = renderer!.root.findAll((n) => (n.type as unknown) === "Button" && n.props.title === "Open Help");
+  expect(help.map((button) => button.props.secondary).sort()).toEqual([...strengths].sort());
+});
+
+it("says what Ask is for only until she has asked something", async () => {
+  const subtitle = () => renderer!.root.findAll((n) => (n.type as unknown) === "Screen")[0].props.subtitle;
+  await act(async () => { renderer = create(<AskScreen />); });
+  expect(subtitle()).toBe("Find what you saved and make sense of your notes.");
+  await act(async () => renderer!.unmount());
+  scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "Eleven hours" }];
+  await act(async () => { renderer = create(<AskScreen />); });
+  expect(subtitle()).toBeUndefined();
 });
 
 it("uses short status wording at largest text before a question", async () => {
@@ -196,7 +280,24 @@ it("shows her question at once with the working card and an empty question box, 
 it("puts Copy under every answer", async () => {
   scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "Eleven hours" }];
   await act(async () => { renderer = create(<AskScreen />); });
-  expect(renderer!.root.findAll((n) => (n.type as unknown) === "AnswerActions").map((n) => n.props.text)).toEqual(["Eleven hours"]);
+  expect(renderer!.root.findAll((n) => (n.type as unknown) === "CopyAnswer").map((n) => n.props.text)).toEqual(["Eleven hours"]);
+  await act(async () => renderer!.unmount());
+  // Beside the entries it used, still once.
+  scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "Eleven hours", citations: [{ id: "a", title: "Sleep" }] }] as never;
+  await act(async () => { renderer = create(<AskScreen />); });
+  expect(renderer!.root.findAll((n) => (n.type as unknown) === "CopyAnswer").map((n) => n.props.text)).toEqual(["Eleven hours"]);
+  expect(renderer!.root.findAll((n) => n.props.accessibilityLabel === "From your entries, 1").length).toBeGreaterThan(0);
+});
+
+it.each([1.5, 2, 3.1])("puts Copy after the open list of entries at %s× text", async (fontScale) => {
+  scope.fontScale = fontScale;
+  scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "Eleven hours", citations: [{ id: "a", title: "Night sleep" }] }] as never;
+  await act(async () => { renderer = create(<AskScreen />); });
+  const row = renderer!.root.findAll((n) => n.props.accessibilityLabel === "From your entries, 1")[0];
+  await act(async () => row.props.onPress());
+  const tree = JSON.stringify(renderer!.toJSON());
+  expect(tree.indexOf("From your entries")).toBeLessThan(tree.indexOf("Night sleep"));
+  expect(tree.indexOf("Night sleep")).toBeLessThan(tree.indexOf("CopyAnswer"));
 });
 
 describe("a question handed over by a link", () => {

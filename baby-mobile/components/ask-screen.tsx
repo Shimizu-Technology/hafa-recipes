@@ -1,16 +1,16 @@
 import { HealthNote } from "./health-note";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, ActivityIndicator, Linking, Text, TextInput, View, findNodeHandle, useWindowDimensions } from "react-native";
 import { afterSpeech } from "../lib/speech";
 import { Stack, router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { friendlyDate } from "@/lib/care-format";
 import { useBaby } from "@/lib/context";
 import { ASK_UPDATE_TITLE, acknowledgeAsk, chooseSearchAge, needsAskAcknowledgment, needsSearchAgeChoice } from "@/lib/ai-consent";
-import { CANT_ANSWER_LINE, answeredCalmly, unavailablePlaceholder } from "../lib/ask-sources";
+import { CANT_ANSWER_LINE, answeredCalmly, onlyCantTell, unavailablePlaceholder } from "../lib/ask-sources";
 import { citationExcerpt, readableCitations } from "@/lib/chat-citations";
 import { AnswerText, WebSources } from "./ask-answer";
 import { AskHistory } from "./ask-history";
-import { AnswerActions, AskWorking, useAnswerAnnouncement } from "./ask-working";
+import { AskWorking, CopyAnswer, useAnswerAnnouncement } from "./ask-working";
 import { kindIcon } from "@/components/record-row";
 import { askDraftKey, useAskSession } from "@/lib/use-ask-session";
 import { useDictation } from "../lib/use-dictation";
@@ -96,26 +96,33 @@ function Question({ text, failed = false }: { text: string; failed?: boolean }) 
 /**
  * The entries an answer used, folded to one row with how many. A tap opens the same list under it, and closes it again.
  */
-function FromYourEntries({ citations, onToggle }: { citations: Citation[];
+function FromYourEntries({ citations, action, onToggle }: { citations: Citation[];
+  /** Sits beside the row, or after it and its open list at larger text sizes, where the row needs the whole width. */
+  action: ReactNode;
   /** Told before it opens or closes, so the chat holds still rather than following its end. */
   onToggle: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), [open, setOpen] = useState(false), count = citations.length;
   // At 2× and up the words take the whole width, with the count and chevron under them, as Row does. "entries", its
   // longest word, then fits even on a 320pt phone at the largest size, so it never needs to be set smaller.
-  const full = fontScale >= 2;
+  const full = fontScale >= 2, stacked = fontScale >= 1.5;
   const toggle = () => { onToggle(); setOpen(!open); };
   return <View style={{ gap: 8 }}>
-    <Grouped>
-      <PressTarget accessibilityRole="button" accessibilityLabel={`From your entries, ${count}`}
-        accessibilityHint={open ? "Hides the list" : "Shows the entries this answer used"}
-        accessibilityState={{ expanded: open }} onPress={toggle}
-        style={{ minHeight: 52, paddingHorizontal: 16, paddingVertical: 14, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, backgroundColor: c.surface }}>
-        <View style={full ? { flexBasis: "100%" } : { flex: 1, minWidth: 0 }}><Copy>From your entries</Copy></View>
-        <Copy numeric tone="muted">{count}</Copy>
-        {full && <View style={{ flex: 1 }} />}
-        <Icon name={open ? "chevron-up" : "chevron-down"} size={17} color={c.muted} />
-      </PressTarget>
-    </Grouped>
+    <View style={stacked ? undefined : { flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={stacked ? undefined : { flex: 1, minWidth: 0 }}>
+        <Grouped>
+          <PressTarget accessibilityRole="button" accessibilityLabel={`From your entries, ${count}`}
+            accessibilityHint={open ? "Hides the list" : "Shows the entries this answer used"}
+            accessibilityState={{ expanded: open }} onPress={toggle}
+            style={{ minHeight: 52, paddingHorizontal: 16, paddingVertical: 14, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, backgroundColor: c.surface }}>
+            <View style={full ? { flexBasis: "100%" } : { flex: 1, minWidth: 0 }}><Copy>From your entries</Copy></View>
+            <Copy numeric tone="muted">{count}</Copy>
+            {full && <View style={{ flex: 1 }} />}
+            <Icon name={open ? "chevron-up" : "chevron-down"} size={17} color={c.muted} />
+          </PressTarget>
+        </Grouped>
+      </View>
+      {!stacked && action}
+    </View>
     {open && <Grouped>{citations.map((citation, sourceIndex) => (
       <Row
         key={citation.id}
@@ -126,6 +133,7 @@ function FromYourEntries({ citations, onToggle }: { citations: Citation[];
         onPress={() => router.push({ pathname: "/record/[id]", params: { id: citation.id } })}
       />
     ))}</Grouped>}
+    {stacked && action}
   </View>;
 }
 
@@ -192,7 +200,9 @@ function AskChat({ back }: { back: boolean }) {
   }
   const latestAnswer = [...messages].reverse().find((message) => message.role === "assistant"),
     urgentReply = !showHistory && ["urgent_maternal", "harm", "baby_unwell"].includes(latestAnswer?.help ?? ""),
-    needsHelp = !showHistory && (!!latestAnswer?.help || !!error);
+    // A failed question stays on screen after its error is cleared, as opening History does.
+    failed = !!error || turn?.state === "failed",
+    needsHelp = !showHistory && (!!latestAnswer?.help || failed);
   const input = useRef<TextInput>(null), focusing = useRef(0), shownChat = askDraftKey(chat.context),
     limit = questionLimit(b.state.bootstrap), limitLine = turn ? "" : questionLimitLine(question, limit), over = !!limitLine,
     // A recording belongs to the chat it began in: its context, not its id, so an id that arrives a moment late
@@ -240,6 +250,8 @@ function AskChat({ back }: { back: boolean }) {
     // New chat and History stay in the header from every state. Neither can interrupt an answer on its way.
     locked = chat.resolving || busy || dictating,
     large = fontScale >= 1.5,
+    // An answer that only couldn't tell has its own quiet Open Help, so it isn't pinned a second time.
+    pinsHelp = needsHelp && large && (failed || !latestAnswer || !onlyCantTell(latestAnswer)),
     historyTitle = showHistory ? "Done" : "History",
     // History can't open over a held recording, but Done always closes it: a kept one can be offered while it's open.
     historyLocked = chat.resolving || (dictating && !showHistory),
@@ -266,16 +278,19 @@ function AskChat({ back }: { back: boolean }) {
       onRefresh={() => b.sync()}
       back={back}
       title={focused ? "Ask about this" : "Ask"}
-      subtitle={focusedDay ? friendlyDate(focusedDay) : focused ? chat.focusedTitle ?? "Your selected saved entry" : "Find what you saved and make sense of your notes."}
+      subtitle={focusedDay ? friendlyDate(focusedDay) : focused ? chat.focusedTitle ?? "Your selected saved entry"
+        // What Ask is for is said until she has asked something; then the chat starts at the top.
+        : showHistory || messages.length || turn ? undefined : "Find what you saved and make sense of your notes."}
       followEnd={!showHistory && (messages.length > 0 || !!turn || (busy && !chat.resolving)) && !held}
       footer={<View style={{ gap: 10 }}>
-        {needsHelp && large && <>
+        {pinsHelp && <>
           {latestAnswer?.help === "baby_unwell" && latestAnswer.content.startsWith("Call 911 now.") && <Button title="Call 911 now" onPress={() => void Linking.openURL("tel:911").catch(() => toast("Call 911 from your phone."))} />}
           <Button title="Open Help" onPress={() => router.push("/help")} />
         </>}
-        {!available && !urgentReply && !(needsHelp && large) && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
-        {available && !urgentReply && !(needsHelp && large) && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
-        {available && !needsHelp && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={reviewAge} />}
+        {!available && !urgentReply && !pinsHelp && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
+        {available && !urgentReply && !pinsHelp && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
+        {/* At large text this fills half the screen, so it never sits over an answer there. */}
+        {available && !needsHelp && !showHistory && (!large || (!messages.length && !turn)) && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={reviewAge} />}
         {/* Capped at 1.5× so, at the largest text sizes, the switch stays one short row above the question box. */}
         {!!home && !showHistory && <View style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap disabled={dictating} maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
           onChange={(value) => chat.switchFocus(value === "entry" ? "entry" : "all")}
@@ -366,11 +381,13 @@ function AskChat({ back }: { back: boolean }) {
       {!showHistory && messages.map((m, index) =>
         m.role === "user" ? <Question key={m.id ?? index} text={m.content} /> : (
           <View key={m.id ?? index} style={{ gap: 12 }}>
-            {!!m.help && <Button title="Open Help" onPress={() => router.push("/help")} />}
+            {!!m.help && !onlyCantTell(m) && <Button title="Open Help" onPress={() => router.push("/help")} />}
             <AnswerText text={readableCitations(m.content, m.citations)} sources={m.sources}
               richText={m.rich_message && readableCitations(m.rich_message, m.citations)} />
+            {onlyCantTell(m) && <Button secondary title="Open Help" onPress={() => router.push("/help")} />}
             {/* Open or shut for this answer in this chat only: another chat's answer in the same place starts shut. */}
-            {!!m.citations?.length && <FromYourEntries key={`${thisChat}:${m.id ?? index}`} citations={m.citations} onToggle={() => setHeld(true)} />}
+            {!!m.citations?.length && <FromYourEntries key={`${thisChat}:${m.id ?? index}`} citations={m.citations} onToggle={() => setHeld(true)}
+              action={<CopyAnswer text={readableCitations(m.content, m.citations)} />} />}
             <WebSources sources={m.sources} />
             {m.proposal && (
               <Card tone="soft">
@@ -382,7 +399,7 @@ function AskChat({ back }: { back: boolean }) {
                 </> : <Copy tone="muted">Nothing has been added. This version of the app can’t open this suggestion, so add it yourself if you’d like it.</Copy>}
               </Card>
             )}
-            <AnswerActions text={readableCitations(m.content, m.citations)} />
+            {!m.citations?.length && <CopyAnswer text={readableCitations(m.content, m.citations)} />}
           </View>
         )
       )}
@@ -391,7 +408,7 @@ function AskChat({ back }: { back: boolean }) {
         {turn.state === "failed" ? <CantAnswer error={error || "Not answered yet."} retry={() => void send()} />
           : <AskWorking turn={turn} child={askedAbout?.name} />}
       </>}
-      {!!error && !turn && <CantAnswer error={error} />}
+      {!!error && (!turn || showHistory) && <CantAnswer error={error} />}
       {busy && !turn && <Loading label="Looking through your saved entries…" />}
       {!showHistory && showNotice && !urgentReply && (
         <Copy kind="small" tone="muted">

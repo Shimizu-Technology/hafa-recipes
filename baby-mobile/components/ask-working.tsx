@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, Platform, Text, View, useWindowDimensions } from "react-native";
+import { AccessibilityInfo, Animated, Easing, Platform, View, useWindowDimensions } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import type { AskTurn } from "@/lib/use-ask-session";
 import type { ChatMessage } from "@/lib/models";
 import { useAppActive, useReducedMotion } from "./motion";
-import { Copy, Icon, PressTarget, fonts, radii, useColors, useToast } from "./ui";
+import { Copy, Icon, PressTarget, radii, useColors, useToast } from "./ui";
 
 const native = Platform.OS !== "web";
 /** When each phase starts, in seconds. They're timed on the phone, so they never say what Ask found or wrote. */
@@ -82,19 +82,16 @@ export function AskWorking({ turn, child }: { turn: AskTurn; child?: string | nu
 }
 
 /**
- * Copy under an answer. Ask actions (#1261) will sit beside it in this row, each with its own confirm card; none are
- * built yet.
+ * Copy, beside the row of entries an answer used, or alone under one that used none. Ask actions (#1261) will need a
+ * row of their own, each with its own confirm card; none are built yet.
  */
-export function AnswerActions({ text }: { text: string }) {
-  const c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions();
-  return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-    <PressTarget accessibilityRole="button" accessibilityLabel="Copy answer"
-      onPress={() => void Clipboard.setStringAsync(text).then((copied) => toast(copied ? "Answer copied." : "Couldn’t copy the answer."), () => toast("Couldn’t copy the answer."))}
-      style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 22, backgroundColor: c.tile }}>
-      <Icon name="copy-outline" size={18} color={c.accentText} />
-      <Text key={fontScale} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.accentText }}>Copy</Text>
-    </PressTarget>
-  </View>;
+export function CopyAnswer({ text }: { text: string }) {
+  const c = useColors(), toast = useToast();
+  return <PressTarget accessibilityRole="button" accessibilityLabel="Copy answer"
+    onPress={() => void Clipboard.setStringAsync(text).then((copied) => toast(copied ? "Answer copied." : "Couldn’t copy the answer."), () => toast("Couldn’t copy the answer."))}
+    style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22, backgroundColor: c.tile }}>
+    <Icon name="copy-outline" size={18} color={c.accentText} />
+  </PressTarget>;
 }
 
 /** One announcement when an answer she was waiting for arrives, never chunk by chunk. */
