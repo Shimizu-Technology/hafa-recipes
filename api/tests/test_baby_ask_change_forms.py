@@ -218,6 +218,13 @@ def test_what_was_made_keeps_its_unit_without_an_amount_drunk():
     assert filled(form("feed", made_amount=5, clear=["amount"]), data=was)["data"]["made"] == {"amount": 5, "unit": "oz"}
 
 
+def test_a_reminder_read_back_as_it_was_keeps_its_own_clock():
+    saved = {"routine_type": "schedule", "reminder_at": "2026-11-05T09:00:00Z", "timezone": "America/Los_Angeles", "repeat": "daily", "enabled": True}
+    assert filled(form("checklist", title="Drops", remind_at="2026-11-05T19:00:00+10:00"), data=saved)["data"] == saved
+    moved = filled(form("checklist", remind_at="2026-11-05T20:00:00+10:00"), data=saved)["data"]
+    assert moved == {**saved, "reminder_at": "2026-11-05T10:00:00Z", "timezone": "Pacific/Guam"}
+
+
 def taps(*steps):
     return [{"id": str(index), "action": action, "at": f"2026-11-04T{at}:00Z", **({"side": "left"} if index == 0 else {})} for index, (action, at) in enumerate(steps)]
 
