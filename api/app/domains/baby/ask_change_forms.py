@@ -355,7 +355,7 @@ def kept_whole(data, entry):
         if saved.get("unit") and saved.get("amount") is None and saved.get("method") == data.get("method"):
             data["unit"] = saved["unit"]
     timed = saved.get("duration_minutes")
-    if timed and data.get("duration_minutes") in {round(timed), js_round(timed)}:
+    if timed and timed >= 1 and data.get("duration_minutes") in {round(timed), js_round(timed)}:
         data["duration_minutes"] = timed
 
 
@@ -566,9 +566,12 @@ def first_words(text):
     """The title of a question: the words it opens with, as the app cuts them (`journal-title.ts`)."""
     line = " ".join(text.strip().partition("\n")[0].split())
     letters = regex.findall(r"\X", line)  # As they're read, so an accent or a joined emoji is never cut through.
-    if len(letters) <= 60:
+    if len(letters) <= 60 and len(line) <= 240:
         return line
-    room = "".join(letters[:59])[:239]
+    letters = letters[:59]
+    while len("".join(letters)) > 239:  # Long joined emoji can still pass what a title takes.
+        letters.pop()
+    room = "".join(letters)
     space = room.rfind(" ")
     return room[:space if space >= 30 else None].rstrip(" ,;:.-\u2013\u2014(") + "\u2026"
 
@@ -599,7 +602,8 @@ def event_end(text, place, zone, all_day):
     if not all_day:
         return moment(text, place, "end")
     # An all-day end is kept as the midnight after its last day, which is also how the app reads it out. A date is the last day itself.
-    midnight_after = has_time(text) and time() in (datetime.fromisoformat(text).time(), moment(text, place, "end").astimezone(zone).time())
+    end = moment(text, place, "end").astimezone(zone) if has_time(text) else None
+    midnight_after = end and time() in (datetime.fromisoformat(text).time(), end.time())
     return start_of(written_day(text, place, zone, "end"), zone, 0 if midnight_after else 1)
 
 

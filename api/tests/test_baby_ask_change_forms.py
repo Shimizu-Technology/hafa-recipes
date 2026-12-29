@@ -239,8 +239,14 @@ def test_a_timed_feeds_new_start_keeps_its_end_and_its_pause():
             filled(form("feed", at=f"2026-11-04T{late}:00+10:00"), data=PAUSED, at=at)
 
 
+def test_an_all_day_end_that_is_no_time_says_so():
+    with pytest.raises(Problem, match="usable local ISO time"):
+        filled(form("event", title="Fair", category="family", at="2026-11-24", all_day=True, end="2026-11-24 noon"))
+
+
 def test_part_of_a_minute_is_a_pumping_time_and_not_a_feeds():
     assert filled(form("pumping", minutes=0.5))["data"]["duration_minutes"] == 0.5
+    assert filled(form("pumping", minutes=1), data={"duration_minutes": 0.5})["data"]["duration_minutes"] == 1
     for asked in (form("pumping", minutes=0), form("feed", method="breast", side="left", minutes=0.5)):
         with pytest.raises(Problem, match="from 1 to 1440"):
             filled(asked)
@@ -251,6 +257,8 @@ def test_a_question_is_never_cut_through_a_letter():
     assert filled(form("question", title=accented))["title"] == "a" * 58 + "e\u0301\u2026"
     family = "\U0001f469\u200d\U0001f467 " * 30  # Sixty as they're read.
     assert filled(form("question", title=family.strip()))["title"] == family.strip()
+    joined = "\u200d".join(["\U0001f468", "\U0001f469", "\U0001f467", "\U0001f466"])  # One letter, seven code points.
+    assert filled(form("question", title=joined * 50))["title"] == joined * 34 + "\u2026"
 
 
 def test_a_reminder_that_has_passed_can_still_be_taken_off():
