@@ -1,0 +1,148 @@
+import { useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Alert, View, useWindowDimensions } from "react-native";
+import { router } from "expo-router";
+import { useBaby } from "@/lib/context";
+import { kindName, messageFor, type AskChange, type BabyRecord, type Bootstrap } from "@/lib/models";
+import { addedDraft, callFor, changeStatus, holds, removeAskChange, saveAskChanges, undoAskChanges, undoFor, undoableChanges, whoSees, type ChangeStatus } from "../lib/ask-changes";
+import { friendlyTime } from "../lib/care-format";
+import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
+import { heldUntil, pendingRecords } from "../lib/outbox";
+import { holdLonger } from "../lib/quick-care";
+import { goesToRecentlyDeleted } from "../lib/recently-deleted";
+import { askToNotify } from "../lib/reminder-permission";
+import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
+import { babyLabel } from "../lib/spaces";
+import { FeverCall } from "./fever-call";
+import { recordIcon } from "./record-row";
+import { Button, Card, Copy, Icon, Notice, PressTarget, useColors, useToast } from "./ui";
+
+const verb = { add: "Add", edit: "Change", delete: "Delete" } as const;
+/** "Add feeding", "Change event": what a change does, for the row's heading and VoiceOver. */
+export function changeTitle(change: AskChange) {
+  const name = kindName[change.kind];
+  return `${verb[change.action]} ${name ? name.toLowerCase() : "entry"}`;
+}
+/** Which entry a change is to, by what she knows it as: its own title, whose it is and when it was. */
+export function which(change: AskChange, bootstrap: Bootstrap | undefined) {
+  const title = change.was?.title ?? change.title, child = (bootstrap?.children.length ?? 0) > 1 && bootstrap!.children.find((one) => one.id === (change.was?.child_id ?? change.child_id));
+  return [title !== kindName[change.kind] && title, child && babyLabel(child, bootstrap), change.kind !== "routine" &&
+    friendlyTime(change.was?.occurred_at ?? change.occurred_at, undefined, bootstrap?.profile.timezone)].filter(Boolean).join(" · ");
+}
+const done = { add: "Saved", edit: "Saved", delete: "Deleted" } as const;
+export function statusWords(change: AskChange, status: ChangeStatus, row?: BabyRecord) {
+  if (status === "saved") {
+    const still = change.action === "delete" || (row && (change.action === "edit" ? holds(row, change.now!) : holds(row, { title: change.title, body: change.entry!.body, occurred_at: change.occurred_at, data: change.entry!.data })));
+    return still ? done[change.action] : row ? "Saved, and changed since" : "Saved, then removed";
+  }
+  return status === "undone" ? "Undone" : status === "removed" ? "Not saved" : status === "changed" ? "This entry changed since. Ask again to use what it says now."
+    : status === "unknown" ? "This version of the app can’t save this one. Update Håfa Baby, or add it yourself." : "";
+}
+export function saveWords(open: readonly AskChange[]) {
+  const deletes = open.every((change) => change.action === "delete");
+  return open.length === 1 ? (deletes ? "Delete" : open[0].action === "edit" ? "Save change" : "Save") : deletes ? `Delete ${open.length} entries` : `Save all ${open.length}`;
+}
+
+/** One line of what changes: a new value alone, an old one struck through before the new, or a delete's as it stands. */
+function Line({ line, change }: { line: AskChange["lines"][number]; change: AskChange }) {
+  const { fontScale } = useWindowDimensions(), c = useColors(), stacked = fontScale >= 1.5,
+    was = line.before ?? "Nothing", now = line.after ?? "Nothing",
+    said = change.action === "edit" ? `${line.label}, from ${was} to ${now}` : `${line.label}, ${change.action === "delete" ? was : now}`;
+  return <View accessible accessibilityLabel={said} style={{ flexDirection: stacked ? "column" : "row", gap: stacked ? 0 : 10 }}>
+    <View style={stacked ? undefined : { width: 104 }}><Copy kind="small" tone="muted">{line.label}</Copy></View>
+    <View style={stacked ? undefined : { flex: 1 }}>
+      {change.action === "edit" ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 6 }}>
+        <Copy kind="small" tone="muted" numeric>{was}</Copy>
+        <Icon name="arrow-forward" size={14} color={c.muted} />
+        <Copy kind="label" numeric>{now}</Copy>
+      </View> : <Copy kind="small" numeric>{change.action === "delete" ? was : now}</Copy>}
+    </View>
+  </View>;
+}
+
+/**
+ * What Ask prepared, under its answer. Nothing is saved until she taps Save, and every value it would write is on the
+ * card. She can take one off, edit a new one first, and undo what she saved. `active` is false once a newer answer has
+ * a card of its own, so an old one can't be saved by mistake.
+ */
+export function AskChanges({ changes, active }: { changes: readonly AskChange[]; active: boolean }) {
+  const b = useBaby(), toast = useToast(), c = useColors(), rows = pendingRecords(b.state), now = Date.now(),
+    [busy, setBusy] = useState(false), [error, setError] = useState(""), working = useRef(false), [, redraw] = useState(0),
+    status = new Map(changes.map((change) => [change.id, changeStatus(b.state, change, rows)])),
+    open = changes.filter((change) => status.get(change.id) === "open"),
+    saved = changes.filter((change) => b.state.askChanges?.[change.id]?.state === "saved"),
+    canUndo = undoableChanges(b.state, saved, now + undoGrace, rows),
+    lately = saved.filter((change) => now - Date.parse(b.state.askChanges![change.id].at) < undoFor),
+    fever = callFor(b.state, lately).fever,
+    // A held delete goes when its Undo does, so the button leaves with it.
+    held = saved.flatMap((change) => { const m = b.state.outbox.find((one) => one.id === change.id); return m?.type === "delete" ? [heldUntil(m, now)] : []; }).filter(Boolean),
+    until = held.length ? Math.min(...held) : 0;
+  useEffect(() => {
+    if (!until) return;
+    const timer = setTimeout(() => redraw((n) => n + 1), Math.max(0, until - undoGrace - Date.now()) + 20);
+    return () => clearTimeout(timer);
+  }, [until]);
+  // One write at a time, so a second tap can't save while the first is still being written.
+  async function once(action: () => Promise<void>) {
+    if (working.current) return;
+    working.current = true; setBusy(true); setError("");
+    try { await action(); } catch (failure) { setError(messageFor(failure)); }
+    finally { working.current = false; setBusy(false); }
+  }
+  const save = () => once(async () => {
+    const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false), deletes = open.filter((change) => change.action === "delete").map((change) => change.id);
+    await saveAskChanges(b, open, undoWindow(reader));
+    // As every delete here: Undo's time starts once it's written, and the delete waits a moment past it.
+    if (deletes.length) await holdLonger(b, deletes, Date.now() + undoShown(reader) + undoGrace).catch(() => undefined);
+    toast(deletes.length === open.length ? "Deleted." : "Saved.");
+    if (callFor(b.latest?.() ?? b.state, open).spitUp) Alert.alert(spitUpCallTitle, spitUpCallLine, [{ text: "OK" }], { cancelable: false });
+    const reminds = open.find((change) => { const data = (change.now ?? change.entry)?.data; return change.kind === "routine" ? data?.enabled : change.kind === "event" && data?.reminder_minutes?.length; });
+    if (reminds && (await askToNotify("event").catch(() => "granted" as const)) !== "granted") toast("Saved. To be reminded, turn on notifications for Håfa Baby in your phone’s Settings.");
+  });
+  const undo = () => once(async () => { await undoAskChanges(b, saved); toast("Undone."); });
+  const edit = (change: AskChange) => once(async () => {
+    const key = `ask-change:${change.id}`, draft = b.state.drafts[key] ?? addedDraft(b.state, change);
+    if (!draft) throw Error("You can’t add that from this phone any more.");
+    await b.saveDraft(key, draft);
+    router.push({ pathname: "/edit", params: { draft: key, kind: change.kind } });
+  });
+  const offered = active && open.length > 0,
+    gone = saved.filter((change) => change.action === "delete"),
+    heading = offered ? "Check this before you save it" : saved.length || changes.some((change) => status.get(change.id) === "saved") ? "Saved" : changes.some((change) => status.get(change.id) === "undone") ? "Undone" : "Not saved";
+  return <Card tone="soft" style={{ gap: 14 }}>
+    <Copy kind="heading">{heading}</Copy>
+    {changes.map((change, index) => {
+      const at = status.get(change.id)!, row = rows.find((one) => one.id === change.record_id), who = at === "open" ? whoSees(b.state, change) : null,
+        editable = offered && at === "open", words = at === "open" ? (active ? "" : "Not saved") : statusWords(change, at, row), title = changeTitle(change);
+      return <View key={change.id} style={{ gap: 8, ...(index ? { paddingTop: 14, borderTopWidth: 1, borderColor: c.border } : {}) }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <Icon name={recordIcon({ kind: change.kind, data: { ...row?.data, ...(change.now ?? change.entry)?.data } })} size={20} color={change.action === "delete" ? c.error : c.accentText} />
+          <View style={{ flex: 1 }}><Copy kind="label" tone={change.action === "delete" ? "error" : undefined}>{title}</Copy></View>
+          {editable && <PressTarget accessibilityRole="button" accessibilityLabel={`Don’t ${title.toLowerCase()}`} accessibilityHint="Takes this one off the card" disabled={busy}
+            onPress={() => void once(() => removeAskChange(b, change))} hitSlop={6} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", margin: -8 }}>
+            <Icon name="close" size={20} color={c.muted} />
+          </PressTarget>}
+        </View>
+        {change.action === "edit" && <Copy kind="small" tone="muted">{which(change, b.state.bootstrap)}</Copy>}
+        <View style={{ gap: 6 }}>
+          {change.lines.map((line) => <Line key={line.label} line={line} change={change} />)}
+          {who && <Line line={{ label: "Seen by", before: null, after: who.seen }} change={change} />}
+        </View>
+        {who?.unassigned && <Copy kind="small">Only you will see this, so it’s saved without a baby on it.</Copy>}
+        {editable && !!change.similar && <Notice>{`Possible repeat: ${change.similar}.`}</Notice>}
+        {editable && change.every_date && <Notice error>This takes every date of this repeating event.</Notice>}
+        {!!words && <Copy kind="small" tone={at === "changed" ? "error" : "muted"}>{words}</Copy>}
+        {editable && change.action === "add" && <Button variant="ghost" title="Edit first" accessibilityLabel={`Edit before saving: ${title}`} disabled={busy} onPress={() => void edit(change)} />}
+        {at === "saved" && change.action !== "delete" && !!row && <Button variant="ghost" title="Open" accessibilityLabel={`Open this ${kindName[change.kind]?.toLowerCase()}`}
+          onPress={() => router.push({ pathname: "/record/[id]", params: { id: change.record_id } })} />}
+      </View>;
+    })}
+    {!!fever && <FeverCall childId={fever} />}
+    {!!error && <Notice error>{error}</Notice>}
+    {offered && <>
+      <Button title={saveWords(open)} busy={busy} onPress={() => void save()} />
+      <Copy kind="small" tone="muted" align="center">Nothing is saved until you tap this.</Copy>
+    </>}
+    {canUndo && <Button secondary title="Undo" busy={busy} onPress={() => void undo()} />}
+    {!canUndo && !!gone.length && goesToRecentlyDeleted(b.state.bootstrap, gone.map((change) => change.kind)) && <Copy kind="small" tone="muted">Deleted entries stay in Recently Deleted for a while.</Copy>}
+  </Card>;
+}

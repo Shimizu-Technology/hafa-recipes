@@ -619,6 +619,34 @@ export interface Proposal {
   /** A suggested event's start. Other kinds are dated when she saves them. */
   occurred_at?: string;
 }
+/** What one prepared change sets, or what it stood at before: the entry's own fields it names, and only those. */
+export interface AskChangeFields { title?: string; body?: string; child_id?: string | null; occurred_at?: string; data: RecordData }
+/** A log, change or delete Ask prepared (api/app/domains/baby/ask_changes.py). Nothing is saved until she taps Save. */
+export interface AskChange {
+  /** Also the queued change's id, so a second tap can't save it twice. */
+  id: string;
+  action: "add" | "edit" | "delete";
+  record_id: string;
+  kind: Kind;
+  title: string;
+  child_id: string | null;
+  occurred_at: string;
+  /** Everything it changes, in words: the API refuses a change with no line for it. */
+  lines: { label: string; before: string | null; after: string | null }[];
+  entry?: { body: string; data: RecordData };
+  just_me?: boolean;
+  /** Something much like it is already logged. */
+  similar?: string;
+  revision?: number;
+  was?: AskChangeFields;
+  now?: AskChangeFields;
+  /** Only a timed feed's start or side changes, so its end stays where she tapped it. */
+  keeps_timer?: boolean;
+  /** A delete that takes every date of a repeating event. */
+  every_date?: boolean;
+}
+/** What she did with a prepared change on this phone. `saved` can still be undone for a while. */
+export interface AskChangeKept { state: "saved" | "undone" | "removed"; at: string }
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
@@ -627,6 +655,7 @@ export interface ChatMessage {
   markdown?: string;
   citations?: Citation[];
   proposal?: Proposal;
+  changes?: AskChange[];
   sources?: WebSource[];
   help?: AskHelp | null;
   id?: string;
@@ -651,6 +680,7 @@ export interface ChatResult {
   markdown?: string;
   citations: Citation[];
   proposal?: Proposal;
+  changes?: AskChange[];
   sources?: WebSource[];
   help?: AskHelp | null;
 }
@@ -1004,6 +1034,8 @@ export interface DeviceState {
   feedNotices?: string[];
   /** Ask has shown its reminder about sources on this device. */
   askNoticeSeen?: boolean;
+  /** Ask's prepared changes she has saved, undone or taken off, by change id, newest last (`lib/ask-changes.ts`). */
+  askChanges?: Record<string, AskChangeKept>;
   /** She's been told, at her first mic tap, that a recording goes to OpenAI to become text and isn't kept. */
   dictationNoticeSeen?: boolean;
   /** The contraction timer's list on this phone: by hour (the default, when unset) or one list, as she last chose. */

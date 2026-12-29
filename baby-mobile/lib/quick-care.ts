@@ -49,6 +49,21 @@ function unsentCreate(state: DeviceState, id: string) {
   return queued?.type === "save" && !!queued.held_create && !queued.sent && !queued.attempts && !queued.conflict && !queued.error ? queued : undefined;
 }
 
+/**
+ * A log just made here (`created`), taken back: off this phone while its request hasn't begun, or deleted after its save
+ * at the revision it made. `next` is the same state when it's queued a delete, which sync then sends.
+ */
+export function withoutSaved(state: DeviceState, record: BabyRecord | RecordWrite, created: string | undefined, removal: { id: string; generation: number; label: string }, mine: ReadonlySet<string> = new Set()) {
+  const queued = created ? unsentCreate(state, created) : undefined;
+  if (queued) return { next: withoutChain(state, queued), deleting: false };
+  return { deleting: true, next: addMutation(state, { ...removal, type: "delete", record: {
+    created_at: "",
+    updated_at: "",
+    ...record,
+    revision: created ? ownRevision(state, created, mine) : currentRevision(state, record.id, record.revision ?? 0),
+  } as BabyRecord }) };
+}
+
 /** Undo of a saved log. `mine` takes the ids of changes its saved row queues on it, so its delete can follow them (`ownRevision`). */
 export type SavedUndo = (() => Promise<void>) & { mine: Set<string> };
 
@@ -81,22 +96,9 @@ export function undoSaved(b: Account, record: BabyRecord | RecordWrite, alongsid
     let deleting = false;
     // One write either takes the unsent create back or queues the delete, so a failed write can't leave half of each.
     await write((state) => {
-      const queued = created ? unsentCreate(state, created) : undefined,
-        next = (alongside ?? ((s: DeviceState) => s))(queued ? withoutChain(state, queued) : state);
-      if (queued) return next;
-      deleting = true;
-      return addMutation(next, {
-        id,
-        generation,
-        type: "delete",
-        label,
-        record: {
-          created_at: "",
-          updated_at: "",
-          ...record,
-          revision: created ? ownRevision(state, created, mine) : currentRevision(state, record.id, record.revision ?? 0),
-        } as BabyRecord,
-      });
+      const taken = withoutSaved(state, record, created, { id, generation, label }, mine);
+      deleting = taken.deleting;
+      return alongside ? alongside(taken.next) : taken.next;
     });
     if (deleting && done) void b.sync();
   };

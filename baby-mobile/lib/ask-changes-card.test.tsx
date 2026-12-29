@@ -1,0 +1,101 @@
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const scope = vi.hoisted(() => ({ b: undefined as unknown, toasts: [] as string[], alerts: [] as string[], pushed: [] as { params: Record<string, string> }[], asked: 0, drawn: new Set<() => void>() }));
+vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
+vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1, width: 402 }), Alert: { alert: (title: string) => { scope.alerts.push(title); } },
+  AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
+vi.mock("expo-router", () => ({ router: { push: (to: never) => { scope.pushed.push(to); } } }));
+// As the provider does: every write draws the card again.
+vi.mock("@/lib/context", () => ({ useBaby: () => {
+  const [, draw] = React.useState(0);
+  React.useEffect(() => { const one = () => draw((n) => n + 1); scope.drawn.add(one); return () => { scope.drawn.delete(one); }; }, []);
+  return { ...(scope.b as object), state: (scope.b as { latest: () => unknown }).latest() };
+} }));
+vi.mock("@/lib/models", async () => await import("./models"));
+vi.mock("./reminder-permission", () => ({ askToNotify: async () => { scope.asked++; return "denied"; } }));
+vi.mock("../components/fever-call", () => ({ FeverCall: "FeverCall" }));
+vi.mock("../components/record-row", () => ({ recordIcon: () => "icon" }));
+vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget",
+  useColors: () => ({}), useToast: () => (message: string) => { scope.toasts.push(message); } }));
+import { AskChanges } from "../components/ask-changes";
+import { emptyState, type AskChange, type BabyRecord, type DeviceState } from "./models";
+
+let renderer: ReactTestRenderer | undefined, state: DeviceState;
+const change = (fields: Partial<AskChange>) => ({ id: "c1", action: "add", record_id: "n1", kind: "feeding", title: "Feeding", child_id: "juniper", occurred_at: "2026-11-04T08:40:00.000Z",
+  lines: [{ label: "Amount", before: null, after: "40 mL" }], entry: { body: "", data: { method: "bottle", amount: 40, unit: "ml" } }, ...fields }) as AskChange;
+const visit = change({ id: "c2", record_id: "n2", kind: "event", title: "Checkup", lines: [{ label: "Title", before: null, after: "Checkup" }], similar: "Checkup already on Nov 6",
+  entry: { body: "", data: { timezone: "UTC", all_day: false, reminder_minutes: [60] } as never } });
+const wet = { id: "d", kind: "diaper", title: "Diaper", body: "", child_id: "juniper", occurred_at: "2026-11-04T08:00:00.000Z", data: { type: "wet" }, revision: 2, created_at: "", updated_at: "" } as BabyRecord;
+const gone = change({ id: "c3", action: "delete", record_id: "d", kind: "diaper", title: "Diaper", revision: 2, entry: undefined, lines: [{ label: "Diaper", before: "Pee", after: null }] });
+const show = (changes: AskChange[], active = true) => { const card = <AskChanges changes={changes} active={active} />; return act(async () => { if (renderer) renderer.update(card); else renderer = create(card); }); };
+const words = () => renderer!.root.findAll((n) => ["Copy", "Notice"].includes(n.type as unknown as string)).map((n) => [n.props.children].flat().join(""));
+const buttons = () => renderer!.root.findAll((n) => (n.type as unknown) === "Button").map((n) => n.props.title as string);
+const press = async (name: string) => { await act(async () => { renderer!.root.findAll((n) => n.props.title === name || n.props.accessibilityLabel === name)[0].props.onPress(); await vi.advanceTimersByTimeAsync(1); }); };
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date("2026-11-04T10:00:00.000Z") });
+  vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  Object.assign(scope, { toasts: [], alerts: [], pushed: [], asked: 0 });
+  state = { ...emptyState(), records: [wet], bootstrap: { generation: 3, children: [{ id: "juniper", name: "Juniper", birth_date: "2026-10-20" }], profile: { timezone: "UTC" } } } as unknown as DeviceState;
+  const commit = async (next: (state: DeviceState) => DeviceState) => { state = next(state); scope.drawn.forEach((draw) => draw()); };
+  scope.b = { latest: () => state, commit, sync: async () => undefined, api: {}, saveDraft: async (key: string, draft: never) => { await commit((s) => ({ ...s, drafts: { ...s.drafts, [key]: draft } })); } };
+});
+afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it("shows every change with one Save, saves only on that tap, and offers Undo", async () => {
+  await show([change({}), visit]);
+  expect(words()).toEqual(expect.arrayContaining(["Check this before you save it", "Add feeding", "40 mL", "Possible repeat: Checkup already on Nov 6.", "Nothing is saved until you tap this."]));
+  expect(state.outbox).toEqual([]);
+  await press("Save all 2");
+  expect(state.outbox.map((m) => m.id)).toEqual(["c1", "c2"]);
+  expect([scope.toasts[0], scope.asked]).toEqual(["Saved.", 1]);
+  await show([change({}), visit]);
+  expect(buttons()).toEqual(["Open", "Open", "Undo"]);
+  await press("Undo");
+  await show([change({}), visit]);
+  expect([state.outbox, words()[0], buttons()]).toEqual([[], "Undone", []]);
+});
+it("takes one off without touching the others", async () => {
+  await show([change({}), gone]);
+  await press("Don’t delete diaper");
+  await show([change({}), gone]);
+  expect(words()).toContain("Not saved");
+  await press("Save");
+  expect(state.outbox.map((m) => m.id)).toEqual(["c1"]);
+});
+it("stops offering Undo when a delete is about to go", async () => {
+  await show([gone]);
+  await press("Delete");
+  await show([gone]);
+  expect(buttons()).toEqual(["Undo"]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(8100); });
+  expect(buttons()).toEqual([]);
+});
+it("says why nothing was saved, and won't offer an entry that moved on or a card that was replaced", async () => {
+  await show([gone]);
+  state = { ...state, records: [{ ...wet, revision: 3 }] };
+  await press("Delete");
+  expect(words()).toContain("This entry changed since Ask read it. Nothing was saved. Ask again to use what it says now.");
+  await show([gone]);
+  expect(buttons()).toEqual([]);
+  await show([change({})], false);
+  expect([buttons(), words()[0]]).toEqual([[], "Not saved"]);
+});
+it("opens a new one in the editor before saving, under the id Save would use", async () => {
+  await show([visit]);
+  await press("Edit first");
+  expect(scope.pushed).toEqual([{ pathname: "/edit", params: { draft: "ask-change:c2", kind: "event" } }]);
+  expect(state.drafts["ask-change:c2"]).toMatchObject({ id: "n2", title: "Checkup" });
+  expect(state.outbox).toEqual([]);
+});
+it("shows the call lines after a worrying entry", async () => {
+  await show([change({ kind: "temperature", entry: { body: "", data: { value: 101, unit: "f" } as never } })]);
+  await press("Save");
+  await show([change({ kind: "temperature", entry: { body: "", data: { value: 101, unit: "f" } as never } })]);
+  expect(renderer!.root.findAll((n) => (n.type as unknown) === "FeverCall")).toHaveLength(1);
+  act(() => renderer!.unmount()); renderer = undefined;
+  await show([change({ id: "c9", record_id: "n9", kind: "spit_up", entry: { body: "", data: { type: "spit_up", size: "small", blood: true } as never } })]);
+  await press("Save");
+  expect(scope.alerts).toEqual(["Call your pediatrician now"]);
+});

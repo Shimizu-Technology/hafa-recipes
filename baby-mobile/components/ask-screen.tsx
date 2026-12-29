@@ -9,6 +9,7 @@ import { ASK_UPDATE_TITLE, acknowledgeAsk, chooseSearchAge, needsAskAcknowledgme
 import { CANT_ANSWER_LINE, answeredCalmly, onlyCantTell, unavailablePlaceholder } from "../lib/ask-sources";
 import { citationExcerpt, readableCitations } from "@/lib/chat-citations";
 import { AnswerText, WebSources } from "./ask-answer";
+import { AskChanges } from "./ask-changes";
 import { AskHistory } from "./ask-history";
 import { AskWorking, CopyAnswer, useAnswerAnnouncement } from "./ask-working";
 import { kindIcon } from "@/components/record-row";
@@ -198,6 +199,8 @@ function AskChat({ back }: { back: boolean }) {
     const result = await chat.review(proposal);
     if (result) router.push({ pathname: "/edit", params: { draft: result.key, kind: result.kind } });
   }
+  // Only the newest card can still be saved: a later one replaces it.
+  const lastChanges = messages.reduce((last, message, index) => message.changes?.length ? index : last, -1);
   const latestAnswer = [...messages].reverse().find((message) => message.role === "assistant"),
     urgentReply = !showHistory && ["urgent_maternal", "harm", "baby_unwell"].includes(latestAnswer?.help ?? ""),
     // A failed question stays on screen after its error is cleared, as opening History does.
@@ -389,6 +392,7 @@ function AskChat({ back }: { back: boolean }) {
             {!!m.citations?.length && <FromYourEntries key={`${thisChat}:${m.id ?? index}`} citations={m.citations} onToggle={() => setHeld(true)}
               action={<CopyAnswer text={readableCitations(m.content, m.citations)} />} />}
             <WebSources sources={m.sources} />
+            {!!m.changes?.length && <AskChanges key={`changes:${thisChat}:${m.id ?? index}`} changes={m.changes} active={index === lastChanges} />}
             {m.proposal && (
               <Card tone="soft">
                 <Copy kind="heading">Proposed: {m.proposal.title}</Copy>

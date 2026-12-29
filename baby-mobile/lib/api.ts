@@ -49,7 +49,7 @@ export const familyClient = 3 as const;
 export const laborHeader = "X-Baby-Labor" as const;
 export const laborCapability = "1" as const;
 export const sendsCareDetails = true;
-const askAnswerHeaders = { "X-Baby-Answer-Format": "markdown-v1" };
+const askAnswerHeaders = { "X-Baby-Answer-Format": "markdown-v1", "X-Baby-Ask-Changes": "changes-v1" };
 /** What a write is fenced by: a generation, and the space it's for. A bare generation is the personal space's. */
 export type Fence = number | { generation: number; space_id?: string | null };
 type VideoState = Attachment & { state: "uploading" | "ready"; part_size: number; part_count: number; received: number[] };
