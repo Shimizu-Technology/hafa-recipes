@@ -453,7 +453,7 @@ export default function Edit() {
               d.occurred_at = zonedInstant(day, hour, minute, timezone).toISOString();
             }
             d.data = { type: "spit_up", ...(params.feed ? { feed_id: params.feed } : {}) };
-          } else if (active && recordDay(d.occurred_at, timezone) !== day) {
+          } else if (active && !params.draft && recordDay(d.occurred_at, timezone) !== day) {
             setKeptNotice(`Your unfinished spit-up from ${friendlyTime(d.occurred_at, now, timezone)} is open as you left it. Save it, or discard it to start a new one.`);
           }
         }
