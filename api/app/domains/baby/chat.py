@@ -33,7 +33,7 @@ from app.domains.baby.ask_child import (
 )
 from app.domains.baby.ask_dates import date_window, without_dates
 from app.domains.baby.ask_format import without_live_refs_in
-from app.domains.baby.ask_gate import ask_direct_on, ask_v2_allowed, ask_v2_flag_on
+from app.domains.baby.ask_gate import ask_changes_on, ask_direct_on, ask_v2_allowed, ask_v2_flag_on
 from app.domains.baby.ask_labor import (
     ask_readable,
     asks_about_birth_day,
@@ -168,10 +168,10 @@ def shorten_history_turn(turn, available):
     return shortened
 
 
-def model_history(history_rows, *, question="") -> list[dict[str, str]]:
+def model_history(history_rows, *, question="", notes=None) -> list[dict[str, str]]:
     """Keep the latest reply and fit older trusted turns within the conversation envelope."""
     remaining = min(140_000, 165_000 - ask_json_size(question))
-    turns = [{"role": item.role, "message": (item.content or {}).get("message", "")}
+    turns = [{"role": item.role, "message": (item.content or {}).get("message", "") + (notes.get(item.id, "") if notes else "")}
              for item in history_rows if is_trusted_history_message(item)]
     reply = next((index for index, turn in enumerate(turns) if turn["role"] == "assistant"), len(turns))
     reply_cost = min(history_cost(turns[reply]), remaining) if reply < len(turns) else 0
@@ -193,13 +193,15 @@ def model_history(history_rows, *, question="") -> list[dict[str, str]]:
     return list(reversed(kept))
 
 
-def public_answer_content(content: dict, *, rich=False) -> dict:
+def public_answer_content(content: dict, *, rich=False, changes=False) -> dict:
     """Strip server-only provenance keys before returning stored assistant content."""
     hidden = {LABOR_SAFE_HISTORY_KEY, CHILD_SCOPE_KEY, HISTORY_RECORDS}
     if not rich:
         hidden.add("rich_message")
     if rich != MARKDOWN_FORMAT:
         hidden.add("markdown")
+    if not changes:
+        hidden.add("changes")
     return {key: value for key, value in content.items() if key not in hidden}
 
 
@@ -207,6 +209,9 @@ def public_answer_content(content: dict, *, rich=False) -> dict:
 MARKDOWN_FORMAT = "markdown-v1"
 ANSWER_FORMATS = (RICH_ANSWER_FORMAT, MARKDOWN_FORMAT)
 AnswerFormat = Annotated[str | None, Header(alias="X-Baby-Answer-Format")]
+# Sent by a phone that can show Ask's prepared changes and save them. Any other never gets one, nor an answer that points to one.
+ChangesFormat = Annotated[str | None, Header(alias="X-Baby-Ask-Changes")]
+CHANGES_FORMAT = "changes-v1"
 
 
 def focus_date_of(messages):
@@ -252,7 +257,7 @@ def citations_for(citations, *, legacy):
     return [item for item in citations or [] if item.get("kind", "source") in V1_KINDS]
 
 
-def message_response(row, *, legacy=False, rich=False):
+def message_response(row, *, legacy=False, rich=False, changes=False):
     response = {
         "id": row.id,
         "conversation_id": row.conversation_id,
@@ -270,6 +275,8 @@ def message_response(row, *, legacy=False, rich=False):
         response["rich_message"] = row.content["rich_message"]
     if rich == MARKDOWN_FORMAT and row.role == "assistant" and row.content.get("markdown"):
         response["markdown"] = row.content["markdown"]
+    if changes and row.role == "assistant" and row.content.get("changes"):
+        response["changes"] = row.content["changes"]
     return response
 
 
@@ -899,7 +906,7 @@ async def conversations(user: User, db: Database, access: Access = None):
 
 @router.get("/conversations/{identifier}")
 async def get_conversation(identifier: UUID, user: User, db: Database, client: Client = None,
-                           access: Access = None, answer_format: AnswerFormat = None):
+                           access: Access = None, answer_format: AnswerFormat = None, ask_changes: ChangesFormat = None):
     row = await db.scalar(select(BabyConversation).where(
         BabyConversation.id == identifier, conversation_scope(BabyConversation, access)))
     if row is None:
@@ -916,7 +923,8 @@ async def get_conversation(identifier: UUID, user: User, db: Database, client: C
     return {
         **await conversation_reply(db, row, access),
         "focus_date": focus_date_of(messages),
-        "messages": [message_response(message, legacy=legacy_client(client), rich=answer_format if answer_format in ANSWER_FORMATS else None)
+        "messages": [message_response(message, legacy=legacy_client(client), rich=answer_format if answer_format in ANSWER_FORMATS else None,
+                                      changes=ask_changes == CHANGES_FORMAT)
                      for message in messages],
     }
 
@@ -972,10 +980,11 @@ async def delete_conversation(
 @router.post("/chat")
 async def chat(
     body: ChatRequest, user: User, db: Database, generation: Generation, client: Client = None,
-    access: Access = None, answer_format: AnswerFormat = None,
+    access: Access = None, answer_format: AnswerFormat = None, ask_changes: ChangesFormat = None,
 ):
     try:
-        return await answer_chat(body, user, db, generation, client, access, rich=answer_format if answer_format in ANSWER_FORMATS else None)
+        return await answer_chat(body, user, db, generation, client, access, rich=answer_format if answer_format in ANSWER_FORMATS else None,
+                                 changes=ask_changes == CHANGES_FORMAT)
     except HTTPException as failure:
         raise says_where_to_go(failure) from None
 
@@ -1153,7 +1162,7 @@ class AnswerInProgress(HTTPException):
     """This same question is still being answered, so nothing may be saved as its answer."""
 
 
-async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None, calls=()):
+async def answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None, calls=(), changes=False):
     """One timing line per question, retries included, around the answer itself. ``calls``: signs an earlier try read."""
     from app.domains.baby.ask_safety import REQUEST_QUESTION, question_safety
 
@@ -1163,12 +1172,12 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2, 
         token = REQUEST_QUESTION.set(facts)
         try:
             return await _answer_chat(body, user, db, generation, client, access, retries=retries, rich=rich, ref_retry=ref_retry,
-                                      calls=calls)
+                                      calls=calls, changes=changes)
         finally:
             REQUEST_QUESTION.reset(token)
 
 
-async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None, calls=()):
+async def _answer_chat(body, user, db, generation, client, access, *, retries=2, rich=False, ref_retry=None, calls=(), changes=False):
     # After sign-in and access, and before anything that could say no: the AI being off, a limit, a budget, consent.
     personal_space_id = access.personal_space_id if access.enabled else None  # Read first: a rollback below expires it.
     names = await child_names(db, access, user.id)
@@ -1181,7 +1190,7 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     if not urgent or (call_first(urgent) and body.ask_v2):
         try:
             return await _model_answer(body, user, db, generation, client, access, names, retries=retries, rich=rich,
-                                       ref_retry=ref_retry, urgent=urgent, calls=calls, emergency=emergency)
+                                       ref_retry=ref_retry, urgent=urgent, calls=calls, emergency=emergency, changes=changes)
         except Exception as failure:
             # Another try is answering this, and says "call now" itself. An emergency's words are said now all the same.
             if not (emergency or not isinstance(failure, AnswerInProgress) and (urgent or calls)):
@@ -1202,7 +1211,8 @@ async def _answer_chat(body, user, db, generation, client, access, *, retries=2,
     return await fixed_reply(body, user, db, generation, access, message, kind, client=client)
 
 
-async def _model_answer(body, user, db, generation, client, access, names, *, retries, rich, ref_retry, calls, emergency, urgent=None):
+async def _model_answer(body, user, db, generation, client, access, names, *, retries, rich, ref_retry, calls, emergency, urgent=None,
+                        changes=False):
     from app.domains.baby.ask_gate import health_release_allowed
 
     long = len(body.message) > ASK_SHORT_QUESTION_CHARS
@@ -1234,7 +1244,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                 raise HTTPException(404, "Conversation context is no longer available")
             ask_timing.replayed()
             return {
-                "conversation_id": answer.conversation_id, **public_answer_content(answer.content, rich=rich),
+                "conversation_id": answer.conversation_id, **public_answer_content(answer.content, rich=rich, changes=changes),
                 "citations": citations_for(
                     answer.content.get("citations", []), legacy=legacy_client(client)
                 ),
@@ -1383,11 +1393,16 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
             .limit(12)
         )
     )
+    direct = use_v2 and ask_direct_on(user.id)
+    can_change = changes and direct and ask_changes_on(user.id) and not child_focus.source_id
     safe_rows, dependencies = await scoped_history(
         db, readable, generation, history_rows, history_marker,
         lambda question: uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{question}"),
-        child_focus.child_id)
-    history = model_history(safe_rows, question=body.message)
+        child_focus.child_id, changes=can_change)
+    if can_change:
+        from app.domains.baby.ask_changes import outcomes
+    notes = await outcomes(db, readable, generation, safe_rows) if can_change else None
+    history = model_history(safe_rows, question=body.message, notes=notes)
     # A day's chat stays on its day when reopened, whatever the next request remembers.
     focus_day = None
     if use_v2:
@@ -1402,7 +1417,6 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
     from app.domains.baby.ask_tools import about_her_baby, permissions_for
 
     permissions = await asyncio.to_thread(permissions_for, body.message) if use_v2 and long else None
-    direct = use_v2 and ask_direct_on(user.id)
     care = direct or not use_v2 or bool(focus_day) or "logs" in (allowed := permissions if permissions is not None else permissions_for(body.message))
     if not care and (child_focus.child_id or not child_focus.scoped):
         # Only the names of the children this pack is about: "Why is Rowan so cranky?" is no reason to send Juniper's day.
@@ -1502,6 +1516,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                     child_names=pack_child_names, focus=child_focus, permissions=EVERY_READ if direct else permissions,
                     layout_names=names, every_read=direct,
                 )
+                tools.can_change = can_change
                 focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (
                     {"kind": "day", "date": focus_day} if focus_day else None
                 )
@@ -1613,7 +1628,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
         if published:
             message = clean_assistant_message(published["message"]) if use_v2 else settled_links(published["message"], ())
             payload.update(message=message, sources=published["sources"], help=published["help"])
-            payload.update({key: published[key] for key in ("rich_message", "markdown") if key in published})
+            payload.update({key: published[key] for key in ("rich_message", "markdown", "changes") if key in published})
         access = await access_for(db, user.id, client=client,
                                   space_id=personal_space_id if access.enabled else None,
                                   generation=generation, write=True)
@@ -1667,7 +1682,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
         await touch(answer, access.target)
         await touch(conversation, access.target)
         await db.commit()
-        return {"conversation_id": conversation_id, **public_answer_content(payload, rich=rich)}
+        return {"conversation_id": conversation_id, **public_answer_content(payload, rich=rich, changes=changes)}
     except Exception as failure:
         ask_timing.failed(failure)
         await db.rollback()
@@ -1691,7 +1706,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                 access = await access_for(db, user.id, client=client, space_id=personal_space_id,
                                           generation=generation, write=True)
                 return await answer_chat(original_body, user, db, generation, client, access, retries=retries - 1,
-                                         rich=rich, ref_retry=ref_retry, calls=calls)
+                                         rich=rich, ref_retry=ref_retry, calls=calls, changes=changes)
             raise HTTPException(409, "Your library changed while answering; please retry") from None
         if isinstance(failure, HTTPException):
             raise failure

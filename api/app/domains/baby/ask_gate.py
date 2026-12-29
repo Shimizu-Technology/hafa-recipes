@@ -44,6 +44,11 @@ def ask_direct_on(actor=None):
             and getattr(settings, "baby_health_release_audience", "public") == "private_family")
 
 
+def ask_changes_on(actor=None):
+    """Whether Ask may prepare entries. It never saves one: the phone does, when the parent taps Save."""
+    return bool(getattr(get_settings(), "baby_ask_changes_enabled", False)) and ask_direct_on(actor)
+
+
 def ask_v2_consented(profile):
     return bool(profile.get("ai_consent")) and profile.get("ai_consent_version") == ASK_CONSENT_VERSION
 

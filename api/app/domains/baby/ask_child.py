@@ -219,8 +219,24 @@ async def history_versions(db, owner, generation, ids, child_id=None):
     return versions
 
 
-async def scoped_history(db, owner, generation, rows, marker, answer_id, child_id=None):
-    """An answer may quote uncited entries or earlier turns. Check the complete chain."""
+def own_changes(content):
+    """The revisions an entry gets when she saves this answer's own change to it, and when she undoes that, and the entries
+    it was to delete. The turn still stands then: its note says what became of each change (``ask_changes.outcomes``)."""
+    edited, deleted = {}, set()
+    for item in content.get("changes") or []:
+        try:
+            if item["action"] == "edit":
+                edited[UUID(item["record_id"])] = (item["revision"] + 1, item["revision"] + 2)
+            elif item["action"] == "delete":
+                deleted.add(UUID(item["record_id"]))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue  # A card of another version vouches for nothing, so its turn stands only if its entries still do.
+    return edited, deleted
+
+
+async def scoped_history(db, owner, generation, rows, marker, answer_id, child_id=None, *, changes=False):
+    """An answer may quote uncited entries or earlier turns. Check the complete chain. ``changes`` is whether this question
+    is told what came of the changes earlier answers prepared; without that, an entry they changed has just changed."""
     if marker is None:
         return rows, {}
     by_id = {row.id: row for row in rows}
@@ -233,11 +249,14 @@ async def scoped_history(db, owner, generation, rows, marker, answer_id, child_i
             continue
         versions = answer.content.get(HISTORY_RECORDS)
         if isinstance(versions, dict):
-            pairs.append((row.id, answer.id, {UUID(key): rev for key, rev in versions.items()}))
-    current = await history_versions(db, owner, generation, {key for _, _, refs in pairs for key in refs}, child_id)
+            pairs.append((row.id, answer.id, {UUID(key): rev for key, rev in versions.items()}, own_changes(answer.content if changes else {})))
+    current = await history_versions(db, owner, generation, {key for _, _, refs, _ in pairs for key in refs}, child_id)
+    leaving = {key for _, _, refs, (_, deleted) in pairs for key in deleted & refs.keys()} - current.keys()
+    gone = set(await db.scalars(select(BabyRecord.id).where(
+        row_scope(BabyRecord, owner, generation), BabyRecord.id.in_(leaving), BabyRecord.deleted_at.is_not(None)))) if leaving else set()
     kept, dependencies = set(), {}
-    for question, answer, refs in pairs:
-        if all(key in current and current[key][2] == revision for key, revision in refs.items()):
+    for question, answer, refs, (edited, deleted) in pairs:
+        if all(key in current and current[key][2] in {revision, *edited.get(key, ())} or key in deleted & gone for key, revision in refs.items()):
             kept.update((question, answer))
-            dependencies.update({key: current[key] for key in refs})
+            dependencies.update({key: current[key] for key in refs if key in current})
     return [row for row in rows if row.id in kept], dependencies
