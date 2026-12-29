@@ -1486,6 +1486,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                     RefRetry,
                     alongside_question_check,
                     answer_question,
+                    call_now_above,
                     check_reply,
                     urgent_reply,
                 )
@@ -1523,6 +1524,8 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                         emergency.append({"message": MESSAGES[HARM], "help": HARM})
                     elif published["help"]:
                         calls.extend(tier for tier in (found, published["help"]) if tier)
+                    elif calls:  # An earlier try of this question found one, and then her library changed.
+                        published = call_now_above(published, set(calls))
                     result = AnswerOutput(message=published["message"][:12_000])
                     context, displays = list(tools.citable.values()), tools.displays
                 else:

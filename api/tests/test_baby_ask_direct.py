@@ -130,6 +130,23 @@ async def test_a_retry_keeps_the_time_limit_of_a_sign_the_first_try_found(baby_a
     assert (len(tries), body["message"]) == (2, MESSAGES[BABY_UNWELL])
 
 
+@needs_db
+async def test_a_retry_that_misses_the_sign_still_says_to_call(baby_api, direct, monkeypatch):  # noqa: F811
+    await enable(baby_api)
+    direct.replies = [reply("Call her doctor now.", care_now=BABY_UNWELL), reply("She looks fine.")]
+    tries, real = [], chat.verify_context
+
+    async def changed(*args, **kwargs):
+        tries.append(1)
+        if len(tries) == 1:
+            raise chat.ContextChanged()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(chat, "verify_context", changed)
+    body = (await ask(baby_api, "Things feel strange")).json()
+    assert (len(tries), body["message"], body["help"]) == (2, f"{MESSAGES[BABY_UNWELL]}\n\nShe looks fine.", BABY_UNWELL)
+
+
 def world(**fields):
     return SimpleNamespace(web_sources=[], citable={}, zone=GUAM, **fields)
 
