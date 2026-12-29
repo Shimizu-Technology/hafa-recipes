@@ -8,7 +8,7 @@ import { kindName, type AskChange, type AskChangeFields, type AskChangeKept, typ
 import { mutationRecordIds } from "./mutation-chain";
 import { addMutation, inheritedFiles, pendingRecords, withoutQueued } from "./outbox";
 import { takeable, withoutSaved } from "./quick-care";
-import { choiceFor, fittingChild, stampedDraft } from "./spaces";
+import { choiceFor, familySpaces, fittingChild, stampedDraft } from "./spaces";
 import { spitUpCall } from "./spit-up";
 import { withFittingVisit, withVisitLink } from "./visits";
 
@@ -23,6 +23,8 @@ type Account = Pick<ReturnType<typeof useBaby>, "api" | "commit" | "owner" | "st
 export const undoFor = 60 * 60_000;
 export const changedSince = "This entry changed since Ask read it. Nothing was saved. Ask again to use what it says now.";
 export const cantUndo = "Something here changed since you saved it, so nothing was undone. Open the entry to change it.";
+const offItsVisit = "That visit is kept somewhere this can’t go with it, so nothing was saved. Ask again without the visit.";
+const wouldEndFeed = "A feed is running for this baby, and saving this one would end it. End that one first.";
 const notHeld = "You can’t change that from this phone any more. Nothing was saved.";
 
 const instant = /^\d{4}-\d{2}-\d{2}T\d/;
@@ -59,8 +61,11 @@ export function changeStatus(state: DeviceState, change: AskChange, rows: readon
   return holds(row, change.now!) ? "saved" : holds(row, change.was!) ? "open" : "changed";
 }
 
-/** Whether a new entry still stands as its card had it. A visit's link may have come off where it was saved (`addedDraft`). */
-export const standsAsAdded = (row: BabyRecord, change: AskChange) => holds(row, { title: change.title, body: change.entry!.body, occurred_at: change.occurred_at,
+/**
+ * Whether a new entry still stands as its card had it: at its first revision, so nobody has added a photo or anything else
+ * its card never had. A visit's link may have come off where it was saved (`addedDraft`).
+ */
+export const standsAsAdded = (row: BabyRecord, change: AskChange) => (row.revision ?? 0) <= 1 && holds(row, { title: change.title, body: change.entry!.body, occurred_at: change.occurred_at,
   data: row.data.event_id ? change.entry!.data : { ...change.entry!.data, event_id: null } });
 
 /**
@@ -70,14 +75,19 @@ export const standsAsAdded = (row: BabyRecord, change: AskChange) => holds(row, 
 export function addedDraft(state: DeviceState, change: AskChange, owner: string, rows: readonly BabyRecord[] = pendingRecords(state)): EditorDraft | null {
   const draft: EditorDraft = { id: change.record_id, kind: change.kind, title: change.title, body: change.entry!.body, child_id: change.child_id,
     occurred_at: change.occurred_at, data: change.entry!.data, files: [], ...(change.just_me === undefined ? {} : { shared: !change.just_me }) };
-  const placed = stampedDraft(state, undefined, draft);
+  const { bootstrap } = state, family = familySpaces(bootstrap)[0];
+  // A list isn't asked who sees it as it's written, so where it goes is said outright: where the card says, or with the family.
+  const listed = draft.kind === "routine" && draft.shared !== undefined && family?.role === "parent" ? { ...draft, space_id: draft.shared ? family.id : bootstrap!.personal_space_id } : draft,
+    stamped = stampedDraft(state, undefined, listed),
+    placed = stamped?.kind === "routine" && stamped.space_id ? { ...stamped, shared: stamped.space_id !== bootstrap?.personal_space_id } : stamped;
   // Kept to herself, an entry can't name a baby who's the family's. The card says so before she saves (`whoSees`).
   if (!placed || !state.bootstrap) return placed;
   const fitted = { ...placed, child_id: fittingChild(state.bootstrap, placed) };
   return fitted.data.event_id ? withVisitLink(withFittingVisit(fitted, rows, owner), rows, state.bootstrap.personal_space_id, fitted.data.event_id) : fitted;
 }
 /** Where Edit keeps a new entry until she saves it there. */
-export const editSlot = (change: AskChange) => `ask-change:${change.id}`;
+const slotPrefix = "ask-change:";
+export const editSlot = (change: AskChange) => `${slotPrefix}${change.id}`;
 /**
  * A new entry as Edit opens it, just as its card has it. A question's title is left for the editor to take from its words,
  * so it follows what she writes, and one on no visit says so, or the editor would pick the next one for her.
@@ -101,18 +111,23 @@ export function whoSees(state: DeviceState, change: AskChange, owner: string, ro
     offVisit: !!change.entry!.data.event_id && !draft!.data.event_id && !draft!.data.own_event_id } : null;
 }
 
+/** How far ahead of this phone the other one's clock may be, as the API allows. */
+const clockSlack = 60_000;
 /** The feed as it is with these values, sent the way the editor sends one: a start keeps the timer's end, and a length given replaces the timer. */
 function timedFeed(row: BabyRecord, next: RecordWrite, keepsTimer: boolean, now: Date): RecordWrite {
   const { actions, state, end_at, ...data } = next.data;
   if (next.data.method !== "breast") return { ...next, data };
   const same = alike(row.occurred_at, next.occurred_at) && (["side", "duration_minutes"] as const).every((key) => alike(row.data[key], data[key]));
   if (same || (!actions?.length && !end_at)) return next;
+  const timing = alike(row.occurred_at, next.occurred_at) && alike(row.data.duration_minutes, data.duration_minutes);
+  // Only its side: with no taps left to follow, its end and length stay just as they are.
+  if (timing && !actions?.length) return next;
   if (state !== "finished" && actions?.length && !end_at) // Its end was never tapped, and the API won't take one with it.
     return keepsTimer && alike(row.data.side, data.side) ? { ...next, data: { ...next.data, actions: retimedActions(actions, next.occurred_at) } }
       : { ...next, data: { ...data, state: "finished" } };
-  const ended = keepsTimer ? reduceFeed(actions)?.end_at : undefined,
+  const ended = keepsTimer || timing ? reduceFeed(actions)?.end_at : undefined,
     { files: _, ...timed } = prepareFeed({ ...next, files: [], ...(ended ? { data: { ...next.data, end_at: ended } } : {}),
-      feed_timing: { start: next.occurred_at, ...(ended ? { end: ended } : { minutes: data.duration_minutes ?? undefined }) } } as EditorDraft, now);
+      feed_timing: { start: next.occurred_at, ...(ended ? { end: ended } : { minutes: data.duration_minutes ?? undefined }) } } as EditorDraft, new Date(now.getTime() + clockSlack));
   return timed as RecordWrite;
 }
 /** An entry with a change's values over it, and everything else as it is. */
@@ -126,27 +141,48 @@ const queued = (state: DeviceState, mutation: Mutation) => {
   if (next === state) throw Error(notHeld);
   return next;
 };
+const noted = (state: DeviceState, ids: readonly string[], to: AskChangeKept["state"], now: Date): DeviceState["askChanges"] =>
+  Object.fromEntries([...Object.entries(state.askChanges ?? {}).filter(([id]) => !ids.includes(id)), ...ids.map((id) => [id, { state: to, at: now.toISOString() }] as const)].slice(-200));
 /** What she did with these, and nothing left of them in the editor. */
 const kept = (state: DeviceState, changes: readonly AskChange[], to: AskChangeKept["state"], now: Date): DeviceState => ({ ...state,
   drafts: Object.fromEntries(Object.entries(state.drafts).filter(([slot]) => !changes.some((change) => editSlot(change) === slot))),
-  askChanges: Object.fromEntries([...Object.entries(state.askChanges ?? {}).filter(([id]) => !changes.some((change) => change.id === id)),
-    ...changes.map((change) => [change.id, { state: to, at: now.toISOString() }] as const)].slice(-200)) });
+  askChanges: noted(state, changes.map((change) => change.id), to, now) });
+/** Saved from Edit, in the same write: its card must never offer it again, even once she's deleted it. */
+export const savedInEditor = (state: DeviceState, slot: string, now = new Date()): Partial<DeviceState> =>
+  slot.startsWith(slotPrefix) ? { askChanges: noted(state, [slot.slice(slotPrefix.length)], "saved", now) } : {};
 
-function added(state: DeviceState, change: AskChange, owner: string, rows: readonly BabyRecord[]): Mutation {
-  const draft = addedDraft(state, change, owner, rows);
+function added(state: DeviceState, change: AskChange, owner: string, rows: readonly BabyRecord[], visit?: BabyRecord): Mutation {
+  const draft = addedDraft(state, change, owner, visit ? [...rows, visit] : rows);
   if (!draft) throw Error(notHeld);
+  // Its card couldn't say so: this phone only met the visit as she saved.
+  if (visit && !draft.data.event_id && !draft.data.own_event_id) throw Error(offItsVisit);
   const { files: _, shared: __, space_id, generation, ...record } = draft, at = Date.parse(record.occurred_at);
   const write: RecordWrite = { ...record, kind: change.kind };
   if (change.kind === "feeding" && record.data.method === "breast") {
     const feed = runningFeed(rows, record.child_id);
     if (feed && at >= Math.min(Date.parse(feed.started_at), Date.parse(feed.record.occurred_at)))
-      throw Error("A feed is running for this baby, and saving this one would end it. End that one first.");
+      throw Error(wouldEndFeed);
     write.preserve_running_feed = true;
   }
   if (change.kind === "sleep" && !record.data.end_at && rows.some((row) => row.kind === "sleep" && row.child_id === record.child_id && !row.data.end_at))
     throw Error("A sleep is already running for this baby. End that one first.");
   return { id: change.id, generation: generation ?? state.bootstrap!.generation, type: "save", ...(space_id ? { space_id } : {}), record: write, files: [], held_create: true };
 }
+
+const visitOf = (change: AskChange) => (change.action === "add" && (change.entry!.data.event_id as string | null | undefined)) || "";
+/** An edit over the entry as this phone has it now, unless its feed is on the timer, or would end one that is. */
+function edited(state: DeviceState, change: AskChange, row: BabyRecord, rows: readonly BabyRecord[], generation: number, now: Date): Mutation {
+  const record = amended(row, change.now!, !!change.keeps_timer, now);
+  if (row.kind === "feeding") {
+    if (runningFeed(rows, row.child_id)?.record.id === row.id) throw Error("This feed’s timer is running. End it on Today first.");
+    const feed = record.data.method === "breast" && (row.data.method !== "breast" || !alike(row.occurred_at, record.occurred_at) || row.child_id !== record.child_id)
+      ? runningFeed(rows, record.child_id) : undefined;
+    if (feed && Date.parse(record.occurred_at) >= Date.parse(feed.record.occurred_at)) throw Error(wouldEndFeed);
+  }
+  return { id: change.id, generation, type: "save", ...(row.space_id ? { space_id: row.space_id } : {}), record, files: inheritedFiles(state, row.id), marks_sent: true };
+}
+/** Off the phone or changed first, so what's new meets what is left: a sleep can start once the one before it has ended. */
+const turn = { delete: 0, edit: 1, add: 2 } as const;
 
 /**
  * Save these changes in one write: all of them, or none and why. Each is queued under its own id, so a second tap or a
@@ -156,12 +192,17 @@ export async function saveAskChanges(b: Account, changes: readonly AskChange[], 
   const here = pendingRecords(b.latest?.() ?? b.state), read = new Map<string, BabyRecord>();
   for (const change of changes)
     if (change.action !== "add" && !here.some((row) => row.id === change.record_id)) read.set(change.record_id, await b.api.record(change.record_id));
+  // Where a visit is decides where a question or note can go, once a family has a place of its own.
+  if (familySpaces((b.latest?.() ?? b.state).bootstrap).length) for (const change of changes) {
+    const visit = visitOf(change);
+    if (visit && !here.some((row) => row.id === visit) && !read.has(visit)) read.set(visit, await b.api.record(visit));
+  }
   const deletes = changes.filter((change) => change.action === "delete");
   await b.commit((state) => {
-    const open = changes.filter((change) => !state.askChanges?.[change.id]);
+    const open = changes.filter((change) => !state.askChanges?.[change.id]).sort((one, two) => turn[one.action] - turn[two.action]);
     return kept(open.reduce((next, change) => {
       const rows = pendingRecords(next);
-      if (change.action === "add") return rows.some((row) => row.id === change.record_id) ? next : queued(next, added(next, change, b.owner, rows));
+      if (change.action === "add") return rows.some((row) => row.id === change.record_id) ? next : queued(next, added(next, change, b.owner, rows, rows.some((row) => row.id === visitOf(change)) ? undefined : read.get(visitOf(change))));
       const row = rows.find((one) => one.id === change.record_id) ?? read.get(change.record_id), generation = row?.generation ?? next.bootstrap!.generation;
       if (!row) throw Error("That entry isn’t on this phone any more. Nothing was saved.");
       if (change.action === "delete") {
@@ -172,15 +213,26 @@ export async function saveAskChanges(b: Account, changes: readonly AskChange[], 
       }
       if (holds(row, change.now!)) return next;
       if (!holds(row, change.was!)) throw Error(changedSince);
-      return queued(next, { id: change.id, generation, type: "save", ...(row.space_id ? { space_id: row.space_id } : {}),
-        record: amended(row, change.now!, !!change.keeps_timer, now), files: inheritedFiles(next, row.id) });
+      return queued(next, edited(next, change, row, rows, generation, now));
     }, state), open, "saved", now);
   });
   void b.sync();
 }
 
-/** Its save or delete came back refused, or can't go until she decides: Sync has it, with why, and Retry and Discard. */
-export const stuckChange = (state: DeviceState, change: AskChange) => state.outbox.some((m) => m.id === change.id && (!!m.error || !!("conflict" in m && m.conflict) || !!m.localOnly || !!m.left_space));
+/** Its save or delete while it's still on this phone, from its card or from Edit. */
+export const waitingChange = (state: DeviceState, change: AskChange) => state.outbox.find((m) => m.id === change.id || (change.action === "add" && m.type === "save" && m.record.id === change.record_id));
+/** It came back refused, or can't go until she decides: Sync has it, with why, and Retry and Discard. */
+export const stuckChange = (state: DeviceState, change: AskChange) => {
+  const m = waitingChange(state, change);
+  return !!m && (!!m.error || !!("conflict" in m && m.conflict) || !!m.localOnly || !!m.left_space);
+};
+/** Whether an entry this phone doesn't hold is known to be gone. Not being here proves nothing: an old one leaves the phone's copy. */
+export const knownGone = (state: DeviceState, change: AskChange) => !!state.settled?.[change.id]?.discarded || !!state.removed?.some((key) => key.endsWith(`:${change.record_id}`)) ||
+  state.outbox.some((m) => m.type === "delete" && m.record.id === change.record_id);
+const others = (state: DeviceState, change: AskChange) => state.outbox.some((m) => m.id !== change.id && mutationRecordIds(m).includes(change.record_id));
+/** Her edit, if its request hasn't begun and nothing follows it: taken off the phone, the entry is just what it was, its timer too. */
+const unsentEdit = (state: DeviceState, change: AskChange) => state.outbox.some((m) => m.id === change.id && m.type === "save" && !!m.marks_sent && !m.sent && !m.attempts) &&
+  !stuckChange(state, change) && !others(state, change);
 /** Whether every one of these can still be put back exactly: saved here lately, and nothing about it changed since. */
 export function undoableChanges(state: DeviceState, changes: readonly AskChange[], now = Date.now(), rows: readonly BabyRecord[] = pendingRecords(state)) {
   return changes.length > 0 && changes.every((change) => {
@@ -188,7 +240,8 @@ export function undoableChanges(state: DeviceState, changes: readonly AskChange[
     if (mine?.state !== "saved" || stuckChange(state, change) || now - Date.parse(mine.at) > undoFor) return false;
     if (change.action === "delete") return takeable(state.outbox.find((m) => m.id === change.id), now);
     if (!row) return false;
-    return change.action === "edit" ? holds(row, change.now!) : standsAsAdded(row, change);
+    // A later edit still on its way would go with a new entry, so it isn't offered then.
+    return change.action === "edit" ? holds(row, change.now!) : standsAsAdded(row, change) && !others(state, change);
   });
 }
 /** Put these back as they were, in one write: all of them, or none. */
@@ -196,7 +249,7 @@ export async function undoAskChanges(b: Account, changes: readonly AskChange[], 
   await b.commit((state) => {
     if (!undoableChanges(state, changes, now.getTime())) throw Error(cantUndo);
     return kept([...changes].reverse().reduce((next, change) => {
-      if (change.action === "delete") return withoutQueued(next, [change.id]);
+      if (change.action === "delete" || (change.action === "edit" && unsentEdit(next, change))) return withoutQueued(next, [change.id]);
       const row = pendingRecords(next).find((one) => one.id === change.record_id)!, id = Crypto.randomUUID(), generation = row.generation ?? next.bootstrap!.generation;
       if (change.action === "add") {
         const { next: without } = withoutSaved(next, row, change.id, { id, generation, label: change.title.trim() || kindName[change.kind] });

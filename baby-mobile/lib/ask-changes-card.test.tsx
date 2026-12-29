@@ -66,9 +66,20 @@ it("never says Saved for one that was refused, and sends her to Sync for it", as
   expect([words().includes("Saved"), buttons()]).toEqual([false, ["Review"]]);
   await press("Review");
   expect(scope.pushed).toEqual(["/sync"]);
-  state = { ...state, outbox: [] }; // Discarded there.
+  state = { ...state, outbox: [], settled: { c1: { discarded: true } } } as never; // Discarded there.
   await show([change({})]);
   expect(words()).toContain("Not there now");
+  state = { ...state, settled: {} }; // An old one that has only left this phone's copy can still be opened.
+  await show([change({})]);
+  expect([words().includes("Not there now"), buttons()]).toEqual([false, ["Open"]]);
+});
+it("saves none of a card while one of it has moved on, until she takes that one off", async () => {
+  state = { ...state, records: [{ ...wet, revision: 3 }] };
+  await show([change({}), gone]);
+  expect(buttons()).toEqual([]);
+  expect(words()).toContain("One of these can’t be saved as it was. Take it off with ✕ to save the rest, or ask again.");
+  await press("Don’t delete diaper");
+  expect(buttons()).toEqual(["Save"]);
 });
 it("takes one off without touching the others", async () => {
   await show([change({}), gone]);
@@ -91,13 +102,15 @@ it("says which entry a change is to, by its day alone when that's all it has", (
   const edit = change({ action: "edit", record_id: "e", kind: "event", title: "Grandma visits", occurred_at: "2026-11-06T14:00:00.000Z", was: { data: { location: null } }, now: { data: { location: "Home" } } }),
     row = { ...wet, id: "e", kind: "event", data: { all_day: true, timezone: "Pacific/Guam" } } as never;
   expect(which(edit, state.bootstrap, row)).toMatch(/^Grandma visits · .*7, 2026$/);
+  const two = { ...state.bootstrap!, children: [...state.bootstrap!.children, { id: "wren", name: "Wren" }] } as never;
+  expect(which({ ...edit, child_id: "juniper", was: { child_id: null, data: {} } }, two, row)).not.toContain("Juniper"); // It had no baby before.
   expect(which({ ...edit, lines: [{ label: "When", before: "Fri", after: "Sat" }] }, state.bootstrap, row)).toBe("Grandma visits");
 });
 it("stops offering Undo when a delete is about to go", async () => {
   await show([gone]);
   await press("Delete");
   await show([gone]);
-  expect(buttons()).toEqual(["Undo"]);
+  expect([words()[0], buttons()]).toEqual(["Deleted", ["Undo"]]);
   await act(async () => { await vi.advanceTimersByTimeAsync(8100); });
   expect(buttons()).toEqual([]);
 });

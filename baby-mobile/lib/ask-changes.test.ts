@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { addedDraft, alike, callFor, cantUndo, changeStatus, changedSince, editorDraft, editSlot, leftInEditor, removeAskChange, saveAskChanges, undoAskChanges, undoFor, undoableChanges, whoSees } from "./ask-changes";
+import { addedDraft, alike, callFor, cantUndo, changeStatus, changedSince, editorDraft, editSlot, leftInEditor, removeAskChange, saveAskChanges, savedInEditor, undoAskChanges, undoFor, undoableChanges, whoSees } from "./ask-changes";
 import { emptyState, type AskChange, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
@@ -103,6 +103,29 @@ describe("saving", () => {
     await saveAskChanges(b, [visit(true), { ...bottle, id: "c4" , record_id: "n4" }], 8500, NOW);
     expect(b.state.outbox).toMatchObject([{ space_id: "own", generation: 3, record: { child_id: null } }, { space_id: "home", generation: 7, record: { child_id: "juniper" } }]);
   });
+  it("keeps a list where its card says, and with the family unless she said just her", async () => {
+    const b = account(true), list = (id: string, just_me?: boolean) => change({ id, record_id: `r-${id}`, kind: "routine", title: "Bag", just_me, entry: { body: "", data: { routine_type: "checklist", items: [] } as never } });
+    for (const [one, seen, space, child] of [[list("a"), "Family", "home", "juniper"], [list("b", false), "Family", "home", "juniper"], [list("c", true), "Just me", "own", null]] as const) {
+      expect(whoSees(b.state, one, "kami")).toMatchObject({ seen, unassigned: !child });
+      await saveAskChanges(b, [one], 8500, NOW);
+      expect(saves(b).at(-1)).toMatchObject({ space_id: space, record: { child_id: child } });
+    }
+    expect(whoSees(account().state, list("d"), "kami")).toBeNull();
+  });
+  it("finds out where a visit is before it puts a question on it, in a family", async () => {
+    const b = account(true), asks = (just_me?: boolean) => change({ kind: "question", title: "Sleep?", just_me, entry: { body: "Sleep?", data: { event_id: "far" } as never } });
+    b.api.record.mockResolvedValue(row({ id: "far", kind: "event", title: "Checkup", space_id: "home" }));
+    await expect(saveAskChanges(b, [asks(true)], 8500, NOW)).rejects.toThrow("Ask again without the visit");
+    expect([b.state.outbox, b.state.askChanges]).toEqual([[], undefined]);
+    await saveAskChanges(b, [asks()], 8500, NOW);
+    expect(saves(b)[0]).toMatchObject({ space_id: "home", record: { data: { event_id: "far" } } });
+  });
+  it("starts a sleep on the same card as the end of the last one, whichever comes first", async () => {
+    const b = account(), napping = row({ id: "s", kind: "sleep", title: "Sleep" }), start = change({ kind: "sleep", title: "Sleep", entry: { body: "", data: {} } });
+    b.state = { ...b.state, records: [napping] };
+    await saveAskChanges(b, [start, change({ id: "c9", action: "edit", kind: "sleep", record_id: "s", revision: 4, was: { data: { end_at: null } } as never, now: { data: { end_at: at("08:30") } } })], 8500, NOW);
+    expect(saves(b).map((m) => m.id)).toEqual(["c9", "c1"]);
+  });
   it("keeps a question or note on its visit only where it fits, says so, and can still undo it", async () => {
     const b = account(true), asks = (fields: Partial<AskChange>) => change({ kind: "question", title: "Sleep?", entry: { body: "Sleep?", data: { event_id: "checkup" } as never }, ...fields });
     b.state = { ...b.state, records: [row({ id: "checkup", kind: "event", title: "Checkup", space_id: "home" })] };
@@ -142,6 +165,26 @@ describe("a timed breastfeed", () => {
     expect(record.data).not.toHaveProperty("actions");
     expect((await saved(edit({ data: { duration_minutes: 15 } }, { data: { duration_minutes: 30 } }))).record).toMatchObject({ feed_end_at: at("08:30"), data: { duration_minutes: 30 } });
   });
+  it("keeps its end through a new side and back, and takes an unsent change off with its taps still there", async () => {
+    const side = edit({ data: { side: "left" } }, { data: { side: "right" } }), { b, record } = await saved(side); // Even with no word that the timer stays.
+    expect(record).toMatchObject({ data: { side: "right", duration_minutes: 15, end_at: at("08:20") } });
+    expect(record).not.toHaveProperty("feed_end_at");
+    const offline = b.state;
+    await undoAskChanges(b, [side], NOW);
+    expect([b.state.outbox, pendingRecords(b.state)[0].data.actions]).toEqual([[], taps]);
+    b.state = { ...offline, outbox: offline.outbox.map((m) => ({ ...m, sent: true })) as never };
+    land(b);
+    await undoAskChanges(b, [side], NOW);
+    expect(saves(b)[0].record).toMatchObject({ data: { side: "left", duration_minutes: 15, end_at: at("08:20") } });
+    expect(saves(b)[0].record).not.toHaveProperty("feed_end_at");
+  });
+  it("is left alone while it's on the timer, and never moved past one that is", async () => {
+    const b = account(), running = row({ id: "now", occurred_at: at("09:00"), data: { method: "breast", side: "left", state: "running", actions: [{ id: "z", action: "start", at: at("09:00"), side: "left" }] } as never });
+    b.state = { ...b.state, records: [timed, running] };
+    await expect(saveAskChanges(b, [{ ...edit({ data: { side: "left" } }, { data: { side: "right" } }), record_id: "now" }], 8500, NOW)).rejects.toThrow("timer is running");
+    await expect(saveAskChanges(b, [edit({ occurred_at: at("08:00"), data: {} }, { occurred_at: at("09:20"), data: {} })], 8500, NOW)).rejects.toThrow("would end it");
+    expect(b.state.outbox).toEqual([]);
+  });
   it("keeps its timer for a note, and loses it as a bottle", async () => {
     expect((await saved(edit({ body: "", data: {} }, { body: "Fussy", data: {} }, true))).record).toMatchObject({ body: "Fussy", data: { actions: taps } });
     const { record } = await saved(edit({ data: { method: "breast", side: "left", duration_minutes: 15, amount: null, unit: null } } as never, { data: { method: "bottle", side: null, duration_minutes: null, amount: 2, unit: "oz" } } as never));
@@ -173,6 +216,18 @@ describe("Undo", () => {
     expect(rows.map((r) => r.id).sort()).toEqual(["d", "r1"]);
     expect(rows.find((r) => r.id === "r1")!.data).toMatchObject({ amount: 40 });
   });
+  it("never takes a photo or a fix added since with it", async () => {
+    const b = account();
+    await saveAskChanges(b, [bottle], 8500, NOW);
+    const [made] = saves(b), offline = b.state;
+    b.state = { ...offline, outbox: [made, { ...made, id: "later", held_create: undefined, record: { ...made.record, data: { ...made.record.data, attachment_ids: ["p"] } } } as never] };
+    expect(undoableChanges(b.state, [bottle], NOW.getTime())).toBe(false);
+    b.state = offline;
+    land(b);
+    expect(undoableChanges(b.state, [bottle], NOW.getTime())).toBe(true);
+    b.state = { ...b.state, records: b.state.records.map((r) => ({ ...r, revision: 2, data: { ...r.data, attachment_ids: ["p"] } })) };
+    expect(undoableChanges(b.state, [bottle], NOW.getTime())).toBe(false);
+  });
   it("undoes none of it once a delete has gone, something changed, or it's been a while", async () => {
     const b = account(), card = [bottle, change({ id: "c6", action: "delete", record_id: "d", kind: "diaper", revision: 4 })];
     b.state = { ...b.state, records: [row({ id: "d", kind: "diaper", data: { type: "wet" } })] };
@@ -195,6 +250,11 @@ it("shows the same call lines as the app's own forms", async () => {
 });
 
 describe("one opened with Edit", () => {
+  it("is never offered again once it's saved there, even after it's deleted", () => {
+    const { state } = account();
+    expect(savedInEditor(state, "new:feeding", NOW)).toEqual({});
+    expect(changeStatus({ ...state, ...savedInEditor(state, editSlot(bottle), NOW) }, bottle)).toBe("saved");
+  });
   const ask = change({ kind: "question", title: "Is her rash normal?", entry: { body: "Is her rash normal?\nOn her cheeks", data: { attachment_ids: [] } as never } });
   it("opens a question by its words alone, on the visit the card has, which is none", () => {
     expect(editorDraft(account().state, ask, "kami")).toMatchObject({ title: "", body: ask.entry!.body, data: { event_id: null } });

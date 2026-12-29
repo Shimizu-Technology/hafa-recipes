@@ -3,7 +3,7 @@ import { AccessibilityInfo, Alert, View, useWindowDimensions } from "react-nativ
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type AskChange, type BabyRecord, type Bootstrap } from "@/lib/models";
-import { callFor, changeStatus, editorDraft, editSlot, holds, leftInEditor, removeAskChange, saveAskChanges, standsAsAdded, stuckChange, undoAskChanges, undoFor, undoableChanges, whoSees, type ChangeStatus } from "../lib/ask-changes";
+import { callFor, changeStatus, editorDraft, editSlot, holds, leftInEditor, knownGone, removeAskChange, saveAskChanges, standsAsAdded, stuckChange, undoAskChanges, undoFor, undoableChanges, waitingChange, whoSees, type ChangeStatus } from "../lib/ask-changes";
 import { friendlyDate, friendlyTime } from "../lib/care-format";
 import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
 import { heldUntil, pendingRecords } from "../lib/outbox";
@@ -21,21 +21,21 @@ const verb = { add: "Add", edit: "Change", delete: "Delete" } as const;
 /** "Add feeding", "Change event": what a change does, for the row's heading and VoiceOver. */
 export function changeTitle(change: AskChange) {
   const name = kindName[change.kind];
-  return `${verb[change.action]} ${name ? name.toLowerCase() : "entry"}`;
+  return `${verb[change.action] ?? "Change"} ${name ? name.toLowerCase() : "entry"}`;
 }
 /** An entry kept by its day, with no time of its own to say. */
 const dayOnly = (row: BabyRecord) => !!row.data.all_day || row.kind === "milestone" || (row.kind === "custom" && row.data.label === "Shot");
 /** Which entry a change is to, by what she knows it as: its own title, whose it is, and when it was unless a line below says. */
 export function which(change: AskChange, bootstrap: Bootstrap | undefined, row?: BabyRecord) {
   const at = change.was?.occurred_at ?? change.occurred_at, zone = bootstrap?.profile.timezone;
-  const title = change.was?.title ?? change.title, child = (bootstrap?.children.length ?? 0) > 1 && bootstrap!.children.find((one) => one.id === (change.was?.child_id ?? change.child_id));
+  const title = change.was?.title ?? change.title, child = (bootstrap?.children.length ?? 0) > 1 && bootstrap!.children.find((one) => one.id === (change.was && "child_id" in change.was ? change.was.child_id : change.child_id));
   return [title !== kindName[change.kind] && title, child && babyLabel(child, bootstrap), change.kind !== "routine" && !change.lines.some((line) => line.label === "When") &&
     (row && dayOnly(row) ? friendlyDate(recordDay(at, row.data.timezone ?? zone)) : friendlyTime(at, undefined, zone))].filter(Boolean).join(" · ");
 }
 const done = { add: "Saved", edit: "Saved", delete: "Deleted" } as const;
-export function statusWords(change: AskChange, status: ChangeStatus, row?: BabyRecord) {
+export function statusWords(change: AskChange, status: ChangeStatus, row?: BabyRecord, isGone = true) {
   if (status === "saved") {
-    const still = change.action === "delete" || (row && (change.action === "edit" ? holds(row, change.now!) : standsAsAdded(row, change)));
+    const still = (!row && !isGone) || change.action === "delete" || (row && (change.action === "edit" ? holds(row, change.now!) : standsAsAdded(row, change)));
     return still ? done[change.action] : !row ? "Not there now" : change.action === "edit" && holds(row, change.was!) ? "Back to how it was" : "Saved, with changes";
   }
   return status === "undone" ? "Undone" : status === "removed" ? "Not saved" : status === "changed" ? "This entry changed since. Ask again to use what it says now."
@@ -75,6 +75,8 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     status = new Map(changes.map((change) => [change.id, changeStatus(b.state, change, rows)])),
     waiting = changes.filter((change) => status.get(change.id) === "open"),
     // One she changed with Edit and left is saved there, not here over her words.
+    // Its card was prepared as one, so the rest isn't saved without it unless she takes it off.
+    blocked = changes.filter((change) => ["changed", "unknown"].includes(status.get(change.id)!)),
     left = waiting.filter((change) => leftInEditor(b.state, change, b.owner, rows)), open = waiting.filter((change) => !left.includes(change)),
     saved = changes.filter((change) => b.state.askChanges?.[change.id]?.state === "saved"),
     stuck = saved.filter((change) => stuckChange(b.state, change)),
@@ -115,14 +117,14 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     router.push({ pathname: "/edit", params: { draft: key, kind: change.kind } });
   });
   const offered = active && waiting.length > 0,
-    gone = saved.filter((change) => change.action === "delete"),
-    heading = offered ? "Check this before you save it" : stuck.length ? "This needs a look" : saved.length || changes.some((change) => status.get(change.id) === "saved") ? "Saved" : changes.some((change) => status.get(change.id) === "undone") ? "Undone" : "Not saved";
+    gone = saved.filter((change) => change.action === "delete"), did = changes.filter((change) => status.get(change.id) === "saved"),
+    heading = offered ? "Check this before you save it" : stuck.length ? "This needs a look" : did.length ? (did.every((change) => change.action === "delete") ? "Deleted" : "Saved") : changes.some((change) => status.get(change.id) === "undone") ? "Undone" : "Not saved";
   return <Card tone="soft" style={{ gap: 14 }}>
     <Copy kind="heading">{heading}</Copy>
     {changes.map((change, index) => {
-      const at = status.get(change.id)!, row = rows.find((one) => one.id === change.record_id), who = at === "open" ? whoSees(b.state, change, b.owner, rows) : null,
-        editable = offered && at === "open", didnt = stuck.includes(change), words = didnt ? "This hasn’t gone through. It’s kept on this phone." : at === "open" ? (active ? "" : "Not saved") : statusWords(change, at, row), title = changeTitle(change),
-        fine = words === done[change.action], waits = fine && b.state.outbox.some((item) => item.id === change.id),
+      const at = status.get(change.id)!, row = rows.find((one) => one.id === change.record_id), editable = offered && at === "open", who = editable ? whoSees(b.state, change, b.owner, rows) : null,
+        away = !row && !knownGone(b.state, change), didnt = stuck.includes(change), words = didnt ? "This hasn’t gone through. It’s kept on this phone." : at === "open" ? (active ? "" : "Not saved") : statusWords(change, at, row, !away), title = changeTitle(change),
+        fine = words === done[change.action], waits = fine && !!waitingChange(b.state, change),
         named = change.action === "edit" ? which(change, b.state.bootstrap, row) : "";
       return <View key={change.id} style={{ gap: 8, ...(index ? { paddingTop: 14, borderTopWidth: 1, borderColor: c.border } : {}) }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
@@ -132,7 +134,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
             onPress={() => void edit(change)} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", marginVertical: -8 }}>
             <Copy kind="label" tone="accent">Edit</Copy>
           </PressTarget>}
-          {editable && <PressTarget accessibilityRole="button" accessibilityLabel={`Don’t ${title.toLowerCase()}`} accessibilityHint="Takes this one off the card" disabled={busy}
+          {(editable || (offered && blocked.includes(change))) && <PressTarget accessibilityRole="button" accessibilityLabel={`Don’t ${title.toLowerCase()}`} accessibilityHint="Takes this one off the card" disabled={busy}
             onPress={() => void once(() => removeAskChange(b, change))} hitSlop={6} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", margin: -8 }}>
             <Icon name="close" size={20} color={c.muted} />
           </PressTarget>}
@@ -142,7 +144,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
           {change.lines.map((line) => <Line key={line.label} line={line} change={change} />)}
           {who && <Line line={{ label: "Seen by", before: null, after: who.seen }} change={change} />}
         </View>
-        {who?.unassigned && <Copy kind="small">Only you will see this, so it’s saved without a baby on it.</Copy>}
+        {who?.unassigned && <Copy kind="small">{who.seen === "Family" ? "This goes to your family, and that baby is only yours, so it’s saved without a baby on it." : "Only you will see this, so it’s saved without a baby on it."}</Copy>}
         {who?.offVisit && <Copy kind="small">It can’t be kept on that visit, so it’s saved on its own.</Copy>}
         {editable && left.includes(change) && <Copy kind="small" tone="error">You changed this one in Edit and haven’t saved it. Tap Edit to finish.</Copy>}
         {editable && !!change.similar && <Notice>{`Possible repeat: ${change.similar}.`}</Notice>}
@@ -151,14 +153,15 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
           {fine && <Icon name="checkmark-circle" size={18} color={c.accentText} />}
           <View style={{ flex: 1 }}><Copy kind="small" tone={at === "changed" || didnt ? "error" : "muted"}>{waits ? `${words} on this phone${!b.online || b.unreachable ? " · offline" : b.syncing ? " · syncing" : ""}` : words}</Copy></View>
           {didnt ? <Button variant="ghost" title="Review" accessibilityLabel={`Review what stopped this ${kindName[change.kind]?.toLowerCase()}`} onPress={() => router.push("/sync")} />
-            : at === "saved" && change.action !== "delete" && !!row && <Button variant="ghost" title="Open" accessibilityLabel={`Open this ${kindName[change.kind]?.toLowerCase()}`}
+            : at === "saved" && change.action !== "delete" && (!!row || away) && <Button variant="ghost" title="Open" accessibilityLabel={`Open this ${kindName[change.kind]?.toLowerCase()}`}
               onPress={() => router.push({ pathname: "/record/[id]", params: { id: change.record_id } })} />}
         </View>}
       </View>;
     })}
     {!!fever && <FeverCall childId={fever} />}
     {!!error && <Notice error>{error}</Notice>}
-    {offered && !!open.length && <>
+    {offered && !!blocked.length && <Notice error>{`${blocked.length > 1 ? "Some of these" : "One of these"} can’t be saved as it was. Take it off with ✕ to save the rest, or ask again.`}</Notice>}
+    {offered && !!open.length && !blocked.length && <>
       <Button title={saveWords(open, !!left.length)} busy={busy} onPress={() => void save()} />
       <Copy kind="small" tone="muted" align="center">Nothing is saved until you tap this.</Copy>
     </>}
