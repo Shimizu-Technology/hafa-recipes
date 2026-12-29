@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.domains.baby import ask_changes, ask_gate
 from app.domains.baby.ask_changes import SCHEMA
-from app.domains.baby.ask_direct import FORMAT
+from app.domains.baby.ask_direct import FORMAT, told_of_changes
 from app.domains.baby.ask_tools import CHANGE_TOOL, TOOLS
 from app.domains.baby.models import BabyMessage
 from tests.test_baby_ask_change_forms import form
@@ -145,6 +145,15 @@ async def test_a_card_of_another_version_never_stops_the_chat(baby_api, direct, 
     await ask(baby_api, "Thanks", conversation_id=body["conversation_id"])
     sent = json.dumps(direct.sent[-1]["input"], ensure_ascii=False)
     assert "a change: not known" in sent and "Pee): not saved" in sent
+
+
+async def test_changes_crowded_out_of_a_long_chat_were_never_told(baby_api):  # noqa: F811
+    def turn(call, output):
+        return [{"type": "function_call", "name": CHANGE_TOOL, "call_id": call}, {"type": "function_call_output", "call_id": call, "output": json.dumps(output)}]
+
+    ready, over = {"untrusted_data": {"changes": [{"kind": "diaper"}]}}, {"error": "tool_output_budget"}
+    assert told_of_changes(turn("a", ready)) and told_of_changes([*turn("a", over), *turn("b", ready)])
+    assert not any(map(told_of_changes, ([], turn("a", over), [*turn("a", ready), *turn("b", over)], [{"role": "user", "content": "Hi"}])))
 
 
 async def test_what_the_model_could_not_be_told_has_no_card(baby_api):  # noqa: F811

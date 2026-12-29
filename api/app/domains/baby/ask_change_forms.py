@@ -10,6 +10,7 @@ from typing import Annotated, Literal, NamedTuple
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+import regex
 from pydantic import Field
 
 from app.domains.baby.ask_layout import js_round
@@ -267,14 +268,19 @@ def strict_schema(model):
     return plain(made)
 
 
+def has_time(text):
+    """Whether it says a time, and isn't only a day."""
+    return len(text.strip()) > len("2026-11-04")
+
+
 def moment(text, place, name="time"):
     """An instant from the model. One written without an offset is a local time."""
     try:
         found = datetime.fromisoformat(text)
         if not found.tzinfo:
             local = found.replace(tzinfo=place.zone)
-            # A clock going forward skips an hour, and a time inside it would quietly become another one. A day's own start is fine.
-            if found.time() != time() and local.astimezone(UTC).astimezone(place.zone).replace(tzinfo=None) != found:
+            # A clock going forward skips an hour, and a time inside it would quietly become another one. A day alone is just that day.
+            if has_time(text) and local.astimezone(UTC).astimezone(place.zone).replace(tzinfo=None) != found:
                 raise ValueError
             found = local
         if not 2000 <= found.year <= 2100:
@@ -296,14 +302,12 @@ def written_day(text, place, zone, name="day"):
     """The date in an all-day event's time: a day on its own calendar, as written, wherever they are now. A saved start
     read back in another offset is still its own midnight."""
     found = moment(text, place, name).astimezone(zone)
-    return found.date() if "T" in text and found.time() == time() else date.fromisoformat(text.strip()[:10])
+    return found.date() if has_time(text) and found.time() == time() else date.fromisoformat(text.strip()[:10])
 
 
 def same_minute(saved, given):
-    """A saved time read back to the minute isn't a new time, so its seconds stay."""
-    if not saved or not given or saved.replace(second=0, microsecond=0) != given.replace(second=0, microsecond=0):
-        return given
-    return saved
+    """A saved time read back to the minute, or the second, isn't a new time, so the rest of it stays."""
+    return saved if saved and given in (saved.replace(second=0, microsecond=0), saved.replace(microsecond=0)) else given
 
 
 def same_time(data, key, given):
@@ -355,8 +359,8 @@ def kept_whole(data, entry):
         data["duration_minutes"] = timed
 
 
-def minutes_fit(form):
-    if form.minutes is not None and not 1 <= form.minutes <= 1440:
+def minutes_fit(form, least=1):
+    if form.minutes is not None and not (form.minutes > 0 and least <= form.minutes <= 1440):
         raise Problem("Minutes are from 1 to 1440")
 
 
@@ -444,7 +448,7 @@ def pumping(form, entry, place):
     data = entry["data"]
     put(data, form, amount="amount", unit="unit", side="side", minutes="duration_minutes")
     drop(data, form, amount=("amount",), side=("side",), minutes=("duration_minutes",))
-    minutes_fit(form)
+    minutes_fit(form, least=0)  # The app takes part of a minute here.
     kept_whole(data, entry)
 
 
@@ -561,10 +565,12 @@ def journal(form, entry, place):
 def first_words(text):
     """The title of a question: the words it opens with, as the app cuts them (`journal-title.ts`)."""
     line = " ".join(text.strip().partition("\n")[0].split())
-    if len(line) <= 60:
+    letters = regex.findall(r"\X", line)  # As they're read, so an accent or a joined emoji is never cut through.
+    if len(letters) <= 60:
         return line
-    space = line.rfind(" ", 0, 59)
-    return line[:space if space >= 30 else 59].rstrip(" ,;:.-\u2013\u2014(") + "\u2026"
+    room = "".join(letters[:59])[:239]
+    space = room.rfind(" ")
+    return room[:space if space >= 30 else None].rstrip(" ,;:.-\u2013\u2014(") + "\u2026"
 
 
 def opens_with(title, body):
@@ -593,8 +599,7 @@ def event_end(text, place, zone, all_day):
     if not all_day:
         return moment(text, place, "end")
     # An all-day end is kept as the midnight after its last day, which is also how the app reads it out. A date is the last day itself.
-    text = text.strip().replace(" ", "T")
-    midnight_after = "T" in text and ("T00:00" in text or moment(text, place, "end").astimezone(zone).time() == time())
+    midnight_after = has_time(text) and time() in (datetime.fromisoformat(text).time(), moment(text, place, "end").astimezone(zone).time())
     return start_of(written_day(text, place, zone, "end"), zone, 0 if midnight_after else 1)
 
 
@@ -747,16 +752,18 @@ def checklist(form, entry, place):
     if items or data.get("items"):
         data["items"] = items
     if form.remind_at is not None:
-        data.update(reminder_at=same_time(data, "reminder_at", moment(form.remind_at, place, "remind_at")), timezone=str(place.zone), enabled=True)
-    if form.remind_repeat is not None:
+        when = same_time(data, "reminder_at", moment(form.remind_at, place, "remind_at"))
+        if when != data.get("reminder_at") or not data.get("enabled"):  # Read back as it was, it keeps the clock it follows too.
+            data.update(reminder_at=when, timezone=str(place.zone), enabled=True)
+    if "remind_at" in form.clear:
+        data.update(reminder_at=None, enabled=False, repeat="none")
+    elif form.remind_repeat is not None:
         if form.remind_repeat != "none" and not data.get("reminder_at"):
             raise Problem("Say when the reminder starts")
         data["repeat"] = form.remind_repeat
     if (form.remind_at is not None or form.remind_repeat is not None) and data.get("enabled") and data.get("reminder_at") and (
             (data.get("repeat") or "none") == "none" and instant(data["reminder_at"]) <= place.now):
         raise Problem("That reminder time has passed: choose a later one in remind_at")
-    if "remind_at" in form.clear:
-        data.update(reminder_at=None, enabled=False, repeat="none")
 
 
 FORMS = {
