@@ -614,6 +614,7 @@ async def prepare(tools, db, owner, arguments):
 
 
 def in_a_few_words(item):
+    """A change, for the model to know it by."""
     said = [f"{line['label']} {line['before']} to {line['after']}" if line["before"] and line["after"]
             else str(line["after"] or f"no {line['label'].lower()}") for line in item["lines"]] if item["action"] != "delete" else []
     detail = f" ({'; '.join(said)})" if said else ""
@@ -646,10 +647,24 @@ async def outcomes(db, owner, generation, messages):
     """For each earlier answer with a card, whether each change on it was saved, for the model to go on from."""
     cards = {message.id: message.content["changes"] for message in messages
              if message.role == "assistant" and (message.content or {}).get("changes")}
-    ids = {identifier(item["record_id"]) for items in cards.values() for item in items}
+    ids = {found for items in cards.values() for item in items if (found := record_of(item))}
     if not ids:
         return {}
     rows = {row.id: row for row in await db.scalars(select(BabyRecord).where(row_scope(BabyRecord, owner, generation), BabyRecord.id.in_(ids)))}
-    return {message: "\n[App note, not your words. The card under this answer: " + " | ".join(
-        f"{in_a_few_words(item)}: {became(item, rows.get(identifier(item['record_id'])))}" for item in items) + "]"
-        for message, items in cards.items()}
+
+    def said(item):
+        # A card of another version, or an entry kept before today's rules, never stops the chat: it's read again instead.
+        try:
+            return f"{in_a_few_words(item)}: {became(item, rows.get(record_of(item)))}"
+        except (AttributeError, KeyError, TypeError, ValueError) as failure:
+            logger.warning("Ask couldn't say what came of a change (%s)", type(failure).__name__)
+            return "a change: not known, so read the entry again"
+
+    return {message: f"\n[App note, not your words. The card under this answer: {' | '.join(map(said, items))}]" for message, items in cards.items()}
+
+
+def record_of(item):
+    try:
+        return identifier(item["record_id"])
+    except (KeyError, Problem, TypeError):
+        return None
