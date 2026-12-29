@@ -17,7 +17,7 @@ from app.request_limits import PastedTextBodyLimitMiddleware
 from tests.test_workouts_data_integration import DATABASE_URL, data_api, settings  # noqa: F401
 from tests.test_workouts_export_snapshots import snapshots  # noqa: F401
 
-# Long enough to open a database connection on a busy runner, and far short of the 30 seconds a held response keeps its slot.
+# Long enough to open a database connection on a busy runner. A held response keeps its slot for 30 seconds.
 PROMPTLY = 10
 
 pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
@@ -92,7 +92,7 @@ async def test_composed_middleware_retains_slot_until_outer_send_and_recovers(
     entered, release = asyncio.Event(), asyncio.Event()
     calls, first_messages, denied_messages = [], [], []
     if ending == "deadline":
-        monkeypatch.setattr(gate, "RESPONSE_SECONDS", 1)
+        monkeypatch.setattr(gate, "RESPONSE_SECONDS", 5)
 
     async def endpoint(current_scope, current_receive, current_send):
         calls.append("private handler")
@@ -134,7 +134,7 @@ async def test_composed_middleware_retains_slot_until_outer_send_and_recovers(
                 await pending
         elif ending == "deadline":
             with pytest.raises(TimeoutError):
-                await asyncio.wait_for(pending, 2)
+                await asyncio.wait_for(pending, PROMPTLY)
         else:
             release.set()
             if ending == "error":
