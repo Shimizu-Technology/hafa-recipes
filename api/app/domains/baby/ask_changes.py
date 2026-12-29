@@ -30,6 +30,7 @@ from app.domains.baby.ask_change_forms import (
     iso,
     linked_ids,
     moment,
+    opens_with,
     same_minute,
     strict_schema,
 )
@@ -186,9 +187,11 @@ def facts(kind, entry, place, names):
     if all_day:  # Its days are its own calendar's. A time is read on the parents' clock, as the calendar shows it.
         zone = ZoneInfo(data["timezone"])
     # These say what they are on a line of their own.
-    titled = kind not in TITLES and kind != "medicine" and entry["title"] != get("label")
+    titled = kind not in TITLES and kind != "medicine" and entry["title"] != get("label") and not (
+        kind == "question" and opens_with(entry["title"], entry["body"]))
     found = {
         "Title": entry["title"] if titled else None,
+        "Question": (entry["body"] or None) if kind == "question" else None,
         "When": when_words(entry["at"], zone, today, all_day or kind == "milestone" or get("label") == SHOT) if kind != "routine" else None,
         "For": None if get("for_member") or (kind == "custom" and get("label") in PARENT_LABELS.values()) else names.get(entry["child_id"], "Another child")
         if entry["child_id"] else "Everyone",
@@ -248,7 +251,8 @@ def facts(kind, entry, place, names):
         })
     if get("event_id"):
         found["Visit"] = names.get(str(get("event_id")), "A visit")
-    found["Note"] = entry["body"] or None
+    if kind != "question":
+        found["Note"] = entry["body"] or None
     return found
 
 
@@ -278,7 +282,7 @@ def changed_lines(kind, was, entry, place, names):
     shown = {line["label"] for line in lines}
     old = settled(kind, was["data"]) if was else {
         key: field.get_default(call_default_factory=True) for key, field in DATA_MODELS[kind].model_fields.items() if not field.is_required()}
-    own = {"title": {"Title", "Medicine", "Log", "Value"}, "body": {"Note"}, "child_id": {"For", "Visit for"}, "at": {"When"}}
+    own = {"title": {"Title", "Medicine", "Log", "Value", "Question"}, "body": {"Note", "Question"}, "child_id": {"For", "Visit for"}, "at": {"When"}}
     for key, labels in own.items():
         if was and was[key] != entry[key] and not labels & shown:
             raise Problem(f"{key} can't be changed here: they can change it in the app")
