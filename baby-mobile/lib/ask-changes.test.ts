@@ -9,6 +9,7 @@ type Save = Extract<Mutation, { type: "save" }>;
 function account(family = false) {
   const space = family ? "home" : "own", baby = { id: "juniper", name: "Juniper", birth_date: "2026-10-20", space_id: space };
   const b = {
+    owner: "kami",
     state: { ...emptyState(), bootstrap: { generation: 3, active: true, ai_available: true, children: [baby], personal_space_id: "own",
       spaces: [{ id: "own", kind: "personal", role: "owner", generation: 3, access_version: 1 }, ...(family ? [{ id: "home", kind: "family", role: "parent", generation: 7, access_version: 2 }] : [])],
       profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: true } } } as unknown as DeviceState,
@@ -96,11 +97,23 @@ describe("saving", () => {
   });
   it("goes to the family by default, or stays hers, and says when her baby can't come along", async () => {
     const b = account(true), visit = (just_me?: boolean) => change({ kind: "event", title: "Checkup", just_me, entry: { body: "", data: { timezone: "Pacific/Guam", all_day: false } as never } });
-    expect(addedDraft(b.state, visit())).toMatchObject({ space_id: "home", child_id: "juniper" });
-    expect(whoSees(b.state, visit(true))).toEqual({ seen: "Just me", unassigned: true });
-    expect(whoSees(b.state, bottle)).toBeNull();
+    expect(addedDraft(b.state, visit(), "kami")).toMatchObject({ space_id: "home", child_id: "juniper" });
+    expect(whoSees(b.state, visit(true), "kami")).toEqual({ seen: "Just me", unassigned: true, offVisit: false });
+    expect(whoSees(b.state, bottle, "kami")).toBeNull();
     await saveAskChanges(b, [visit(true), { ...bottle, id: "c4" , record_id: "n4" }], 8500, NOW);
     expect(b.state.outbox).toMatchObject([{ space_id: "own", generation: 3, record: { child_id: null } }, { space_id: "home", generation: 7, record: { child_id: "juniper" } }]);
+  });
+  it("keeps a question or note on its visit only where it fits, says so, and can still undo it", async () => {
+    const b = account(true), asks = (fields: Partial<AskChange>) => change({ kind: "question", title: "Sleep?", entry: { body: "Sleep?", data: { event_id: "checkup" } as never }, ...fields });
+    b.state = { ...b.state, records: [row({ id: "checkup", kind: "event", title: "Checkup", space_id: "home" })] };
+    expect(addedDraft(b.state, asks({}), "kami")!.data.event_id).toBe("checkup");
+    expect(whoSees(b.state, asks({}), "kami")).toMatchObject({ seen: "Family", offVisit: false });
+    const hers = asks({ just_me: true }), note = asks({ just_me: true, kind: "journal" });
+    expect(whoSees(b.state, hers, "kami")).toEqual({ seen: "Just me", unassigned: true, offVisit: true });
+    expect(whoSees(b.state, note, "kami")).toMatchObject({ offVisit: false }); // Her own link keeps it with the visit on her phone.
+    await saveAskChanges(b, [hers], 8500, NOW);
+    expect(saves(b)[0]).toMatchObject({ space_id: "own", record: { child_id: null, data: { event_id: null } } });
+    expect(undoableChanges(b.state, [hers], NOW.getTime())).toBe(true);
   });
   it("offers nothing it can't show, and keeps one she took off the card", async () => {
     const b = account();

@@ -9,6 +9,7 @@ import { addMutation, inheritedFiles, pendingRecords, withoutQueued } from "./ou
 import { takeable, withoutSaved } from "./quick-care";
 import { choiceFor, fittingChild, stampedDraft } from "./spaces";
 import { spitUpCall } from "./spit-up";
+import { withFittingVisit, withVisitLink } from "./visits";
 
 /**
  * Saving what Ask prepared (api/app/domains/baby/ask_changes.py). Ask never writes: her tap on Save queues each change
@@ -16,7 +17,7 @@ import { spitUpCall } from "./spit-up";
  * A change is saved only over the values its card showed. If the entry has moved on, nothing is saved and she's told.
  */
 
-type Account = Pick<ReturnType<typeof useBaby>, "api" | "commit" | "state" | "sync"> & { latest?: () => DeviceState };
+type Account = Pick<ReturnType<typeof useBaby>, "api" | "commit" | "owner" | "state" | "sync"> & { latest?: () => DeviceState };
 /** How long after Save the card still offers Undo. After that the entry's own page changes or deletes it. */
 export const undoFor = 60 * 60_000;
 export const changedSince = "This entry changed since Ask read it. Nothing was saved. Ask again to use what it says now.";
@@ -57,18 +58,28 @@ export function changeStatus(state: DeviceState, change: AskChange, rows: readon
   return holds(row, change.now!) ? "saved" : holds(row, change.was!) ? "open" : "changed";
 }
 
-/** A new entry as the editor would hold it, in the space it goes to. Null if this phone no longer has that place. */
-export function addedDraft(state: Pick<DeviceState, "bootstrap">, change: AskChange): EditorDraft | null {
+/** Whether a new entry still stands as its card had it. A visit's link may have come off where it was saved (`addedDraft`). */
+export const standsAsAdded = (row: BabyRecord, change: AskChange) => holds(row, { title: change.title, body: change.entry!.body, occurred_at: change.occurred_at,
+  data: row.data.event_id ? change.entry!.data : { ...change.entry!.data, event_id: null } });
+
+/**
+ * A new entry as the editor would hold it, in the space it goes to and on its visit only where the API lets it be: a
+ * question of hers can't sit on a visit it doesn't fit. Null if this phone no longer has that place.
+ */
+export function addedDraft(state: DeviceState, change: AskChange, owner: string, rows: readonly BabyRecord[] = pendingRecords(state)): EditorDraft | null {
   const draft: EditorDraft = { id: change.record_id, kind: change.kind, title: change.title, body: change.entry!.body, child_id: change.child_id,
     occurred_at: change.occurred_at, data: change.entry!.data, files: [], ...(change.just_me === undefined ? {} : { shared: !change.just_me }) };
   const placed = stampedDraft(state, undefined, draft);
   // Kept to herself, an entry can't name a baby who's the family's. The card says so before she saves (`whoSees`).
-  return placed && state.bootstrap ? { ...placed, child_id: fittingChild(state.bootstrap, placed) } : placed;
+  if (!placed || !state.bootstrap) return placed;
+  const fitted = { ...placed, child_id: fittingChild(state.bootstrap, placed) };
+  return fitted.data.event_id ? withVisitLink(withFittingVisit(fitted, rows, owner), rows, state.bootstrap.personal_space_id, fitted.data.event_id) : fitted;
 }
 /** Who will see a new entry, only where she'd be asked: care logs go with their baby. */
-export function whoSees(state: Pick<DeviceState, "bootstrap">, change: AskChange) {
-  const draft = change.action === "add" ? addedDraft(state, change) : null, choice = draft && choiceFor(state.bootstrap, draft);
-  return choice ? { seen: choice.shared ? "Family" : "Just me", unassigned: !!change.child_id && !draft!.child_id } : null;
+export function whoSees(state: DeviceState, change: AskChange, owner: string, rows?: readonly BabyRecord[]) {
+  const draft = change.action === "add" ? addedDraft(state, change, owner, rows) : null, choice = draft && choiceFor(state.bootstrap, draft);
+  return choice ? { seen: choice.shared ? "Family" : "Just me", unassigned: !!change.child_id && !draft!.child_id,
+    offVisit: !!change.entry!.data.event_id && !draft!.data.event_id && !draft!.data.own_event_id } : null;
 }
 
 /** The feed as it is with these values, sent the way the editor sends one: a start keeps the timer's end, and a length given replaces the timer. */
@@ -100,8 +111,8 @@ const kept = (state: DeviceState, changes: readonly AskChange[], to: AskChangeKe
   askChanges: Object.fromEntries([...Object.entries(state.askChanges ?? {}).filter(([id]) => !changes.some((change) => change.id === id)),
     ...changes.map((change) => [change.id, { state: to, at: now.toISOString() }] as const)].slice(-200)) });
 
-function added(state: DeviceState, change: AskChange, rows: readonly BabyRecord[]): Mutation {
-  const draft = addedDraft(state, change);
+function added(state: DeviceState, change: AskChange, owner: string, rows: readonly BabyRecord[]): Mutation {
+  const draft = addedDraft(state, change, owner, rows);
   if (!draft) throw Error(notHeld);
   const { files: _, shared: __, space_id, generation, ...record } = draft, at = Date.parse(record.occurred_at);
   const write: RecordWrite = { ...record, kind: change.kind };
@@ -129,7 +140,7 @@ export async function saveAskChanges(b: Account, changes: readonly AskChange[], 
     const open = changes.filter((change) => !state.askChanges?.[change.id]);
     return kept(open.reduce((next, change) => {
       const rows = pendingRecords(next);
-      if (change.action === "add") return rows.some((row) => row.id === change.record_id) ? next : queued(next, added(next, change, rows));
+      if (change.action === "add") return rows.some((row) => row.id === change.record_id) ? next : queued(next, added(next, change, b.owner, rows));
       const row = rows.find((one) => one.id === change.record_id) ?? read.get(change.record_id), generation = row?.generation ?? next.bootstrap!.generation;
       if (!row) throw Error("That entry isn’t on this phone any more. Nothing was saved.");
       if (change.action === "delete") {
@@ -154,8 +165,7 @@ export function undoableChanges(state: DeviceState, changes: readonly AskChange[
     if (mine?.state !== "saved" || now - Date.parse(mine.at) > undoFor) return false;
     if (change.action === "delete") return takeable(state.outbox.find((m) => m.id === change.id), now);
     if (!row) return false;
-    return change.action === "edit" ? holds(row, change.now!)
-      : holds(row, { title: change.title, body: change.entry!.body, occurred_at: change.occurred_at, data: change.entry!.data });
+    return change.action === "edit" ? holds(row, change.now!) : standsAsAdded(row, change);
   });
 }
 /** Put these back as they were, in one write: all of them, or none. */

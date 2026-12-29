@@ -21,6 +21,7 @@ vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: { options?: { nod
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.baby }));
 // Each wait for VoiceOver ends when the test says it does.
 vi.mock("./speech", () => ({ afterSpeech: () => new Promise<void>((resolve) => scope.spoken.push(resolve)) }));
+vi.mock("../components/ask-changes", () => ({ AskChanges: "AskChanges" }));
 vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSources: "WebSources" }));
 vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
 vi.mock("../components/ask-working", () => ({ CopyAnswer: "CopyAnswer", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));

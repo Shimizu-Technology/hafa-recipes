@@ -3,7 +3,7 @@ import { AccessibilityInfo, Alert, View, useWindowDimensions } from "react-nativ
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type AskChange, type BabyRecord, type Bootstrap } from "@/lib/models";
-import { addedDraft, callFor, changeStatus, holds, removeAskChange, saveAskChanges, undoAskChanges, undoFor, undoableChanges, whoSees, type ChangeStatus } from "../lib/ask-changes";
+import { addedDraft, callFor, changeStatus, holds, removeAskChange, saveAskChanges, standsAsAdded, undoAskChanges, undoFor, undoableChanges, whoSees, type ChangeStatus } from "../lib/ask-changes";
 import { friendlyTime } from "../lib/care-format";
 import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
 import { heldUntil, pendingRecords } from "../lib/outbox";
@@ -31,7 +31,7 @@ export function which(change: AskChange, bootstrap: Bootstrap | undefined) {
 const done = { add: "Saved", edit: "Saved", delete: "Deleted" } as const;
 export function statusWords(change: AskChange, status: ChangeStatus, row?: BabyRecord) {
   if (status === "saved") {
-    const still = change.action === "delete" || (row && (change.action === "edit" ? holds(row, change.now!) : holds(row, { title: change.title, body: change.entry!.body, occurred_at: change.occurred_at, data: change.entry!.data })));
+    const still = change.action === "delete" || (row && (change.action === "edit" ? holds(row, change.now!) : standsAsAdded(row, change)));
     return still ? done[change.action] : row ? "Saved, and changed since" : "Saved, then removed";
   }
   return status === "undone" ? "Undone" : status === "removed" ? "Not saved" : status === "changed" ? "This entry changed since. Ask again to use what it says now."
@@ -100,7 +100,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
   });
   const undo = () => once(async () => { await undoAskChanges(b, saved); toast("Undone."); });
   const edit = (change: AskChange) => once(async () => {
-    const key = `ask-change:${change.id}`, draft = b.state.drafts[key] ?? addedDraft(b.state, change);
+    const key = `ask-change:${change.id}`, draft = b.state.drafts[key] ?? addedDraft(b.state, change, b.owner);
     if (!draft) throw Error("You can’t add that from this phone any more.");
     await b.saveDraft(key, draft);
     router.push({ pathname: "/edit", params: { draft: key, kind: change.kind } });
@@ -111,7 +111,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
   return <Card tone="soft" style={{ gap: 14 }}>
     <Copy kind="heading">{heading}</Copy>
     {changes.map((change, index) => {
-      const at = status.get(change.id)!, row = rows.find((one) => one.id === change.record_id), who = at === "open" ? whoSees(b.state, change) : null,
+      const at = status.get(change.id)!, row = rows.find((one) => one.id === change.record_id), who = at === "open" ? whoSees(b.state, change, b.owner, rows) : null,
         editable = offered && at === "open", words = at === "open" ? (active ? "" : "Not saved") : statusWords(change, at, row), title = changeTitle(change);
       return <View key={change.id} style={{ gap: 8, ...(index ? { paddingTop: 14, borderTopWidth: 1, borderColor: c.border } : {}) }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
@@ -128,6 +128,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
           {who && <Line line={{ label: "Seen by", before: null, after: who.seen }} change={change} />}
         </View>
         {who?.unassigned && <Copy kind="small">Only you will see this, so it’s saved without a baby on it.</Copy>}
+        {who?.offVisit && <Copy kind="small">It can’t be kept on that visit, so it’s saved on its own.</Copy>}
         {editable && !!change.similar && <Notice>{`Possible repeat: ${change.similar}.`}</Notice>}
         {editable && change.every_date && <Notice error>This takes every date of this repeating event.</Notice>}
         {!!words && <Copy kind="small" tone={at === "changed" ? "error" : "muted"}>{words}</Copy>}
