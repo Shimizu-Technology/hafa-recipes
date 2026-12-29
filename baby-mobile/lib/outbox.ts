@@ -139,7 +139,7 @@ export function withoutChain(state: DeviceState, removed: Mutation, server?: Bab
     made = server && removed.type !== "save" ? producedRevision(removed, server) : undefined,
     // A pull can take in a newer copy between that read and this write (lib/change-pull.ts), its cursor already past it: that one stays.
     newer = !!server && (state.records.find((r) => r.id === id)?.revision ?? -1) > (server.revision ?? -1);
-  const noted = [...gone].reduce((next, change) => withSettled(next, change, change === removed.id && made !== undefined ? { made } : { discarded: true }), state);
+  const noted = [...gone].reduce((next, change) => withSettled(next, change, change === removed.id && made !== undefined ? { made } : { discarded: true, ...(server === null ? { gone: true } : {}) }), state);
   return queueRemovedUploads(state, { ...noted, outbox: state.outbox.filter((m) => !gone.has(m.id)),
     ...(server && !newer ? { records: replaceRecord(state.records, server) } : server === null ? { records: state.records.filter((r) => r.id !== id) } : {}) });
 }
@@ -641,7 +641,7 @@ export function keepInPersonal(state: DeviceState, change: Mutation, uuid: () =>
     files: last.files.map(({ uploaded_id: _, ...file }) => ({ ...file, id: uuid() })),
     record: { id: uuid(), kind: last.record.kind, title: last.record.title, body: last.record.body, child_id: child, occurred_at: last.record.occurred_at,
       data: { ...data, ...(data.completed_test ? { just_me: true } : {}), ...(last.record.kind === "routine" ? { enabled: false } : {}), ...(last.record.kind === "source" ? { status: "saved" } : {}) } } };
-  const next: DeviceState = { ...state, fileUploads, outbox: [...state.outbox.filter((m) => !gone.has(m.id)), kept] };
+  const next: DeviceState = [...gone].reduce((now, id) => withSettled(now, id, { discarded: true, copied: kept.id }), { ...state, fileUploads, outbox: [...state.outbox.filter((m) => !gone.has(m.id)), kept] });
   return missing ? withNotice(next, `Saved to your own space. Add its ${missing === 1 ? "file" : `${missing} files`} again.`) : next;
 }
 export { backupState } from "./family-access";
@@ -1009,7 +1009,7 @@ export function rereadHeld(state: DeviceState, id: string, row: BabyRecord | nul
 export function withRereadRow(state: DeviceState, id: string, server: BabyRecord | null, before?: readonly BabySpace[]): DeviceState {
   const still = state.outbox.find((m) => m.id === id);
   if (still?.type !== "delete") return state;
-  const done = { ...withoutQueued(state, [id]), records: state.records.filter((row) => row.id !== still.record.id) };
+  const done = { ...withoutQueued(state, [id], !server), records: state.records.filter((row) => row.id !== still.record.id) };
   return server && heldAsBefore(state, server, before) ? withDeleteQuestion(state, still, server) : done;
 }
 /**
@@ -1044,8 +1044,8 @@ export function sleepEndRefused(state: DeviceState, change: Extract<Mutation, { 
     }) };
 }
 /** Take queued changes off this phone, all together, with nothing after them. Undo and Keep use it, so they can't take her later changes too. */
-export function withoutQueued(state: DeviceState, ids: readonly string[]): DeviceState {
-  return ids.reduce((next, id) => withSettled(next, id, { discarded: true }), { ...state, outbox: state.outbox.filter((m) => !ids.includes(m.id)) });
+export function withoutQueued(state: DeviceState, ids: readonly string[], gone = false): DeviceState {
+  return ids.reduce((next, id) => withSettled(next, id, { discarded: true, ...(gone ? { gone } : {}) }), { ...state, outbox: state.outbox.filter((m) => !ids.includes(m.id)) });
 }
 /**
  * She left the app: what waits only for an Undo she can no longer see goes now, so a phone locked inside the window

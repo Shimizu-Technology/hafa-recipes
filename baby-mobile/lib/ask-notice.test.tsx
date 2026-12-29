@@ -15,6 +15,7 @@ vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: s
   // Focused only where a test says, as a pushed Ask is once it's on screen.
   useFocusEffect: (effect: () => void) => React.useEffect(() => scope.focused ? effect() : undefined, []) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.baby }));
+vi.mock("../components/ask-changes", () => ({ AskChanges: "AskChanges" }));
 vi.mock("../components/ask-answer", () => ({ AnswerText: "AnswerText", WebSources: "WebSources" }));
 vi.mock("../components/ask-history", () => ({ AskHistory: "AskHistory" }));
 vi.mock("../components/ask-working", () => ({ CopyAnswer: "CopyAnswer", AskWorking: "AskWorking", useAnswerAnnouncement: () => undefined }));

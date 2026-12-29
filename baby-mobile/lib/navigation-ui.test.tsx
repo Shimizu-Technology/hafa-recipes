@@ -88,6 +88,7 @@ vi.mock("@/components/tab-stack", () => import("../components/tab-stack"));
 vi.mock("@/components/ui", async () => ({ ...(await import("../components/ui")), useToast: () => (message: string, action?: unknown) => mock.toasts.push([message, action]) }));
 vi.mock("@/components/disclosure", () => import("../components/disclosure"));
 vi.mock("./ai-consent", () => ({ ensureAiConsent: async () => true }));
+vi.mock("../components/ask-changes", () => ({ AskChanges: "AskChanges" }));
 vi.mock("@/components/ask-screen", () => import("../components/ask-screen"));
 vi.mock("@/components/visit-sections", () => ({ LinkQuestions: "LinkQuestions", RecordVisit: "RecordVisit" }));
 vi.mock("../components/visit-sections", () => ({ RecordVisit: "RecordVisit" }));

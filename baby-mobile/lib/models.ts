@@ -619,6 +619,34 @@ export interface Proposal {
   /** A suggested event's start. Other kinds are dated when she saves them. */
   occurred_at?: string;
 }
+/** What one prepared change sets, or what it stood at before: the entry's own fields it names, and only those. */
+export interface AskChangeFields { title?: string; body?: string; child_id?: string | null; occurred_at?: string; data: RecordData }
+/** A log, change or delete Ask prepared (api/app/domains/baby/ask_changes.py). Nothing is saved until she taps Save. */
+export interface AskChange {
+  /** Also the queued change's id, so a second tap can't save it twice. */
+  id: string;
+  action: "add" | "edit" | "delete";
+  record_id: string;
+  kind: Kind;
+  title: string;
+  child_id: string | null;
+  occurred_at: string;
+  /** Everything it changes, in words: the API refuses a change with no line for it. */
+  lines: { label: string; before: string | null; after: string | null }[];
+  entry?: { body: string; data: RecordData };
+  just_me?: boolean;
+  /** Something much like it is already logged. */
+  similar?: string;
+  revision?: number;
+  was?: AskChangeFields;
+  now?: AskChangeFields;
+  /** Only a timed feed's start or side changes, so its end stays where she tapped it. */
+  keeps_timer?: boolean;
+  /** A delete that takes every date of a repeating event. */
+  every_date?: boolean;
+}
+/** What she did with a prepared change on this phone. `saved` can still be undone for a while. `mutation` is the save Edit queued for it, with her own changes. */
+export interface AskChangeKept { state: "saved" | "undone" | "removed"; at: string; mutation?: string }
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
@@ -627,6 +655,7 @@ export interface ChatMessage {
   markdown?: string;
   citations?: Citation[];
   proposal?: Proposal;
+  changes?: AskChange[];
   sources?: WebSource[];
   help?: AskHelp | null;
   id?: string;
@@ -651,6 +680,7 @@ export interface ChatResult {
   markdown?: string;
   citations: Citation[];
   proposal?: Proposal;
+  changes?: AskChange[];
   sources?: WebSource[];
   help?: AskHelp | null;
 }
@@ -664,6 +694,10 @@ export interface SettledChange {
   /** The private destination of this create, even while sync is replacing the personal snapshot. */
   personalBirth?: { space_id: string; generation: number };
   made?: number; discarded?: boolean; made_for?: Record<string, number>;
+  /** Discarded because its entry was already gone from the API, so a delete was as good as done. */
+  gone?: boolean;
+  /** Taken out for a private copy of its own, which this queued change saves. */
+  copied?: string;
   /** A sleep's End taken back by Undo, and the end time it carried. A draft still holding exactly that time lets it go (`settledDraft`). */
   ended?: string }
 /** How an open editor is changing a repeating event. `series` is the event as it was when she chose. */
@@ -761,6 +795,8 @@ export type Mutation = {
       /** A new log Undo can take back while its request hasn't begun: a one-tap log, which goes at once, or a photo batch
        * part held with `hold_until` while its Undo shows. The sync loop marks it `sent` first, so Undo knows when to delete instead. */
       held_create?: boolean;
+      /** An edit from an Ask card: the sync loop marks it sent before its request begins, so Undo can take it back until then. */
+      marks_sent?: boolean;
       /** A held change or birth arrival whose request has begun. The API may have it. */
       sent?: boolean;
       /** Base revision of a dispatched arrival save whose reply was lost. */
@@ -1004,6 +1040,8 @@ export interface DeviceState {
   feedNotices?: string[];
   /** Ask has shown its reminder about sources on this device. */
   askNoticeSeen?: boolean;
+  /** Ask's prepared changes she has saved, undone or taken off, by change id, newest last (`lib/ask-changes.ts`). */
+  askChanges?: Record<string, AskChangeKept>;
   /** She's been told, at her first mic tap, that a recording goes to OpenAI to become text and isn't kept. */
   dictationNoticeSeen?: boolean;
   /** The contraction timer's list on this phone: by hour (the default, when unset) or one list, as she last chose. */

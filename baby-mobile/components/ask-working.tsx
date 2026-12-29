@@ -82,8 +82,8 @@ export function AskWorking({ turn, child }: { turn: AskTurn; child?: string | nu
 }
 
 /**
- * Copy, beside the row of entries an answer used, or alone under one that used none. Ask actions (#1261) will need a
- * row of their own, each with its own confirm card; none are built yet.
+ * Copy, beside the row of entries an answer used, or alone under one that used none. What Ask prepared to save has a
+ * card of its own (ask-changes.tsx).
  */
 export function CopyAnswer({ text }: { text: string }) {
   const c = useColors(), toast = useToast();

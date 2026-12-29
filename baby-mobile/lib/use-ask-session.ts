@@ -394,7 +394,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
       // chat she was in, so her next question doesn't quietly start a new one.
       activate(snapshot.context, result.conversation_id ?? snapshot.conversation, [...snapshot.messages, { role: "user", content: text },
         { role: "assistant", content: result.message, rich_message: result.rich_message, markdown: result.markdown, citations: result.citations,
-          proposal: result.proposal, sources: result.sources, help: result.help }], snapshot.focusedTitle);
+          proposal: result.proposal, changes: result.changes, sources: result.sources, help: result.help }], snapshot.focusedTitle);
     } catch (failure) { fail(operation, failure); }
   }
   function setQuestion(question: string) {
