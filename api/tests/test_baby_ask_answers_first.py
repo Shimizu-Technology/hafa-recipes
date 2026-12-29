@@ -338,7 +338,7 @@ async def test_an_urgent_question_isnt_held_long_by_a_run_that_died(baby_api, st
 async def test_urgent_words_come_even_when_saving_the_answer_fails(baby_api, stub, monkeypatch, check, model, shown):  # noqa: F811
     await enable(baby_api)
     stub.question_verdict, stub.replies = check, [answered(ANSWER, safety=model)]
-    monkeypatch.setattr("app.domains.baby.chat.offered_proposal", lambda _: 1 / 0)  # Used only on the way to saving it.
+    monkeypatch.setattr("app.domains.baby.chat.offered_proposal", lambda _, **kwargs: 1 / 0)  # Used only on the way to saving it.
     body = (await ask(baby_api, "Things feel strange")).json()
     assert body["message"] == MESSAGES[shown] and body["help"] == ask_safety.help_kind(shown)
 
@@ -353,7 +353,7 @@ async def test_urgent_words_stay_when_her_library_changes_and_it_tries_again(bab
     await enable(baby_api)
     stub.question_verdict, stub.replies, tried = looks[0], [answered(ANSWER)] * 2, []
 
-    def changed_once(proposal):
+    def changed_once(proposal, **kwargs):
         tried.append(1)
         if len(tried) == 1:
             stub.question_verdict = looks[1]
@@ -377,7 +377,7 @@ async def test_urgent_words_come_before_which_child_when_it_tries_again(baby_api
         settled.append(1)
         return await settle(*args) if len(settled) == 1 else chat.Focus(None, True, "Which child?")
 
-    def changed(_):
+    def changed(_, **kwargs):
         raise provider.ContextChanged()
 
     monkeypatch.setattr(chat, "settle", another_baby)
@@ -402,7 +402,7 @@ async def test_a_reply_never_ends_another_trys_lease(baby_api, stub, monkeypatch
             await db.commit()
         return await check(*args, **kwargs)
 
-    def stopped(_):
+    def stopped(_, **kwargs):
         raise failure
 
     monkeypatch.setattr(ask_v2, "urgent_reply", taken_over)
