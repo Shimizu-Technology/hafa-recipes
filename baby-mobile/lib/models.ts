@@ -694,6 +694,10 @@ export interface SettledChange {
   /** The private destination of this create, even while sync is replacing the personal snapshot. */
   personalBirth?: { space_id: string; generation: number };
   made?: number; discarded?: boolean; made_for?: Record<string, number>;
+  /** Discarded because its entry was already gone from the API, so a delete was as good as done. */
+  gone?: boolean;
+  /** Taken out for a private copy of its own, under a new id. */
+  copied?: boolean;
   /** A sleep's End taken back by Undo, and the end time it carried. A draft still holding exactly that time lets it go (`settledDraft`). */
   ended?: string }
 /** How an open editor is changing a repeating event. `series` is the event as it was when she chose. */

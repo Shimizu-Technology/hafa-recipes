@@ -3,7 +3,7 @@ import { AccessibilityInfo, Alert, View, useWindowDimensions } from "react-nativ
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type AskChange, type BabyRecord, type Bootstrap } from "@/lib/models";
-import { callFor, changeStatus, editorDraft, editSlot, fellThrough, holds, leftInEditor, knownGone, removeAskChange, saveAskChanges, standsAsAdded, stuckChange, undoAskChanges, undoFor, undoableChanges, waitingChange, whoSees, type ChangeStatus } from "../lib/ask-changes";
+import { callFor, changeStatus, editorDraft, editSlot, fellThrough, holds, keptAsCopy, leftInEditor, knownGone, removeAskChange, saveAskChanges, standsAsAdded, stuckChange, undoAskChanges, undoFor, undoableChanges, waitingChange, whoSees, type ChangeStatus } from "../lib/ask-changes";
 import { friendlyDate, friendlyTime } from "../lib/care-format";
 import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
 import { heldUntil, pendingRecords } from "../lib/outbox";
@@ -126,7 +126,8 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     <Copy kind="heading">{heading}</Copy>
     {changes.map((change, index) => {
       const at = status.get(change.id)!, row = rows.find((one) => one.id === change.record_id), editable = offered && at === "open", who = editable ? whoSees(b.state, change, b.owner, rows) : null,
-        away = !row && !knownGone(b.state, change), didnt = stuck.includes(change), words = didnt ? "This hasn’t gone through. It’s kept on this phone." : at === "open" ? (active ? "" : "Not saved") : fell(change) ? (change.action === "delete" ? "Not deleted: this entry is still here." : "Not saved")
+        away = !row && !knownGone(b.state, change), didnt = stuck.includes(change), words = didnt ? "This hasn’t gone through. It’s kept on this phone." : at === "open" ? (active ? "" : "Not saved") : fell(change) ? (change.action !== "delete" ? "Not saved" : row ? "Not deleted: this entry is still here." : "Not deleted")
+          : keptAsCopy(b.state, change) ? "Saved as a private entry of its own instead."
           : b.state.askChanges?.[change.id]?.mutation && (row || away) ? fromEdit : statusWords(change, at, row, !away), title = changeTitle(change),
         fine = words === done[change.action] || words === fromEdit, waits = fine && !!waitingChange(b.state, change),
         named = change.action === "edit" ? which(change, b.state.bootstrap, row) : "";

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { addedDraft, alike, callFor, cantUndo, changeStatus, changedSince, editorDraft, editSlot, fellThrough, leftInEditor, removeAskChange, saveAskChanges, savedInEditor, stuckChange, undoAskChanges, undoFor, undoableChanges, whoSees } from "./ask-changes";
+import { addedDraft, alike, callFor, cantUndo, changeStatus, changedSince, editorDraft, editSlot, fellThrough, keptAsCopy, knownGone, leftInEditor, removeAskChange, saveAskChanges, savedInEditor, stuckChange, undoAskChanges, undoFor, undoableChanges, whoSees } from "./ask-changes";
 import { emptyState, type AskChange, type BabyRecord, type DeviceState, type Mutation } from "./models";
-import { pendingRecords } from "./outbox";
+import { keepVisitInPersonal, pendingRecords, withRereadRow, withoutChain } from "./outbox";
 
 const NOW = new Date("2026-11-04T10:00:00.000Z"), at = (time: string) => `2026-11-04T${time}:00.000Z`;
 type Save = Extract<Mutation, { type: "save" }>;
@@ -116,15 +116,17 @@ describe("saving", () => {
     const b = account(true), hers = change({ kind: "event", title: "Dentist", just_me: true, entry: { body: "", data: { timezone: "UTC", all_day: false } as never } }), ours = { ...hers, just_me: undefined },
       as = (part: object) => { const boot = b.state.bootstrap!; b.state = { ...b.state, bootstrap: { ...boot, ...part } } as never; };
     const spaces = b.state.bootstrap!.spaces!.map((space) => space.kind === "family" ? { ...space, role: "caregiver" } : space);
-    expect(addedDraft({ ...b.state, bootstrap: { ...b.state.bootstrap!, spaces } as never }, hers, "kami")).toMatchObject({ space_id: "own" });
+    expect(addedDraft({ ...b.state, bootstrap: { ...b.state.bootstrap!, spaces } as never }, hers, "kami")).toMatchObject({ space_id: "own", child_id: null });
+    expect(whoSees({ ...b.state, bootstrap: { ...b.state.bootstrap!, spaces } as never }, hers, "kami")).toEqual({ seen: null, unassigned: true, offVisit: false });
     as({ profile: { ...b.state.bootstrap!.profile, new_entries_shared: false } });
     b.api.record.mockImplementation(async () => { as({ profile: { ...b.state.bootstrap!.profile, new_entries_shared: true } }); return row({ space_id: "home", data: { method: "bottle", amount: 40, unit: "ml" } }); });
     await expect(saveAskChanges(b, [ours, more], 8500, NOW)).rejects.toThrow("Who would see this changed");
     expect(b.state.outbox).toEqual([]);
   });
-  it("says a weight can't stay on a visit kept somewhere else", () => {
+  it("says a weight can't stay on a visit kept somewhere else, and never takes it off one unsaid", async () => {
     const b = account(true), weighed = change({ kind: "growth", title: "Growth", entry: { body: "", data: { weight: 3.2, weight_unit: "kg", event_id: "v" } as never } });
-    b.state = { ...b.state, records: [row({ id: "v", kind: "event", space_id: "own" })] };
+    b.api.record.mockImplementation(async () => { const far = row({ id: "v", kind: "event", space_id: "own" }); b.state = { ...b.state, records: [far] }; return far; }); // A sync brings it too.
+    await expect(saveAskChanges(b, [weighed], 8500, NOW)).rejects.toThrow("Ask again without the visit");
     expect(whoSees(b.state, weighed, "kami")).toMatchObject({ seen: null, offVisit: true });
   });
   it("finds out where a visit is before it puts a question on it, in a family", async () => {
@@ -271,6 +273,17 @@ describe("one opened with Edit", () => {
     expect(undoableChanges(mine, [bottle], NOW.getTime())).toBe(false);
     expect([stuckChange(refused("m1"), bottle), stuckChange(refused("later"), bottle)]).toEqual([true, false]);
     expect([fellThrough(mine, bottle, made), fellThrough({ ...mine, settled: { m1: { discarded: true } } }, bottle)]).toEqual([false, true]);
+  });
+  it("doesn't say deleted for one she discarded in Sync, unless it was gone anyway, or saved for one kept as a copy", async () => {
+    const b = account(), gone = change({ id: "c3", action: "delete", record_id: "r1", revision: 4 });
+    b.state = { ...b.state, records: [row({ data: { method: "bottle", amount: 40, unit: "ml" } })] };
+    await saveAskChanges(b, [gone], 8500, NOW);
+    const sent = b.state.outbox[0], old = { ...b.state, records: [] };
+    expect([withoutChain(old, sent), withoutChain(old, sent, null), withRereadRow(old, "c3", null)].map((state) => fellThrough(state, gone))).toEqual([true, false, false]);
+    const c = account(), note = change({ kind: "journal", title: "Smiled", entry: { body: "Smiled", data: {} } });
+    await saveAskChanges(c, [note], 8500, NOW);
+    const copy = keepVisitInPersonal(c.state, c.state.outbox[0], () => "new");
+    expect([copy.outbox.map((m) => m.id), keptAsCopy(copy, note), fellThrough(copy, note), knownGone(copy, note)]).toEqual([["new"], true, false, true]);
   });
   it("is never offered again once it's saved there, even after it's deleted", () => {
     const { state } = account();

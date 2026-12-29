@@ -83,9 +83,11 @@ export function addedDraft(state: DeviceState, change: AskChange, owner: string,
     stamped = stampedDraft(state, undefined, listed),
     placed = stamped?.kind === "routine" && stamped.space_id ? { ...stamped, shared: stamped.space_id !== bootstrap?.personal_space_id } : stamped;
   // Kept to herself, an entry can't name a baby who's the family's. The card says so before she saves (`whoSees`).
-  if (!placed || !state.bootstrap) return placed;
-  const fitted = { ...placed, child_id: fittingChild(state.bootstrap, placed) };
-  return fitted.data.event_id ? withVisitLink(withFittingVisit(fitted, rows, owner), rows, state.bootstrap.personal_space_id, fitted.data.event_id) : fitted;
+  if (!placed || !bootstrap) return placed;
+  const fits = fittingChild(bootstrap, placed), home = bootstrap.children.find((child) => child.id === fits)?.space_id;
+  // A caregiver isn't asked who sees it, so that alone leaves the baby on. Only a journal entry of hers may name one kept elsewhere.
+  const fitted = { ...placed, child_id: placed.kind !== "journal" && home && placed.space_id && home !== placed.space_id ? null : fits };
+  return fitted.data.event_id ? withVisitLink(withFittingVisit(fitted, rows, owner), rows, bootstrap.personal_space_id, fitted.data.event_id) : fitted;
 }
 /** Where Edit keeps a new entry until she saves it there. */
 const slotPrefix = "ask-change:";
@@ -108,8 +110,9 @@ export function leftInEditor(state: DeviceState, change: AskChange, owner: strin
 }
 /** Who will see a new entry, only where she'd be asked (care logs go with their baby), and what can't go along with it. */
 export function whoSees(state: DeviceState, change: AskChange, owner: string, rows?: readonly BabyRecord[]) {
-  const draft = change.action === "add" ? addedDraft(state, change, owner, rows) : null, choice = draft && choiceFor(state.bootstrap, draft), offVisit = !!draft && offItsVisit(change, draft);
-  return choice || offVisit ? { seen: !choice ? null : choice.shared ? "Family" : "Just me", unassigned: !!change.child_id && !draft!.child_id, offVisit } : null;
+  const draft = change.action === "add" ? addedDraft(state, change, owner, rows) : null, choice = draft && choiceFor(state.bootstrap, draft),
+    offVisit = !!draft && offItsVisit(change, draft), unassigned = !!draft && !!change.child_id && !draft.child_id;
+  return choice || offVisit || unassigned ? { seen: !choice ? null : choice.shared ? "Family" : "Just me", unassigned, offVisit } : null;
 }
 const offItsVisit = (change: AskChange, draft: EditorDraft) => !!change.entry!.data.event_id && !draft.data.event_id && !draft.data.own_event_id;
 
@@ -153,11 +156,11 @@ const kept = (state: DeviceState, changes: readonly AskChange[], to: AskChangeKe
 export const savedInEditor = (state: DeviceState, slot: string, mutation: string, now = new Date()): Partial<DeviceState> =>
   slot.startsWith(slotPrefix) ? { askChanges: noted(state, [slot.slice(slotPrefix.length)], { state: "saved", mutation }, now) } : {};
 
-function added(state: DeviceState, change: AskChange, owner: string, rows: readonly BabyRecord[], visit?: BabyRecord): Mutation {
+function added(state: DeviceState, change: AskChange, owner: string, rows: readonly BabyRecord[], offVisit: boolean, visit?: BabyRecord): Mutation {
   const draft = addedDraft(state, change, owner, visit ? [...rows, visit] : rows);
   if (!draft) throw Error(notHeld);
-  // Its card couldn't say so: this phone only met the visit as she saved.
-  if (offItsVisit(change, draft) && !whoSees(state, change, owner, rows)?.offVisit) throw Error(cantGoThere);
+  // Its card didn't say so: this phone only met the visit, or saw it move, as she saved.
+  if (offItsVisit(change, draft) && !offVisit) throw Error(cantGoThere);
   const { files: _, shared: __, space_id, generation, ...record } = draft, at = Date.parse(record.occurred_at);
   const write: RecordWrite = { ...record, kind: change.kind };
   if (change.kind === "feeding" && record.data.method === "breast") {
@@ -192,7 +195,7 @@ const turn = { delete: 0, edit: 1, add: 2 } as const;
  */
 export async function saveAskChanges(b: Account, changes: readonly AskChange[], hold: number, now = new Date()) {
   const shown = b.latest?.() ?? b.state, here = pendingRecords(shown), read = new Map<string, BabyRecord>(),
-    space = (state: DeviceState, change: AskChange) => addedDraft(state, change, b.owner, here)?.space_id;
+    place = (state: DeviceState, change: AskChange) => { const draft = addedDraft(state, change, b.owner, here); return [draft?.space_id, draft?.child_id]; };
   for (const change of changes)
     if (change.action !== "add" && !here.some((row) => row.id === change.record_id)) read.set(change.record_id, await b.api.record(change.record_id));
   // Where a visit is decides where a question or note can go, once a family has a place of its own.
@@ -204,10 +207,10 @@ export async function saveAskChanges(b: Account, changes: readonly AskChange[], 
   await b.commit((state) => {
     const open = changes.filter((change) => !state.askChanges?.[change.id]).sort((one, two) => turn[one.action] - turn[two.action]);
     // A family can change while an entry is read. What her card said about who sees it is what she agreed to.
-    if (open.some((change) => change.action === "add" && space(state, change) !== space(shown, change))) throw Error(moved);
+    if (open.some((change) => change.action === "add" && !alike(place(state, change), place(shown, change)))) throw Error(moved);
     return kept(open.reduce((next, change) => {
       const rows = pendingRecords(next);
-      if (change.action === "add") return rows.some((row) => row.id === change.record_id) ? next : queued(next, added(next, change, b.owner, rows, rows.some((row) => row.id === visitOf(change)) ? undefined : read.get(visitOf(change))));
+      if (change.action === "add") return rows.some((row) => row.id === change.record_id) ? next : queued(next, added(next, change, b.owner, rows, !!whoSees(shown, change, b.owner, here)?.offVisit, rows.some((row) => row.id === visitOf(change)) ? undefined : read.get(visitOf(change))));
       const row = rows.find((one) => one.id === change.record_id) ?? read.get(change.record_id), generation = row?.generation ?? next.bootstrap!.generation;
       if (!row) throw Error("That entry isn’t on this phone any more. Nothing was saved.");
       if (change.action === "delete") {
@@ -228,16 +231,22 @@ export async function saveAskChanges(b: Account, changes: readonly AskChange[], 
 const carrier = (state: DeviceState, change: AskChange) => state.askChanges?.[change.id]?.mutation ?? change.id;
 /** Its save or delete while it's still on this phone, from its card or from Edit. */
 export const waitingChange = (state: DeviceState, change: AskChange) => state.outbox.find((m) => m.id === carrier(state, change));
-/** She saved it, but it never happened: refused, and then discarded or kept in Sync. An entry still here was never deleted, or is back. */
-export const fellThrough = (state: DeviceState, change: AskChange, row?: BabyRecord) => state.askChanges?.[change.id]?.state === "saved" && !waitingChange(state, change) &&
-  (change.action === "delete" ? !!row : !!state.settled?.[carrier(state, change)]?.discarded && !(row && (change.action === "add" || holds(row, change.now!))));
+const outcome = (state: DeviceState, change: AskChange) => state.settled?.[carrier(state, change)];
+/** Refused, and then kept from Sync as a private entry of its own, which this card can't open. */
+export const keptAsCopy = (state: DeviceState, change: AskChange) => state.askChanges?.[change.id]?.state === "saved" && !waitingChange(state, change) && !!outcome(state, change)?.copied;
+/** She saved it, but it never happened: refused, and then discarded in Sync. An entry still here was never deleted, or is back. */
+export function fellThrough(state: DeviceState, change: AskChange, row?: BabyRecord) {
+  if (state.askChanges?.[change.id]?.state !== "saved" || waitingChange(state, change)) return false;
+  const { discarded, gone, copied } = outcome(state, change) ?? {};
+  return change.action === "delete" ? !!row || (!!discarded && !gone) : !!discarded && !copied && !(row && (change.action === "add" || holds(row, change.now!)));
+}
 /** It came back refused, or can't go until she decides: Sync has it, with why, and Retry and Discard. */
 export const stuckChange = (state: DeviceState, change: AskChange) => {
   const m = waitingChange(state, change);
   return !!m && (!!m.error || !!("conflict" in m && m.conflict) || !!m.localOnly || !!m.left_space);
 };
 /** Whether an entry this phone doesn't hold is known to be gone. Not being here proves nothing: an old one leaves the phone's copy. */
-export const knownGone = (state: DeviceState, change: AskChange) => !!state.settled?.[carrier(state, change)]?.discarded || !!state.removed?.some((key) => key.endsWith(`:${change.record_id}`)) ||
+export const knownGone = (state: DeviceState, change: AskChange) => !!outcome(state, change)?.discarded || !!state.removed?.some((key) => key.endsWith(`:${change.record_id}`)) ||
   state.outbox.some((m) => m.type === "delete" && m.record.id === change.record_id);
 const others = (state: DeviceState, change: AskChange) => state.outbox.some((m) => m.id !== change.id && mutationRecordIds(m).includes(change.record_id));
 /** Her edit, if its request hasn't begun and nothing follows it: taken off the phone, the entry is just what it was, its timer too. */
