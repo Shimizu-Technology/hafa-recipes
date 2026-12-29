@@ -4,14 +4,17 @@ import json
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
 from app.domains.baby import ask_changes, ask_gate
 from app.domains.baby.ask_changes import SCHEMA
+from app.domains.baby.ask_direct import FORMAT
 from app.domains.baby.ask_tools import CHANGE_TOOL, TOOLS
+from app.domains.baby.models import BabyMessage
 from tests.test_baby_ask_change_forms import form
 from tests.test_baby_ask_changes import DAY, NOW, save
 from tests.test_baby_ask_direct import direct, reply  # noqa: F401
-from tests.test_baby_ask_tools import HEADERS, add, add_child, baby_api  # noqa: F401
+from tests.test_baby_ask_tools import HEADERS, add, add_child, baby_api, make_tools  # noqa: F401
 from tests.test_baby_ask_v2 import enable, stub, tool_call  # noqa: F401
 from tests.test_baby_spit_up import migrated, needs_database
 
@@ -63,17 +66,21 @@ async def test_a_prepared_change_comes_with_the_answer_and_stays_with_it(baby_ap
     assert "changes" not in (await baby_api.client.get(path, headers=HEADERS)).json()["messages"][-1]
 
 
-@pytest.mark.parametrize("off", ["the phone", "the switch", "a public release"])
+@pytest.mark.parametrize(("setting", "value"), [("baby_ask_changes_enabled", False), ("baby_ask_direct_enabled", False), ("baby_health_release_audience", "public")])
+async def test_each_switch_turns_it_off(direct, home, setting, value):  # noqa: F811
+    assert ask_gate.ask_changes_on("owner")
+    setattr(direct.settings, setting, value)
+    assert not ask_gate.ask_changes_on("owner")
+
+
+@pytest.mark.parametrize("off", ["the phone", "the switch"])
 async def test_without_the_phone_or_the_switch_nothing_can_be_prepared(baby_api, direct, home, off):  # noqa: F811
     if off == "the switch":
         direct.settings.baby_ask_changes_enabled = False
-    if off == "a public release":
-        direct.settings.baby_ask_direct_enabled = False
-        assert not ask_gate.ask_changes_on("owner")
-        return
     direct.replies = [prepares(BOTTLE), reply("I can't do that yet.")]
     body = await ask(baby_api, "She had 40 mL at 6:40", HEADERS if off == "the phone" else CAPABLE)
     assert "changes" not in body and outputs(direct.sent[1]) == [{"error": "unknown_tool"}]
+    assert direct.sent[0]["text"]["format"] == FORMAT
     assert {item["name"] for item in direct.sent[0]["tools"]} == set(TOOLS) and "You can't add, change" in direct.sent[0]["instructions"]
 
 
@@ -107,6 +114,45 @@ async def test_a_turn_still_stands_once_its_own_change_is_saved_and_undone(baby_
         if undo:
             undone = await save(baby_api, {**change, "revision": saved.json()["revision"], "now": change["was"]})
             assert undone.status_code == 200, undone.text
+
+
+async def test_a_turn_still_stands_once_what_it_deleted_is_gone(baby_api, direct, home):  # noqa: F811
+    identifier = await add(baby_api, HEADERS, kind="diaper", title="Diaper", body="", child_id=home, occurred_at=DAY, data={"type": "wet"})
+    direct.replies = [tool_call("open_entry", json.dumps({"record_id": identifier})), prepares({"kind": "delete", "entry_id": identifier}),
+                      reply("Ready to delete the 8 AM diaper.")]
+    body = await ask(baby_api, "Delete the 8 AM diaper")
+    [change] = body["changes"]
+    assert (await save(baby_api, change)).status_code == 204
+    direct.replies = [reply("Yes, it's gone.")]
+    after = await ask(baby_api, "Did that delete?", conversation_id=body["conversation_id"])
+    sent = json.dumps(direct.sent[-1]["input"], ensure_ascii=False)
+    assert "delete Diaper: deleted" in sent and "Ready to delete the 8 AM diaper." in sent
+    # A phone that isn't told what came of it doesn't carry on from an entry that's gone.
+    direct.replies = [reply("OK.")]
+    await ask(baby_api, "And now?", HEADERS, conversation_id=after["conversation_id"])
+    assert "Ready to delete" not in json.dumps(direct.sent[-1]["input"], ensure_ascii=False)
+
+
+async def test_a_card_of_another_version_never_stops_the_chat(baby_api, direct, home):  # noqa: F811
+    direct.replies = [prepares(BOTTLE, form("diaper", type="wet")), reply("Ready to save.")]
+    body = await ask(baby_api, "40 mL at 6:40 and a wet diaper")
+    async with baby_api.sessions() as db:
+        row = await db.scalar(select(BabyMessage).where(BabyMessage.role == "assistant"))
+        _, diaper = row.content["changes"]
+        row.content = {**row.content, "changes": [{"action": "merge", "record_id": "x"}, {"action": "edit", "record_id": str(uuid4())}, "odd", diaper]}
+        await db.commit()
+    direct.replies = [reply("OK.")]
+    await ask(baby_api, "Thanks", conversation_id=body["conversation_id"])
+    sent = json.dumps(direct.sent[-1]["input"], ensure_ascii=False)
+    assert "a change: not known" in sent and "Pee): not saved" in sent
+
+
+async def test_what_the_model_could_not_be_told_has_no_card(baby_api):  # noqa: F811
+    tools, call = make_tools(), {"name": CHANGE_TOOL, "call_id": "c"}
+    for size, left in ((10, 1), (40_000, 0)):
+        tools.changes = [{"id": "c1"}]
+        tools.output(call, {"status": "ready_for_the_parent_to_save", "changes": [{"lines": "x" * size}]})
+        assert len(tools.changes) == left
 
 
 async def test_a_change_with_a_problem_leaves_no_card(baby_api, direct, home):  # noqa: F811

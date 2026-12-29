@@ -1393,12 +1393,12 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
             .limit(12)
         )
     )
+    direct = use_v2 and ask_direct_on(user.id)
+    can_change = changes and direct and ask_changes_on(user.id) and not child_focus.source_id
     safe_rows, dependencies = await scoped_history(
         db, readable, generation, history_rows, history_marker,
         lambda question: uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{question}"),
-        child_focus.child_id)
-    direct = use_v2 and ask_direct_on(user.id)
-    can_change = changes and direct and ask_changes_on(user.id) and not child_focus.source_id
+        child_focus.child_id, changes=can_change)
     if can_change:
         from app.domains.baby.ask_changes import outcomes
     notes = await outcomes(db, readable, generation, safe_rows) if can_change else None

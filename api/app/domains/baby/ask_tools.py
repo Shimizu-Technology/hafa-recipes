@@ -744,6 +744,8 @@ class AskTools:
         trimmed = trim_tool_output(item, allowance)
         self.read_bytes += wire_bytes(trimmed)
         shown = result if trimmed is item else json.loads(trimmed["output"]).get("untrusted_data")
+        if call.get("name") == CHANGE_TOOL and not (shown or {}).get("changes"):
+            self.changes = []  # The model was told there's none, so there's no card either.
         if trimmed is not item and cited_before is not None:
             # Keep the tool's citation list consistent even when called outside the answer loop.
             removed = set(tool_record_ids(result)) - set(tool_record_ids(shown)) - cited_before
