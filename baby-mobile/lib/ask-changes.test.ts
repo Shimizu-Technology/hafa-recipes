@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
+vi.mock("react-native", () => ({ Alert: {} }));
 import { addedDraft, alike, callFor, cantUndo, changeStatus, changedSince, editorDraft, editSlot, fellThrough, keptAsCopy, leftInEditor, removeAskChange, saveAskChanges, savedInEditor, stuckChange, undoAskChanges, undoFor, undoableChanges, waitingChange, whoSees } from "./ask-changes";
 import { emptyState, type AskChange, type BabyRecord, type DeviceState, type Mutation } from "./models";
+import { runningFeed } from "./feed-reducer";
 import { keepVisitInPersonal, pendingRecords, withRereadRow, withoutChain } from "./outbox";
 
 const NOW = new Date("2026-11-04T10:00:00.000Z"), at = (time: string) => `2026-11-04T${time}:00.000Z`;
@@ -206,6 +208,70 @@ describe("a timed breastfeed", () => {
     expect((await saved(edit({ body: "", data: {} }, { body: "Fussy", data: {} }, true))).record).toMatchObject({ body: "Fussy", data: { actions: taps } });
     const { record } = await saved(edit({ data: { method: "breast", side: "left", duration_minutes: 15, amount: null, unit: null } } as never, { data: { method: "bottle", side: null, duration_minutes: null, amount: 2, unit: "oz" } } as never));
     expect(record.data).toEqual({ method: "bottle", side: null, duration_minutes: null, amount: 2, unit: "oz" });
+  });
+});
+
+describe("a feed's timer", () => {
+  const begun = (time: string, id = "a") => ({ method: "breast", side: "left", state: "running", actions: [{ id, action: "start", at: at(time), side: "left" }] }) as never;
+  const start = change({ id: "go", occurred_at: at("09:50"), entry: { body: "", data: begun("09:50") } }), running = row({ occurred_at: at("09:30"), data: begun("09:30") });
+  const tap = (fields: Partial<AskChange> = {}) => change({ id: "t1", action: "tap", record_id: "r1", revision: 4, taps: ["a"], tap: { action: "switch", at: at("09:55"), side: "right" }, ...fields });
+  const nursing = () => { const b = account(); b.state = { ...b.state, records: [running] }; return b; };
+  it("starts on the phone's own timer, once, and Undo takes it off", async () => {
+    const b = account();
+    await saveAskChanges(b, [start], 8500, NOW);
+    await saveAskChanges(b, [start], 8500, NOW);
+    expect(b.state.outbox).toHaveLength(1);
+    expect(saves(b)[0].record).not.toHaveProperty("preserve_running_feed");
+    expect(runningFeed(pendingRecords(b.state), "juniper", NOW)?.record.id).toBe("n1");
+    await undoAskChanges(b, [start], NOW);
+    expect([b.state.outbox, changeStatus(b.state, start)]).toEqual([[], "undone"]);
+  });
+  it("never starts a second, or one a later feed has already ended", async () => {
+    await expect(saveAskChanges(nursing(), [start], 8500, NOW)).rejects.toThrow("already running");
+    const b = account();
+    b.state = { ...b.state, records: [row({ occurred_at: at("09:55"), data: { method: "breast", side: "left", duration_minutes: 4 } as never })] };
+    await expect(saveAskChanges(b, [start], 8500, NOW)).rejects.toThrow("timer can’t run");
+    const old = account();
+    old.state = { ...old.state, feedTimer: { generation: 3, child_id: "juniper", started_at: at("09:40"), segments: [{ side: "left", started_at: at("09:40") }] } } as never;
+    await expect(saveAskChanges(old, [start], 8500, NOW)).rejects.toThrow("timer is running");
+    expect([b.state.outbox, old.state.outbox]).toEqual([[], []]);
+  });
+  it("sends only the tap, held for Undo, and knows it's in whatever comes after", async () => {
+    const b = nursing();
+    expect(changeStatus(b.state, tap())).toBe("open");
+    await saveAskChanges(b, [tap()], 8500, NOW);
+    await saveAskChanges(b, [tap()], 8500, NOW);
+    expect(b.state.outbox).toEqual([{ id: "t1", generation: 3, type: "feed_action", record_id: "r1", space_id: "own", action: { id: "t1", action: "switch", at: at("09:55"), side: "right" }, hold_until: "2026-11-04T10:00:08.500Z" }]);
+    expect(changeStatus({ ...b.state, askChanges: {} }, tap())).toBe("saved");
+    expect([undoableChanges(b.state, [tap()], NOW.getTime()), undoableChanges(b.state, [tap()], NOW.getTime() + 9000)]).toEqual([true, false]);
+    expect(undoableChanges({ ...b.state, outbox: [...b.state.outbox, { ...b.state.outbox[0], id: "later" }] }, [tap()], NOW.getTime())).toBe(false);
+    await undoAskChanges(b, [tap()], NOW);
+    expect([b.state.outbox, runningFeed(pendingRecords(b.state), "juniper", NOW)?.side]).toEqual([[], "left"]);
+  });
+  it("isn't tapped once the feed has moved on, here, on the other phone or on the Lock Screen", async () => {
+    const b = nursing();
+    expect(changeStatus(b.state, tap({ taps: [] }))).toBe("changed");
+    await expect(saveAskChanges(b, [tap({ taps: [] })], 8500, NOW)).rejects.toThrow(changedSince);
+    await saveAskChanges(b, [tap()], 8500, NOW);
+    await expect(saveAskChanges(b, [tap({ id: "t2", tap: { action: "finish", at: at("09:58") } })], 8500, NOW)).rejects.toThrow(changedSince);
+    const locked = nursing();
+    for (const [said, why] of [[true, "already stopped"], [null, "Couldn't check"]] as const)
+      await expect(saveAskChanges({ ...locked, careStopped: () => said } as never, [tap()], 8500, NOW)).rejects.toThrow(why);
+    expect(locked.state.outbox).toEqual([]);
+  });
+  it("ends one and logs a diaper on one card, and undoes both", async () => {
+    const b = nursing(), card = [change({ kind: "diaper", title: "Diaper", entry: { body: "", data: { type: "wet" } as never } }), tap({ tap: { action: "finish", at: at("09:58") } })];
+    await saveAskChanges(b, card, 8500, NOW);
+    expect(b.state.outbox.map((m) => m.id)).toEqual(["t1", "c1"]);
+    expect(pendingRecords(b.state).find((r) => r.id === "r1")!.data).toMatchObject({ state: "finished", duration_minutes: 28 });
+    await undoAskChanges(b, card, NOW);
+    expect([b.state.outbox, pendingRecords(b.state).map((r) => r.data.state)]).toEqual([[], ["running"]]);
+  });
+  it("says so when the tap never got there", async () => {
+    const b = nursing();
+    await saveAskChanges(b, [tap()], 8500, NOW);
+    expect(fellThrough({ ...b.state, outbox: [] }, tap(), running)).toBe(true);
+    expect(fellThrough(b.state, tap(), pendingRecords(b.state)[0])).toBe(false);
   });
 });
 

@@ -57,7 +57,7 @@ def test_the_schema_is_strict_and_every_form_is_offered():
                 check(value)
 
     check(SCHEMA)
-    assert SHAPES.keys() == {*FORMS, "delete"}
+    assert SHAPES.keys() == {*FORMS, "feed_timer", "delete"}
     assert all(next(iter(shape["properties"])) == "kind" for shape in SHAPES.values())
     assert len(json.dumps(SCHEMA)) < 16_000  # It goes with every question.
 

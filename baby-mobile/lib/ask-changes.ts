@@ -6,8 +6,9 @@ import { feverCall } from "./fever-call";
 import { repeatsBody } from "./journal-title";
 import { kindName, type AskChange, type AskChangeFields, type AskChangeKept, type BabyRecord, type DeviceState, type EditorDraft, type Mutation, type RecordData, type RecordWrite } from "./models";
 import { mutationRecordIds } from "./mutation-chain";
-import { addMutation, inheritedFiles, pendingRecords, queueRemovedUploads, withoutQueued } from "./outbox";
+import { addMutation, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, withoutQueued } from "./outbox";
 import { takeable, withoutSaved } from "./quick-care";
+import { checkLockScreen, noTimer } from "./running-feed";
 import { choiceFor, familySpaces, fittingChild, stampedDraft } from "./spaces";
 import { spitUpCall } from "./spit-up";
 import { withFittingVisit, withVisitLink } from "./visits";
@@ -18,13 +19,15 @@ import { withFittingVisit, withVisitLink } from "./visits";
  * A change is saved only over the values its card showed. If the entry has moved on, nothing is saved and she's told.
  */
 
-type Account = Pick<ReturnType<typeof useBaby>, "api" | "commit" | "owner" | "state" | "sync"> & { latest?: () => DeviceState };
+type Account = Pick<ReturnType<typeof useBaby>, "api" | "commit" | "owner" | "state" | "sync"> & { latest?: () => DeviceState; careStopped?: (recordId: string) => boolean | null };
 /** How long after Save the card still offers Undo. After that the entry's own page changes or deletes it. */
 export const undoFor = 60 * 60_000;
 export const changedSince = "This entry changed since Ask read it. Nothing was saved. Ask again to use what it says now.";
 export const cantUndo = "Something here changed since you saved it, so nothing was undone. Open the entry to change it.";
 const cantGoThere = "That visit is kept somewhere this can’t go with it, so nothing was saved. Ask again without the visit.";
 const wouldEndFeed = "A feed is running for this baby, and saving this one would end it. End that one first.";
+const alreadyFeeding = "A feed is already running for this baby. Switch sides or end that one instead.";
+const cantRun = "A breastfeed was logged after this one starts, so its timer can’t run. Ask again to log it whole.";
 const moved = "Who would see this changed just now, so nothing was saved. Check the card again.";
 const notHeld = "You can’t change that from this phone any more. Nothing was saved.";
 
@@ -39,11 +42,18 @@ export function alike(a: unknown, b: unknown): boolean {
   const one = a as Record<string, unknown>, two = b as Record<string, unknown>;
   return [...new Set([...Object.keys(one), ...Object.keys(two)])].every((key) => alike(one[key], two[key]));
 }
+const tapIds = (data: RecordData) => (data.actions ?? []).map((tap) => tap.id);
 /** Whether an entry stands at these values. Its other fields, a photo added since say, aren't this change's to judge. */
 export function holds(row: Pick<BabyRecord, "title" | "body" | "child_id" | "occurred_at" | "data">, { data, ...own }: AskChangeFields) {
   return (Object.keys(own) as (keyof typeof own)[]).every((key) => alike(row[key], own[key])) &&
-    Object.entries(data).every(([key, value]) => alike((row.data as Record<string, unknown>)[key], value));
+    // The API adds to each tap the revision it made, so a tap is known by its id.
+    Object.entries(data).every(([key, value]) => key === "actions" ? alike(tapIds(row.data), tapIds(data)) : alike((row.data as Record<string, unknown>)[key], value));
 }
+/** A new entry that starts a feed's timer. */
+export const startsFeed = (change: AskChange) => change.action === "add" && !!change.entry?.data.actions?.length;
+const tapIsIn = (row: BabyRecord, change: AskChange) => tapIds(row.data).includes(change.id);
+/** The feed is still just as the tap's card had it. */
+const awaitsTap = (row: BabyRecord, change: AskChange) => row.data.state === "running" && alike(tapIds(row.data), change.taps);
 
 export type ChangeStatus = "open" | "saved" | "undone" | "removed" | "changed" | "unknown";
 /**
@@ -53,12 +63,13 @@ export type ChangeStatus = "open" | "saved" | "undone" | "removed" | "changed" |
 export function changeStatus(state: DeviceState, change: AskChange, rows: readonly BabyRecord[] = pendingRecords(state)): ChangeStatus {
   const kept = state.askChanges?.[change.id];
   if (kept) return kept.state;
-  if (!kindName[change.kind] || !["add", "edit", "delete"].includes(change.action)) return "unknown";
+  if (!kindName[change.kind] || !["add", "edit", "delete", "tap"].includes(change.action)) return "unknown";
   const row = rows.find((one) => one.id === change.record_id);
   if (change.action === "add") return row ? "saved" : "open";
   // One this phone doesn't hold is read when she saves.
   if (!row) return "open";
   if (change.action === "delete") return row.revision === change.revision ? "open" : "changed";
+  if (change.action === "tap") return tapIsIn(row, change) ? "saved" : awaitsTap(row, change) ? "open" : "changed";
   return holds(row, change.now!) ? "saved" : holds(row, change.was!) ? "open" : "changed";
 }
 
@@ -165,9 +176,13 @@ function added(state: DeviceState, change: AskChange, owner: string, rows: reado
   const write: RecordWrite = { ...record, kind: change.kind };
   if (change.kind === "feeding" && record.data.method === "breast") {
     const feed = runningFeed(rows, record.child_id);
-    if (feed && at >= Math.min(Date.parse(feed.started_at), Date.parse(feed.record.occurred_at)))
+    if (startsFeed(change)) {
+      noTimer(state, record.child_id);
+      if (feed) throw Error(alreadyFeeding);
+      if (runningFeed([...rows, write as BabyRecord], record.child_id)?.record.id !== record.id) throw Error(cantRun);
+    } else if (feed && at >= Math.min(Date.parse(feed.started_at), Date.parse(feed.record.occurred_at)))
       throw Error(wouldEndFeed);
-    write.preserve_running_feed = true;
+    else write.preserve_running_feed = true;
   }
   if (change.kind === "sleep" && !record.data.end_at && rows.some((row) => row.kind === "sleep" && row.child_id === record.child_id && !row.data.end_at))
     throw Error("A sleep is already running for this baby. End that one first.");
@@ -187,11 +202,12 @@ function edited(state: DeviceState, change: AskChange, row: BabyRecord, rows: re
   return { id: change.id, generation, type: "save", ...(row.space_id ? { space_id: row.space_id } : {}), record, files: inheritedFiles(state, row.id), marks_sent: true };
 }
 /** Off the phone or changed first, so what's new meets what is left: a sleep can start once the one before it has ended. */
-const turn = { delete: 0, edit: 1, add: 2 } as const;
+const turn = { delete: 0, tap: 1, edit: 1, add: 2 } as const;
 
 /**
  * Save these changes in one write: all of them, or none and why. Each is queued under its own id, so a second tap or a
- * retry can't save it twice. Deletes wait on this phone for `hold`, as every delete does, so Undo can take them back.
+ * retry can't save it twice. Deletes and a timer's taps wait on this phone for `hold`, as they always do, so Undo can
+ * take them back.
  */
 export async function saveAskChanges(b: Account, changes: readonly AskChange[], hold: number, now = new Date()) {
   const shown = b.latest?.() ?? b.state, here = pendingRecords(shown), read = new Map<string, BabyRecord>(),
@@ -203,7 +219,8 @@ export async function saveAskChanges(b: Account, changes: readonly AskChange[], 
     const visit = visitOf(change);
     if (visit && !here.some((row) => row.id === visit) && !read.has(visit)) read.set(visit, await b.api.record(visit));
   }
-  const deletes = changes.filter((change) => change.action === "delete");
+  const deletes = changes.filter((change) => change.action === "delete"), hold_until = new Date(now.getTime() + hold).toISOString();
+  for (const change of changes) if (change.action === "tap") checkLockScreen(b, change.record_id);
   await b.commit((state) => {
     const open = changes.filter((change) => !state.askChanges?.[change.id]).sort((one, two) => turn[one.action] - turn[two.action]);
     // A family can change while an entry is read. What her card said about who sees it is what she agreed to.
@@ -216,8 +233,13 @@ export async function saveAskChanges(b: Account, changes: readonly AskChange[], 
       if (change.action === "delete") {
         // What the card showed is what goes: not an entry someone has changed since, here or on the other phone.
         if (row.revision !== change.revision || next.outbox.some((m) => mutationRecordIds(m).includes(row.id))) throw Error(changedSince);
-        return queued(next, { id: change.id, generation, type: "delete", record: row, hold_until: new Date(now.getTime() + hold).toISOString(),
+        return queued(next, { id: change.id, generation, type: "delete", record: row, hold_until,
           ...(deletes.length > 1 ? { batch: deletes[0].id, batch_size: deletes.length } : {}) });
+      }
+      if (change.action === "tap") {
+        if (tapIsIn(row, change)) return next;
+        if (!awaitsTap(row, change)) throw Error(changedSince);
+        return queued(next, { id: change.id, generation, type: "feed_action", record_id: row.id, ...(row.space_id ? { space_id: row.space_id } : {}), action: { ...change.tap!, id: change.id }, hold_until });
       }
       if (holds(row, change.now!)) return next;
       if (!holds(row, change.was!)) throw Error(changedSince);
@@ -241,6 +263,7 @@ export const keptAsCopy = (state: DeviceState, change: AskChange) => state.askCh
 export function fellThrough(state: DeviceState, change: AskChange, row?: BabyRecord) {
   if (state.askChanges?.[change.id]?.state !== "saved" || waitingChange(state, change)) return false;
   const { discarded, gone } = outcome(state, change) ?? {};
+  if (change.action === "tap") return row ? !tapIsIn(row, change) : !!discarded;
   return change.action === "delete" ? !!row || (!!discarded && !gone) : !!discarded && !(row && (change.action === "add" || holds(row, change.now!)));
 }
 /** It came back refused, or can't go until she decides: Sync has it, with why, and Retry and Discard. */
@@ -255,12 +278,18 @@ const others = (state: DeviceState, change: AskChange) => state.outbox.some((m) 
 /** Her edit, if its request hasn't begun and nothing follows it: taken off the phone, the entry is just what it was, its timer too. */
 const unsentEdit = (state: DeviceState, change: AskChange) => state.outbox.some((m) => m.id === change.id && m.type === "save" && !!m.marks_sent && !m.sent && !m.attempts) &&
   !stuckChange(state, change) && !others(state, change);
+/** A tap can be taken back only while it waits on this phone, with nothing after it: what the API has of a timer stands. */
+function tapHeld(state: DeviceState, change: AskChange, now: number) {
+  const last = state.outbox.filter((m) => mutationRecordIds(m).includes(change.record_id)).at(-1);
+  return last?.id === change.id && last.type === "feed_action" && !last.sent && !last.attempts && !!heldUntil(last, now);
+}
 /** Whether every one of these can still be put back exactly: saved here lately, and nothing about it changed since. */
 export function undoableChanges(state: DeviceState, changes: readonly AskChange[], now = Date.now(), rows: readonly BabyRecord[] = pendingRecords(state)) {
   return changes.length > 0 && changes.every((change) => {
     const mine = state.askChanges?.[change.id], row = rows.find((one) => one.id === change.record_id);
     if (mine?.state !== "saved" || mine.mutation || stuckChange(state, change) || now - Date.parse(mine.at) > undoFor) return false;
     if (change.action === "delete") return takeable(state.outbox.find((m) => m.id === change.id), now);
+    if (change.action === "tap") return tapHeld(state, change, now);
     if (!row) return false;
     // A later edit still on its way would go with a new entry, so it isn't offered then.
     return change.action === "edit" ? holds(row, change.now!) : standsAsAdded(row, change) && !others(state, change);
@@ -271,7 +300,7 @@ export async function undoAskChanges(b: Account, changes: readonly AskChange[], 
   await b.commit((state) => {
     if (!undoableChanges(state, changes, now.getTime())) throw Error(cantUndo);
     return kept([...changes].reverse().reduce((next, change) => {
-      if (change.action === "delete" || (change.action === "edit" && unsentEdit(next, change))) return withoutQueued(next, [change.id]);
+      if (change.action === "delete" || change.action === "tap" || (change.action === "edit" && unsentEdit(next, change))) return withoutQueued(next, [change.id]);
       const row = pendingRecords(next).find((one) => one.id === change.record_id)!, id = Crypto.randomUUID(), generation = row.generation ?? next.bootstrap!.generation;
       if (change.action === "add") {
         const { next: without } = withoutSaved(next, row, change.id, { id, generation, label: change.title.trim() || kindName[change.kind] });

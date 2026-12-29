@@ -42,6 +42,7 @@ from app.domains.baby.ask_tools import (
     child_item,
     which_child,
 )
+from app.domains.baby.feeds import reduce_feed
 from app.domains.baby.lifecycle import now, owned
 from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.queries import is_labor_record, row_scope
@@ -326,7 +327,8 @@ def changeable(row, *, deleting=False):
     if form_for(row.kind, data) is None:
         raise Problem("Saved posts, categories, contractions and kick counts are only changed in the app")
     if row.kind == "feeding" and data.get("state") == "running":
-        raise Problem("That feed's timer is still running: they end it on Today, and then it can be changed")
+        raise Problem("That feed's timer is still running: end it with feed_timer first, and once that's saved it can be changed. "
+                      "One started by mistake is deleted on Today")
     if not deleting and row.kind == "event" and data.get("paste_origin"):
         raise Problem("That event came from words they pasted, so it's changed on its own screen")
 
@@ -337,6 +339,7 @@ class Batch(NamedTuple):
     leaving: set  # Entries it deletes.
     woken: set  # Running sleeps it ends.
     asleep: set  # Children it has started a sleep for.
+    nursing: set  # Children it has started a feed's timer for.
 
 
 def batch_of(forms, tools):
@@ -352,7 +355,7 @@ def batch_of(forms, tools):
                 leaving.add(found)
             elif form.kind == "sleep" and form.end:
                 woken.add(found)
-    return Batch(leaving, woken, set())
+    return Batch(leaving, woken, set(), set())
 
 
 async def similar(tools, db, owner, kind, entry, place, names, leaving):
@@ -454,6 +457,69 @@ async def running(tools, db, owner, kind, child_id, *shape):
         BabyRecord.child_id == child_id, *shape).order_by(BabyRecord.occurred_at.desc()).limit(1))
 
 
+async def started(form, at, tools, db, owner, place, names, batch):
+    """A feed's timer, started: a new entry holding its first tap, just as the app's own button makes it."""
+    if form.entry_id:
+        raise Problem("Starting a feed makes a new entry, so entry_id is null")
+    if not form.side:
+        raise Problem("Ask which side it's starting on: left or right")
+    child_id = await child_for(form, tools, db, owner, "feeding", None)
+    newest = await running(tools, db, owner, "feeding", child_id, BabyRecord.data["method"].as_string() == "breast", BabyRecord.occurred_at <= place.now)
+    if child_id in batch.nursing or (newest and (newest.data or {}).get("state") == "running"):
+        raise Problem("A feed's timer is already running for this baby: read latest_care, then switch, or end that one first")
+    if newest and newest.occurred_at >= at:
+        raise Problem(f"A breastfeed is logged at {clock(newest.occurred_at, place.zone)}, after that start, so a timer can't run from then: "
+                      "add it whole with feed instead")
+    await born(tools, db, owner, child_id, at.astimezone(place.zone).date())
+    entry = {"title": TITLES["feeding"], "body": "", "child_id": child_id, "at": at, "data": {
+        "method": "breast", "side": form.side, "state": "running", "actions": [{"id": str(uuid4()), "action": "start", "at": iso(at), "side": form.side}]}}
+    RecordCreate.model_validate({"kind": "feeding", "title": entry["title"], "body": "", "child_id": child_id, "occurred_at": at, "data": copy.deepcopy(entry["data"])})
+    batch.nursing.add(child_id)
+    said = facts("feeding", entry, place, names)
+    twice = await similar(tools, db, owner, "feeding", entry, place, names, batch.leaving)
+    return {**change("add", None, "feeding", entry), "entry": {"body": "", "data": entry["data"]}, "lines": [
+        {"label": label, "before": None, "after": after} for label, after in (
+            ("When", said["When"]), ("For", said["For"]), ("Side", said["Side"]), ("Timer", "Running"))], **({"similar": twice} if twice else {})}
+
+
+async def tapped(form, at, tools, db, owner, place):
+    """The next tap on a feed that's running. Only the tap is sent, so nothing the other phone does meanwhile is written over."""
+    if not form.entry_id:
+        raise Problem("Read latest_care first, and pass the running feed's id")
+    row = await readable_entry(tools, db, owner, form.entry_id)
+    taps = (row.data or {}).get("actions") or []
+    timer = reduce_feed(taps) if row.kind == "feeding" and (row.data or {}).get("state") == "running" else None
+    if not timer or not timer["segments"]:
+        raise Problem("That feed isn't running: change it with feed")
+    side, latest = timer["segments"][-1]["side"], max(instant_of(tap["at"]) for tap in taps)
+    if form.at is None:
+        at = max(at, latest)  # The phone that tapped last may run a little ahead.
+    elif at == latest.replace(second=0, microsecond=0):
+        at = latest
+    if at < latest:
+        raise Problem(f"The last tap on that feed was at {clock(latest, place.zone)}, so the next one can't be before it")
+    if form.do != "end" and at == latest:
+        at += timedelta(milliseconds=1)  # Two taps at one instant are put in order by their ids.
+    if form.do == "switch" and timer["paused"]:
+        raise Problem("That feed is paused: resume it before switching sides")
+    if form.do in ("pause", "resume") and timer["paused"] == (form.do == "pause"):
+        raise Problem(f"That feed is already {'paused' if timer['paused'] else 'running'}")
+    other = "right" if side == "left" else "left"
+    if form.side and form.side != (other if form.do == "switch" else side):
+        raise Problem(f"That feed is on the {side} side now")
+    tap = {"action": "finish" if form.do == "end" else form.do, "at": iso(at), **({"side": other} if form.do == "switch" else {})}
+    length = reduce_feed([*taps, {**tap, "id": str(uuid4())}])["duration_minutes"]
+    if form.do == "end" and not length:
+        raise Problem("That would leave the feed with no length: one started by mistake is deleted on Today" if length == 0
+                      else "That would make it a feed of over 24 hours: ask when it really ended")
+    today = place.now.astimezone(place.zone).date()
+    when = clock(at, place.zone) if at.astimezone(place.zone).date() == today else when_words(at, place.zone, today)
+    after = {"switch": f"{other.capitalize()} side from {when}", "pause": f"Paused at {when}", "resume": f"{side.capitalize()} side again from {when}",
+             "end": f"Ended at {when}, {minutes_words(length) if length else ''}"}[form.do]
+    return {**change("tap", row, "feeding", as_entry(row)), "revision": row.revision, "tap": tap, "taps": [str(item["id"]) for item in taps],
+            "lines": [{"label": "Timer", "before": "Paused" if timer["paused"] else f"{side.capitalize()} side", "after": after}]}
+
+
 async def prepared(form, tools, db, owner, place, names, batch):
     """One change, checked and in full, or the ``Problem`` with it."""
     if form.kind == "delete":
@@ -463,6 +529,13 @@ async def prepared(form, tools, db, owner, place, names, batch):
         lines = [{"label": label, "before": value, "after": None} for label, value in facts(row.kind, entry, place, names).items() if value]
         return {**change("delete", row, row.kind, entry), "revision": row.revision, "lines": lines,
                 **({"every_date": True} if (row.data or {}).get("recurrence") else {})}
+    if form.kind == "feed_timer":
+        at = moment(form.at, place) if form.at is not None else place.now.replace(microsecond=place.now.microsecond // 1000 * 1000)
+        if at > place.now + timedelta(minutes=1):
+            raise Problem("That time hasn't happened yet: check the day, and whether it's AM or PM")
+        if form.do == "start":
+            return await started(form, at, tools, db, owner, place, names, batch)
+        return await tapped(form, at, tools, db, owner, place)
     kind, fill = FORMS[form.kind]
     row = await readable_entry(tools, db, owner, form.entry_id) if form.entry_id else None
     if row is not None:
@@ -517,7 +590,8 @@ async def prepared(form, tools, db, owner, place, names, batch):
             was[key] != entry[key] for key in ("at", "child_id"))):
         timing = await running(tools, db, owner, "feeding", entry["child_id"], BabyRecord.data["state"].as_string() == "running")
         if timing and entry["at"] >= timing.occurred_at:
-            raise Problem(f"A feed's timer has been running since {clock(timing.occurred_at, place.zone)}, and this would end it: they end that one on Today first")
+            raise Problem(f"A feed's timer has been running since {clock(timing.occurred_at, place.zone)}, and this would end it: end that one with "
+                          "feed_timer first, and add this once that's saved")
     if entry["child_id"] and (kind in BABY_LOGS or form.kind == "shot") and (was is None or entry["at"] != was["at"] or entry["child_id"] != was["child_id"]):
         await born(tools, db, owner, entry["child_id"], entry["at"].astimezone(place.zone).date())
     if kind == "event" and was:  # A moved start or a new repeat leaves behind the changes to dates it no longer has.
@@ -620,7 +694,7 @@ def in_a_few_words(item):
     said = [f"{line['label']} {line['before']} to {line['after']}" if line["before"] and line["after"]
             else str(line["after"] or f"no {line['label'].lower()}") for line in item["lines"]] if item["action"] != "delete" else []
     detail = f" ({'; '.join(said)})" if said else ""
-    return f"{item['action']} {item['title']}{detail}"[:600]
+    return f"{'timer on' if item['action'] == 'tap' else item['action']} {item['title']}{detail}"[:600]
 
 
 def became(item, row):
@@ -633,6 +707,8 @@ def became(item, row):
         return "deleted" if row.deleted_at else "not deleted"
     if row.deleted_at:
         return "the entry was removed"
+    if item["action"] == "tap":  # Its own id says whether it's in, whatever else has happened to the feed.
+        return "saved" if any(str(tap.get("id")) == item["id"] for tap in (row.data or {}).get("actions") or []) else "not saved"
     if row.revision == item["revision"]:
         return "not saved"
     data = settled(row.kind, row.data or {})

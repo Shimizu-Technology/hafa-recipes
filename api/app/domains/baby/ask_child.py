@@ -225,7 +225,7 @@ def own_changes(content):
     edited, deleted = {}, set()
     for item in content.get("changes") or []:
         try:
-            if item["action"] == "edit":
+            if item["action"] in ("edit", "tap"):
                 edited[UUID(item["record_id"])] = (item["revision"] + 1, item["revision"] + 2)
             elif item["action"] == "delete":
                 deleted.add(UUID(item["record_id"]))

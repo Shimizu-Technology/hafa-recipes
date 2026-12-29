@@ -75,6 +75,16 @@ class FeedForm(ChildForm):
     clear: list[Literal["note", "amount", "contents", "side", "minutes", "made_amount", "leftover_of"]]
 
 
+class FeedTimerForm(DomainModel):
+    kind: Literal["feed_timer"]
+    do: Literal["start", "switch", "pause", "resume", "end"] = Field(
+        description="a breastfeed as it happens, on its live timer. One that's already over is a feed")
+    entry_id: str | None = Field(description="the feed that's running; null to start one")
+    child_id: str | None
+    side: Literal["left", "right"] | None = Field(description="to start, or the side switched to")
+    at: str | None = Field(description="null for right now")
+
+
 class DiaperForm(ChildForm):
     kind: Literal["diaper"]
     type: Literal["wet", "dirty", "both", "dry"] | None = Field(description="dirty is poo; both is pee and poo")
@@ -226,7 +236,7 @@ class DeleteForm(DomainModel):
 
 
 AnyForm = Annotated[
-    FeedForm | DiaperForm | SleepForm | SpitUpForm | PumpingForm | MedicineForm | TemperatureForm | GrowthForm | MilestoneForm
+    FeedForm | FeedTimerForm | DiaperForm | SleepForm | SpitUpForm | PumpingForm | MedicineForm | TemperatureForm | GrowthForm | MilestoneForm
     | ShotForm | ParentLogForm | CustomForm | JournalForm | QuestionForm | EventForm | ChecklistForm | DeleteForm,
     Field(discriminator="kind"),
 ]
@@ -317,7 +327,8 @@ def same_time(data, key, given):
 
 
 def iso(instant):
-    return instant.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    """To the millisecond, as the phone and its Lock Screen write one."""
+    return instant.astimezone(UTC).isoformat(timespec="milliseconds" if instant.microsecond else "seconds").replace("+00:00", "Z")
 
 
 def words(text, name="name", limit=240):
