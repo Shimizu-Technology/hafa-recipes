@@ -117,6 +117,11 @@ it("opens a new one in the editor before saving, under the id Save would use", a
   expect(scope.pushed).toEqual([{ pathname: "/edit", params: { draft: "ask-change:c2", kind: "event" } }]);
   expect(state.drafts["ask-change:c2"]).toMatchObject({ id: "n2", title: "Checkup" });
   expect(state.outbox).toEqual([]);
+  state = { ...state, drafts: { "ask-change:c2": { ...state.drafts["ask-change:c2"], title: "Longer checkup" } } };
+  await show([change({}), visit]); // Left there without saving: this card won't save it without her words.
+  expect([words().includes("You changed this one in Edit and haven’t saved it. Tap Edit to finish."), buttons()]).toEqual([true, ["Save the other one"]]);
+  await press("Save the other one");
+  expect([state.outbox.map((m) => m.id), Object.keys(state.drafts)]).toEqual([["c1"], ["ask-change:c2"]]);
 });
 it("shows the call lines after a worrying entry", async () => {
   await show([change({ kind: "temperature", entry: { body: "", data: { value: 101, unit: "f" } as never } })]);

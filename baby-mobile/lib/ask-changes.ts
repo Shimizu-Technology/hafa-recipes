@@ -3,6 +3,7 @@ import type { useBaby } from "./context";
 import { reduceFeed, retimedActions, runningFeed } from "./feed-reducer";
 import { prepareFeed } from "./feed-timing";
 import { feverCall } from "./fever-call";
+import { repeatsBody } from "./journal-title";
 import { kindName, type AskChange, type AskChangeFields, type AskChangeKept, type BabyRecord, type DeviceState, type EditorDraft, type Mutation, type RecordData, type RecordWrite } from "./models";
 import { mutationRecordIds } from "./mutation-chain";
 import { addMutation, inheritedFiles, pendingRecords, withoutQueued } from "./outbox";
@@ -75,6 +76,24 @@ export function addedDraft(state: DeviceState, change: AskChange, owner: string,
   const fitted = { ...placed, child_id: fittingChild(state.bootstrap, placed) };
   return fitted.data.event_id ? withVisitLink(withFittingVisit(fitted, rows, owner), rows, state.bootstrap.personal_space_id, fitted.data.event_id) : fitted;
 }
+/** Where Edit keeps a new entry until she saves it there. */
+export const editSlot = (change: AskChange) => `ask-change:${change.id}`;
+/**
+ * A new entry as Edit opens it, just as its card has it. A question's title is left for the editor to take from its words,
+ * so it follows what she writes, and one on no visit says so, or the editor would pick the next one for her.
+ */
+export function editorDraft(state: DeviceState, change: AskChange, owner: string, rows?: readonly BabyRecord[]): EditorDraft | null {
+  const draft = addedDraft(state, change, owner, rows);
+  if (draft?.kind !== "question") return draft;
+  return { ...draft, title: repeatsBody(draft.title, draft.body) ? "" : draft.title, data: draft.data.event_id || draft.data.own_event_id ? draft.data : { ...draft.data, event_id: null } };
+}
+/** She changed it in the editor and left without saving. Saving the card would leave out what she wrote, so it waits for her. */
+export function leftInEditor(state: DeviceState, change: AskChange, owner: string, rows?: readonly BabyRecord[]) {
+  const left = state.drafts[editSlot(change)], made = left && editorDraft(state, change, owner, rows),
+    says = (draft: EditorDraft) => ({ title: draft.title.trim(), body: draft.body.trim(), child_id: draft.child_id, occurred_at: draft.occurred_at, data: draft.data,
+      shared: choiceFor(state.bootstrap, draft)?.shared });
+  return !!made && (!!left.files.length || !alike(says(left), says(made)));
+}
 /** Who will see a new entry, only where she'd be asked: care logs go with their baby. */
 export function whoSees(state: DeviceState, change: AskChange, owner: string, rows?: readonly BabyRecord[]) {
   const draft = change.action === "add" ? addedDraft(state, change, owner, rows) : null, choice = draft && choiceFor(state.bootstrap, draft);
@@ -107,7 +126,9 @@ const queued = (state: DeviceState, mutation: Mutation) => {
   if (next === state) throw Error(notHeld);
   return next;
 };
+/** What she did with these, and nothing left of them in the editor. */
 const kept = (state: DeviceState, changes: readonly AskChange[], to: AskChangeKept["state"], now: Date): DeviceState => ({ ...state,
+  drafts: Object.fromEntries(Object.entries(state.drafts).filter(([slot]) => !changes.some((change) => editSlot(change) === slot))),
   askChanges: Object.fromEntries([...Object.entries(state.askChanges ?? {}).filter(([id]) => !changes.some((change) => change.id === id)),
     ...changes.map((change) => [change.id, { state: to, at: now.toISOString() }] as const)].slice(-200)) });
 

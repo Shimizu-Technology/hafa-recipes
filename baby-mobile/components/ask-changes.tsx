@@ -3,7 +3,7 @@ import { AccessibilityInfo, Alert, View, useWindowDimensions } from "react-nativ
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type AskChange, type BabyRecord, type Bootstrap } from "@/lib/models";
-import { addedDraft, callFor, changeStatus, holds, removeAskChange, saveAskChanges, standsAsAdded, stuckChange, undoAskChanges, undoFor, undoableChanges, whoSees, type ChangeStatus } from "../lib/ask-changes";
+import { callFor, changeStatus, editorDraft, editSlot, holds, leftInEditor, removeAskChange, saveAskChanges, standsAsAdded, stuckChange, undoAskChanges, undoFor, undoableChanges, whoSees, type ChangeStatus } from "../lib/ask-changes";
 import { friendlyDate, friendlyTime } from "../lib/care-format";
 import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
 import { heldUntil, pendingRecords } from "../lib/outbox";
@@ -41,8 +41,9 @@ export function statusWords(change: AskChange, status: ChangeStatus, row?: BabyR
   return status === "undone" ? "Undone" : status === "removed" ? "Not saved" : status === "changed" ? "This entry changed since. Ask again to use what it says now."
     : status === "unknown" ? "This version of the app can’t save this one. Update Håfa Baby, or add it yourself." : "";
 }
-export function saveWords(open: readonly AskChange[]) {
+export function saveWords(open: readonly AskChange[], others = false) {
   const deletes = open.filter((change) => change.action === "delete").length, saves = open.length - deletes;
+  if (others && !deletes) return saves > 1 ? `Save the other ${saves}` : "Save the other one";
   return open.length === 1 ? (deletes ? "Delete" : open[0].action === "edit" ? "Save change" : "Save") : !saves ? `Delete ${deletes} entries` : deletes ? `Save ${saves} and delete ${deletes}` : `Save all ${saves}`;
 }
 
@@ -72,7 +73,9 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
   const b = useBaby(), toast = useToast(), c = useColors(), rows = pendingRecords(b.state), now = Date.now(),
     [busy, setBusy] = useState(false), [error, setError] = useState(""), working = useRef(false), [, redraw] = useState(0),
     status = new Map(changes.map((change) => [change.id, changeStatus(b.state, change, rows)])),
-    open = changes.filter((change) => status.get(change.id) === "open"),
+    waiting = changes.filter((change) => status.get(change.id) === "open"),
+    // One she changed with Edit and left is saved there, not here over her words.
+    left = waiting.filter((change) => leftInEditor(b.state, change, b.owner, rows)), open = waiting.filter((change) => !left.includes(change)),
     saved = changes.filter((change) => b.state.askChanges?.[change.id]?.state === "saved"),
     stuck = saved.filter((change) => stuckChange(b.state, change)),
     // A delete's time to undo is short. What she saved with it can still be put back after.
@@ -106,12 +109,12 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
   });
   const undo = () => once(async () => { await undoAskChanges(b, undoable); toast("Undone."); });
   const edit = (change: AskChange) => once(async () => {
-    const key = `ask-change:${change.id}`, draft = b.state.drafts[key] ?? addedDraft(b.state, change, b.owner);
+    const key = editSlot(change), draft = b.state.drafts[key] ?? editorDraft(b.state, change, b.owner);
     if (!draft) throw Error("You can’t add that from this phone any more.");
     await b.saveDraft(key, draft);
     router.push({ pathname: "/edit", params: { draft: key, kind: change.kind } });
   });
-  const offered = active && open.length > 0,
+  const offered = active && waiting.length > 0,
     gone = saved.filter((change) => change.action === "delete"),
     heading = offered ? "Check this before you save it" : stuck.length ? "This needs a look" : saved.length || changes.some((change) => status.get(change.id) === "saved") ? "Saved" : changes.some((change) => status.get(change.id) === "undone") ? "Undone" : "Not saved";
   return <Card tone="soft" style={{ gap: 14 }}>
@@ -141,6 +144,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
         </View>
         {who?.unassigned && <Copy kind="small">Only you will see this, so it’s saved without a baby on it.</Copy>}
         {who?.offVisit && <Copy kind="small">It can’t be kept on that visit, so it’s saved on its own.</Copy>}
+        {editable && left.includes(change) && <Copy kind="small" tone="error">You changed this one in Edit and haven’t saved it. Tap Edit to finish.</Copy>}
         {editable && !!change.similar && <Notice>{`Possible repeat: ${change.similar}.`}</Notice>}
         {editable && change.every_date && <Notice error>This takes every date of this repeating event.</Notice>}
         {!!words && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -154,8 +158,8 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     })}
     {!!fever && <FeverCall childId={fever} />}
     {!!error && <Notice error>{error}</Notice>}
-    {offered && <>
-      <Button title={saveWords(open)} busy={busy} onPress={() => void save()} />
+    {offered && !!open.length && <>
+      <Button title={saveWords(open, !!left.length)} busy={busy} onPress={() => void save()} />
       <Copy kind="small" tone="muted" align="center">Nothing is saved until you tap this.</Copy>
     </>}
     {!!undoable.length && <Button variant="discard" title={undoable.length < saved.length ? undoable.length > 1 ? `Undo the other ${undoable.length}` : "Undo the other change" : undoable.length > 1 ? `Undo all ${undoable.length}` : "Undo"} busy={busy} onPress={() => void undo()} />}

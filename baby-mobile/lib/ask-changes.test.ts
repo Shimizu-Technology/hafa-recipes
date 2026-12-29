@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { addedDraft, alike, callFor, cantUndo, changeStatus, changedSince, removeAskChange, saveAskChanges, undoAskChanges, undoFor, undoableChanges, whoSees } from "./ask-changes";
+import { addedDraft, alike, callFor, cantUndo, changeStatus, changedSince, editorDraft, editSlot, leftInEditor, removeAskChange, saveAskChanges, undoAskChanges, undoFor, undoableChanges, whoSees } from "./ask-changes";
 import { emptyState, type AskChange, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
@@ -192,4 +192,21 @@ it("shows the same call lines as the app's own forms", async () => {
   await saveAskChanges(b, [hot, green, { ...bottle, id: "c8", record_id: "n8" }], 8500, NOW);
   expect(callFor(b.state, [hot, green])).toEqual({ spitUp: true, fever: "juniper" });
   expect(callFor(b.state, [{ ...bottle, id: "c8", record_id: "n8" }])).toEqual({ spitUp: false, fever: null });
+});
+
+describe("one opened with Edit", () => {
+  const ask = change({ kind: "question", title: "Is her rash normal?", entry: { body: "Is her rash normal?\nOn her cheeks", data: { attachment_ids: [] } as never } });
+  it("opens a question by its words alone, on the visit the card has, which is none", () => {
+    expect(editorDraft(account().state, ask, "kami")).toMatchObject({ title: "", body: ask.entry!.body, data: { event_id: null } });
+    expect(editorDraft(account().state, bottle, "kami")).toEqual(addedDraft(account().state, bottle, "kami"));
+  });
+  it("waits for her once she's changed it there, and leaves no draft behind once it's saved or taken off", async () => {
+    for (const one of [ask, bottle]) {
+      const b = account(), draft = editorDraft(b.state, one, "kami")!;
+      const keeps = (fields: object) => { b.state = { ...b.state, drafts: { ...b.state.drafts, [editSlot(one)]: { ...draft, ...fields } as never } }; return leftInEditor(b.state, one, "kami"); };
+      expect([leftInEditor(b.state, one, "kami"), keeps({}), keeps({ body: "Longer" }), keeps({ data: { ...draft.data, side: "left" } })]).toEqual([false, false, true, true]);
+      if (one === ask) await saveAskChanges(b, [one], 8500, NOW); else await removeAskChange(b, one, NOW);
+      expect(b.state.drafts).toEqual({});
+    }
+  });
 });
