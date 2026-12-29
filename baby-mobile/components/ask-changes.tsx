@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type AskChange, type BabyRecord, type Bootstrap } from "@/lib/models";
 import { addedDraft, callFor, changeStatus, holds, removeAskChange, saveAskChanges, standsAsAdded, stuckChange, undoAskChanges, undoFor, undoableChanges, whoSees, type ChangeStatus } from "../lib/ask-changes";
-import { friendlyTime } from "../lib/care-format";
+import { friendlyDate, friendlyTime } from "../lib/care-format";
 import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
 import { heldUntil, pendingRecords } from "../lib/outbox";
 import { holdLonger } from "../lib/quick-care";
@@ -12,6 +12,7 @@ import { goesToRecentlyDeleted } from "../lib/recently-deleted";
 import { askToNotify } from "../lib/reminder-permission";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { babyLabel } from "../lib/spaces";
+import { recordDay } from "../lib/tracker";
 import { FeverCall } from "./fever-call";
 import { recordIcon } from "./record-row";
 import { Button, Card, Copy, Icon, Notice, PressTarget, useColors, useToast } from "./ui";
@@ -22,11 +23,14 @@ export function changeTitle(change: AskChange) {
   const name = kindName[change.kind];
   return `${verb[change.action]} ${name ? name.toLowerCase() : "entry"}`;
 }
-/** Which entry a change is to, by what she knows it as: its own title, whose it is and when it was. */
-export function which(change: AskChange, bootstrap: Bootstrap | undefined) {
+/** An entry kept by its day, with no time of its own to say. */
+const dayOnly = (row: BabyRecord) => !!row.data.all_day || row.kind === "milestone" || (row.kind === "custom" && row.data.label === "Shot");
+/** Which entry a change is to, by what she knows it as: its own title, whose it is, and when it was unless a line below says. */
+export function which(change: AskChange, bootstrap: Bootstrap | undefined, row?: BabyRecord) {
+  const at = change.was?.occurred_at ?? change.occurred_at, zone = bootstrap?.profile.timezone;
   const title = change.was?.title ?? change.title, child = (bootstrap?.children.length ?? 0) > 1 && bootstrap!.children.find((one) => one.id === (change.was?.child_id ?? change.child_id));
-  return [title !== kindName[change.kind] && title, child && babyLabel(child, bootstrap), change.kind !== "routine" &&
-    friendlyTime(change.was?.occurred_at ?? change.occurred_at, undefined, bootstrap?.profile.timezone)].filter(Boolean).join(" · ");
+  return [title !== kindName[change.kind] && title, child && babyLabel(child, bootstrap), change.kind !== "routine" && !change.lines.some((line) => line.label === "When") &&
+    (row && dayOnly(row) ? friendlyDate(recordDay(at, row.data.timezone ?? zone)) : friendlyTime(at, undefined, zone))].filter(Boolean).join(" · ");
 }
 const done = { add: "Saved", edit: "Saved", delete: "Deleted" } as const;
 export function statusWords(change: AskChange, status: ChangeStatus, row?: BabyRecord) {
@@ -38,8 +42,8 @@ export function statusWords(change: AskChange, status: ChangeStatus, row?: BabyR
     : status === "unknown" ? "This version of the app can’t save this one. Update Håfa Baby, or add it yourself." : "";
 }
 export function saveWords(open: readonly AskChange[]) {
-  const deletes = open.every((change) => change.action === "delete");
-  return open.length === 1 ? (deletes ? "Delete" : open[0].action === "edit" ? "Save change" : "Save") : deletes ? `Delete ${open.length} entries` : `Save all ${open.length}`;
+  const deletes = open.filter((change) => change.action === "delete").length, saves = open.length - deletes;
+  return open.length === 1 ? (deletes ? "Delete" : open[0].action === "edit" ? "Save change" : "Save") : !saves ? `Delete ${deletes} entries` : deletes ? `Save ${saves} and delete ${deletes}` : `Save all ${saves}`;
 }
 
 /** One line of what changes: a new value alone, an old one struck through before the new, or a delete's as it stands. */
@@ -71,7 +75,8 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     open = changes.filter((change) => status.get(change.id) === "open"),
     saved = changes.filter((change) => b.state.askChanges?.[change.id]?.state === "saved"),
     stuck = saved.filter((change) => stuckChange(b.state, change)),
-    canUndo = undoableChanges(b.state, saved, now + undoGrace, rows),
+    // A delete's time to undo is short. What she saved with it can still be put back after.
+    undoable = saved.filter((change) => undoableChanges(b.state, [change], now + undoGrace, rows)),
     lately = saved.filter((change) => now - Date.parse(b.state.askChanges![change.id].at) < undoFor),
     fever = callFor(b.state, lately).fever,
     // A held delete goes when its Undo does, so the button leaves with it.
@@ -99,7 +104,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     const reminds = open.find((change) => { const data = (change.now ?? change.entry)?.data; return change.kind === "routine" ? data?.enabled : change.kind === "event" && data?.reminder_minutes?.length; });
     if (reminds && (await askToNotify("event").catch(() => "granted" as const)) !== "granted") toast("Saved. To be reminded, turn on notifications for Håfa Baby in your phone’s Settings.");
   });
-  const undo = () => once(async () => { await undoAskChanges(b, saved); toast("Undone."); });
+  const undo = () => once(async () => { await undoAskChanges(b, undoable); toast("Undone."); });
   const edit = (change: AskChange) => once(async () => {
     const key = `ask-change:${change.id}`, draft = b.state.drafts[key] ?? addedDraft(b.state, change, b.owner);
     if (!draft) throw Error("You can’t add that from this phone any more.");
@@ -113,7 +118,8 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     <Copy kind="heading">{heading}</Copy>
     {changes.map((change, index) => {
       const at = status.get(change.id)!, row = rows.find((one) => one.id === change.record_id), who = at === "open" ? whoSees(b.state, change, b.owner, rows) : null,
-        editable = offered && at === "open", didnt = stuck.includes(change), words = didnt ? "This hasn’t gone through. It’s kept on this phone." : at === "open" ? (active ? "" : "Not saved") : statusWords(change, at, row), title = changeTitle(change);
+        editable = offered && at === "open", didnt = stuck.includes(change), words = didnt ? "This hasn’t gone through. It’s kept on this phone." : at === "open" ? (active ? "" : "Not saved") : statusWords(change, at, row), title = changeTitle(change),
+        named = change.action === "edit" ? which(change, b.state.bootstrap, row) : "";
       return <View key={change.id} style={{ gap: 8, ...(index ? { paddingTop: 14, borderTopWidth: 1, borderColor: c.border } : {}) }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <Icon name={recordIcon({ kind: change.kind, data: { ...row?.data, ...(change.now ?? change.entry)?.data } })} size={20} color={change.action === "delete" ? c.error : c.accentText} />
@@ -127,7 +133,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
             <Icon name="close" size={20} color={c.muted} />
           </PressTarget>}
         </View>
-        {change.action === "edit" && <Copy kind="small" tone="muted">{which(change, b.state.bootstrap)}</Copy>}
+        {!!named && <Copy kind="small" tone="muted">{named}</Copy>}
         <View style={{ gap: 6 }}>
           {change.lines.map((line) => <Line key={line.label} line={line} change={change} />)}
           {who && <Line line={{ label: "Seen by", before: null, after: who.seen }} change={change} />}
@@ -151,7 +157,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
       <Button title={saveWords(open)} busy={busy} onPress={() => void save()} />
       <Copy kind="small" tone="muted" align="center">Nothing is saved until you tap this.</Copy>
     </>}
-    {canUndo && <Button variant="discard" title={saved.length > 1 ? `Undo all ${saved.length}` : "Undo"} busy={busy} onPress={() => void undo()} />}
-    {!canUndo && !!gone.length && goesToRecentlyDeleted(b.state.bootstrap, gone.map((change) => change.kind)) && <Copy kind="small" tone="muted">Deleted entries stay in Recently Deleted for a while.</Copy>}
+    {!!undoable.length && <Button variant="discard" title={undoable.length < saved.length ? undoable.length > 1 ? `Undo the other ${undoable.length}` : "Undo the other change" : undoable.length > 1 ? `Undo all ${undoable.length}` : "Undo"} busy={busy} onPress={() => void undo()} />}
+    {!!gone.length && !gone.some((change) => undoable.includes(change)) && goesToRecentlyDeleted(b.state.bootstrap, gone.map((change) => change.kind)) && <Copy kind="small" tone="muted">Deleted entries stay in Recently Deleted for a while.</Copy>}
   </Card>;
 }

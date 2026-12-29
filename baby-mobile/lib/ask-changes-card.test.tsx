@@ -19,7 +19,7 @@ vi.mock("../components/fever-call", () => ({ FeverCall: "FeverCall" }));
 vi.mock("../components/record-row", () => ({ recordIcon: () => "icon" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget",
   useColors: () => ({}), useToast: () => (message: string) => { scope.toasts.push(message); } }));
-import { AskChanges } from "../components/ask-changes";
+import { AskChanges, which } from "../components/ask-changes";
 import { emptyState, type AskChange, type BabyRecord, type DeviceState } from "./models";
 
 let renderer: ReactTestRenderer | undefined, state: DeviceState;
@@ -76,6 +76,21 @@ it("takes one off without touching the others", async () => {
   expect(words()).toContain("Not saved");
   await press("Save");
   expect(state.outbox.map((m) => m.id)).toEqual(["c1"]);
+});
+it("counts a delete apart, and still undoes the rest once the delete has gone", async () => {
+  await show([change({}), gone]);
+  await press("Save 1 and delete 1");
+  expect(buttons()).toEqual(["Open", "Undo all 2"]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(8100); });
+  expect(buttons()).toEqual(["Open", "Undo the other change"]);
+  await press("Undo the other change");
+  expect(state.outbox.map((m) => m.id)).toEqual(["c3"]);
+});
+it("says which entry a change is to, by its day alone when that's all it has", () => {
+  const edit = change({ action: "edit", record_id: "e", kind: "event", title: "Grandma visits", occurred_at: "2026-11-06T14:00:00.000Z", was: { data: { location: null } }, now: { data: { location: "Home" } } }),
+    row = { ...wet, id: "e", kind: "event", data: { all_day: true, timezone: "Pacific/Guam" } } as never;
+  expect(which(edit, state.bootstrap, row)).toMatch(/^Grandma visits · .*7, 2026$/);
+  expect(which({ ...edit, lines: [{ label: "When", before: "Fri", after: "Sat" }] }, state.bootstrap, row)).toBe("Grandma visits");
 });
 it("stops offering Undo when a delete is about to go", async () => {
   await show([gone]);
