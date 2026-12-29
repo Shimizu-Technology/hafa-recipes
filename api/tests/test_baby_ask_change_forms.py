@@ -153,6 +153,7 @@ LA = {"timezone": "America/Los_Angeles", "all_day": True}
 @pytest.mark.parametrize(("end", "last_midnight"), [
     ("2026-11-23", "2026-11-24T08:00:00Z"), ("2026-11-23T12:00:00+10:00", "2026-11-24T08:00:00Z"),
     ("2026-11-24T00:00:00-08:00", "2026-11-24T08:00:00Z"),  # As a tool reads the end out: the midnight after its last day.
+    ("2026-11-24T08:00:00Z", "2026-11-24T08:00:00Z"),  # The same midnight, as it's saved.
 ])
 def test_a_whole_day_is_the_day_that_was_written_wherever_they_are(end, last_midnight):
     entry = filled(form("event", at="2026-11-21", end=end), data=LA, at=datetime(2026, 11, 20, 8, 0, tzinfo=UTC))
@@ -192,6 +193,13 @@ def test_whose_visit_it_is_goes_when_it_stops_being_theirs():
     assert "for_member" not in filled(form("event", for_me=False), data=mine)["data"]
     assert "for_member" not in filled(form("event", category="family"), data=mine)["data"]
     assert filled(form("event", for_me=True), data={**mine, "category": None, "for_member": None})["data"] == mine
+    assert filled(form("event", for_me=True), data={**mine, "category": "other", "category_label": "Class", "for_member": None})["data"] == mine
+
+
+def test_an_all_day_start_read_back_in_another_offset_is_its_own_day():
+    guam = {"timezone": "Pacific/Guam", "all_day": True}
+    for text in ("2026-11-19T14:00:00Z", "2026-11-20T00:00:00+10:00", "2026-11-20", "2026-11-20T09:00:00"):
+        assert filled(form("event", at=text), data=guam, at=PLACE.now)["at"] == datetime(2026, 11, 19, 14, 0, tzinfo=UTC), text
 
 
 def test_a_list_with_the_same_words_twice_and_a_reminder_left_in_the_past():
@@ -206,6 +214,14 @@ def test_a_list_with_the_same_words_twice_and_a_reminder_left_in_the_past():
 def test_what_was_made_keeps_its_unit_without_an_amount_drunk():
     was = {"method": "bottle", "contents": "formula", "amount": 2, "unit": "oz", "made": {"amount": 4, "unit": "oz"}}
     assert filled(form("feed", made_amount=5, clear=["amount"]), data=was)["data"]["made"] == {"amount": 5, "unit": "oz"}
+
+
+def test_only_what_was_made_can_be_logged_or_changed():
+    made = filled(form("feed", method="bottle", contents="formula", made_amount=4, unit="oz"))["data"]
+    assert made == {"method": "bottle", "contents": "formula", "made": {"amount": 4, "unit": "oz"}}
+    assert filled(form("feed", made_amount=120, unit="ml"), data=made)["data"] == {**made, "made": {"amount": 120, "unit": "ml"}}
+    # The app can leave a unit beside no amount: it isn't on any line, so it stays.
+    assert filled(form("feed", made_amount=120, unit="ml"), data={**made, "unit": "oz"})["data"]["unit"] == "oz"
 
 
 def test_a_time_read_back_without_its_seconds_is_not_a_new_time():
