@@ -97,7 +97,7 @@ function storedSession(overrides: Partial<StoredGroceryWidgetSession> = {}) {
     credentialId: CREDENTIAL_ID,
     accountScopeId: 'scope-one',
     listId: LIST_ID,
-    expiresAt: '2027-01-01T00:00:00Z',
+    expiresAt: '2099-01-01T00:00:00Z',
     ...overrides,
   };
 }
