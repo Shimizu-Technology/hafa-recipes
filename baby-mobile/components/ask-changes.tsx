@@ -158,7 +158,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
           {fine && <Icon name="checkmark-circle" size={18} color={c.accentText} />}
           <View style={{ flex: 1 }}><Copy kind="small" tone={at === "changed" || didnt || fell(change) ? "error" : "muted"}>{waits ? `${words} on this phone${!b.online || b.unreachable ? " · offline" : b.syncing ? " · syncing" : ""}` : words}</Copy></View>
           {didnt ? <Button variant="ghost" title="Review" accessibilityLabel={`Review what stopped this ${kindName[change.kind]?.toLowerCase()}`} onPress={() => router.push("/sync")} />
-            : at === "saved" && change.action !== "delete" && (!!row || away) && <Button variant="ghost" title="Open" accessibilityLabel={`Open this ${kindName[change.kind]?.toLowerCase()}`}
+            : at === "saved" && change.action !== "delete" && (!!row || away) && !keptAsCopy(b.state, change) && <Button variant="ghost" title="Open" accessibilityLabel={`Open this ${kindName[change.kind]?.toLowerCase()}`}
               onPress={() => router.push({ pathname: "/record/[id]", params: { id: change.record_id } })} />}
         </View>}
       </View>;

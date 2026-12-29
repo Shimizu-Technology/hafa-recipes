@@ -696,8 +696,8 @@ export interface SettledChange {
   made?: number; discarded?: boolean; made_for?: Record<string, number>;
   /** Discarded because its entry was already gone from the API, so a delete was as good as done. */
   gone?: boolean;
-  /** Taken out for a private copy of its own, under a new id. */
-  copied?: boolean;
+  /** Taken out for a private copy of its own, which this queued change saves. */
+  copied?: string;
   /** A sleep's End taken back by Undo, and the end time it carried. A draft still holding exactly that time lets it go (`settledDraft`). */
   ended?: string }
 /** How an open editor is changing a repeating event. `series` is the event as it was when she chose. */

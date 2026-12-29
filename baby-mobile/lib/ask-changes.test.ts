@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { addedDraft, alike, callFor, cantUndo, changeStatus, changedSince, editorDraft, editSlot, fellThrough, keptAsCopy, knownGone, leftInEditor, removeAskChange, saveAskChanges, savedInEditor, stuckChange, undoAskChanges, undoFor, undoableChanges, whoSees } from "./ask-changes";
+import { addedDraft, alike, callFor, cantUndo, changeStatus, changedSince, editorDraft, editSlot, fellThrough, keptAsCopy, leftInEditor, removeAskChange, saveAskChanges, savedInEditor, stuckChange, undoAskChanges, undoFor, undoableChanges, waitingChange, whoSees } from "./ask-changes";
 import { emptyState, type AskChange, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { keepVisitInPersonal, pendingRecords, withRereadRow, withoutChain } from "./outbox";
 
@@ -283,7 +283,10 @@ describe("one opened with Edit", () => {
     const c = account(), note = change({ kind: "journal", title: "Smiled", entry: { body: "Smiled", data: {} } });
     await saveAskChanges(c, [note], 8500, NOW);
     const copy = keepVisitInPersonal(c.state, c.state.outbox[0], () => "new");
-    expect([copy.outbox.map((m) => m.id), keptAsCopy(copy, note), fellThrough(copy, note), knownGone(copy, note)]).toEqual([["new"], true, false, true]);
+    // The card follows the copy: waiting, stopped, gone through, or thrown away.
+    const stopped = { ...copy, outbox: copy.outbox.map((m) => ({ ...m, error: "Tap Retry" })) };
+    expect([copy, stopped, { ...copy, outbox: [] }, withoutChain(copy, copy.outbox[0])].map((state) => [keptAsCopy(state, note), !!waitingChange(state, note), stuckChange(state, note), fellThrough(state, note)]))
+      .toEqual([[true, true, false, false], [true, true, true, false], [true, false, false, false], [true, false, false, true]]);
   });
   it("is never offered again once it's saved there, even after it's deleted", () => {
     const { state } = account();

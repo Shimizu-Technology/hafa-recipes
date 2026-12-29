@@ -227,18 +227,21 @@ export async function saveAskChanges(b: Account, changes: readonly AskChange[], 
   void b.sync();
 }
 
-/** The queued change that carries it: its own id, or the one Edit saved it under. */
-const carrier = (state: DeviceState, change: AskChange) => state.askChanges?.[change.id]?.mutation ?? change.id;
+/** The queued change that carries it: its own id, the one Edit saved it under, or the private copy Sync made of it. */
+function carrier(state: DeviceState, change: AskChange) {
+  const held = state.askChanges?.[change.id]?.mutation ?? change.id;
+  return state.settled?.[held]?.copied ?? held;
+}
 /** Its save or delete while it's still on this phone, from its card or from Edit. */
 export const waitingChange = (state: DeviceState, change: AskChange) => state.outbox.find((m) => m.id === carrier(state, change));
 const outcome = (state: DeviceState, change: AskChange) => state.settled?.[carrier(state, change)];
-/** Refused, and then kept from Sync as a private entry of its own, which this card can't open. */
-export const keptAsCopy = (state: DeviceState, change: AskChange) => state.askChanges?.[change.id]?.state === "saved" && !waitingChange(state, change) && !!outcome(state, change)?.copied;
+/** Kept as a private entry of its own, which this card can't open. Until that's gone through, `waitingChange` is the copy. */
+export const keptAsCopy = (state: DeviceState, change: AskChange) => state.askChanges?.[change.id]?.state === "saved" && !!state.settled?.[state.askChanges[change.id].mutation ?? change.id]?.copied;
 /** She saved it, but it never happened: refused, and then discarded in Sync. An entry still here was never deleted, or is back. */
 export function fellThrough(state: DeviceState, change: AskChange, row?: BabyRecord) {
   if (state.askChanges?.[change.id]?.state !== "saved" || waitingChange(state, change)) return false;
-  const { discarded, gone, copied } = outcome(state, change) ?? {};
-  return change.action === "delete" ? !!row || (!!discarded && !gone) : !!discarded && !copied && !(row && (change.action === "add" || holds(row, change.now!)));
+  const { discarded, gone } = outcome(state, change) ?? {};
+  return change.action === "delete" ? !!row || (!!discarded && !gone) : !!discarded && !(row && (change.action === "add" || holds(row, change.now!)));
 }
 /** It came back refused, or can't go until she decides: Sync has it, with why, and Retry and Discard. */
 export const stuckChange = (state: DeviceState, change: AskChange) => {

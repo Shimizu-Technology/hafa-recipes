@@ -641,7 +641,7 @@ export function keepInPersonal(state: DeviceState, change: Mutation, uuid: () =>
     files: last.files.map(({ uploaded_id: _, ...file }) => ({ ...file, id: uuid() })),
     record: { id: uuid(), kind: last.record.kind, title: last.record.title, body: last.record.body, child_id: child, occurred_at: last.record.occurred_at,
       data: { ...data, ...(data.completed_test ? { just_me: true } : {}), ...(last.record.kind === "routine" ? { enabled: false } : {}), ...(last.record.kind === "source" ? { status: "saved" } : {}) } } };
-  const next: DeviceState = [...gone].reduce((now, id) => withSettled(now, id, { discarded: true, copied: true }), { ...state, fileUploads, outbox: [...state.outbox.filter((m) => !gone.has(m.id)), kept] });
+  const next: DeviceState = [...gone].reduce((now, id) => withSettled(now, id, { discarded: true, copied: kept.id }), { ...state, fileUploads, outbox: [...state.outbox.filter((m) => !gone.has(m.id)), kept] });
   return missing ? withNotice(next, `Saved to your own space. Add its ${missing === 1 ? "file" : `${missing} files`} again.`) : next;
 }
 export { backupState } from "./family-access";
