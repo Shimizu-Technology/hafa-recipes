@@ -433,6 +433,13 @@ async def test_an_entry_from_before_todays_rules_is_left_to_the_app(baby_api):  
     await read(baby_api, tools, old)
     assert "older version" in await refused(baby_api, tools, form("feed", amount=60, unit="ml", entry_id=old))
     await ready(baby_api, tools, form("feed", method="bottle", amount=1, unit="oz", at=DAY))  # Pointing it out still works.
+    class_ = await add(baby_api, HEADERS, kind="event", title="Baby class", child_id=child, occurred_at=DAY, data={"timezone": "Pacific/Guam"})
+    async with baby_api.sessions() as db:
+        row = await db.get(BabyRecord, UUID(class_))
+        row.data = {**row.data, "recurrence": "weekly"}
+        await db.commit()
+    await read(baby_api, tools, class_)
+    assert "older version" in await refused(baby_api, tools, form("event", entry_id=class_, only_on=DAY, at="2026-11-06T10:00"))
 
 
 async def test_a_visit_in_another_time_zone_reads_on_the_parents_clock(baby_api):  # noqa: F811
