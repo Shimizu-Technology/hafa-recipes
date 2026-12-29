@@ -97,7 +97,7 @@ it("says why nothing was saved, and won't offer an entry that moved on or a card
 });
 it("opens a new one in the editor before saving, under the id Save would use", async () => {
   await show([visit]);
-  await press("Edit first");
+  await press("Edit before saving: Add event");
   expect(scope.pushed).toEqual([{ pathname: "/edit", params: { draft: "ask-change:c2", kind: "event" } }]);
   expect(state.drafts["ask-change:c2"]).toMatchObject({ id: "n2", title: "Checkup" });
   expect(state.outbox).toEqual([]);

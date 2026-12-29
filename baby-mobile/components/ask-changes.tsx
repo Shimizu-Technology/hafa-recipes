@@ -32,7 +32,7 @@ const done = { add: "Saved", edit: "Saved", delete: "Deleted" } as const;
 export function statusWords(change: AskChange, status: ChangeStatus, row?: BabyRecord) {
   if (status === "saved") {
     const still = change.action === "delete" || (row && (change.action === "edit" ? holds(row, change.now!) : standsAsAdded(row, change)));
-    return still ? done[change.action] : !row ? "Not there now" : change.action === "edit" && holds(row, change.was!) ? "Back to how it was" : "Saved, and changed since";
+    return still ? done[change.action] : !row ? "Not there now" : change.action === "edit" && holds(row, change.was!) ? "Back to how it was" : "Saved, with changes";
   }
   return status === "undone" ? "Undone" : status === "removed" ? "Not saved" : status === "changed" ? "This entry changed since. Ask again to use what it says now."
     : status === "unknown" ? "This version of the app can’t save this one. Update Håfa Baby, or add it yourself." : "";
@@ -118,6 +118,10 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <Icon name={recordIcon({ kind: change.kind, data: { ...row?.data, ...(change.now ?? change.entry)?.data } })} size={20} color={change.action === "delete" ? c.error : c.accentText} />
           <View style={{ flex: 1 }}><Copy kind="label" tone={change.action === "delete" ? "error" : undefined}>{title}</Copy></View>
+          {editable && change.action === "add" && <PressTarget accessibilityRole="button" accessibilityLabel={`Edit before saving: ${title}`} disabled={busy}
+            onPress={() => void edit(change)} style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", marginVertical: -8 }}>
+            <Copy kind="label" tone="accent">Edit</Copy>
+          </PressTarget>}
           {editable && <PressTarget accessibilityRole="button" accessibilityLabel={`Don’t ${title.toLowerCase()}`} accessibilityHint="Takes this one off the card" disabled={busy}
             onPress={() => void once(() => removeAskChange(b, change))} hitSlop={6} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", margin: -8 }}>
             <Icon name="close" size={20} color={c.muted} />
@@ -139,7 +143,6 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
             : at === "saved" && change.action !== "delete" && !!row && <Button variant="ghost" title="Open" accessibilityLabel={`Open this ${kindName[change.kind]?.toLowerCase()}`}
               onPress={() => router.push({ pathname: "/record/[id]", params: { id: change.record_id } })} />}
         </View>}
-        {editable && change.action === "add" && <Button variant="ghost" title="Edit first" accessibilityLabel={`Edit before saving: ${title}`} disabled={busy} onPress={() => void edit(change)} />}
       </View>;
     })}
     {!!fever && <FeverCall childId={fever} />}
