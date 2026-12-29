@@ -173,7 +173,7 @@ class JournalForm(ChildForm):
 
 class QuestionForm(ChildForm):
     kind: Literal["question"]
-    title: str | None = Field(description="a question to ask the doctor")
+    title: str | None = Field(description="the whole question to ask the doctor")
     visit_id: str | None
     just_me: bool | None
     clear: list[Literal["note", "visit_id"]]
@@ -554,8 +554,33 @@ def journal(form, entry, place):
         raise Problem("Give it a short title")
 
 
+def first_words(text):
+    """The title of a question: the words it opens with, as the app cuts them (`journal-title.ts`)."""
+    line = " ".join(text.strip().partition("\n")[0].split())
+    if len(line) <= 60:
+        return line
+    space = line.rfind(" ", 0, 59)
+    return line[:space if space >= 30 else 59].rstrip(" ,;:.-\u2013\u2014(") + "\u2026"
+
+
+def opens_with(title, body):
+    """Whether a question's title is only how its words open, rather than one they gave it."""
+    line = " ".join(body.strip().partition("\n")[0].split())
+    return title == line or (title.endswith("\u2026") and line.startswith(title[:-1]))
+
+
 def question(form, entry, place):
-    journal(form, entry, place)
+    """The app keeps a question's own words in its body, and titles it by how they open. So a new wording changes both."""
+    was, asked = entry["was"], " ".join((form.title or "").split())
+    if form.title is not None and not asked or entry["new"] and not asked:
+        raise Problem("Give the question")
+    if was and not opens_with(was["title"], was["body"]):
+        entry["title"] = words(asked, "title") if asked else entry["title"]
+    elif asked or entry["body"] != was["body"]:
+        line, _, rest = was["body"].strip().partition("\n") if was else ("", "", "")
+        line, rest = asked or line, rest if was and entry["body"] == was["body"] else entry["body"]
+        entry["body"] = rest if rest.startswith(line) else f"{line}\n{rest}".strip()
+        entry["title"] = first_words(entry["body"])
     put(entry["data"], form, visit_id="event_id")
     drop(entry["data"], form, visit_id=("event_id",))
 

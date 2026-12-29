@@ -212,3 +212,17 @@ def test_a_time_read_back_without_its_seconds_is_not_a_new_time():
     data = {"end_at": "2026-11-04T04:15:32Z"}
     asked = form("sleep", end="2026-11-04T14:15:00+10:00")
     assert filled(asked, data=data, at=datetime(2026, 11, 4, 3, 0, tzinfo=UTC))["data"] == data
+
+
+LONG = "Is it normal that she only sleeps for forty minutes at a time during the whole day?"
+CUT = "Is it normal that she only sleeps for forty minutes at a…"
+
+
+@pytest.mark.parametrize(("was", "fields", "title", "body"), [
+    (None, {"title": LONG}, CUT, LONG),  # The app keeps a question's words in its body, and titles it by how they open.
+    ((CUT, LONG + "\nSince Monday"), {"title": "Is she sleeping enough?"}, "Is she sleeping enough?", "Is she sleeping enough?\nSince Monday"),
+    (("Vitamin D", "Does she need it?"), {"title": "Vitamins"}, "Vitamins", "Does she need it?"),  # A title of their own stays apart.
+])
+def test_a_questions_words_are_kept_where_the_app_keeps_them(was, fields, title, body):
+    entry = filled(form("question", **fields), **({"title": was[0], "body": was[1]} if was else {}))
+    assert (entry["title"], entry["body"]) == (title, body)
