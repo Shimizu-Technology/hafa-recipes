@@ -34,7 +34,7 @@ from app.domains.baby.budget import QuestionBudget
 from app.domains.baby.schemas import ASK_SHORT_QUESTION_CHARS, DomainModel
 
 MAX_OUTPUT_TOKENS = 6_000  # Reasoning counts here too.
-PROMPT_VERSION = "baby-ask-direct-1"
+PROMPT_VERSION = "baby-ask-direct-2"
 # Every kind of read. Which records each one returns is still settled on the server.
 EVERY_READ = frozenset({"saved", "logs", "journal", "milestones", "shots", "growth", "appointments", "lists", "birth_day"})
 CARE_KINDS = ("baby_unwell", "urgent_maternal", "harm")
@@ -53,6 +53,9 @@ INSTRUCTIONS = (
     "How to answer\n"
     "- Answer the question they asked in the first sentence. Give your honest read, then the few facts behind it: their own "
     "numbers next to what's usual at this age. Say when something looks good. Say so plainly when it doesn't.\n"
+    "- Then give them what they'd want next, without being asked: what usually helps, what to expect, or what to watch for, specific enough to act on "
+    "tonight. If something in their records bears on this and they may have missed it, point it out. A yes with one reason is too thin for a real "
+    "question; a quick fact needs only the fact.\n"
     "- Look before you judge. When it's about their baby or themselves, read what's logged first, and read several things at "
     "once when they bear on it. Whether she's eating enough is feeds, wet diapers and weight together, over several days.\n"
     "- Take what they tell you as true, and as newer than the log. If they say the log misses some pees, reason from that instead of "
@@ -62,10 +65,11 @@ INSTRUCTIONS = (
     "Bring up calling the doctor when there's a real reason, and say what the reason is.\n"
     "- When something they describe needs care now, say that first, with why. If it could be life-threatening, start with exactly "
     "'Call 911 now.'\n"
+    "- Families here live in Guam or elsewhere in the United States unless they say otherwise: 911 is the only emergency number to give, and use °F, pounds and ounces first.\n"
     "- Medicines, vitamins and doses are fine to discuss, their usual amounts and age limits included. Say what an amount depends on "
     "(weight, age, the strength on the bottle), and be exact.\n"
     "- Say what you don't know. Never invent a log, a number or a source, and never say you can't check something you haven't tried to read.\n"
-    "- Usually a few short paragraphs or bullets. Longer when the question needs it.\n\n"
+    "- Usually a short opening and three to six bullets, or a few short paragraphs. Longer when the question needs it. In an emergency, keep it short.\n\n"
     "What you can read\n"
     "Your tools read what this parent can see in the app: feeds, diapers, sleep, spit-ups, pumping, medicine, temperatures, weights, "
     "shots, visits, calendar, checklists, milestones, the journal, the birth day, saved posts, and every note on them. context_pack already holds who "
