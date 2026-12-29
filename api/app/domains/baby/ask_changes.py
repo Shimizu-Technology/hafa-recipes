@@ -6,7 +6,9 @@ those lines, and saves only what the parent taps, through the same outbox as any
 """
 
 import copy
+import logging
 from datetime import UTC, date, datetime, time, timedelta
+from typing import NamedTuple
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -14,6 +16,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import select
 
+from app.domains.baby.access import caregiving
 from app.domains.baby.ask_change_forms import (
     FORMS,
     PARENT_LABELS,
@@ -27,6 +30,7 @@ from app.domains.baby.ask_change_forms import (
     iso,
     linked_ids,
     moment,
+    same_minute,
     strict_schema,
 )
 from app.domains.baby.ask_tools import ChoiceNeeded, NotThisChild, child_item, which_child
@@ -36,6 +40,7 @@ from app.domains.baby.queries import is_labor_record, row_scope
 from app.domains.baby.schemas import DATA_MODELS, RecordCreate
 
 NAME = "prepare_changes"
+logger = logging.getLogger(__name__)
 # A log of something that happened to one baby, so it needs the baby and can't be ahead of now.
 BABY_LOGS = frozenset({"feeding", "diaper", "sleep", "spit_up", "medicine", "temperature", "growth", "milestone"})
 HAPPENED = BABY_LOGS | {"pumping", "custom", "journal"}
@@ -124,9 +129,13 @@ def repeat_words(rule, today):
     return f"{text} until {day_words(date.fromisoformat(rule['until']), today)}" if rule.get("until") else text
 
 
-def reminder_words(minutes):
+def reminder_words(minutes, all_day=False):
+    """An all-day event's count back from 9 AM on its first day, so none of those is at its start."""
     parts = []
     for value in minutes or []:
+        if all_day and value in {0, 1440}:
+            parts.append("That morning" if value == 0 else "The day before")
+            continue
         for size, name in ((10080, "week"), (1440, "day"), (60, "hour"), (1, "minute")):
             if value % size == 0 and value:
                 parts.append(f"{value // size} {name}{'s' if value != size else ''} before")
@@ -147,7 +156,9 @@ def date_words(item, zone, today, all_day):
         said.append(f"moved to {when_words(instant_of(changes['start']), zone, today, whole_day)}")
     if "end" in changes:
         said.append(f"ends {last_words(changes['end'], zone, today, whole_day)}" if changes["end"] else "no end time")
-    said.extend(f"{name} {changes[key] or 'none'}" for key, name in (("title", "title"), ("category", "type"), ("location", "place")) if key in changes)
+    said.extend(f"{name} {changes[key] or 'none'}" for key, name in (
+        ("title", "title"), ("category", "type"), ("category_label", "called"), ("location", "place")) if key in changes and not (
+        key == "category_label" and not changes[key] and changes.get("category")))
     if "attendees" in changes:
         said.append(f"with {', '.join(changes['attendees']) or 'nobody'}")
     return f"{original}: {', '.join(said)}"
@@ -167,14 +178,14 @@ def facts(kind, entry, place, names):
     """Everything an entry holds that a parent would read, label by label, in the order a card shows it."""
     data, zone, today = entry["data"], place.zone, place.now.astimezone(place.zone).date()
     get, all_day = data.get, kind == "event" and data.get("all_day")
-    if kind == "event":
+    if all_day:  # Its days are its own calendar's. A time is read on the parents' clock, as the calendar shows it.
         zone = ZoneInfo(data["timezone"])
     # These say what they are on a line of their own.
     titled = kind not in TITLES and kind != "medicine" and entry["title"] != get("label")
     found = {
         "Title": entry["title"] if titled else None,
         "When": when_words(entry["at"], zone, today, all_day or kind == "milestone" or get("label") == SHOT) if kind != "routine" else None,
-        "For": None if kind == "custom" and get("label") in PARENT_LABELS.values() else names.get(entry["child_id"], "Another child")
+        "For": None if get("for_member") or (kind == "custom" and get("label") in PARENT_LABELS.values()) else names.get(entry["child_id"], "Another child")
         if entry["child_id"] else "Everyone",
     }
     if kind == "feeding":
@@ -182,7 +193,7 @@ def facts(kind, entry, place, names):
             "Feed": {"breast": "Breastfeed", "bottle": "Bottle", "other": "Other"}.get(get("method")),
             "Amount": f"{number(get('amount'))} {'oz' if get('unit') == 'oz' else 'mL'}" if get("amount") is not None else None,
             "What": CONTENTS.get(get("contents")), "Side": (get("side") or "").capitalize() or None,
-            "How long": minutes_words(get("duration_minutes")) if get("duration_minutes") else None,
+            "How long": minutes_words(get("duration_minutes")) if get("duration_minutes") is not None else None,
             "Made": f"{number(data['made']['amount'])} {'oz' if data['made']['unit'] == 'oz' else 'mL'}" if get("made") else None,
             "Leftover": names.get(str(get("from_bottle")), "From an earlier bottle") if get("from_bottle") else None,
         })
@@ -199,7 +210,7 @@ def facts(kind, entry, place, names):
     elif kind == "pumping":
         found.update({"Amount": f"{number(get('amount'))} {'oz' if get('unit') == 'oz' else 'mL'}" if get("amount") is not None else None,
                       "Side": (get("side") or "").capitalize() or None,
-                      "How long": minutes_words(get("duration_minutes")) if get("duration_minutes") else None})
+                      "How long": minutes_words(get("duration_minutes")) if get("duration_minutes") is not None else None})
     elif kind == "medicine":
         found.update({"Medicine": get("name"), "Dose": get("dose")})
     elif kind == "temperature":
@@ -219,7 +230,7 @@ def facts(kind, entry, place, names):
             "Type": (category or "").capitalize() if category and category != "other" else get("category_label") or (category or "").capitalize() or None,
             "Place": get("location"), "With": ", ".join(get("attendees") or []) or None, "Doctor": get("doctor"),
             "Visit for": ("You" if get("for_member") == place.user_id else "The other parent") if get("for_member") else None,
-            "Reminder": reminder_words(get("reminder_minutes")), "Result": (get("result_status") or "").capitalize() or None,
+            "Reminder": reminder_words(get("reminder_minutes"), all_day), "Result": (get("result_status") or "").capitalize() or None,
             "Results": get("results"), "Follow-up": get("follow_up"),
         })
     elif kind == "routine":
@@ -262,6 +273,10 @@ def changed_lines(kind, was, entry, place, names):
     shown = {line["label"] for line in lines}
     old = settled(kind, was["data"]) if was else {
         key: field.get_default(call_default_factory=True) for key, field in DATA_MODELS[kind].model_fields.items() if not field.is_required()}
+    own = {"title": {"Title", "Medicine", "Log", "Value"}, "body": {"Note"}, "child_id": {"For", "Visit for"}, "at": {"When"}}
+    for key, labels in own.items():
+        if was and was[key] != entry[key] and not labels & shown:
+            raise Problem(f"{key} can't be changed here: they can change it in the app")
     for key in {**old, **entry["data"]}:
         value, stood = entry["data"].get(key), old.get(key)
         if lines and value != stood and not (blank(value) and blank(stood)) and key not in BESIDE and SHOWN[kind].get(key) not in shown:
@@ -276,8 +291,6 @@ async def names_of(tools, db, owner):
 
 async def readable_entry(tools, db, owner, text, name="entry_id"):
     """An entry the model read for this question, as it still stands, that this parent may change."""
-    from app.domains.baby.access import caregiving
-
     found = identifier(text, name)
     read = tools.citable.get(str(found))
     if read is None:
@@ -286,7 +299,7 @@ async def readable_entry(tools, db, owner, text, name="entry_id"):
         row = await owned(db, BabyRecord, owner, tools.generation, found)
     except HTTPException:
         raise Problem("That entry isn't there any more") from None
-    if read.get("revision") not in (None, row.revision):
+    if read.get("revision") != row.revision:
         raise Problem("That entry just changed: read it again first")
     if caregiving(row, owner):
         raise Problem("Only a parent in that family can change this")
@@ -305,6 +318,30 @@ def changeable(row, *, deleting=False):
         raise Problem("That event came from words they pasted, so it's changed on its own screen")
 
 
+class Batch(NamedTuple):
+    """What else is on the same card, which each change has to hold together with."""
+
+    leaving: set  # Entries it deletes.
+    woken: set  # Running sleeps it ends.
+    asleep: set  # Children it has started a sleep for.
+
+
+def batch_of(forms, tools):
+    leaving, woken = set(), set()
+    for form in forms:
+        try:
+            found = identifier(form.entry_id) if form.entry_id else None
+        except Problem:
+            continue
+        # Only what it has read: naming another entry here says nothing about it.
+        if found and str(found) in tools.citable:
+            if form.kind == "delete":
+                leaving.add(found)
+            elif form.kind == "sleep" and form.end:
+                woken.add(found)
+    return Batch(leaving, woken, set())
+
+
 async def similar(tools, db, owner, kind, entry, place, names, leaving):
     """A log of the same kind for the same baby within a few minutes, which may be the same thing logged twice."""
     if kind not in BABY_LOGS - {"growth", "milestone"}:
@@ -316,7 +353,10 @@ async def similar(tools, db, owner, kind, entry, place, names, leaving):
     row = rows.first()
     if row is None:
         return None
-    said = facts(kind, as_entry(row), place, names)
+    try:
+        said = facts(kind, as_entry(row), place, names)
+    except (KeyError, TypeError, ValueError):
+        said = {}  # A log from before these rules: it's still there to point out.
     detail = ", ".join(value for label, value in said.items() if value and label not in {"When", "For", "Note", "Title", "Woke"})
     return f"{TITLES.get(kind, row.title)} already logged at {clock(row.occurred_at, place.zone)}{f': {detail}' if detail else ''}"
 
@@ -332,10 +372,19 @@ async def child_for(form, tools, db, owner, kind, row):
         return None
     if form.child_id is None and row is not None:
         return row.child_id
-    child = await which_child(tools, db, owner, form.child_id)
-    if child is None and (kind in BABY_LOGS or form.kind == "shot"):
-        raise Problem("Say which child this is for")
-    return child
+    if form.child_id not in (None, "none"):
+        identifier(form.child_id, "child_id")
+    found = await which_child(tools, db, owner, form.child_id)
+    if found is None:
+        if kind in BABY_LOGS or form.kind == "shot":
+            raise Problem("Say which child this is for")
+        return None
+    child = await owned(db, BabyChild, owner, tools.generation, found)
+    if caregiving(child, owner):
+        raise Problem(f"Only {child.name}'s parents can add or move this")
+    if row is not None and kind != "journal" and child.space_id != row.space_id:
+        raise Problem(f"This entry and {child.name} are shared with different people, so it can't be {child.name}'s")
+    return child.id
 
 
 async def born(tools, db, owner, child_id, day):
@@ -347,7 +396,50 @@ async def born(tools, db, owner, child_id, day):
         raise Problem(f"That's before {child.name} was born: check the date")
 
 
-async def prepared(form, tools, db, owner, place, names, leaving):
+async def unlinked(row, entry, tools, db, owner):
+    """An entry moved to another child leaves what it was linked to, and the card says so: the API would drop it unsaid."""
+    data = entry["data"]
+    for key in ("from_bottle", "feed_id"):
+        data.pop(key, None)
+    if data.get("event_id"):
+        try:
+            whose = (await owned(db, BabyRecord, owner, tools.generation, identifier(data["event_id"]))).child_id
+        except HTTPException:
+            whose = "gone"
+        if whose not in (None, entry["child_id"]):
+            data.pop("event_id")
+
+
+async def linked_to(form, row, entry, tools, db, owner, batch):
+    """Each entry the form links to, once it's one this can be linked to."""
+    for text, wanted in linked_ids(form):
+        linked = await readable_entry(tools, db, owner, text, "the linked id")
+        if linked.kind != wanted or (linked.child_id != entry["child_id"] and (wanted == "feeding" or linked.child_id is not None)):
+            raise Problem(f"The linked entry has to be {'a feed' if wanted == 'feeding' else 'a visit'} of the same child")
+        if linked.id in batch.leaving or (row is not None and linked.id == row.id):
+            raise Problem("It can't be linked to itself, or to an entry this deletes")
+        if row is not None:
+            home = row.space_id
+        elif entry["child_id"] and not getattr(form, "just_me", None):
+            home = (await owned(db, BabyChild, owner, tools.generation, entry["child_id"])).space_id
+        else:
+            home = linked.space_id
+            if getattr(form, "just_me", None) and getattr(owner, "enabled", False) and owner.grant(linked, kinds=False).space.kind != "personal":
+                raise Problem("A private question can't be on a visit the family shares: leave out just_me or the visit")
+        if linked.space_id != home:
+            raise Problem("Those two entries are shared differently, so they can't be linked")
+        if form.kind == "feed" and ((linked.data or {}).get("contents") != "formula" or (linked.data or {}).get("from_bottle")):
+            raise Problem("A leftover is from an earlier formula bottle")
+        yield linked
+
+
+async def running(tools, db, owner, kind, child_id, *shape):
+    return await db.scalar(select(BabyRecord).where(
+        row_scope(BabyRecord, owner, tools.generation), BabyRecord.deleted_at.is_(None), BabyRecord.kind == kind,
+        BabyRecord.child_id == child_id, *shape).order_by(BabyRecord.occurred_at.desc()).limit(1))
+
+
+async def prepared(form, tools, db, owner, place, names, batch):
     """One change, checked and in full, or the ``Problem`` with it."""
     if form.kind == "delete":
         row = await readable_entry(tools, db, owner, form.entry_id)
@@ -368,7 +460,7 @@ async def prepared(form, tools, db, owner, place, names, leaving):
     if getattr(form, "just_me", None) is not None and was:
         raise Problem("Who sees a saved entry is changed on its own screen in the app")
     if form.at is not None:
-        entry["at"] = moment(form.at, place)
+        entry["at"] = same_minute(was and was["at"], moment(form.at, place))
     elif was is None and kind == "event":
         raise Problem("Say when it is")
     if form.note is not None:
@@ -381,17 +473,12 @@ async def prepared(form, tools, db, owner, place, names, leaving):
             entry["at"] = datetime.combine(day, time(12), place.zone).astimezone(UTC)
         elif was:
             entry["at"] = was["at"]
+    if was and entry["child_id"] != was["child_id"]:
+        await unlinked(row, entry, tools, db, owner)
     fill(form, entry, place)
     links = {}
-    for text, wanted in linked_ids(form):
-        linked = await readable_entry(tools, db, owner, text, "the linked id")
-        if linked.kind != wanted or (linked.child_id != entry["child_id"] and (wanted == "feeding" or linked.child_id is not None)):
-            raise Problem(f"The linked entry has to be {'a feed' if wanted == 'feeding' else 'a visit'} of the same child")
-        if row is not None and linked.space_id != row.space_id:
-            raise Problem("Those two entries are shared differently, so they can't be linked")
-        if form.kind == "feed" and ((linked.data or {}).get("contents") != "formula" or (linked.data or {}).get("from_bottle")):
-            raise Problem("A leftover is from an earlier formula bottle")
-        links[str(linked.id)] = (linked.title if wanted == "event" else TITLES["feeding"]) + " " + when_words(
+    async for linked in linked_to(form, row, entry, tools, db, owner, batch):
+        links[str(linked.id)] = (linked.title if linked.kind == "event" else TITLES["feeding"]) + " " + when_words(
             linked.occurred_at, place.zone, place.now.astimezone(place.zone).date())
     names = {**names, **links}
     today = place.now.astimezone(place.zone).date()
@@ -406,12 +493,16 @@ async def prepared(form, tools, db, owner, place, names, leaving):
     if kind == "sleep" and entry["data"].get("end_at") and instant_of(entry["data"]["end_at"]) > place.now + timedelta(minutes=1):
         raise Problem("That wake-up time hasn't happened yet")
     if kind == "sleep" and was is None and not entry["data"].get("end_at"):
-        running = await db.scalar(select(BabyRecord.id).where(
-            row_scope(BabyRecord, owner, tools.generation), BabyRecord.deleted_at.is_(None), BabyRecord.kind == "sleep",
-            BabyRecord.child_id == entry["child_id"], BabyRecord.data["end_at"].as_string().is_(None), BabyRecord.id.not_in(leaving)).limit(1))
-        if running:
+        if entry["child_id"] in batch.asleep or await running(
+                tools, db, owner, "sleep", entry["child_id"], BabyRecord.data["end_at"].as_string().is_(None),
+                BabyRecord.id.not_in(batch.leaving | batch.woken)):
             raise Problem("A sleep is already running: read latest_care, then change that one, or end it first")
-    if (kind in BABY_LOGS or form.kind == "shot") and (was is None or entry["at"] != was["at"] or entry["child_id"] != was["child_id"]):
+        batch.asleep.add(entry["child_id"])
+    if kind == "feeding" and was is None and entry["data"].get("method") == "breast":
+        timing = await running(tools, db, owner, "feeding", entry["child_id"], BabyRecord.data["state"].as_string() == "running")
+        if timing and entry["at"] >= timing.occurred_at:
+            raise Problem(f"A feed's timer has been running since {clock(timing.occurred_at, place.zone)}, and this would end it: they end that one on Today first")
+    if entry["child_id"] and (kind in BABY_LOGS or form.kind == "shot") and (was is None or entry["at"] != was["at"] or entry["child_id"] != was["child_id"]):
         await born(tools, db, owner, entry["child_id"], entry["at"].astimezone(place.zone).date())
     if kind == "event" and was:  # A moved start or a new repeat leaves behind the changes to dates it no longer has.
         from app.domains.baby.router import reconciled_event
@@ -437,7 +528,7 @@ async def prepared(form, tools, db, owner, place, names, leaving):
                 "was": {**top(was, moved), "data": {key: held(kind, old, key) for key in keys}},
                 "now": {**top(entry, moved), "data": {key: held(kind, entry["data"], key) for key in keys}},
                 **({"keeps_timer": True} if entry.get("keeps_timer") else {})}
-    twice = await similar(tools, db, owner, kind, entry, place, names, leaving)
+    twice = await similar(tools, db, owner, kind, entry, place, names, batch.leaving)
     return {**made, "entry": {"body": entry["body"], "data": entry["data"]},
             **({"just_me": form.just_me} if getattr(form, "just_me", None) is not None else {}), **({"similar": twice} if twice else {})}
 
@@ -467,20 +558,13 @@ async def prepare(tools, db, owner, arguments):
             {"change": next((part + 1 for part in error["loc"] if isinstance(part, int)), None),
              "field": str(error["loc"][-1]) if error["loc"] else None, "problem": error["msg"]} for error in failure.errors()[:10]]}
     place, names = Place(tools.zone, now(), tools.user_id), await names_of(tools, db, owner)
-    touched = [form.entry_id for form in forms if form.entry_id]
+    touched, batch = [form.entry_id.strip().lower() for form in forms if form.entry_id], batch_of(forms, tools)
     if len(set(touched)) != len(touched):
         return {"error": "invalid_changes", "problems": [{"change": None, "problem": "Put everything that changes on one entry in one form"}]}
-    leaving = []
-    for form in forms:
-        if form.kind == "delete":
-            try:
-                leaving.append(identifier(form.entry_id))
-            except Problem:
-                pass
     made, problems = [], []
     for index, form in enumerate(forms, 1):
         try:
-            made.append(await prepared(form, tools, db, owner, place, names, leaving))
+            made.append(await prepared(form, tools, db, owner, place, names, batch))
         except Problem as problem:
             problems.append({"change": index, "problem": str(problem)})
         except ChoiceNeeded as needed:
@@ -489,6 +573,9 @@ async def prepare(tools, db, owner, arguments):
             problems.append({"change": index, "problem": "This chat is about another child: they can switch child, or ask without one chosen"})
         except HTTPException:
             problems.append({"change": index, "problem": "That child or entry isn't there any more"})
+        except (KeyError, TypeError, ValueError) as failure:  # Kept before today's rules, so only the app's own screen reads it.
+            logger.warning("Ask couldn't prepare a change to an entry (%s)", type(failure).__name__)
+            problems.append({"change": index, "problem": "That entry was saved by an older version, so it's changed on its own screen in the app"})
     if problems:
         return {"error": "not_ready", "problems": problems}
     tools.changes = made
