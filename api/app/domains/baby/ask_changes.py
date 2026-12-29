@@ -112,6 +112,8 @@ def number(value):
 
 
 def minutes_words(value):
+    if 0 < value < 1:
+        return f"{number(value)} min"
     minutes = round(value)
     hours, rest = divmod(minutes, 60)
     return " ".join(filter(None, (f"{hours} hr" if hours else "", f"{rest} min" if rest or not hours else "")))
