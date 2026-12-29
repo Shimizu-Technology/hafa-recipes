@@ -310,6 +310,8 @@ class Settings(BaseSettings):
     baby_ask_direct_enabled: bool = True
     baby_ask_direct_model: str = "gpt-6.2-sol"
     baby_ask_direct_reasoning_effort: str = "low"
+    # On: Ask can prepare entries for a parent to check and save (ask_changes). Only with ask_direct.
+    baby_ask_changes_enabled: bool = False
     baby_ask_model: str = "gpt-6-luna"
     baby_ask_reasoning_effort: str = "low"
     baby_ask_research_model: str = ""

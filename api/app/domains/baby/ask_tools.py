@@ -73,6 +73,7 @@ TODAY_READ_SECONDS = 5  # The answer is written; the lines aren't worth a long w
 
 NOT_AVAILABLE = "not_available_for_this_question"
 NOT_THIS_CHILD = "only_the_chosen_child"
+CHANGE_TOOL = "prepare_changes"
 POST_TOOLS = frozenset({"open_entry", "research_trusted"})
 MAX_CALLS_PER_ROUND = 8
 RESULT_CHARS = 30_000
@@ -566,6 +567,7 @@ class AskTools:
         # Every child this reader may see, only for the layout's check that no other child is named. Never offered to
         # a tool, the prompt or general_reads.
         self.layout_names = tuple(layout_names)
+        self.can_change, self.changes = False, []  # What ask_changes prepared for the parent to save, and whether it may.
         self.every_read = every_read  # ask_direct: which reads to use is the model's choice, not the question's wording.
         self.permissions = (set(permissions) if permissions is not None else permissions_for(question))
         if not every_read:
@@ -595,6 +597,10 @@ class AskTools:
         fields = tool_fields(may_use_tools, self.forced_tools, self.permissions)
         if self.every_read and self.focus.source_id:  # A chat about one saved post reads that post.
             fields["tools"] = [item for item in fields["tools"] if item["name"] in POST_TOOLS]
+        elif self.can_change:
+            from app.domains.baby.ask_changes import SCHEMA
+
+            fields["tools"].append(SCHEMA)
         return fields
 
     async def scope(self, db):
@@ -652,6 +658,10 @@ class AskTools:
     async def call(self, db, owner, call):
         if self.focus.source_id and call.get("name") not in POST_TOOLS:
             return unavailable(NOT_AVAILABLE)
+        if self.can_change and call.get("name") == CHANGE_TOOL:
+            from app.domains.baby.ask_changes import prepare
+
+            return await prepare(self, db, owner, call.get("arguments"))
         tool = TOOLS.get(call.get("name"))
         if tool is None:
             return unavailable("unknown_tool")
@@ -684,7 +694,7 @@ class AskTools:
                 continue
             cited_before = set(self.citable)
             # A fresh look for each read: what was allowed a moment ago may not be now.
-            with ask_timing.tool(call.get("name"), TOOLS):
+            with ask_timing.tool(call.get("name"), {*TOOLS, CHANGE_TOOL}):
                 async with AsyncSessionLocal() as db:
                     owner = await self.scope(db)
                     await self.freeze_search(db, owner)

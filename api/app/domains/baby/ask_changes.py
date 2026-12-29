@@ -29,20 +29,25 @@ from app.domains.baby.ask_change_forms import (
     moment,
     strict_schema,
 )
-from app.domains.baby.ask_tools import ChoiceNeeded, NotThisChild, child_item, which_child
+from app.domains.baby.ask_tools import (
+    CHANGE_TOOL,
+    ChoiceNeeded,
+    NotThisChild,
+    child_item,
+    which_child,
+)
 from app.domains.baby.lifecycle import now, owned
 from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.queries import is_labor_record, row_scope
 from app.domains.baby.schemas import DATA_MODELS, RecordCreate
 
-NAME = "prepare_changes"
 # A log of something that happened to one baby, so it needs the baby and can't be ahead of now.
 BABY_LOGS = frozenset({"feeding", "diaper", "sleep", "spit_up", "medicine", "temperature", "growth", "milestone"})
 HAPPENED = BABY_LOGS | {"pumping", "custom", "journal"}
 NEARBY = timedelta(minutes=10)
 NOT_SAVED = "The parent sees these as a card and taps Save. Nothing is saved yet, so never say it is."
 SCHEMA = {
-    "type": "function", "name": NAME, "strict": True, "parameters": strict_schema(Changes),
+    "type": "function", "name": CHANGE_TOOL, "strict": True, "parameters": strict_schema(Changes),
     "description": (
         "Prepare entries for the parent to save: add, change or delete. Use it whenever they tell you something to log or ask you to change "
         "something, including several things at once. It saves nothing: they see each change on a card and tap Save. Put every change of this "
@@ -490,3 +495,44 @@ async def prepare(tools, db, owner, arguments):
         {"action": item["action"], "kind": item["kind"], "lines": item["lines"],
          **{key: item[key] for key in ("similar", "every_date") if key in item}} for item in made]}
 
+
+def in_a_few_words(item):
+    said = [f"{line['label']} {line['before']} to {line['after']}" if line["before"] and line["after"]
+            else str(line["after"] or f"no {line['label'].lower()}") for line in item["lines"]] if item["action"] != "delete" else []
+    detail = f" ({'; '.join(said)})" if said else ""
+    return f"{item['action']} {item['title']}{detail}"[:600]
+
+
+def became(item, row):
+    """What came of one prepared change, read from the entry itself: nothing the phone says is needed."""
+    if item["action"] == "add":
+        return "not saved" if row is None else "saved, then removed" if row.deleted_at else "saved" if row.revision == 1 else "saved, and changed since"
+    if row is None:
+        return "not saved"
+    if item["action"] == "delete":
+        return "deleted" if row.deleted_at else "not deleted"
+    if row.deleted_at:
+        return "the entry was removed"
+    if row.revision == item["revision"]:
+        return "not saved"
+    held = settled(row.kind, row.data or {})
+
+    def holds(values):
+        return all(held.get(key) == value for key, value in values["data"].items()) and all(
+            (iso(row.occurred_at) if key == "occurred_at" else str(row.child_id) if key == "child_id" and row.child_id else getattr(row, key)) == value
+            for key, value in values.items() if key != "data")
+
+    return "saved" if holds(item["now"]) else "not saved, or undone" if holds(item["was"]) else "changed since, so read it again"
+
+
+async def outcomes(db, owner, generation, messages):
+    """For each earlier answer with a card, whether each change on it was saved, for the model to go on from."""
+    cards = {message.id: message.content["changes"] for message in messages
+             if message.role == "assistant" and (message.content or {}).get("changes")}
+    ids = {identifier(item["record_id"]) for items in cards.values() for item in items}
+    if not ids:
+        return {}
+    rows = {row.id: row for row in await db.scalars(select(BabyRecord).where(row_scope(BabyRecord, owner, generation), BabyRecord.id.in_(ids)))}
+    return {message: "\n[App note, not your words. The card under this answer: " + " | ".join(
+        f"{in_a_few_words(item)}: {became(item, rows.get(identifier(item['record_id'])))}" for item in items) + "]"
+        for message, items in cards.items()}

@@ -219,6 +219,13 @@ async def history_versions(db, owner, generation, ids, child_id=None):
     return versions
 
 
+def own_edits(content):
+    """The revisions an entry gets when she saves this answer's own change to it, and when she undoes that. The turn still
+    stands then: its note says what became of the change (``ask_changes.outcomes``)."""
+    return {UUID(item["record_id"]): (item["revision"] + 1, item["revision"] + 2)
+            for item in content.get("changes") or [] if item.get("action") == "edit"}
+
+
 async def scoped_history(db, owner, generation, rows, marker, answer_id, child_id=None):
     """An answer may quote uncited entries or earlier turns. Check the complete chain."""
     if marker is None:
@@ -233,11 +240,11 @@ async def scoped_history(db, owner, generation, rows, marker, answer_id, child_i
             continue
         versions = answer.content.get(HISTORY_RECORDS)
         if isinstance(versions, dict):
-            pairs.append((row.id, answer.id, {UUID(key): rev for key, rev in versions.items()}))
-    current = await history_versions(db, owner, generation, {key for _, _, refs in pairs for key in refs}, child_id)
+            pairs.append((row.id, answer.id, {UUID(key): rev for key, rev in versions.items()}, own_edits(answer.content)))
+    current = await history_versions(db, owner, generation, {key for _, _, refs, _ in pairs for key in refs}, child_id)
     kept, dependencies = set(), {}
-    for question, answer, refs in pairs:
-        if all(key in current and current[key][2] == revision for key, revision in refs.items()):
+    for question, answer, refs, edited in pairs:
+        if all(key in current and current[key][2] in {revision, *edited.get(key, ())} for key, revision in refs.items()):
             kept.update((question, answer))
             dependencies.update({key: current[key] for key in refs})
     return [row for row in rows if row.id in kept], dependencies
