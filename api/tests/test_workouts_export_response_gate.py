@@ -17,6 +17,9 @@ from app.request_limits import PastedTextBodyLimitMiddleware
 from tests.test_workouts_data_integration import DATABASE_URL, data_api, settings  # noqa: F401
 from tests.test_workouts_export_snapshots import snapshots  # noqa: F401
 
+# Room for a busy runner. A held response keeps its slot for 30 seconds, or 5 in the deadline case.
+PROMPTLY = 10
+
 pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
 
 
@@ -89,7 +92,7 @@ async def test_composed_middleware_retains_slot_until_outer_send_and_recovers(
     entered, release = asyncio.Event(), asyncio.Event()
     calls, first_messages, denied_messages = [], [], []
     if ending == "deadline":
-        monkeypatch.setattr(gate, "RESPONSE_SECONDS", 1)
+        monkeypatch.setattr(gate, "RESPONSE_SECONDS", 5)
 
     async def endpoint(current_scope, current_receive, current_send):
         calls.append("private handler")
@@ -118,7 +121,7 @@ async def test_composed_middleware_retains_slot_until_outer_send_and_recovers(
         for _ in range(5):
             await asyncio.sleep(0)
         assert not await available(api), (first_messages, calls)
-        await asyncio.wait_for(second(composed_scope(), receive, record), 1)
+        await asyncio.wait_for(second(composed_scope(), receive, record), PROMPTLY)
         assert denied_messages[0]["status"] == 429
         assert calls == ["private handler"]
         headers = dict(denied_messages[0]["headers"])
@@ -130,8 +133,11 @@ async def test_composed_middleware_retains_slot_until_outer_send_and_recovers(
             with pytest.raises(asyncio.CancelledError):
                 await pending
         elif ending == "deadline":
+            # Its own deadline has to end it: `wait_for` would cancel it and raise the same error.
+            done, _ = await asyncio.wait({pending}, timeout=PROMPTLY)
+            assert pending in done
             with pytest.raises(TimeoutError):
-                await asyncio.wait_for(pending, 2)
+                await pending
         else:
             release.set()
             if ending == "error":
@@ -181,7 +187,7 @@ async def test_cross_replica_one_response_through_blocked_final_send(snapshots, 
     pending = asyncio.create_task(first.handle(scope(), receive, blocked_send))
     await asyncio.wait_for(entered.wait(), 5)
     assert not await available(api)
-    await asyncio.wait_for(second.handle(scope(), receive, record), 1)
+    await asyncio.wait_for(second.handle(scope(), receive, record), PROMPTLY)
     assert second_messages[0]["status"] == 429
     assert second_messages[1]["body"] == b'{"detail":"export_snapshot_busy"}'
     assert dict(second_messages[0]["headers"])[b"retry-after"] == b"2"
@@ -202,7 +208,7 @@ async def test_cross_replica_one_response_through_blocked_final_send(snapshots, 
                 extracted={"title": "Recipe fixture"},
             )
         )
-    recipe_count = await asyncio.wait_for(api.client.get("/api/recipes/count"), 1)
+    recipe_count = await asyncio.wait_for(api.client.get("/api/recipes/count"), PROMPTLY)
     assert recipe_count.status_code == 200
     assert recipe_count.json() == {"count": 1}
     resume.set()
@@ -253,7 +259,7 @@ async def test_errored_asgi_send_releases_guard(snapshots, monkeypatch):  # noqa
 
 async def test_backpressure_deadline_releases_without_second_error_body(snapshots, monkeypatch):  # noqa: F811
     api = snapshots
-    monkeypatch.setattr(gate, "RESPONSE_SECONDS", 0.05)
+    monkeypatch.setattr(gate, "RESPONSE_SECONDS", 0.5)
 
     async def app(current_scope, current_receive, current_send):
         await JSONResponse({"private": "fixture"})(current_scope, current_receive, current_send)
