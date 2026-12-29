@@ -216,6 +216,13 @@ def test_what_was_made_keeps_its_unit_without_an_amount_drunk():
     assert filled(form("feed", made_amount=5, clear=["amount"]), data=was)["data"]["made"] == {"amount": 5, "unit": "oz"}
 
 
+def test_a_reminder_read_back_as_it_was_keeps_its_own_clock():
+    saved = {"routine_type": "schedule", "reminder_at": "2026-11-05T09:00:00Z", "timezone": "America/Los_Angeles", "repeat": "daily", "enabled": True}
+    assert filled(form("checklist", title="Drops", remind_at="2026-11-05T19:00:00+10:00"), data=saved)["data"] == saved
+    moved = filled(form("checklist", remind_at="2026-11-05T20:00:00+10:00"), data=saved)["data"]
+    assert moved == {**saved, "reminder_at": "2026-11-05T10:00:00Z", "timezone": "Pacific/Guam"}
+
+
 def test_only_what_was_made_can_be_logged_or_changed():
     made = filled(form("feed", method="bottle", contents="formula", made_amount=4, unit="oz"))["data"]
     assert made == {"method": "bottle", "contents": "formula", "made": {"amount": 4, "unit": "oz"}}

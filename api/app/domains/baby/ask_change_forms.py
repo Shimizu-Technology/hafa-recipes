@@ -747,7 +747,9 @@ def checklist(form, entry, place):
     if items or data.get("items"):
         data["items"] = items
     if form.remind_at is not None:
-        data.update(reminder_at=same_time(data, "reminder_at", moment(form.remind_at, place, "remind_at")), timezone=str(place.zone), enabled=True)
+        when = same_time(data, "reminder_at", moment(form.remind_at, place, "remind_at"))
+        if when != data.get("reminder_at") or not data.get("enabled"):  # Read back as it was, it keeps the clock it follows too.
+            data.update(reminder_at=when, timezone=str(place.zone), enabled=True)
     if form.remind_repeat is not None:
         if form.remind_repeat != "none" and not data.get("reminder_at"):
             raise Problem("Say when the reminder starts")

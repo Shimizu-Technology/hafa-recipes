@@ -334,6 +334,13 @@ async def test_in_a_family_each_entry_can_be_saved_where_the_phone_puts_it(baby_
     [alone] = await ready(baby_api, tools, form("question", title="For me", just_me=True))
     assert (await post(alone, own, child_id=None)).json()["space_id"] == str(mine)
     assert "can't be on a visit the family shares" in await refused(baby_api, tools, form("question", title="For me", just_me=True, visit_id=visit))
+    # A note the family has can't go to a baby only this parent has. One of their own can.
+    wren = await add_child(baby_api, own, name="Wren", birth_date="2026-10-20")
+    noted, kept = [await add(baby_api, headers, kind="journal", title="Note", body="", occurred_at=DAY, data={}) for headers in (ours, own)]
+    for identifier in (noted, kept):
+        await read(baby_api, tools, identifier)
+    assert "shared with different people" in await refused(baby_api, tools, form("journal", child_id=wren, entry_id=noted))
+    await ready(baby_api, tools, form("journal", child_id=child, entry_id=kept))
     async with baby_api.sessions() as db:
         (await db.get(BabySpaceMember, (family, "owner"))).role = "caregiver"
         await db.commit()

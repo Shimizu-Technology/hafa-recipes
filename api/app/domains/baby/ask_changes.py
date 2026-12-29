@@ -87,8 +87,6 @@ SHOWN = {
     "routine": {"routine_type": "List", "items": "Items", "reminder_at": "Reminder", "enabled": "Reminder", "timezone": "Reminder",
                 "repeat": "Reminder"},
 }
-# Set by the form beside a field that is shown, and the same words either way.
-BESIDE = {"timezone"}
 
 
 def clock(instant, zone):
@@ -287,7 +285,7 @@ def changed_lines(kind, was, entry, place, names):
             raise Problem(f"{key} can't be changed here: they can change it in the app")
     for key in {**old, **entry["data"]}:
         value, stood = entry["data"].get(key), old.get(key)
-        if lines and value != stood and not (blank(value) and blank(stood)) and key not in BESIDE and SHOWN[kind].get(key) not in shown:
+        if lines and value != stood and not (blank(value) and blank(stood)) and (was or key != "timezone") and SHOWN[kind].get(key) not in shown:
             raise Problem(f"{key} can't be changed here: they can change it in the app")
     return lines
 
@@ -390,7 +388,9 @@ async def child_for(form, tools, db, owner, kind, row):
     child = await owned(db, BabyChild, owner, tools.generation, found)
     if caregiving(child, owner):
         raise Problem(f"Only {child.name}'s parents can add or move this")
-    if row is not None and kind != "journal" and child.space_id != row.space_id:
+    # Only a journal entry of theirs alone can name a baby kept somewhere else.
+    alone = kind == "journal" and getattr(owner, "enabled", False) and row is not None and owner.grant(row, kinds=False).space.kind == "personal"
+    if row is not None and not alone and child.space_id != row.space_id:
         raise Problem(f"This entry and {child.name} are shared with different people, so it can't be {child.name}'s")
     return child.id
 
