@@ -17,6 +17,7 @@ from app.config import get_settings
 from app.domains.baby import ask_timing
 from app.domains.baby.ask_format import TABLE_SEPARATOR, flatten_markdown_links, normalize_text
 from app.domains.baby.ask_profile import PROFILE_NUMBERS_RULE
+from app.domains.baby.ask_tools import CHANGE_TOOL
 from app.domains.baby.ask_v2 import (
     ANSWER_SCHEMA,
     ENTRY_TAG,
@@ -226,6 +227,14 @@ def published(answer, tools, *, rich=False):
     return reply
 
 
+def told_of_changes(sent):
+    """Whether the changes last prepared were still in what the model answered from. A long chat can crowd them out, and
+    then the answer says nothing of them, so there's no card either."""
+    asked = [item.get("call_id") for item in sent if item.get("type") == "function_call" and item.get("name") == CHANGE_TOOL]
+    said = next((item["output"] for item in sent if asked and item.get("type") == "function_call_output" and item.get("call_id") == asked[-1]), "{}")
+    return bool((json.loads(said).get("untrusted_data") or {}).get("changes"))
+
+
 async def answer_directly(provider, *, tools, message, now_local, context_pack, history, focus=None, rich=False, model=None, effort=None):
     settings = get_settings()
     model = model or settings.baby_ask_direct_model
@@ -261,5 +270,7 @@ async def answer_directly(provider, *, tools, message, now_local, context_pack, 
     # Only what reached the model can be what its answer rests on.
     tools.citable = {identifier: row for identifier, row in tools.citable.items() if identifier in records}
     tools.web_sources = [source for source in tools.web_sources if source["ref"] in refs]
+    if changing and not told_of_changes(body["input"]):
+        tools.changes = []
     answer = DirectAnswer.model_validate(json.loads(response_text(data)))
     return await asyncio.to_thread(published, answer, tools, rich=rich)
