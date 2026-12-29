@@ -72,6 +72,8 @@ def test_a_weight_and_length_are_kept_as_the_app_keeps_them():
     data = filled(form("growth", pounds=7, ounces=4, length=20, length_unit="in"))["data"]
     assert data == {"weight": 3.289, "weight_unit": "kg", "length": 50.8, "length_unit": "cm"}
     assert filled(form("growth", ounces=112))["data"]["weight"] == 3.175  # All in ounces, as a scale gives it.
+    assert filled(form("growth", kilograms=2.3005, head=50.05, head_unit="cm"))["data"] == {
+        "weight": 2.301, "weight_unit": "kg", "head": 50.1, "head_unit": "cm"}  # Halves go up.
 
 
 def test_a_time_without_an_offset_is_a_local_one():
@@ -79,12 +81,19 @@ def test_a_time_without_an_offset_is_a_local_one():
     for text in ("6:40", "tomorrow", "0001-01-01T00:00:00+14:00", "2026-13-01T00:00:00Z"):
         with pytest.raises(Problem, match="usable local"):
             moment(text, PLACE)
+    new_york, cairo = PLACE._replace(zone=ZoneInfo("America/New_York")), PLACE._replace(zone=ZoneInfo("Africa/Cairo"))
+    with pytest.raises(Problem, match="usable local"):
+        moment("2026-03-08T02:30:00", new_york)  # The hour the clocks skipped.
+    assert moment("2026-03-08T02:30:00-05:00", new_york) == datetime(2026, 3, 8, 7, 30, tzinfo=UTC)
+    assert moment("2026-04-24", cairo) == datetime(2026, 4, 23, 22, 0, tzinfo=UTC)  # A day still starts where midnight was skipped.
 
 
 def test_a_timers_own_minutes_are_not_changed_by_being_read_back_rounded():
     saved = {"method": "breast", "side": "left", "duration_minutes": 12.43}
     assert filled(form("feed", minutes=12, note="x"), data=saved)["data"] == saved
-    assert filled(form("feed", minutes=15), data=saved)["data"]["duration_minutes"] == 15
+    assert filled(form("feed", minutes=13, note="x"), data={**saved, "duration_minutes": 12.5})["data"]["duration_minutes"] == 12.5
+    for given in (15, 12.2):
+        assert filled(form("feed", minutes=given), data=saved)["data"]["duration_minutes"] == given
 
 
 @pytest.mark.parametrize(("asked", "said"), [
@@ -112,10 +121,19 @@ def test_a_timers_own_minutes_are_not_changed_by_being_read_back_rounded():
     (form("sleep", at="2026-11-04T19:00:00", end="2026-11-04T19:00:00"), "before it starts"),
     (form("diaper", type="dirty", texture="soft", texture_note="Stringy"), "Only texture other"),
     (form("feed", method="bottle", contents="formula", made_amount=3), "ml or oz"),
+    (form("medicine", name="x" * 121), "too long"),
+    (form("checklist", title="Bag", add_items=["x" * 501]), "too long"),
 ])
 def test_a_form_that_does_not_fit_says_why(asked, said):
     with pytest.raises(Problem, match=said):
         filled(asked)
+
+
+def test_long_words_that_fit_the_app_are_kept_whole():
+    assert filled(form("medicine", name="x" * 120))["data"]["name"] == "x" * 120
+    assert filled(form("checklist", title="Bag", add_items=["x" * 500]))["data"]["items"][0]["label"] == "x" * 500
+    texture = {"type": "dirty", "texture": "other"}
+    assert filled(form("diaper", clear=["texture_note"]), data={**texture, "texture_note": "Stringy"})["data"] == texture
 
 
 def test_a_cdc_milestone_keeps_its_name():
@@ -162,7 +180,8 @@ def test_one_date_that_was_already_moved_moves_again_whole():
     assert one("cancelled", cancel=False) is None  # Back on.
 
 
-@pytest.mark.parametrize("fields", [{"clear": ["note"], "cancel": True}, {"child_id": "none", "title": "Swim"}, {"just_me": True, "title": "Swim"}])
+@pytest.mark.parametrize("fields", [{"clear": ["note"], "cancel": True}, {"child_id": "none", "title": "Swim"}, {"just_me": True, "title": "Swim"},
+                                    {"reminder_minutes": [30], "title": "Swim"}])
 def test_one_date_never_changes_the_whole_series(fields):
     with pytest.raises(Problem, match="belongs to the whole event"):
         one(**fields)
@@ -193,3 +212,17 @@ def test_a_time_read_back_without_its_seconds_is_not_a_new_time():
     data = {"end_at": "2026-11-04T04:15:32Z"}
     asked = form("sleep", end="2026-11-04T14:15:00+10:00")
     assert filled(asked, data=data, at=datetime(2026, 11, 4, 3, 0, tzinfo=UTC))["data"] == data
+
+
+LONG = "Is it normal that she only sleeps for forty minutes at a time during the whole day?"
+CUT = "Is it normal that she only sleeps for forty minutes at a…"
+
+
+@pytest.mark.parametrize(("was", "fields", "title", "body"), [
+    (None, {"title": LONG}, CUT, LONG),  # The app keeps a question's words in its body, and titles it by how they open.
+    ((CUT, LONG + "\nSince Monday"), {"title": "Is she sleeping enough?"}, "Is she sleeping enough?", "Is she sleeping enough?\nSince Monday"),
+    (("Vitamin D", "Does she need it?"), {"title": "Vitamins"}, "Vitamins", "Does she need it?"),  # A title of their own stays apart.
+])
+def test_a_questions_words_are_kept_where_the_app_keeps_them(was, fields, title, body):
+    entry = filled(form("question", **fields), **({"title": was[0], "body": was[1]} if was else {}))
+    assert (entry["title"], entry["body"]) == (title, body)
