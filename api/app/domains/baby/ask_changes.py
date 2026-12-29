@@ -43,7 +43,7 @@ from app.domains.baby.ask_tools import (
     which_child,
 )
 from app.domains.baby.feeds import reduce_feed
-from app.domains.baby.lifecycle import now, owned
+from app.domains.baby.lifecycle import FEED_START_TOLERANCE, now, owned
 from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.queries import is_labor_record, row_scope
 from app.domains.baby.schemas import DATA_MODELS, RecordCreate
@@ -464,7 +464,8 @@ async def started(form, at, tools, db, owner, place, names, batch):
     if not form.side:
         raise Problem("Ask which side it's starting on: left or right")
     child_id = await child_for(form, tools, db, owner, "feeding", None)
-    newest = await running(tools, db, owner, "feeding", child_id, BabyRecord.data["method"].as_string() == "breast", BabyRecord.occurred_at <= place.now)
+    newest = await running(tools, db, owner, "feeding", child_id, BabyRecord.data["method"].as_string() == "breast",
+                           BabyRecord.occurred_at <= place.now + FEED_START_TOLERANCE)  # The other phone may run ahead.
     if child_id in batch.nursing or (newest and (newest.data or {}).get("state") == "running"):
         raise Problem("A feed's timer is already running for this baby: read latest_care, then switch, or end that one first")
     if newest and newest.occurred_at >= at:
@@ -491,6 +492,8 @@ async def tapped(form, at, tools, db, owner, place):
     timer = reduce_feed(taps) if row.kind == "feeding" and (row.data or {}).get("state") == "running" else None
     if not timer or not timer["segments"]:
         raise Problem("That feed isn't running: change it with feed")
+    if len(taps) >= 100:  # `FeedingData.actions` holds no more.
+        raise Problem("That feed's timer has as many taps as one can hold, so it can't take another")
     side, latest = timer["segments"][-1]["side"], max(instant_of(tap["at"]) for tap in taps)
     if form.at is None:
         at = max(at, latest)  # The phone that tapped last may run a little ahead.

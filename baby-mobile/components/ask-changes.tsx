@@ -39,7 +39,7 @@ const fromEdit = "Saved from Edit";
 const done = { add: "Saved", edit: "Saved", delete: "Deleted", tap: "Saved" } as const;
 export function statusWords(change: AskChange, status: ChangeStatus, row?: BabyRecord, isGone = true) {
   if (status === "saved") {
-    const still = (!row && !isGone) || change.action === "delete" || change.action === "tap" || (row && (change.action === "edit" ? holds(row, change.now!) : startsFeed(change) || standsAsAdded(row, change)));
+    const still = (!row && !isGone) || change.action === "delete" || (row && (change.action === "edit" ? holds(row, change.now!) : change.action === "tap" || startsFeed(change) || standsAsAdded(row, change)));
     return still ? done[change.action] : !row ? "Not there now" : change.action === "edit" && holds(row, change.was!) ? "Back to how it was" : "Saved, with changes";
   }
   return status === "undone" ? "Undone" : status === "removed" ? "Not saved" : status === "changed" ? "This entry changed since. Ask again to use what it says now."

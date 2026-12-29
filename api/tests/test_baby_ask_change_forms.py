@@ -237,6 +237,7 @@ def test_a_timed_feeds_new_start_keeps_its_end_and_its_pause():
     at = datetime(2026, 11, 4, 8, 0, tzinfo=UTC)
     moved = filled(form("feed", at="2026-11-04T17:50:00+10:00"), data=PAUSED, at=at)
     assert moved["keeps_timer"] and moved["data"]["duration_minutes"] == 25 and moved["data"]["end_at"] == PAUSED["end_at"]
+    assert filled(form("feed", at="2026-11-04T17:50:00.123456+10:00"), data=PAUSED, at=at)["keeps_timer"]
     # Its minutes given too, it's the whole feed at another time, or another length.
     for fields in ({"at": "2026-11-04T19:00:00+10:00", "minutes": 15}, {"minutes": 20}):
         whole = filled(form("feed", **fields), data=PAUSED, at=at)

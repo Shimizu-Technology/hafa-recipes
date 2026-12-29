@@ -259,6 +259,25 @@ describe("a feed's timer", () => {
       await expect(saveAskChanges({ ...locked, careStopped: () => said } as never, [tap()], 8500, NOW)).rejects.toThrow(why);
     expect(locked.state.outbox).toEqual([]);
   });
+  it("asks how the feed stands first, so an old card never ends one the other phone has tapped since", async () => {
+    const b = nursing(), end = tap({ tap: { action: "finish", at: at("09:55") } }), seen = (data: object) => b.api.record.mockResolvedValue({ ...running, data: { ...running.data, ...data } as never });
+    seen({ actions: [...running.data.actions!, { id: "far", action: "pause", at: at("09:56") }] });
+    await expect(saveAskChanges(b, [end], 8500, NOW)).rejects.toThrow(changedSince);
+    expect([b.state.outbox, b.sync.mock.calls.length]).toEqual([[], 1]);
+    seen({ state: "unknown_end" });
+    await expect(saveAskChanges(b, [end], 8500, NOW)).rejects.toThrow(changedSince);
+    seen({});
+    await saveAskChanges(b, [end], 8500, NOW);
+    expect(b.state.outbox).toHaveLength(1);
+  });
+  it("doesn't wait on a slow connection for that, and still leaves the whole time for Undo", async () => {
+    const b = nursing();
+    b.api.record.mockImplementation(() => new Promise(() => undefined));
+    const saving = saveAskChanges(b, [tap()], 8500, NOW);
+    await vi.advanceTimersByTimeAsync(4000);
+    await saving;
+    expect(b.state.outbox).toMatchObject([{ id: "t1", hold_until: "2026-11-04T10:00:12.500Z" }]);
+  });
   it("ends one and logs a diaper on one card, and undoes both", async () => {
     const b = nursing(), card = [change({ kind: "diaper", title: "Diaper", entry: { body: "", data: { type: "wet" } as never } }), tap({ tap: { action: "finish", at: at("09:58") } })];
     await saveAskChanges(b, card, 8500, NOW);

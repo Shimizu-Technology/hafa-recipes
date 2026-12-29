@@ -201,6 +201,20 @@ function edited(state: DeviceState, change: AskChange, row: BabyRecord, rows: re
   }
   return { id: change.id, generation, type: "save", ...(row.space_id ? { space_id: row.space_id } : {}), record, files: inheritedFiles(state, row.id), marks_sent: true };
 }
+/** How long a tap waits to hear how its feed stands before it's saved without. */
+const askFor = 4000;
+/**
+ * The other phone may have tapped since, and this one not know: a tap from an old card, an end above all, would take what
+ * came after it off the feed. Offline, or too slow to say, it's saved as a tap on Today would be.
+ */
+async function tappedElsewhere(b: Account, change: AskChange) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), askFor); });
+  const asked = async () => { try { return await b.api.record(change.record_id); } catch { return undefined; } };
+  const row = await Promise.race([asked(), slow]);
+  clearTimeout(timer);
+  return !!row && !tapIsIn(row, change) && (row.data.state !== "running" || tapIds(row.data).some((id) => !change.taps?.includes(id)));
+}
 /** Off the phone or changed first, so what's new meets what is left: a sleep can start once the one before it has ended. */
 const turn = { delete: 0, tap: 1, edit: 1, add: 2 } as const;
 
@@ -210,7 +224,7 @@ const turn = { delete: 0, tap: 1, edit: 1, add: 2 } as const;
  * take them back.
  */
 export async function saveAskChanges(b: Account, changes: readonly AskChange[], hold: number, now = new Date()) {
-  const shown = b.latest?.() ?? b.state, here = pendingRecords(shown), read = new Map<string, BabyRecord>(),
+  const began = Date.now(), shown = b.latest?.() ?? b.state, here = pendingRecords(shown), read = new Map<string, BabyRecord>(),
     place = (state: DeviceState, change: AskChange) => { const draft = addedDraft(state, change, b.owner, here); return [draft?.space_id, draft?.child_id]; };
   for (const change of changes)
     if (change.action !== "add" && !here.some((row) => row.id === change.record_id)) read.set(change.record_id, await b.api.record(change.record_id));
@@ -219,7 +233,12 @@ export async function saveAskChanges(b: Account, changes: readonly AskChange[], 
     const visit = visitOf(change);
     if (visit && !here.some((row) => row.id === visit) && !read.has(visit)) read.set(visit, await b.api.record(visit));
   }
-  const deletes = changes.filter((change) => change.action === "delete"), hold_until = new Date(now.getTime() + hold).toISOString();
+  for (const change of changes) if (change.action === "tap" && !shown.askChanges?.[change.id] && !read.has(change.record_id) && await tappedElsewhere(b, change)) {
+    void b.sync(); // Brings this phone the feed as it is, and the card says so.
+    throw Error(changedSince);
+  }
+  // Undo's time starts once everything is read.
+  const deletes = changes.filter((change) => change.action === "delete"), hold_until = new Date(now.getTime() + Date.now() - began + hold).toISOString();
   for (const change of changes) if (change.action === "tap") checkLockScreen(b, change.record_id);
   await b.commit((state) => {
     const open = changes.filter((change) => !state.askChanges?.[change.id]).sort((one, two) => turn[one.action] - turn[two.action]);

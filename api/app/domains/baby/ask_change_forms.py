@@ -383,8 +383,9 @@ def on_its_timer(form, entry, place):
     entry["keeps_timer"] = True
     if entry["at"] == entry["was"]["at"]:
         return
-    moved, timer = retimed(taps, iso(entry["at"])), reduce_feed(taps)
-    if any(instant(item["at"]) < entry["at"] for item in moved) or (timer["finished"] and not reduce_feed(moved)["duration_minutes"]):
+    start = iso(entry["at"])
+    moved, timer = retimed(taps, start), reduce_feed(taps)
+    if any(instant(item["at"]) < instant(start) for item in moved) or (timer["finished"] and not reduce_feed(moved)["duration_minutes"]):
         ended = timer["end_at"] and instant(timer["end_at"]).astimezone(place.zone).strftime("%-I:%M %p")
         raise Problem(f"That start is after the feed's own timer{f', which ended at {ended}' if ended else ''}. If the whole feed was at another "
                       "time, pass its minutes too")

@@ -19,7 +19,7 @@ vi.mock("../components/fever-call", () => ({ FeverCall: "FeverCall" }));
 vi.mock("../components/record-row", () => ({ recordIcon: () => "icon" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget",
   useColors: () => ({}), useToast: () => (message: string) => { scope.toasts.push(message); } }));
-import { AskChanges, which } from "../components/ask-changes";
+import { AskChanges, statusWords, which } from "../components/ask-changes";
 import { emptyState, type AskChange, type BabyRecord, type DeviceState } from "./models";
 
 let renderer: ReactTestRenderer | undefined, state: DeviceState;
@@ -160,6 +160,7 @@ it("names what it does to a feed's timer, and offers Undo only while the tap wai
   expect([words()[0], buttons()]).toEqual(["Saved", ["Open", "Undo"]]);
   await act(async () => { await vi.advanceTimersByTimeAsync(8100); });
   expect(buttons()).toEqual(["Open"]);
+  expect(statusWords(end, "saved", undefined, true)).toBe("Not there now"); // Deleted since, on Today.
   await show([start]); // Ended since, it's still the feed she started.
   expect(words()[0]).toBe("Saved");
   expect(words()).not.toContain("Saved, with changes");

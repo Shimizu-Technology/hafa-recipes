@@ -529,6 +529,7 @@ async def test_a_feeds_timer_runs_from_its_cards(baby_api, monkeypatch):  # noqa
             assert ask_changes.became(tap, await db.get(BabyRecord, UUID(feed))) == "saved"
     done = (await stored(baby_api, feed))["data"]
     assert (done["state"], done["side"], done["duration_minutes"], len(done["actions"])) == ("finished", "both", 29, 5)
+    await read(baby_api, tools, feed)
     assert "isn't running" in await refused(baby_api, tools, form("feed_timer", do="end", entry_id=feed))
 
 
@@ -553,6 +554,20 @@ async def test_a_feeds_timer_refuses_what_it_cant_do(baby_api):  # noqa: F811
     assert "already running" in await refused(baby_api, tools, tap("resume", entry_id=feed))
     assert "on the left side" in await refused(baby_api, tools, tap("switch", side="left", entry_id=feed))
     assert await refused(baby_api, tools, tap("switch", entry_id=feed), tap("end", entry_id=feed))  # One tap a card.
+    async with baby_api.sessions() as db:
+        row = await db.get(BabyRecord, UUID(feed))
+        first = row.data["actions"][0]
+        row.data = {**row.data, "actions": [first, *({"id": str(uuid4()), "action": "switch", "at": first["at"], "side": "left"} for _ in range(99))]}
+        await db.commit()
+    assert "as many taps" in await refused(baby_api, tools, tap("end", entry_id=feed))
+
+
+async def test_a_feed_on_a_phone_running_ahead_is_still_the_one_running(baby_api):  # noqa: F811
+    child = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    at = "2026-11-04T20:02:00+10:00"
+    await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at=at, data={
+        "method": "breast", "side": "left", "state": "running", "actions": [{"id": str(uuid4()), "action": "start", "at": at, "side": "left"}]})
+    assert "already running" in await refused(baby_api, make_tools(), form("feed_timer", do="start", side="right"))
 
 
 async def test_a_card_too_long_to_keep_is_not_made_and_the_model_gets_a_short_one(baby_api):  # noqa: F811
