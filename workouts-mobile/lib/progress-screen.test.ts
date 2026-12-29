@@ -301,7 +301,8 @@ it("opens an accepted result from its receipt after history pruning and a lost l
 it("session cards open the saved session, read friendly dates and summarise each exercise", async () => {
   fixture.remote = [saved("A")];
   await act(async () => { renderer = create(tree()); }); await settle();
-  expect(text()).toMatch(/(Fri, Oct 9|Sat, Oct 10) · Completed/); // Local date of 2026-10-10T00:00Z.
+  const year = new Date().getFullYear() === 2026 ? "" : ", 2026"; // A past year is named.
+  expect(text()).toMatch(new RegExp(`(Fri, Oct 9|Sat, Oct 10)${year} · Completed`)); // Local date of 2026-10-10T00:00Z.
   expect(text()).toContain("Row · 8, 7 reps");
   const card = renderer!.root.findAllByType("Pressable" as never).find((node) => /View session$/.test(node.props.accessibilityLabel))!;
   await act(async () => { card.props.onPress(); });

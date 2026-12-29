@@ -121,6 +121,7 @@ import { emptyState, optimisticRecord, type BabyRecord } from "./models";
 import { getDockedFooterHeight } from "./bottom-overlay";
 import { recordMenuTitle } from "../components/record-menu";
 import { clearSearches, pruneSearches } from "./journal-search";
+import { profileToday } from "./timing";
 import { CareActions, HeaderIconButton, TabActions } from "../components/tab-stack";
 let renderer: ReactTestRenderer | undefined;
 const row = (id: string, kind: "journal" | "feeding" | "question" | "source" | "sleep") => optimisticRecord({
@@ -1136,7 +1137,7 @@ describe("Related, on saved writing", () => {
     await act(async () => renderer!.unmount());
     await open("Doctor question");
     expect(headings()).toContain("Related");
-    await press("On October 30");
+    await press(profileToday(new Date(), "Pacific/Guam").getFullYear() === 2026 ? "On October 30" : "On October 30, 2026");  // A past year is named.
     expect(mock.stack.at(-1)).toMatchObject({ pathname: "/day", params: { day: "2026-10-30" } });
   });
   it("stays off care logs, saved posts and checklists, which need their own actions first", async () => {
