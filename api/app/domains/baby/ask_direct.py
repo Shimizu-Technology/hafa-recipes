@@ -231,7 +231,7 @@ def told_of_changes(sent):
     """Whether the changes last prepared were still in what the model answered from. A long chat can crowd them out, and
     then the answer says nothing of them, so there's no card either."""
     asked = [item.get("call_id") for item in sent if item.get("type") == "function_call" and item.get("name") == CHANGE_TOOL]
-    said = next((item["output"] for item in sent if asked and item.get("type") == "function_call_output" and item.get("call_id") == asked[-1]), "{}")
+    said = next((item["output"] for item in reversed(sent) if asked and item.get("type") == "function_call_output" and item.get("call_id") == asked[-1]), "{}")
     return bool((json.loads(said).get("untrusted_data") or {}).get("changes"))
 
 
