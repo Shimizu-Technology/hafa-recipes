@@ -119,6 +119,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     {changes.map((change, index) => {
       const at = status.get(change.id)!, row = rows.find((one) => one.id === change.record_id), who = at === "open" ? whoSees(b.state, change, b.owner, rows) : null,
         editable = offered && at === "open", didnt = stuck.includes(change), words = didnt ? "This hasn’t gone through. It’s kept on this phone." : at === "open" ? (active ? "" : "Not saved") : statusWords(change, at, row), title = changeTitle(change),
+        fine = words === done[change.action], waits = fine && b.state.outbox.some((item) => item.id === change.id),
         named = change.action === "edit" ? which(change, b.state.bootstrap, row) : "";
       return <View key={change.id} style={{ gap: 8, ...(index ? { paddingTop: 14, borderTopWidth: 1, borderColor: c.border } : {}) }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
@@ -143,8 +144,8 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
         {editable && !!change.similar && <Notice>{`Possible repeat: ${change.similar}.`}</Notice>}
         {editable && change.every_date && <Notice error>This takes every date of this repeating event.</Notice>}
         {!!words && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {words === done[change.action] && <Icon name="checkmark-circle" size={18} color={c.accentText} />}
-          <View style={{ flex: 1 }}><Copy kind="small" tone={at === "changed" || didnt ? "error" : "muted"}>{words}</Copy></View>
+          {fine && <Icon name="checkmark-circle" size={18} color={c.accentText} />}
+          <View style={{ flex: 1 }}><Copy kind="small" tone={at === "changed" || didnt ? "error" : "muted"}>{waits ? `${words} on this phone${!b.online || b.unreachable ? " · offline" : b.syncing ? " · syncing" : ""}` : words}</Copy></View>
           {didnt ? <Button variant="ghost" title="Review" accessibilityLabel={`Review what stopped this ${kindName[change.kind]?.toLowerCase()}`} onPress={() => router.push("/sync")} />
             : at === "saved" && change.action !== "delete" && !!row && <Button variant="ghost" title="Open" accessibilityLabel={`Open this ${kindName[change.kind]?.toLowerCase()}`}
               onPress={() => router.push({ pathname: "/record/[id]", params: { id: change.record_id } })} />}

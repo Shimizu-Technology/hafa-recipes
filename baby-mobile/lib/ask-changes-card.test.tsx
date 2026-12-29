@@ -52,6 +52,7 @@ it("shows every change with one Save, saves only on that tap, and offers Undo", 
   expect([scope.toasts[0], scope.asked]).toEqual(["Saved.", 1]);
   await show([change({}), visit]);
   expect(buttons()).toEqual(["Open", "Open", "Undo all 2"]);
+  expect([words().includes("Saved on this phone · offline"), words().filter((one) => one === "Saved").length]).toEqual([true, 1]); // The heading; each entry says it's still only here.
   await press("Undo all 2");
   await show([change({}), visit]);
   expect([state.outbox, words()[0], buttons()]).toEqual([[], "Undone", []]);
