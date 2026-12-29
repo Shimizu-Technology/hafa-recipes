@@ -82,8 +82,9 @@ def test_a_time_without_an_offset_is_a_local_one():
         with pytest.raises(Problem, match="usable local"):
             moment(text, PLACE)
     new_york, cairo = PLACE._replace(zone=ZoneInfo("America/New_York")), PLACE._replace(zone=ZoneInfo("Africa/Cairo"))
-    with pytest.raises(Problem, match="usable local"):
-        moment("2026-03-08T02:30:00", new_york)  # The hour the clocks skipped.
+    for text, zone in (("2026-03-08T02:30:00", new_york), ("2026-04-24T00:00:00", cairo)):  # The hour the clocks skipped.
+        with pytest.raises(Problem, match="usable local"):
+            moment(text, zone)
     assert moment("2026-03-08T02:30:00-05:00", new_york) == datetime(2026, 3, 8, 7, 30, tzinfo=UTC)
     assert moment("2026-04-24", cairo) == datetime(2026, 4, 23, 22, 0, tzinfo=UTC)  # A day still starts where midnight was skipped.
 
@@ -153,6 +154,7 @@ LA = {"timezone": "America/Los_Angeles", "all_day": True}
 @pytest.mark.parametrize(("end", "last_midnight"), [
     ("2026-11-23", "2026-11-24T08:00:00Z"), ("2026-11-23T12:00:00+10:00", "2026-11-24T08:00:00Z"),
     ("2026-11-24T00:00:00-08:00", "2026-11-24T08:00:00Z"),  # As a tool reads the end out: the midnight after its last day.
+    ("2026-11-24t00:00:00-08:00", "2026-11-24T08:00:00Z"),
     ("2026-11-24T08:00:00Z", "2026-11-24T08:00:00Z"),  # The same midnight, as it's saved.
 ])
 def test_a_whole_day_is_the_day_that_was_written_wherever_they_are(end, last_midnight):
@@ -223,6 +225,47 @@ def test_a_reminder_read_back_as_it_was_keeps_its_own_clock():
     assert moved == {**saved, "reminder_at": "2026-11-05T10:00:00Z", "timezone": "Pacific/Guam"}
 
 
+def taps(*steps):
+    return [{"id": str(index), "action": action, "at": f"2026-11-04T{at}:00Z", **({"side": "left"} if index == 0 else {})} for index, (action, at) in enumerate(steps)]
+
+
+PAUSED = {"method": "breast", "side": "left", "state": "finished", "duration_minutes": 15, "end_at": "2026-11-04T08:20:00Z",
+          "actions": taps(("start", "08:00"), ("pause", "08:10"), ("resume", "08:15"), ("finish", "08:20"))}
+
+
+def test_a_timed_feeds_new_start_keeps_its_end_and_its_pause():
+    at = datetime(2026, 11, 4, 8, 0, tzinfo=UTC)
+    moved = filled(form("feed", at="2026-11-04T17:50:00+10:00"), data=PAUSED, at=at)
+    assert moved["keeps_timer"] and moved["data"]["duration_minutes"] == 25 and moved["data"]["end_at"] == PAUSED["end_at"]
+    # Its minutes given too, it's the whole feed at another time, or another length.
+    for fields in ({"at": "2026-11-04T19:00:00+10:00", "minutes": 15}, {"minutes": 20}):
+        whole = filled(form("feed", **fields), data=PAUSED, at=at)
+        assert "keeps_timer" not in whole and whole["data"]["duration_minutes"] == fields["minutes"]
+    for late in ("18:12", "18:30"):
+        with pytest.raises(Problem, match="ended at 6:20 PM"):
+            filled(form("feed", at=f"2026-11-04T{late}:00+10:00"), data=PAUSED, at=at)
+
+
+def test_part_of_a_minute_is_a_pumping_time_and_not_a_feeds():
+    assert filled(form("pumping", minutes=0.5))["data"]["duration_minutes"] == 0.5
+    for asked in (form("pumping", minutes=0), form("feed", method="breast", side="left", minutes=0.5)):
+        with pytest.raises(Problem, match="from 1 to 1440"):
+            filled(asked)
+
+
+def test_a_question_is_never_cut_through_a_letter():
+    accented = "a" * 58 + "e\u0301" + "b" * 5
+    assert filled(form("question", title=accented))["title"] == "a" * 58 + "e\u0301\u2026"
+    family = "\U0001f469\u200d\U0001f467 " * 30  # Sixty as they're read.
+    assert filled(form("question", title=family.strip()))["title"] == family.strip()
+
+
+def test_a_reminder_that_has_passed_can_still_be_taken_off():
+    saved = {"routine_type": "schedule", "reminder_at": "2026-11-01T09:00:00Z", "timezone": "Pacific/Guam", "repeat": "daily", "enabled": True}
+    off = filled(form("checklist", clear=["remind_at"], remind_repeat="none"), data=saved)["data"]
+    assert (off["reminder_at"], off["enabled"], off["repeat"]) == (None, False, "none")
+
+
 def test_only_what_was_made_can_be_logged_or_changed():
     made = filled(form("feed", method="bottle", contents="formula", made_amount=4, unit="oz"))["data"]
     assert made == {"method": "bottle", "contents": "formula", "made": {"amount": 4, "unit": "oz"}}
@@ -233,8 +276,9 @@ def test_only_what_was_made_can_be_logged_or_changed():
 
 def test_a_time_read_back_without_its_seconds_is_not_a_new_time():
     data = {"end_at": "2026-11-04T04:15:32Z"}
-    asked = form("sleep", end="2026-11-04T14:15:00+10:00")
-    assert filled(asked, data=data, at=datetime(2026, 11, 4, 3, 0, tzinfo=UTC))["data"] == data
+    for saved, given, kept in ((data["end_at"], "14:15:00", True), ("2026-11-04T04:15:32.737595Z", "14:15:32", True), (data["end_at"], "14:15:50", False)):
+        ended = filled(form("sleep", end=f"2026-11-04T{given}+10:00"), data={"end_at": saved}, at=datetime(2026, 11, 4, 3, 0, tzinfo=UTC))["data"]["end_at"]
+        assert (ended == saved) is kept
 
 
 LONG = "Is it normal that she only sleeps for forty minutes at a time during the whole day?"
