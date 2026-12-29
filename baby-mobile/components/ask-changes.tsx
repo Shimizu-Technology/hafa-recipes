@@ -20,7 +20,7 @@ import { Button, Card, Copy, Icon, Notice, PressTarget, useColors, useToast } fr
 const verb = { add: "Add", edit: "Change", delete: "Delete", tap: "Change" } as const, tapTitle = { switch: "Switch sides", pause: "Pause feed", resume: "Resume feed", finish: "End feed" } as const;
 /** "Add feeding", "Change event": what a change does, for the row's heading and VoiceOver. */
 export function changeTitle(change: AskChange) {
-  if (change.tap) return tapTitle[change.tap.action];
+  if (change.tap && change.tap.action in tapTitle) return tapTitle[change.tap.action];
   if (startsFeed(change)) return "Start feed";
   const name = kindName[change.kind];
   return `${verb[change.action] ?? "Change"} ${name ? name.toLowerCase() : "entry"}`;

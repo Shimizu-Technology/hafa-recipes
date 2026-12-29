@@ -289,8 +289,24 @@ describe("a feed's timer", () => {
   it("says so when the tap never got there", async () => {
     const b = nursing();
     await saveAskChanges(b, [tap()], 8500, NOW);
-    expect(fellThrough({ ...b.state, outbox: [] }, tap(), running)).toBe(true);
-    expect(fellThrough(b.state, tap(), pendingRecords(b.state)[0])).toBe(false);
+    const left = { ...b.state, outbox: [] }, refused = { ...left, settled: { t1: { discarded: true } } };
+    expect([fellThrough(refused, tap(), running), fellThrough({ ...refused, records: [] }, tap()), fellThrough(b.state, tap(), pendingRecords(b.state)[0])]).toEqual([true, true, false]);
+    // A length corrected by hand later takes the taps off the feed. This one still went in.
+    expect(fellThrough({ ...left, settled: { t1: { made: 5 } } }, tap(), row({ data: { method: "breast", side: "left", duration_minutes: 12 } }))).toBe(false);
+  });
+  it("isn't tapped once a newer breastfeed is on this phone, sent or not, nor started before one", async () => {
+    const b = nursing(), newer = row({ id: "r2", occurred_at: at("09:52"), data: { method: "breast", side: "both" } });
+    b.state = { ...b.state, records: [running, newer] };
+    expect(changeStatus(b.state, tap())).toBe("changed");
+    await expect(saveAskChanges(b, [tap()], 8500, NOW)).rejects.toThrow(changedSince);
+    const c = account(), fed = change({ id: "fed", record_id: "n3", occurred_at: at("09:51"), entry: { body: "", data: { method: "breast", side: "right", duration_minutes: 5 } } });
+    await saveAskChanges(c, [fed], 8500, NOW);
+    await expect(saveAskChanges(c, [start], 8500, NOW)).rejects.toThrow("timer can’t run");
+    expect(saves(c).map((m) => m.id)).toEqual(["fed"]);
+  });
+  it("isn't offered when this version can't read the tap", () => {
+    const odd = [{ tap: undefined }, { taps: undefined }, { tap: { action: "burp", at: at("09:55") } }, { tap: { action: "switch", at: at("09:55") } }, { tap: { action: "pause", at: "soon" } }];
+    expect(odd.map((fields) => changeStatus(nursing().state, tap(fields as never)))).toEqual(odd.map(() => "unknown"));
   });
 });
 

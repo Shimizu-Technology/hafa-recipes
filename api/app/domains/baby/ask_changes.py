@@ -339,7 +339,8 @@ class Batch(NamedTuple):
     leaving: set  # Entries it deletes.
     woken: set  # Running sleeps it ends.
     asleep: set  # Children it has started a sleep for.
-    nursing: set  # Children it has started a feed's timer for.
+    nursing: dict  # When it starts a feed's timer, by child.
+    nursed: list  # The child and time of each breastfeed it adds or moves.
 
 
 def batch_of(forms, tools):
@@ -355,7 +356,7 @@ def batch_of(forms, tools):
                 leaving.add(found)
             elif form.kind == "sleep" and form.end:
                 woken.add(found)
-    return Batch(leaving, woken, set(), set())
+    return Batch(leaving, woken, set(), {}, [])
 
 
 async def similar(tools, db, owner, kind, entry, place, names, leaving):
@@ -454,7 +455,7 @@ async def linked_to(form, row, entry, tools, db, owner, batch):
 async def running(tools, db, owner, kind, child_id, *shape):
     return await db.scalar(select(BabyRecord).where(
         row_scope(BabyRecord, owner, tools.generation), BabyRecord.deleted_at.is_(None), BabyRecord.kind == kind,
-        BabyRecord.child_id == child_id, *shape).order_by(BabyRecord.occurred_at.desc()).limit(1))
+        BabyRecord.child_id == child_id, *shape).order_by(BabyRecord.occurred_at.desc(), BabyRecord.id.desc()).limit(1))
 
 
 async def started(form, at, tools, db, owner, place, names, batch):
@@ -475,7 +476,7 @@ async def started(form, at, tools, db, owner, place, names, batch):
     entry = {"title": TITLES["feeding"], "body": "", "child_id": child_id, "at": at, "data": {
         "method": "breast", "side": form.side, "state": "running", "actions": [{"id": str(uuid4()), "action": "start", "at": iso(at), "side": form.side}]}}
     RecordCreate.model_validate({"kind": "feeding", "title": entry["title"], "body": "", "child_id": child_id, "occurred_at": at, "data": copy.deepcopy(entry["data"])})
-    batch.nursing.add(child_id)
+    batch.nursing[child_id] = at
     said = facts("feeding", entry, place, names)
     twice = await similar(tools, db, owner, "feeding", entry, place, names, batch.leaving)
     return {**change("add", None, "feeding", entry), "entry": {"body": "", "data": entry["data"]}, "lines": [
@@ -490,11 +491,12 @@ async def tapped(form, at, tools, db, owner, place):
     row = await readable_entry(tools, db, owner, form.entry_id)
     taps = (row.data or {}).get("actions") or []
     timer = reduce_feed(taps) if row.kind == "feeding" and (row.data or {}).get("state") == "running" else None
-    if not timer or not timer["segments"]:
+    if not timer or timer["finished"] or not timer["segments"]:
         raise Problem("That feed isn't running: change it with feed")
     if len(taps) >= 100:  # `FeedingData.actions` holds no more.
         raise Problem("That feed's timer has as many taps as one can hold, so it can't take another")
     side, latest = timer["segments"][-1]["side"], max(instant_of(tap["at"]) for tap in taps)
+    latest += timedelta(microseconds=-latest.microsecond % 1000)  # No earlier than it once `iso` has cut it to the millisecond.
     if form.at is None:
         at = max(at, latest)  # The phone that tapped last may run a little ahead.
     elif at == latest.replace(second=0, microsecond=0):
@@ -533,7 +535,8 @@ async def prepared(form, tools, db, owner, place, names, batch):
         return {**change("delete", row, row.kind, entry), "revision": row.revision, "lines": lines,
                 **({"every_date": True} if (row.data or {}).get("recurrence") else {})}
     if form.kind == "feed_timer":
-        at = moment(form.at, place) if form.at is not None else place.now.replace(microsecond=place.now.microsecond // 1000 * 1000)
+        at = moment(form.at, place) if form.at is not None else place.now
+        at -= timedelta(microseconds=at.microsecond % 1000)
         if at > place.now + timedelta(minutes=1):
             raise Problem("That time hasn't happened yet: check the day, and whether it's AM or PM")
         if form.do == "start":
@@ -595,6 +598,7 @@ async def prepared(form, tools, db, owner, place, names, batch):
         if timing and entry["at"] >= timing.occurred_at:
             raise Problem(f"A feed's timer has been running since {clock(timing.occurred_at, place.zone)}, and this would end it: end that one with "
                           "feed_timer first, and add this once that's saved")
+        batch.nursed.append((entry["child_id"], entry["at"]))
     if entry["child_id"] and (kind in BABY_LOGS or form.kind == "shot") and (was is None or entry["at"] != was["at"] or entry["child_id"] != was["child_id"]):
         await born(tools, db, owner, entry["child_id"], entry["at"].astimezone(place.zone).date())
     if kind == "event" and was:  # A moved start or a new repeat leaves behind the changes to dates it no longer has.
@@ -682,6 +686,9 @@ async def prepare(tools, db, owner, arguments):
         except (AttributeError, KeyError, TypeError, ValueError) as failure:  # Kept before today's rules, so only the app's own screen reads it.
             logger.warning("Ask couldn't prepare a change to an entry (%s)", type(failure).__name__)
             problems.append({"change": index, "problem": "That entry was saved by an older version, so it's changed on its own screen in the app"})
+    if any(child in batch.nursing and at >= batch.nursing[child] for child, at in batch.nursed):
+        problems.append({"change": None, "problem": "Only the newest breastfeed can be on the timer, and this card has another at or after its start. "
+                         "Check the times, or do one of them first"})
     if not problems and len(json.dumps(made, ensure_ascii=False)) > CARD_MAX:
         problems.append({"change": None, "problem": "That's too much for one card: prepare fewer at once, or have them add the longest in the app"})
     if problems:

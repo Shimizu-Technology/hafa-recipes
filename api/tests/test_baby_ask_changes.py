@@ -562,6 +562,29 @@ async def test_a_feeds_timer_refuses_what_it_cant_do(baby_api):  # noqa: F811
     assert "as many taps" in await refused(baby_api, tools, tap("end", entry_id=feed))
 
 
+async def test_a_feeds_timer_and_another_breastfeed_on_one_card(baby_api):  # noqa: F811
+    await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    start = form("feed_timer", do="start", side="left", at="2026-11-04T19:40:00+10:00")
+    fed = lambda at: form("feed", method="breast", side="right", minutes=5, at=f"2026-11-04T{at}:00+10:00")  # noqa: E731
+    for card in ((start, fed("19:40")), (fed("19:45"), start)):
+        assert "Only the newest" in await refused(baby_api, make_tools(), *card)
+    await ready(baby_api, make_tools(), start, fed("18:00"))
+
+
+async def test_a_tap_never_lands_before_the_last_one(baby_api):  # noqa: F811
+    child = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    taps = [{"id": str(uuid4()), "action": action, "at": at, **side} for action, at, side in (
+        ("start", "2026-11-04T09:30:00Z", {"side": "left"}), ("switch", "2026-11-04T10:00:00.456789Z", {"side": "right"}))]
+    feed = await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at=taps[0]["at"], data={
+        "method": "breast", "side": "left", "state": "running", "actions": taps})
+    tools = make_tools()
+    await read(baby_api, tools, feed)
+    for do in ("end", "pause"):
+        [tap] = await ready(baby_api, tools, form("feed_timer", do=do, entry_id=feed))
+        assert datetime.fromisoformat(tap["tap"]["at"]) > datetime.fromisoformat(taps[1]["at"])
+    assert "already running" in await refused(baby_api, tools, form("feed_timer", do="resume", entry_id=feed))
+
+
 async def test_a_feed_on_a_phone_running_ahead_is_still_the_one_running(baby_api):  # noqa: F811
     child = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
     at = "2026-11-04T20:02:00+10:00"

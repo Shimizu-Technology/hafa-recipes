@@ -2742,6 +2742,7 @@ describe("feed actions in the sync loop", () => {
     expect(queued()).toEqual([]);
     expect(baby.state.records).toEqual([]);
     expect(baby.state.feedNotices?.[0]).toContain("removed");
+    expect(baby.state.settled).toMatchObject({ end: { discarded: true, gone: true } });
   });
   it("drops a tap on a feed made plain by hand, keeps that record, and says so", async () => {
     mock.api.feedAction.mockRejectedValueOnce(new ApiError("Edited", 409));
@@ -2751,6 +2752,7 @@ describe("feed actions in the sync loop", () => {
     expect(queued()).toEqual([]);
     expect(baby.state.records.find((r) => r.id === "feed")?.revision).toBe(3);
     expect(baby.state.feedNotices?.[0]).toContain("changed");
+    expect(baby.state.settled).toMatchObject({ end: { discarded: true } });
   });
   it("consumes a tap the API already has, with nothing to tell her", async () => {
     mock.api.feedAction.mockRejectedValueOnce(new ApiError("Used", 409));

@@ -50,10 +50,14 @@ export function holds(row: Pick<BabyRecord, "title" | "body" | "child_id" | "occ
     Object.entries(data).every(([key, value]) => key === "actions" ? alike(tapIds(row.data), tapIds(data)) : alike((row.data as Record<string, unknown>)[key], value));
 }
 /** A new entry that starts a feed's timer. */
-export const startsFeed = (change: AskChange) => change.action === "add" && !!change.entry?.data.actions?.length;
+export const startsFeed = (change: AskChange) => change.action === "add" && !!change.entry?.data?.actions?.length;
 const tapIsIn = (row: BabyRecord, change: AskChange) => tapIds(row.data).includes(change.id);
-/** The feed is still just as the tap's card had it. */
-const awaitsTap = (row: BabyRecord, change: AskChange) => row.data.state === "running" && alike(tapIds(row.data), change.taps);
+/** The feed is still just as the tap's card had it, and no newer one has taken its place, which only this phone may know yet. */
+const awaitsTap = (rows: readonly BabyRecord[], row: BabyRecord, change: AskChange) => row.data.state === "running" && alike(tapIds(row.data), change.taps) &&
+  runningFeed(rows.includes(row) ? rows : [...rows, row], row.child_id)?.record.id === row.id;
+/** A tap this version can show and send whole. */
+const wholeTap = ({ tap, taps }: AskChange) => !!tap && ["switch", "pause", "resume", "finish"].includes(tap.action) && Number.isFinite(Date.parse(tap.at)) &&
+  (tap.action !== "switch" || tap.side === "left" || tap.side === "right") && Array.isArray(taps);
 
 export type ChangeStatus = "open" | "saved" | "undone" | "removed" | "changed" | "unknown";
 /**
@@ -63,13 +67,13 @@ export type ChangeStatus = "open" | "saved" | "undone" | "removed" | "changed" |
 export function changeStatus(state: DeviceState, change: AskChange, rows: readonly BabyRecord[] = pendingRecords(state)): ChangeStatus {
   const kept = state.askChanges?.[change.id];
   if (kept) return kept.state;
-  if (!kindName[change.kind] || !["add", "edit", "delete", "tap"].includes(change.action)) return "unknown";
+  if (!kindName[change.kind] || !["add", "edit", "delete", "tap"].includes(change.action) || (change.action === "tap" && !wholeTap(change))) return "unknown";
   const row = rows.find((one) => one.id === change.record_id);
   if (change.action === "add") return row ? "saved" : "open";
   // One this phone doesn't hold is read when she saves.
   if (!row) return "open";
   if (change.action === "delete") return row.revision === change.revision ? "open" : "changed";
-  if (change.action === "tap") return tapIsIn(row, change) ? "saved" : awaitsTap(row, change) ? "open" : "changed";
+  if (change.action === "tap") return tapIsIn(row, change) ? "saved" : awaitsTap(rows, row, change) ? "open" : "changed";
   return holds(row, change.now!) ? "saved" : holds(row, change.was!) ? "open" : "changed";
 }
 
@@ -179,7 +183,8 @@ function added(state: DeviceState, change: AskChange, owner: string, rows: reado
     if (startsFeed(change)) {
       noTimer(state, record.child_id);
       if (feed) throw Error(alreadyFeeding);
-      if (runningFeed([...rows, write as BabyRecord], record.child_id)?.record.id !== record.id) throw Error(cantRun);
+      // One the API hasn't accepted yet will still take the timer's place there.
+      if (runningFeed([...rows, write as BabyRecord].map((row) => ({ ...row, preserve_running_feed: undefined })), record.child_id)?.record.id !== record.id) throw Error(cantRun);
     } else if (feed && at >= Math.min(Date.parse(feed.started_at), Date.parse(feed.record.occurred_at)))
       throw Error(wouldEndFeed);
     else write.preserve_running_feed = true;
@@ -257,7 +262,7 @@ export async function saveAskChanges(b: Account, changes: readonly AskChange[], 
       }
       if (change.action === "tap") {
         if (tapIsIn(row, change)) return next;
-        if (!awaitsTap(row, change)) throw Error(changedSince);
+        if (!awaitsTap(rows, row, change)) throw Error(changedSince);
         return queued(next, { id: change.id, generation, type: "feed_action", record_id: row.id, ...(row.space_id ? { space_id: row.space_id } : {}), action: { ...change.tap!, id: change.id }, hold_until });
       }
       if (holds(row, change.now!)) return next;
@@ -282,7 +287,7 @@ export const keptAsCopy = (state: DeviceState, change: AskChange) => state.askCh
 export function fellThrough(state: DeviceState, change: AskChange, row?: BabyRecord) {
   if (state.askChanges?.[change.id]?.state !== "saved" || waitingChange(state, change)) return false;
   const { discarded, gone } = outcome(state, change) ?? {};
-  if (change.action === "tap") return row ? !tapIsIn(row, change) : !!discarded;
+  if (change.action === "tap") return !!discarded && !(row && tapIsIn(row, change));
   return change.action === "delete" ? !!row || (!!discarded && !gone) : !!discarded && !(row && (change.action === "add" || holds(row, change.now!)));
 }
 /** It came back refused, or can't go until she decides: Sync has it, with why, and Retry and Discard. */
