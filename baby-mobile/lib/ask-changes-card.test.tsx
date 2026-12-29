@@ -19,7 +19,7 @@ vi.mock("../components/fever-call", () => ({ FeverCall: "FeverCall" }));
 vi.mock("../components/record-row", () => ({ recordIcon: () => "icon" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget",
   useColors: () => ({}), useToast: () => (message: string) => { scope.toasts.push(message); } }));
-import { AskChanges, which } from "../components/ask-changes";
+import { AskChanges, changeTitle, statusWords, which } from "../components/ask-changes";
 import { emptyState, type AskChange, type BabyRecord, type DeviceState } from "./models";
 
 let renderer: ReactTestRenderer | undefined, state: DeviceState;
@@ -145,6 +145,26 @@ it("opens a new one in the editor before saving, under the id Save would use", a
   expect([words().includes("You changed this one in Edit and haven’t saved it. Tap Edit to finish."), buttons()]).toEqual([true, ["Save the other one"]]);
   await press("Save the other one");
   expect([state.outbox.map((m) => m.id), Object.keys(state.drafts)]).toEqual([["c1"], ["ask-change:c2"]]);
+});
+it("names what it does to a feed's timer, and offers Undo only while the tap waits here", async () => {
+  const actions = [{ id: "a", action: "start", at: "2026-11-04T09:30:00.000Z", side: "left" }], data = { method: "breast", side: "left", state: "running", actions } as never,
+    start = change({ occurred_at: "2026-11-04T09:30:00.000Z", entry: { body: "", data }, lines: [{ label: "Side", before: null, after: "Left" }] }),
+    end = change({ id: "t1", action: "tap", record_id: "n1", revision: 1, entry: undefined, taps: ["a"], tap: { action: "finish", at: "2026-11-04T09:50:00.000Z" }, lines: [{ label: "Timer", before: "Left side", after: "Ended at 9:50 AM, 20 min" }] });
+  await show([start]);
+  expect([words().includes("Start feed"), buttons()]).toEqual([true, ["Start feed"]]); // Its values are the timer's, so there's no Edit.
+  expect(renderer!.root.findAll((n) => `${n.props.accessibilityLabel}`.startsWith("Edit before"))).toEqual([]);
+  await press("Start feed");
+  await show([end]);
+  expect([buttons(), words()]).toEqual([["End feed"], expect.arrayContaining(["Left side", "Ended at 9:50 AM, 20 min"])]);
+  await press("End feed");
+  expect([words()[0], buttons()]).toEqual(["Saved", ["Open", "Undo"]]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(8100); });
+  expect(buttons()).toEqual(["Open"]);
+  expect(changeTitle({ ...end, tap: { action: "burp" } as never })).toBe("Change feeding"); // From a newer API.
+  expect(statusWords(end, "saved", undefined, true)).toBe("Not there now"); // Deleted since, on Today.
+  await show([start]); // Ended since, it's still the feed she started.
+  expect(words()[0]).toBe("Saved");
+  expect(words()).not.toContain("Saved, with changes");
 });
 it("shows the call lines after a worrying entry", async () => {
   await show([change({ kind: "temperature", entry: { body: "", data: { value: 101, unit: "f" } as never } })]);

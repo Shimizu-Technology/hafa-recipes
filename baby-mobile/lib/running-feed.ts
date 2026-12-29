@@ -16,7 +16,7 @@ export const stoppedOutsideApp = "This feed was already stopped from the Lock Sc
 export const couldntCheckLockScreen = "Couldn't check the Lock Screen's taps. Try again.";
 
 /** Before a feed action: not if the Lock Screen already stopped the feed, and not while that can't be checked. */
-function checkLockScreen(b: Account, recordId: string) {
+export function checkLockScreen(b: Pick<Account, "careStopped">, recordId: string) {
   // Not `??`: null is "couldn't check", and must not become "no Stop".
   const stopped = b.careStopped ? b.careStopped(recordId) : false;
   if (stopped === null) throw Error(couldntCheckLockScreen);
@@ -75,7 +75,7 @@ export function feedWrite(childId: string, side: FeedSide, now = new Date()) {
   return careWrite("feeding", childId, { method: "breast", side, state: "running", actions: [action] }, now);
 }
 /** One feed at a time per child, checked in the write: a timer from an older build finishes first, or it would become a second log. */
-function noTimer(state: DeviceState, childId: string | null) {
+export function noTimer(state: DeviceState, childId: string | null) {
   if (activeTimer(state)?.child_id === childId) throw Error("A feeding timer is running. Finish it from the timer above.");
   return state;
 }

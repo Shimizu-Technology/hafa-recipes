@@ -625,7 +625,8 @@ export interface AskChangeFields { title?: string; body?: string; child_id?: str
 export interface AskChange {
   /** Also the queued change's id, so a second tap can't save it twice. */
   id: string;
-  action: "add" | "edit" | "delete";
+  /** `tap` is the next tap on a feed's running timer. */
+  action: "add" | "edit" | "delete" | "tap";
   record_id: string;
   kind: Kind;
   title: string;
@@ -644,6 +645,9 @@ export interface AskChange {
   keeps_timer?: boolean;
   /** A delete that takes every date of a repeating event. */
   every_date?: boolean;
+  /** A tap's own values, and the feed's taps its card was made from. */
+  tap?: Pick<FeedAction, "at" | "side"> & { action: Exclude<FeedAction["action"], "start"> };
+  taps?: string[];
 }
 /** What she did with a prepared change on this phone. `saved` can still be undone for a while. `mutation` is the save Edit queued for it, with her own changes. */
 export interface AskChangeKept { state: "saved" | "undone" | "removed"; at: string; mutation?: string }
