@@ -228,7 +228,7 @@ it.each([["", [true]], ["No connection", [undefined, true, true]]])("at large te
 it("says what Ask is for only until she has asked something", async () => {
   const subtitle = () => renderer!.root.findAll((n) => (n.type as unknown) === "Screen")[0].props.subtitle;
   await act(async () => { renderer = create(<AskScreen />); });
-  expect(subtitle()).toBe("Find what you saved and make sense of your notes.");
+  expect(subtitle()).toBe("Ask anything. It can read what you’ve logged.");
   await act(async () => renderer!.unmount());
   scope.chat.messages = [{ role: "user", content: "Q" }, { role: "assistant", content: "Eleven hours" }];
   await act(async () => { renderer = create(<AskScreen />); });

@@ -623,6 +623,8 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   rich_message?: string;
+  /** The answer as written, in simple Markdown (lib/answer-markdown.ts). */
+  markdown?: string;
   citations?: Citation[];
   proposal?: Proposal;
   sources?: WebSource[];
@@ -645,6 +647,8 @@ export interface ChatResult {
   conversation_id: string | null;
   message: string;
   rich_message?: string;
+  /** The answer as written, in simple Markdown (lib/answer-markdown.ts). */
+  markdown?: string;
   citations: Citation[];
   proposal?: Proposal;
   sources?: WebSource[];
