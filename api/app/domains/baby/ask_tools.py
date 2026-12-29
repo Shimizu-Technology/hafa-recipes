@@ -73,6 +73,7 @@ TODAY_READ_SECONDS = 5  # The answer is written; the lines aren't worth a long w
 
 NOT_AVAILABLE = "not_available_for_this_question"
 NOT_THIS_CHILD = "only_the_chosen_child"
+POST_TOOLS = frozenset({"open_entry", "research_trusted"})
 MAX_CALLS_PER_ROUND = 8
 RESULT_CHARS = 30_000
 RESULT_BYTES = 30_000
@@ -554,7 +555,7 @@ class AskTools:
 
     def __init__(self, *, user_id, client, personal_space_id, family, generation, zone, tracked, child_id=None,
                  check=None, provider=None, question="", focus_id=None, history=(), child_names=(), focus=UNSCOPED,
-                 permissions=None, layout_names=()):
+                 permissions=None, layout_names=(), every_read=False):
         self.user_id, self.client, self.personal_space_id = user_id, client, personal_space_id
         # Settled from her request before the first round. Nothing the model or a stored entry says can change it.
         self.focus = focus
@@ -565,10 +566,12 @@ class AskTools:
         # Every child this reader may see, only for the layout's check that no other child is named. Never offered to
         # a tool, the prompt or general_reads.
         self.layout_names = tuple(layout_names)
-        self.permissions = permissions_for(question) if permissions is None else set(permissions)
-        self.permissions.update(general_reads(question, self.child_names, self.permissions))
+        self.every_read = every_read  # ask_direct: which reads to use is the model's choice, not the question's wording.
+        self.permissions = (set(permissions) if permissions is not None else permissions_for(question))
+        if not every_read:
+            self.permissions.update(general_reads(question, self.child_names, self.permissions))
         # Never for one saved post, or with several children and none that may be read.
-        if not focus.source_id and (focus.child_id or not focus.scoped):
+        if not every_read and not focus.source_id and (focus.child_id or not focus.scoped):
             self.permissions.update(about_her_baby(question, self.child_names, self.permissions, opened=bool(focus_id)))
             self.permissions.update(written_reads(question, self.child_names, self.permissions, opened=bool(focus_id)))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
@@ -582,13 +585,17 @@ class AskTools:
         self.search_query, self.search_frozen = None, False
         self.found_by_log_search = set()  # What search_logs returned: all a question about notes may open of a log.
         # An opened entry is read first, on its own.
-        self.forced_tools = [name for name in first_tools(question, self.permissions) if not (focus_id and name == "journal")]
+        self.forced_tools = [] if every_read else [
+            name for name in first_tools(question, self.permissions) if not (focus_id and name == "journal")]
 
     def instructions(self, base):
         return base + " " + TOOL_GUIDE + TOOL_RULES + SAFETY_RULES
 
     def request_fields(self, may_use_tools):
-        return tool_fields(may_use_tools, self.forced_tools, self.permissions)
+        fields = tool_fields(may_use_tools, self.forced_tools, self.permissions)
+        if self.every_read and self.focus.source_id:  # A chat about one saved post reads that post.
+            fields["tools"] = [item for item in fields["tools"] if item["name"] in POST_TOOLS]
+        return fields
 
     async def scope(self, db):
         """Access as of now. ``check`` also stops this read if consent or access changed since the question began."""
@@ -643,7 +650,7 @@ class AskTools:
             self.read_texts = texts
 
     async def call(self, db, owner, call):
-        if self.focus.source_id and call.get("name") not in {"open_entry", "research_trusted"}:
+        if self.focus.source_id and call.get("name") not in POST_TOOLS:
             return unavailable(NOT_AVAILABLE)
         tool = TOOLS.get(call.get("name"))
         if tool is None:
@@ -702,7 +709,7 @@ class AskTools:
         return self.searched
 
     async def search_once(self, pending, count):
-        result, sources = await research_for(self.provider, count, query=pending.query, age=pending.age)
+        result, sources = await research_for(self.provider, count, query=pending.query, age=pending.age, amounts=self.every_read)
         if result["status"] != "ok":
             self.research_failed = True
             return result

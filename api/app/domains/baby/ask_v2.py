@@ -891,7 +891,7 @@ def call_now_above(published, tiers):
         published.get("replaced") and not published["records"] and not published["message"].startswith(MOVEMENT_WARNING)
     ):
         return only
-    above = {key: f"{only['message']}\n\n{published[key]}" for key in ("message", "rich_message") if key in published}
+    above = {key: f"{only['message']}\n\n{published[key]}" for key in ("message", "markdown", "rich_message") if key in published}
     return published | above | {"help": only["help"]}
 
 

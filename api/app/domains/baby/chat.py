@@ -33,7 +33,7 @@ from app.domains.baby.ask_child import (
 )
 from app.domains.baby.ask_dates import date_window, without_dates
 from app.domains.baby.ask_format import without_live_refs_in
-from app.domains.baby.ask_gate import ask_v2_allowed, ask_v2_flag_on
+from app.domains.baby.ask_gate import ask_direct_on, ask_v2_allowed, ask_v2_flag_on
 from app.domains.baby.ask_labor import (
     ask_readable,
     asks_about_birth_day,
@@ -48,6 +48,7 @@ from app.domains.baby.ask_safety import (
     ANSWERED_TIERS,
     CANT_ANSWER,
     CANT_ANSWER_LINE,
+    HARM,
     MESSAGES,
     call_first,
     cant_answer,
@@ -197,9 +198,14 @@ def public_answer_content(content: dict, *, rich=False) -> dict:
     hidden = {LABOR_SAFE_HISTORY_KEY, CHILD_SCOPE_KEY, HISTORY_RECORDS}
     if not rich:
         hidden.add("rich_message")
+    if rich != MARKDOWN_FORMAT:
+        hidden.add("markdown")
     return {key: value for key, value in content.items() if key not in hidden}
 
 
+# What the phone can draw: build 102's fixed layout, and Markdown, which holds that layout too.
+MARKDOWN_FORMAT = "markdown-v1"
+ANSWER_FORMATS = (RICH_ANSWER_FORMAT, MARKDOWN_FORMAT)
 AnswerFormat = Annotated[str | None, Header(alias="X-Baby-Answer-Format")]
 
 
@@ -262,6 +268,8 @@ def message_response(row, *, legacy=False, rich=False):
     }
     if rich and row.role == "assistant" and row.content.get("rich_message"):
         response["rich_message"] = row.content["rich_message"]
+    if rich == MARKDOWN_FORMAT and row.role == "assistant" and row.content.get("markdown"):
+        response["markdown"] = row.content["markdown"]
     return response
 
 
@@ -781,8 +789,8 @@ class NotOffered(ValueError):
     """Refused on every path: the old one drops the suggestion and keeps its answer, too."""
 
 
-def reviewed_proposal(raw, *, events=False):
-    """Ask suggests a journal note, a doctor question or a one-off event, and nothing it writes skips the checks."""
+def reviewed_proposal(raw, *, events=False, as_written=False):
+    """Ask suggests a journal note, a doctor question or a one-off event. ``as_written``: she reviews its words herself, unchecked."""
     if raw is None:
         return None
     if isinstance(raw, dict) and raw.get("kind") == "routine":
@@ -798,7 +806,7 @@ def reviewed_proposal(raw, *, events=False):
     if is_event and (proposal.data.get("recurrence") or proposal.data.get("exceptions")):
         raise ValueError("A suggested event is one date; she can make it repeat while reviewing")
     written = {key: value for key, value in proposal.data.items() if key not in NOT_WRITTEN_TEXT}
-    if unsafe_suggestion(proposal.kind, proposal.title, proposal.body, *strings_in(written)):
+    if not as_written and unsafe_suggestion(proposal.kind, proposal.title, proposal.body, *strings_in(written)):
         raise NotOffered("This suggestion doesn't pass the medical checks")
     if proposal.data.get("attachment_ids"):
         raise ValueError("AI cannot attach private files")
@@ -823,10 +831,10 @@ def legacy_proposal(raw):
         return None
 
 
-def offered_proposal(raw):
+def offered_proposal(raw, *, as_written=False):
     """A suggestion the rules refuse is just left out. The answer itself is still worth having."""
     try:
-        return reviewed_proposal(raw, events=True)
+        return reviewed_proposal(raw, events=True, as_written=as_written)
     except (ValueError, TypeError, KeyError):
         return None
 
@@ -908,7 +916,7 @@ async def get_conversation(identifier: UUID, user: User, db: Database, client: C
     return {
         **await conversation_reply(db, row, access),
         "focus_date": focus_date_of(messages),
-        "messages": [message_response(message, legacy=legacy_client(client), rich=answer_format == RICH_ANSWER_FORMAT)
+        "messages": [message_response(message, legacy=legacy_client(client), rich=answer_format if answer_format in ANSWER_FORMATS else None)
                      for message in messages],
     }
 
@@ -967,7 +975,7 @@ async def chat(
     access: Access = None, answer_format: AnswerFormat = None,
 ):
     try:
-        return await answer_chat(body, user, db, generation, client, access, rich=answer_format == RICH_ANSWER_FORMAT)
+        return await answer_chat(body, user, db, generation, client, access, rich=answer_format if answer_format in ANSWER_FORMATS else None)
     except HTTPException as failure:
         raise says_where_to_go(failure) from None
 
@@ -1394,7 +1402,8 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
     from app.domains.baby.ask_tools import about_her_baby, permissions_for
 
     permissions = await asyncio.to_thread(permissions_for, body.message) if use_v2 and long else None
-    care = not use_v2 or bool(focus_day) or "logs" in (allowed := permissions if permissions is not None else permissions_for(body.message))
+    direct = use_v2 and ask_direct_on(user.id)
+    care = direct or not use_v2 or bool(focus_day) or "logs" in (allowed := permissions if permissions is not None else permissions_for(body.message))
     if not care and (child_focus.child_id or not child_focus.scoped):
         # Only the names of the children this pack is about: "Why is Rowan so cranky?" is no reason to send Juniper's day.
         about = child_focus.child_id if child_focus.scoped else body.child_id
@@ -1471,11 +1480,13 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
             request_id=str(body.request_id), user_id=user.id, job_id=None, route="/api/v1/baby/chat"
         ):
             if use_v2:
+                from app.domains.baby.ask_direct import EVERY_READ, answer_directly
                 from app.domains.baby.ask_tools import AskTools
                 from app.domains.baby.ask_v2 import (
                     RefRetry,
                     alongside_question_check,
                     answer_question,
+                    call_now_above,
                     check_reply,
                     urgent_reply,
                 )
@@ -1488,7 +1499,8 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                     # Search privacy uses the original scoped turns, even when model history has less room.
                     history=[text for item in reversed(safe_rows) if is_trusted_history_message(item)
                              and (text := (item.content or {}).get("message", "")) != body.message],
-                    child_names=pack_child_names, focus=child_focus, permissions=permissions, layout_names=names,
+                    child_names=pack_child_names, focus=child_focus, permissions=EVERY_READ if direct else permissions,
+                    layout_names=names, every_read=direct,
                 )
                 focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (
                     {"kind": "day", "date": focus_day} if focus_day else None
@@ -1500,35 +1512,51 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
                     tools.permissions.add("logs")
 
                 found = urgent and next(tier for tier in ANSWERED_TIERS if MESSAGES[tier] == urgent.message)
-
-                async def check():
-                    with ask_timing.phase("question_check"):
-                        reply = await urgent_reply(provider, body.message, calls=calls, found=found)
-                    if calls:  # "Call the doctor" can't wait on a slow answer.
-                        limit.reschedule(asyncio.get_running_loop().time() + CALL_FIRST_SECONDS)
-                    return reply
-
-                # Keep the correction limit if this request restarts on a new library snapshot.
-                ref_retry = ref_retry if ref_retry is not None else RefRetry()
-                async with asyncio.timeout(None) as limit:
-                    # The question check runs beside the first round, which uses nothing it got back until the check passes.
-                    published, draft = await alongside_question_check(check, lambda checked: answer_question(
-                        provider, tools=tools, message=body.message, history=history,
-                        now_local=now().astimezone(zone).isoformat(timespec="minutes"),
-                        context_pack=pack, focus=focus, checked=checked, rich=rich, ref_retry=ref_retry,
-                    ))
-                    if draft:
-                        with ask_timing.phase("answer_check"):
-                            published = await check_reply(provider, body.message, draft, calls=calls)
-                if not draft or published.get("fixed_tier"):
-                    emergency.append(published)
-                if draft:
-                    result = draft.result
+                if direct:
+                    # Signs that need a call: an answer says so itself, and one that can't come in time gives way to the app's words.
+                    async with asyncio.timeout(CALL_FIRST_SECONDS if urgent or calls else None):
+                        published = await answer_directly(
+                            provider, tools=tools, message=body.message, history=history, context_pack=pack, focus=focus,
+                            now_local=now().astimezone(zone).isoformat(timespec="minutes"), rich=rich,
+                        )
+                    # Said even if saving the answer now fails.
+                    if published["help"] == HARM:
+                        emergency.append({"message": MESSAGES[HARM], "help": HARM})
+                    elif published["help"]:
+                        calls.extend(tier for tier in (found, published["help"]) if tier)
+                    elif calls:  # An earlier try of this question found one, and then her library changed.
+                        published = call_now_above(published, set(calls))
+                    result = AnswerOutput(message=published["message"][:12_000])
                     context, displays = list(tools.citable.values()), tools.displays
-                    ask_timing.published_outcome(published, result)
                 else:
-                    ask_timing.refused("question_check")
-                    result, context, displays = AnswerOutput(message=published["message"]), [], {}
+                    async def check():
+                        with ask_timing.phase("question_check"):
+                            reply = await urgent_reply(provider, body.message, calls=calls, found=found)
+                        if calls:  # "Call the doctor" can't wait on a slow answer.
+                            limit.reschedule(asyncio.get_running_loop().time() + CALL_FIRST_SECONDS)
+                        return reply
+
+                    # Keep the correction limit if this request restarts on a new library snapshot.
+                    ref_retry = ref_retry if ref_retry is not None else RefRetry()
+                    async with asyncio.timeout(None) as limit:
+                        # The question check runs beside the first round, which uses nothing it got back until the check passes.
+                        published, draft = await alongside_question_check(check, lambda checked: answer_question(
+                            provider, tools=tools, message=body.message, history=history,
+                            now_local=now().astimezone(zone).isoformat(timespec="minutes"),
+                            context_pack=pack, focus=focus, checked=checked, rich=rich, ref_retry=ref_retry,
+                        ))
+                        if draft:
+                            with ask_timing.phase("answer_check"):
+                                published = await check_reply(provider, body.message, draft, calls=calls)
+                    if not draft or published.get("fixed_tier"):
+                        emergency.append(published)
+                    if draft:
+                        result = draft.result
+                        context, displays = list(tools.citable.values()), tools.displays
+                        ask_timing.published_outcome(published, result)
+                    else:
+                        ask_timing.refused("question_check")
+                        result, context, displays = AnswerOutput(message=published["message"]), [], {}
             else:
                 from app.domains.baby import ask_v2
 
@@ -1576,7 +1604,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
             # Every one was checked above; a long list is only cut for showing.
             for identifier in list(dict.fromkeys(result.citation_ids))[:MAX_CITATIONS]
         ]
-        proposal = offered_proposal(result.proposal) if use_v2 else legacy_proposal(result.proposal)
+        proposal = offered_proposal(result.proposal, as_written=direct) if use_v2 else legacy_proposal(result.proposal)
         payload = {
             "message": clean_assistant_message(result.message) if use_v2 else settled_links(result.message, ()),
             "citations": citations,
@@ -1585,8 +1613,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
         if published:
             message = clean_assistant_message(published["message"]) if use_v2 else settled_links(published["message"], ())
             payload.update(message=message, sources=published["sources"], help=published["help"])
-            if "rich_message" in published:
-                payload["rich_message"] = published["rich_message"]
+            payload.update({key: published[key] for key in ("rich_message", "markdown") if key in published})
         access = await access_for(db, user.id, client=client,
                                   space_id=personal_space_id if access.enabled else None,
                                   generation=generation, write=True)
@@ -1640,7 +1667,7 @@ async def _model_answer(body, user, db, generation, client, access, names, *, re
         await touch(answer, access.target)
         await touch(conversation, access.target)
         await db.commit()
-        return {"conversation_id": conversation_id, **payload}
+        return {"conversation_id": conversation_id, **public_answer_content(payload, rich=rich)}
     except Exception as failure:
         ask_timing.failed(failure)
         await db.rollback()

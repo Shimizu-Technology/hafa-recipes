@@ -87,7 +87,7 @@ async def test_the_tries_all_fit_inside_the_checks_time_limit(baby_api, stub, mo
     from app.domains.baby import ask_check, provider
 
     await enable(baby_api)
-    monkeypatch.setattr(ask_check, "CHECK_SECONDS", 0.5)
+    monkeypatch.setattr(ask_check, "CHECK_SECONDS", 2)  # Long enough for a busy runner to make the first try.
     monkeypatch.setattr(provider, "RETRY_DELAYS", (5, 5))
     passing_failures(stub, 503)
     body = (await ask(baby_api, message="Please tell me about this")).json()

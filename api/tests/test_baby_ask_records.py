@@ -107,7 +107,7 @@ async def test_shots_are_dated_on_the_parents_day_once_each_and_never_a_schedule
     result = await ask_records.shots(make_tools(), Rows(rows), "owner", child, None, None, cite_all)
     assert [(item["name"], item["date"]) for item in result["shots"]] == [("MMR", "2026-10-03"), ("Hep B", "2026-08-01")]
     assert result["status"] == LOGGED and result["all_shown"] is True and result["time_zone"] == "Pacific/Guam"
-    assert "never say a shot is due" in result["coverage"].lower()
+    assert "one not saved may still have been given" in result["coverage"]
     empty = await ask_records.shots(make_tools(), Rows([]), "owner", child, None, None, cite_all)
     assert empty["status"] == NONE_LOGGED and empty["shots"] == []
 
