@@ -245,6 +245,11 @@ def settled(kind, data):
     return model.model_validate(data).model_dump(mode="json")
 
 
+def held(kind, data, key):
+    """What an entry has for one field. An empty one is written as that field's own empty, so a save can always send it."""
+    return data[key] if key in data else DATA_MODELS[kind].model_fields[key].get_default(call_default_factory=True)
+
+
 def blank(value):
     return value is None or value is False or value in ("", [], "none")
 
@@ -395,7 +400,7 @@ async def prepared(form, tools, db, owner, place, names, leaving):
         ahead = entry["at"].astimezone(place.zone).date() > today if kind == "milestone" or form.kind == "shot" else entry["at"] > place.now + timedelta(minutes=1)
         if ahead:
             raise Problem("That time hasn't happened yet: check the day, and whether it's AM or PM")
-        length = entry["data"].get("duration_minutes") if kind == "feeding" and form.minutes is not None else None
+        length = entry["data"].get("duration_minutes") if kind == "feeding" and not entry.get("keeps_timer") else None
         if length and entry["at"] + timedelta(minutes=length) > place.now + timedelta(minutes=1):
             raise Problem("That feed would end after now: check when it started")
     if kind == "sleep" and entry["data"].get("end_at") and instant_of(entry["data"]["end_at"]) > place.now + timedelta(minutes=1):
@@ -426,11 +431,12 @@ async def prepared(form, tools, db, owner, place, names, leaving):
     made = {**change("edit" if was else "add", row, kind, entry), "lines": lines}
     if was:
         old = settled(kind, was["data"])
-        keys = [key for key in {**old, **entry["data"]} if old.get(key) != entry["data"].get(key)]
+        keys = [key for key in {**old, **entry["data"]} if held(kind, old, key) != held(kind, entry["data"], key)]
         moved = [key for key in ("title", "body", "child_id", "at") if was[key] != entry[key]]
         return {**made, "revision": row.revision,
-                "was": {**top(was, moved), "data": {key: old.get(key) for key in keys}},
-                "now": {**top(entry, moved), "data": {key: entry["data"].get(key) for key in keys}}}
+                "was": {**top(was, moved), "data": {key: held(kind, old, key) for key in keys}},
+                "now": {**top(entry, moved), "data": {key: held(kind, entry["data"], key) for key in keys}},
+                **({"keeps_timer": True} if entry.get("keeps_timer") else {})}
     twice = await similar(tools, db, owner, kind, entry, place, names, leaving)
     return {**made, "entry": {"body": entry["body"], "data": entry["data"]},
             **({"just_me": form.just_me} if getattr(form, "just_me", None) is not None else {}), **({"similar": twice} if twice else {})}
@@ -489,4 +495,3 @@ async def prepare(tools, db, owner, arguments):
     return {"status": "ready_for_the_parent_to_save", "next": NOT_SAVED, "changes": [
         {"action": item["action"], "kind": item["kind"], "lines": item["lines"],
          **{key: item[key] for key in ("similar", "every_date") if key in item}} for item in made]}
-

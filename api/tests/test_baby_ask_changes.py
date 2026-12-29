@@ -1,7 +1,7 @@
 """What Ask prepares to save: the save routes take every bit of it, every change is on the card, and nothing is written here."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -12,8 +12,8 @@ from app.domains.baby.ask_changes import SHOWN, prepare
 from app.domains.baby.models import BabyRecord
 from app.domains.baby.schemas import DATA_MODELS
 from tests.test_baby_ask_change_forms import form
+from tests.test_baby_ask_tools import HEADERS as TOOLS_HEADERS
 from tests.test_baby_ask_tools import (  # noqa: F401
-    HEADERS,
     OTHER,
     add,
     add_child,
@@ -26,6 +26,7 @@ from tests.test_baby_spit_up import migrated, needs_database
 
 pytestmark = [needs_database, migrated]
 
+HEADERS = {**TOOLS_HEADERS, "X-Baby-Feed-Pause": "1"}  # As the app sends, so a paused feed is read whole.
 NOW = datetime(2026, 11, 4, 10, 0, tzinfo=UTC)  # 8 PM in Guam.
 EVENT = {"timezone": "Pacific/Guam", "all_day": False}
 
@@ -74,9 +75,14 @@ async def save(baby_api, change):  # noqa: F811
         return await baby_api.client.post(path, headers=HEADERS, json={
             "id": change["record_id"], **{key: change[key] for key in ("kind", "title", "child_id", "occurred_at")}, **change["entry"]})
     row, now = await stored(baby_api, change["record_id"]), change["now"]
-    data = {key: value for key, value in {**row["data"], **now["data"]}.items() if value is not None}
+    data, start = {**row["data"], **now["data"]}, now.get("occurred_at") or row["occurred_at"]
+    ended = {}
+    if row["kind"] == "feeding" and data["method"] == "breast" and row["data"].get("end_at") and not (change.get("keeps_timer") and row["data"].get("actions")):
+        ended = {"occurred_at": start, "feed_end_at": (datetime.fromisoformat(start) + timedelta(minutes=data["duration_minutes"])).isoformat()}
+    for key in ("actions", "state", "end_at") if row["kind"] == "feeding" else ():
+        data.pop(key, None)  # As `api.save` leaves them out of an edit.
     return await baby_api.client.patch(f"{path}/{change['record_id']}", headers=HEADERS, json={
-        "revision": change["revision"], **{key: value for key, value in now.items() if key != "data"}, "data": data})
+        "revision": change["revision"], **{key: value for key, value in now.items() if key != "data"}, "data": data, **ended})
 
 
 def lines(change):
@@ -162,6 +168,9 @@ async def test_everything_it_can_add_is_shown_and_saves(baby_api, asked, shown):
 
 
 DAY = "2026-11-04T08:00:00+10:00"
+TIMED = {"method": "breast", "side": "left", "actions": [  # Twenty minutes on the timer, five of them paused.
+    {"id": str(uuid4()), "action": "start", "at": DAY, "side": "left"}, {"id": str(uuid4()), "action": "pause", "at": "2026-11-04T08:10:00+10:00"},
+    {"id": str(uuid4()), "action": "resume", "at": "2026-11-04T08:15:00+10:00"}, {"id": str(uuid4()), "action": "finish", "at": "2026-11-04T08:20:00+10:00"}]}
 CHANGED = [
     ({"kind": "feeding", "title": "Feeding", "data": {"method": "bottle", "amount": 40, "unit": "ml", "contents": "formula", "duration_minutes": 9}},
      form("feed", amount=60), {"Amount": ("40 mL", "60 mL")}),
@@ -173,6 +182,15 @@ CHANGED = [
     ({"kind": "sleep", "title": "Sleep", "data": {}}, form("sleep", end="2026-11-04T09:15:00+10:00"), {"Woke": ("Still asleep", "Wed, Nov 4 at 9:15 AM")}),
     ({"kind": "medicine", "title": "Tylenol", "data": {"name": "Tylenol", "dose": "2 mL"}}, form("medicine", dose="1.25 mL", at="2026-11-04T08:30:00+10:00"),
      {"When": ("Wed, Nov 4 at 8:00 AM", "Wed, Nov 4 at 8:30 AM"), "Dose": ("2 mL", "1.25 mL")}),
+    ({"kind": "feeding", "title": "Feeding", "data": TIMED}, form("feed", at="2026-11-04T07:50:00+10:00"),
+     {"When": ("Wed, Nov 4 at 8:00 AM", "Wed, Nov 4 at 7:50 AM"), "How long": ("15 min", "25 min")}),
+    ({"kind": "feeding", "title": "Feeding", "data": TIMED}, form("feed", at="2026-11-04T09:00:00+10:00", minutes=15),
+     {"When": ("Wed, Nov 4 at 8:00 AM", "Wed, Nov 4 at 9:00 AM")}),
+    ({"kind": "feeding", "title": "Feeding", "data": TIMED}, form("feed", side="both"), {"Side": ("Left", "Both")}),
+    ({"kind": "feeding", "title": "Feeding", "body": "", "data": TIMED}, form("feed", minutes=30, note="Sleepy"),
+     {"How long": ("15 min", "30 min"), "Note": (None, "Sleepy")}),
+    ({"kind": "spit_up", "title": "Spit-up", "data": {"type": "vomit", "size": "most", "bile": True}}, form("spit_up", bile=False, size="half"),
+     {"How much": ("Most of the feed", "About half the feed"), "Green or yellow": ("Yes", None)}),
     ({"kind": "journal", "title": "Notes", "body": "Old"}, form("journal", clear=["note"]), {"Note": ("Old", None)}),
     ({"kind": "event", "title": "Checkup", "body": "", "data": {**EVENT, "category": "appointment", "end": "2026-11-04T08:30:00+10:00",
                                                                 "reminder_minutes": [60]}},
@@ -210,8 +228,9 @@ async def test_a_change_shows_before_and_after_saves_and_undoes(baby_api, saved,
     assert undone.status_code == 200, undone.text
     again = undone.json()
 
-    def kept(row):
-        return {key: value for key, value in row["data"].items() if value not in (None, [], False) and key != "medical_visit"}
+    def kept(row):  # A length set by hand replaces a feed's timer for good, so Undo brings back its time, side and length.
+        return {key: value for key, value in row["data"].items() if value not in (None, [], False) and key not in {
+            "medical_visit", "actions", "state", "end_at"}}
 
     assert (again["title"], again["body"], again["occurred_at"], again["child_id"]) == tuple(
         before[key] for key in ("title", "body", "occurred_at", "child_id")) and kept(again) == kept(before)
@@ -252,6 +271,14 @@ async def test_only_what_it_read_and_still_stands_and_is_theirs(baby_api):  # no
     assert "is a diaper" in await refused(baby_api, tools, form("sleep", entry_id=mine))
     await baby_api.client.patch(f"/api/v1/baby/records/{mine}", headers=HEADERS, json={"revision": 1, "body": "Changed"})
     assert "just changed" in await refused(baby_api, tools, form("diaper", type="dirty", entry_id=mine))
+
+
+async def test_a_timed_feed_is_not_moved_past_its_own_end(baby_api):  # noqa: F811
+    child = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    identifier = await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at=DAY, data=TIMED)
+    tools = make_tools()
+    await read(baby_api, tools, identifier)
+    assert "ended at 8:20 AM" in await refused(baby_api, tools, form("feed", at="2026-11-04T09:00:00+10:00", entry_id=identifier))
 
 
 async def test_what_only_the_app_changes(baby_api):  # noqa: F811
