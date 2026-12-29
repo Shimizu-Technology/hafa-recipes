@@ -17,6 +17,9 @@ from app.request_limits import PastedTextBodyLimitMiddleware
 from tests.test_workouts_data_integration import DATABASE_URL, data_api, settings  # noqa: F401
 from tests.test_workouts_export_snapshots import snapshots  # noqa: F401
 
+# Long enough to open a database connection on a busy runner, and far short of the 30 seconds a held response keeps its slot.
+PROMPTLY = 10
+
 pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
 
 
@@ -118,7 +121,7 @@ async def test_composed_middleware_retains_slot_until_outer_send_and_recovers(
         for _ in range(5):
             await asyncio.sleep(0)
         assert not await available(api), (first_messages, calls)
-        await asyncio.wait_for(second(composed_scope(), receive, record), 1)
+        await asyncio.wait_for(second(composed_scope(), receive, record), PROMPTLY)
         assert denied_messages[0]["status"] == 429
         assert calls == ["private handler"]
         headers = dict(denied_messages[0]["headers"])
@@ -181,7 +184,7 @@ async def test_cross_replica_one_response_through_blocked_final_send(snapshots, 
     pending = asyncio.create_task(first.handle(scope(), receive, blocked_send))
     await asyncio.wait_for(entered.wait(), 5)
     assert not await available(api)
-    await asyncio.wait_for(second.handle(scope(), receive, record), 1)
+    await asyncio.wait_for(second.handle(scope(), receive, record), PROMPTLY)
     assert second_messages[0]["status"] == 429
     assert second_messages[1]["body"] == b'{"detail":"export_snapshot_busy"}'
     assert dict(second_messages[0]["headers"])[b"retry-after"] == b"2"
@@ -202,7 +205,7 @@ async def test_cross_replica_one_response_through_blocked_final_send(snapshots, 
                 extracted={"title": "Recipe fixture"},
             )
         )
-    recipe_count = await asyncio.wait_for(api.client.get("/api/recipes/count"), 1)
+    recipe_count = await asyncio.wait_for(api.client.get("/api/recipes/count"), PROMPTLY)
     assert recipe_count.status_code == 200
     assert recipe_count.json() == {"count": 1}
     resume.set()
