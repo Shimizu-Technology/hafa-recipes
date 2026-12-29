@@ -68,10 +68,20 @@ it("never says Saved for one that was refused, and sends her to Sync for it", as
   expect(scope.pushed).toEqual(["/sync"]);
   state = { ...state, outbox: [], settled: { c1: { discarded: true } } } as never; // Discarded there.
   await show([change({})]);
-  expect(words()).toContain("Not there now");
+  expect([words()[0], words().filter((one) => one === "Not saved").length, buttons()]).toEqual(["Not saved", 2, []]);
   state = { ...state, settled: {} }; // An old one that has only left this phone's copy can still be opened.
   await show([change({})]);
   expect([words().includes("Not there now"), buttons()]).toEqual([false, ["Open"]]);
+});
+it("never says Deleted for an entry she kept in Sync", async () => {
+  await show([gone]);
+  await press("Delete");
+  state = { ...state, outbox: state.outbox.map((m) => ({ ...m, conflict: true, hold_until: undefined })) as never };
+  await show([gone]);
+  expect([words()[0], words().some((one) => one.startsWith("Deleted"))]).toEqual(["This needs a look", false]);
+  state = { ...state, outbox: [], settled: { c3: { discarded: true } } } as never;
+  await show([gone]);
+  expect([words()[0], words().includes("Not deleted: this entry is still here."), words().some((one) => one.startsWith("Deleted"))]).toEqual(["Not saved", true, false]);
 });
 it("saves none of a card while one of it has moved on, until she takes that one off", async () => {
   state = { ...state, records: [{ ...wet, revision: 3 }] };

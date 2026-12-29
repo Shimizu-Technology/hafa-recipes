@@ -1209,7 +1209,7 @@ export default function Edit() {
             && canChangeToday(s.bootstrap, s.bootstrap?.children.find((one) => one.id === child))
             ? !sharesToday(s.bootstrap, child, prepared.space_id) ? "mine" : roomOnToday(s, child) ? "on" : "full" : undefined;
           if (today === "on" && child) todayRoom = roomOnToday(s, child);
-          return queueRemovedUploads(s, { ...(importMutation ? addMutation(kept, importMutation) : kept), drafts, ...savedInEditor(s, slotRef.current),
+          return queueRemovedUploads(s, { ...(importMutation ? addMutation(kept, importMutation) : kept), drafts, ...savedInEditor(s, slotRef.current, targetMutation.id),
             ...(today === "on" ? { todayPending: [...(s.todayPending ?? []).filter((one) => one.record !== d.id), ...parts.map(part => ({ record: part.id, child: child!, ...(parts.length > 1 ? { batch: d.id } : {}) }))] } : {}) });
         });
       } catch (failure) {

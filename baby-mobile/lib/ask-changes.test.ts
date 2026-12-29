@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { addedDraft, alike, callFor, cantUndo, changeStatus, changedSince, editorDraft, editSlot, leftInEditor, removeAskChange, saveAskChanges, savedInEditor, undoAskChanges, undoFor, undoableChanges, whoSees } from "./ask-changes";
+import { addedDraft, alike, callFor, cantUndo, changeStatus, changedSince, editorDraft, editSlot, fellThrough, leftInEditor, removeAskChange, saveAskChanges, savedInEditor, stuckChange, undoAskChanges, undoFor, undoableChanges, whoSees } from "./ask-changes";
 import { emptyState, type AskChange, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
@@ -111,6 +111,21 @@ describe("saving", () => {
       expect(saves(b).at(-1)).toMatchObject({ space_id: space, record: { child_id: child } });
     }
     expect(whoSees(account().state, list("d"), "kami")).toBeNull();
+  });
+  it("stays hers whatever her part in the family, and isn't saved if who sees it changed as it was read", async () => {
+    const b = account(true), hers = change({ kind: "event", title: "Dentist", just_me: true, entry: { body: "", data: { timezone: "UTC", all_day: false } as never } }), ours = { ...hers, just_me: undefined },
+      as = (part: object) => { const boot = b.state.bootstrap!; b.state = { ...b.state, bootstrap: { ...boot, ...part } } as never; };
+    const spaces = b.state.bootstrap!.spaces!.map((space) => space.kind === "family" ? { ...space, role: "caregiver" } : space);
+    expect(addedDraft({ ...b.state, bootstrap: { ...b.state.bootstrap!, spaces } as never }, hers, "kami")).toMatchObject({ space_id: "own" });
+    as({ profile: { ...b.state.bootstrap!.profile, new_entries_shared: false } });
+    b.api.record.mockImplementation(async () => { as({ profile: { ...b.state.bootstrap!.profile, new_entries_shared: true } }); return row({ space_id: "home", data: { method: "bottle", amount: 40, unit: "ml" } }); });
+    await expect(saveAskChanges(b, [ours, more], 8500, NOW)).rejects.toThrow("Who would see this changed");
+    expect(b.state.outbox).toEqual([]);
+  });
+  it("says a weight can't stay on a visit kept somewhere else", () => {
+    const b = account(true), weighed = change({ kind: "growth", title: "Growth", entry: { body: "", data: { weight: 3.2, weight_unit: "kg", event_id: "v" } as never } });
+    b.state = { ...b.state, records: [row({ id: "v", kind: "event", space_id: "own" })] };
+    expect(whoSees(b.state, weighed, "kami")).toMatchObject({ seen: null, offVisit: true });
   });
   it("finds out where a visit is before it puts a question on it, in a family", async () => {
     const b = account(true), asks = (just_me?: boolean) => change({ kind: "question", title: "Sleep?", just_me, entry: { body: "Sleep?", data: { event_id: "far" } as never } });
@@ -250,10 +265,17 @@ it("shows the same call lines as the app's own forms", async () => {
 });
 
 describe("one opened with Edit", () => {
+  it("is hers once saved there: the card doesn't undo it, and follows that save, not a later one", () => {
+    const { state } = account(), made = row({ id: "n1", revision: 1, occurred_at: at("08:40"), data: { ...bottle.entry!.data, attachment_ids: ["p"] } }),
+      mine = { ...state, records: [made], ...savedInEditor(state, editSlot(bottle), "m1", NOW) }, refused = (id: string) => ({ ...mine, outbox: [{ id, generation: 3, type: "save", record: made, files: [], error: "No" }] }) as unknown as DeviceState;
+    expect(undoableChanges(mine, [bottle], NOW.getTime())).toBe(false);
+    expect([stuckChange(refused("m1"), bottle), stuckChange(refused("later"), bottle)]).toEqual([true, false]);
+    expect([fellThrough(mine, bottle, made), fellThrough({ ...mine, settled: { m1: { discarded: true } } }, bottle)]).toEqual([false, true]);
+  });
   it("is never offered again once it's saved there, even after it's deleted", () => {
     const { state } = account();
-    expect(savedInEditor(state, "new:feeding", NOW)).toEqual({});
-    expect(changeStatus({ ...state, ...savedInEditor(state, editSlot(bottle), NOW) }, bottle)).toBe("saved");
+    expect(savedInEditor(state, "new:feeding", "m1", NOW)).toEqual({});
+    expect(changeStatus({ ...state, ...savedInEditor(state, editSlot(bottle), "m1", NOW) }, bottle)).toBe("saved");
   });
   const ask = change({ kind: "question", title: "Is her rash normal?", entry: { body: "Is her rash normal?\nOn her cheeks", data: { attachment_ids: [] } as never } });
   it("opens a question by its words alone, on the visit the card has, which is none", () => {

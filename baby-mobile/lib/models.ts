@@ -645,8 +645,8 @@ export interface AskChange {
   /** A delete that takes every date of a repeating event. */
   every_date?: boolean;
 }
-/** What she did with a prepared change on this phone. `saved` can still be undone for a while. */
-export interface AskChangeKept { state: "saved" | "undone" | "removed"; at: string }
+/** What she did with a prepared change on this phone. `saved` can still be undone for a while. `mutation` is the save Edit queued for it, with her own changes. */
+export interface AskChangeKept { state: "saved" | "undone" | "removed"; at: string; mutation?: string }
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
