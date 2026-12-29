@@ -17,7 +17,7 @@ from app.request_limits import PastedTextBodyLimitMiddleware
 from tests.test_workouts_data_integration import DATABASE_URL, data_api, settings  # noqa: F401
 from tests.test_workouts_export_snapshots import snapshots  # noqa: F401
 
-# Long enough to open a database connection on a busy runner. A held response keeps its slot for 30 seconds.
+# Room for a busy runner. A held response keeps its slot for 30 seconds, or 5 in the deadline case.
 PROMPTLY = 10
 
 pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
@@ -133,8 +133,11 @@ async def test_composed_middleware_retains_slot_until_outer_send_and_recovers(
             with pytest.raises(asyncio.CancelledError):
                 await pending
         elif ending == "deadline":
+            # Its own deadline has to end it: `wait_for` would cancel it and raise the same error.
+            done, _ = await asyncio.wait({pending}, timeout=PROMPTLY)
+            assert pending in done
             with pytest.raises(TimeoutError):
-                await asyncio.wait_for(pending, PROMPTLY)
+                await pending
         else:
             release.set()
             if ending == "error":
@@ -256,7 +259,7 @@ async def test_errored_asgi_send_releases_guard(snapshots, monkeypatch):  # noqa
 
 async def test_backpressure_deadline_releases_without_second_error_body(snapshots, monkeypatch):  # noqa: F811
     api = snapshots
-    monkeypatch.setattr(gate, "RESPONSE_SECONDS", 0.05)
+    monkeypatch.setattr(gate, "RESPONSE_SECONDS", 0.5)
 
     async def app(current_scope, current_receive, current_send):
         await JSONResponse({"private": "fixture"})(current_scope, current_receive, current_send)
