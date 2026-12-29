@@ -3,14 +3,16 @@
 import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import func, select
 
 from app.domains.baby import ask_changes
 from app.domains.baby.ask_changes import SHOWN, prepare
-from app.domains.baby.models import BabyRecord
+from app.domains.baby.models import BabyRecord, BabySpaceMember
 from app.domains.baby.schemas import DATA_MODELS
+from tests import test_baby_family_records as records
 from tests.test_baby_ask_change_forms import form
 from tests.test_baby_ask_tools import HEADERS as TOOLS_HEADERS
 from tests.test_baby_ask_tools import (  # noqa: F401
@@ -18,6 +20,8 @@ from tests.test_baby_ask_tools import (  # noqa: F401
     add,
     add_child,
     baby_api,
+    family,
+    family_setup,
     make_tools,
     run,
     with_this_persons_space,
@@ -76,8 +80,12 @@ async def save(baby_api, change):  # noqa: F811
             "id": change["record_id"], **{key: change[key] for key in ("kind", "title", "child_id", "occurred_at")}, **change["entry"]})
     row, now = await stored(baby_api, change["record_id"]), change["now"]
     data, start = {**row["data"], **now["data"]}, now.get("occurred_at") or row["occurred_at"]
-    ended = {}
-    if row["kind"] == "feeding" and data["method"] == "breast" and row["data"].get("end_at") and not (change.get("keeps_timer") and row["data"].get("actions")):
+    ended, retimed = {}, now.get("occurred_at") or "duration_minutes" in now["data"]
+    timed = row["kind"] == "feeding" and row["data"].get("actions") and data.get("side") == row["data"]["side"]
+    if timed and (change.get("keeps_timer") or not retimed):  # As `feedEdit` does: what follows from the taps isn't sent.
+        data = {key: value for key, value in data.items() if key not in ("side", "duration_minutes")}
+    elif row["kind"] == "feeding" and data["method"] == "breast" and row["data"].get("end_at") and retimed and not (
+            change.get("keeps_timer") and row["data"].get("actions")):
         ended = {"occurred_at": start, "feed_end_at": (datetime.fromisoformat(start) + timedelta(minutes=data["duration_minutes"])).isoformat()}
     for key in ("actions", "state", "end_at") if row["kind"] == "feeding" else ():
         data.pop(key, None)  # As `api.save` leaves them out of an edit.
@@ -99,7 +107,7 @@ async def test_every_field_an_entry_keeps_is_on_a_line_or_left_alone():
     untouched = {
         "feeding": {"state", "actions", "end_at", "attachment_ids"}, "diaper": {"source", "attachment_ids"}, "spit_up": {"attachment_ids"},
         "pumping": {"end_at"}, "growth": {"visit_time_edited"}, "milestone": {"milestone_id", "attachment_ids", "caregivers"},
-        "custom": {"visit_time_edited", "own_event_id"}, "journal": journal, "question": journal - {"event_id"},
+        "custom": {"visit_time_edited", "own_event_id"}, "journal": journal - {"event_id"}, "question": journal - {"event_id"},
         "event": {"just_me", "medical_visit", "completed_test", "birth_record", "provider_default_at", "provider_default", "paste_origin",
                   "clinician_age", "due_date_snapshot", "from_visit", "attachment_ids", "timezone"},
     }
@@ -284,6 +292,55 @@ async def test_a_timed_feed_is_not_moved_past_its_own_end(baby_api):  # noqa: F8
     assert "ended at 8:20 AM" in await refused(baby_api, tools, form("feed", at="2026-11-04T09:00:00+10:00", entry_id=identifier))
 
 
+@pytest.mark.parametrize(("asked", "shown"), [
+    (form("feed", at="2026-11-04T07:50:00+10:00"), {"When", "How long"}),
+    (form("feed", minutes=15, note="Sleepy"), {"Note"}),  # The length read back with a note is no correction.
+])
+async def test_a_timed_feed_keeps_its_taps_and_its_end(baby_api, asked, shown):  # noqa: F811
+    child = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    identifier = await add(baby_api, HEADERS, kind="feeding", title="Feeding", body="", child_id=child, occurred_at=DAY, data=TIMED)
+    before, tools = (await stored(baby_api, identifier))["data"], make_tools()
+    await read(baby_api, tools, identifier)
+    [change] = await ready(baby_api, tools, {**asked, "entry_id": identifier})
+    assert set(lines(change)) == shown
+    saved = (await save(baby_api, change)).json()
+    assert len(saved["data"]["actions"]) == 4 and saved["data"]["end_at"] == before["end_at"]
+    assert saved["data"]["duration_minutes"] == (25 if asked["at"] else 15)
+    undone = (await save(baby_api, {**change, "revision": saved["revision"], "now": change["was"]})).json()
+    taps = [[(tap["id"], tap["action"], datetime.fromisoformat(tap["at"])) for tap in data.pop("actions")] for data in (undone["data"], before)]
+    assert taps[0] == taps[1] and undone["data"] == before
+
+
+async def test_in_a_family_each_entry_can_be_saved_where_the_phone_puts_it(baby_api, family):  # noqa: F811
+    mine, _ = await family_setup(baby_api)
+    ours, own = {**HEADERS, **records.headers(family)}, {**HEADERS, **records.headers(mine, "owner", 1)}
+    child = await add_child(baby_api, ours, name="Juniper", birth_date="2026-10-20")
+    visit = await add(baby_api, ours, kind="event", title="Checkup", body="", child_id=child, occurred_at=DAY, data={**EVENT, "category": "appointment"})
+    tools = make_tools(personal=mine, family_on=True)
+    await read(baby_api, tools, visit)
+
+    async def post(change, headers, **over):
+        return await baby_api.client.post("/api/v1/baby/records", headers=headers, json={
+            "id": change["record_id"], **{key: change[key] for key in ("kind", "title", "child_id", "occurred_at")}, **change["entry"], **over})
+
+    diaper, question, private = await ready(baby_api, tools, form("diaper", type="wet"), form("question", title="Is it normal?", visit_id=visit),
+                                            form("journal", title="A hard night", just_me=True))
+    for change, headers in ((diaper, ours), (question, ours), (private, own)):
+        saved = await post(change, headers)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["space_id"] == str(mine if change is private else family)
+    assert private["just_me"] is True and "just_me" not in diaper
+    # Only a journal entry of hers can name the family's baby, so the phone leaves the baby off the rest, and says so.
+    [alone] = await ready(baby_api, tools, form("question", title="For me", just_me=True))
+    assert (await post(alone, own, child_id=None)).json()["space_id"] == str(mine)
+    assert "can't be on a visit the family shares" in await refused(baby_api, tools, form("question", title="For me", just_me=True, visit_id=visit))
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "owner"))).role = "caregiver"
+        await db.commit()
+    for asked in (form("diaper", type="wet", child_id=child), form("event", location="Clinic", entry_id=visit), {"kind": "delete", "entry_id": visit}):
+        assert (await ask_for(baby_api, tools, asked))["error"] == "not_ready"
+
+
 async def test_what_only_the_app_changes(baby_api):  # noqa: F811
     child = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
     running = {"method": "breast", "side": "left", "state": "running",
@@ -384,10 +441,14 @@ async def test_moved_to_another_child_it_leaves_its_links_and_says_so(baby_api):
     tools = make_tools()
     for identifier in (first, rest, weighed):
         await read(baby_api, tools, identifier)
+    noted = await add(baby_api, HEADERS, kind="journal", title="Asked about sleep", child_id=juniper, occurred_at=DAY, data={"event_id": visit})
+    await read(baby_api, tools, noted)
+    [note] = await ready(baby_api, tools, form("journal", child_id=hana, entry_id=noted))
+    assert moved(note) == {"For": ("Juniper", "Hana"), "Visit": ("A visit", None)}
     leftover, growth = await ready(baby_api, tools, form("feed", child_id=hana, entry_id=rest), form("growth", child_id=hana, entry_id=weighed))
     assert moved(leftover) == {"For": ("Juniper", "Hana"), "Leftover": ("From an earlier bottle", None)} and leftover["was"]["data"] == {"from_bottle": first}
     assert moved(growth) == {"For": ("Juniper", "Hana"), "Visit": ("A visit", None)}
-    for change in (leftover, growth):
+    for change in (leftover, growth, note):
         saved = await save(baby_api, change)
         assert saved.status_code == 200, saved.text
     assert "linked to itself" in await refused(baby_api, make_tools_with(tools, first), form("feed", leftover_of=first, entry_id=first))
@@ -408,7 +469,8 @@ async def test_what_one_card_holds_has_to_fit_together(baby_api):  # noqa: F811
     ended, _ = await ready(baby_api, tools, form("sleep", entry_id=asleep, end="2026-11-04T09:00:00+10:00"), form("sleep"))
     assert ended["action"] == "edit"
     assert "already running" in await refused(baby_api, tools, {"kind": "delete", "entry_id": asleep}, form("sleep"), form("sleep"))
-    assert "one form" in str(await ask_for(baby_api, tools, form("sleep", entry_id=asleep, note="x"), {"kind": "delete", "entry_id": asleep.upper()}))
+    for again in (asleep.upper(), asleep.replace("-", "")):
+        assert "one form" in str(await ask_for(baby_api, tools, form("sleep", entry_id=asleep, note="x"), {"kind": "delete", "entry_id": again}))
     spit = form("spit_up", type="spit_up", size="small", after_feed=(fed := await add(
         baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at=DAY, data={"method": "bottle"})))
     await read(baby_api, tools, fed)
@@ -423,6 +485,20 @@ async def test_a_new_feed_never_ends_the_one_on_the_timer(baby_api):  # noqa: F8
     tools = make_tools()
     assert "since 7:30 PM" in await refused(baby_api, tools, form("feed", method="breast", side="right", minutes=5, at="2026-11-04T19:40:00+10:00"))
     await ready(baby_api, tools, form("feed", method="breast", side="right", minutes=5, at="2026-11-04T18:00:00+10:00"))
+    bottle = await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at="2026-11-04T19:40:00+10:00", data={"method": "bottle"})
+    nursed = await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at=DAY, data={"method": "breast", "side": "left"})
+    for identifier, asked in ((bottle, form("feed", method="breast", side="left")), (nursed, form("feed", at="2026-11-04T19:45:00+10:00"))):
+        await read(baby_api, tools, identifier)
+        assert "since 7:30 PM" in await refused(baby_api, tools, {**asked, "entry_id": identifier})
+    await ready(baby_api, tools, form("feed", side="right", entry_id=nursed))
+
+
+async def test_a_card_too_long_to_keep_is_not_made_and_the_model_gets_a_short_one(baby_api):  # noqa: F811
+    await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    tools, long = make_tools(), "Slept well. " * 1_500
+    result = await ask_for(baby_api, tools, form("journal", title="Night", note=long))
+    assert len(json.dumps(result)) < 1_500 and lines(tools.changes[0])["Note"] == long.strip()
+    assert "too much for one card" in await refused(baby_api, tools, *[form("journal", title=f"Night {index}", note=long) for index in range(8)])
 
 
 async def test_an_entry_from_before_todays_rules_is_left_to_the_app(baby_api):  # noqa: F811
@@ -455,3 +531,19 @@ async def test_a_visit_in_another_time_zone_reads_on_the_parents_clock(baby_api)
     [mine] = await ready(baby_api, tools, form("event", title="My checkup", at="2026-11-06", all_day=True, for_me=True, reminder_minutes=[0, 1440]))
     assert lines(mine) == {"Title": "My checkup", "When": "Fri, Nov 6", "All day": "Yes", "Type": "Appointment", "Visit for": "You",
                            "Reminder": "That morning, The day before"}
+
+
+@pytest.mark.parametrize(("whole", "zone", "only_on", "asked", "said"), [
+    (False, "Pacific/Guam", "2026-11-11T08:00:00+10:00", {"at": "2026-11-12", "all_day": True}, "Tue, Nov 10 at 2:00 PM: moved to Thu, Nov 12"),
+    (True, "America/Los_Angeles", "2026-11-11T00:00:00-08:00", {"at": "2026-11-12T10:00:00+10:00", "all_day": False}, "Wed, Nov 11: moved to Thu, Nov 12 at 10:00 AM"),
+])
+async def test_one_date_made_all_day_or_timed_is_said_on_the_right_clock(baby_api, whole, zone, only_on, asked, said):  # noqa: F811
+    start = "2026-11-04T00:00:00-08:00" if whole else DAY
+    identifier = await add(baby_api, HEADERS, kind="event", title="Class", body="", occurred_at=start,
+                           data={"timezone": zone, "all_day": whole, "recurrence": {"frequency": "weekly", "interval": 1}})
+    tools = make_tools()
+    if not whole:
+        tools.zone = ZoneInfo("America/Los_Angeles")
+    await read(baby_api, tools, identifier)
+    [change] = await ready(baby_api, tools, form("event", only_on=only_on, entry_id=identifier, **asked))
+    assert moved(change) == {"Single dates": (None, said)}
