@@ -417,3 +417,14 @@ Expo Updates resolved the same managed runtime fingerprints before and after
 the bump under identical local preview settings. The fix can ship over the air
 to binaries that match the update's runtime version. Shipping this dependency
 change does not by itself require a new store build.
+
+### Axios and node-forge security update (2026-12-29)
+
+npm began flagging Axios 1.21.0 (`axios:1254618`, moderate: a slash-only `baseURL` could send a request to another host) and node-forge 1.4.4 (seven certificate and host-name advisories, two of them high: `1254820`, `1254871`, `1254902`, `1254936` to `1254939`).
+
+Axios moves to 1.22.0, the first patched release. The app's `baseURL` is always the full API address and never only a slash, so the flaw was not reachable. Of the other changes in 1.22.0, the missing-URL check does not apply when `baseURL` is set, and Axios now carries its own proxy helper instead of `proxy-from-env`. node-forge moves to 1.5.0, the version already reviewed for Baby and Workouts. Only Expo's build tools and `expo-updates`' signing helper use it. No other package changes, and no exception is added.
+
+Reviewed mobile lock SHA-256: `1dfd6f05f65c798d2edfb7d8293760d43ed08de21f98f7b139847db17464c0e7`.
+Fresh audit: 23 inherited findings, 15 reviewed upstream advisories, 0 critical, 0 unexpected. npm verified the registry signature of every installed package.
+
+Production-mode iOS and Android exports contain `lib/api.ts` and Axios's `dist/esm/axios.js`, and no node-forge. Source-map SHA-256 values are `df3696c3ff6d869785b64491df3a8d1f14fbe6f218509311f0d5b0e41ff2e74f` (iOS) and `37d3cef1e4941fd1921ef84ad52852ed8356246e4785170557b91ecf2f9dc1c8` (Android). Expo's runtime fingerprints are the same before and after under identical local settings, so the Axios fix can ship over the air to matching builds.
