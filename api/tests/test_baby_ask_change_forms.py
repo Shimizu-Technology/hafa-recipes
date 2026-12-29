@@ -49,6 +49,7 @@ def test_the_schema_is_strict_and_every_form_is_offered():
             if "properties" in node:
                 assert node["additionalProperties"] is False and node["required"] == list(node["properties"])
             assert not {"$ref", "default", "maxLength", "oneOf", "const", "discriminator"} & node.keys()
+            assert "items" not in node or node["type"] == "array"  # A nullable list is two options, never one type of both.
             for value in node.values():
                 check(value)
         elif isinstance(node, list):
@@ -101,7 +102,16 @@ def test_a_timers_own_minutes_are_not_changed_by_being_read_back_rounded():
     (form("custom", title="Shot"), "its own kind"),
     (form("checklist", title="Vitamin D", remind_at="2026-11-04T09:00:00"), "has passed"),
     (form("checklist", title="Vitamin D", remind_repeat="daily"), "when the reminder starts"),
+    (form("checklist", title="Bag", at="2026-11-04T09:00:00"), "remind_at"),
     (form("event", title="Class", at="2026-11-06T10:00:00", cancel=True), "repeating"),
+    (form("event", title="Visit", at="2026-11-06T10:00:00", doctor="  "), "use clear"),
+    (form("pumping", amount=3, unit="oz", minutes=0), "1 to 1440"),
+    (form("growth", pounds=7, ounces=-4), "less than nothing"),
+    (form("parent_log", what="blood_pressure", text="12\u00b2/80"), "two numbers"),
+    (form("sleep", end=""), "usable local"),
+    (form("sleep", at="2026-11-04T19:00:00", end="2026-11-04T19:00:00"), "before it starts"),
+    (form("diaper", type="dirty", texture="soft", texture_note="Stringy"), "Only texture other"),
+    (form("feed", method="bottle", contents="formula", made_amount=3), "ml or oz"),
 ])
 def test_a_form_that_does_not_fit_says_why(asked, said):
     with pytest.raises(Problem, match=said):
@@ -117,3 +127,69 @@ def test_a_whole_day_and_a_time_each_drop_an_end_that_was_the_others():
     timed = {"timezone": "Pacific/Guam", "all_day": False, "end": "2026-11-06T01:00:00Z"}
     entry = filled(form("event", all_day=True), data=timed, at=datetime(2026, 11, 6, 0, 0, tzinfo=UTC))
     assert entry["data"] == {"timezone": "Pacific/Guam", "all_day": True} and entry["at"] == datetime(2026, 11, 5, 14, 0, tzinfo=UTC)
+
+
+LA = {"timezone": "America/Los_Angeles", "all_day": True}
+
+
+@pytest.mark.parametrize(("end", "last_midnight"), [
+    ("2026-11-23", "2026-11-24T08:00:00Z"), ("2026-11-23T12:00:00+10:00", "2026-11-24T08:00:00Z"),
+    ("2026-11-24T00:00:00-08:00", "2026-11-24T08:00:00Z"),  # As a tool reads the end out: the midnight after its last day.
+])
+def test_a_whole_day_is_the_day_that_was_written_wherever_they_are(end, last_midnight):
+    entry = filled(form("event", at="2026-11-21", end=end), data=LA, at=datetime(2026, 11, 20, 8, 0, tzinfo=UTC))
+    assert entry["at"] == datetime(2026, 11, 21, 8, 0, tzinfo=UTC) and entry["data"]["end"] == last_midnight
+
+
+START = datetime(2026, 11, 4, 0, 0, tzinfo=UTC)  # 10 AM in Guam, every week.
+SERIES = {"timezone": "Pacific/Guam", "all_day": False, "end": "2026-11-04T01:00:00Z", "recurrence": {"frequency": "weekly", "interval": 1}}
+
+
+def one(was=None, **fields):
+    data = {**SERIES, "exceptions": [{"original_start": "2026-11-11T00:00:00Z", "cancelled": was == "cancelled", "overrides": was}] if was else []}
+    if was == "cancelled":
+        data["exceptions"][0].pop("overrides")
+    found = filled(form("event", only_on=fields.pop("only_on", "2026-11-11T10:00:00+10:00"), **fields), data=data, at=START)["data"]["exceptions"]
+    return found[0].get("overrides") if found else None
+
+
+def test_one_date_that_was_already_moved_moves_again_whole():
+    was = {"start": "2026-11-12T04:00:00Z", "end": "2026-11-12T05:00:00Z", "all_day": False}
+    assert one(was, at="2026-11-12T16:00:00") == {"start": "2026-11-12T06:00:00Z", "end": "2026-11-12T07:00:00Z", "all_day": False}
+    assert one(was, all_day=True) == {"start": "2026-11-11T14:00:00Z", "all_day": True}  # Its own day, not the series'.
+    assert one(was, only_on="2026-11-12T14:00:00+10:00", location="Gym")["location"] == "Gym"  # Found by the time it was read at.
+    assert one({"category": "other", "category_label": "Swim"}, clear=["category"]) == {"category": None, "category_label": None}
+    assert one("cancelled", cancel=False) is None  # Back on.
+
+
+@pytest.mark.parametrize("fields", [{"clear": ["note"], "cancel": True}, {"child_id": "none", "title": "Swim"}, {"just_me": True, "title": "Swim"}])
+def test_one_date_never_changes_the_whole_series(fields):
+    with pytest.raises(Problem, match="belongs to the whole event"):
+        one(**fields)
+
+
+def test_whose_visit_it_is_goes_when_it_stops_being_theirs():
+    mine = {"timezone": "Pacific/Guam", "all_day": False, "category": "appointment", "for_member": "owner"}
+    assert "for_member" not in filled(form("event", for_me=False), data=mine)["data"]
+    assert "for_member" not in filled(form("event", category="family"), data=mine)["data"]
+    assert filled(form("event", for_me=True), data={**mine, "category": None, "for_member": None})["data"] == mine
+
+
+def test_a_list_with_the_same_words_twice_and_a_reminder_left_in_the_past():
+    items = [{"id": "a", "label": "Wipes", "done": True}, {"id": "b", "label": "Wipes", "done": False}]
+    assert [item["done"] for item in filled(form("checklist", tick=["wipes"]), data={"items": items})["data"]["items"]] == [True, True]
+    assert [item["id"] for item in filled(form("checklist", remove_items=["Wipes"]), data={"items": items})["data"]["items"]] == ["b"]
+    past = {"reminder_at": "2026-11-01T09:00:00Z", "repeat": "daily", "enabled": True, "items": items}
+    with pytest.raises(Problem, match="has passed"):
+        filled(form("checklist", remind_repeat="none"), data=past)
+
+
+def test_what_was_made_keeps_its_unit_without_an_amount_drunk():
+    was = {"method": "bottle", "contents": "formula", "amount": 2, "unit": "oz", "made": {"amount": 4, "unit": "oz"}}
+    assert filled(form("feed", made_amount=5, clear=["amount"]), data=was)["data"]["made"] == {"amount": 5, "unit": "oz"}
+
+
+def test_a_time_read_back_without_its_seconds_is_not_a_new_time():
+    data = {"end_at": "2026-11-04T04:15:32Z"}
+    asked = form("sleep", end="2026-11-04T14:15:00+10:00")
+    assert filled(asked, data=data, at=datetime(2026, 11, 4, 3, 0, tzinfo=UTC))["data"] == data

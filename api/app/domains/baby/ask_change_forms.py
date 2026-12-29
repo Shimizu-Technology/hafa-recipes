@@ -187,15 +187,15 @@ class Repeat(DomainModel):
 class EventForm(ChildForm):
     kind: Literal["event"]
     only_on: str | None = Field(description="for one date of a repeating event: its original_start")
-    cancel: bool | None = Field(description="with only_on, takes that one date off")
+    cancel: bool | None = Field(description="with only_on: true takes that one date off, false puts it back")
     title: str | None
-    end: str | None
+    end: str | None = Field(description="all day: its last day, as YYYY-MM-DD")
     all_day: bool | None
     category: EventCategory | None
     location: str | None
     attendees: list[str] | None
     doctor: str | None
-    for_me: bool | None = Field(description="true for this parent's own visit, not the baby's")
+    for_me: bool | None = Field(description="true for this parent's own visit, not the baby's; false when it's not")
     results: str | None
     result_status: Literal["unknown", "pending", "received"] | None
     follow_up: str | None
@@ -249,7 +249,7 @@ def strict_schema(model):
         options = node.get("anyOf")
         if options and len(options) == 2 and options[1] == {"type": "null"}:
             one = plain(options[0])
-            if "properties" not in one:
+            if one.keys().isdisjoint({"properties", "items"}):  # A nullable list stays two options, as strict mode asks.
                 one = {**one, "type": [one["type"], "null"], **({"enum": [*one["enum"], None]} if "enum" in one else {})}
                 return {**one, **({"description": node["description"]} if "description" in node else {})}
         if "oneOf" in node:
@@ -279,8 +279,30 @@ def moment(text, place, name="time"):
 
 
 def midnight(instant, zone, days=0):
-    day = instant.astimezone(zone).date() + timedelta(days=days)
-    return datetime.combine(day, time(), zone).astimezone(UTC)
+    return start_of(instant.astimezone(zone).date(), zone, days)
+
+
+def start_of(day, zone, days=0):
+    return datetime.combine(day + timedelta(days=days), time(), zone).astimezone(UTC)
+
+
+def written_day(text, place, name="day"):
+    """The date in an all-day event's time, as it was written: its day is a day on a calendar, wherever they are now."""
+    moment(text, place, name)
+    return date.fromisoformat(text.strip()[:10])
+
+
+def same_minute(saved, given):
+    """A saved time read back to the minute isn't a new time, so its seconds stay."""
+    if not saved or not given or saved.replace(second=0, microsecond=0) != given.replace(second=0, microsecond=0):
+        return given
+    return saved
+
+
+def same_time(data, key, given):
+    """An ISO time for a field that has one already, kept as it was when only its seconds are missing."""
+    saved = data.get(key)
+    return saved if saved and same_minute(instant(saved), given) == instant(saved) else iso(given)
 
 
 def iso(instant):
@@ -300,6 +322,10 @@ def put(data, form, **names):
     """Copy each filled field of the form to its key in the entry."""
     for name, key in names.items():
         value = getattr(form, name)
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise Problem(f"{name} is empty: give it, or use clear to take it off")
         if value is not None:
             data[key] = value
 
@@ -317,6 +343,11 @@ def kept_whole(data, entry):
     timed = ((entry["was"] or {}).get("data") or {}).get("duration_minutes")
     if timed and data.get("duration_minutes") and round(timed) == round(data["duration_minutes"]):
         data["duration_minutes"] = timed
+
+
+def minutes_fit(form):
+    if form.minutes is not None and not 1 <= form.minutes <= 1440:
+        raise Problem("Minutes are from 1 to 1440")
 
 
 def on_its_timer(form, entry, place):
@@ -343,7 +374,8 @@ def feed(form, entry, place):
             raise Problem("This bottle has photos, so its kind of feed is changed in the app")
         data = entry["data"] = {"method": form.method}
     put(data, form, amount="amount", unit="unit", contents="contents", side="side", minutes="duration_minutes")
-    drop(data, form, amount=("amount", "unit"), contents=("contents",), side=("side",), minutes=("duration_minutes",),
+    unit = form.unit or data.get("unit") or (data.get("made") or {}).get("unit")
+    drop(data, form, amount=("amount",), contents=("contents",), side=("side",), minutes=("duration_minutes",),
          made_amount=("made",), leftover_of=("from_bottle",))
     method = data.get("method")
     if not method:
@@ -355,15 +387,16 @@ def feed(form, entry, place):
     if method == "breast" and form.amount is not None:
         raise Problem("A breastfeed has minutes, not an amount")
     if form.made_amount is not None:
-        data["made"] = {"amount": form.made_amount, "unit": data.get("unit")}
+        if not unit:
+            raise Problem("Say whether the amount made is ml or oz")
+        data["made"] = {"amount": form.made_amount, "unit": unit}
     if form.leftover_of:
         data["from_bottle"] = form.leftover_of
     if (data.get("made") or data.get("from_bottle")) and data.get("contents") != "formula":
         raise Problem("Only a formula bottle has an amount made or a leftover")
     if method == "bottle" and data.get("amount") is not None and data["amount"] > BOTTLE_MAX[data.get("unit") or "ml"]:
         raise Problem("That's more than a bottle holds: check the amount and unit")
-    if form.minutes is not None and not 1 <= form.minutes <= 1440:
-        raise Problem("Minutes are from 1 to 1440")
+    minutes_fit(form)
     kept_whole(data, entry)
     on_its_timer(form, entry, place)
     if method == "breast" and entry["new"] and not data.get("side"):
@@ -378,11 +411,15 @@ def diaper(form, entry, place):
         raise Problem("Say whether it was wet, dirty, both or dry")
     if data["type"] in {"wet", "dry"} and (form.color or form.texture):
         raise Problem("Only a poo has a color or texture")
+    if form.texture_note and data.get("texture") != "other":
+        raise Problem("Only texture other has a texture_note: put the rest in note")
 
 
 def sleep(form, entry, place):
-    if form.end:
-        entry["data"]["end_at"] = iso(moment(form.end, place, "end"))
+    if form.end is not None:
+        entry["data"]["end_at"] = same_time(entry["data"], "end_at", moment(form.end, place, "end"))
+        if instant(entry["data"]["end_at"]) <= entry["at"]:
+            raise Problem("A sleep can't end before it starts")
 
 
 def spit_up(form, entry, place):
@@ -396,7 +433,8 @@ def spit_up(form, entry, place):
 def pumping(form, entry, place):
     data = entry["data"]
     put(data, form, amount="amount", unit="unit", side="side", minutes="duration_minutes")
-    drop(data, form, amount=("amount", "unit"), side=("side",), minutes=("duration_minutes",))
+    drop(data, form, amount=("amount",), side=("side",), minutes=("duration_minutes",))
+    minutes_fit(form)
     kept_whole(data, entry)
 
 
@@ -428,6 +466,8 @@ def growth(form, entry, place):
         raise Problem("Give the weight one way: kilograms, or pounds and ounces")
     if form.ounces is not None and form.pounds is not None and form.ounces >= 16:
         raise Problem("Ounces on top of pounds stay under 16")
+    if any((getattr(form, name) or 0) < 0 for name in ("pounds", "ounces", "kilograms", "length", "head")):
+        raise Problem("A measurement can't be less than nothing")
     # Kept in kg and cm, rounded as the app rounds them (`more-logs.ts`), so both show the same number.
     pounds = None if form.pounds is None and form.ounces is None else (form.pounds or 0) + (form.ounces or 0) / 16
     kilograms = form.kilograms if pounds is None else pounds * GRAMS_PER_POUND / 1000
@@ -484,7 +524,7 @@ def parent_log(form, entry, place):
         raise Problem("Give the text")
     if label == PARENT_LABELS["blood_pressure"] and form.text is not None:
         top, _, bottom = entry["title"].replace(" ", "").partition("/")
-        if not (top.isdigit() and bottom.isdigit() and 0 < int(top) <= 999 and 0 < int(bottom) <= 999):
+        if not ((top + bottom).isascii() and top.isdigit() and bottom.isdigit() and 0 < int(top) <= 999 and 0 < int(bottom) <= 999):
             raise Problem("Write blood pressure as two numbers, like 120/80")
         entry["title"] = f"{top}/{bottom}"
 
@@ -515,10 +555,11 @@ def question(form, entry, place):
 
 
 def event_end(text, place, zone, all_day):
-    end = moment(text, place, "end")
-    if all_day and end != midnight(end, zone):
-        return midnight(end, zone, 1)  # The midnight after its last day, however the last day was written.
-    return end
+    if not all_day:
+        return moment(text, place, "end")
+    # An all-day end is kept as the midnight after its last day, which is also how the app reads it out. A date is the last day itself.
+    midnight_after = "T00:00" in text.strip().replace(" ", "T")
+    return start_of(written_day(text, place, "end"), zone, 0 if midnight_after else 1)
 
 
 def event(form, entry, place):
@@ -527,36 +568,42 @@ def event(form, entry, place):
         data.update(timezone=str(place.zone), all_day=bool(form.all_day))
         entry["title"] = words(form.title, "title")
     zone = ZoneInfo(data["timezone"])
-    if form.only_on is not None or form.cancel:
+    if form.only_on is not None or form.cancel is not None:
         return one_date(form, entry, place, zone)
     if form.title is not None:
         entry["title"] = words(form.title, "title")
     before, repeats = entry["was"], data.get("recurrence")
+    was_all_day = bool(before and before["data"].get("all_day"))
     if form.all_day is not None:
         data["all_day"] = form.all_day
-    if form.at is None and data["all_day"]:
-        entry["at"] = midnight(entry["at"], zone)
-    elif form.at is not None:
-        start = midnight(entry["at"], zone) if data["all_day"] else entry["at"]
+    all_day = data["all_day"] = bool(data.get("all_day"))
+    if was_all_day and not all_day and form.at is None:
+        raise Problem("Say what time it starts")
+    if form.at is not None:
+        start = start_of(written_day(form.at, place, "time"), zone) if all_day else entry["at"]
         if repeats and before and start.astimezone(zone).date() != before["at"].astimezone(zone).date():
             raise Problem("This event repeats, so moving its start moves every date. To move one date, pass only_on. To change the time of "
                           f"every date, keep its first day, {before['at'].astimezone(zone).date()}")
-        if before and data.get("end") and form.end is None and not data["all_day"]:
-            data["end"] = iso(datetime.fromisoformat(data["end"]) + (start - before["at"]))
-        elif before and data.get("end") and form.end is None:
-            days = (datetime.fromisoformat(data["end"]).astimezone(zone).date() - before["at"].astimezone(zone).date()).days
-            data["end"] = iso(midnight(start, zone, max(days, 1)))
         entry["at"] = start
+    elif all_day:
+        entry["at"] = midnight(entry["at"], zone)
     if form.end is not None:
-        data["end"] = iso(event_end(form.end, place, zone, data["all_day"]))
-    elif form.all_day is not None and before and form.all_day != before["data"].get("all_day", False):
-        data.pop("end", None)  # A day's end isn't a time she chose, nor a time a day she did.
+        data["end"] = same_time(data, "end", event_end(form.end, place, zone, all_day))
+    elif before and data.get("end"):
+        if was_all_day != all_day:
+            data.pop("end")  # A day's end isn't a time she chose, nor a time a day she did.
+        elif entry["at"] != before["at"]:
+            data["end"] = iso(carried(instant(data["end"]), before["at"], entry["at"], zone, all_day))
     put(data, form, location="location", attendees="attendees", doctor="doctor", results="results", result_status="result_status",
         follow_up="follow_up", reminder_minutes="reminder_minutes")
     if form.category:
         data.update(category=form.category, category_label=None)
     if form.for_me:
         data["for_member"], entry["child_id"] = place.user_id, None
+        data["category"] = data.get("category") or "appointment"
+    # Whose visit it is only says something about a parent's own appointment.
+    if form.for_me is False or (form.child_id is not None and entry["child_id"]) or (form.category and form.category != "appointment"):
+        data.pop("for_member", None)
     drop(data, form, end=("end",), category=("category", "category_label"), location=("location",), doctor=("doctor",),
          for_me=("for_member",), results=("results",), result_status=("result_status",), follow_up=("follow_up",),
          repeat=("recurrence", "exceptions"))
@@ -570,44 +617,74 @@ def event(form, entry, place):
         data["recurrence"] = {"frequency": form.repeat.unit, "interval": form.repeat.every, "until": until and until.isoformat(), **kept}
 
 
+def carried(end, start, moved, zone, all_day):
+    """An end after its start moves: as long as it was, in days when it's all day."""
+    if not all_day:
+        return end + (moved - start)
+    return midnight(moved, zone, max((end.astimezone(zone).date() - start.astimezone(zone).date()).days, 1))
+
+
 def one_date(form, entry, place, zone):
-    """Change or cancel one date of a repeating event. The other dates stay as they are."""
+    """Change, cancel or bring back one date of a repeating event. The other dates stay as they are."""
     data, repeat = entry["data"], entry["data"].get("recurrence")
     if not repeat or form.only_on is None:
         raise Problem("Only one date of a repeating event is changed or cancelled this way")
-    original = moment(form.only_on, place, "only_on")
+    original = moment(form.only_on, place._replace(zone=zone), "only_on")
+    known = {instant(item["original_start"]): item for item in data.get("exceptions") or []}
     until, anchor = (date.fromisoformat(repeat[key]) if repeat.get(key) else None for key in ("until", "anchor"))
     if not is_start(entry["was"]["at"], zone, (repeat["frequency"], repeat["interval"], until, anchor), original):
-        raise Problem("only_on isn't one of this event's dates: use the original_start the events tool gave")
-    if any(getattr(form, name) not in (None, []) for name in ("doctor", "for_me", "results", "result_status", "follow_up", "reminder_minutes",
-                                                             "repeat", "note")):
+        # A date already moved is read at its new time, so it's found by that too.
+        moved = [key for key, item in known.items() if (item.get("overrides") or {}).get("start") and instant(item["overrides"]["start"]) == original]
+        if len(moved) != 1:
+            raise Problem("only_on isn't one of this event's dates: use the start a tool gave for that date")
+        original = moved[0]
+    if form.child_id is not None or any(getattr(form, name) not in (None, []) for name in (
+            "doctor", "for_me", "results", "result_status", "follow_up", "reminder_minutes", "repeat", "note", "just_me")) or (
+            set(form.clear) - {"end", "category", "location"}):
         raise Problem("One date can change its time, title, category, place and people; the rest belongs to the whole event")
     entry["at"] = entry["was"]["at"]
-    known = {datetime.fromisoformat(item["original_start"]): item for item in data.get("exceptions") or []}
+    before = known.get(original) or {}
+    overrides = dict(before.get("overrides") or {})
     if form.cancel:
         known[original] = {"original_start": iso(original), "cancelled": True}
-    else:
-        overrides = dict((known.get(original) or {}).get("overrides") or {})
-        all_day = form.all_day if form.all_day is not None else overrides.get("all_day", data.get("all_day", False))
-        if form.at is not None or form.all_day is not None:
-            start = moment(form.at, place) if form.at is not None else original
-            overrides.update(start=iso(midnight(start, zone) if all_day else start), all_day=all_day)
-        if form.end is not None:
-            overrides["end"] = iso(event_end(form.end, place, zone, all_day))
-        if form.title is not None:
-            overrides["title"] = words(form.title, "title")
-        if form.category:
-            overrides.update(category=form.category, category_label=None)
-        put(overrides, form, location="location", attendees="attendees")
-        overrides.update({name: None for name in form.clear if name in {"end", "category", "location"}})
-        if not overrides:
-            raise Problem("Say what changes on that date, or set cancel")
+        data["exceptions"] = [known[key] for key in sorted(known)]
+        return
+    began = instant(overrides["start"]) if overrides.get("start") else original
+    was_all_day = overrides.get("all_day", bool(data.get("all_day")))
+    all_day = was_all_day if form.all_day is None else form.all_day
+    if form.at is not None or all_day != was_all_day:
+        if form.at is None and not all_day:
+            raise Problem("Say what time it starts that day")
+        start = midnight(began, zone) if form.at is None else start_of(written_day(form.at, place), zone) if all_day else moment(form.at, place)
+        overrides.update(start=iso(start), all_day=all_day)
+        if overrides.get("end"):  # One not set here follows the series' own length by itself.
+            if all_day != was_all_day:
+                overrides.pop("end")
+            else:
+                overrides["end"] = iso(carried(instant(overrides["end"]), began, start, zone, all_day))
+    if form.end is not None:
+        overrides["end"] = iso(event_end(form.end, place, zone, all_day))
+    if form.title is not None:
+        overrides["title"] = words(form.title, "title")
+    if form.category:
+        overrides.update(category=form.category, category_label=None)
+    put(overrides, form, location="location", attendees="attendees")
+    overrides.update({name: None for name in form.clear})
+    if "category" in form.clear:
+        overrides["category_label"] = None
+    if overrides:
         known[original] = {"original_start": iso(original), "cancelled": False, "overrides": overrides}
+    elif before.get("cancelled") and form.cancel is False:
+        del known[original]  # Back on, as the series has it.
+    else:
+        raise Problem("Say what changes on that date, or set cancel")
     data["exceptions"] = [known[key] for key in sorted(known)]
 
 
 def checklist(form, entry, place):
     data = entry["data"]
+    if form.at is not None:
+        raise Problem("A list has no time of its own: a reminder's time goes in remind_at")
     if form.title is not None:
         entry["title"] = words(form.title, "title")
     elif entry["new"]:
@@ -615,30 +692,31 @@ def checklist(form, entry, place):
     data.setdefault("routine_type", "schedule" if form.remind_at and not form.add_items else "checklist")
     items = [dict(item) for item in data.get("items") or []]
 
-    def named(text):
-        found = [item for item in items if item["label"].strip().casefold() == text.strip().casefold() or item["id"] == text]
-        if len(found) != 1:
-            raise Problem(f"{text!r} isn't one item on this list. Its items: {', '.join(repr(item['label']) for item in items[:40]) or 'none'}")
-        return found[0]
+    def named(text, done=None):
+        found = [item for item in items if item["label"].strip().casefold() == text.strip().casefold()]
+        if not found:
+            raise Problem(f"{text!r} isn't an item on this list. Its items: {', '.join(repr(item['label']) for item in items[:40]) or 'none'}")
+        # Two can have the same words: the next one that isn't there yet.
+        return next((item for item in found if item.get("done") is not done), found[0]) if done is not None else found[0]
 
     for text in form.remove_items or []:
         items.remove(named(text))
     items.extend({"id": str(uuid4()), "label": words(text, "item")[:500], "done": False} for text in form.add_items or [])
     for text in form.tick or []:
-        named(text)["done"] = True
+        named(text, True)["done"] = True
     for text in form.untick or []:
-        named(text)["done"] = False
+        named(text, False)["done"] = False
     if items or data.get("items"):
         data["items"] = items
     if form.remind_at is not None:
-        at = moment(form.remind_at, place, "remind_at")
-        if at <= place.now and (form.remind_repeat or data.get("repeat") or "none") == "none":
-            raise Problem("That reminder time has passed: choose a later one")
-        data.update(reminder_at=iso(at), timezone=str(place.zone), enabled=True)
+        data.update(reminder_at=same_time(data, "reminder_at", moment(form.remind_at, place, "remind_at")), timezone=str(place.zone), enabled=True)
     if form.remind_repeat is not None:
         if form.remind_repeat != "none" and not data.get("reminder_at"):
             raise Problem("Say when the reminder starts")
         data["repeat"] = form.remind_repeat
+    if (form.remind_at is not None or form.remind_repeat is not None) and data.get("enabled") and data.get("reminder_at") and (
+            (data.get("repeat") or "none") == "none" and instant(data["reminder_at"]) <= place.now):
+        raise Problem("That reminder time has passed: choose a later one in remind_at")
     if "remind_at" in form.clear:
         data.update(reminder_at=None, enabled=False, repeat="none")
 
