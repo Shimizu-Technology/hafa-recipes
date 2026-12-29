@@ -6,6 +6,7 @@ those lines, and saves only what the parent taps, through the same outbox as any
 """
 
 import copy
+import json
 import logging
 from datetime import UTC, date, datetime, time, timedelta
 from typing import NamedTuple
@@ -51,6 +52,7 @@ logger = logging.getLogger(__name__)
 BABY_LOGS = frozenset({"feeding", "diaper", "sleep", "spit_up", "medicine", "temperature", "growth", "milestone"})
 HAPPENED = BABY_LOGS | {"pumping", "custom", "journal"}
 NEARBY = timedelta(minutes=10)
+CARD_MAX = 200_000  # Characters kept with the answer: ten long notes, not ten of the longest lists.
 NOT_SAVED = "The parent sees these as a card and taps Save. Nothing is saved yet, so never say it is."
 SCHEMA = {
     "type": "function", "name": CHANGE_TOOL, "strict": True, "parameters": strict_schema(Changes),
@@ -82,7 +84,7 @@ SHOWN = {
                "event_id": "Visit"},
     "milestone": {},
     "custom": {"label": "Log", "value": "Value", "unit": "Value", "event_id": "Visit"},
-    "journal": {},
+    "journal": {"event_id": "Visit"},
     "question": {"event_id": "Visit"},
     "event": {"end": "Ends", "all_day": "All day", "category": "Type", "category_label": "Type", "location": "Place", "attendees": "With",
               "doctor": "Doctor", "for_member": "Visit for", "results": "Results", "result_status": "Result", "follow_up": "Follow-up",
@@ -151,13 +153,14 @@ def reminder_words(minutes, all_day=False):
     return ", ".join(parts) or None
 
 
-def date_words(item, zone, today, all_day):
-    """One changed date of a repeating event, in full."""
-    original = when_words(instant_of(item["original_start"]), zone, today, all_day)
+def date_words(item, home, clock_zone, today, all_day):
+    """One changed date of a repeating event, in full. A day is one on the event's own calendar, a time is on the parents' clock."""
+    original = when_words(instant_of(item["original_start"]), home if all_day else clock_zone, today, all_day)
     if item.get("cancelled"):
         return f"{original}: cancelled"
     changes, said = item.get("overrides") or {}, []
     whole_day = changes.get("all_day", all_day)
+    zone = home if whole_day else clock_zone
     if changes.get("start"):
         said.append(f"moved to {when_words(instant_of(changes['start']), zone, today, whole_day)}")
     if "end" in changes:
@@ -184,8 +187,9 @@ def facts(kind, entry, place, names):
     """Everything an entry holds that a parent would read, label by label, in the order a card shows it."""
     data, zone, today = entry["data"], place.zone, place.now.astimezone(place.zone).date()
     get, all_day = data.get, kind == "event" and data.get("all_day")
+    home = ZoneInfo(data["timezone"]) if kind == "event" else zone
     if all_day:  # Its days are its own calendar's. A time is read on the parents' clock, as the calendar shows it.
-        zone = ZoneInfo(data["timezone"])
+        zone = home
     # These say what they are on a line of their own.
     titled = kind not in TITLES and kind != "medicine" and entry["title"] != get("label") and not (
         kind == "question" and opens_with(entry["title"], entry["body"]))
@@ -234,7 +238,7 @@ def facts(kind, entry, place, names):
             "All day": "Yes" if all_day else None,
             "Ends": last_words(get("end"), zone, today, all_day) if get("end") else None,
             "Repeats": repeat_words(get("recurrence"), today),
-            "Single dates": "\n".join(date_words(item, zone, today, all_day) for item in get("exceptions") or []) or None,
+            "Single dates": "\n".join(date_words(item, home, place.zone, today, all_day) for item in get("exceptions") or []) or None,
             "Type": (category or "").capitalize() if category and category != "other" else get("category_label") or (category or "").capitalize() or None,
             "Place": get("location"), "With": ", ".join(get("attendees") or []) or None, "Doctor": get("doctor"),
             "Visit for": ("You" if get("for_member") == place.user_id else "The other parent") if get("for_member") else None,
@@ -364,7 +368,7 @@ async def similar(tools, db, owner, kind, entry, place, names, leaving):
         return None
     try:
         said = facts(kind, as_entry(row), place, names)
-    except (KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, TypeError, ValueError):
         said = {}  # A log from before these rules: it's still there to point out.
     detail = ", ".join(value for label, value in said.items() if value and label not in {"When", "For", "Note", "Title", "Woke"})
     return f"{TITLES.get(kind, row.title)} already logged at {clock(row.occurred_at, place.zone)}{f': {detail}' if detail else ''}"
@@ -507,7 +511,8 @@ async def prepared(form, tools, db, owner, place, names, batch):
                 BabyRecord.id.not_in(batch.leaving | batch.woken)):
             raise Problem("A sleep is already running: read latest_care, then change that one, or end it first")
         batch.asleep.add(entry["child_id"])
-    if kind == "feeding" and was is None and entry["data"].get("method") == "breast":
+    if kind == "feeding" and entry["data"].get("method") == "breast" and (was is None or was["data"].get("method") != "breast" or any(
+            was[key] != entry[key] for key in ("at", "child_id"))):
         timing = await running(tools, db, owner, "feeding", entry["child_id"], BabyRecord.data["state"].as_string() == "running")
         if timing and entry["at"] >= timing.occurred_at:
             raise Problem(f"A feed's timer has been running since {clock(timing.occurred_at, place.zone)}, and this would end it: they end that one on Today first")
@@ -557,6 +562,19 @@ def change(action, row, kind, entry):
             "title": entry["title"], "child_id": str(entry["child_id"]) if entry["child_id"] else None, "occurred_at": iso(entry["at"])}
 
 
+def one_id(text):
+    """An id the same however it's written, so one entry in two forms is caught."""
+    try:
+        return identifier(text)
+    except Problem:
+        return text
+
+
+def brief(text):
+    """Enough of a line to say what's on the card: the model wrote the rest, or read it already."""
+    return text if text is None or len(text) <= 200 else f"{text[:200]}\u2026"
+
+
 async def prepare(tools, db, owner, arguments):
     """Every change of this message, ready to show, or what's wrong with each one that isn't. All of them or none."""
     tools.changes = []
@@ -567,7 +585,7 @@ async def prepare(tools, db, owner, arguments):
             {"change": next((part + 1 for part in error["loc"] if isinstance(part, int)), None),
              "field": str(error["loc"][-1]) if error["loc"] else None, "problem": error["msg"]} for error in failure.errors()[:10]]}
     place, names = Place(tools.zone, now(), tools.user_id), await names_of(tools, db, owner)
-    touched, batch = [form.entry_id.strip().lower() for form in forms if form.entry_id], batch_of(forms, tools)
+    touched, batch = [one_id(form.entry_id) for form in forms if form.entry_id], batch_of(forms, tools)
     if len(set(touched)) != len(touched):
         return {"error": "invalid_changes", "problems": [{"change": None, "problem": "Put everything that changes on one entry in one form"}]}
     made, problems = [], []
@@ -585,11 +603,13 @@ async def prepare(tools, db, owner, arguments):
         except (AttributeError, KeyError, TypeError, ValueError) as failure:  # Kept before today's rules, so only the app's own screen reads it.
             logger.warning("Ask couldn't prepare a change to an entry (%s)", type(failure).__name__)
             problems.append({"change": index, "problem": "That entry was saved by an older version, so it's changed on its own screen in the app"})
+    if not problems and len(json.dumps(made, ensure_ascii=False)) > CARD_MAX:
+        problems.append({"change": None, "problem": "That's too much for one card: prepare fewer at once, or have them add the longest in the app"})
     if problems:
         return {"error": "not_ready", "problems": problems}
     tools.changes = made
     return {"status": "ready_for_the_parent_to_save", "next": NOT_SAVED, "changes": [
-        {"action": item["action"], "kind": item["kind"], "lines": item["lines"],
+        {"action": item["action"], "kind": item["kind"], "lines": [{key: brief(value) for key, value in line.items()} for line in item["lines"]],
          **{key: item[key] for key in ("similar", "every_date") if key in item}} for item in made]}
 
 
