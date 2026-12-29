@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import Field
 
+from app.domains.baby.ask_layout import js_round
 from app.domains.baby.feeds import instant, reduce_feed, retimed
 from app.domains.baby.recurrence import is_start
 from app.domains.baby.schemas import (
@@ -79,7 +80,7 @@ class DiaperForm(ChildForm):
     color: DiaperColor | None
     texture: DiaperTexture | None
     texture_note: str | None = Field(description="only with texture other")
-    clear: list[Literal["note", "color", "texture"]]
+    clear: list[Literal["note", "color", "texture", "texture_note"]]
 
 
 class SleepForm(ChildForm):
@@ -270,7 +271,12 @@ def moment(text, place, name="time"):
     """An instant from the model. One written without an offset is a local time."""
     try:
         found = datetime.fromisoformat(text)
-        found = found if found.tzinfo else found.replace(tzinfo=place.zone)
+        if not found.tzinfo:
+            local = found.replace(tzinfo=place.zone)
+            # A clock going forward skips an hour, and a time inside it would quietly become another one. A day's own start is fine.
+            if found.time() != time() and local.astimezone(UTC).astimezone(place.zone).replace(tzinfo=None) != found:
+                raise ValueError
+            found = local
         if not 2000 <= found.year <= 2100:
             raise ValueError
         return found.astimezone(UTC)
@@ -309,11 +315,11 @@ def iso(instant):
     return instant.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def words(text, name="name"):
+def words(text, name="name", limit=240):
     text = " ".join((text or "").split())
     if not text:
         raise Problem(f"Give the {name}")
-    if len(text) > 240:
+    if len(text) > limit:
         raise Problem(f"The {name} is too long: put the detail in note")
     return text
 
@@ -341,7 +347,7 @@ def kept_whole(data, entry):
     if data.get("amount") is None and not data.get("made"):
         data.pop("unit", None)
     timed = ((entry["was"] or {}).get("data") or {}).get("duration_minutes")
-    if timed and data.get("duration_minutes") and round(timed) == round(data["duration_minutes"]):
+    if timed and data.get("duration_minutes") in {round(timed), js_round(timed)}:
         data["duration_minutes"] = timed
 
 
@@ -406,7 +412,7 @@ def feed(form, entry, place):
 def diaper(form, entry, place):
     data = entry["data"]
     put(data, form, type="type", color="color", texture="texture", texture_note="texture_note")
-    drop(data, form, color=("color",), texture=("texture", "texture_note"))
+    drop(data, form, color=("color",), texture=("texture", "texture_note"), texture_note=("texture_note",))
     if not data.get("type"):
         raise Problem("Say whether it was wet, dirty, both or dry")
     if data["type"] in {"wet", "dry"} and (form.color or form.texture):
@@ -441,7 +447,7 @@ def pumping(form, entry, place):
 def medicine(form, entry, place):
     data = entry["data"]
     if form.name is not None:
-        data["name"] = entry["title"] = words(form.name)[:120]
+        data["name"] = entry["title"] = words(form.name, limit=120)
     put(data, form, dose="dose")
     drop(data, form, dose=("dose",))
     if not data.get("name"):
@@ -472,13 +478,13 @@ def growth(form, entry, place):
     pounds = None if form.pounds is None and form.ounces is None else (form.pounds or 0) + (form.ounces or 0) / 16
     kilograms = form.kilograms if pounds is None else pounds * GRAMS_PER_POUND / 1000
     if kilograms is not None:
-        data.update(weight=round(kilograms, 3), weight_unit="kg")
+        data.update(weight=js_round(kilograms, 3), weight_unit="kg")
     for key in ("length", "head"):
         value, unit = getattr(form, key), getattr(form, f"{key}_unit")
         if value is not None:
             if unit is None:
                 raise Problem(f"Say whether {key} is in or cm")
-            data.update({key: round(value * 2.54 if unit == "in" else value, 1), f"{key}_unit": "cm"})
+            data.update({key: js_round(value * 2.54 if unit == "in" else value, 1), f"{key}_unit": "cm"})
     put(data, form, visit_id="event_id")
 
 
@@ -638,9 +644,9 @@ def one_date(form, entry, place, zone):
         if len(moved) != 1:
             raise Problem("only_on isn't one of this event's dates: use the start a tool gave for that date")
         original = moved[0]
-    if form.child_id is not None or any(getattr(form, name) not in (None, []) for name in (
-            "doctor", "for_me", "results", "result_status", "follow_up", "reminder_minutes", "repeat", "note", "just_me")) or (
-            set(form.clear) - {"end", "category", "location"}):
+    if form.child_id is not None or any(getattr(form, name) is not None for name in (
+            "doctor", "for_me", "results", "result_status", "follow_up", "repeat", "note", "just_me")) or (
+            form.reminder_minutes not in (None, data.get("reminder_minutes") or [])) or set(form.clear) - {"end", "category", "location"}:
         raise Problem("One date can change its time, title, category, place and people; the rest belongs to the whole event")
     entry["at"] = entry["was"]["at"]
     before = known.get(original) or {}
@@ -701,7 +707,7 @@ def checklist(form, entry, place):
 
     for text in form.remove_items or []:
         items.remove(named(text))
-    items.extend({"id": str(uuid4()), "label": words(text, "item")[:500], "done": False} for text in form.add_items or [])
+    items.extend({"id": str(uuid4()), "label": words(text, "item", 500), "done": False} for text in form.add_items or [])
     for text in form.tick or []:
         named(text, True)["done"] = True
     for text in form.untick or []:
