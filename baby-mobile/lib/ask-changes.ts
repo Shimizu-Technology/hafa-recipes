@@ -158,11 +158,13 @@ export async function saveAskChanges(b: Account, changes: readonly AskChange[], 
   void b.sync();
 }
 
+/** Its save or delete came back refused, or can't go until she decides: Sync has it, with why, and Retry and Discard. */
+export const stuckChange = (state: DeviceState, change: AskChange) => state.outbox.some((m) => m.id === change.id && (!!m.error || !!("conflict" in m && m.conflict) || !!m.localOnly || !!m.left_space));
 /** Whether every one of these can still be put back exactly: saved here lately, and nothing about it changed since. */
 export function undoableChanges(state: DeviceState, changes: readonly AskChange[], now = Date.now(), rows: readonly BabyRecord[] = pendingRecords(state)) {
   return changes.length > 0 && changes.every((change) => {
     const mine = state.askChanges?.[change.id], row = rows.find((one) => one.id === change.record_id);
-    if (mine?.state !== "saved" || now - Date.parse(mine.at) > undoFor) return false;
+    if (mine?.state !== "saved" || stuckChange(state, change) || now - Date.parse(mine.at) > undoFor) return false;
     if (change.action === "delete") return takeable(state.outbox.find((m) => m.id === change.id), now);
     if (!row) return false;
     return change.action === "edit" ? holds(row, change.now!) : standsAsAdded(row, change);

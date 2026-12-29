@@ -3,7 +3,7 @@ import { AccessibilityInfo, Alert, View, useWindowDimensions } from "react-nativ
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type AskChange, type BabyRecord, type Bootstrap } from "@/lib/models";
-import { addedDraft, callFor, changeStatus, holds, removeAskChange, saveAskChanges, standsAsAdded, undoAskChanges, undoFor, undoableChanges, whoSees, type ChangeStatus } from "../lib/ask-changes";
+import { addedDraft, callFor, changeStatus, holds, removeAskChange, saveAskChanges, standsAsAdded, stuckChange, undoAskChanges, undoFor, undoableChanges, whoSees, type ChangeStatus } from "../lib/ask-changes";
 import { friendlyTime } from "../lib/care-format";
 import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
 import { heldUntil, pendingRecords } from "../lib/outbox";
@@ -32,7 +32,7 @@ const done = { add: "Saved", edit: "Saved", delete: "Deleted" } as const;
 export function statusWords(change: AskChange, status: ChangeStatus, row?: BabyRecord) {
   if (status === "saved") {
     const still = change.action === "delete" || (row && (change.action === "edit" ? holds(row, change.now!) : standsAsAdded(row, change)));
-    return still ? done[change.action] : row ? "Saved, and changed since" : "Saved, then removed";
+    return still ? done[change.action] : !row ? "Not there now" : change.action === "edit" && holds(row, change.was!) ? "Back to how it was" : "Saved, and changed since";
   }
   return status === "undone" ? "Undone" : status === "removed" ? "Not saved" : status === "changed" ? "This entry changed since. Ask again to use what it says now."
     : status === "unknown" ? "This version of the app can’t save this one. Update Håfa Baby, or add it yourself." : "";
@@ -70,6 +70,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     status = new Map(changes.map((change) => [change.id, changeStatus(b.state, change, rows)])),
     open = changes.filter((change) => status.get(change.id) === "open"),
     saved = changes.filter((change) => b.state.askChanges?.[change.id]?.state === "saved"),
+    stuck = saved.filter((change) => stuckChange(b.state, change)),
     canUndo = undoableChanges(b.state, saved, now + undoGrace, rows),
     lately = saved.filter((change) => now - Date.parse(b.state.askChanges![change.id].at) < undoFor),
     fever = callFor(b.state, lately).fever,
@@ -107,12 +108,12 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
   });
   const offered = active && open.length > 0,
     gone = saved.filter((change) => change.action === "delete"),
-    heading = offered ? "Check this before you save it" : saved.length || changes.some((change) => status.get(change.id) === "saved") ? "Saved" : changes.some((change) => status.get(change.id) === "undone") ? "Undone" : "Not saved";
+    heading = offered ? "Check this before you save it" : stuck.length ? "This needs a look" : saved.length || changes.some((change) => status.get(change.id) === "saved") ? "Saved" : changes.some((change) => status.get(change.id) === "undone") ? "Undone" : "Not saved";
   return <Card tone="soft" style={{ gap: 14 }}>
     <Copy kind="heading">{heading}</Copy>
     {changes.map((change, index) => {
       const at = status.get(change.id)!, row = rows.find((one) => one.id === change.record_id), who = at === "open" ? whoSees(b.state, change, b.owner, rows) : null,
-        editable = offered && at === "open", words = at === "open" ? (active ? "" : "Not saved") : statusWords(change, at, row), title = changeTitle(change);
+        editable = offered && at === "open", didnt = stuck.includes(change), words = didnt ? "This hasn’t gone through. It’s kept on this phone." : at === "open" ? (active ? "" : "Not saved") : statusWords(change, at, row), title = changeTitle(change);
       return <View key={change.id} style={{ gap: 8, ...(index ? { paddingTop: 14, borderTopWidth: 1, borderColor: c.border } : {}) }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <Icon name={recordIcon({ kind: change.kind, data: { ...row?.data, ...(change.now ?? change.entry)?.data } })} size={20} color={change.action === "delete" ? c.error : c.accentText} />
@@ -131,10 +132,14 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
         {who?.offVisit && <Copy kind="small">It can’t be kept on that visit, so it’s saved on its own.</Copy>}
         {editable && !!change.similar && <Notice>{`Possible repeat: ${change.similar}.`}</Notice>}
         {editable && change.every_date && <Notice error>This takes every date of this repeating event.</Notice>}
-        {!!words && <Copy kind="small" tone={at === "changed" ? "error" : "muted"}>{words}</Copy>}
+        {!!words && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {words === done[change.action] && <Icon name="checkmark-circle" size={18} color={c.accentText} />}
+          <View style={{ flex: 1 }}><Copy kind="small" tone={at === "changed" || didnt ? "error" : "muted"}>{words}</Copy></View>
+          {didnt ? <Button variant="ghost" title="Review" accessibilityLabel={`Review what stopped this ${kindName[change.kind]?.toLowerCase()}`} onPress={() => router.push("/sync")} />
+            : at === "saved" && change.action !== "delete" && !!row && <Button variant="ghost" title="Open" accessibilityLabel={`Open this ${kindName[change.kind]?.toLowerCase()}`}
+              onPress={() => router.push({ pathname: "/record/[id]", params: { id: change.record_id } })} />}
+        </View>}
         {editable && change.action === "add" && <Button variant="ghost" title="Edit first" accessibilityLabel={`Edit before saving: ${title}`} disabled={busy} onPress={() => void edit(change)} />}
-        {at === "saved" && change.action !== "delete" && !!row && <Button variant="ghost" title="Open" accessibilityLabel={`Open this ${kindName[change.kind]?.toLowerCase()}`}
-          onPress={() => router.push({ pathname: "/record/[id]", params: { id: change.record_id } })} />}
       </View>;
     })}
     {!!fever && <FeverCall childId={fever} />}
@@ -143,7 +148,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
       <Button title={saveWords(open)} busy={busy} onPress={() => void save()} />
       <Copy kind="small" tone="muted" align="center">Nothing is saved until you tap this.</Copy>
     </>}
-    {canUndo && <Button secondary title="Undo" busy={busy} onPress={() => void undo()} />}
+    {canUndo && <Button variant="discard" title={saved.length > 1 ? `Undo all ${saved.length}` : "Undo"} busy={busy} onPress={() => void undo()} />}
     {!canUndo && !!gone.length && goesToRecentlyDeleted(b.state.bootstrap, gone.map((change) => change.kind)) && <Copy kind="small" tone="muted">Deleted entries stay in Recently Deleted for a while.</Copy>}
   </Card>;
 }

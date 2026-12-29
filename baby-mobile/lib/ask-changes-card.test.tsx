@@ -51,10 +51,23 @@ it("shows every change with one Save, saves only on that tap, and offers Undo", 
   expect(state.outbox.map((m) => m.id)).toEqual(["c1", "c2"]);
   expect([scope.toasts[0], scope.asked]).toEqual(["Saved.", 1]);
   await show([change({}), visit]);
-  expect(buttons()).toEqual(["Open", "Open", "Undo"]);
-  await press("Undo");
+  expect(buttons()).toEqual(["Open", "Open", "Undo all 2"]);
+  await press("Undo all 2");
   await show([change({}), visit]);
   expect([state.outbox, words()[0], buttons()]).toEqual([[], "Undone", []]);
+});
+it("never says Saved for one that was refused, and sends her to Sync for it", async () => {
+  await show([change({})]);
+  await press("Save");
+  state = { ...state, outbox: state.outbox.map((m) => ({ ...m, error: "Refused" })) as never };
+  await show([change({})]);
+  expect(words()).toEqual(expect.arrayContaining(["This needs a look", "This hasn’t gone through. It’s kept on this phone."]));
+  expect([words().includes("Saved"), buttons()]).toEqual([false, ["Review"]]);
+  await press("Review");
+  expect(scope.pushed).toEqual(["/sync"]);
+  state = { ...state, outbox: [] }; // Discarded there.
+  await show([change({})]);
+  expect(words()).toContain("Not there now");
 });
 it("takes one off without touching the others", async () => {
   await show([change({}), gone]);
