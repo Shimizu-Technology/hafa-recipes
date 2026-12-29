@@ -171,7 +171,7 @@ def shorten_history_turn(turn, available):
 def model_history(history_rows, *, question="", notes=None) -> list[dict[str, str]]:
     """Keep the latest reply and fit older trusted turns within the conversation envelope."""
     remaining = min(140_000, 165_000 - ask_json_size(question))
-    turns = [{"role": item.role, "message": (item.content or {}).get("message", "") + (notes or {}).get(item.id, "")}
+    turns = [{"role": item.role, "message": (item.content or {}).get("message", "") + (notes.get(item.id, "") if notes else "")}
              for item in history_rows if is_trusted_history_message(item)]
     reply = next((index for index, turn in enumerate(turns) if turn["role"] == "assistant"), len(turns))
     reply_cost = min(history_cost(turns[reply]), remaining) if reply < len(turns) else 0
