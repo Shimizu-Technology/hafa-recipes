@@ -573,7 +573,7 @@ async def prepare(tools, db, owner, arguments):
             problems.append({"change": index, "problem": "This chat is about another child: they can switch child, or ask without one chosen"})
         except HTTPException:
             problems.append({"change": index, "problem": "That child or entry isn't there any more"})
-        except (KeyError, TypeError, ValueError) as failure:  # Kept before today's rules, so only the app's own screen reads it.
+        except (AttributeError, KeyError, TypeError, ValueError) as failure:  # Kept before today's rules, so only the app's own screen reads it.
             logger.warning("Ask couldn't prepare a change to an entry (%s)", type(failure).__name__)
             problems.append({"change": index, "problem": "That entry was saved by an older version, so it's changed on its own screen in the app"})
     if problems:
