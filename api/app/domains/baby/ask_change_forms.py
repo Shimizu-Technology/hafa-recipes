@@ -292,10 +292,11 @@ def start_of(day, zone, days=0):
     return datetime.combine(day + timedelta(days=days), time(), zone).astimezone(UTC)
 
 
-def written_day(text, place, name="day"):
-    """The date in an all-day event's time, as it was written: its day is a day on a calendar, wherever they are now."""
-    moment(text, place, name)
-    return date.fromisoformat(text.strip()[:10])
+def written_day(text, place, zone, name="day"):
+    """The date in an all-day event's time: a day on its own calendar, as written, wherever they are now. A saved start
+    read back in another offset is still its own midnight."""
+    found = moment(text, place, name).astimezone(zone)
+    return found.date() if "T" in text and found.time() == time() else date.fromisoformat(text.strip()[:10])
 
 
 def same_minute(saved, given):
@@ -344,9 +345,12 @@ def drop(data, form, **names):
 
 def kept_whole(data, entry):
     """A unit with nothing to measure says nothing, and a timer's 12.4 minutes isn't changed by being read as 12."""
-    if data.get("amount") is None and not data.get("made"):
+    saved = (entry["was"] or {}).get("data") or {}
+    if data.get("amount") is None:  # What was made has a unit of its own.
         data.pop("unit", None)
-    timed = ((entry["was"] or {}).get("data") or {}).get("duration_minutes")
+        if saved.get("unit") and saved.get("amount") is None and saved.get("method") == data.get("method"):
+            data["unit"] = saved["unit"]
+    timed = saved.get("duration_minutes")
     if timed and data.get("duration_minutes") in {round(timed), js_round(timed)}:
         data["duration_minutes"] = timed
 
@@ -589,8 +593,9 @@ def event_end(text, place, zone, all_day):
     if not all_day:
         return moment(text, place, "end")
     # An all-day end is kept as the midnight after its last day, which is also how the app reads it out. A date is the last day itself.
-    midnight_after = "T00:00" in text.strip().replace(" ", "T")
-    return start_of(written_day(text, place, "end"), zone, 0 if midnight_after else 1)
+    text = text.strip().replace(" ", "T")
+    midnight_after = "T" in text and ("T00:00" in text or moment(text, place, "end").astimezone(zone).time() == time())
+    return start_of(written_day(text, place, zone, "end"), zone, 0 if midnight_after else 1)
 
 
 def event(form, entry, place):
@@ -611,7 +616,7 @@ def event(form, entry, place):
     if was_all_day and not all_day and form.at is None:
         raise Problem("Say what time it starts")
     if form.at is not None:
-        start = start_of(written_day(form.at, place, "time"), zone) if all_day else entry["at"]
+        start = start_of(written_day(form.at, place, zone, "time"), zone) if all_day else entry["at"]
         if repeats and before and start.astimezone(zone).date() != before["at"].astimezone(zone).date():
             raise Problem("This event repeats, so moving its start moves every date. To move one date, pass only_on. To change the time of "
                           f"every date, keep its first day, {before['at'].astimezone(zone).date()}")
@@ -631,7 +636,9 @@ def event(form, entry, place):
         data.update(category=form.category, category_label=None)
     if form.for_me:
         data["for_member"], entry["child_id"] = place.user_id, None
-        data["category"] = data.get("category") or "appointment"
+        if not form.category and data.get("category") != "appointment":  # Only an appointment is a parent's own.
+            data["category"] = "appointment"
+            data.pop("category_label", None)
     # Whose visit it is only says something about a parent's own appointment.
     if form.for_me is False or (form.child_id is not None and entry["child_id"]) or (form.category and form.category != "appointment"):
         data.pop("for_member", None)
@@ -686,7 +693,7 @@ def one_date(form, entry, place, zone):
     if form.at is not None or all_day != was_all_day:
         if form.at is None and not all_day:
             raise Problem("Say what time it starts that day")
-        start = midnight(began, zone) if form.at is None else start_of(written_day(form.at, place), zone) if all_day else moment(form.at, place)
+        start = midnight(began, zone) if form.at is None else start_of(written_day(form.at, place, zone), zone) if all_day else moment(form.at, place)
         overrides.update(start=iso(start), all_day=all_day)
         if overrides.get("end"):  # One not set here follows the series' own length by itself.
             if all_day != was_all_day:
