@@ -187,6 +187,7 @@ CHANGED = [
      {"Feed": ("Bottle", "Breastfeed"), "Amount": ("40 mL", None), "What": ("Formula", None), "Side": (None, "Left"), "How long": (None, "15 min")}),
     ({"kind": "diaper", "title": "Diaper", "data": {"type": "both", "color": "green"}}, form("diaper", type="wet"),
      {"Diaper": ("Pee and poo", "Pee"), "Color": ("Green", None)}),
+    ({"kind": "pumping", "title": "Pumping", "data": {"duration_minutes": 0.5}}, form("pumping", minutes=1), {"How long": ("0.5 min", "1 min")}),
     ({"kind": "sleep", "title": "Sleep", "data": {}}, form("sleep", end="2026-11-04T09:15:00+10:00"), {"Woke": ("Still asleep", "Wed, Nov 4 at 9:15 AM")}),
     ({"kind": "medicine", "title": "Tylenol", "data": {"name": "Tylenol", "dose": "2 mL"}}, form("medicine", dose="1.25 mL", at="2026-11-04T08:30:00+10:00"),
      {"When": ("Wed, Nov 4 at 8:00 AM", "Wed, Nov 4 at 8:30 AM"), "Dose": ("2 mL", "1.25 mL")}),
