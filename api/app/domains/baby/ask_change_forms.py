@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import Field
 
+from app.domains.baby.feeds import instant, reduce_feed, retimed
 from app.domains.baby.recurrence import is_start
 from app.domains.baby.schemas import (
     BOTTLE_MAX,
@@ -65,7 +66,8 @@ class FeedForm(ChildForm):
     unit: Unit | None
     contents: Literal["breast_milk", "formula"] | None
     side: Literal["left", "right", "both"] | None
-    minutes: float | None = Field(description="how long a breastfeed lasted")
+    minutes: float | None = Field(description="how long a breastfeed lasted. A new at moves only the start and keeps the end, so if the whole "
+                                              "feed was at another time, pass its minutes too")
     made_amount: float | None = Field(description="a new formula bottle: how much was made, in unit")
     leftover_of: str | None = Field(description="the id of the earlier formula bottle this was the rest of")
     clear: list[Literal["note", "amount", "contents", "side", "minutes", "made_amount", "leftover_of"]]
@@ -317,6 +319,23 @@ def kept_whole(data, entry):
         data["duration_minutes"] = timed
 
 
+def on_its_timer(form, entry, place):
+    """A timed feed whose length wasn't given. Its end stays where she tapped it, so a corrected start changes how long it was."""
+    taps = ((entry["was"] or {}).get("data") or {}).get("actions")
+    if not taps or entry["data"].get("method") != "breast" or form.minutes is not None or "minutes" in form.clear:
+        return
+    entry["keeps_timer"] = True
+    if entry["at"] == entry["was"]["at"]:
+        return
+    moved, timer = retimed(taps, iso(entry["at"])), reduce_feed(taps)
+    if any(instant(item["at"]) < entry["at"] for item in moved) or (timer["finished"] and not reduce_feed(moved)["duration_minutes"]):
+        ended = timer["end_at"] and instant(timer["end_at"]).astimezone(place.zone).strftime("%-I:%M %p")
+        raise Problem(f"That start is after the feed's own timer{f', which ended at {ended}' if ended else ''}. If the whole feed was at another "
+                      "time, pass its minutes too")
+    if timer["finished"]:
+        entry["data"]["duration_minutes"] = reduce_feed(moved)["duration_minutes"]
+
+
 def feed(form, entry, place):
     data = entry["data"]
     if form.method and form.method != data.get("method"):
@@ -346,6 +365,7 @@ def feed(form, entry, place):
     if form.minutes is not None and not 1 <= form.minutes <= 1440:
         raise Problem("Minutes are from 1 to 1440")
     kept_whole(data, entry)
+    on_its_timer(form, entry, place)
     if method == "breast" and entry["new"] and not data.get("side"):
         raise Problem("Ask which side it was: left, right or both")
 
