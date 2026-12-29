@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import func, select
@@ -143,7 +143,7 @@ ADDED = [
           doctor="Dr. Cruz", location="Clinic", reminder_minutes=[60, 1440]),
      {"Title": "2-week checkup", "When": "Fri, Nov 6 at 10:00 AM", "For": "Juniper", "Ends": "Fri, Nov 6 at 10:30 AM", "Type": "Appointment",
       "Place": "Clinic", "Doctor": "Dr. Cruz", "Reminder": "1 hour before, 1 day before"}),
-    (form("event", title="Grandma visits", at="2026-11-20T09:00:00+10:00", end="2026-11-22", all_day=True, child_id="none", attendees=["Grandma"]),
+    (form("event", title="Grandma visits", at="2026-11-20T09:00:00+10:00", end="2026-11-21", all_day=True, child_id="none", attendees=["Grandma"]),
      {"Title": "Grandma visits", "When": "Fri, Nov 20", "For": "Everyone", "All day": "Yes", "Ends": "Sat, Nov 21", "With": "Grandma"}),
     (form("event", title="Music class", at="2026-11-06T10:00:00+10:00", repeat={"every": 2, "unit": "weekly", "until": "2027-01-29"}),
      {"Title": "Music class", "When": "Fri, Nov 6 at 10:00 AM", "For": "Juniper", "Repeats": "Every 2 weeks until Fri, Jan 29, 2027"}),
@@ -336,7 +336,7 @@ async def test_what_was_not_said_is_asked_and_a_slip_is_caught(baby_api):  # noq
         (form("custom", title="Growth"), "its own kind"),
         (form("event", title="Visit"), "when it is"),
         (form("event", title="Visit", at="2026-11-06T10:00:00+10:00", end="2026-11-06T09:00:00+10:00"), "end after it starts"),
-        (form("checklist", title="Bag", tick=["Hat"]), "isn't one item"),
+        (form("checklist", title="Bag", tick=["Hat"]), "isn't an item"),
         (form("parent_log", what="blood_pressure", text="high"), "two numbers"),
     ):
         assert said in await refused(baby_api, tools, asked), asked
@@ -368,3 +368,80 @@ async def test_a_repeating_event_is_not_moved_by_mistake(baby_api):  # noqa: F81
     await read(baby_api, tools, identifier)
     assert "only_on" in await refused(baby_api, tools, form("event", at="2026-11-12T08:00:00+10:00", entry_id=identifier))
     assert "isn't one of" in await refused(baby_api, tools, form("event", only_on="2026-11-12T08:00:00+10:00", cancel=True, entry_id=identifier))
+
+
+async def test_moved_to_another_child_it_leaves_its_links_and_says_so(baby_api):  # noqa: F811
+    juniper = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    hana = await add_child(baby_api, HEADERS, name="Hana", birth_date="2026-10-20")
+    bottle = {"method": "bottle", "amount": 1, "unit": "oz", "contents": "formula"}
+    first = await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=juniper, occurred_at=DAY, data=bottle)
+    rest = await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=juniper, occurred_at="2026-11-04T08:30:00+10:00", data={**bottle, "from_bottle": first})
+    visit = await add(baby_api, HEADERS, kind="event", title="Checkup", child_id=juniper, occurred_at=DAY, data={**EVENT, "category": "appointment"})
+    weighed = await add(baby_api, HEADERS, kind="growth", title="Growth", child_id=juniper, occurred_at=DAY, data={"weight": 3.2, "weight_unit": "kg", "event_id": visit})
+    tools = make_tools()
+    for identifier in (first, rest, weighed):
+        await read(baby_api, tools, identifier)
+    leftover, growth = await ready(baby_api, tools, form("feed", child_id=hana, entry_id=rest), form("growth", child_id=hana, entry_id=weighed))
+    assert moved(leftover) == {"For": ("Juniper", "Hana"), "Leftover": ("From an earlier bottle", None)} and leftover["was"]["data"] == {"from_bottle": first}
+    assert moved(growth) == {"For": ("Juniper", "Hana"), "Visit": ("A visit", None)}
+    for change in (leftover, growth):
+        saved = await save(baby_api, change)
+        assert saved.status_code == 200, saved.text
+    assert "linked to itself" in await refused(baby_api, make_tools_with(tools, first), form("feed", leftover_of=first, entry_id=first))
+
+
+def make_tools_with(tools, *identifiers):
+    fresh = make_tools()
+    fresh.citable.update({identifier: tools.citable[identifier] for identifier in identifiers})
+    return fresh
+
+
+async def test_what_one_card_holds_has_to_fit_together(baby_api):  # noqa: F811
+    child = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    asleep = await add(baby_api, HEADERS, kind="sleep", title="Sleep", child_id=child, occurred_at=DAY, data={})
+    tools = make_tools()
+    assert "already running" in await refused(baby_api, tools, {"kind": "delete", "entry_id": asleep}, form("sleep"))  # Unread, it says nothing of it.
+    await read(baby_api, tools, asleep)
+    ended, _ = await ready(baby_api, tools, form("sleep", entry_id=asleep, end="2026-11-04T09:00:00+10:00"), form("sleep"))
+    assert ended["action"] == "edit"
+    assert "already running" in await refused(baby_api, tools, {"kind": "delete", "entry_id": asleep}, form("sleep"), form("sleep"))
+    assert "one form" in str(await ask_for(baby_api, tools, form("sleep", entry_id=asleep, note="x"), {"kind": "delete", "entry_id": asleep.upper()}))
+    spit = form("spit_up", type="spit_up", size="small", after_feed=(fed := await add(
+        baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at=DAY, data={"method": "bottle"})))
+    await read(baby_api, tools, fed)
+    assert "this deletes" in await refused(baby_api, tools, {"kind": "delete", "entry_id": fed}, spit)
+
+
+async def test_a_new_feed_never_ends_the_one_on_the_timer(baby_api):  # noqa: F811
+    child = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    at = "2026-11-04T19:30:00+10:00"
+    await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at=at, data={
+        "method": "breast", "side": "left", "state": "running", "actions": [{"id": str(uuid4()), "action": "start", "at": at, "side": "left"}]})
+    tools = make_tools()
+    assert "since 7:30 PM" in await refused(baby_api, tools, form("feed", method="breast", side="right", minutes=5, at="2026-11-04T19:40:00+10:00"))
+    await ready(baby_api, tools, form("feed", method="breast", side="right", minutes=5, at="2026-11-04T18:00:00+10:00"))
+
+
+async def test_an_entry_from_before_todays_rules_is_left_to_the_app(baby_api):  # noqa: F811
+    child = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    old = await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at=DAY, data={"method": "bottle", "amount": 40, "unit": "ml"})
+    async with baby_api.sessions() as db:
+        row = await db.get(BabyRecord, UUID(old))
+        row.data = {"method": "bottle", "amount": 40}
+        await db.commit()
+    tools = make_tools()
+    await read(baby_api, tools, old)
+    assert "older version" in await refused(baby_api, tools, form("feed", amount=60, unit="ml", entry_id=old))
+    await ready(baby_api, tools, form("feed", method="bottle", amount=1, unit="oz", at=DAY))  # Pointing it out still works.
+
+
+async def test_a_visit_in_another_time_zone_reads_on_the_parents_clock(baby_api):  # noqa: F811
+    identifier = await add(baby_api, HEADERS, kind="event", title="Call", body="", occurred_at="2026-11-06T09:00:00+10:00",
+                           data={"timezone": "America/Los_Angeles", "all_day": False})
+    tools = make_tools()
+    await read(baby_api, tools, identifier)
+    [change] = await ready(baby_api, tools, form("event", at="2026-11-06T10:00:00+10:00", entry_id=identifier))
+    assert moved(change) == {"When": ("Fri, Nov 6 at 9:00 AM", "Fri, Nov 6 at 10:00 AM")}
+    [mine] = await ready(baby_api, tools, form("event", title="My checkup", at="2026-11-06", all_day=True, for_me=True, reminder_minutes=[0, 1440]))
+    assert lines(mine) == {"Title": "My checkup", "When": "Fri, Nov 6", "All day": "Yes", "Type": "Appointment", "Visit for": "You",
+                           "Reminder": "That morning, The day before"}
