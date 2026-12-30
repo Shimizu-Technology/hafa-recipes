@@ -693,6 +693,8 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     // What was left in it, as Drank started. The other phone's feed from it since makes that less.
     offered = fromLeft ? `${leftover!.amount} ${leftover!.unit}` : "",
     [started, setStarted] = useState(offered),
+    // Whether Drank is hers now, even set to what it started from.
+    [hers, setHers] = useState(false),
     [made, setMade] = useState<BottleSize | null>(() => usual ?? (opened?.expired ? null : opened?.made) ?? null),
     // From a leftover with no usual size set, it's still formula with a bottle to show.
     formula = !!made || fromLeft,
@@ -725,10 +727,11 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     setShown(drawn);
     setStarted(offered);
     setBottle(firstDrank(fromLeft ? "leftover" : "new"));
+    setHers(false);
   } else if (started !== offered) {
     // Less in the same bottle now: Drank follows it, unless she's set her own.
     setStarted(offered);
-    if (`${bottle.amount} ${bottle.unit}` === started) setBottle(firstDrank("leftover"));
+    if (!hers) setBottle(firstDrank("leftover"));
   }
   function choose(from: string) {
     // Kept even when it's what's showing already: her tap says which, so a time she sets after can't bring the other back.
@@ -753,7 +756,7 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     </View>}
     {formula && <Copy kind="small" tone="muted" limit={statusTextLimit} lines={1}>Drank</Copy>}
     {/* A new source starts its own Drank, so what she typed for the other can't stay on screen. */}
-    <AmountStepper key={`${drawn} ${offered}`} amount={bottle} onChange={setBottle} label={formula ? "Drank" : "Amount"} note={invalid ? "Enter a valid amount" : same ? "Same as last time" : undefined} keep="Same as last time" />
+    <AmountStepper key={`${drawn} ${offered}`} amount={bottle} onChange={(next) => { setBottle(next); setHers(true); }} label={formula ? "Drank" : "Amount"} note={invalid ? "Enter a valid amount" : same ? "Same as last time" : undefined} keep="Same as last time" />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {(["breast_milk", "formula"] as const).map((contents) => <Option key={contents} label={contentWords[contents]} strong={formula ? contents === "formula" : start.contents === contents} height={64} twoColumns={twoColumns}
         disabled={invalid} onPress={() => { if (!invalid) onSave({ ...bottle, contents, ...(contents === "formula" ? { made, from_bottle: fromLeft ? leftover!.bottleId : null } : {}) }); }} />)}

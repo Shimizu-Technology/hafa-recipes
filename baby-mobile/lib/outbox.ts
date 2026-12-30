@@ -903,6 +903,9 @@ export function advancePending(m: Mutation, done: Mutation, result: BabyRecord):
     if (made === undefined || (m.series.revision ?? 0) + 1 !== made) return m;
     return { ...m, series: { ...m.series, revision: made }, ...(m.base ? { base: { ...m.base, after: m.base.after.filter((id) => id !== done.id) } } : {}) };
   }
+  // What's still here from a bottle that was the rest of an earlier one is from that one, as the API has it for what it knew.
+  const first = done.type === "save" && result.kind === "feeding" ? result.data.from_bottle : undefined;
+  if (first && m.type === "save" && m.record.data.from_bottle === result.id && m.record.id !== first) return { ...m, record: { ...m.record, data: { ...m.record.data, from_bottle: first } } };
   if ((m.type !== "save" && m.type !== "delete") || m.record.id !== result.id) return m;
   // A save that never saw this request has nothing of it in, so this revision isn't its to follow.
   if (m.type === "save" && m.base && !m.base.after.includes(done.id)) return m;

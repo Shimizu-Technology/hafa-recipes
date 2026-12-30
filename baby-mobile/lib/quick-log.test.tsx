@@ -3524,7 +3524,7 @@ describe("bottle good for", () => {
     setup();
     const source = madeAgo(30), rows = [source], drunk = { ...madeAgo(8, "theirs"), data: { method: "bottle", amount: 10, unit: "ml", contents: "formula", from_bottle: source.id } } as BabyRecord, both = [drunk, source],
       picker = () => renderer!.root.findAll((n) => typeof n.props.onTime === "function")[0], drank = () => renderer!.root.findAll((n) => String(n.type) === "TextInput")[0].props.value;
-    for (const [typed, after] of [[null, "15"], ["12", "12"]] as const) {
+    for (const [typed, after] of [[null, "15"], ["12", "12"], ["25", "25"]] as const) {
       await mount(rows);
       await press("Bottle", rows);
       await act(async () => picker().props.onTime(new Date(start.getTime() - 20 * 60_000).toISOString()));

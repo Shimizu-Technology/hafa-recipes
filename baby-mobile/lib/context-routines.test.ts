@@ -683,6 +683,14 @@ describe("from the review of #543: when the queue meets a failure", () => {
       expect(mock.api.save.mock.calls.map(([value]: any) => value.data.from_bottle)).toEqual(["bottle", null, "kept"]);
       expect(baby.state.outbox).toEqual([]);
     });
+    it("a stopped feed from a bottle found to be the rest of another goes to that one, so trying it again keeps its link", async () => {
+      const middle = feed("middle", { from_bottle: "bottle" }), last = { ...feed("last", { from_bottle: "middle" }), error: "Amount is too large." };
+      mock.api = { ...base(), save: vi.fn(async (value: any) => ({ ...optimisticRecord(value), revision: (value.revision ?? 0) + 1 })) };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [last, middle] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(sent()).toEqual([["middle", "bottle"]]);
+      expect(baby.state.outbox).toMatchObject([{ id: "m-last", error: "Amount is too large.", record: { data: { from_bottle: "bottle" } } }]);
+    });
     it.each([["held for its Undo", {}], ["backing off after a server error", { attempts: 1 }]])("waits for its bottle's save while that's %s, then goes after it with its link", async (_, extra) => {
       mock.api = server();
       const held = { ...bottle, ...extra, hold_until: new Date(Date.now() + 10_000).toISOString() };

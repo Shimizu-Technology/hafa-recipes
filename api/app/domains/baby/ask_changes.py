@@ -346,7 +346,7 @@ class Batch(NamedTuple):
     asleep: set  # Children it has started a sleep for.
     nursing: dict  # When it starts a feed's timer, by child.
     nursed: list  # The child and time of each breastfeed it adds or moves.
-    bottles: dict  # The earlier bottle each feed it changes will be from, or None for its own.
+    feeds: dict  # The child and data each feed it changes will have.
 
 
 def batch_of(forms, tools):
@@ -439,7 +439,9 @@ async def linked_to(form, row, entry, tools, db, owner, batch):
     """Each entry the form links to, once it's one this can be linked to."""
     for text, wanted in linked_ids(form):
         linked = await readable_entry(tools, db, owner, text, "the linked id")
-        if linked.kind != wanted or (linked.child_id != entry["child_id"] and (wanted == "feeding" or linked.child_id is not None)):
+        # As it will be by then: the same card may change it first.
+        child_id, data = batch.feeds.get(linked.id, (linked.child_id, linked.data or {}))
+        if linked.kind != wanted or (child_id != entry["child_id"] and (wanted == "feeding" or child_id is not None)):
             raise Problem(f"The linked entry has to be {'a feed' if wanted == 'feeding' else 'a visit'} of the same child")
         if linked.id in batch.leaving or (row is not None and linked.id == row.id):
             raise Problem("It can't be linked to itself, or to an entry this deletes")
@@ -453,9 +455,9 @@ async def linked_to(form, row, entry, tools, db, owner, batch):
                 raise Problem("A private question can't be on a visit the family shares: leave out just_me or the visit")
         if linked.space_id != home:
             raise Problem("Those two entries are shared differently, so they can't be linked")
-        if form.kind == "feed" and (first := batch.bottles.get(linked.id, (linked.data or {}).get("from_bottle"))):
+        if form.kind == "feed" and (first := data.get("from_bottle")):
             raise Problem(f"That feed was itself from an earlier bottle: use {first}")
-        if form.kind == "feed" and (linked.data or {}).get("contents") != "formula":
+        if form.kind == "feed" and data.get("contents") != "formula":
             raise Problem("A leftover is from an earlier formula bottle")
         yield linked
 
@@ -595,7 +597,7 @@ async def prepared(form, tools, db, owner, place, names, batch):
             linked.occurred_at, place.zone, place.now.astimezone(place.zone).date())
     names = {**names, **links}
     if kind == "feeding" and row is not None:
-        batch.bottles[row.id] = entry["data"].get("from_bottle")
+        batch.feeds[row.id] = (entry["child_id"], dict(entry["data"]))
     today = place.now.astimezone(place.zone).date()
     if kind in HAPPENED and (was is None or entry["at"] != was["at"] or "duration_minutes" in entry["data"]):
         # A day counts from its start, so noon today is fine in the morning.

@@ -576,6 +576,8 @@ async def test_a_feed_logged_as_a_new_bottle_becomes_the_rest_of_an_earlier_one(
     # On one card, the third is from the first too: the second won't be a bottle of its own by then.
     both = make_tools_with(tools, first, wrong, last)
     assert first in await refused(baby_api, both, form("feed", entry_id=wrong, leftover_of=first), form("feed", entry_id=last, leftover_of=wrong))
+    assert "formula bottle" in await refused(baby_api, make_tools_with(tools, first, last), form("feed", entry_id=first, contents="breast_milk", clear=["made_amount"]),
+                                             form("feed", entry_id=last, leftover_of=first))
     # Hours later is still the same bottle, and it stops being a new one without being told to.
     [change] = await ready(baby_api, tools, form("feed", entry_id=wrong, leftover_of=first))
     assert moved(change) == {"Made": ("60 mL", None), "Same bottle as": (None, moved(change)["Same bottle as"][1])}

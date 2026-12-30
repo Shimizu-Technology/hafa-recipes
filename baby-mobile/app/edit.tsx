@@ -1826,8 +1826,9 @@ export default function Edit() {
             label="Which bottle"
             options={[{ value: "", label: "Its own bottle" }, ...earlier.map(named),
               ...(linked ? [named(linked)] : from && !earlier.some((row) => row.id === from) ? [{ value: from, label: "An earlier bottle" }] : [])]}
-            // The rest of a bottle isn't a new one, so it says nothing was made for it. Its own bottle again, what was made comes back.
-            onChange={(id) => data(id ? { from_bottle: id, made: null } : { from_bottle: null, made: saved?.data.made ?? null })}
+            // The rest of a bottle isn't a new one, so it says nothing was made for it. Its own bottle again, what was made comes back;
+            // not known here, it's left out, and the API keeps what it has.
+            onChange={(id) => data(id ? { from_bottle: id, made: null } : { from_bottle: null, made: saved?.data.made ?? undefined })}
           />
         </>;
       })()}

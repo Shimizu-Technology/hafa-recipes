@@ -598,3 +598,18 @@ it("a feed moved to the other baby no longer says it's from the first one's bott
   await save(1);
   expect((b.state.outbox as Extract<Mutation, { type: "save" }>[]).at(-1)!.record).toMatchObject({ child_id: "older", data: { from_bottle: null, amount: 30 } });
 });
+
+it("its own bottle again never says nothing was made when this phone can't tell", async () => {
+  const b = setup(), feed = (id: string, at: string, data = {}): BabyRecord => ({ ...older, id, kind: "feeding", title: "Feeding", child_id: "newborn", occurred_at: at,
+    data: { method: "bottle", amount: 30, unit: "ml", contents: "formula", ...data } as BabyRecord["data"] }), late = feed("late", "2026-12-01T02:30:00.000Z", { from_bottle: "first", made: null });
+  b.state = { ...b.state, records: [feed("first", "2026-12-01T01:00:00.000Z")] };
+  // A draft she left with the earlier bottle picked: what the entry has isn't here any more.
+  mock.params = { id: "late", kind: "feeding" };
+  b.state.drafts = { ["record:late"]: { ...late, files: [], existing: true } as unknown as EditorDraft };
+  await mount();
+  await act(async () => all("Chips").find((n) => n.props.label === "Which bottle")!.props.onChange(""));
+  await save();
+  const { data } = (b.state.outbox as Extract<Mutation, { type: "save" }>[]).at(-1)!.record;
+  expect(JSON.parse(JSON.stringify(data))).toMatchObject({ from_bottle: null });
+  expect(JSON.parse(JSON.stringify(data))).not.toHaveProperty("made");
+});
