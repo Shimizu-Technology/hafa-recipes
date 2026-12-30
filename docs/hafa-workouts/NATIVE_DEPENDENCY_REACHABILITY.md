@@ -854,4 +854,4 @@ Three advisories cover node-forge before 1.5.0. It arrives through the Expo CLI 
 
 ### minimatch 11.0.25 and ua-parser-js 1.0.42 (2026-12-30)
 
-New advisories cover minimatch 11.0.0 to 11.0.24, reached through expo-updates' glob on the build machine, and ua-parser-js 1.0.41, reached through react-native-web. The lock moves to 11.0.25 and 1.0.42, with the two packages minimatch 11.0.25 needs (brace-expansion 5.1.6 and @isaacs/nonrecursive-glob-match 1.1.14). No exception is added. The reviewed lockfile SHA-256 is `0196c7e01a23c58512ff1955703d407ef77047a063d1be6510702ab56cb7635a`.
+New advisories cover minimatch 11.0.0 to 11.0.24, reached through the glob that Expo's build tools share (the CLI, config, config plugins, Metro config and expo-updates) on the build machine, and ua-parser-js 1.0.0 to 1.0.41 (1.0.41 was locked), reached through react-native-web's fbjs. The lock moves to 11.0.25 and 1.0.42, with the two packages minimatch 11.0.25 needs (brace-expansion 5.1.6 and @isaacs/nonrecursive-glob-match 1.1.14). No exception is added. The reviewed lockfile SHA-256 is `0196c7e01a23c58512ff1955703d407ef77047a063d1be6510702ab56cb7635a`.
