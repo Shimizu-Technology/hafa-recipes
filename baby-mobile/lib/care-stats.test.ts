@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
-import { apiAverage, averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, splitAtMidnight, diaperStack, feedingMix, perLoggedDay, statsNote, waitingEntries, wholePercents } from "./care-stats";
+import { apiAverage, averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, splitAtMidnight, diaperStack, bottlesUsed, feedingMix, perLoggedDay, statsNote, waitingEntries, wholePercents } from "./care-stats";
 import { answer, day } from "./care-stats-fixtures";
 
 const guam = "Pacific/Guam", now = new Date("2026-11-04T10:00:00Z"); // 8 PM on Nov 4 in Guam.
@@ -220,4 +220,10 @@ describe("rounds averages as the API does", () => {
       expect(wet, `${t}/${d}`).toBe(python(t, d));
     }
   });
+});
+
+it("counts bottles, not feeds from them, and falls back to feeds for an API that can't say", () => {
+  const { feeding } = answer([]);
+  expect(bottlesUsed({ ...feeding, bottle_count: 6, bottles: 5 })).toBe(5);
+  expect(bottlesUsed({ ...feeding, bottle_count: 6 })).toBe(6);
 });

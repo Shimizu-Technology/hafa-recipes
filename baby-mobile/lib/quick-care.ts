@@ -378,9 +378,9 @@ export function lastAmountUnit(rows: readonly BabyRecord[]): "oz" | "ml" | undef
   return rows.filter((row) => (row.kind === "pumping" || (row.kind === "feeding" && row.data.method === "bottle")) && row.data.unit).sort(newestFirst)[0]?.data.unit as "oz" | "ml" | undefined;
 }
 
-/** A bottle starts from the last one: same amount, same unit, same milk. Ounces until she uses something else. */
+/** A bottle starts from the last new one: same amount, same unit, same milk. Ounces until she uses something else. */
 export function bottleStart(rows: BabyRecord[], childId: string | null, usual: "oz" | "ml" = "oz"): BottleChoice {
-  const last = rows.filter((row) => row.kind === "feeding" && row.child_id === childId && row.data.method === "bottle").sort(newestFirst)[0];
+  const last = rows.filter((row) => row.kind === "feeding" && row.child_id === childId && row.data.method === "bottle" && !row.data.from_bottle).sort(newestFirst)[0];
   const unit = last?.data.unit ?? usual, amount = last?.data.amount;
   return typeof amount === "number" && amount > 0
     ? { amount, unit, contents: last!.data.contents ?? undefined, fromLast: true }

@@ -556,12 +556,34 @@ async def test_moved_to_another_child_it_leaves_its_links_and_says_so(baby_api):
     [note] = await ready(baby_api, tools, form("journal", child_id=hana, entry_id=noted))
     assert moved(note) == {"For": ("Juniper", "Hana"), "Visit": ("A visit", None)}
     leftover, growth = await ready(baby_api, tools, form("feed", child_id=hana, entry_id=rest), form("growth", child_id=hana, entry_id=weighed))
-    assert moved(leftover) == {"For": ("Juniper", "Hana"), "Leftover": ("From an earlier bottle", None)} and leftover["was"]["data"] == {"from_bottle": first}
+    assert moved(leftover) == {"For": ("Juniper", "Hana"), "Same bottle as": ("From an earlier bottle", None)} and leftover["was"]["data"] == {"from_bottle": first}
     assert moved(growth) == {"For": ("Juniper", "Hana"), "Visit": ("A visit", None)}
     for change in (leftover, growth, note):
         saved = await save(baby_api, change)
         assert saved.status_code == 200, saved.text
     assert "linked to itself" in await refused(baby_api, make_tools_with(tools, first), form("feed", leftover_of=first, entry_id=first))
+
+
+@needs_database
+async def test_a_feed_logged_as_a_new_bottle_becomes_the_rest_of_an_earlier_one(baby_api):  # noqa: F811
+    child = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    bottle = {"method": "bottle", "amount": 30, "unit": "ml", "contents": "formula", "made": {"amount": 60, "unit": "ml"}}
+    first, wrong, last = [await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, data=bottle,
+                                    occurred_at=f"2026-11-04T{at}:00+10:00") for at in ("08:00", "10:30", "10:50")]
+    tools = make_tools()
+    for identifier in (first, wrong, last):
+        await read(baby_api, tools, identifier)
+    # Hours later is still the same bottle, and it stops being a new one without being told to.
+    [change] = await ready(baby_api, tools, form("feed", entry_id=wrong, leftover_of=first))
+    assert moved(change) == {"Made": ("60 mL", None), "Same bottle as": (None, moved(change)["Same bottle as"][1])}
+    saved = await save(baby_api, change)
+    assert saved.status_code == 200 and saved.json()["data"]["from_bottle"] == first and "made" not in saved.json()["data"]
+    await read(baby_api, tools, wrong)
+    assert first in await refused(baby_api, tools, form("feed", entry_id=last, leftover_of=wrong))
+    # Said to be a new bottle after all, it lets go of the earlier one.
+    [change] = await ready(baby_api, tools, form("feed", entry_id=wrong, made_amount=90, unit="ml"))
+    saved = await save(baby_api, change)
+    assert saved.json()["data"]["made"]["amount"] == 90 and "from_bottle" not in saved.json()["data"]
 
 
 def make_tools_with(tools, *identifiers):

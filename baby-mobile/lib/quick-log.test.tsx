@@ -3186,7 +3186,7 @@ describe("bottle good for", () => {
     await mount(rows);
     await press("Bottle", rows);
     // Nothing left over yet: no choice to make, and the bottle starts at the usual size.
-    expect(target("From the leftover, 25 mL")).toBeUndefined();
+    expect(target("Same bottle, 25 mL left")).toBeUndefined();
     expect(texts()).toEqual(expect.arrayContaining(["Made 60 mL", "Leaves 25 mL · good for 1 hour"]));
     expect(renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.children === "Drank")).toHaveLength(1);
     expect(drankField().props.value).toBe("35");
@@ -3199,7 +3199,7 @@ describe("bottle good for", () => {
     const after = [first as BabyRecord, ...rows];
     await refresh(after);
     await press("Bottle", after);
-    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    expect(chosen("Same bottle, 25 mL left")).toBe(true);
     expect(texts()).toEqual(expect.arrayContaining(["25 mL in the bottle", "Nothing left over"]));
     expect(drankField().props.value).toBe("25");
     await act(async () => drankField().props.onChangeText("10"));
@@ -3253,35 +3253,75 @@ describe("bottle good for", () => {
     new Date(start.getTime() - minutes * 60_000).toISOString());
   const later = async (minutes: number, rows: BabyRecord[]) => { vi.setSystemTime(new Date(start.getTime() + minutes * 60_000)); await refresh(rows); };
 
-  it("left open past the hour, what she drank saves with no bottle of its own, and Today shows no countdown", async () => {
+  it("left open past the hour, what she drank is still from that bottle, and Today shows no countdown", async () => {
     setup();
     const rows = [madeAgo(50)];
     await mount(rows);
     await press("Bottle", rows);
-    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    expect(chosen("Same bottle, 25 mL left")).toBe(true);
     await later(15, rows);
     // Still on screen, so nothing moves under her thumb, but the save is checked against the clock.
-    expect(target("From the leftover, 25 mL")).toBeDefined();
+    expect(target("Same bottle, 25 mL left")).toBeDefined();
     await press("Formula", rows);
     // Never a fresh 60 mL bottle with a new hour on formula that's already past one.
-    expect(lastSave().data).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula" });
+    expect(lastSave().data).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", from_bottle: "made" });
     const after = [lastSave() as BabyRecord, ...rows];
     await act(async () => renderer!.update(<CareGlance child={child} rows={after} now={new Date()} />));
     expect(texts().filter((text) => /good for/.test(text))).toEqual([]);
     expect(renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute")[0].props.children).toBe("");
   });
 
-  it("the other phone deleted or replaced the bottle while the log was open: no link, and never a new bottle", async () => {
+  it("past the hour the same bottle is still offered, a new one is where it starts, and the rest never starts a new hour", async () => {
+    setup();
+    const rows = [madeAgo(75)];
+    await mount(rows);
+    await press("Bottle", rows);
+    expect(chosen("New bottle")).toBe(true);
+    expect(chosen("Same bottle, past 1 hour")).toBe(false);
+    expect(texts()).toContain("Made 60 mL");
+    await press("Same bottle, past 1 hour", rows);
+    expect(chosen("Same bottle, past 1 hour")).toBe(true);
+    expect(texts()).toContain("25 mL in the bottle");
+    expect(drankField().props.value).toBe("25");
+    await act(async () => drankField().props.onChangeText("10"));
+    expect(texts()).toContain("Leaves 15 mL · past 1 hour");
+    await press("Formula", rows);
+    expect(lastSave().data).toEqual({ method: "bottle", amount: 10, unit: "ml", contents: "formula", from_bottle: "made" });
+    // Today keeps the bottle's own hour: past it, with what's really left.
+    const after = [lastSave() as BabyRecord, ...rows];
+    await act(async () => renderer!.update(<CareGlance child={child} rows={after} now={start} />));
+    expect(renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute")[0].props.children).toBe("Bottle past 1 hour · Toss the 15 mL left");
+  });
+
+  it("stops offering the same bottle once it's empty, a new one is made, or four hours are up", async () => {
+    const emptied = bottle("rest", { amount: 25, unit: "ml", contents: "formula", from_bottle: "made" }, new Date(start.getTime() - 5 * 60_000).toISOString());
+    for (const [rows, offered] of [[[madeAgo(239)], true], [[madeAgo(240)], false], [[emptied, madeAgo(75)], false]] as const) {
+      setup();
+      await mount([...rows]);
+      await press("Bottle", [...rows]);
+      expect(!!target("Same bottle, past 1 hour")).toBe(offered);
+      await act(async () => renderer!.unmount());
+    }
+    setup();
+    const replaced = [madeAgo(65, "newer"), madeAgo(120)];
+    await mount(replaced);
+    await press("Bottle", replaced);
+    await press("Same bottle, past 1 hour", replaced);
+    await press("Formula", replaced);
+    expect(lastSave().data.from_bottle).toBe("newer");
+  });
+
+  it("the other phone made another bottle while the log was open: she still drank from the one she chose; deleted, it saves unlinked", async () => {
     for (const change of ["deleted", "replaced"] as const) {
       setup();
       const rows = [madeAgo(30)];
       await mount(rows);
       await press("Bottle", rows);
-      expect(chosen("From the leftover, 25 mL")).toBe(true);
+      expect(chosen("Same bottle, 25 mL left")).toBe(true);
       const now = change === "deleted" ? [] : [madeAgo(1, "theirs"), ...rows];
       await refresh(now);
       await press("Formula", now);
-      expect(lastSave().data, change).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula" });
+      expect(lastSave().data, change).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", ...(change === "replaced" ? { from_bottle: "made" } : {}) });
       await act(async () => renderer!.unmount());
     }
   });
@@ -3294,11 +3334,11 @@ describe("bottle good for", () => {
     await press("Bottle", rows);
     await press("Change time, Now", rows);
     await press("15 min ago", rows);
-    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    expect(chosen("Same bottle, 25 mL left")).toBe(true);
     await act(async () => drankField().props.onChangeText("10"));
     // The source bottle is deleted on the other phone while the panel is open.
     await refresh([older]);
-    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    expect(chosen("Same bottle, 25 mL left")).toBe(true);
     expect(drankField().props.value).toBe("10");
     await press("Formula", [older]);
     expect(lastSave().data).toEqual({ method: "bottle", amount: 10, unit: "ml", contents: "formula" });
@@ -3314,13 +3354,13 @@ describe("bottle good for", () => {
     await press("New bottle", rows);
     expect(drankField().props.value).toBe("35");
     await act(async () => drankField().props.onChangeText("40"));
-    await press("From the leftover, 25 mL", rows);
+    await press("Same bottle, 25 mL left", rows);
     expect(drankField().props.value).toBe("25");
     await press("Formula", rows);
     expect(lastSave().data).toMatchObject({ amount: 25, from_bottle: "made" });
   });
 
-  it("a time moved out of the bottle's hour isn't offered its leftover, nor called good for an hour that's gone", async () => {
+  it("a time moved to before the bottle isn't offered its leftover, nor called good for an hour that's gone", async () => {
     setup();
     const rows = [madeAgo(40)];
     await mount(rows);
@@ -3328,11 +3368,11 @@ describe("bottle good for", () => {
     await press("Change time, Now", rows);
     await press("30 min ago", rows);
     // Ten minutes after the bottle was made: still its hour.
-    expect(target("From the leftover, 25 mL")).toBeDefined();
+    expect(target("Same bottle, 25 mL left")).toBeDefined();
     await press("Change time", rows);
     await press("1 hour ago", rows);
     // Before the bottle was made: there was no leftover then.
-    expect(target("From the leftover, 25 mL")).toBeUndefined();
+    expect(target("Same bottle, 25 mL left")).toBeUndefined();
     // Drank starts again for a new bottle, as if she'd chosen it.
     expect(drankField().props.value).toBe("35");
     expect(texts()).toEqual(expect.arrayContaining(["Made 60 mL", "Leaves 25 mL · past 1 hour"]));
@@ -3379,12 +3419,13 @@ describe("bottle good for", () => {
 
   it("opens against the time it really is, not a screen clock half a minute behind", async () => {
     setup();
-    // Past its hour by 10 seconds; the screen's clock still says 20 seconds before.
+    // Past its hour by 10 seconds; the screen's clock still says 20 seconds before. So it doesn't start from it.
     const rows = [madeAgo(60 + 10 / 60)], stale = new Date(start.getTime() - 30_000), log = () => <QuickLog child={child} rows={rows} now={stale} />;
     await act(async () => { renderer = create(log()); });
     await act(async () => { await target("Bottle")!.props.onPress(); });
     await act(async () => renderer!.update(log()));
-    expect(target("From the leftover, 25 mL")).toBeUndefined();
+    expect(target("Same bottle, 25 mL left")).toBeUndefined();
+    expect(chosen("Same bottle, past 1 hour")).toBe(false);
     expect(texts()).toContain("Made 60 mL");
   });
 
@@ -3397,7 +3438,7 @@ describe("bottle good for", () => {
     await act(async () => drankField().props.onChangeText("10"));
     expect(texts()).toContain("Leaves 15 mL · keeps its hour");
     await refresh(corrected);
-    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    expect(chosen("Same bottle, 25 mL left")).toBe(true);
     expect(drankField().props.value).toBe("10");
     expect(texts()).toContain("Leaves 15 mL · past 1 hour");
   });
@@ -3407,13 +3448,13 @@ describe("bottle good for", () => {
       replaced = [bottle("second", { amount: 20, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } }, new Date(start.getTime() - 10 * 60_000).toISOString())];
     await mount(first);
     await press("Bottle", first);
-    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    expect(chosen("Same bottle, 25 mL left")).toBe(true);
     await press("Change time", first);
     await press("5 min ago", replaced);
     await press("Change time", replaced);
     await press("Now", replaced);
-    expect(target("From the leftover, 25 mL")).toBeUndefined();
-    expect(chosen("From the leftover, 40 mL")).toBe(true);
+    expect(target("Same bottle, 25 mL left")).toBeUndefined();
+    expect(chosen("Same bottle, 40 mL left")).toBe(true);
   });
   it("a time moved from one bottle's hour into another's starts Drank again from that bottle", async () => {
     setup();
@@ -3422,12 +3463,12 @@ describe("bottle good for", () => {
       rows = [newer, older];
     await mount(rows);
     await press("Bottle", rows);
-    expect(chosen("From the leftover, 40 mL")).toBe(true);
+    expect(chosen("Same bottle, 40 mL left")).toBe(true);
     await act(async () => drankField().props.onChangeText("12"));
     await press("Change time, Now", rows);
     await press("1 hour ago", rows);
     // An hour ago the older bottle was the one in hand, and still good.
-    expect(chosen("From the leftover, 25 mL")).toBe(true);
+    expect(chosen("Same bottle, 25 mL left")).toBe(true);
     expect(drankField().props.value).toBe("25");
     await press("Formula", rows);
     expect(lastSave().data).toEqual({ method: "bottle", amount: 25, unit: "ml", contents: "formula", from_bottle: "older" });
@@ -3444,16 +3485,41 @@ describe("bottle good for", () => {
     expect(texts()).not.toContain("Leaves 25 mL · good for 1 hour");
   });
 
+  it("on a past day, offers the bottle in hand at the time she sets, from that day's own feeds", async () => {
+    setup();
+    const made = bottle("made", { amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } }, "2026-11-03T03:00:00.000Z"),
+      past = () => <QuickLog child={child} rows={[]} dayRows={[made]} now={new Date()} pastDay={{ key: "2026-11-03", timezone: "Pacific/Guam" }} />,
+      tapped = async (label: string) => { await act(async () => { await target(label)!.props.onPress(); }); await act(async () => renderer!.update(past())); };
+    await act(async () => { renderer = create(past()); });
+    await tapped("Bottle");
+    expect(target("Same bottle, past 1 hour")).toBeUndefined();
+    const picker = () => renderer!.root.findAll((n) => typeof n.props.onTime === "function")[0];
+    await act(async () => picker().props.onTime("2026-11-03T05:00:00.000Z"));
+    await act(async () => renderer!.update(past()));
+    await tapped("Same bottle, past 1 hour");
+    await tapped("Formula");
+    expect(lastSave()).toMatchObject({ occurred_at: "2026-11-03T05:00:00.000Z", data: { amount: 25, from_bottle: "made" } });
+    expect(lastSave().data).not.toHaveProperty("made");
+  });
+
+  it("the next new bottle starts at the last new one's amount, not what finished an old one", async () => {
+    setup();
+    const rows = [bottle("rest", { amount: 25, unit: "ml", contents: "formula", from_bottle: "made" }, new Date(start.getTime() - 5 * 60_000).toISOString()), madeAgo(75)];
+    await mount(rows);
+    await press("Bottle", rows);
+    expect(drankField().props.value).toBe("35");
+  });
+
   it("from a leftover with no usual size set, it still shows the bottle and asks what she drank", async () => {
     setup();
     delete (child as { details?: unknown }).details;
     const rows = [madeAgo(90)];
     await mount(rows);
     await press("Bottle", rows);
-    expect(target("From the leftover, 25 mL")).toBeUndefined();
+    expect(target("Same bottle, 25 mL left")).toBeUndefined();
     await press("Change time, Now", rows);
     await press("1 hour ago", rows);
-    await press("From the leftover, 25 mL", rows);
+    await press("Same bottle, 25 mL left", rows);
     expect(texts()).toContain("25 mL in the bottle");
     expect(renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.children === "Drank")).toHaveLength(1);
     expect(drankField().props.value).toBe("25");

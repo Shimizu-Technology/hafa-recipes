@@ -5,6 +5,9 @@
  *
  * The newest formula bottle that isn't from a leftover is the one in hand. A bottle logged with no `made` (an older build, or
  * no usual size set) is a new bottle too, with nothing known about its leftover, so it ends the last one's timer.
+ *
+ * The hour says what's safe, not what happened (Leon, Dec 30): the rest of a bottle given after it is still that bottle,
+ * so it links to it, takes from it, counts as one bottle, and never starts a new hour.
  */
 import { ozToMl } from "./care-format";
 import { newestFirst } from "./feed-reducer";
@@ -14,6 +17,8 @@ import type { BabyRecord, BottleSize, RecordData } from "./models";
 export const bottleGoodFor = 60 * 60_000;
 /** How long the "past 1 hour" line stays after that, so whoever's next sees it, before it goes on its own. */
 export const expiredShowsFor = 30 * 60_000;
+/** How long the log still offers the same bottle, from its feed's start. After the hour a new bottle is where it starts. */
+export const sameBottleFor = 4 * 60 * 60_000;
 /** A phone's clock can run a little ahead. A bottle dated further ahead is a typo or a plan, not the one in hand. */
 export const bottleSkew = 5 * 60_000;
 /** The biggest bottle anyone makes, as the API allows it: about a litre. */
@@ -59,19 +64,21 @@ export function leftAfter(made: BottleSize, amount: Pick<BottleSize, "amount" | 
   return Math.max(0, tidy(made.amount - inUnit(amount.amount, amount.unit, made.unit), made.unit));
 }
 
+/** The bottle a feed came from: its own, or the earlier one it finished. One bottle over two feeds is one bottle, two feeds. */
+export const bottleOf = (row: Pick<Row, "id" | "data">) => (row.data.contents === "formula" && row.data.from_bottle) || row.id;
+
 /**
- * The leftover formula for this baby (or the newest bottle's, with no baby given), or null when there's none to show. A
- * bottle dated more than `bottleSkew` after `now` doesn't count yet, so a typo'd time can't stretch the hour or hide the
- * bottle really in hand. Given a past `now`, it's the bottle that was in hand then.
+ * The bottle in hand and what's left in it, for up to `sameBottleFor` from its feed: what the log can offer as the same
+ * bottle, past its hour or not. `bottleLeftover` is the part of that Today still shows.
  */
-export function bottleLeftover(records: readonly Row[], now: Date, childId?: string | null): BottleLeftover | null {
+export function bottleInHand(records: readonly Row[], now: Date, childId?: string | null): BottleLeftover | null {
   const latest = now.getTime() + bottleSkew,
     formula = records.filter((row) => isFormulaBottle(row) && (childId === undefined || row.child_id === childId) && !(Date.parse(row.occurred_at) > latest)),
     bottle = formula.filter((row) => !row.data.from_bottle).sort(newestFirst)[0],
     made = bottle?.data.made, start = bottle ? Date.parse(bottle.occurred_at) : NaN;
   if (!bottle || !made || !(made.amount > 0) || !Number.isFinite(start)) return null;
   const goodUntil = start + bottleGoodFor, at = now.getTime();
-  if (at >= goodUntil + expiredShowsFor) return null;
+  if (at >= start + sameBottleFor) return null;
   // Each feed once: a phone's waiting copy and the API's can both be in the rows.
   const taken = [...new Map(formula.filter((row) => row.id === bottle.id || (row.data.from_bottle === bottle.id && row.child_id === bottle.child_id))
       .map((row) => [row.id, row])).values()].reduce((sum, row) => sum + drank(row, made.unit), 0),
@@ -82,32 +89,54 @@ export function bottleLeftover(records: readonly Row[], now: Date, childId?: str
     expired: at >= goodUntil, msLeft: Math.min(bottleGoodFor, Math.max(0, goodUntil - at)) };
 }
 
+/**
+ * The leftover formula for this baby (or the newest bottle's, with no baby given), or null when there's none to show. A
+ * bottle dated more than `bottleSkew` after `now` doesn't count yet, so a typo'd time can't stretch the hour or hide the
+ * bottle really in hand. Given a past `now`, it's the bottle that was in hand then.
+ */
+export function bottleLeftover(records: readonly Row[], now: Date, childId?: string | null): BottleLeftover | null {
+  const left = bottleInHand(records, now, childId);
+  return left && now.getTime() < Date.parse(left.goodUntil) + expiredShowsFor ? left : null;
+}
+
 export type BottleSource = "leftover" | "new";
 
 /** Where the log starts: from the leftover while one is still good. */
 export const sourceStart = (leftover: BottleLeftover | null): BottleSource => (leftover && !leftover.expired ? "leftover" : "new");
 
 /**
- * The leftover good at `at` (of `bottleId`, if given), from the rows as they are now: only while that bottle is still
- * there, is still the one in hand, and `at` is in its hour (from its start, up to the hour). Otherwise null. A time up to
- * `bottleSkew` before the start still counts, as `bottleLeftover` allows a bottle that far ahead of the clock.
+ * The bottle in hand at `at`, from the rows as they are now, or null: only from that bottle's start on. A time up to
+ * `bottleSkew` before the start still counts, as `bottleInHand` allows a bottle that far ahead of the clock.
  */
-export function leftoverAt(records: readonly Row[], at: Date, childId: string | null, bottleId?: string): BottleLeftover | null {
-  const left = bottleLeftover(records, at, childId);
-  return left && (bottleId === undefined || left.bottleId === bottleId) && !left.expired && at.getTime() >= Date.parse(left.startedAt) - bottleSkew ? left : null;
+export function leftoverAt(records: readonly Row[], at: Date, childId: string | null): BottleLeftover | null {
+  const left = bottleInHand(records, at, childId);
+  return left && at.getTime() >= Date.parse(left.startedAt) - bottleSkew ? left : null;
 }
 
 /**
- * What a formula bottle adds to its feed, worked out as it saves. From a leftover still good at `at` it links to that bottle
- * and keeps its hour. Chosen from a leftover that isn't good any more (the hour ran out while the log was open, the other
- * phone deleted or replaced the bottle, or the time was moved out of its hour) it adds nothing: that formula is past its
- * hour, so it must never start a new one. What she drank still saves, and the feed ends any earlier countdown. A new
- * bottle adds the size made, which starts its hour; with no size known it adds nothing.
+ * What a formula bottle adds to its feed, worked out as it saves. The same bottle links to the feed it was made for, however
+ * long ago that was, or whatever was made since: it's what she drank from, and its hour never starts again. If that bottle
+ * is gone (deleted on the other phone, or no longer a formula bottle) or the feed was moved to before it, it adds nothing,
+ * never a new bottle. A new bottle adds the size made, which starts its hour; with no size known it adds nothing.
  */
 export function formulaAdditions(fromBottle: string | null | undefined, made: BottleSize | null | undefined,
   records: readonly Row[], at: Date, childId: string | null): Pick<RecordData, "made" | "from_bottle"> {
-  if (fromBottle) return leftoverAt(records, at, childId, fromBottle) ? { from_bottle: fromBottle } : {};
+  if (fromBottle) {
+    const bottle = records.find((row) => row.id === fromBottle);
+    return bottle && isFormulaBottle(bottle) && !bottle.data.from_bottle && bottle.child_id === childId
+      && at.getTime() >= Date.parse(bottle.occurred_at) - bottleSkew ? { from_bottle: fromBottle } : {};
+  }
   return made && bottleFits(made) ? { made: { amount: made.amount, unit: made.unit } } : {};
+}
+
+/** How far back a saved feed can say it finished a bottle, and how many it offers, newest first. */
+const earlierWithin = 12 * 60 * 60_000, earlierShown = 3;
+/** The formula bottles a saved feed could have been the rest of: this baby's, in the same space, started before it. */
+export function earlierBottles<T extends Row & { space_id?: string | null }>(records: readonly T[], feed: Row & { space_id?: string | null }): T[] {
+  const at = Date.parse(feed.occurred_at);
+  return records.filter((row) => row.id !== feed.id && isFormulaBottle(row) && !row.data.from_bottle && row.child_id === feed.child_id
+    && (feed.space_id === undefined || row.space_id === feed.space_id)
+    && Date.parse(row.occurred_at) <= at && Date.parse(row.occurred_at) > at - earlierWithin).sort(newestFirst).slice(0, earlierShown);
 }
 
 export const amountWords = (amount: number, unit: BottleSize["unit"]) => `${Number(amount.toFixed(2))} ${unit === "oz" ? "oz" : "mL"}`;

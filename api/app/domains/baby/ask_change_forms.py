@@ -71,7 +71,7 @@ class FeedForm(ChildForm):
     minutes: float | None = Field(description="how long a breastfeed lasted. A new at moves only the start and keeps the end, so if the whole "
                                               "feed was at another time, pass its minutes too")
     made_amount: float | None = Field(description="a new formula bottle: how much was made, in unit")
-    leftover_of: str | None = Field(description="the id of the earlier formula bottle this was the rest of")
+    leftover_of: str | None = Field(description="the id of the earlier formula bottle this was the rest of, however long ago that was; made_amount is then null")
     clear: list[Literal["note", "amount", "contents", "side", "minutes", "made_amount", "leftover_of"]]
 
 
@@ -434,8 +434,12 @@ def feed(form, entry, place):
         if not unit:
             raise Problem("Say whether the amount made is ml or oz")
         data["made"] = {"amount": form.made_amount, "unit": unit}
+        if not form.leftover_of:
+            data.pop("from_bottle", None)
     if form.leftover_of:
         data["from_bottle"] = form.leftover_of
+        if form.made_amount is None:  # The rest of a bottle isn't a new one, even if it was logged as one.
+            data.pop("made", None)
     if (data.get("made") or data.get("from_bottle")) and data.get("contents") != "formula":
         raise Problem("Only a formula bottle has an amount made or a leftover")
     if method == "bottle" and data.get("amount") is not None and data["amount"] > BOTTLE_MAX[data.get("unit") or "ml"]:

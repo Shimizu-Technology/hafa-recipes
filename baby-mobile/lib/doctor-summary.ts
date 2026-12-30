@@ -4,7 +4,7 @@ import { birthEntries, birthWords } from "./growth-chart";
 import { contactWords } from "./contacts";
 import type { CareContact } from "./models";
 import type { BabyApi } from "./api";
-import { basedOn, type CareStats, type StatsDay } from "./care-stats";
+import { basedOn, bottlesUsed, type CareStats, type StatsDay } from "./care-stats";
 import { colorWords, diaperTexture, duration, textureOptions, measurementLabels } from "./care-format";
 import { secondsWords } from "./contractions";
 import { kindWord, type BabyRecord, type Bootstrap, type Child, type DeviceState, type HospitalDetails, type Kind, type LocalFile } from "./models";
@@ -330,7 +330,7 @@ function totals(stats: CareStats) {
     feeding.average_per_day !== null && `${feeding.average_per_day} a day (${basedOn(feeding.days_logged, feeding.days_total)})`,
     feeding.average_gap_minutes !== null && `${duration(feeding.average_gap_minutes)} apart on average, start to start`,
     feeding.left + feeding.right + feeding.both > 0 && `left ${feeding.left}, right ${feeding.right}, both ${feeding.both}`,
-    feeding.bottle_count > 0 && `${plural(feeding.bottle_count, "bottle")}${bottle(feeding.bottle_oz, feeding.bottle_ml) ? `: ${bottle(feeding.bottle_oz, feeding.bottle_ml)}` : ""}`,
+    feeding.bottle_count > 0 && `${plural(bottlesUsed(feeding), "bottle")}${bottle(feeding.bottle_oz, feeding.bottle_ml) ? `: ${bottle(feeding.bottle_oz, feeding.bottle_ml)}` : ""}`,
     feeding.timed_breast_feeds > 0 && `${duration(feeding.breast_minutes)} of breastfeeding over ${plural(feeding.timed_breast_feeds, "timed feed")}`].filter(Boolean).join("; "));
   if (stats.spit_ups?.count) lines.push(`<b>Spit-up &amp; vomiting:</b> ${escape(spitUpCountsLine(stats.spit_ups))}`);
   if (diapers.count) lines.push([`<b>Diapers:</b> ${plural(diapers.count, "diaper")} (${diapers.pee} pee, ${diapers.poo} poo, ${diapers.dry} dry)`,

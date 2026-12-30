@@ -153,6 +153,24 @@ def test_reported_yesterday_lists_the_apps_own_totals():
     assert "8 formula bottles totaling 215 milliliters" in reply.check_text
 
 
+def test_a_bottle_finished_later_is_one_bottle_and_two_feeds():
+    def shared(count, bottles, **more):
+        found = feeding(count, bottles=count, ml=215, formula=count, **more)
+        return {**found, "bottles": bottles, "bottle_contents": {"formula": {"count": count, "bottles": bottles}}}
+
+    assert ask_layout.feeds_line(shared(8, 6), True) == "8 feeds, 215 mL in 6 formula bottles."
+    assert ask_layout.feeds_line(shared(2, 1), True) == "2 feeds, 215 mL in 1 formula bottle."
+    assert ask_layout.feeds_line(shared(8, 8), True) == "8 formula bottles, 215 mL in all."
+    mixed = {**shared(3, 2), "count": 5, "bottle_count": 5, "bottles": 4, "breast_milk_count": 2}
+    assert ask_layout.bottle_mix({"totals": {"feeding": mixed}}, []) == ["2 formula bottles and 2 breast milk bottles."]
+    # Whichever number the model gave, the app's own line replaces it.
+    for said in ("8 formula feeds totaling 215 milliliters", "8 feeds from 6 formula bottles, 215 milliliters in all"):
+        tools = read_day(tools_for(), totals(shared(8, 6), (5, 3, 3, 0)))
+        reply = answer(YESTERDAY_ASKED, f"Yesterday, March 3, Juniper had {said}. Five diapers were logged.", tools, "2031-03-03")
+        assert "- **Feeds**: 8 feeds, 215 mL in 6 formula bottles.\n" in reply.published["rich_message"]
+        assert "215 milliliters" not in reply.published["message"]
+
+
 def test_reported_today_lists_the_day_so_far_and_keeps_the_models_next_step():
     reply = answer(GOING_ON, REPORTED_TODAY, today_tools(), "2031-03-04")
     assert reply.published["rich_message"] == (

@@ -30,7 +30,9 @@ export interface CareStats {
   range: { kind: string; start: string; end: string };
   complete: boolean;
   days: StatsDay[];
-  feeding: { count: number; average_per_day: number | null; average_gap_minutes: number | null; longest_gap_minutes?: number | null; left: number; right: number; both: number; bottle_count: number; bottle_ml: number; bottle_oz: number;
+  feeding: { count: number; average_per_day: number | null; average_gap_minutes: number | null; longest_gap_minutes?: number | null; left: number; right: number; both: number;
+    /** Feeds from a bottle, and the bottles themselves, each once however many feeds it took. An older API leaves `bottles` out. */
+    bottle_count: number; bottles?: number; bottle_ml: number; bottle_oz: number;
     /** What was in the bottles that say. An older API leaves it out. */
     bottle_contents?: Partial<Record<BottleContents, { count: number; ml: number; oz: number }>>;
     /** Feeds by kind, adding up to the count. An older API leaves them out. */
@@ -42,6 +44,7 @@ export interface CareStats {
   own?: { count: number; logs: OwnLog[] };
 }
 type BottleContents = "formula" | "breast_milk";
+export const bottlesUsed = ({ bottles, bottle_count }: CareStats["feeding"]) => bottles ?? bottle_count;
 /** Formula next to breast milk, then the bottles logged before it could be said. Nothing until one bottle says. */
 export function bottleSplit(feeding: CareStats["feeding"]) {
   const none = { count: 0, ml: 0, oz: 0 }, formula = feeding.bottle_contents?.formula ?? none, milk = feeding.bottle_contents?.breast_milk ?? none;

@@ -202,6 +202,8 @@ export function careSummary(kind: Kind, data: RecordData, occurredAt: string, no
     if (data.method === "bottle" && data.contents && contentWords[data.contents]) parts.push(contentWords[data.contents]);
     if (finite(data.amount)) parts.push(`${data.amount} ${data.unit === "oz" ? "oz" : "mL"}`);
     if (finite(data.duration_minutes)) parts.push(duration(data.duration_minutes));
+    // The rest of an earlier bottle: another feed, not another bottle, as Stats counts it.
+    if (data.method === "bottle" && data.contents === "formula" && data.from_bottle) parts.push("same bottle");
     return parts.join(" · ");
   }
   if (kind === "sleep") {

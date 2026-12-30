@@ -22,7 +22,7 @@ import { zonedInstant } from "@/lib/tracker";
 import { trackerRoute, trackers, type Tracker } from "../lib/trackers";
 import { useOpenOnce } from "./more-logs";
 import { addsDiaperPhotos, spaceForNew } from "../lib/spaces";
-import { amountWords, bottleFits, bottleGoodFor, bottleLeftover, bottleMax, formulaAdditions, leftAfter, leftoverAt, sourceStart, type BottleLeftover, type BottleSource } from "../lib/bottle-leftover";
+import { amountWords, bottleFits, bottleGoodFor, bottleInHand, bottleMax, formulaAdditions, leftAfter, leftoverAt, sourceStart, type BottleLeftover, type BottleSource } from "../lib/bottle-leftover";
 import type { BottleSize } from "../lib/models";
 import { HeldLine } from "./held-line";
 import { useBoundaryClock } from "./care-glance";
@@ -658,30 +658,30 @@ type BottleSave = Pick<BottleChoice, "amount" | "unit" | "contents"> & { made?: 
 const leftRoom = "Leaves 999.99 mL · good for 1 hour", sizeRoom = "999.99 mL in the bottle";
 
 /**
- * The amount, the unit, and the two milks. Choosing a milk saves it. With a usual formula bottle set (or a leftover still
- * good), formula also says how much was made, or that it's from the leftover, so Today can count down what's left.
+ * The amount, the unit, and the two milks. Choosing a milk saves it. With a usual formula bottle set (or one still in
+ * hand), formula also says how much was made, or that it's the same bottle, so Today can count down what's left. Past its
+ * hour the same bottle can still be chosen, as it's what she drank, but the log starts from a new one.
  */
 function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZone, needTime, onTime, onSave, twoColumns }: { start: BottleChoice; usual: BottleSize | null; rows: readonly BabyRecord[]; childId: string; detail?: string; at: string | null; now: Date; day?: PastDay; timeZone?: string | null; needTime?: boolean; onTime: (iso: string | null) => void; onSave: (bottle: BottleSave) => void; twoColumns?: boolean }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
     // Read once as it opens, against the time it really is (the screen's clock can be half a minute behind), so the choice
     // can't vanish under her thumb as the hour runs out (UI-07). The save checks it again (`formulaAdditions`): kept open
-    // past the hour, what she drank saves with no bottle of its own and no new hour.
-    offer = () => {
-      const left = day ? null : bottleLeftover(rows, new Date(), childId);
-      return left && !left.expired ? left : null;
-    },
+    // past the hour, it's still from that bottle, with no new hour.
+    offer = () => day ? null : bottleInHand(rows, new Date(), childId),
     [opened, setOpened] = useState(offer),
     // Back to Now from a time she set, it's read again then: the bottle the other phone deleted or replaced meanwhile isn't offered.
     [lastAt, setLastAt] = useState(at),
-    // A time she sets is hers to change: the leftover is the one good then, if any, so a feed moved out of the bottle's
-    // hour isn't offered it. It's read when she sets the time, not again as the rows refresh: the other phone deleting
+    // A time she sets is hers to change: the bottle is the one in hand then, if any, so a feed moved to before it was made
+    // isn't offered it. It's read when she sets the time, not again as the rows refresh: the other phone deleting
     // the bottle never swaps her source (and what she typed) for a new bottle. The save checks it (`formulaAdditions`).
     time = at ? new Date(at) : now,
     [timed, setTimed] = useState<{ at: string | null; left: BottleLeftover | null }>({ at: null, left: null }),
-    leftAtTime = timed.at === at ? timed.left : at && !day ? leftoverAt(rows, time, childId) : null,
+    leftAtTime = timed.at === at ? timed.left : at ? leftoverAt(rows, time, childId) : null,
     leftover = !at ? opened : leftAtTime,
     [source, setSource] = useState<BottleSource>(() => sourceStart(opened)),
-    fromLeft = source === "leftover" && !!leftover,
+    // The bottle she tapped. Past its hour it takes that tap: the log never starts from one by itself.
+    [picked, setPicked] = useState<string | null>(null),
+    fromLeft = source === "leftover" && !!leftover && (!leftover.expired || picked === leftover.bottleId),
     // The very first bottle starts at the usual size, not 3 oz.
     fresh = start.fromLast || !usual ? { amount: start.amount, unit: start.unit } : { amount: usual.amount, unit: usual.unit },
     firstDrank = (from: BottleSource): AmountChoice => (from === "leftover" && leftover ? { amount: leftover.amount, unit: leftover.unit } : fresh),
@@ -689,7 +689,7 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     // Which bottle Drank was started from: a time moved from one bottle's hour into another's starts it again too.
     drawn = fromLeft ? leftover!.bottleId : "new",
     [shown, setShown] = useState(drawn),
-    [made, setMade] = useState<BottleSize | null>(() => usual ?? opened?.made ?? null),
+    [made, setMade] = useState<BottleSize | null>(() => usual ?? (opened?.expired ? null : opened?.made) ?? null),
     // From a leftover with no usual size set, it's still formula with a bottle to show.
     formula = !!made || fromLeft,
     invalid = bottle.amount <= 0 || bottle.amount > 10000,
@@ -722,13 +722,14 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     setBottle(firstDrank(fromLeft ? "leftover" : "new"));
   }
   function choose(from: string) {
-    if (from === source) return;
+    if (from === (fromLeft ? "leftover" : "new")) return;
     tap();
     setSource(from as BottleSource);
+    setPicked(from === "leftover" ? leftover?.bottleId ?? null : null);
   }
   return <Panel title="Bottle" detail={detail} at={at} now={now} day={day} timeZone={timeZone} needTime={needTime} onTime={onTime}>
     {!!leftover && <Chips label="Formula" value={fromLeft ? "leftover" : "new"} onChange={choose} limit={statusTextLimit}
-      options={[{ label: `From the leftover, ${amountWords(leftover.amount, leftover.unit)}`, value: "leftover" }, { label: "New bottle", value: "new" }]} />}
+      options={[{ label: leftover.expired ? "Same bottle, past 1 hour" : `Same bottle, ${amountWords(leftover.amount, leftover.unit)} left`, value: "leftover" }, { label: "New bottle", value: "new" }]} />}
     {/* The same row either way, its size line holding the room of the longer wording, so choosing never moves the milks under it (UI-07). */}
     {formula && <View style={{ gap: 4 }}>
       <View style={{ flexDirection: "row", alignItems: "center", borderRadius: 20, backgroundColor: c.tile }}>
@@ -879,6 +880,8 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
     legacyTimer = activeTimer(b.state)?.child_id === child.id,
     running = pastDay ? undefined : runningFeed(rows, child.id, now),
     next = running ? undefined : nextSide(rows, child.id),
+    // On another day, that day's own feeds too: the bottle in hand then can be older than the recent ones.
+    bottleRows = pastDay && dayRows ? [...rows, ...dayRows] : rows,
     openSleeps = pastDay ? [] : careGlance(rows, child.id, now, timeZone).openSleeps, openSleep = openSleeps[0],
     last = rows.find((row) => row.kind === "feeding" && row.child_id === child.id && row.data.method === "breast"),
     savedRow = flow.saved?.recordId ? b.records.find((row) => row.id === flow.saved!.recordId) : undefined,
@@ -924,10 +927,10 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
   function bottle({ made, from_bottle, ...choice }: BottleSave) {
     const time = when();
     if (!time) return;
-    // The leftover is checked again now, against the rows as they are: open past its hour, or its bottle deleted or
-    // replaced on the other phone, it saves with no link and no bottle of its own, never as a new hour on old formula.
+    // The bottle is checked again now, against the rows as they are: deleted on the other phone, the feed saves with no
+    // link and no bottle of its own, never as a new hour on old formula.
     const record = careWrite("feeding", child.id, { method: "bottle", amount: choice.amount, unit: choice.unit, ...(choice.contents ? { contents: choice.contents } : {}),
-      ...(choice.contents === "formula" ? formulaAdditions(from_bottle, made, rows, time, child.id) : {}) }, time);
+      ...(choice.contents === "formula" ? formulaAdditions(from_bottle, made, bottleRows, time, child.id) : {}) }, time);
     return save(`${choice.contents ? contentWords[choice.contents] : "Bottle"}, ${choice.amount} ${choice.unit === "oz" ? "oz" : "mL"}`,
       () => logCare(b, record, undefined, undefined, true), { recordId: record.id, at: record.occurred_at });
   }
@@ -994,7 +997,7 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
       } finally { setPending(undefined); }
     }, { recordId: tap.id, undoLeft }, () => ({ until, held }));
   }
-  return { child, rows, dayRows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, toggle, side, finish, finished, bottle, diaper, diaperDetails, sleepFor, sleep, endSleeps, heldTap };
+  return { child, rows, dayRows, bottleRows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, toggle, side, finish, finished, bottle, diaper, diaperDetails, sleepFor, sleep, endSleeps, heldTap };
 }
 type Quick = ReturnType<typeof useQuickLog>;
 
@@ -1069,7 +1072,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
       </View> : <Option label="Log a finished feed" detail="Start time and duration or end time" height={quickTarget} onPress={finish} />)}
     </Panel>}
     {panel === "bottle" && <BottlePanel start={bottleStart(rows, child.id, lastAmountUnit(pendingRecords(b.state)))} usual={child.details?.bottle && bottleFits(child.details.bottle) ? child.details.bottle : null}
-      rows={rows} childId={child.id} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change} onSave={(choice) => void bottle(choice)} twoColumns={twoColumns} />}
+      rows={quick.bottleRows} childId={child.id} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change} onSave={(choice) => void bottle(choice)} twoColumns={twoColumns} />}
     {panel === "diaper" && <Panel title="Diaper" detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {diaperChoices.map((choice) => <Option key={choice.type} label={choice.label} twoColumns={twoColumns} onPress={() => void diaper(choice.label, choice.type)} />)}

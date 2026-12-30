@@ -193,8 +193,8 @@ async def test_day_log_says_what_was_in_the_bottles(baby_api):
     # Ask can answer "how much formula", and the bottle with no milk type stays in neither.
     assert feeding["bottle_count"] == 3
     assert feeding["bottle_contents"] == {
-        "formula": {"count": 1, "ml": 0, "oz": 3},
-        "breast_milk": {"count": 1, "ml": 60, "oz": 0},
+        "formula": {"count": 1, "bottles": 1, "ml": 0, "oz": 3},
+        "breast_milk": {"count": 1, "bottles": 1, "ml": 60, "oz": 0},
     }
 
 

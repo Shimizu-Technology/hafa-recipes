@@ -79,7 +79,7 @@ SIZES = {"small": "Small", "half": "About half the feed", "most": "Most of the f
 # The line that shows each field. One that isn't here can't be changed: ``changed_lines`` refuses rather than hide it.
 SHOWN = {
     "feeding": {"method": "Feed", "amount": "Amount", "unit": "Amount", "contents": "What", "side": "Side", "duration_minutes": "How long",
-                "made": "Made", "from_bottle": "Leftover"},
+                "made": "Made", "from_bottle": "Same bottle as"},
     "diaper": {"type": "Diaper", "color": "Color", "texture": "Texture", "texture_note": "Texture"},
     "sleep": {"end_at": "Woke"},
     "spit_up": {"type": "What", "size": "How much", "feed_id": "After feed", "bile": "Green or yellow", "blood": "Blood"},
@@ -213,7 +213,7 @@ def facts(kind, entry, place, names):
             "What": CONTENTS.get(get("contents")), "Side": (get("side") or "").capitalize() or None,
             "How long": minutes_words(get("duration_minutes")) if get("duration_minutes") is not None else None,
             "Made": f"{number(data['made']['amount'])} {'oz' if data['made']['unit'] == 'oz' else 'mL'}" if get("made") else None,
-            "Leftover": names.get(str(get("from_bottle")), "From an earlier bottle") if get("from_bottle") else None,
+            "Same bottle as": names.get(str(get("from_bottle")), "From an earlier bottle") if get("from_bottle") else None,
         })
     elif kind == "diaper":
         found.update({"Diaper": DIAPERS.get(get("type")), "Color": (get("color") or "").capitalize() or None,
@@ -452,7 +452,9 @@ async def linked_to(form, row, entry, tools, db, owner, batch):
                 raise Problem("A private question can't be on a visit the family shares: leave out just_me or the visit")
         if linked.space_id != home:
             raise Problem("Those two entries are shared differently, so they can't be linked")
-        if form.kind == "feed" and ((linked.data or {}).get("contents") != "formula" or (linked.data or {}).get("from_bottle")):
+        if form.kind == "feed" and (first := (linked.data or {}).get("from_bottle")):
+            raise Problem(f"That feed was itself from an earlier bottle: use {first}")
+        if form.kind == "feed" and (linked.data or {}).get("contents") != "formula":
             raise Problem("A leftover is from an earlier formula bottle")
         yield linked
 

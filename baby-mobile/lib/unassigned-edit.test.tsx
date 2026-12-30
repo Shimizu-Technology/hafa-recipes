@@ -536,3 +536,33 @@ it("keeps the finish and pauses when changing only Started in Duration mode", as
   expect(record).toMatchObject({ occurred_at: earlier, data: { end_at: end, duration_minutes: 20 } });
   expect(record.data.actions).toEqual([{ ...actions[0], at: earlier }, ...actions.slice(1)]);
 });
+
+it("a feed logged as a new bottle can be the rest of an earlier one, and its own bottle again", async () => {
+  const b = setup(), feed = (id: string, at: string, data = {}): BabyRecord => ({ ...older, id, kind: "feeding", title: "Feeding", child_id: "newborn", occurred_at: at,
+    data: { method: "bottle", amount: 30, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" }, ...data } }),
+    which = () => all("Chips").find((n) => n.props.label === "Which bottle"), sent = () => (b.state.outbox as Extract<Mutation, { type: "save" }>[]).at(-1)!.record.data;
+  b.state = { ...b.state, records: [feed("late", "2026-12-01T02:30:00.000Z"), feed("first", "2026-12-01T01:00:00.000Z")] };
+  mock.params = { id: "late", kind: "feeding" };
+  await mount();
+  expect(which()!.props).toMatchObject({ value: "", options: [{ value: "", label: "Its own bottle" }, { value: "first", label: expect.stringMatching(/^Same as .*11:00/) }] });
+  await act(async () => which()!.props.onChange("first"));
+  expect(which()!.props.value).toBe("first");
+  await act(async () => which()!.props.onChange(""));
+  await act(async () => which()!.props.onChange("first"));
+  await save();
+  // Nothing was made for it, so it can't start an hour of its own.
+  expect(sent()).toMatchObject({ amount: 30, from_bottle: "first", made: null });
+});
+
+it("asks which bottle only of formula, and keeps the one it has when that's gone from this phone", async () => {
+  const b = setup(), feed = (data: object): BabyRecord => ({ ...older, id: "late", kind: "feeding", title: "Feeding", child_id: "newborn", data: { method: "bottle", amount: 30, unit: "ml", ...data } }),
+    which = () => all("Chips").find((n) => n.props.label === "Which bottle");
+  mock.params = { id: "late", kind: "feeding" };
+  b.state = { ...b.state, records: [feed({ contents: "breast_milk" })] };
+  await mount();
+  expect(which()).toBeUndefined();
+  await act(async () => renderer!.unmount());
+  b.state = { ...b.state, drafts: {}, records: [feed({ contents: "formula", from_bottle: "gone" })] };
+  await mount();
+  expect(which()!.props).toMatchObject({ value: "gone", options: [{ value: "", label: "Its own bottle" }, { value: "gone", label: "An earlier bottle" }] });
+});

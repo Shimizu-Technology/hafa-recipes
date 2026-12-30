@@ -527,8 +527,8 @@ def formula_bottle(data):
     return data.get("method") == "bottle" and data.get("contents") == "formula" and not data.get("from_bottle")
 
 
-async def let_go_of_visit(db, access, event, generation, *also, keys=("event_id",)):
-    """A question or note about a visit stays, and so does a follow-up; only its link to the event goes."""
+async def let_go_of_visit(db, access, event, generation, *also, keys=("event_id",), to=None):
+    """A question or note about a visit stays, and so does a follow-up; only its link to the event goes, or moves to `to`."""
     for linked in await db.scalars(
         select(BabyRecord).where(
             (BabyRecord.space_id == event.space_id) if access.enabled else (
@@ -539,7 +539,8 @@ async def let_go_of_visit(db, access, event, generation, *also, keys=("event_id"
             *also,
         )
     ):
-        data = {key: value for key, value in linked.data.items() if key not in keys or value != str(event.id)}
+        data = {key: value if key not in keys or value != str(event.id) else str(to)
+                for key, value in linked.data.items() if to or key not in keys or value != str(event.id)}
         # A follow-up stays a medical visit without the visit it came from, as a category edit can't declassify one.
         linked.data = {**data, "medical_visit": True} if "from_visit" in linked.data.keys() - data.keys() else data
         linked.revision, linked.updated_at = linked.revision + 1, now()
@@ -2137,8 +2138,9 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         await let_go_of_visit(db, access, row, generation, BabyRecord.child_id.is_distinct_from(row.child_id),
                               keys=("from_bottle", "feed_id"))
     if was_bottle and not formula_bottle(row.data):
-        # Changed into breast milk, nursing or a leftover itself: no longer anyone's bottle, so its leftovers let go.
-        await let_go_of_visit(db, access, row, generation, keys=("from_bottle",))
+        # Changed into breast milk or nursing: no longer anyone's bottle, so its leftovers let go. Found to be the rest of
+        # an earlier bottle, its own leftovers were from that one too.
+        await let_go_of_visit(db, access, row, generation, keys=("from_bottle",), to=row.data.get("from_bottle"))
     # Files taken off an entry go to Recently Deleted, each on its own.
     if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments, before, unchanged=unchanged):
         await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)

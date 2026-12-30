@@ -33,6 +33,7 @@ import { dayKey, keyDate, realPastDay, recordDay, zoneParts, zonedInstant } from
 import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
 import { careSummary, colorWords, contentWords, defaultChild, diaperWords, friendlyTime, hasPoo, isCare, textureNoteLimit, textureOptions, withDiaperTexture } from "@/lib/care-format";
+import { earlierBottles } from "../lib/bottle-leftover";
 import { nextFeed } from "@/lib/care-glance";
 import { holdLonger, releaseEnd, undoSaved, undoSetEnd, withNewEnd } from "@/lib/quick-care";
 import { releaseRemoval } from "../lib/album";
@@ -1809,6 +1810,24 @@ export default function Edit() {
           onChange={(contents) => data({ contents: (contents || null) as RecordData["contents"] })}
         />
       )}
+      {/* A feed that finished an earlier bottle, or one logged as a new bottle that wasn't: Stats counts the bottle once. */}
+      {sendsCareDetails && draft.kind === "feeding" && draft.data.method === "bottle" && draft.data.contents === "formula" && (() => {
+        const from = draft.data.from_bottle, earlier = earlierBottles(b.records, draft),
+          linked = from && !earlier.some((row) => row.id === from) ? b.records.find((row) => row.id === from) : undefined,
+          named = (row: BabyRecord) => ({ value: row.id, label: `Same as ${friendlyTime(row.occurred_at, new Date(), b.state.bootstrap!.profile.timezone)}` });
+        if (!from && !earlier.length) return null;
+        return <>
+          <Copy kind="small">Which bottle</Copy>
+          <Chips
+            value={from ?? ""}
+            label="Which bottle"
+            options={[{ value: "", label: "Its own bottle" }, ...earlier.map(named),
+              ...(linked ? [named(linked)] : from && !earlier.some((row) => row.id === from) ? [{ value: from, label: "An earlier bottle" }] : [])]}
+            // The rest of a bottle isn't a new one, so it says nothing was made for it. Its own bottle again, what was made comes back.
+            onChange={(id) => data(id ? { from_bottle: id, made: null } : { from_bottle: null, made: b.records.find((row) => row.id === draft.id)?.data.made ?? null })}
+          />
+        </>;
+      })()}
       {/* A milestone is kept by its day, at noon on the family's clock, as a checked CDC line is. */}
       {draft.kind === "milestone" && <DateField dateOnly label="Date" value={recordDay(draft.occurred_at, b.state.bootstrap!.profile.timezone)}
         maximumDate={profileToday(new Date(), b.state.bootstrap!.profile.timezone)}
