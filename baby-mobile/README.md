@@ -395,3 +395,9 @@ The reviewed lockfile SHA-256 is `a7a55fca2d2a66333aea2654e787c13a0a849319fe61bf
 Three new advisories cover node-forge before 1.5.0. It arrives through the Expo CLI and Expo's code-signing tools, which run on the build machine. The lock moves from 1.4.4 to 1.5.0 and no exception is added. The package has no install script; the `hasInstallScript` line npm added to the lock describes this app's own `postinstall`. The existing exceptions expire on January 15, 2027.
 
 The reviewed lockfile SHA-256 is `2ae407b66fd3e4dde304aaef99287442b76801a6ea99a2cba34fde5c3a897eb4`.
+
+## minimatch 11.0.25 and ua-parser-js 1.0.42 (2026-12-30)
+
+Two new advisories cover minimatch 11.0.0 to 11.0.24 and ua-parser-js 1.0.41. minimatch 11 arrives through expo-updates' glob, on the build machine; ua-parser-js arrives through react-native-web. The lock moves to 11.0.25 and 1.0.42, with the two packages minimatch 11.0.25 needs (brace-expansion 5.1.6 and @isaacs/nonrecursive-glob-match 1.1.14), and no exception is added. None has an install script. The existing exceptions expire on January 15, 2027.
+
+The reviewed lockfile SHA-256 is `06e2c02674e6346fe981b002399eea254bee96a26c77f4a920b49b384bb2d25c`.
