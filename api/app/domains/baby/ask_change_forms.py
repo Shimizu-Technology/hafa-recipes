@@ -465,7 +465,8 @@ def sleep(form, entry, place):
         entry["data"]["end_at"] = same_time(entry["data"], "end_at", timed(form.end, place, "end"))
     elif slept and was and entry["at"] != was["at"] and not has_time(form.at):  # The whole sleep was another day, not only its start.
         entry["data"]["end_at"] = iso(instant(slept) + (entry["at"] - was["at"]))
-    if (form.at or form.end) and entry["data"].get("end_at") and instant(entry["data"]["end_at"]) <= entry["at"]:
+    changed = form.end is not None or (was and entry["at"] != was["at"])  # A saved one may end the minute it began.
+    if changed and entry["data"].get("end_at") and instant(entry["data"]["end_at"]) <= entry["at"]:
         raise Problem("A sleep can't end before it starts")
 
 

@@ -466,6 +466,14 @@ async def test_a_sleep_moved_by_its_day_takes_its_end_along(baby_api):  # noqa: 
     assert (await save(baby_api, change)).status_code == 200
 
 
+async def test_a_sleep_that_ended_as_it_began_still_takes_a_note(baby_api):  # noqa: F811
+    child, tools, at = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20"), make_tools(), "2026-11-04T13:00:00+10:00"
+    nap = await add(baby_api, HEADERS, kind="sleep", title="Sleep", body="", child_id=child, occurred_at=at, data={"end_at": at})
+    await read(baby_api, tools, nap)
+    [change] = await ready(baby_api, tools, form("sleep", entry_id=nap, at="2026-11-04", note="Brief"))
+    assert moved(change) == {"Note": (None, "Brief")}
+
+
 async def test_a_visit_moved_by_its_day_keeps_its_hour(baby_api):  # noqa: F811
     visit, tools = await add(baby_api, HEADERS, kind="event", title="Checkup", body="", occurred_at="2026-11-06T09:30:00+10:00",
                              data={**EVENT, "end": "2026-11-06T10:00:00+10:00"}), make_tools()
@@ -476,8 +484,9 @@ async def test_a_visit_moved_by_its_day_keeps_its_hour(baby_api):  # noqa: F811
 
 async def test_a_timed_feed_moves_to_another_day_whole_or_not_at_all(baby_api):  # noqa: F811
     child, tools = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20"), make_tools()
-    timed, lost = [await add(baby_api, HEADERS, kind="feeding", title="Feeding", body="", child_id=child, occurred_at=DAY, data=data) for data in (
-        TIMED, {**TIMED, "state": "unknown_end", "actions": [{**tap, "id": str(uuid4())} for tap in TIMED["actions"][:2]]})]
+    early = "2026-11-04T06:00:00+10:00"
+    lost, timed = [await add(baby_api, HEADERS, kind="feeding", title="Feeding", body="", child_id=child, occurred_at=at, data=data) for at, data in (
+        (early, {**TIMED, "state": "unknown_end", "actions": [{**TIMED["actions"][0], "id": str(uuid4()), "at": early}]}), (DAY, TIMED))]
     for feed, said in ((timed, "it was 15"), (lost, "ask how long")):
         await read(baby_api, tools, feed)
         assert said in await refused(baby_api, tools, form("feed", entry_id=feed, at="2026-11-03"))
