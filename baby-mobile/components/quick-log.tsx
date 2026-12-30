@@ -756,7 +756,7 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     </View>}
     {formula && <Copy kind="small" tone="muted" limit={statusTextLimit} lines={1}>Drank</Copy>}
     {/* A new source starts its own Drank, so what she typed for the other can't stay on screen. */}
-    <AmountStepper key={`${drawn} ${offered}`} amount={bottle} onChange={(next) => { setBottle(next); setHers(true); }} label={formula ? "Drank" : "Amount"} note={invalid ? "Enter a valid amount" : same ? "Same as last time" : undefined} keep="Same as last time" />
+    <AmountStepper key={drawn} amount={bottle} onChange={(next) => { setBottle(next); setHers(true); }} label={formula ? "Drank" : "Amount"} note={invalid ? "Enter a valid amount" : same ? "Same as last time" : undefined} keep="Same as last time" />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {(["breast_milk", "formula"] as const).map((contents) => <Option key={contents} label={contentWords[contents]} strong={formula ? contents === "formula" : start.contents === contents} height={64} twoColumns={twoColumns}
         disabled={invalid} onPress={() => { if (!invalid) onSave({ ...bottle, contents, ...(contents === "formula" ? { made, from_bottle: fromLeft ? leftover!.bottleId : null } : {}) }); }} />)}
