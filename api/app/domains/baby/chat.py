@@ -714,7 +714,7 @@ def today_totals(stats):
         "feeding": {
             key: stats["feeding"][key]
             for key in (
-                "count", "left", "right", "both", "bottle_count",
+                "count", "left", "right", "both", "bottle_count", "bottles",
                 "bottle_ml", "bottle_oz", "breast_minutes", "timed_breast_feeds",
             )
         },

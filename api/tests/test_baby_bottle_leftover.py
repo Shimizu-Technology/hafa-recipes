@@ -1,7 +1,7 @@
 """Bottle good for (Dec 19): the usual bottle size rides with the baby, and a formula feed can say how much was made or
 which bottle it came from. Older builds can't lose either, and totals still count what she drank."""
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from importlib import import_module
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -13,7 +13,7 @@ from app.domains.baby.ask_care import feed_details
 from app.domains.baby.chat import excerpt_for
 from app.domains.baby.models import BabyChild, BabyMembership, BabyRecord, BabySpaceMember
 from app.domains.baby.schemas import RecordCreate
-from app.domains.baby.stats import rolling_24h, summarize
+from app.domains.baby.stats import calendar_range, rolling_24h, summarize
 from tests import test_baby_access as foundation
 from tests import test_baby_child_details as details
 from tests import test_baby_family_records as records
@@ -77,14 +77,45 @@ def test_only_a_formula_bottle_keeps_them(change):
         assert "made" not in data and "from_bottle" not in data
 
 
+def test_one_bottle_finished_over_two_feeds_is_one_bottle_and_two_feeds():
+    first, second = uuid4(), uuid4()
+
+    def at(day, hour, minute=0, **data):
+        return stats.row("feeding", stats.guam(11, day, hour, minute), **{
+            "method": "bottle", "amount": 20, "unit": "ml", "contents": "formula", **data})
+
+    def counts(*rows):
+        found = summarize(rows, stats_days(3, 4), stats.GUAM)["feeding"]
+        return found["count"], found["bottles"], found["bottle_contents"]["formula"]["bottles"], found["bottle_ml"]
+
+    source, rest = at(4, 8, made=MADE), at(4, 9, 15, from_bottle=str(first))
+    source.id = first
+    assert counts(source, rest) == (2, 1, 1, 40)
+    # Finished in three goes, long after its hour, it's still the one bottle. A new one is another.
+    assert counts(source, rest, at(4, 11, from_bottle=str(first)), at(4, 12, made=MADE)) == (4, 2, 2, 80)
+    # Its first feed can be on the day before the ones counted, or gone: what came from it is still from one bottle.
+    assert counts(rest, at(4, 9, 40, from_bottle=str(first))) == (2, 1, 1, 40)
+    assert counts(rest, at(4, 9, 40, from_bottle=str(second))) == (2, 2, 2, 40)
+    # Breast milk and unmarked bottles have no link, whatever a malformed row holds, so each is its own.
+    assert counts(at(4, 8, contents="breast_milk", from_bottle=str(first)), at(4, 9, contents=None), rest) == (3, 3, 1, 60)
+
+
+def stats_days(first, last):
+    return calendar_range("custom", date(2026, 11, first), date(2026, 11, last), stats.GUAM, stats.AT)
+
+
 def test_totals_and_ask_count_what_she_drank_not_what_was_made():
     rows = [stats.row("feeding", stats.guam(11, 4, 18), method="bottle", amount=35, unit="ml", contents="formula", made=MADE),
             stats.row("feeding", stats.guam(11, 4, 18, 30), method="bottle", amount=25, unit="ml", contents="formula",
                       from_bottle=str(uuid4()))]
     feeding = summarize(rows, rolling_24h(stats.GUAM, stats.AT), stats.GUAM)["feeding"]
     assert feeding["bottle_count"] == 2 and feeding["bottle_ml"] == 60
-    assert feeding["bottle_contents"]["formula"] == {"count": 2, "ml": 60, "oz": 0}
-    assert feed_details(rows[0].data) == {"method": "bottle", "amount": 35, "unit": "ml", "contents": "formula"}
+    assert feeding["bottle_contents"]["formula"] == {"count": 2, "bottles": 2, "ml": 60, "oz": 0}
+    drunk = {"method": "bottle", "amount": 35, "unit": "ml", "contents": "formula"}
+    # What the bottle held and which bottle it was are named for what they are, apart from what she drank.
+    assert feed_details(rows[0].data) == {**drunk, "bottle_made_with": {"amount": 60, "unit": "ml"}}
+    assert feed_details(rows[1].data) == {**drunk, "amount": 25, "same_bottle_as": rows[1].data["from_bottle"]}
+    assert feed_details({**drunk, "made": "malformed", "from_bottle": 5}) == drunk
 
 
 @needs_database
@@ -246,11 +277,8 @@ async def test_deleting_a_bottle_or_giving_it_to_another_baby_lets_go_of_its_lef
 async def test_a_bottle_edited_out_of_being_a_formula_bottle_lets_go_of_its_leftovers(baby_api):
     c = baby_api.client
     one, _ = await two_children(c)
-    earlier = await saved(c, bottle(one, made=MADE))
     for name, data in (("breast milk", {"method": "bottle", "amount": 35, "unit": "ml", "contents": "breast_milk"}),
-                       ("nursing", {"method": "breast", "side": "left"}),
-                       ("a leftover itself", {"method": "bottle", "amount": 35, "unit": "ml", "contents": "formula",
-                                              "made": None, "from_bottle": earlier["id"]})):
+                       ("nursing", {"method": "breast", "side": "left"})):
         change = name
         source = await saved(c, bottle(one, made=MADE))
         leftover = await saved(c, bottle(one, amount=20, from_bottle=source["id"]))
@@ -258,6 +286,15 @@ async def test_a_bottle_edited_out_of_being_a_formula_bottle_lets_go_of_its_left
         assert edited.status_code == 200, (change, edited.text)
         row = await stored(baby_api, leftover["id"])
         assert row.deleted_at is None and "from_bottle" not in row.data and row.data["amount"] == 20, change
+    # Found to be the rest of an earlier bottle, what came from it after was from that one too.
+    earlier, source = await saved(c, bottle(one, made=MADE)), await saved(c, bottle(one, made=MADE))
+    leftover = await saved(c, bottle(one, amount=20, from_bottle=source["id"]))
+    edited = await c.patch(f"{API}/records/{source['id']}", headers=shared.GEN, json={"revision": 1, "data": {
+        "method": "bottle", "amount": 35, "unit": "ml", "contents": "formula", "made": None, "from_bottle": earlier["id"]}})
+    assert edited.status_code == 200 and "made" not in edited.json()["data"], edited.text
+    for one_feed in (source, leftover):
+        row = await stored(baby_api, one_feed["id"])
+        assert row.data["from_bottle"] == earlier["id"] and row.revision == 2
     # An edit that keeps it a formula bottle (a new amount) keeps its leftovers linked.
     source = await saved(c, bottle(one, made=MADE))
     leftover = await saved(c, bottle(one, amount=20, from_bottle=source["id"]))
@@ -320,3 +357,49 @@ async def test_a_parent_sets_the_usual_bottle_and_a_caregiver_reads_it(baby_api,
     assert refused.status_code == 403
     async with baby_api.sessions() as db:
         assert (await db.get(BabyChild, UUID(identifier))).details["bottle"] == MADE
+
+
+@needs_database
+async def test_one_bottle_stays_one_when_its_first_feed_is_deleted_or_changed(baby_api):
+    c = baby_api.client
+    one, two = await two_children(c)
+
+    async def three():
+        source = await saved(c, {**bottle(one, made=MADE), "occurred_at": "2026-11-03T08:00:00+10:00"})
+        later = [await saved(c, {**bottle(one, amount=10, from_bottle=source["id"]), "occurred_at": f"2026-11-03T{at}:00+10:00"})
+                 for at in ("09:30", "08:40", "09:00")]
+        return source, later
+
+    async def deleted(source):
+        assert (await c.delete(f"{API}/records/{source['id']}?revision=1", headers=shared.GEN)).status_code == 204
+
+    async def edited(source, **change):
+        response = await c.patch(f"{API}/records/{source['id']}", headers=shared.GEN, json={"revision": 1, **change})
+        assert response.status_code == 200, response.text
+
+    for change in (deleted, lambda row: edited(row, data={"method": "breast", "side": "left"}), lambda row: edited(row, child_id=two)):
+        source, (last, first, middle) = await three()
+        await change(source)
+        first, middle, last = [await stored(baby_api, row["id"]) for row in (first, middle, last)]
+        # The earliest feed left stands for the bottle. Nothing says how much was made, so it starts no hour.
+        assert "from_bottle" not in first.data and "made" not in first.data and first.data["amount"] == 10
+        assert middle.data["from_bottle"] == last.data["from_bottle"] == str(first.id)
+        assert {row.revision for row in (first, middle, last)} == {2}
+
+
+@needs_database
+async def test_saying_a_new_bottle_or_an_earlier_one_replaces_the_other(baby_api):
+    c = baby_api.client
+    one, _ = await two_children(c)
+    source, feed = await saved(c, bottle(one, made=MADE)), await saved(c, {**bottle(one, made=MADE), "occurred_at": "2026-11-05T12:40:00+10:00"})
+    plain = {"method": "bottle", "amount": 20, "unit": "ml", "contents": "formula"}
+
+    async def said(revision, **more):
+        response = await c.patch(f"{API}/records/{feed['id']}", headers=shared.GEN, json={"revision": revision, "data": {**plain, **more}})
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    data = await said(1, from_bottle=source["id"])
+    assert data["from_bottle"] == source["id"] and "made" not in data
+    data = await said(2, made=MADE)
+    assert data["made"] == MADE and "from_bottle" not in data

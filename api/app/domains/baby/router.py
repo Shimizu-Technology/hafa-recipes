@@ -492,7 +492,9 @@ def feed_patch_data(current, patch):
     Changing a side or duration by hand is the exception: the parent knows better than the
     taps, so the feed becomes a plain finished entry that a late tap cannot overwrite.
     """
-    data = kept_additions(current, patch, ("state", "end_at", "contents", "made", "from_bottle", "attachment_ids"))
+    # A new bottle and the rest of an earlier one are never both true, so the one she says now isn't refused over the old one.
+    over = {"made" if patch.get("from_bottle") else None, "from_bottle" if patch.get("made") else None}
+    data = kept_additions(current, patch, [key for key in ("state", "end_at", "contents", "made", "from_bottle", "attachment_ids") if key not in over])
     data.pop("actions", None)
     if not current.get("actions"):
         return data
@@ -527,8 +529,8 @@ def formula_bottle(data):
     return data.get("method") == "bottle" and data.get("contents") == "formula" and not data.get("from_bottle")
 
 
-async def let_go_of_visit(db, access, event, generation, *also, keys=("event_id",)):
-    """A question or note about a visit stays, and so does a follow-up; only its link to the event goes."""
+async def let_go_of_visit(db, access, event, generation, *also, keys=("event_id",), to=None):
+    """A question or note about a visit stays, and so does a follow-up; only its link to the event goes, or moves to `to`."""
     for linked in await db.scalars(
         select(BabyRecord).where(
             (BabyRecord.space_id == event.space_id) if access.enabled else (
@@ -539,11 +541,26 @@ async def let_go_of_visit(db, access, event, generation, *also, keys=("event_id"
             *also,
         )
     ):
-        data = {key: value for key, value in linked.data.items() if key not in keys or value != str(event.id)}
+        data = {key: value if key not in keys or value != str(event.id) else str(to)
+                for key, value in linked.data.items() if to or key not in keys or value != str(event.id)}
         # A follow-up stays a medical visit without the visit it came from, as a category edit can't declassify one.
         linked.data = {**data, "medical_visit": True} if "from_visit" in linked.data.keys() - data.keys() else data
         linked.revision, linked.updated_at = linked.revision + 1, now()
         await touch(linked, access.grant(linked, kinds=False) if access.enabled else None)
+
+
+async def pass_bottle_on(db, access, row, generation, *also):
+    """The bottle's own feed is gone, or isn't one any more. What she drank from it stays, and one bottle stays one: the next
+    feed from it stands for it, with nothing said to be made, so no hour starts. Any others are from that one."""
+    here = (BabyRecord.space_id == row.space_id) if access.enabled else (
+        (BabyRecord.app_user_id == row.app_user_id) & (BabyRecord.generation == generation))
+    heir = await db.scalar(select(BabyRecord.id).where(
+        here, BabyRecord.deleted_at.is_(None), BabyRecord.data["from_bottle"].as_string() == str(row.id), *also,
+    ).order_by(BabyRecord.occurred_at, BabyRecord.id).limit(1))
+    if heir is None:
+        return
+    await let_go_of_visit(db, access, row, generation, BabyRecord.id == heir, keys=("from_bottle",))
+    await let_go_of_visit(db, access, row, generation, BabyRecord.id != heir, *also, keys=("from_bottle",), to=heir)
 
 
 def no_event_link_from_legacy(client, data):
@@ -2134,11 +2151,16 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
                               BabyRecord.child_id.is_not(None), BabyRecord.child_id != row.child_id)
     if row.kind == "feeding" and row.child_id != previous_child:
         # Nor is the moved bottle the leftover of anything the other baby drank, or the feed they spat up.
-        await let_go_of_visit(db, access, row, generation, BabyRecord.child_id.is_distinct_from(row.child_id),
-                              keys=("from_bottle", "feed_id"))
+        other = BabyRecord.child_id.is_distinct_from(row.child_id)
+        await pass_bottle_on(db, access, row, generation, other)
+        await let_go_of_visit(db, access, row, generation, other, keys=("feed_id",))
     if was_bottle and not formula_bottle(row.data):
-        # Changed into breast milk, nursing or a leftover itself: no longer anyone's bottle, so its leftovers let go.
-        await let_go_of_visit(db, access, row, generation, keys=("from_bottle",))
+        # Found to be the rest of an earlier bottle, its own leftovers were from that one too. Changed into breast milk or
+        # nursing, it's no longer anyone's bottle.
+        if earlier := row.data.get("from_bottle"):
+            await let_go_of_visit(db, access, row, generation, keys=("from_bottle",), to=earlier)
+        else:
+            await pass_bottle_on(db, access, row, generation)
     # Files taken off an entry go to Recently Deleted, each on its own.
     if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments, before, unchanged=unchanged):
         await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)
@@ -2399,8 +2421,7 @@ async def delete_record(
     if row.kind == "event":
         await let_go_of_visit(db, access, row, generation, keys=("event_id", "from_visit"))
     if row.kind == "feeding":
-        # A feed from this bottle's leftover stays, with what she drank; only its link to the bottle goes.
-        await let_go_of_visit(db, access, row, generation, keys=("from_bottle",))
+        await pass_bottle_on(db, access, row, generation)
     # Build 85's old mapping goes with the entry, in this transaction, so its retries can't bring it back (#1114).
     await retire_build85_mappings_for_record(db, row)
     if row.kind == "journal" and await labor_storage_available(db):

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
-import { apiAverage, averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, splitAtMidnight, diaperStack, feedingMix, perLoggedDay, statsNote, waitingEntries, wholePercents } from "./care-stats";
+import { apiAverage, averageNote, basedOn, bottleSplit, customProblem, diaperColorsForDay, splitAtMidnight, diaperStack, bottlesUsed, feedingMix, perLoggedDay, statsNote, waitingEntries, wholePercents } from "./care-stats";
 import { answer, day } from "./care-stats-fixtures";
 
 const guam = "Pacific/Guam", now = new Date("2026-11-04T10:00:00Z"); // 8 PM on Nov 4 in Guam.
@@ -101,6 +101,11 @@ describe("formula and breast milk", () => {
       items: ["Formula 3 · about 255 mL (8.5 oz)", "Breast milk 2 · 160 mL", "Not marked 1"],
       spoken: "Formula 3 bottles, about 255 milliliters, or 8.5 ounces; Breast milk 2 bottles, 160 milliliters; 1 not marked",
     });
+  });
+  it("counts a formula bottle finished over two feeds once", () => {
+    const shared = { ...feeding(4, { formula: { count: 2, bottles: 1, ml: 60, oz: 0 }, breast_milk: { count: 1, bottles: 1, ml: 60, oz: 0 } }, { bottle_ml: 150, bottle_oz: 0 }), bottles: 3 };
+    expect(bottleSplit(shared)).toEqual({ values: [1, 1, 1], items: ["Formula 1 · 60 mL", "Breast milk 1 · 60 mL", "Not marked 1"],
+      spoken: "Formula 1 bottle, 60 milliliters; Breast milk 1 bottle, 60 milliliters; 1 not marked" });
   });
   it("puts a part logged only in the other unit into the range's unit, keeping what was logged in brackets", () => {
     expect(bottleSplit(feeding(2, { formula: { count: 1, ml: 0, oz: 4 }, breast_milk: { count: 1, ml: 0, oz: 4.5 } }, { bottle_ml: 0, bottle_oz: 8.5 }))?.items)
@@ -220,4 +225,10 @@ describe("rounds averages as the API does", () => {
       expect(wet, `${t}/${d}`).toBe(python(t, d));
     }
   });
+});
+
+it("counts bottles, not feeds from them, and falls back to feeds for an API that can't say", () => {
+  const { feeding } = answer([]);
+  expect(bottlesUsed({ ...feeding, bottle_count: 6, bottles: 5 })).toBe(5);
+  expect(bottlesUsed({ ...feeding, bottle_count: 6 })).toBe(6);
 });

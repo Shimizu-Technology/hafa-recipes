@@ -29,6 +29,7 @@ MILESTONE_COVERAGE = ("Milestones and firsts saved for this child. One not saved
                       "say it isn't saved, never that it hasn't happened.")
 UNITS = {
     "bottle": "bottle_ml and bottle_oz are each the amounts logged in that unit, never converted or added together",
+    "bottles": "bottles is how many real bottles there were; bottle_count is feeds from a bottle, more when one bottle was finished later",
     "breast": "minutes",
     "sleep": "minutes",
 }
@@ -64,6 +65,13 @@ def feed_details(data):
         details["amount"] = amount if amount is not None else "not_logged"
         details["unit"] = ("oz" if text_in(data, "unit") == "oz" else "ml") if amount is not None else None
         details["contents"] = text_in(data, "contents")
+        if details["contents"] == "formula":
+            # What was in the bottle, apart from what was drunk, and the bottle a later feed finished.
+            made = data.get("made") if isinstance(data.get("made"), dict) else {}
+            if (size := number_in(made.get("amount"))) is not None:
+                details["bottle_made_with"] = {"amount": size, "unit": "oz" if text_in(made, "unit") == "oz" else "ml"}
+            if link := text_in(data, "from_bottle"):
+                details["same_bottle_as"] = link
     return details
 
 

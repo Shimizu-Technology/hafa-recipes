@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { summaryMaxDays } from "@/lib/doctor-summary";
 import { spitUpCountsLine } from "../lib/spit-up";
-import { averageNote, blankStats, bottleSplit, feedingMix, diaperColorsForDay, diaperStack, nothingLogged, nothingYet, ownLatest, splitAtMidnight, statsNote, waitingEntries, type CareStats, type StatsDay } from "@/lib/care-stats";
+import { averageNote, blankStats, bottleSplit, bottlesUsed, feedingMix, diaperColorsForDay, diaperStack, nothingLogged, nothingYet, ownLatest, splitAtMidnight, statsNote, waitingEntries, type CareStats, type StatsDay } from "@/lib/care-stats";
 import { statWindow, type StatKind } from "../lib/stat-details";
 import { bottleIn, bottleNote, bottleTotal, bottleUnit, duration, shortHours, textureOptions, diaperColorSwatches } from "@/lib/care-format";
 import { secondsWords } from "@/lib/contractions";
@@ -231,7 +231,7 @@ export function TrackerStats({ answer, lately, view, today, childId, on, now, gr
     // The count of each kind of feed leads; formula against breast milk by bottle is for an API that can't count nursing yet.
     milk = stats && !feedingMix(stats.feeding) ? bottleSplit(stats.feeding) : null,
     fullDays = days.filter((day) => !day.partial),
-    bottles = stats && stats.feeding.bottle_count > 0 ? { count: words(stats.feeding.bottle_count, "bottle"), total: bottleTotal({ ml: stats.feeding.bottle_ml, oz: stats.feeding.bottle_oz }) } : null,
+    bottles = stats && stats.feeding.bottle_count > 0 ? { count: words(bottlesUsed(stats.feeding), "bottle"), total: bottleTotal({ ml: stats.feeding.bottle_ml, oz: stats.feeding.bottle_oz }) } : null,
     milkUnit = bottleUnit({ ml: stats?.feeding.bottle_ml ?? 0, oz: stats?.feeding.bottle_oz ?? 0 }),
     bothDiapers = days.some((day) => diaperStack(day.diapers).both > 0),
     // Feeds per day leads At a glance, so the gaps between them are what's added here.

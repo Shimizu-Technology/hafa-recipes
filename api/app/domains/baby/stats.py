@@ -350,6 +350,12 @@ def sleep_end(data):
     return moment if moment.tzinfo else False
 
 
+def bottle_id(record_id, data):
+    """The bottle a feed came from: its own, or the earlier one it finished (`from_bottle`), whether or not that one is here too."""
+    link = text_in(data, "from_bottle") if text_in(data, "contents") == "formula" else None
+    return link or str(record_id)
+
+
 def rounded(value):
     return round(value, 1)
 
@@ -383,6 +389,8 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
     feed_times, timed, unusable, open_sleeps, slept_spans = [], 0, 0, [], []
     # What was in the bottle, when the log says. Older bottles never did, and count in neither.
     milk = {contents: {"count": 0, "ml": 0, "oz": 0} for contents in ("formula", "breast_milk")}
+    # Real bottles, each once however many feeds it took. `bottle_count` stays feeds by bottle, so the mix adds up.
+    bottles = {}
     unknown_ends = 0
     # Days with a care log that began on them. A sleep carried over from the night before is not one.
     logged_days = set()
@@ -456,6 +464,7 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
             if amount:
                 totals[f"bottle_{unit}"] += amount
             contents = text_in(data, "contents")
+            bottles[bottle_id(row.id, data)] = contents
             held = milk.get(contents)
             if held is not None:
                 held["count"] += 1
@@ -505,9 +514,11 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
             "right": total("feeding", "right"),
             "both": total("feeding", "both"),
             "bottle_count": mix["bottle_count"],
+            "bottles": len(bottles),
             **bottle_totals,
             "bottle_contents": {
-                contents: {**counts, "ml": rounded(counts["ml"]), "oz": rounded(counts["oz"])}
+                contents: {**counts, "bottles": sum(held == contents for held in bottles.values()),
+                           "ml": rounded(counts["ml"]), "oz": rounded(counts["oz"])}
                 for contents, counts in milk.items()
             },
             "breast_minutes": rounded(total("feeding", "breast_minutes")),

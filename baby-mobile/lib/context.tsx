@@ -107,7 +107,7 @@ import {
   withEndReread,
   withoutOwnVisit,
   withoutFollowedVisit,
-  withoutBottle,
+  afterBottle,
   withoutFeed,
 } from "./outbox";
 import { keepTakenOff } from "./visit-papers";
@@ -1215,14 +1215,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 // here only: just if that goes in do this record's queued saves drop it too. Refused again, the first refusal
                 // stands. Anything else (no connection, say) goes to the usual recovery with the link still queued.
                 // A follow-up's visit, deleted or moved to the other space before it synced, goes the same way.
+                const relink = afterBottle(value, ref.current.records);
                 const refused = failure instanceof ApiError && !failure.local && !(failure instanceof MovedError),
                   strip = refused && (value.kind === "journal" || herLog(value)) && "own_event_id" in value.data && failure.status === 422 && failure.reason !== "related_space" ? withoutOwnVisit
                     : refused && value.kind === "event" && "from_visit" in value.data && (failure.status === 422 && failure.reason === "related_space" || failure.status === 404) ? withoutFollowedVisit
-                    : refused && value.kind === "feeding" && "from_bottle" in value.data && failure.status === 422 && failure.reason === "bottle_link" ? withoutBottle
+                    : refused && value.kind === "feeding" && "from_bottle" in value.data && failure.status === 422 && failure.reason === "bottle_link" ? relink
                     : refused && value.kind === "spit_up" && value.data.feed_id && failure.status === 422 && failure.reason === "spit_up_link" ? withoutFeed : undefined;
-                const lostFeedLink = strip === withoutBottle || strip === withoutFeed;
+                const lostFeedLink = strip === relink || strip === withoutFeed;
                 const stripQueued = (s: DeviceState) => ({ ...s, outbox: s.outbox.map(m =>
-                  strip && m.type === "save" && m.record.id === value.id && (strip !== withoutFeed || m.record.data.feed_id === value.data.feed_id)
+                  strip && m.type === "save" && m.record.id === value.id && (strip !== withoutFeed || m.record.data.feed_id === value.data.feed_id) && (strip !== relink || m.record.data.from_bottle === value.data.from_bottle)
                     ? { ...m, record: strip(m.record) } : m) });
                 // Keep the unlinked payload before sending it, so a lost reply retries the same write.
                 if (lostFeedLink && current()) await commit(stripQueued);

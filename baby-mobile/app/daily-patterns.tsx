@@ -80,7 +80,7 @@ function Milk({ rows }: { rows: BabyRecord[] }) {
       <SplitBar values={mix.values} colors={colors} label={mix.spoken} />
       <Legend colors={colors} items={mix.items} />
     </> : <Copy>No bottle amounts logged.</Copy>}
-    {!!mix.missing && <Copy>{mix.missing} {mix.missing === 1 ? "bottle" : "bottles"} excluded because the amount was missing or zero.</Copy>}
+    {!!mix.missing && <Copy>{mix.missing} {mix.missing === 1 ? "bottle feed" : "bottle feeds"} excluded because the amount was missing or zero.</Copy>}
     {!!mix.nursing && <Copy>{mix.nursing} nursing {mix.nursing === 1 ? "session" : "sessions"} logged separately. Time at the breast doesn’t tell us volume.</Copy>}
     {mix.converted && <Copy kind="small" tone="muted">Amounts are approximate using 1 oz ≈ {ozToMl} mL.</Copy>}
   </Card>;
@@ -112,8 +112,8 @@ function Times({ rows, kind, filter }: { filter: string; rows: BabyRecord[]; kin
     details = [n === 1 ? "1 entry" : n + " entries", days === 1 ? "1 day" : days + " days"];
     if (kind === "diaper" && filter !== "Dry") details.push(pee + " pee", poo + " poo");
     if (median !== null) {
-      details.push(amounts.length === 1 ? "1 bottle of " + ml(total) :
-        `${ml(total)} across ${amounts.length} bottles · Typical ${ml(median)} (${ml(amounts[0])} to ${ml(amounts[amounts.length - 1])})`);
+      details.push(amounts.length === 1 ? "1 bottle feed of " + ml(total) :
+        `${ml(total)} across ${amounts.length} bottle feeds · Typical ${ml(median)} (${ml(amounts[0])} to ${ml(amounts[amounts.length - 1])})`);
     }
   }
   return <>
@@ -122,9 +122,9 @@ function Times({ rows, kind, filter }: { filter: string; rows: BabyRecord[]; kin
       <StatBars fromStart bars={timeBars(groups, noun)} colors={[c.progressFill]} selected={open} hint="Shows this time’s logs below" selectedHint="Hides this time’s logs"
         onOpen={key => { setOpen(key === open ? "" : key); show(10); }} />
     </Card>
-    {!!biggest && <Copy>Largest typical bottle · {biggest}</Copy>}
+    {!!biggest && <Copy>Largest typical bottle feed · {biggest}</Copy>}
     <Copy kind="small" tone="muted">{kind === "feeding"
-      ? "Times reflect logged feed starts. Typical size is the median recorded bottle amount. These logs can’t predict hunger."
+      ? "Times reflect logged feed starts. Typical size is the median amount of a bottle feed. These logs can’t predict hunger."
       : kind === "sleep" ? "Each sleep counts once, when it started." : "A mixed diaper counts once and appears under both pee and poo."}</Copy>
     {!group ? <Copy kind="small" tone="muted">Tap a time to see its logs.</Copy> : <Card>
       <Copy kind="label">{group.label}</Copy>

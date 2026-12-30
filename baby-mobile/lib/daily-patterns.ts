@@ -97,8 +97,8 @@ const starts = ["12 am", "4 am", "8 am", "12 pm", "4 pm", "8 pm"];
 export type Noun = readonly [one: string, many: string];
 const counted = (n: number, [one, many]: Noun) => `${n} ${n === 1 ? one : many}`;
 const filterNouns: Record<string, Noun> = {
-  Breast: ["nursing session", "nursing sessions"], Bottle: ["bottle", "bottles"], Other: ["other feed", "other feeds"],
-  "Breast milk": ["breast-milk bottle", "breast-milk bottles"], Formula: ["formula bottle", "formula bottles"],
+  Breast: ["nursing session", "nursing sessions"], Bottle: ["bottle feed", "bottle feeds"], Other: ["other feed", "other feeds"],
+  "Breast milk": ["breast-milk bottle feed", "breast-milk bottle feeds"], Formula: ["formula feed", "formula feeds"],
   Pee: ["pee diaper", "pee diapers"], Poo: ["poo diaper", "poo diapers"], Dry: ["dry diaper", "dry diapers"],
 };
 export function timeNoun(kind: PatternKind, filter: string): Noun {

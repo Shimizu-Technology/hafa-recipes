@@ -232,6 +232,19 @@ it("quarantines ownerless stock shares and fences account and generation changes
   expect(scope.allow(signedIn, "stable-B", 1)).toBe(false);
 });
 
+it("a bottle found to be the rest of another waits for the feed already linked to it, unless that one stopped", () => {
+  const feed = (id: string, from_bottle: string | null, more = {}): Mutation => ({ id: `m-${id}`, type: "save", generation: 1, files: [], ...more,
+    record: { id, kind: "feeding", title: "Feeding", body: "", child_id: "baby", occurred_at: "2026-11-04T02:00:00.000Z", data: { method: "bottle", amount: 10, unit: "ml", contents: "formula", from_bottle } } });
+  const last = feed("last", "middle"), middle = feed("middle", "first");
+  expect(waitingForEarlier([last, middle], middle)).toBe(true);
+  expect(waitingForEarlier([last, middle], last)).toBe(false);
+  for (const stopped of [{ error: "Not sent." }, { conflict: true }, { localOnly: true }]) expect(waitingForEarlier([feed("last", "middle", stopped), middle], middle)).toBe(false);
+  // Stuck behind a stopped change to its own feed, it would never go: this one doesn't wait with it.
+  const stuck = { ...feed("last", null, { error: "Not sent." }), id: "m-last-0" }, queue = [stuck, last, middle];
+  expect(queue.map((m) => waitingForEarlier(queue, m))).toEqual([false, true, false]);
+  // Its amount alone changes nothing they rely on.
+  expect(waitingForEarlier([last, feed("middle", null)], feed("middle", null))).toBe(false);
+});
 it("holds later saves, imports and deletes behind any unresolved operation on the same record", () => {
   const failed: Mutation = { id: "failed", type: "save", generation: 1, record: row, files: [], error: "Upload failed" };
   const edit: Mutation = { ...failed, id: "edit", error: undefined };

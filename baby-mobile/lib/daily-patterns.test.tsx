@@ -146,13 +146,13 @@ it("splits bottles by what was in them: Breast milk and Formula filter the bars 
 
   await act(async () => chips("Show by time").props.onChange("Breast milk"));
   expect(caps()).toEqual(["1", "0", "0", "0", "0", "0"]);
-  expect(all("StatBars")[0].props.bars[0].spoken).toBe("Midnight to 4 am. 1 breast-milk bottle, on 1 day.");
+  expect(all("StatBars")[0].props.bars[0].spoken).toBe("Midnight to 4 am. 1 breast-milk bottle feed, on 1 day.");
   await open();
   expect(all("RecordRow").map(row => row.props.record)).toEqual([a]);
 
   await act(async () => chips("Show by time").props.onChange("Formula"));
   expect(caps()).toEqual(["1", "0", "0", "0", "0", "0"]);
-  expect(all("StatBars")[0].props.bars[0].spoken).toBe("Midnight to 4 am. 1 formula bottle, on 1 day.");
+  expect(all("StatBars")[0].props.bars[0].spoken).toBe("Midnight to 4 am. 1 formula feed, on 1 day.");
   await open();
   expect(all("RecordRow").map(row => row.props.record)).toEqual([b]);
   // The bottle mix below still counts every bottle.
@@ -190,9 +190,9 @@ it("draws six time-of-day bars with a real zero and a spoken count", () => {
   const nursing = timeBars(byTime([at("01", "23", "feeding")], "Pacific/Guam"), timeNoun("feeding", "Breast"));
   expect(nursing[2].spoken).toBe("8 am to Noon. 1 nursing session, on 1 day.");
   expect(timeBars(byTime([at("01", "11", "sleep")], "Pacific/Guam"), timeNoun("sleep", "All"))[5].spoken).toBe("8 pm to midnight. 1 sleep start, on 1 day.");
-  expect(timeNoun("feeding", "Bottle")).toEqual(["bottle", "bottles"]);
-  expect(timeNoun("feeding", "Breast milk")).toEqual(["breast-milk bottle", "breast-milk bottles"]);
-  expect(timeNoun("feeding", "Formula")).toEqual(["formula bottle", "formula bottles"]);
+  expect(timeNoun("feeding", "Bottle")).toEqual(["bottle feed", "bottle feeds"]);
+  expect(timeNoun("feeding", "Breast milk")).toEqual(["breast-milk bottle feed", "breast-milk bottle feeds"]);
+  expect(timeNoun("feeding", "Formula")).toEqual(["formula feed", "formula feeds"]);
   expect(timeNoun("diaper", "All")).toEqual(["diaper", "diapers"]);
 });
 // Sleeps that began before the range: Stats counts the part inside it, but they aren't starts in this range.

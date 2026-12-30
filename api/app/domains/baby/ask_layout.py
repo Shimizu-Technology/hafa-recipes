@@ -197,22 +197,30 @@ def clock(at):
     return f"{moment.hour % 12 or 12}:{moment.minute:02d} {'PM' if moment.hour >= 12 else 'AM'}"
 
 
+def bottles_of(feeding, contents):
+    """How many real bottles held this milk: one finished over two feeds counts once."""
+    count = feeding.get(f"{contents}_count") or 0
+    return (feeding.get("bottle_contents") or {}).get(contents, {}).get("bottles", count) if count else 0
+
+
 def feeds_line(feeding, shows):
     count = feeding.get("count", 0)
     if not count:
         return "Nothing logged." if shows else None
     bottles, breast = feeding.get("bottle_count", 0), feeding.get("breast_count")
+    # One bottle finished over two feeds is one bottle, so the line gives both numbers.
+    held = feeding.get("bottles", bottles)
     milk = bottle_total(feeding.get("bottle_ml", 0), feeding.get("bottle_oz", 0))
     nursed = minutes(feeding.get("breast_minutes", 0))
     contents = next((word for key, word in (("formula_count", "formula "), ("breast_milk_count", "breast milk "))
                      if bottles and feeding.get(key) == bottles), "")
     unended = feeding.get("unknown_end_feeds", 0)
     ending = f", {unended} with no end time" if unended else ""
-    if bottles == count:
+    if held == bottles == count:
         return f"{plural(bottles, contents + 'bottle')}, {milk + ' in all' if milk else 'no amounts logged'}."
     if breast == count:
         return f"{plural(count, 'breastfeed')}{', ' + nursed + ' nursing' if nursed else ''}{ending}."
-    parts = [f"{milk} in {plural(bottles, contents + 'bottle')}" if milk else plural(bottles, contents + "bottle")] if bottles else []
+    parts = [f"{milk} in {plural(held, contents + 'bottle')}" if milk else plural(held, contents + "bottle")] if bottles else []
     if nursed and breast:
         parts.append(f"{nursed} nursing in {plural(breast, 'breastfeed')}")
     elif nursed:
@@ -504,6 +512,7 @@ def stated(read):
         return group.get(key) or 0
 
     feeds, bottles, breast, formula, milk = (count(feeding, key) for key in ("count", "bottle_count", "breast_count", "formula_count", "breast_milk_count"))
+    used, used_formula = feeding.get("bottles", bottles), bottles_of(feeding, "formula")
     contents = "formula" if bottles and formula == bottles else "(?:expressed )?breast[- ]milk" if bottles and milk == bottles else "bottles?"
     held = rf"(?: (?:total |logged )?(?:of|in|from|for) (?:logged )?(?:{contents}|bottles?))?"
     things = "(?: (?:diapers?|changes?|entries))?"
@@ -517,7 +526,11 @@ def stated(read):
              ("Diapers", count(diapers, "dry"), f"dry{things}"), ("Spit-up", count(spit_ups), "spit-ups?"),
              ("Spit-up", count(spit_ups) - count(spit_ups, "vomits"), "spit-ups?"), ("Spit-up", count(spit_ups, "vomits"), "vomits?|vomiting"),
              ("Sleep", count(sleep, "sleeps"), "sleeps?(?: (?:sessions?|periods?|entries))?|naps?")]
+    if used != bottles:
+        # The bottles themselves, fewer than the feeds from them. The number a sentence gives may be either.
+        kinds.append(("Feeds", used, rf"(?:{contents} )?bottles?{held}"))
     if formula and milk:
+        kinds += [("Feeds", used_formula, "formula(?: bottles?)?")] if used_formula != formula else []
         kinds += [("Feeds", formula, "formula(?: bottles?)?"), ("Feeds", milk, "(?:expressed )?breast[- ]milk(?: bottles?)?")]
     # "No sleep" is said only by a Sleep line that says so. "5 changes" doesn't say none were wet, so that stays.
     lines = dict(day_lines(read))
@@ -702,7 +715,7 @@ COUNTS = ("none", "one", "two", "three", "four", "five", "six", "seven", "eight"
 def bottle_mix(read, rest):
     """What the Feeds line leaves out: how many bottles were formula and how many breast milk, when there were both and
     no bullet gives those counts."""
-    formula, milk = (read["totals"].get("feeding", {}).get(key) or 0 for key in ("formula_count", "breast_milk_count"))
+    formula, milk = (bottles_of(read["totals"].get("feeding") or {}, contents) for contents in ("formula", "breast_milk"))
     said = [re.compile(rf"\b(?:{'|'.join((str(count), *COUNTS[count:count + 1]))}) (?:(?:bottles?|were|was|of) ){{0,3}}{kind}\b", re.I)
             for count, kind in ((formula, "formula"), (milk, "breast ?milk"))]
     if any(all(kind.search(item) for kind in said) for item in rest):

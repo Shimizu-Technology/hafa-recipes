@@ -79,7 +79,7 @@ SIZES = {"small": "Small", "half": "About half the feed", "most": "Most of the f
 # The line that shows each field. One that isn't here can't be changed: ``changed_lines`` refuses rather than hide it.
 SHOWN = {
     "feeding": {"method": "Feed", "amount": "Amount", "unit": "Amount", "contents": "What", "side": "Side", "duration_minutes": "How long",
-                "made": "Made", "from_bottle": "Leftover"},
+                "made": "Made", "from_bottle": "Same bottle as"},
     "diaper": {"type": "Diaper", "color": "Color", "texture": "Texture", "texture_note": "Texture"},
     "sleep": {"end_at": "Woke"},
     "spit_up": {"type": "What", "size": "How much", "feed_id": "After feed", "bile": "Green or yellow", "blood": "Blood"},
@@ -213,7 +213,7 @@ def facts(kind, entry, place, names):
             "What": CONTENTS.get(get("contents")), "Side": (get("side") or "").capitalize() or None,
             "How long": minutes_words(get("duration_minutes")) if get("duration_minutes") is not None else None,
             "Made": f"{number(data['made']['amount'])} {'oz' if data['made']['unit'] == 'oz' else 'mL'}" if get("made") else None,
-            "Leftover": names.get(str(get("from_bottle")), "From an earlier bottle") if get("from_bottle") else None,
+            "Same bottle as": names.get(str(get("from_bottle")), "From an earlier bottle") if get("from_bottle") else None,
         })
     elif kind == "diaper":
         found.update({"Diaper": DIAPERS.get(get("type")), "Color": (get("color") or "").capitalize() or None,
@@ -346,6 +346,7 @@ class Batch(NamedTuple):
     asleep: set  # Children it has started a sleep for.
     nursing: dict  # When it starts a feed's timer, by child.
     nursed: list  # The child and time of each breastfeed it adds or moves.
+    feeds: dict  # The child and data each feed it changes will have.
 
 
 def batch_of(forms, tools):
@@ -361,7 +362,7 @@ def batch_of(forms, tools):
                 leaving.add(found)
             elif form.kind == "sleep" and form.end:
                 woken.add(found)
-    return Batch(leaving, woken, set(), {}, [])
+    return Batch(leaving, woken, set(), {}, [], {})
 
 
 async def similar(tools, db, owner, kind, entry, place, names, leaving):
@@ -438,7 +439,9 @@ async def linked_to(form, row, entry, tools, db, owner, batch):
     """Each entry the form links to, once it's one this can be linked to."""
     for text, wanted in linked_ids(form):
         linked = await readable_entry(tools, db, owner, text, "the linked id")
-        if linked.kind != wanted or (linked.child_id != entry["child_id"] and (wanted == "feeding" or linked.child_id is not None)):
+        # As it will be by then: the same card may change it first.
+        child_id, data = batch.feeds.get(linked.id, (linked.child_id, linked.data or {}))
+        if linked.kind != wanted or (child_id != entry["child_id"] and (wanted == "feeding" or child_id is not None)):
             raise Problem(f"The linked entry has to be {'a feed' if wanted == 'feeding' else 'a visit'} of the same child")
         if linked.id in batch.leaving or (row is not None and linked.id == row.id):
             raise Problem("It can't be linked to itself, or to an entry this deletes")
@@ -452,7 +455,9 @@ async def linked_to(form, row, entry, tools, db, owner, batch):
                 raise Problem("A private question can't be on a visit the family shares: leave out just_me or the visit")
         if linked.space_id != home:
             raise Problem("Those two entries are shared differently, so they can't be linked")
-        if form.kind == "feed" and ((linked.data or {}).get("contents") != "formula" or (linked.data or {}).get("from_bottle")):
+        if form.kind == "feed" and (first := data.get("from_bottle")):
+            raise Problem(f"That feed was itself from an earlier bottle: use {first}")
+        if form.kind == "feed" and data.get("contents") != "formula":
             raise Problem("A leftover is from an earlier formula bottle")
         yield linked
 
@@ -591,6 +596,8 @@ async def prepared(form, tools, db, owner, place, names, batch):
         links[str(linked.id)] = (linked.title if linked.kind == "event" else TITLES["feeding"]) + " " + when_words(
             linked.occurred_at, place.zone, place.now.astimezone(place.zone).date())
     names = {**names, **links}
+    if kind == "feeding" and row is not None:
+        batch.feeds[row.id] = (entry["child_id"], dict(entry["data"]))
     today = place.now.astimezone(place.zone).date()
     if kind in HAPPENED and (was is None or entry["at"] != was["at"] or "duration_minutes" in entry["data"]):
         # A day counts from its start, so noon today is fine in the morning.

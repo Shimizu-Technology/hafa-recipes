@@ -433,12 +433,22 @@ export function withoutFollowedVisit<T extends { data: RecordData }>(record: T):
 }
 /**
  * A leftover feed without the bottle it came from, for when that bottle is gone (deleted on the other phone, undone, or
- * moved) before it synced. What she drank stays; the feed keeps no countdown of its own.
+ * moved) before it synced. What she drank stays; the feed keeps no countdown of its own. An edit says so: left out, the
+ * API would keep the bottle it was linked to before.
  */
-export function withoutBottle<T extends { data: RecordData }>(record: T): T {
+export function withoutBottle<T extends { data: RecordData; revision?: number }>(record: T): T {
   if (!("from_bottle" in record.data)) return record;
   const { from_bottle: _, ...data } = record.data;
-  return { ...record, data };
+  return { ...record, data: record.revision ? { ...data, from_bottle: null } : data };
+}
+/**
+ * What to do with a feed's link once the API refuses its bottle: a bottle since found to be the rest of an earlier one
+ * hands it on to that one, and otherwise it goes. Only then, so a feed the API may already have is sent again unchanged.
+ */
+export function afterBottle(feed: { id: string; data: RecordData }, records: readonly BabyRecord[]) {
+  const row = (id?: string | null) => (id ? records.find((one) => one.id === id) : undefined), first = row(row(feed.data.from_bottle)?.data.from_bottle);
+  if (!first || first.id === feed.id || first.data.from_bottle) return withoutBottle;
+  return <T extends { data: RecordData; revision?: number }>(record: T): T => ({ ...record, data: { ...record.data, from_bottle: first.id } });
 }
 /** The spit-up, including any red flags, still saves when its feed is gone. */
 export function withoutFeed<T extends { data: RecordData }>(record: T): T {
@@ -1092,14 +1102,18 @@ export function heldUntil(change: Mutation, now = Date.now()) {
 /**
  * A save waits on earlier changes to the same record and on the save of a feed it links to. A linked feed's Undo or
  * retries keep the wait open. If its save stops or is discarded, the dependent entry continues and can save without the link.
+ * A bottle found to be the rest of an earlier one waits for the feeds already linked to it: the API then moves them along.
  */
 export function waitingForEarlier(outbox: Mutation[], change: Mutation) {
-  const ids = mutationRecordIds(change), feed = change.type === "save" ? change.record.data.from_bottle ?? (change.record.kind === "spit_up" ? change.record.data.feed_id : undefined) : undefined,
+  const ids = mutationRecordIds(change), stops = (m: Mutation) => !!m.error || !!m.conflict || !!m.localOnly || !!m.left_space, feed = change.type === "save" ? change.record.data.from_bottle ?? (change.record.kind === "spit_up" ? change.record.data.feed_id : undefined) : undefined,
     earlier = outbox.slice(0, outbox.findIndex((m) => m.id === change.id));
   // Any edits behind the linked feed's first stopped change are stuck behind it too.
-  const stopped = feed ? earlier.findIndex((m) => mutationRecordIds(m).includes(feed) && (!!m.error || !!m.conflict || !!m.localOnly || !!m.left_space)) : -1,
+  const stopped = feed ? earlier.findIndex((m) => mutationRecordIds(m).includes(feed) && stops(m)) : -1,
     live = feed ? (stopped < 0 ? earlier : earlier.slice(0, stopped)) : [];
   return earlier.some((m) => mutationRecordIds(m).some((id) => ids.includes(id))) ||
+    // One that stopped, or is stuck behind a stopped change to its own feed, would hold this for good, so it doesn't.
+    change.type === "save" && !!change.record.data.from_bottle && earlier.some((m, i) => m.type === "save" && m.record.data.from_bottle === change.record.id &&
+      !earlier.slice(0, i + 1).some((one) => stops(one) && mutationRecordIds(one).includes(m.record.id))) ||
     live.some((m) => m.type === "save" && m.record.id === feed);
 }
 /**

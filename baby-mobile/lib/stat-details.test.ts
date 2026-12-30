@@ -64,12 +64,19 @@ describe("days on the logs page (#6)", () => {
 });
 
 describe("what a list adds up to", () => {
-  const bottle = (amount: unknown, unit = "ml") => row("feeding", { method: "bottle", amount, unit } as BabyRecord["data"]);
+  let ids = 0;
+  const bottle = (amount: unknown, unit = "ml", more = {}) => ({ ...row("feeding", { method: "bottle", amount, unit, ...more } as BabyRecord["data"]), id: `b${++ids}` });
   it("totals milk and nursing as Stats does, in one unit, leaving out what can't be read", () => {
     const rows = [bottle(120), bottle(150.5), bottle(null), bottle(-5), row("feeding", { method: "breast", duration_minutes: 20 }), row("feeding", { method: "breast", duration_minutes: 90, state: "unknown_end" } as BabyRecord["data"])];
     expect(statTotals(rows, "feeding")).toEqual({ text: "6 feeds · 270.5 mL in 4 bottles · 20 min nursing", spoken: "6 feeds, 270.5 milliliters in 4 bottles, 20 min nursing" });
     expect(statTotals([bottle(120), bottle(2, "oz")], "feeding").text).toBe("2 feeds · about 180 mL (6 oz) in 2 bottles");
     expect(statTotals([row("feeding", { method: "breast" })], "feeding").text).toBe("1 feed");
+  });
+  it("counts a bottle finished over two feeds once, as Stats does", () => {
+    const formula = { contents: "formula" }, first = bottle(35, "ml", formula), rest = bottle(25, "ml", { ...formula, from_bottle: first.id }), last = bottle(5, "ml", { ...formula, from_bottle: first.id });
+    expect(statTotals([first, rest, bottle(60, "ml", formula)], "feeding").text).toBe("3 feeds · 120 mL in 2 bottles");
+    // Its first feed can be on the day before these: what's here is still from one bottle.
+    expect(statTotals([rest, last], "feeding").text).toBe("2 feeds · 30 mL in 1 bottle");
   });
   it("counts a diaper with both in pee and poo", () => {
     expect(statTotals(["wet", "both", "dirty", "dry"].map((type) => row("diaper", { type } as BabyRecord["data"])), "diaper").text).toBe("4 diapers · 2 pee · 2 poo · 1 dry");

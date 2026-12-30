@@ -89,12 +89,13 @@ def check_week(result):
         "right": 1,
         "both": 1,
         "bottle_count": 2,
+        "bottles": 2,
         "bottle_ml": 90,
         "bottle_oz": 3,
         # These bottles predate saying what was in them, so they count in neither.
         "bottle_contents": {
-            "formula": {"count": 0, "ml": 0, "oz": 0},
-            "breast_milk": {"count": 0, "ml": 0, "oz": 0},
+            "formula": {"count": 0, "bottles": 0, "ml": 0, "oz": 0},
+            "breast_milk": {"count": 0, "bottles": 0, "ml": 0, "oz": 0},
         },
         "breast_minutes": 60,  # The untimed right-side feed adds nothing.
         "timed_breast_feeds": 3,
@@ -181,16 +182,16 @@ def test_bottles_split_formula_from_breast_milk_in_every_range():
         return summarize(rows, window, GUAM)["feeding"]["bottle_contents"]
 
     today = {
-        "formula": {"count": 2, "ml": 0, "oz": 5.5},
-        "breast_milk": {"count": 2, "ml": 60, "oz": 0},
+        "formula": {"count": 2, "bottles": 2, "ml": 0, "oz": 5.5},
+        "breast_milk": {"count": 2, "bottles": 2, "ml": 60, "oz": 0},
     }
     assert split(rolling_24h(GUAM, AT)) == today
-    week = {**today, "formula": {"count": 3, "ml": 90, "oz": 5.5}}
+    week = {**today, "formula": {"count": 3, "bottles": 3, "ml": 90, "oz": 5.5}}
     assert split(last_days(7, GUAM, AT)) == week
     assert split(last_days(30, GUAM, AT)) == week
     assert split(custom_days(date(2026, 11, 2), date(2026, 11, 2), GUAM, AT)) == {
-        "formula": {"count": 1, "ml": 90, "oz": 0},
-        "breast_milk": {"count": 0, "ml": 0, "oz": 0},
+        "formula": {"count": 1, "bottles": 1, "ml": 90, "oz": 0},
+        "breast_milk": {"count": 0, "bottles": 0, "ml": 0, "oz": 0},
     }
     # The older bottle and the unknown one still count as bottles, with their amounts.
     feeding = summarize(rows, rolling_24h(GUAM, AT), GUAM)["feeding"]
@@ -455,8 +456,8 @@ async def test_stats_split_saved_bottles_by_what_was_in_them(baby_api, frozen):
     assert {key: feeding[key] for key in MIX} == expected_mix
     assert {key: by_date(result)["2026-11-04"]["feeding"][key] for key in MIX} == expected_mix
     assert feeding["bottle_contents"] == {
-        "formula": {"count": 1, "ml": 0, "oz": 3},
-        "breast_milk": {"count": 1, "ml": 80, "oz": 0},
+        "formula": {"count": 1, "bottles": 1, "ml": 0, "oz": 3},
+        "breast_milk": {"count": 1, "bottles": 1, "ml": 80, "oz": 0},
     }
 
 

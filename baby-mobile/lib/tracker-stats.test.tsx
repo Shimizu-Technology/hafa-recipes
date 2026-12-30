@@ -919,7 +919,8 @@ describe("one day at a time", () => {
   const copies = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""));
   const back = () => renderer!.root.findAll((n) => String(n.type) === "HeaderAction");
   const fed = (date: string, partial = false) => { const stats = answer([day(date, partial, { feeding: { ...day("x").feeding, count: 8, bottle_ml: 620, breast_minutes: 45 }, diapers: { count: 7, pee: 6, poo: 2, dry: 1 },
-    sleep: { total_minutes: 840, longest_minutes: 300, spans: [] } })], "custom"); Object.assign(stats.feeding, { bottle_count: 5, bottle_ml: 620, breast_minutes: 45, timed_breast_feeds: 3 });
+    sleep: { total_minutes: 840, longest_minutes: 300, spans: [] } })], "custom"); // Six feeds from five bottles: one was finished later.
+    Object.assign(stats.feeding, { bottle_count: 6, bottles: 5, bottle_ml: 620, breast_minutes: 45, timed_breast_feeds: 3 });
     Object.assign(stats.sleep, { longest_minutes: 300, sleeps: 4 }); return stats; };
   const last = (changes: Partial<CareStats["feeding"]> = {}) => { const stats = answer([day("2026-11-03", true), day(today, true)], "24h"); Object.assign(stats.feeding, { count: 3, bottle_count: 2, bottle_ml: 275, ...changes });
     Object.assign(stats.diapers, { count: 5, pee: 5, poo: 2 }); Object.assign(stats.sleep, { total_minutes: 660, longest_minutes: 480, sleeps: 3 }); return stats; };

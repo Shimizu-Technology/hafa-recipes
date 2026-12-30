@@ -1029,3 +1029,9 @@ it("includes spit-up counts and selected-day flags without listing a sibling's e
   expect(html).toContain("9:32 PM, Vomit · Green or yellow");
   expect(html).toContain("<td>1 spit-up · 1 vomit · 1 most of a feed · 1 with blood or green/yellow</td>");
 });
+
+it("counts a bottle finished over two feeds once, and feeds from a bottle for an API that can't say", () => {
+  const said = (changes: object) => { const stats = answer([day("2026-11-03")]); Object.assign(stats.feeding, { count: 2, bottle_count: 2, bottle_ml: 60, ...changes }); return summaryHtml(page({ stats })); };
+  expect(said({ bottles: 1 })).toContain("1 bottle: 60 mL");
+  expect(said({})).toContain("2 bottles: 60 mL");
+});

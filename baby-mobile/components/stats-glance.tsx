@@ -1,5 +1,5 @@
 import { Pressable, View } from "react-native";
-import { averageNote, feedingMix, last24, perLoggedDay, type CareStats } from "@/lib/care-stats";
+import { averageNote, bottlesUsed, feedingMix, last24, perLoggedDay, type CareStats } from "@/lib/care-stats";
 import { bottleTotal, duration, timeAgo } from "@/lib/care-format";
 import type { BabyRecord } from "@/lib/models";
 import { clockIn, dayTitle, recordDay } from "@/lib/tracker";
@@ -84,7 +84,7 @@ export function StatsGlance({ stats, averages, title = "At a glance", single = f
       note={averages ? joined(plain(`${feeding.count} in all`), logged(feeding.days_logged, feeding.days_total)) : isToday ? joined(lastAt(rows, childId, now, (row) => row.kind === "feeding", "feed")) : undefined} />}
     {feeding.bottle_count > 0 && <Row label="Bottles" spoken={averages ? "Bottles per day" : "Bottles"} onPress={() => open("feeding", "Bottle")}
       value={bottles ? averages ? { text: `${bottles.text} a day`, spoken: bottles.spoken } : bottles : plain(averages ? "–" : "No amounts")}
-      note={joined(plain(`${feeding.bottle_count} ${feeding.bottle_count === 1 ? "bottle" : "bottles"}${averages ? " in all" : ""}`), averages && inAll)} />}
+      note={joined(plain(`${bottlesUsed(feeding)} ${bottlesUsed(feeding) === 1 ? "bottle" : "bottles"}${averages ? " in all" : ""}`), averages && inAll)} />}
     {single && feeding.timed_breast_feeds > 0 && <Row label="Nursing" spoken="Nursing" onPress={() => open("feeding", "Breast")} value={plain(duration(feeding.breast_minutes))}
       note={plain(`${feeding.timed_breast_feeds} timed ${feeding.timed_breast_feeds === 1 ? "feed" : "feeds"}`)} />}
     {diapers.count > 0 && single && <Row label="Diapers" spoken="Diapers" onPress={() => open("diaper")} value={plain(String(diapers.count))}
