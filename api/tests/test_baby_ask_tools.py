@@ -199,10 +199,11 @@ async def test_day_log_says_what_was_in_the_bottles(baby_api):
 
 
 async def test_an_older_feed_says_which_bottle_it_finished_apart_from_what_was_drunk(baby_api):
+    child = await add_child(baby_api, HEADERS)
     bottle = {"method": "bottle", "amount": 35, "unit": "ml", "contents": "formula"}
-    first = await add(baby_api, HEADERS, kind="feeding", title="Feeding", occurred_at=f"{TODAY}T01:00:00+10:00", data={**bottle, "made": {"amount": 60, "unit": "ml"}})
-    rest = await add(baby_api, HEADERS, kind="feeding", title="Feeding", occurred_at=f"{TODAY}T02:15:00+10:00", data={**bottle, "amount": 25, "from_bottle": first})
-    await add(baby_api, HEADERS, kind="feeding", title="Feeding", occurred_at=f"{TODAY}T03:00:00+10:00", data={**bottle, "contents": "breast_milk"})
+    first = await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at=f"{TODAY}T01:00:00+10:00", data={**bottle, "made": {"amount": 60, "unit": "ml"}})
+    rest = await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at=f"{TODAY}T02:15:00+10:00", data={**bottle, "amount": 25, "from_bottle": first})
+    await add(baby_api, HEADERS, kind="feeding", title="Feeding", child_id=child, occurred_at=f"{TODAY}T03:00:00+10:00", data={**bottle, "contents": "breast_milk"})
     found = {item["id"]: item for item in (await run(baby_api, make_tools(), "day_log", date=TODAY, child_id=None))["entries"]}
     assert found[first]["bottle"] == {"bottle_made_with": {"amount": 60, "unit": "ml"}} and found[rest]["bottle"] == {"same_bottle_as": first}
     assert sum("bottle" in item for item in found.values()) == 2
