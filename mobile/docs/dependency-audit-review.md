@@ -428,3 +428,9 @@ Reviewed mobile lock SHA-256: `1dfd6f05f65c798d2edfb7d8293760d43ed08de21f98f7b13
 Fresh audit: 23 inherited findings, 15 reviewed upstream advisories, 0 critical, 0 unexpected. npm verified the registry signature of every installed package.
 
 Production-mode iOS and Android exports contain `lib/api.ts` and Axios's `dist/esm/axios.js`, and no node-forge. Source-map SHA-256 values are `df3696c3ff6d869785b64491df3a8d1f14fbe6f218509311f0d5b0e41ff2e74f` (iOS) and `37d3cef1e4941fd1921ef84ad52852ed8356246e4785170557b91ecf2f9dc1c8` (Android). Expo's runtime fingerprints are the same before and after under identical local settings, so the Axios fix can ship over the air to matching builds.
+
+### minimatch 11.0.25 and ua-parser-js 1.0.42 (2026-12-30)
+
+`minimatch:1255162` ([GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr), 11.0.0 to 11.0.24) hit `node_modules/glob/node_modules/minimatch` `11.0.10`, which Expo's build tools share. `ua-parser-js:1255078` ([GHSA-xmcr-vgrj-vxj8](https://github.com/advisories/GHSA-xmcr-vgrj-vxj8), 1.0.0 to 1.0.41) hit the copy under react-native-web's fbjs. The lock moves to 11.0.25 and 1.0.42, with `@isaacs/nonrecursive-glob-match` 1.1.14 and the `brace-expansion` override at 5.1.6, which minimatch 11.0.25 needs. The reviewed minimatch tree in `mobile/scripts/audit-policy.mjs` pins the new version and integrity. No exception is added.
+
+Reviewed mobile lock SHA-256: `fb851fed0cfb391c2dca06f76372799dd710cf9819ae95f124c12cd2b7f0def3`. Fresh audit: 0 unexpected.
