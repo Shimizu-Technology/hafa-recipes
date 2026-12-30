@@ -824,6 +824,10 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
             "source_url": row.data.get("url"),
             "evidence_type": "source_claim" if row.kind == "source" else row.data.get("provenance", "caregiver_observation"),
         }
+        # Named for what they are, beside the excerpt: in it, what was made would read as what she drank.
+        if row.kind == "feeding" and (held := {key: value for key, value in feed_details(row.data).items()
+                                               if key in ("bottle_made_with", "same_bottle_as")}):
+            item["bottle"] = held
         observe(tools, row, read_stamp(row, times))
         ask_layout.read_child(tools, item["child_id"])  # A second child's record, from any read, stops a day's list.
         tools.citable[item["id"]] = item

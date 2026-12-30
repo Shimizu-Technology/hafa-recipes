@@ -566,3 +566,32 @@ it("asks which bottle only of formula, and keeps the one it has when that's gone
   await mount();
   expect(which()!.props).toMatchObject({ value: "gone", options: [{ value: "", label: "Its own bottle" }, { value: "gone", label: "An earlier bottle" }] });
 });
+
+it("its own bottle again keeps what was made for a feed this phone had to fetch", async () => {
+  const b = setup(), made = { amount: 60, unit: "ml" }, feed = (id: string, at: string): BabyRecord => ({ ...older, id, kind: "feeding", title: "Feeding", child_id: "newborn", occurred_at: at,
+    data: { method: "bottle", amount: 30, unit: "ml", contents: "formula", made } as BabyRecord["data"] }),
+    which = () => all("Chips").find((n) => n.props.label === "Which bottle")!;
+  b.state = { ...b.state, records: [feed("first", "2026-12-01T01:00:00.000Z")] };
+  b.api.record = vi.fn(async () => feed("late", "2026-12-01T02:30:00.000Z"));
+  mock.params = { id: "late", kind: "feeding" };
+  await mount();
+  await act(async () => which().props.onChange("first"));
+  await act(async () => which().props.onChange(""));
+  await save();
+  expect((b.state.outbox as Extract<Mutation, { type: "save" }>[]).at(-1)!.record.data).toMatchObject({ from_bottle: null, made });
+});
+
+it("a feed moved to the other baby no longer says it's from the first one's bottle", async () => {
+  const b = setup(), feed = (id: string, at: string, more = {}): BabyRecord => ({ ...older, id, kind: "feeding", title: "Feeding", child_id: "newborn", occurred_at: at,
+    data: { method: "bottle", amount: 30, unit: "ml", contents: "formula", ...more } as BabyRecord["data"] }),
+    which = () => all("Chips").find((n) => n.props.label === "Which bottle");
+  b.state = { ...b.state, records: [feed("late", "2026-12-01T02:30:00.000Z", { from_bottle: "first" }), feed("first", "2026-12-01T01:00:00.000Z")] };
+  mock.params = { id: "late", kind: "feeding" };
+  await mount();
+  expect(which()!.props.value).toBe("first");
+  await act(async () => who().props.onChange("older"));
+  expect(which()).toBeUndefined();
+  // Back to the first baby, nothing was lost.
+  await act(async () => who().props.onChange("newborn"));
+  expect(which()!.props.value).toBe("first");
+});

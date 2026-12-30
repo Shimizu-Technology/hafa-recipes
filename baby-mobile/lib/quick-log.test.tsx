@@ -3485,6 +3485,61 @@ describe("bottle good for", () => {
     expect(texts()).not.toContain("Leaves 25 mL · good for 1 hour");
   });
 
+  it("New bottle, tapped while it's already showing, stays her choice when the time goes back to the bottle she'd picked", async () => {
+    setup();
+    const made = (id: string, minutes: number, amount: number) => ({ ...madeAgo(minutes, id), data: { ...madeAgo(minutes, id).data, amount } }), rows = [made("b", 90, 20), made("a", 200, 35)];
+    await mount(rows);
+    await press("Bottle", rows);
+    await press("Same bottle, past 1 hour", rows);
+    const picker = () => renderer!.root.findAll((n) => typeof n.props.onTime === "function")[0],
+      at = async (minutes: number) => { await act(async () => picker().props.onTime(new Date(start.getTime() - minutes * 60_000).toISOString())); await refresh(rows); };
+    await at(120);
+    // Another bottle was in hand then: it isn't the one she tapped.
+    expect(chosen("New bottle")).toBe(true);
+    await press("New bottle", rows);
+    await at(5);
+    expect(chosen("New bottle")).toBe(true);
+    await press("Formula", rows);
+    expect(lastSave().data).not.toHaveProperty("from_bottle");
+  });
+
+  it("doesn't start from a bottle past its hour because she'd chosen it for a time inside the hour", async () => {
+    setup();
+    const rows = [madeAgo(75)];
+    await mount(rows);
+    await press("Bottle", rows);
+    const picker = () => renderer!.root.findAll((n) => typeof n.props.onTime === "function")[0],
+      at = async (minutes: number | null) => { await act(async () => picker().props.onTime(minutes === null ? null : new Date(start.getTime() - minutes * 60_000).toISOString())); await refresh(rows); };
+    await at(60);
+    await press("Same bottle, 25 mL left", rows);
+    await at(null);
+    expect(chosen("Same bottle, past 1 hour")).toBe(false);
+    // Tapped as past its hour, it stays hers for another time past it.
+    await press("Same bottle, past 1 hour", rows);
+    await at(5);
+    expect(chosen("Same bottle, past 1 hour")).toBe(true);
+  });
+
+  it("Drank follows what the other phone left in the bottle, unless she's set her own", async () => {
+    setup();
+    const source = madeAgo(30), rows = [source], drunk = { ...madeAgo(8, "theirs"), data: { method: "bottle", amount: 10, unit: "ml", contents: "formula", from_bottle: source.id } } as BabyRecord, both = [drunk, source],
+      picker = () => renderer!.root.findAll((n) => typeof n.props.onTime === "function")[0], drank = () => renderer!.root.findAll((n) => String(n.type) === "TextInput")[0].props.value;
+    for (const [typed, after] of [[null, "15"], ["12", "12"]] as const) {
+      await mount(rows);
+      await press("Bottle", rows);
+      await act(async () => picker().props.onTime(new Date(start.getTime() - 20 * 60_000).toISOString()));
+      await refresh(rows);
+      if (typed) await act(async () => { renderer!.root.findAll((n) => String(n.type) === "TextInput")[0].props.onChangeText(typed); });
+      expect(drank()).toBe(typed ?? "25");
+      await refresh(both);
+      await act(async () => picker().props.onTime(null));
+      await refresh(both);
+      expect(target("Same bottle, 15 mL left")).toBeTruthy();
+      expect(drank()).toBe(after);
+      await act(async () => renderer!.unmount());
+    }
+  });
+
   it("on a past day, offers the bottle in hand at the time she sets, from that day's own feeds", async () => {
     setup();
     const made = bottle("made", { amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } }, "2026-11-03T03:00:00.000Z"),

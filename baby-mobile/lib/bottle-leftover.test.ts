@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bottleFits, bottleGoodFor, bottleInHand, bottleLeftover, bottleOf, earlierBottles, expiredShowsFor, formulaAdditions, leftAfter, leftoverAt, leftoverLine, leftoverRoom, leftoverSpoken, sameBottleFor, sourceStart } from "./bottle-leftover";
+import { bottleFits, bottleGoodFor, bottleInHand, bottleLeftover, bottleFinder, earlierBottles, expiredShowsFor, formulaAdditions, leftAfter, leftoverAt, leftoverLine, leftoverRoom, leftoverSpoken, sameBottleFor, sourceStart } from "./bottle-leftover";
 import type { BabyRecord, RecordData } from "./models";
 
 const start = Date.parse("2026-12-19T10:00:00Z"), minute = 60_000;
@@ -159,10 +159,18 @@ describe("the log's from-leftover choice", () => {
   });
 
   it("names the bottle a feed came from, for counting", () => {
-    expect(bottleOf(bottle)).toBe(bottle.id);
-    expect(bottleOf(formula(5, 5, "ml", { from_bottle: bottle.id }))).toBe(bottle.id);
-    const milk = feed(5, { method: "bottle", contents: "breast_milk", from_bottle: bottle.id });
-    expect(bottleOf(milk)).toBe(milk.id);
+    const rest = formula(5, 5, "ml", { from_bottle: bottle.id }), milk = feed(5, { method: "bottle", contents: "breast_milk", from_bottle: bottle.id }),
+      gone = formula(5, 5, "ml", { from_bottle: "gone" });
+    expect([bottle, rest, milk, gone].map(bottleFinder([bottle, rest, milk, gone]))).toEqual([bottle.id, bottle.id, milk.id, "gone"]);
+  });
+
+  it("follows a correction still waiting on this phone, so what came from that feed is from the earlier bottle too", () => {
+    const first = formula(0, 20, "ml", made60), corrected = formula(10, 15, "ml", { from_bottle: first.id }), last = formula(20, 10, "ml", { from_bottle: corrected.id }), rows = [last, corrected, first];
+    expect(new Set(rows.map(bottleFinder(rows))).size).toBe(1);
+    expect(bottleInHand(rows, after(21), "a")).toMatchObject({ bottleId: first.id, amount: 15 });
+    // Links in a circle can't be saved, and wouldn't hang it.
+    const one = { ...formula(0, 5, "ml", { from_bottle: "two" }), id: "one" }, two = { ...formula(1, 5, "ml", { from_bottle: "one" }), id: "two" };
+    expect([one, two].map(bottleFinder([one, two]))).toHaveLength(2);
   });
 
   it("offers a saved feed the earlier bottles it could have finished, newest first", () => {

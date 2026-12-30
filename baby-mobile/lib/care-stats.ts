@@ -34,7 +34,7 @@ export interface CareStats {
     /** Feeds from a bottle, and the bottles themselves, each once however many feeds it took. An older API leaves `bottles` out. */
     bottle_count: number; bottles?: number; bottle_ml: number; bottle_oz: number;
     /** What was in the bottles that say. An older API leaves it out. */
-    bottle_contents?: Partial<Record<BottleContents, { count: number; ml: number; oz: number }>>;
+    bottle_contents?: Partial<Record<BottleContents, { count: number; bottles?: number; ml: number; oz: number }>>;
     /** Feeds by kind, adding up to the count. An older API leaves them out. */
     breast_count?: number; formula_count?: number; breast_milk_count?: number; other_count?: number; breast_minutes: number; timed_breast_feeds: number; unknown_end_feeds: number; days_logged: number; days_total: number };
   diapers: { count: number; pee: number; poo: number; dry: number; average_per_day: number | null; days_logged: number; days_total: number };
@@ -47,11 +47,12 @@ type BottleContents = "formula" | "breast_milk";
 export const bottlesUsed = ({ bottles, bottle_count }: CareStats["feeding"]) => bottles ?? bottle_count;
 /** Formula next to breast milk, then the bottles logged before it could be said. Nothing until one bottle says. */
 export function bottleSplit(feeding: CareStats["feeding"]) {
-  const none = { count: 0, ml: 0, oz: 0 }, formula = feeding.bottle_contents?.formula ?? none, milk = feeding.bottle_contents?.breast_milk ?? none;
+  const held = (contents: BottleContents) => { const { count = 0, bottles = count, ml = 0, oz = 0 } = feeding.bottle_contents?.[contents] ?? {}; return { count: bottles, ml, oz }; },
+    formula = held("formula"), milk = held("breast_milk");
   if (formula.count + milk.count === 0) return null;
   // Every part in the unit of the whole range, so they can be added up by eye.
   const unit = bottleUnit({ ml: feeding.bottle_ml, oz: feeding.bottle_oz }),
-    unmarked = Math.max(0, feeding.bottle_count - formula.count - milk.count),
+    unmarked = Math.max(0, bottlesUsed(feeding) - formula.count - milk.count),
     parts = [{ name: "Formula", ...formula }, { name: "Breast milk", ...milk }].map((part) => ({ ...part, total: bottleTotal(part, unit) })),
     items = parts.map((part) => [`${part.name} ${part.count}`, part.total?.text].filter(Boolean).join(" · "));
   return {

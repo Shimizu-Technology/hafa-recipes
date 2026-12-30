@@ -530,7 +530,7 @@ def stated(read):
         # The bottles themselves, fewer than the feeds from them. The number a sentence gives may be either.
         kinds.append(("Feeds", used, rf"(?:{contents} )?bottles?{held}"))
     if formula and milk:
-        kinds += [("Feeds", used_formula, "formula bottles?")] if used_formula != formula else []
+        kinds += [("Feeds", used_formula, "formula(?: bottles?)?")] if used_formula != formula else []
         kinds += [("Feeds", formula, "formula(?: bottles?)?"), ("Feeds", milk, "(?:expressed )?breast[- ]milk(?: bottles?)?")]
     # "No sleep" is said only by a Sleep line that says so. "5 changes" doesn't say none were wet, so that stays.
     lines = dict(day_lines(read))

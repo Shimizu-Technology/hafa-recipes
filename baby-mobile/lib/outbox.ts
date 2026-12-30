@@ -433,12 +433,13 @@ export function withoutFollowedVisit<T extends { data: RecordData }>(record: T):
 }
 /**
  * A leftover feed without the bottle it came from, for when that bottle is gone (deleted on the other phone, undone, or
- * moved) before it synced. What she drank stays; the feed keeps no countdown of its own.
+ * moved) before it synced. What she drank stays; the feed keeps no countdown of its own. An edit says so: left out, the
+ * API would keep the bottle it was linked to before.
  */
-export function withoutBottle<T extends { data: RecordData }>(record: T): T {
+export function withoutBottle<T extends { data: RecordData; revision?: number }>(record: T): T {
   if (!("from_bottle" in record.data)) return record;
   const { from_bottle: _, ...data } = record.data;
-  return { ...record, data };
+  return { ...record, data: record.revision ? { ...data, from_bottle: null } : data };
 }
 /** The spit-up, including any red flags, still saves when its feed is gone. */
 export function withoutFeed<T extends { data: RecordData }>(record: T): T {
@@ -1092,6 +1093,7 @@ export function heldUntil(change: Mutation, now = Date.now()) {
 /**
  * A save waits on earlier changes to the same record and on the save of a feed it links to. A linked feed's Undo or
  * retries keep the wait open. If its save stops or is discarded, the dependent entry continues and can save without the link.
+ * A bottle found to be the rest of an earlier one waits for the feeds already linked to it: the API then moves them along.
  */
 export function waitingForEarlier(outbox: Mutation[], change: Mutation) {
   const ids = mutationRecordIds(change), feed = change.type === "save" ? change.record.data.from_bottle ?? (change.record.kind === "spit_up" ? change.record.data.feed_id : undefined) : undefined,
@@ -1100,6 +1102,7 @@ export function waitingForEarlier(outbox: Mutation[], change: Mutation) {
   const stopped = feed ? earlier.findIndex((m) => mutationRecordIds(m).includes(feed) && (!!m.error || !!m.conflict || !!m.localOnly || !!m.left_space)) : -1,
     live = feed ? (stopped < 0 ? earlier : earlier.slice(0, stopped)) : [];
   return earlier.some((m) => mutationRecordIds(m).some((id) => ids.includes(id))) ||
+    change.type === "save" && !!change.record.data.from_bottle && earlier.some((m) => m.type === "save" && m.record.data.from_bottle === change.record.id && !m.error && !m.conflict && !m.localOnly && !m.left_space) ||
     live.some((m) => m.type === "save" && m.record.id === feed);
 }
 /**

@@ -1812,8 +1812,10 @@ export default function Edit() {
       )}
       {/* A feed that finished an earlier bottle, or one logged as a new bottle that wasn't: Stats counts the bottle once. */}
       {sendsCareDetails && draft.kind === "feeding" && draft.data.method === "bottle" && draft.data.contents === "formula" && (() => {
-        const from = draft.data.from_bottle, earlier = earlierBottles(b.records, draft),
-          linked = from && !earlier.some((row) => row.id === from) ? b.records.find((row) => row.id === from) : undefined,
+        // Moved to another baby, it isn't from this one's bottle: the API lets that link go as it saves.
+        const link = draft.data.from_bottle, held = link ? b.records.find((row) => row.id === link) : undefined, saved = b.records.find((row) => row.id === draft.id) ?? openedEntry.current,
+          theirs = held ? held.child_id !== draft.child_id : !!saved && saved.child_id !== draft.child_id, from = theirs ? undefined : link, earlier = earlierBottles(b.records, draft),
+          linked = from && !earlier.some((row) => row.id === from) ? held : undefined,
           named = (row: BabyRecord) => ({ value: row.id, label: `Same as ${friendlyTime(row.occurred_at, new Date(), b.state.bootstrap!.profile.timezone)}` });
         if (!from && !earlier.length) return null;
         return <>
@@ -1824,7 +1826,7 @@ export default function Edit() {
             options={[{ value: "", label: "Its own bottle" }, ...earlier.map(named),
               ...(linked ? [named(linked)] : from && !earlier.some((row) => row.id === from) ? [{ value: from, label: "An earlier bottle" }] : [])]}
             // The rest of a bottle isn't a new one, so it says nothing was made for it. Its own bottle again, what was made comes back.
-            onChange={(id) => data(id ? { from_bottle: id, made: null } : { from_bottle: null, made: b.records.find((row) => row.id === draft.id)?.data.made ?? null })}
+            onChange={(id) => data(id ? { from_bottle: id, made: null } : { from_bottle: null, made: saved?.data.made ?? null })}
           />
         </>;
       })()}

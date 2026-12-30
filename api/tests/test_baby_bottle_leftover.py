@@ -357,3 +357,49 @@ async def test_a_parent_sets_the_usual_bottle_and_a_caregiver_reads_it(baby_api,
     assert refused.status_code == 403
     async with baby_api.sessions() as db:
         assert (await db.get(BabyChild, UUID(identifier))).details["bottle"] == MADE
+
+
+@needs_database
+async def test_one_bottle_stays_one_when_its_first_feed_is_deleted_or_changed(baby_api):
+    c = baby_api.client
+    one, two = await two_children(c)
+
+    async def three():
+        source = await saved(c, {**bottle(one, made=MADE), "occurred_at": "2026-11-03T08:00:00+10:00"})
+        later = [await saved(c, {**bottle(one, amount=10, from_bottle=source["id"]), "occurred_at": f"2026-11-03T{at}:00+10:00"})
+                 for at in ("09:30", "08:40", "09:00")]
+        return source, later
+
+    async def deleted(source):
+        assert (await c.delete(f"{API}/records/{source['id']}?revision=1", headers=shared.GEN)).status_code == 204
+
+    async def edited(source, **change):
+        response = await c.patch(f"{API}/records/{source['id']}", headers=shared.GEN, json={"revision": 1, **change})
+        assert response.status_code == 200, response.text
+
+    for change in (deleted, lambda row: edited(row, data={"method": "breast", "side": "left"}), lambda row: edited(row, child_id=two)):
+        source, (last, first, middle) = await three()
+        await change(source)
+        first, middle, last = [await stored(baby_api, row["id"]) for row in (first, middle, last)]
+        # The earliest feed left stands for the bottle. Nothing says how much was made, so it starts no hour.
+        assert "from_bottle" not in first.data and "made" not in first.data and first.data["amount"] == 10
+        assert middle.data["from_bottle"] == last.data["from_bottle"] == str(first.id)
+        assert {row.revision for row in (first, middle, last)} == {2}
+
+
+@needs_database
+async def test_saying_a_new_bottle_or_an_earlier_one_replaces_the_other(baby_api):
+    c = baby_api.client
+    one, _ = await two_children(c)
+    source, feed = await saved(c, bottle(one, made=MADE)), await saved(c, {**bottle(one, made=MADE), "occurred_at": "2026-11-05T12:40:00+10:00"})
+    plain = {"method": "bottle", "amount": 20, "unit": "ml", "contents": "formula"}
+
+    async def said(revision, **more):
+        response = await c.patch(f"{API}/records/{feed['id']}", headers=shared.GEN, json={"revision": revision, "data": {**plain, **more}})
+        assert response.status_code == 200, response.text
+        return response.json()["data"]
+
+    data = await said(1, from_bottle=source["id"])
+    assert data["from_bottle"] == source["id"] and "made" not in data
+    data = await said(2, made=MADE)
+    assert data["made"] == MADE and "from_bottle" not in data

@@ -1,4 +1,4 @@
-import { bottleOf } from "./bottle-leftover";
+import { bottleFinder } from "./bottle-leftover";
 import type { BabyRecord } from "./models";
 import { bottleTotal, duration, hasPoo } from "./care-format";
 import { countSpitUps, spitUpCountsLine } from "./spit-up";
@@ -77,7 +77,7 @@ export function statTotals(rows: readonly BabyRecord[], kind: StatKind, range?: 
   if (kind === "feeding") {
     const bottles = data.filter((one) => one.method === "bottle"), oz = (one: BabyRecord["data"]) => one.unit === "oz",
       milk = bottleTotal({ ml: Math.round(add(bottles.filter((one) => !oz(one)).map((one) => one.amount)) * 10) / 10, oz: Math.round(add(bottles.filter(oz).map((one) => one.amount)) * 10) / 10 }),
-      held = new Set(rows.filter((row) => row.data.method === "bottle").map(bottleOf)).size,
+      held = new Set(rows.filter((row) => row.data.method === "bottle").map(bottleFinder(rows))).size,
       count = `${held} bottle${held === 1 ? "" : "s"}`,
       nursed = add(data.filter((one) => one.method === "breast" && one.state !== "unknown_end").map((one) => one.duration_minutes));
     if (milk) say(`${milk.text} in ${count}`, `${milk.spoken} in ${count}`);

@@ -102,6 +102,11 @@ describe("formula and breast milk", () => {
       spoken: "Formula 3 bottles, about 255 milliliters, or 8.5 ounces; Breast milk 2 bottles, 160 milliliters; 1 not marked",
     });
   });
+  it("counts a formula bottle finished over two feeds once", () => {
+    const shared = { ...feeding(4, { formula: { count: 2, bottles: 1, ml: 60, oz: 0 }, breast_milk: { count: 1, bottles: 1, ml: 60, oz: 0 } }, { bottle_ml: 150, bottle_oz: 0 }), bottles: 3 };
+    expect(bottleSplit(shared)).toEqual({ values: [1, 1, 1], items: ["Formula 1 · 60 mL", "Breast milk 1 · 60 mL", "Not marked 1"],
+      spoken: "Formula 1 bottle, 60 milliliters; Breast milk 1 bottle, 60 milliliters; 1 not marked" });
+  });
   it("puts a part logged only in the other unit into the range's unit, keeping what was logged in brackets", () => {
     expect(bottleSplit(feeding(2, { formula: { count: 1, ml: 0, oz: 4 }, breast_milk: { count: 1, ml: 0, oz: 4.5 } }, { bottle_ml: 0, bottle_oz: 8.5 }))?.items)
       .toEqual(["Formula 1 · 4 oz", "Breast milk 1 · 4.5 oz"]);

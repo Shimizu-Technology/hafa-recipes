@@ -679,7 +679,7 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     leftAtTime = timed.at === at ? timed.left : at ? leftoverAt(rows, time, childId) : null,
     leftover = !at ? opened : leftAtTime,
     [source, setSource] = useState<BottleSource>(() => sourceStart(opened)),
-    // The bottle she tapped. Past its hour it takes that tap: the log never starts from one by itself.
+    // The bottle she tapped as past its hour. It takes that tap, not one from inside the hour: the log never starts from one by itself.
     [picked, setPicked] = useState<string | null>(null),
     fromLeft = source === "leftover" && !!leftover && (!leftover.expired || picked === leftover.bottleId),
     // The very first bottle starts at the usual size, not 3 oz.
@@ -689,6 +689,9 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     // Which bottle Drank was started from: a time moved from one bottle's hour into another's starts it again too.
     drawn = fromLeft ? leftover!.bottleId : "new",
     [shown, setShown] = useState(drawn),
+    // What was left in it, as Drank started. The other phone's feed from it since makes that less.
+    offered = fromLeft ? `${leftover!.amount} ${leftover!.unit}` : "",
+    [started, setStarted] = useState(offered),
     [made, setMade] = useState<BottleSize | null>(() => usual ?? (opened?.expired ? null : opened?.made) ?? null),
     // From a leftover with no usual size set, it's still formula with a bottle to show.
     formula = !!made || fromLeft,
@@ -719,13 +722,18 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
   if (shown !== drawn) {
     // Chosen, offered no longer for the time she set, or another bottle's for it: Drank starts again from that bottle.
     setShown(drawn);
+    setStarted(offered);
     setBottle(firstDrank(fromLeft ? "leftover" : "new"));
+  } else if (started !== offered) {
+    // Less in the same bottle now: Drank follows it, unless she's set her own.
+    setStarted(offered);
+    if (`${bottle.amount} ${bottle.unit}` === started) setBottle(firstDrank("leftover"));
   }
   function choose(from: string) {
-    if (from === (fromLeft ? "leftover" : "new")) return;
-    tap();
+    // Kept even when it's what's showing already: her tap says which, so a time she sets after can't bring the other back.
+    if (from !== (fromLeft ? "leftover" : "new")) tap();
     setSource(from as BottleSource);
-    setPicked(from === "leftover" ? leftover?.bottleId ?? null : null);
+    setPicked(from === "leftover" && leftover?.expired ? leftover.bottleId : null);
   }
   return <Panel title="Bottle" detail={detail} at={at} now={now} day={day} timeZone={timeZone} needTime={needTime} onTime={onTime}>
     {!!leftover && <Chips label="Formula" value={fromLeft ? "leftover" : "new"} onChange={choose} limit={statusTextLimit}
@@ -744,7 +752,7 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     </View>}
     {formula && <Copy kind="small" tone="muted" limit={statusTextLimit} lines={1}>Drank</Copy>}
     {/* A new source starts its own Drank, so what she typed for the other can't stay on screen. */}
-    <AmountStepper key={drawn} amount={bottle} onChange={setBottle} label={formula ? "Drank" : "Amount"} note={invalid ? "Enter a valid amount" : same ? "Same as last time" : undefined} keep="Same as last time" />
+    <AmountStepper key={`${drawn} ${offered}`} amount={bottle} onChange={setBottle} label={formula ? "Drank" : "Amount"} note={invalid ? "Enter a valid amount" : same ? "Same as last time" : undefined} keep="Same as last time" />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {(["breast_milk", "formula"] as const).map((contents) => <Option key={contents} label={contentWords[contents]} strong={formula ? contents === "formula" : start.contents === contents} height={64} twoColumns={twoColumns}
         disabled={invalid} onPress={() => { if (!invalid) onSave({ ...bottle, contents, ...(contents === "formula" ? { made, from_bottle: fromLeft ? leftover!.bottleId : null } : {}) }); }} />)}

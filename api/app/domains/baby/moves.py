@@ -259,8 +259,10 @@ async def claim_copy(db, access, asset, destination):
 
 async def clean_links(db, access, row, source, batch_ids):
     """Remove incoming and outgoing references that would cross the space boundary."""
+    bottle = None
     for related in await db.scalars(select(BabyRecord).where(
-            BabyRecord.space_id == source.id, BabyRecord.id != row.id, BabyRecord.id.not_in(batch_ids), BabyRecord.deleted_at.is_(None))):
+            BabyRecord.space_id == source.id, BabyRecord.id != row.id, BabyRecord.id.not_in(batch_ids), BabyRecord.deleted_at.is_(None)
+    ).order_by(BabyRecord.occurred_at, BabyRecord.id)):
         data = dict(related.data)
         if str(row.id) in data.get("record_ids", []):
             data["record_ids"] = [key for key in data["record_ids"] if key != str(row.id)]
@@ -273,8 +275,12 @@ async def clean_links(db, access, row, source, batch_ids):
             data.pop("from_visit")
             data["medical_visit"] = True
         if data.get("from_bottle") == str(row.id):
-            # A leftover feed keeps what she drank; only its link to a bottle now in another space goes.
+            # A leftover feed keeps what she drank; only its link to a bottle now in another space goes. The first one left
+            # stands for the bottle, as when it's deleted (router.pass_bottle_on), so one bottle stays one.
             data.pop("from_bottle")
+            if bottle:
+                data["from_bottle"] = bottle
+            bottle = bottle or str(related.id)
         if data.get("feed_id") == str(row.id):
             data.pop("feed_id")
         if data != related.data:

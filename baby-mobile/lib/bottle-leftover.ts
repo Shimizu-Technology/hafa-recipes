@@ -64,8 +64,18 @@ export function leftAfter(made: BottleSize, amount: Pick<BottleSize, "amount" | 
   return Math.max(0, tidy(made.amount - inUnit(amount.amount, amount.unit, made.unit), made.unit));
 }
 
-/** The bottle a feed came from: its own, or the earlier one it finished. One bottle over two feeds is one bottle, two feeds. */
-export const bottleOf = (row: Pick<Row, "id" | "data">) => (row.data.contents === "formula" && row.data.from_bottle) || row.id;
+/**
+ * Which bottle each feed came from: its own, or the earlier one it finished. One bottle over two feeds is one bottle, two
+ * feeds. A link is followed on through these rows: an edit still waiting here can make a feed's bottle the rest of another.
+ */
+export function bottleFinder(rows: readonly Pick<Row, "id" | "data">[]) {
+  const links = new Map(rows.flatMap(({ id, data }) => (data.contents === "formula" && data.from_bottle ? [[id, data.from_bottle] as const] : [])));
+  return ({ id }: Pick<Row, "id">) => {
+    const seen = new Set([id]);
+    for (let next = links.get(id); next && !seen.has(next); next = links.get(id)) seen.add(id = next);
+    return id;
+  };
+}
 
 /**
  * The bottle in hand and what's left in it, for up to `sameBottleFor` from its feed: what the log can offer as the same
@@ -80,7 +90,7 @@ export function bottleInHand(records: readonly Row[], now: Date, childId?: strin
   const goodUntil = start + bottleGoodFor, at = now.getTime();
   if (at >= start + sameBottleFor) return null;
   // Each feed once: a phone's waiting copy and the API's can both be in the rows.
-  const taken = [...new Map(formula.filter((row) => row.id === bottle.id || (row.data.from_bottle === bottle.id && row.child_id === bottle.child_id))
+  const from = bottleFinder(formula), taken = [...new Map(formula.filter((row) => from(row) === bottle.id && row.child_id === bottle.child_id)
       .map((row) => [row.id, row])).values()].reduce((sum, row) => sum + drank(row, made.unit), 0),
     amount = tidy(made.amount - taken, made.unit);
   if (amount <= 0) return null;

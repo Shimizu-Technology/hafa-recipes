@@ -171,6 +171,15 @@ def test_a_bottle_finished_later_is_one_bottle_and_two_feeds():
         assert "215 milliliters" not in reply.published["message"]
 
 
+def test_formula_bottles_counted_without_the_word_are_still_the_apps_own_line():
+    day = {**feeding(5, bottles=5, ml=215, formula=3, breast_milk=2), "bottles": 4,
+           "bottle_contents": {"formula": {"count": 3, "bottles": 2}, "breast_milk": {"count": 2, "bottles": 2}}}
+    for said in ("5 feeds from 4 bottles (2 were formula and 2 were breast milk), totaling 215 mL", "2 formula and 2 breast milk bottles, 215 mL in all"):
+        reply = answer(YESTERDAY_ASKED, f"Yesterday, March 3, Juniper had {said}.", read_day(tools_for(), totals(day, (5, 3, 3, 0))), "2031-03-03")
+        assert "- **Feeds**: 5 feeds, 215 mL in 4 bottles.\n" in reply.published["rich_message"]
+        assert reply.published["rich_message"].count("215 mL") == 1, reply.published["rich_message"]
+
+
 def test_reported_today_lists_the_day_so_far_and_keeps_the_models_next_step():
     reply = answer(GOING_ON, REPORTED_TODAY, today_tools(), "2031-03-04")
     assert reply.published["rich_message"] == (

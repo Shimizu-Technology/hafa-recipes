@@ -670,6 +670,19 @@ describe("from the review of #543: when the queue meets a failure", () => {
       expect(sent()).toEqual([["leftover", "bottle"], ["leftover", null], ["leftover", null]]);
       expect(baby.state.records.find((row) => row.id === "leftover")!.data).not.toHaveProperty("from_bottle");
     });
+    it("an edit whose new bottle is gone says so, and a later edit keeps the bottle it names", async () => {
+      const kept = { ...feed("kept", {}).record, revision: 1 }, edit = { ...leftover, record: { ...leftover.record, revision: 1 } },
+        later = { ...edit, id: "m-leftover-2", record: { ...edit.record, data: { ...edit.record.data, from_bottle: "kept" } } };
+      mock.api = { ...base(), save: vi.fn(async (value: any) => {
+        if (value.data.from_bottle === "bottle") throw new ApiError("Choose a formula bottle for the same baby.", 422, false, "bottle_link");
+        return { ...optimisticRecord(value), revision: value.revision + 1 };
+      }) };
+      mock.saved = { ...emptyState(), bootstrap, records: [optimisticRecord(kept as any), optimisticRecord(edit.record as any)], outbox: [edit, later] } as unknown as DeviceState;
+      await mount(); await flush();
+      // Left out, the API would keep the bottle it was linked to before.
+      expect(mock.api.save.mock.calls.map(([value]: any) => value.data.from_bottle)).toEqual(["bottle", null, "kept"]);
+      expect(baby.state.outbox).toEqual([]);
+    });
     it.each([["held for its Undo", {}], ["backing off after a server error", { attempts: 1 }]])("waits for its bottle's save while that's %s, then goes after it with its link", async (_, extra) => {
       mock.api = server();
       const held = { ...bottle, ...extra, hold_until: new Date(Date.now() + 10_000).toISOString() };
