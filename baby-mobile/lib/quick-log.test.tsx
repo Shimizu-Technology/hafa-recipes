@@ -3554,6 +3554,9 @@ describe("bottle good for", () => {
     await refresh(rows);
     expect(chosen("Same bottle, 25 mL left")).toBe(true);
     expect(box().props.value).toBe("12");
+    // What's saved is what's on screen, too.
+    await press("Formula", rows);
+    expect(lastSave().data).toMatchObject({ amount: 12, from_bottle: rows[0].id });
   });
 
   it("on a past day, offers the bottle in hand at the time she sets, from that day's own feeds", async () => {
