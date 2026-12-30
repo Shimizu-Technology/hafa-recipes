@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -9,7 +10,8 @@ import pytest
 from sqlalchemy import func, select
 
 from app.domains.baby import ask_changes
-from app.domains.baby.ask_changes import SHOWN, prepare
+from app.domains.baby.ask_change_forms import Place, Problem
+from app.domains.baby.ask_changes import SHOWN, happened, prepare
 from app.domains.baby.models import BabyRecord, BabySpaceMember
 from app.domains.baby.schemas import DATA_MODELS
 from tests import test_baby_family_records as records
@@ -434,6 +436,14 @@ async def test_a_day_alone_moves_a_log_and_keeps_its_clock_or_asks(baby_api):  #
     [change] = await ready(baby_api, tools, form("diaper", entry_id=diaper, at="2026-11-03"))
     assert moved(change) == {"When": ("Wed, Nov 4 at 8:15 AM", "Tue, Nov 3 at 8:15 AM")}
     assert "what time" in await refused(baby_api, tools, form("diaper", type="wet", at="2026-11-03"))
+
+
+def test_a_day_alone_never_lands_in_an_hour_the_clocks_skip():
+    place = Place(ZoneInfo("America/New_York"), datetime(2026, 3, 9, 12, tzinfo=UTC), "owner")
+    was = {"at": datetime(2026, 3, 7, 7, 30, tzinfo=UTC)}  # 2:30 AM, which March 8 doesn't have.
+    assert happened(SimpleNamespace(kind="diaper", at="2026-03-06"), was, place) == datetime(2026, 3, 6, 7, 30, tzinfo=UTC)
+    with pytest.raises(Problem, match="usable local"):
+        happened(SimpleNamespace(kind="diaper", at="2026-03-08"), was, place)
 
 
 async def test_which_child_is_asked_when_there_are_two(baby_api):  # noqa: F811

@@ -531,8 +531,8 @@ async def tapped(form, at, tools, db, owner, place):
 def happened(form, was, place):
     """When a log given only a day was: a saved one keeps its clock, and today is now. It's never quietly midnight."""
     day, here = moment(form.at, place).astimezone(place.zone).date(), place.now.astimezone(place.zone)
-    if was:
-        return datetime.combine(day, was["at"].astimezone(place.zone).time(), place.zone).astimezone(UTC)
+    if was:  # Read as if they'd said it, so an hour the clocks skip that day is asked about.
+        return moment(datetime.combine(day, was["at"].astimezone(place.zone).time()).isoformat(), place)
     if day == here.date():
         return place.now
     if form.kind in {"feed", "diaper", "sleep", "spit_up", "medicine", "temperature", "pumping"}:
