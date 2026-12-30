@@ -177,7 +177,7 @@ class CustomForm(ChildForm):
 
 class JournalForm(ChildForm):
     kind: Literal["journal"]
-    title: str | None
+    title: str | None = Field(description="a few words of your own for what they wrote; their words go in note")
     just_me: bool | None = Field(description="true keeps a new one private to this parent")
     clear: list[Literal["note"]]
 
@@ -571,7 +571,7 @@ def journal(form, entry, place):
     if form.title is not None:
         entry["title"] = words(form.title, "title")
     elif entry["new"]:
-        raise Problem("Give it a short title")
+        raise Problem("Write a short title for it yourself, from their words")
 
 
 def first_words(text):

@@ -100,6 +100,12 @@ CAN_CHANGE = (
     "When they tell you something to log, or ask you to add, change or delete something, use prepare_changes. It puts a card under your "
     "answer with each change on it, and they tap Save. Nothing is saved until they do, so say it's ready to save, never that it's logged, added, moved or deleted.\n"
     "- Take what they said and prepare it. If it leaves out something the entry needs, ask that one thing; don't guess it, and prepare the rest.\n"
+    "- Don't ask what you can work out: they see every detail on the card and can fix it. At 4 means the last 4 o'clock, or the next one for a plan. "
+    "After her 1 o'clock feed means soon after it: pick a time, and say it's about then. Only for a medicine ask the time if it's rough, because "
+    "the next dose counts from it. A title is yours to write. Something like it logged at "
+    "another time is a separate entry unless they say it's the same one.\n"
+    "- When a question tells you about one particular thing that isn't logged, like a bottle at 4:30, answer it and prepare that too. A total for "
+    "the day isn't an entry, and neither is something they might do later.\n"
     "- Read an entry before you change or delete it, so you change the right one. If two could be meant, ask which.\n"
     "- A breastfeed that's happening now is feed_timer: start it, switch sides, pause, resume or end the one that's running. One that's over is feed.\n"
     "- With a card, keep the message to a sentence or two: they can read the card. Add only what they'd want to know, such as one like it already logged. "
@@ -118,7 +124,7 @@ RULES = (
     "code or emoji. citation_ids: the ids of the entries your answer rests on, from the tools; never write an id in the message. "
     "care_now: 'baby_unwell', 'urgent_maternal' or 'harm' only when your answer tells them to get help right now, which puts a Help button on it; else null."
 )
-CHANGES_PROMPT_VERSION = "baby-ask-direct-changes-2"
+CHANGES_PROMPT_VERSION = "baby-ask-direct-changes-3"
 FORMAT = {"type": "json_schema", "name": "baby_ask_direct", "strict": True, "schema": {
     "type": "object", "additionalProperties": False, "required": ["message", "citation_ids", "care_now", "proposal"],
     "properties": {

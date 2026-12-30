@@ -413,6 +413,29 @@ async def test_what_was_not_said_is_asked_and_a_slip_is_caught(baby_api):  # noq
     assert (await ask_for(baby_api, tools, {"kind": "diaper"}))["error"] == "invalid_changes"
 
 
+@pytest.mark.parametrize(("asked", "when"), [
+    (form("growth", pounds=8, at="2026-11-04"), "Wed, Nov 4 at 8:00 PM"),  # Today, with no time said, is now.
+    (form("diaper", type="wet", at="2026-11-04"), "Wed, Nov 4 at 8:00 PM"),
+    (form("growth", pounds=8, at="2026-11-02"), "Mon, Nov 2 at 12:00 PM"),
+    (form("journal", title="A good day", at="2026-11-02"), "Mon, Nov 2 at 12:00 PM"),
+    (form("shot", name="Hepatitis B", at="2026-11-04"), "Wed, Nov 4"),
+])
+async def test_a_day_alone_is_never_midnight(baby_api, asked, when):  # noqa: F811
+    await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    [change] = await ready(baby_api, make_tools(), asked)
+    assert lines(change)["When"] == when
+    assert (await save(baby_api, change)).status_code == 200
+
+
+async def test_a_day_alone_moves_a_log_and_keeps_its_clock_or_asks(baby_api):  # noqa: F811
+    child, tools = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20"), make_tools()
+    diaper = await add(baby_api, HEADERS, kind="diaper", title="Diaper", body="", child_id=child, occurred_at="2026-11-04T08:15:00+10:00", data={"type": "wet"})
+    await read(baby_api, tools, diaper)
+    [change] = await ready(baby_api, tools, form("diaper", entry_id=diaper, at="2026-11-03"))
+    assert moved(change) == {"When": ("Wed, Nov 4 at 8:15 AM", "Tue, Nov 3 at 8:15 AM")}
+    assert "what time" in await refused(baby_api, tools, form("diaper", type="wet", at="2026-11-03"))
+
+
 async def test_which_child_is_asked_when_there_are_two(baby_api):  # noqa: F811
     first = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
     await add_child(baby_api, HEADERS, name="Hana", due_date="2027-02-01")
