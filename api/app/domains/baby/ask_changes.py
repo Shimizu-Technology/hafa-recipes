@@ -66,7 +66,8 @@ SCHEMA = {
         "it was for a change. child_id null is the child in focus, or the entry's own when changing it, and 'none' is the whole family or a parent. "
         "Fill in only what they said: null leaves a field as it is, clear empties one. Never guess an amount or a side they didn't give: ask. "
         "Something happening now is now. A time without AM or PM is the last time it was that o'clock, or the next one for something ahead. A rough "
-        "time, like after her 1 o'clock feed, is your best estimate, except for a medicine: ask. A day with no time is only its date, like 2026-11-04. Titles are yours to write."
+        "time, like after her 1 o'clock feed, is your best estimate, but for a medicine ask if it's only part of a day. A day with no time is only "
+        "its date, like 2026-11-04. Titles are yours to write."
     ),
 }
 
