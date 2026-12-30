@@ -690,6 +690,9 @@ describe("from the review of #543: when the queue meets a failure", () => {
       await mount(); await flush();
       expect(sent()).toEqual([["middle", "bottle"]]);
       expect(baby.state.outbox).toMatchObject([{ id: "m-last", error: "Amount is too large.", record: { data: { from_bottle: "bottle" } } }]);
+      await act(async () => { await baby.commit((s: DeviceState) => ({ ...s, outbox: s.outbox.map((m) => ({ ...m, error: undefined }) as Mutation) })); await baby.sync(); await settle(); });
+      expect(sent()).toEqual([["middle", "bottle"], ["last", "bottle"]]);
+      expect(baby.state.outbox).toEqual([]);
     });
     it.each([["held for its Undo", {}], ["backing off after a server error", { attempts: 1 }]])("waits for its bottle's save while that's %s, then goes after it with its link", async (_, extra) => {
       mock.api = server();
