@@ -671,13 +671,14 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
     [opened, setOpened] = useState(offer),
     // Back to Now from a time she set, it's read again then: the bottle the other phone deleted or replaced meanwhile isn't offered.
     [lastAt, setLastAt] = useState(at),
+    openedNow = lastAt !== at && !at ? offer() : opened,
     // A time she sets is hers to change: the bottle is the one in hand then, if any, so a feed moved to before it was made
     // isn't offered it. It's read when she sets the time, not again as the rows refresh: the other phone deleting
     // the bottle never swaps her source (and what she typed) for a new bottle. The save checks it (`formulaAdditions`).
     time = at ? new Date(at) : now,
     [timed, setTimed] = useState<{ at: string | null; left: BottleLeftover | null }>({ at: null, left: null }),
     leftAtTime = timed.at === at ? timed.left : at ? leftoverAt(rows, time, childId) : null,
-    leftover = !at ? opened : leftAtTime,
+    leftover = !at ? openedNow : leftAtTime,
     [source, setSource] = useState<BottleSource>(() => sourceStart(opened)),
     // The bottle she tapped as past its hour. It takes that tap, not one from inside the hour: the log never starts from one by itself.
     [picked, setPicked] = useState<string | null>(null),
@@ -717,7 +718,7 @@ function BottlePanel({ start, usual, rows, childId, detail, at, now, day, timeZo
   if (timed.at !== at) setTimed({ at, left: leftAtTime });
   if (lastAt !== at) {
     setLastAt(at);
-    if (!at) setOpened(offer());
+    setOpened(openedNow);
   }
   if (shown !== drawn) {
     // Chosen, offered no longer for the time she set, or another bottle's for it: Drank starts again from that bottle.

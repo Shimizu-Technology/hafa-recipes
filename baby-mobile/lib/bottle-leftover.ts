@@ -149,6 +149,12 @@ export function earlierBottles<T extends Row & { space_id?: string | null }>(rec
     && Date.parse(row.occurred_at) <= at && Date.parse(row.occurred_at) > at - earlierWithin).sort(newestFirst).slice(0, earlierShown);
 }
 
+/** Whether the bottle a feed names is another baby's: she moved the feed to this one, so it isn't from that bottle. */
+export function othersBottle(feed: Pick<Row, "data" | "child_id">, records: readonly Row[], saved?: Pick<Row, "child_id">) {
+  const bottle = feed.data.from_bottle ? records.find((row) => row.id === feed.data.from_bottle) : undefined, whose = bottle ?? saved;
+  return !!feed.data.from_bottle && !!whose && whose.child_id !== feed.child_id;
+}
+
 export const amountWords = (amount: number, unit: BottleSize["unit"]) => `${Number(amount.toFixed(2))} ${unit === "oz" ? "oz" : "mL"}`;
 const minutesLeft = (left: BottleLeftover) => Math.max(1, Math.ceil(left.msLeft / 60_000));
 

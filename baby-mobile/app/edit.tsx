@@ -18,7 +18,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type BabyRecord, type Bootstrap, type Child, type DeviceState, type EditorDraft, type Kind, type LocalFile, type Mutation, type RecordData } from "@/lib/models";
 import { currentListRows, readAccessKey, readStillFits, observeRemovals, removedFrom } from "../lib/changes";
-import { replaceRecord, addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { replaceRecord, addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft, withoutBottle } from "@/lib/outbox";
 import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
@@ -33,7 +33,7 @@ import { dayKey, keyDate, realPastDay, recordDay, zoneParts, zonedInstant } from
 import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
 import { careSummary, colorWords, contentWords, defaultChild, diaperWords, friendlyTime, hasPoo, isCare, textureNoteLimit, textureOptions, withDiaperTexture } from "@/lib/care-format";
-import { earlierBottles } from "../lib/bottle-leftover";
+import { earlierBottles, othersBottle } from "../lib/bottle-leftover";
 import { nextFeed } from "@/lib/care-glance";
 import { holdLonger, releaseEnd, undoSaved, undoSetEnd, withNewEnd } from "@/lib/quick-care";
 import { releaseRemoval } from "../lib/album";
@@ -1103,7 +1103,8 @@ export default function Edit() {
         }
         const diaperData = from.kind === "diaper"
           ? { ...withDiaperTexture(data, data.texture, data.texture_note), ...(from.existing && data.attachment_ids ? { attachment_ids: data.attachment_ids } : {}) }
-          : from.kind === "contraction" ? withTimerEnd(data, records.find((row) => row.id === from.id)) : data;
+          : from.kind === "contraction" ? withTimerEnd(data, records.find((row) => row.id === from.id))
+          : from.kind === "feeding" && othersBottle(from, records, records.find((row) => row.id === from.id) ?? openedEntry.current) ? withoutBottle({ data, revision }).data : data;
         return {
           ...(parentAssignment ? { assignment: true } : {}),
           id: mutationId, generation: from.generation ?? generationOf(boot, from.space_id) ?? generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
@@ -1812,9 +1813,9 @@ export default function Edit() {
       )}
       {/* A feed that finished an earlier bottle, or one logged as a new bottle that wasn't: Stats counts the bottle once. */}
       {sendsCareDetails && draft.kind === "feeding" && draft.data.method === "bottle" && draft.data.contents === "formula" && (() => {
-        // Moved to another baby, it isn't from this one's bottle: the API lets that link go as it saves.
+        // Moved to another baby, it isn't from this one's bottle, and saves without it (`build`). Moved back, it still is.
         const link = draft.data.from_bottle, held = link ? b.records.find((row) => row.id === link) : undefined, saved = b.records.find((row) => row.id === draft.id) ?? openedEntry.current,
-          theirs = held ? held.child_id !== draft.child_id : !!saved && saved.child_id !== draft.child_id, from = theirs ? undefined : link, earlier = earlierBottles(b.records, draft),
+          from = othersBottle(draft, b.records, saved) ? undefined : link, earlier = earlierBottles(b.records, draft),
           linked = from && !earlier.some((row) => row.id === from) ? held : undefined,
           named = (row: BabyRecord) => ({ value: row.id, label: `Same as ${friendlyTime(row.occurred_at, new Date(), b.state.bootstrap!.profile.timezone)}` });
         if (!from && !earlier.length) return null;

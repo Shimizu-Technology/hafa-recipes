@@ -594,4 +594,7 @@ it("a feed moved to the other baby no longer says it's from the first one's bott
   // Back to the first baby, nothing was lost.
   await act(async () => who().props.onChange("newborn"));
   expect(which()!.props.value).toBe("first");
+  await act(async () => who().props.onChange("older"));
+  await save(1);
+  expect((b.state.outbox as Extract<Mutation, { type: "save" }>[]).at(-1)!.record).toMatchObject({ child_id: "older", data: { from_bottle: null, amount: 30 } });
 });

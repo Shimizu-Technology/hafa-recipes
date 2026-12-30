@@ -3540,6 +3540,22 @@ describe("bottle good for", () => {
     }
   });
 
+  it("keeps the amount she typed when the time goes back to Now, for a bottle that came in after the log opened", async () => {
+    setup();
+    await mount([]);
+    await press("Bottle", []);
+    const rows = [madeAgo(30)], picker = () => renderer!.root.findAll((n) => typeof n.props.onTime === "function")[0], box = () => renderer!.root.findAll((n) => String(n.type) === "TextInput")[0];
+    await refresh(rows);
+    await act(async () => picker().props.onTime(new Date(start.getTime() - 10 * 60_000).toISOString()));
+    await refresh(rows);
+    await press("Same bottle, 25 mL left", rows);
+    await act(async () => { box().props.onChangeText("12"); });
+    await act(async () => picker().props.onTime(null));
+    await refresh(rows);
+    expect(chosen("Same bottle, 25 mL left")).toBe(true);
+    expect(box().props.value).toBe("12");
+  });
+
   it("on a past day, offers the bottle in hand at the time she sets, from that day's own feeds", async () => {
     setup();
     const made = bottle("made", { amount: 35, unit: "ml", contents: "formula", made: { amount: 60, unit: "ml" } }, "2026-11-03T03:00:00.000Z"),

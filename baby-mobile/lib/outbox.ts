@@ -1096,13 +1096,15 @@ export function heldUntil(change: Mutation, now = Date.now()) {
  * A bottle found to be the rest of an earlier one waits for the feeds already linked to it: the API then moves them along.
  */
 export function waitingForEarlier(outbox: Mutation[], change: Mutation) {
-  const ids = mutationRecordIds(change), feed = change.type === "save" ? change.record.data.from_bottle ?? (change.record.kind === "spit_up" ? change.record.data.feed_id : undefined) : undefined,
+  const ids = mutationRecordIds(change), stops = (m: Mutation) => !!m.error || !!m.conflict || !!m.localOnly || !!m.left_space, feed = change.type === "save" ? change.record.data.from_bottle ?? (change.record.kind === "spit_up" ? change.record.data.feed_id : undefined) : undefined,
     earlier = outbox.slice(0, outbox.findIndex((m) => m.id === change.id));
   // Any edits behind the linked feed's first stopped change are stuck behind it too.
-  const stopped = feed ? earlier.findIndex((m) => mutationRecordIds(m).includes(feed) && (!!m.error || !!m.conflict || !!m.localOnly || !!m.left_space)) : -1,
+  const stopped = feed ? earlier.findIndex((m) => mutationRecordIds(m).includes(feed) && stops(m)) : -1,
     live = feed ? (stopped < 0 ? earlier : earlier.slice(0, stopped)) : [];
   return earlier.some((m) => mutationRecordIds(m).some((id) => ids.includes(id))) ||
-    change.type === "save" && !!change.record.data.from_bottle && earlier.some((m) => m.type === "save" && m.record.data.from_bottle === change.record.id && !m.error && !m.conflict && !m.localOnly && !m.left_space) ||
+    // One that stopped, or is stuck behind a stopped change to its own feed, would hold this for good, so it doesn't.
+    change.type === "save" && !!change.record.data.from_bottle && earlier.some((m, i) => m.type === "save" && m.record.data.from_bottle === change.record.id &&
+      !earlier.slice(0, i + 1).some((one) => stops(one) && mutationRecordIds(one).includes(m.record.id))) ||
     live.some((m) => m.type === "save" && m.record.id === feed);
 }
 /**

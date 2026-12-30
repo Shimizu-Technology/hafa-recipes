@@ -239,6 +239,9 @@ it("a bottle found to be the rest of another waits for the feed already linked t
   expect(waitingForEarlier([last, middle], middle)).toBe(true);
   expect(waitingForEarlier([last, middle], last)).toBe(false);
   for (const stopped of [{ error: "Not sent." }, { conflict: true }, { localOnly: true }]) expect(waitingForEarlier([feed("last", "middle", stopped), middle], middle)).toBe(false);
+  // Stuck behind a stopped change to its own feed, it would never go: this one doesn't wait with it.
+  const stuck = { ...feed("last", null, { error: "Not sent." }), id: "m-last-0" }, queue = [stuck, last, middle];
+  expect(queue.map((m) => waitingForEarlier(queue, m))).toEqual([false, true, false]);
   // Its amount alone changes nothing they rely on.
   expect(waitingForEarlier([last, feed("middle", null)], feed("middle", null))).toBe(false);
 });
