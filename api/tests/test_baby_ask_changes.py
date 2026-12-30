@@ -420,12 +420,15 @@ async def test_what_was_not_said_is_asked_and_a_slip_is_caught(baby_api):  # noq
     (form("diaper", type="wet", at="2026-11-04"), "Wed, Nov 4 at 8:00 PM"),
     (form("growth", pounds=8, at="2026-11-02"), "Mon, Nov 2 at 12:00 PM"),
     (form("journal", title="A good day", at="2026-11-02"), "Mon, Nov 2 at 12:00 PM"),
+    (form("question", title="Is this rash normal?", at="2026-11-04"), "Wed, Nov 4 at 8:00 PM"),
     (form("shot", name="Hepatitis B", at="2026-11-04"), "Wed, Nov 4"),
 ])
 async def test_a_day_alone_is_never_midnight(baby_api, asked, when):  # noqa: F811
     await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
     [change] = await ready(baby_api, make_tools(), asked)
     assert lines(change)["When"] == when
+    if asked["kind"] == "shot":  # A day on the card, kept at noon.
+        assert change["occurred_at"] == "2026-11-04T02:00:00Z"
     assert (await save(baby_api, change)).status_code == 200
 
 
@@ -435,7 +438,45 @@ async def test_a_day_alone_moves_a_log_and_keeps_its_clock_or_asks(baby_api):  #
     await read(baby_api, tools, diaper)
     [change] = await ready(baby_api, tools, form("diaper", entry_id=diaper, at="2026-11-03"))
     assert moved(change) == {"When": ("Wed, Nov 4 at 8:15 AM", "Tue, Nov 3 at 8:15 AM")}
-    assert "what time" in await refused(baby_api, tools, form("diaper", type="wet", at="2026-11-03"))
+    for asked, said in (
+        (form("diaper", type="wet", at="2026-11-03"), "what time"),
+        (form("medicine", name="Tylenol", dose="1 mL", at="2026-11-04"), "what time"),  # The next dose counts from it.
+        (form("sleep", at="2026-11-03T21:00:00+10:00", end="2026-11-04"), "what time"),
+        (form("feed_timer", do="start", side="left", at="2026-11-04"), "what time"),
+        (form("event", title="Checkup", at="2026-11-06"), "what time"),
+        (form("event", title="Checkup", at="2026-11-06T09:00:00+10:00", end="2026-11-06"), "what time"),
+        (form("checklist", title="Vitamin D", remind_at="2026-11-05"), "what time"),
+        (form("diaper", type="wet", at="2026-11-05"), "hasn't happened yet"),
+    ):
+        assert said in await refused(baby_api, tools, asked), asked
+
+
+async def test_a_sleep_moved_by_its_day_takes_its_end_along(baby_api):  # noqa: F811
+    child, tools = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20"), make_tools()
+    nap = await add(baby_api, HEADERS, kind="sleep", title="Sleep", body="", child_id=child, occurred_at="2026-11-04T13:00:00+10:00",
+                    data={"end_at": "2026-11-04T14:30:00+10:00"})
+    await read(baby_api, tools, nap)
+    [change] = await ready(baby_api, tools, form("sleep", entry_id=nap, at="2026-11-03"))
+    assert moved(change) == {"When": ("Wed, Nov 4 at 1:00 PM", "Tue, Nov 3 at 1:00 PM"), "Woke": ("Wed, Nov 4 at 2:30 PM", "Tue, Nov 3 at 2:30 PM")}
+    [change] = await ready(baby_api, tools, form("sleep", entry_id=nap, at="2026-11-04T13:30:00+10:00"))  # Only when it began.
+    assert moved(change) == {"When": ("Wed, Nov 4 at 1:00 PM", "Wed, Nov 4 at 1:30 PM")}
+    assert (await save(baby_api, change)).status_code == 200
+
+
+async def test_a_visit_moved_by_its_day_keeps_its_hour(baby_api):  # noqa: F811
+    visit, tools = await add(baby_api, HEADERS, kind="event", title="Checkup", body="", occurred_at="2026-11-06T09:30:00+10:00",
+                             data={**EVENT, "end": "2026-11-06T10:00:00+10:00"}), make_tools()
+    await read(baby_api, tools, visit)
+    [change] = await ready(baby_api, tools, form("event", entry_id=visit, at="2026-11-09"))
+    assert moved(change) == {"When": ("Fri, Nov 6 at 9:30 AM", "Mon, Nov 9 at 9:30 AM"), "Ends": ("Fri, Nov 6 at 10:00 AM", "Mon, Nov 9 at 10:00 AM")}
+
+
+@pytest.mark.parametrize(("zone", "now", "today"), [
+    ("Pacific/Guam", datetime(2026, 11, 3, 22, 0, tzinfo=UTC), "2026-11-04"),  # 8 AM, while it's still yesterday in UTC.
+    ("America/Los_Angeles", datetime(2026, 11, 5, 3, 0, tzinfo=UTC), "2026-11-04"),  # 7 PM, and already tomorrow there.
+])
+def test_today_is_the_parents_own(zone, now, today):
+    assert happened(SimpleNamespace(kind="diaper", at=today), None, Place(ZoneInfo(zone), now, "owner")) == now
 
 
 def test_a_day_alone_never_lands_in_an_hour_the_clocks_skip():
@@ -564,6 +605,17 @@ async def test_a_feeds_timer_runs_from_its_cards(baby_api, monkeypatch):  # noqa
     assert (done["state"], done["side"], done["duration_minutes"], len(done["actions"])) == ("finished", "both", 29, 5)
     await read(baby_api, tools, feed)
     assert "isn't running" in await refused(baby_api, tools, form("feed_timer", do="end", entry_id=feed))
+
+
+async def test_a_feed_ended_at_once_says_so_in_words(baby_api, monkeypatch):  # noqa: F811
+    await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20")
+    tools = make_tools()
+    [start] = await ready(baby_api, tools, form("feed_timer", do="start", side="left"))
+    assert (await save(baby_api, start)).status_code == 200
+    monkeypatch.setattr(ask_changes, "now", lambda: NOW + timedelta(seconds=13))
+    await read(baby_api, tools, start["record_id"])
+    [end] = await ready(baby_api, tools, form("feed_timer", do="end", entry_id=start["record_id"]))
+    assert end["lines"][0]["after"] == "Ended at 8:00 PM, under 1 min"
 
 
 async def test_a_feeds_timer_refuses_what_it_cant_do(baby_api):  # noqa: F811

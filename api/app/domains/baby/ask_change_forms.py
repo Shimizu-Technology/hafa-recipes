@@ -300,6 +300,20 @@ def moment(text, place, name="time"):
         raise Problem(f"The {name} {text!r} isn't a usable local ISO time with an offset") from None
 
 
+def timed(text, place, name="time"):
+    """A moment they gave a time of day for. A day alone is asked about, never read as midnight."""
+    found = moment(text, place, name)
+    if not has_time(text):
+        raise Problem(f"The {name} {text!r} is only a day: ask what time")
+    return found
+
+
+def same_clock(text, saved, place):
+    """A saved time moved to another day by its date alone. An hour the clocks skip that day is refused, like one they'd said."""
+    local, day = saved.astimezone(place.zone), moment(text, place).astimezone(place.zone).date()
+    return saved if day == local.date() else moment(datetime.combine(day, local.time()).isoformat(), place)
+
+
 def midnight(instant, zone, days=0):
     return start_of(instant.astimezone(zone).date(), zone, days)
 
@@ -442,10 +456,13 @@ def diaper(form, entry, place):
 
 
 def sleep(form, entry, place):
+    was, slept = entry["was"], entry["data"].get("end_at")
     if form.end is not None:
-        entry["data"]["end_at"] = same_time(entry["data"], "end_at", moment(form.end, place, "end"))
-        if instant(entry["data"]["end_at"]) <= entry["at"]:
-            raise Problem("A sleep can't end before it starts")
+        entry["data"]["end_at"] = same_time(entry["data"], "end_at", timed(form.end, place, "end"))
+    elif was and slept and form.at is not None and not has_time(form.at):  # The whole sleep was another day, not only its start.
+        entry["data"]["end_at"] = iso(instant(slept) + (entry["at"] - was["at"]))
+    if (form.at or form.end) and entry["data"].get("end_at") and instant(entry["data"]["end_at"]) <= entry["at"]:
+        raise Problem("A sleep can't end before it starts")
 
 
 def spit_up(form, entry, place):
@@ -612,7 +629,7 @@ def question(form, entry, place):
 
 def event_end(text, place, zone, all_day):
     if not all_day:
-        return moment(text, place, "end")
+        return timed(text, place, "end")
     # An all-day end is kept as the midnight after its last day, which is also how the app reads it out. A date is the last day itself.
     end = moment(text, place, "end").astimezone(zone) if has_time(text) else None
     midnight_after = end and time() in (datetime.fromisoformat(text).time(), end.time())
@@ -637,7 +654,12 @@ def event(form, entry, place):
     if was_all_day and not all_day and form.at is None:
         raise Problem("Say what time it starts")
     if form.at is not None:
-        start = start_of(written_day(form.at, place, zone, "time"), zone) if all_day else entry["at"]
+        if all_day:
+            start = start_of(written_day(form.at, place, zone, "time"), zone)
+        elif before and not was_all_day and not has_time(form.at):
+            start = same_clock(form.at, before["at"], place)
+        else:
+            start = same_minute(before and before["at"], timed(form.at, place))
         if repeats and before and start.astimezone(zone).date() != before["at"].astimezone(zone).date():
             raise Problem("This event repeats, so moving its start moves every date. To move one date, pass only_on. To change the time of "
                           f"every date, keep its first day, {before['at'].astimezone(zone).date()}")
@@ -714,7 +736,10 @@ def one_date(form, entry, place, zone):
     if form.at is not None or all_day != was_all_day:
         if form.at is None and not all_day:
             raise Problem("Say what time it starts that day")
-        start = midnight(began, zone) if form.at is None else start_of(written_day(form.at, place, zone), zone) if all_day else moment(form.at, place)
+        if all_day:
+            start = midnight(began, zone) if form.at is None else start_of(written_day(form.at, place, zone), zone)
+        else:
+            start = timed(form.at, place) if was_all_day or has_time(form.at) else same_clock(form.at, began, place)
         overrides.update(start=iso(start), all_day=all_day)
         if overrides.get("end"):  # One not set here follows the series' own length by itself.
             if all_day != was_all_day:
@@ -768,7 +793,7 @@ def checklist(form, entry, place):
     if items or data.get("items"):
         data["items"] = items
     if form.remind_at is not None:
-        when = same_time(data, "reminder_at", moment(form.remind_at, place, "remind_at"))
+        when = same_time(data, "reminder_at", timed(form.remind_at, place, "remind_at"))
         if when != data.get("reminder_at") or not data.get("enabled"):  # Read back as it was, it keeps the clock it follows too.
             data.update(reminder_at=when, timezone=str(place.zone), enabled=True)
     if "remind_at" in form.clear:

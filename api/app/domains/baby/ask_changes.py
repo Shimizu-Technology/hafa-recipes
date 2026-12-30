@@ -33,8 +33,10 @@ from app.domains.baby.ask_change_forms import (
     linked_ids,
     moment,
     opens_with,
+    same_clock,
     same_minute,
     strict_schema,
+    timed,
 )
 from app.domains.baby.ask_tools import (
     CHANGE_TOOL,
@@ -530,14 +532,13 @@ async def tapped(form, at, tools, db, owner, place):
 
 def happened(form, was, place):
     """When a log given only a day was: a saved one keeps its clock, and today is now. It's never quietly midnight."""
-    day, here = moment(form.at, place).astimezone(place.zone).date(), place.now.astimezone(place.zone)
-    if was:  # Read as if they'd said it, so an hour the clocks skip that day is asked about.
-        return moment(datetime.combine(day, was["at"].astimezone(place.zone).time()).isoformat(), place)
-    if day == here.date():
-        return place.now
-    if form.kind in {"feed", "diaper", "sleep", "spit_up", "medicine", "temperature", "pumping"}:
+    if was:
+        return same_clock(form.at, was["at"], place)
+    day, today = (at.astimezone(place.zone).date() for at in (moment(form.at, place), place.now))
+    # A next dose counts from a medicine's time, so today isn't enough for one either.
+    if form.kind == "medicine" or (day < today and form.kind in {"feed", "diaper", "sleep", "spit_up", "temperature", "pumping"}):
         raise Problem("Ask about what time that was: the day alone isn't enough")
-    return datetime.combine(day, time(12), place.zone).astimezone(UTC)
+    return place.now if day == today else datetime.combine(day, time(12), place.zone).astimezone(UTC)
 
 
 async def prepared(form, tools, db, owner, place, names, batch):
@@ -550,7 +551,7 @@ async def prepared(form, tools, db, owner, place, names, batch):
         return {**change("delete", row, row.kind, entry), "revision": row.revision, "lines": lines,
                 **({"every_date": True} if (row.data or {}).get("recurrence") else {})}
     if form.kind == "feed_timer":
-        at = moment(form.at, place) if form.at is not None else place.now
+        at = timed(form.at, place) if form.at is not None else place.now
         at -= timedelta(microseconds=at.microsecond % 1000)
         if at > place.now + timedelta(minutes=1):
             raise Problem("That time hasn't happened yet: check the day, and whether it's AM or PM")
@@ -569,7 +570,7 @@ async def prepared(form, tools, db, owner, place, names, batch):
     if getattr(form, "just_me", None) is not None and was:
         raise Problem("Who sees a saved entry is changed on its own screen in the app")
     if form.at is not None:
-        entry["at"] = happened(form, was, place) if kind in HAPPENED and not has_time(form.at) else same_minute(was and was["at"], moment(form.at, place))
+        entry["at"] = happened(form, was, place) if kind in HAPPENED | {"question"} and not has_time(form.at) else same_minute(was and was["at"], moment(form.at, place))
     elif was is None and kind == "event":
         raise Problem("Say when it is")
     if form.note is not None:
