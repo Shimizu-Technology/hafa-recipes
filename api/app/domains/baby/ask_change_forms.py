@@ -399,6 +399,10 @@ def on_its_timer(form, entry, place):
         return
     start = iso(entry["at"])
     moved, timer = retimed(taps, start), reduce_feed(taps)
+    if not has_time(form.at):  # Only its start would move, and the rest of its taps stay on the old day.
+        length = js_round(timer["duration_minutes"]) if timer["finished"] and timer["duration_minutes"] else None
+        raise Problem("That feed was timed, so to move all of it to another day pass its minutes too: "
+                      + (f"it was {max(length, 1)}" if length is not None else "its timer never ended, so ask how long it was"))
     if any(instant(item["at"]) < instant(start) for item in moved) or (timer["finished"] and not reduce_feed(moved)["duration_minutes"]):
         ended = timer["end_at"] and instant(timer["end_at"]).astimezone(place.zone).strftime("%-I:%M %p")
         raise Problem(f"That start is after the feed's own timer{f', which ended at {ended}' if ended else ''}. If the whole feed was at another "
@@ -459,7 +463,7 @@ def sleep(form, entry, place):
     was, slept = entry["was"], entry["data"].get("end_at")
     if form.end is not None:
         entry["data"]["end_at"] = same_time(entry["data"], "end_at", timed(form.end, place, "end"))
-    elif was and slept and form.at is not None and not has_time(form.at):  # The whole sleep was another day, not only its start.
+    elif slept and was and entry["at"] != was["at"] and not has_time(form.at):  # The whole sleep was another day, not only its start.
         entry["data"]["end_at"] = iso(instant(slept) + (entry["at"] - was["at"]))
     if (form.at or form.end) and entry["data"].get("end_at") and instant(entry["data"]["end_at"]) <= entry["at"]:
         raise Problem("A sleep can't end before it starts")

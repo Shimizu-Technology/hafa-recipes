@@ -447,6 +447,7 @@ async def test_a_day_alone_moves_a_log_and_keeps_its_clock_or_asks(baby_api):  #
         (form("event", title="Checkup", at="2026-11-06T09:00:00+10:00", end="2026-11-06"), "what time"),
         (form("checklist", title="Vitamin D", remind_at="2026-11-05"), "what time"),
         (form("diaper", type="wet", at="2026-11-05"), "hasn't happened yet"),
+        (form("medicine", name="Tylenol", dose="1 mL", at="2026-11-05"), "hasn't happened yet"),
     ):
         assert said in await refused(baby_api, tools, asked), asked
 
@@ -458,6 +459,8 @@ async def test_a_sleep_moved_by_its_day_takes_its_end_along(baby_api):  # noqa: 
     await read(baby_api, tools, nap)
     [change] = await ready(baby_api, tools, form("sleep", entry_id=nap, at="2026-11-03"))
     assert moved(change) == {"When": ("Wed, Nov 4 at 1:00 PM", "Tue, Nov 3 at 1:00 PM"), "Woke": ("Wed, Nov 4 at 2:30 PM", "Tue, Nov 3 at 2:30 PM")}
+    [change] = await ready(baby_api, tools, form("sleep", entry_id=nap, at="2026-11-04", note="Short"))  # The day it already has.
+    assert moved(change) == {"Note": (None, "Short")}
     [change] = await ready(baby_api, tools, form("sleep", entry_id=nap, at="2026-11-04T13:30:00+10:00"))  # Only when it began.
     assert moved(change) == {"When": ("Wed, Nov 4 at 1:00 PM", "Wed, Nov 4 at 1:30 PM")}
     assert (await save(baby_api, change)).status_code == 200
@@ -469,6 +472,19 @@ async def test_a_visit_moved_by_its_day_keeps_its_hour(baby_api):  # noqa: F811
     await read(baby_api, tools, visit)
     [change] = await ready(baby_api, tools, form("event", entry_id=visit, at="2026-11-09"))
     assert moved(change) == {"When": ("Fri, Nov 6 at 9:30 AM", "Mon, Nov 9 at 9:30 AM"), "Ends": ("Fri, Nov 6 at 10:00 AM", "Mon, Nov 9 at 10:00 AM")}
+
+
+async def test_a_timed_feed_moves_to_another_day_whole_or_not_at_all(baby_api):  # noqa: F811
+    child, tools = await add_child(baby_api, HEADERS, name="Juniper", birth_date="2026-10-20"), make_tools()
+    timed, lost = [await add(baby_api, HEADERS, kind="feeding", title="Feeding", body="", child_id=child, occurred_at=DAY, data=data) for data in (
+        TIMED, {**TIMED, "state": "unknown_end", "actions": [{**tap, "id": str(uuid4())} for tap in TIMED["actions"][:2]]})]
+    for feed, said in ((timed, "it was 15"), (lost, "ask how long")):
+        await read(baby_api, tools, feed)
+        assert said in await refused(baby_api, tools, form("feed", entry_id=feed, at="2026-11-03"))
+    [change] = await ready(baby_api, tools, form("feed", entry_id=timed, at="2026-11-03", minutes=15))
+    assert lines(change)["When"] == "Tue, Nov 3 at 8:00 AM"
+    saved = (await save(baby_api, change)).json()
+    assert datetime.fromisoformat(saved["data"]["end_at"]) == datetime.fromisoformat("2026-11-03T08:15:00+10:00") and saved["data"]["duration_minutes"] == 15
 
 
 @pytest.mark.parametrize(("zone", "now", "today"), [
@@ -485,6 +501,7 @@ def test_a_day_alone_never_lands_in_an_hour_the_clocks_skip():
     assert happened(SimpleNamespace(kind="diaper", at="2026-03-06"), was, place) == datetime(2026, 3, 6, 7, 30, tzinfo=UTC)
     with pytest.raises(Problem, match="usable local"):
         happened(SimpleNamespace(kind="diaper", at="2026-03-08"), was, place)
+    assert happened(SimpleNamespace(kind="shot", at="2026-03-08"), was, place) == datetime(2026, 3, 8, 16, tzinfo=UTC)  # Noon: a day has no clock.
 
 
 async def test_which_child_is_asked_when_there_are_two(baby_api):  # noqa: F811

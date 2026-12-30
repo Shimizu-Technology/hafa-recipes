@@ -532,11 +532,11 @@ async def tapped(form, at, tools, db, owner, place):
 
 def happened(form, was, place):
     """When a log given only a day was: a saved one keeps its clock, and today is now. It's never quietly midnight."""
-    if was:
-        return same_clock(form.at, was["at"], place)
     day, today = (at.astimezone(place.zone).date() for at in (moment(form.at, place), place.now))
+    if was and form.kind not in {"milestone", "shot"}:  # Those are a day, and have no clock to keep.
+        return same_clock(form.at, was["at"], place)
     # A next dose counts from a medicine's time, so today isn't enough for one either.
-    if form.kind == "medicine" or (day < today and form.kind in {"feed", "diaper", "sleep", "spit_up", "temperature", "pumping"}):
+    if (form.kind == "medicine" and day == today) or (day < today and form.kind in {"feed", "diaper", "sleep", "spit_up", "medicine", "temperature", "pumping"}):
         raise Problem("Ask about what time that was: the day alone isn't enough")
     return place.now if day == today else datetime.combine(day, time(12), place.zone).astimezone(UTC)
 
