@@ -108,11 +108,12 @@ export default function Today() {
       <Row key="journal" title="Journal" detail="Your entries and doctor questions" icon="book-outline" onPress={() => router.navigate(journalHome())} />,
     ];
   const titleText = child?.name.trim() || "Today";
+  // Her age and the date share one line, so when she last fed comes right under her name.
   // The date stops growing at twice its size, so beside the sync mark it never breaks mid-word at the largest text.
   // The quiet sync line keeps its room at the end of the date, so a log's "syncing" never moves the page under her thumb,
   // and no empty line sits under the date (Leon, Dec 9). What needs her still gets its own row.
   const dateLine = <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-      <View style={{ flex: 1 }}><Copy numeric kind="small" tone="muted" limit={2}>{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy></View>
+      <View style={{ flex: 1 }}><Copy numeric kind="small" tone="muted" limit={2}>{[child && showCare ? ageLine(child, today) : "", today.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })].filter(Boolean).join(" · ")}</Copy></View>
       <SyncMark />
     </View>,
     // Her chosen photos, under the date. From 37 weeks the contraction timer stays above them. With none chosen it's her
@@ -223,8 +224,7 @@ export default function Today() {
   // half-typed note, an open time picker and Undo stay as they are.
   const leading = (status: ReactNode) => (status || doctorCard) && <View style={{ gap: 12 }}>{status}{doctorCard}</View>;
   const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode, arrivals?: number) => (
-    <Screen title={titleText} subtitle={child && showCare ? ageLine(child, today) : undefined} numericSubtitle={showCare}
-      onRefresh={older ? () => setCalendarRefresh((key) => key + 1) : undefined}
+    <Screen title={titleText} onRefresh={older ? () => setCalendarRefresh((key) => key + 1) : undefined}
       footer={footer} lead={footer ? leading(quickStatus) : quickStatus} leadKey={footer ? (arrivals ?? 0) + doctor.arrivals : arrivals}>
       <Stack.Screen options={{ title: titleText }} />
       <View style={{ gap: 4 }}>
@@ -233,7 +233,7 @@ export default function Today() {
       </View>
       {/* The baby switch goes above the photos, so switching babies never moves it. */}
       {children.length > 1 && <ChildFilter scroll />}
-      {older && child ? <OlderChildPlaces child={child.id} photos={photoStrip || (leadWithAlbum && albumPlace)} /> : photoStrip}
+      {older && child ? <OlderChildPlaces child={child.id} photos={photoStrip || (leadWithAlbum && albumPlace)} /> : !photos.albumRow && photoStrip}
       <DeleteQuestions />
       <DueReminders />
       {stage === "none" && (parentHere ? <BabySetupCard child={child} /> : <Notice>A parent adds the baby’s details, and Today fills in.</Notice>)}
@@ -247,6 +247,8 @@ export default function Today() {
       </PressTarget>}
       {quickContent}
       {!footer && doctorCard}
+      {/* With no photos to show, the way into her album waits under when she last fed. Chosen ones stay on top (Kami, Dec 11). */}
+      {!older && photos.albumRow && photoStrip}
       {/* Under the tiles, from bundled lines and this phone's records, so it's drawn with the page and moves nothing later. */}
       {stage === "baby" && child && <AgeCard child={child} today={today} now={now} />}
       {/* Drawn with the page, under the tiles, so the cards that arrive later go below it. Hiding it only takes it away. */}

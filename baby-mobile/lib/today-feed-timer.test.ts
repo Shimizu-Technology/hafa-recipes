@@ -290,7 +290,8 @@ it("uses the child name in the header, replaces the hero with a timer, and docks
   account.state.bootstrap!.children[0].birth_date = "2026-08-20";
   await render();
   expect(find("StackScreen", () => true)[0].props.options.title).toBe("Mia");
-  expect(find("Screen", () => true)[0].props.subtitle).toBe("2 months old");
+  // Her age shares the date's line, so when she last fed comes right under her name.
+  expect(find("Copy", () => true)[0].props.children).toMatch(/^2 months old · \w+, \w+ \d+$/);
   expect(find("CareGlance", () => true)).toHaveLength(1);
   expect(find("Screen", () => true)[0].props.docked).toBe(true);
   scope.fontScale = 3.1; await render();
@@ -346,7 +347,7 @@ it("asks a named baby with no date which stage they're in, keeping care only if 
   expect(find("BabySetupCard", () => true)[0].props.child.id).toBe("baby");
   expect(find("CareGlance", () => true)).toHaveLength(0);
   expect(find("Pressable", p => p.accessibilityLabel === "Breastfeed")).toHaveLength(0);
-  expect(find("Screen", () => true)[0].props.subtitle).toBeUndefined();
+  expect(find("Copy", () => true)[0].props.children).not.toContain("old");
   scope.care = [optimisticRecord({ id: "logged", kind: "feeding", child_id: "baby", title: "Feed", body: "", occurred_at: start.toISOString(), data: { method: "breast", side: "left" } })];
   await render();
   expect(find("BabySetupCard", () => true)).toHaveLength(1);
@@ -881,6 +882,17 @@ for (const stage of ["born", "expecting"] as const) it(`shows "Photos & papers" 
   await render();
   expect(find("TodayPhotoStrip", () => true).map((n) => n.props.albumRow)).toEqual([true]);
   expect(named()).toHaveLength(0);
+});
+
+it("puts when she last fed above the empty way into photos, and under the photos she chose", async () => {
+  const account = setup();
+  account.state.bootstrap!.children[0].birth_date = "2026-10-15";
+  const order = () => renderer!.root.findAll((n) => ["CareGlance", "TodayPhotoStrip"].includes(String(n.type))).map((n) => String(n.type));
+  await render();
+  expect(order()).toEqual(["TodayPhotoStrip", "CareGlance"]);
+  scope.albumRow = true;
+  await render();
+  expect(order()).toEqual(["CareGlance", "TodayPhotoStrip"]);
 });
 
 it("Try loading care again asks for the medicine too, and a medicine read that failed says so", async () => {

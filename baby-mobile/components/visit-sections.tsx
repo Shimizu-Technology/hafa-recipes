@@ -1,5 +1,5 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import { View, useWindowDimensions, type TextInput } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
@@ -27,7 +27,7 @@ import { addMutation } from "../lib/outbox";
 import { undoSaved } from "../lib/quick-care";
 import { assignmentLabel, babyLabel, choiceFor, generationOf, herLog, spaceForNew, startsShared } from "../lib/spaces";
 import type { EditorDraft } from "../lib/models";
-import { useVisitWords } from "../lib/visit-words";
+import { useVisitWords, useWordsIn } from "../lib/visit-words";
 const useVisitAt = (visit: { occurred_at?: string; return_at?: string }) => useLocalSearchParams<{ at?: string }>().at ?? visit.return_at ?? visit.occurred_at;
 
 /**
@@ -35,7 +35,7 @@ const useVisitAt = (visit: { occurred_at?: string; return_at?: string }) => useL
  * are already being saved). They belong to `target`, a visit, and what's saved goes where it was typed, wherever the screen has moved on to.
  * `between` goes under the box and above the button: who sees it, chosen once she's written it.
  */
-function QuickAdd({ target, text, write, label, action, placeholder, multiline, between, busy, save }: { target: string; text: string; write: (text: string) => void; label: string; action: string; placeholder: string; multiline?: boolean; between?: ReactNode; busy: boolean; save: (text: string) => Promise<boolean> }) {
+function QuickAdd({ target, text, write, label, action, placeholder, multiline, between, busy, inputRef, save }: { target: string; text: string; write: (text: string) => void; label: string; action: string; placeholder: string; multiline?: boolean; between?: ReactNode; busy: boolean; inputRef?: RefObject<TextInput | null>; save: (text: string) => Promise<boolean> }) {
   const toast = useToast();
   async function add() {
     if (!text.trim() || busy) return;
@@ -43,7 +43,7 @@ function QuickAdd({ target, text, write, label, action, placeholder, multiline, 
     try { if (await save(text)) tap("success"); } catch (e) { toast(messageFor(e)); }
   }
   return <View style={{ gap: 8 }}>
-    <Field key={target} label={label} value={text} onChange={write} placeholder={placeholder} multiline={multiline} maxLength={multiline ? 4000 : 1000} onSubmit={multiline ? undefined : () => void add()} returnKeyType={multiline ? undefined : "done"} />
+    <Field key={target} inputRef={inputRef} label={label} value={text} onChange={write} placeholder={placeholder} multiline={multiline} maxLength={multiline ? 4000 : 1000} onSubmit={multiline ? undefined : () => void add()} returnKeyType={multiline ? undefined : "done"} />
     {between}
     <Button secondary size="lg" icon="add" title={action} disabled={!text.trim()} busy={busy} onPress={() => void add()} />
   </View>;
@@ -52,7 +52,7 @@ function QuickAdd({ target, text, write, label, action, placeholder, multiline, 
  * A choice lives with its words and stays for the next entry until she returns to an empty box. In a sheet, `onSaved`
  * closes it, and `open` takes the way to Journal's editor so it can close first.
  */
-function VisitCapture({ visit, kind, onSaved, open }: { visit: Visit; kind: "question" | "journal"; onSaved?: () => void; open?: (go: () => void) => void }) {
+function VisitCapture({ visit, kind, onSaved, open, inputRef }: { visit: Visit; kind: "question" | "journal"; onSaved?: () => void; open?: (go: () => void) => void; inputRef?: RefObject<TextInput | null> }) {
   const b = useBaby(), toast = useToast(), target = visit.id,
     // Questions are for the family's visit; her notes start where her new entries do (Settings, #999).
     defaultShared = kind === "question" || startsShared(b.state.bootstrap),
@@ -81,7 +81,7 @@ function VisitCapture({ visit, kind, onSaved, open }: { visit: Visit; kind: "que
   }
   return <View style={{ gap: 8 }}>
     {kind === "journal" && <Copy kind="small" tone="muted">Your own words, kept in your Journal too.</Copy>}
-    <QuickAdd target={target} text={box.text} write={box.write} busy={box.saving} multiline={kind === "journal"}
+    <QuickAdd target={target} inputRef={inputRef} text={box.text} write={box.write} busy={box.saving} multiline={kind === "journal"}
       label={kind === "journal" ? "In your words" : "Add a question for the doctor"}
       action={kind === "journal" ? "Save this note" : "Add question"}
       placeholder={kind === "journal" ? "Write it here" : "What do you want to ask?"}
@@ -134,14 +134,19 @@ function useWhose(visit: Visit) {
     return name ? `For ${name}` : undefined;
   };
 }
-/** Her questions for one visit, and a way to add another without leaving where she is. */
-export function VisitQuestions({ visit, limit }: { visit: Visit; limit?: number }) {
-  const b = useBaby(), rows = visitQuestions(b.records, visit.id), shown = limit ? rows.slice(0, limit) : rows, whose = useWhose(visit), at = useVisitAt(visit), series = visitIsSeries(visit, b.records);
+/**
+ * Her questions for one visit, and a way to add another without leaving where she is. In the sheet from Today, `arrived`
+ * says it's still, so the box can take the keyboard, `onSaved` closes it, and `open` closes it before going anywhere.
+ */
+export function VisitQuestions({ visit, arrived, onSaved, open = (go) => go() }: { visit: Visit; arrived?: boolean; onSaved?: () => void; open?: (go: () => void) => void }) {
+  const b = useBaby(), rows = visitQuestions(b.records, visit.id), whose = useWhose(visit), at = useVisitAt(visit), series = visitIsSeries(visit, b.records), field = useRef<TextInput>(null);
+  // With questions saved already, the keyboard would cover them, so she taps the box when she's ready to add one.
+  const empty = !rows.length;
+  useEffect(() => { if (arrived && empty) field.current?.focus(); }, [arrived]);
   // The box leads, so a question she adds goes in under it and never pushes the box down.
   return <View style={{ gap: 10 }}>
-    <VisitCapture visit={visit} kind="question" />
-    {shown.length > 0 && <Grouped>{shown.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series && "Repeating visit"].filter(Boolean).join(" · ") || undefined} icon={kindIcon.question} onPress={() => openRecord(row, visit, at)} />)}</Grouped>}
-    {rows.length > shown.length && <Copy kind="small" tone="muted">{`And ${rows.length - shown.length} more`}</Copy>}
+    <VisitCapture visit={visit} kind="question" onSaved={onSaved} inputRef={field} />
+    {rows.length > 0 && <Grouped>{rows.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series && "Repeating visit"].filter(Boolean).join(" · ") || undefined} icon={kindIcon.question} onPress={() => open(() => openRecord(row, visit, at))} />)}</Grouped>}
   </View>;
 }
 /** What the doctor said, in the What they said sheet. Half-typed words outlast it, as on the page before. */
@@ -149,8 +154,8 @@ export function VisitSaid({ visit, onSaved, open }: { visit: Visit; onSaved: () 
   return <VisitCapture visit={visit} kind="journal" onSaved={onSaved} open={open} />;
 }
 /**
- * Everything about the visit itself, on the appointment's own screen, in the order it's needed. Before the day: questions,
- * the doctor summary and this baby's growth, then what opens on the visit day. On the day: the buttons for what happens at
+ * Everything about the visit itself, on the appointment's own screen, in the order it's needed. Before the day: the
+ * doctor summary, this baby's growth and the questions, then what opens on the visit day. On the day: the buttons for what happens at
  * it first, then the questions to ask. After it: what was saved, then Next steps (`children`), then the questions. What's
  * saved always goes under the buttons, so a save adds rows below her finger.
  */
@@ -173,18 +178,19 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
   // A long list of saved questions waits behind one row, so it never buries what comes after it.
   const shownLoose = allSaved ? loose : loose.slice(0, 3);
   const questions = <Fragment key="questions">
+    {/* First, so getting ready for the visit starts with the page to bring, not under the question box. */}
+    {(!detached || children.length > 0) && <Grouped>
+      <Row title="Doctor summary" detail={visitOnly ? "Questions and notes for this visit" : detached ? "Choose whose daily totals to include" : "One page with your questions, notes and daily totals"} icon="document-text-outline"
+        onPress={() => detached ? setChoosing(!choosing) : summary(visit.child_id ?? undefined)} />
+      {detached && choosing && children.map(child => <Row key={child.id} title={babyLabel(child, b.state.bootstrap)} onPress={() => summary(child.id)} />)}
+      {!!baby && <Row title="Growth chart" detail={`${assignmentLabel(baby, b.state.bootstrap!) || "This baby"}’s weight, ${olderChild(baby, keyDate(today)) ? "height" : "length"} and head circumference so far`} icon="trending-up-outline"
+        onPress={() => router.push({ pathname: "/growth", params: { child: baby.id } })} />}
+    </Grouped>}
     <View style={{ gap: 10 }}>
       <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>
       {series && <Copy kind="small" tone="muted">Questions and notes belong to every date of this repeating visit.</Copy>}
       <VisitQuestions visit={visit} />
       {detached && <Copy kind="small" tone="muted">This visit isn’t linked to a child.</Copy>}
-      {(!detached || children.length > 0) && <Grouped>
-        <Row title="Doctor summary" detail={visitOnly ? "Questions and notes for this visit" : detached ? "Choose whose daily totals to include" : "One page with your questions, notes and daily totals"} icon="document-text-outline"
-          onPress={() => detached ? setChoosing(!choosing) : summary(visit.child_id ?? undefined)} />
-        {detached && choosing && children.map(child => <Row key={child.id} title={babyLabel(child, b.state.bootstrap)} onPress={() => summary(child.id)} />)}
-        {!!baby && <Row title="Growth chart" detail={`${assignmentLabel(baby, b.state.bootstrap!) || "This baby"}’s weight, ${olderChild(baby, keyDate(today)) ? "height" : "length"} and head circumference so far`} icon="trending-up-outline"
-          onPress={() => router.push({ pathname: "/growth", params: { child: baby.id } })} />}
-      </Grouped>}
     </View>
     {loose.length > 0 && <View style={{ gap: 10 }}>
       <Copy kind="label">Saved questions</Copy>
@@ -257,15 +263,22 @@ function AppointmentRetry({ resolution }: { resolution: ReturnType<typeof useVis
   </View>;
 }
 
-/** On Today: the next appointment's questions, under the next event, which may be something else. */
-export function NextVisitQuestions({ items, separate }: { items: readonly EventOccurrence[]; separate?: boolean }) {
-  const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, today = useToday(), visit = nextAppointment(items, new Date(), timeZone), resolution = useVisitEvent(visit?.event_id), event = resolution.event;
+/**
+ * On Today: the next appointment's questions, as one row under it. The box opens in a sheet, so it never sits behind the
+ * log buttons, and the page stays short. What she's typed and not added is on the row until she does. A caregiver can't
+ * ask on the family's visit, so has no row. `retry` is there instead when the visit couldn't be opened.
+ */
+export function useVisitAsk(items: readonly EventOccurrence[], now: Date): { row?: ReactElement; retry?: ReactElement } {
+  const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, visit = nextAppointment(items, now, timeZone), resolution = useVisitEvent(visit?.event_id), event = resolution.event,
+    typed = useWordsIn(b, "question", visit && { id: visit.event_id, child_id: visit.child_id }).trim().replace(/\s+/g, " "), { fontScale } = useWindowDimensions();
   useVisitRecords(visit?.event_id);
-  if (!visit || !event) return visit ? <AppointmentRetry resolution={resolution} /> : null;
-  return <View style={{ gap: 8 }}>
-    {separate && <Copy numeric kind="small" tone="muted">{`Questions for ${visit.title}, ${eventWhen(visit, today, timeZone)}`}</Copy>}
-    <VisitQuestions visit={{ id: visit.event_id, child_id: visit.child_id, occurred_at: visit.occurrence_start, return_at: visit.original_start, repeats: visit.repeats, space_id: event.space_id, data: { ...event.data, all_day: visit.all_day, timezone: visit.timezone } }} limit={3} />
-  </View>;
+  if (!visit) return {};
+  if (!event) return resolution.retry ? { retry: <AppointmentRetry resolution={resolution} /> } : {};
+  if (b.state.bootstrap?.spaces?.find((one) => one.id === event.space_id)?.role === "caregiver") return {};
+  const saved = visitQuestions(b.records, visit.event_id).length;
+  return { row: <Row title="Questions for the doctor" {...(fontScale >= 1.3 ? { reservedDetailLines: 3 } : { detailLines: 1 })} numericDetail icon={kindIcon.question} hint="Opens a place to write one"
+    detail={typed ? `Not added yet: ${typed}` : saved ? `${saved} saved for this visit · Add another` : "Write one down for this visit"}
+    onPress={() => router.push({ pathname: "/visit/[part]", params: { part: "question", id: visit.event_id, at: visit.original_start } })} /> };
 }
 /**
  * In Journal: every saved question onto the next appointment, in one tap. They stay in Journal too. `child` is the baby the
