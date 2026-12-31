@@ -22,6 +22,7 @@ import { SavedPostRow } from "./saved-post-row";
 import { entryLabel, isConcern, knownNotPhoto, knownPlayableVideo, photoWords, waitingFiles } from "../lib/concerns";
 import { spitUpFeedDetail } from "../lib/spit-up";
 import { isMoment } from "../lib/moments";
+import { doctorMark } from "../lib/doctor-line";
 export const kindIcon: Record<Kind, IconName> = {
   source: "bookmark-outline",
   journal: "book-outline",
@@ -127,6 +128,7 @@ export function RecordRow({ record, pending = false, now, onPress, wrap, underDa
     <Row
       title={title}
       detail={details}
+      mark={doctorMark(record, bootstrap)}
       wrap={wrap}
       numericTitle={!!summary}
       numericDetail

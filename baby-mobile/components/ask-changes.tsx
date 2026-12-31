@@ -13,6 +13,7 @@ import { askToNotify } from "../lib/reminder-permission";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { babyLabel } from "../lib/spaces";
 import { recordDay } from "../lib/tracker";
+import { StoolLine } from "./doctor-line";
 import { FeverCall } from "./fever-call";
 import { recordIcon } from "./record-row";
 import { Button, Card, Copy, Icon, Notice, PressTarget, useColors, useToast } from "./ui";
@@ -89,7 +90,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
     // A delete's time to undo is short. What she saved with it can still be put back after.
     undoable = saved.filter((change) => undoableChanges(b.state, [change], now + undoGrace, rows)),
     lately = saved.filter((change) => now - Date.parse(b.state.askChanges![change.id].at) < undoFor),
-    fever = callFor(b.state, lately).fever,
+    { fever, stool } = callFor(b.state, lately),
     // A held delete goes when its Undo does, so the button leaves with it.
     held = saved.flatMap((change) => { const m = b.state.outbox.find((one) => one.id === change.id); return m?.type === "delete" || m?.type === "feed_action" ? [heldUntil(m, now)] : []; }).filter(Boolean),
     until = held.length ? Math.min(...held) : 0;
@@ -168,6 +169,7 @@ export function AskChanges({ changes, active }: { changes: readonly AskChange[];
       </View>;
     })}
     {!!fever && <FeverCall childId={fever} />}
+    {stool.map((child) => <StoolLine key={child ?? "none"} childId={child} />)}
     {!!error && <Notice error>{error}</Notice>}
     {offered && !!blocked.length && <Notice error>{`${blocked.length > 1 ? "Some of these" : "One of these"} can’t be saved as it was. Take it off with ✕ to save the rest, or ask again.`}</Notice>}
     {offered && !!open.length && !blocked.length && <>

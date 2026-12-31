@@ -14,7 +14,7 @@ import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime,
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, queueFeedTap, startFeed, type FeedControl, undoGrace, undoShown } from "@/lib/running-feed";
 import { router } from "expo-router";
-import { Button, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, undoSettle, useColors, useToast, type IconName } from "./ui";
+import { Button, Card, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, undoSettle, useColors, useToast, type IconName } from "./ui";
 import { useReducedMotion } from "./motion";
 import { useSecondClock } from "./feed-timer";
 import { TimeChip, TimeChoices, type PastDay } from "./quick-time";
@@ -25,6 +25,8 @@ import { addsDiaperPhotos, spaceForNew } from "../lib/spaces";
 import { amountWords, bottleFits, bottleGoodFor, bottleInHand, bottleMax, formulaAdditions, leftAfter, leftoverAt, sourceStart, type BottleLeftover, type BottleSource } from "../lib/bottle-leftover";
 import type { BottleSize } from "../lib/models";
 import { HeldLine } from "./held-line";
+import { StoolLine } from "./doctor-line";
+import { stoolCall } from "../lib/doctor-line";
 import { useBoundaryClock } from "./care-glance";
 
 export { sleepsChanged };
@@ -1021,10 +1023,12 @@ export function quickFace({ running, legacyTimer, openSleep, openSleeps, pastDay
 }
 
 /** What just saved, a running feed or sleep, and whichever quick panel is open. Its tiles can be anywhere. */
-export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: { quick: Quick;
+export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoColumns }: { quick: Quick;
   /** The tiles are right under this, rather than docked at the bottom where it can't move them. */
   keepsPlace?: boolean;
   section?: "all" | "status" | "panel";
+  /** Today's own card with the doctor line is right under this, so it isn't said twice. */
+  pageSays?: boolean;
   twoColumns?: boolean;
 }) {
   const b = useBaby(), toast = useToast(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, side, finish, finished, bottle, diaper, diaperDetails, sleepFor, sleep, endSleeps, heldTap } = quick,
@@ -1049,10 +1053,15 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
       onTexture={(texture) => amend((row) => ({ data: withDiaperTexture(row.data, texture) }))}
       onTextureNote={(note) => amend((row) => row.data.texture === "other" ? { data: withDiaperTexture(row.data, "other", note) } : {})}
       onNote={(note) => amend((row) => (row.body === note ? {} : { body: note }))} />;
+  // With what just saved, on the side away from the tiles, so choosing White or Red moves none of the buttons. It's read
+  // from the saved entry, so a corrected colour takes it away. After this it's on Today, the entry and its row.
+  const doctor = showStatus && !pageSays && !!saved && !saved.faded && !!savedRow && stoolCall(savedRow.data) &&
+    <Card style={{ paddingTop: 12, paddingBottom: 2, paddingHorizontal: 14 }}><StoolLine compact /></Card>;
   return <QuickWritePending.Provider value={!!flow.pending}>
     {/* Docked at the bottom, what just saved grows upward over the running card, which stays put. Read top-down (the
       large-text lead, or inline above the tiles), it goes under the card instead, so a Switch never pushes down the card
       it was tapped on. */}
+    {!topDown && doctor}
     {!topDown && justSaved}
     {showStatus && running && <RunningCard feed={running} writing={flow.pending} timeZone={timeZone}
       onAction={(kind) => {
@@ -1068,6 +1077,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
     {showStatus && openSleep && <SleepCard sleeps={openSleeps} pending={flow.pending?.id === openSleep.id} timeZone={timeZone} onEnd={() => void endSleeps(new Date())}
       onStart={(occurred_at) => void amendCare(b, openSleep.id, () => ({ occurred_at })).catch((e) => toast(messageFor(e)))} />}
     {topDown && justSaved}
+    {topDown && doctor}
     {panel === "breast" && finishing && <FinishedFeed side={finishing.side} start={finishing.start} now={now} timeZone={timeZone} next={next} running={running ?? runningFeed(rows, child.id, now)} pastDay={!!pastDay}
       childId={child.id} rows={rows} dayRows={quick.dayRows} detail={whose} onCancel={() => { tap(); setFinishing(null); }} onSave={finished} />}
     {panel === "breast" && !finishing && <Panel title={at || pastDay ? "Finished feed" : "Which side?"} detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
@@ -1151,12 +1161,12 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked = !!renderDock
       <Button title="Close" accessibilityLabel="Close quick log" variant="ghost" maxFontSizeMultiplier={1.6} onPress={quick.flow.close} />
     </View> : tileGrid(coreTiles, true);
     const status = (quick.flow.saved || quick.running || quick.openSleep) && <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
-      <QuickPanels quick={quick} section="status" />
+      <QuickPanels quick={quick} section="status" pageSays />
     </View>;
     return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")), arrivals.count);
   }
   const log = (shown: readonly Tracker[]) => <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
-    <QuickPanels quick={quick} keepsPlace={!isDocked} />
+    <QuickPanels quick={quick} keepsPlace={!isDocked} pageSays={!!renderDock && !isDocked} />
     {tileGrid(shown)}
   </View>;
   if (!renderDock) return isDocked ? <GrowsUp.Provider value>{log(tiles)}</GrowsUp.Provider> : log(tiles);

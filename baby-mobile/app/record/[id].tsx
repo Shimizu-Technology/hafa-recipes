@@ -2,6 +2,7 @@ import { PhotoPreview } from "../../components/photo-preview";
 import { toggleChecklistItem } from "../../lib/checklist-toggle";
 import { FeedSpitUps, SpitUpRecordDetail } from "../../components/spit-up";
 import { spitUpLine } from "../../lib/spit-up";
+import { EntryDoctorLine } from "../../components/doctor-line";
 import { FeedEnded } from "../../components/feed-ended";
 import { sourceTitle } from "@/lib/source-title";
 import { writtenTitle } from "../../lib/journal-title";
@@ -265,6 +266,8 @@ export default function RecordDetail() {
           <Copy kind="heading">{careSummary("diaper", data, record.occurred_at)}</Copy>
         </Card>
       )}
+      {/* Right under what was logged, for whoever opens it, as long as the entry says so. */}
+      <EntryDoctorLine record={record} />
       {/* After the log, never in its way: a photo to show the doctor goes on from here or from Edit. A saved bottle too (#1242). */}
       {(record.kind === "diaper" || record.kind === "spit_up" || record.kind === "milestone" || bottlePhotos(record)) && !record.cache_partial && addsDiaperPhotos(b.state.bootstrap, record.space_id) && <Button secondary icon="camera-outline" title={photoCount(record, localFiles) ? "Add or remove photos" : "Add a photo"}
         onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })} />}

@@ -23,6 +23,7 @@ const scope = vi.hoisted(() => ({
   push: vi.fn(),
   fontScale: 1,
   albumRow: false,
+  doctor: [] as BabyRecord[],
   haptic: vi.fn(async () => undefined),
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
@@ -52,7 +53,7 @@ vi.mock("@/lib/today-care", () => ({
   useTodayCare: (options: { kinds?: string[]; child?: string | null } = {}) => {
     scope.reads.push(options);
     const which = options.kinds?.[0] ?? "care";
-    const all = which === "medicine" ? scope.medicine : which === "spit_up" ? [] : scope.care;
+    const all = which === "medicine" ? scope.medicine : which === "spit_up" ? [] : which === "temperature" ? scope.doctor : scope.care;
     const error = which === "medicine" ? scope.medicineError : which === "spit_up" ? scope.spitUpError : scope.careError;
     return { rows: all.slice(0, 3), all, loading: which === "spit_up" && scope.spitUpLoading, error, answer: null,
       refresh: vi.fn(async (options?: { keepError?: boolean }) => { scope.refreshed.push(which); scope.retryOptions.push(options); }) };
@@ -159,7 +160,7 @@ const clock = () => find("Text", () => true).map((node) => node.props.children).
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.clearAllMocks();
-  scope.alerts = []; scope.care = []; scope.fontScale = 1; scope.albumRow = false; scope.reads = []; scope.medicine = []; scope.medicineError = ""; scope.refreshed = [];
+  scope.alerts = []; scope.care = []; scope.doctor = []; scope.fontScale = 1; scope.albumRow = false; scope.reads = []; scope.medicine = []; scope.medicineError = ""; scope.refreshed = [];
   scope.spitUpError = ""; scope.spitUpLoading = false;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
@@ -900,9 +901,9 @@ it("Try loading care again asks for the medicine too, and a medicine read that f
   expect(find("Notice", () => true).map((n) => n.props.children).flat()).toContain("Could not connect.");
   scope.retryOptions = [];
   await press("Try loading care again");
-  expect(scope.refreshed.sort()).toEqual(["care", "medicine", "spit_up"]);
+  expect(scope.refreshed.sort()).toEqual(["care", "medicine", "spit_up", "temperature"]);
   // The notice and its busy button stay while the retry runs; a read that works clears its own error.
-  expect(scope.retryOptions).toEqual([{ keepError: true }, { keepError: true }, { keepError: true }]);
+  expect(scope.retryOptions).toEqual(Array(4).fill({ keepError: true }));
 });
 
 it("shows and retries a spit-up read failure even when care and medicine load", async () => {
@@ -920,7 +921,52 @@ it("shows and retries a spit-up read failure even when care and medicine load", 
   scope.spitUpLoading = false;
   await render();
   await press("Try loading care again");
-  expect(scope.refreshed.sort()).toEqual(["care", "medicine", "spit_up"]);
+  expect(scope.refreshed.sort()).toEqual(["care", "medicine", "spit_up", "temperature"]);
+});
+
+it("leads the page with the doctor line, held above what she's reading, and under the log when that's on the page itself", async () => {
+  const account = setup(), now = new Date(), born = { id: "baby", name: "Juniper", revision: 1, birth_date: "2026-10-01" };
+  account.state.bootstrap!.children = [born] as never;
+  await render();
+  const page = () => find("Screen", () => true)[0].props;
+  expect(page().lead).toBeFalsy();
+  const before = page().leadKey as number;
+  scope.doctor = [{ ...optimisticRecord({ id: "w", kind: "diaper", title: "Diaper", body: "", child_id: "baby", occurred_at: now.toISOString(), data: { type: "dirty", color: "white" } }) }];
+  // The other parent's arrives: it goes in the lead, which never moves what's under it, so nothing on the page does.
+  await expectNothingAboveMoves(renderer!, () => find("Row", (p) => p.title === "Care logs")[0], async () => { await render(); });
+  expect(page().lead).toBeTruthy();
+  expect(page().leadKey).toBe(before + 1);
+  // An older child's log is on the page, so the line goes under it, never over the colour she's tapping.
+  account.state.bootstrap!.children = [{ ...born, birth_date: "2019-10-01" }] as never;
+  await render();
+  expect(page().lead).toBeFalsy();
+  expect(find("Copy", (p) => String(p.children).startsWith("Blood in poop"))).toHaveLength(1);
+});
+
+it("keeps what just saved as it is when the doctor line comes or goes in large text", async () => {
+  const account = setup(), now = new Date();
+  account.state.bootstrap!.children = [{ id: "baby", name: "Juniper", revision: 1, birth_date: "2026-10-01" }] as never;
+  scope.care = [optimisticRecord({ id: "sleep", kind: "sleep", child_id: "baby", title: "Sleep", body: "", occurred_at: now.toISOString(), data: {} } as never)];
+  scope.fontScale = 2;
+  await render();
+  // The lead as React draws it: the same place in the tree is the same row, with its note, its open picker and its Undo.
+  const lead = () => find("Screen", () => true)[0].props.lead as React.ReactElement<{ children: React.ReactNode[] }>;
+  const status = () => lead().props.children[0] as React.ReactElement, before = { lead: lead().type, status: status().type };
+  expect(status()).toBeTruthy();
+  expect(lead().props.children[1]).toBeFalsy();
+  scope.doctor = [optimisticRecord({ id: "w", kind: "diaper", title: "Diaper", body: "", child_id: "baby", occurred_at: now.toISOString(), data: { type: "dirty", color: "white" } })];
+  await render();
+  expect(lead().props.children[1]).toBeTruthy();
+  expect({ lead: lead().type, status: status().type }).toEqual(before);
+  scope.fontScale = 1;
+});
+
+it("shows the doctor line on a page with no care of its own, for a sibling or a diaper with no baby on it", async () => {
+  const account = setup(), now = new Date();
+  account.state.bootstrap!.children = [{ id: "baby", name: "Juniper", revision: 1 }] as never;
+  scope.doctor = [optimisticRecord({ id: "w", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: now.toISOString(), data: { type: "dirty", color: "white" } })];
+  await render();
+  expect(find("Copy", (p) => String(p.children).startsWith("Blood in poop"))).toHaveLength(1);
 });
 
 it("with two babies and none picked, the care reads follow the baby Today shows", async () => {
@@ -928,7 +974,9 @@ it("with two babies and none picked, the care reads follow the baby Today shows"
   account.state.bootstrap!.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-01" }, { id: "twin", name: "Lea", revision: 1, birth_date: "2026-10-01" }] as never;
   account.state.selectedChild = null;
   await render();
-  const [care, medicine, spitUps] = scope.reads.slice(-3);
+  const [care, medicine, spitUps, doctor] = scope.reads.slice(-4);
+  // Either baby's fever or white diaper is shown, whichever one the page is on.
+  expect(doctor).toMatchObject({ kinds: ["temperature", "diaper"], child: null });
   expect(care.child).toBeTruthy();
   expect(medicine).toEqual({ kinds: ["medicine"], child: care.child });
   expect(spitUps).toMatchObject({ kinds: ["spit_up"], child: care.child });
