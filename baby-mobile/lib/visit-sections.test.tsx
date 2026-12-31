@@ -5,12 +5,12 @@ import { ApiError } from "./api";
 import { applyChanges } from "./changes";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type EventOccurrence, type Mutation } from "./models";
 
-const mock = vi.hoisted(() => ({ saved: vi.fn(), baby: null as any, params: {} as Record<string, string>, focuses: new Set<() => void>(), upcoming: [] as any[], push: vi.fn(), toast: vi.fn(), ids: 0, deferEffects: false }));
+const mock = vi.hoisted(() => ({ appListeners: new Set<(state: string) => void>(), saved: vi.fn(), baby: null as any, params: {} as Record<string, string>, focuses: new Set<() => void>(), upcoming: [] as any[], push: vi.fn(), toast: vi.fn(), ids: 0, deferEffects: false }));
 vi.mock("react", async () => {
   const actual = await vi.importActual<typeof import("react")>("react");
   return { ...actual, useEffect: (run: Parameters<typeof actual.useEffect>[0], deps: Parameters<typeof actual.useEffect>[1]) => actual.useEffect(mock.deferEffects ? () => undefined : run, deps) };
 });
-vi.mock("react-native", () => ({ View: "View" }));
+vi.mock("react-native", () => ({ AppState: { addEventListener: (_: string, run: (state: string) => void) => { mock.appListeners.add(run); return { remove: () => { mock.appListeners.delete(run); } }; } }, View: "View" }));
 vi.mock("expo-router", () => ({ router: { push: mock.push }, useLocalSearchParams: () => mock.params, useFocusEffect: (fn: () => void) => React.useEffect(() => { mock.focuses.add(fn); fn(); return () => { mock.focuses.delete(fn); }; }, [fn]) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${++mock.ids}` }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
@@ -32,8 +32,9 @@ vi.mock("../components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("../components/visit-shots", () => ({ VisitShots: "VisitShots" }));
 vi.mock("../components/visit-numbers", () => ({ VisitNumbers: "VisitNumbers" }));
 vi.mock("../components/visit-actions", () => ({ VisitActions: "VisitActions" }));
-import { EventNotes, LinkQuestions, NextVisitQuestions, QuestionVisit, RecordVisit, useVisitDrafts, VisitLinks, VisitQuestions, VisitSaid, VisitSections } from "../components/visit-sections";
+import { EventNotes, LinkQuestions, NextVisitQuestions, QuestionVisit, RecordVisit, useVisitDrafts, VisitLinks, wordsRest, VisitQuestions, VisitSaid, VisitSections } from "../components/visit-sections";
 import { useVisitRecords } from "@/lib/use-visit";
+import { forgetHeldDrafts, isVisitWords } from "./visits";
 import { OfflineAccount, type OfflineSession } from "./offline-account";
 const reloadSaves = new Set<() => Promise<unknown>>();
 const offlineSession: OfflineSession = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {},
@@ -62,7 +63,7 @@ async function add(label: string, action: string, text: string) {
   await act(async () => { all("Field").find((n) => n.props.label === label)!.props.onChange(text); });
   await act(async () => { await all("Button").find((n) => n.props.title === action)!.props.onPress(); });
 }
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.ids = 0; mock.upcoming = []; mock.focuses.clear(); mock.deferEffects = false; mock.params = {}; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); forgetHeldDrafts(); mock.ids = 0; mock.upcoming = []; mock.focuses.clear(); mock.deferEffects = false; mock.params = {}; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("adds a question from the appointment through the outbox, links it, and clears for the next", async () => {
@@ -135,6 +136,72 @@ it("keeps a half-typed question and note when she leaves the appointment and com
   await act(async () => renderer!.unmount());
   await mount(<Page visit={{ id: "another-visit", child_id: "mia" }} />);
   expect(field("Add a question for the doctor").props.value).toBe("");
+});
+
+describe("a half-typed question when the app closes", () => {
+  const visit = { id: "visit", child_id: null }, label = "Add a question for the doctor", box = () => all("Field").find((n) => n.props.label === label)!;
+  const type = (text: string) => act(async () => { box().props.onChange(text); }), kept = (b: any) => Object.entries(b.state.drafts).filter(([slot]) => isVisitWords(slot)).map(([, draft]) => draft as any);
+  const reopen = async (node = <VisitQuestions visit={visit} />) => { await act(async () => renderer!.unmount()); forgetHeldDrafts(); await mount(node); };
+  it("is still in the box after, exactly as typed, and nothing was sent", async () => {
+    const b = setup([]);
+    await mount(<VisitQuestions visit={visit} />);
+    await type("Is this rash ");
+    // Going to the background writes it at once, before iOS can close the app.
+    await act(async () => { for (const run of mock.appListeners) run("inactive"); });
+    expect(kept(b)).toMatchObject([{ kind: "question", body: "Is this rash " }]);
+    expect(b.state.outbox).toEqual([]);
+    await reopen();
+    expect(box().props.value).toBe("Is this rash ");
+  });
+  it("is written as she rests, and gone from the phone once it's saved or cleared", async () => {
+    vi.useFakeTimers();
+    try {
+      const b = setup([]);
+      await mount(<VisitQuestions visit={visit} />);
+      await type("Tummy time?");
+      expect(kept(b)).toEqual([]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(wordsRest); });
+      expect(kept(b)).toHaveLength(1);
+      await act(async () => { await all("Button")[0].props.onPress(); });
+      expect(b.state.outbox).toHaveLength(1);
+      expect(kept(b)).toEqual([]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(wordsRest); });
+      await reopen();
+      expect(box().props.value).toBe("");
+      await type("Never mind");
+      await act(async () => { await vi.advanceTimersByTimeAsync(wordsRest); });
+      await type("");
+      await act(async () => { await vi.advanceTimersByTimeAsync(wordsRest); });
+      expect(kept(b)).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+  it("saved just after typing isn't written back by the rest of the typing", async () => {
+    vi.useFakeTimers();
+    try {
+      const b = setup([]);
+      await mount(<VisitQuestions visit={visit} />);
+      await type("Quick one");
+      await act(async () => { await all("Button")[0].props.onPress(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(wordsRest * 2); });
+      expect(b.state.outbox).toHaveLength(1);
+      expect(kept(b)).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+  it("is kept when the save fails", async () => {
+    const b = setup([]);
+    await mount(<VisitQuestions visit={visit} />);
+    await type("Keep me");
+    b.commit.mockRejectedValueOnce(Error("Storage is full."));
+    await act(async () => { await all("Button")[0].props.onPress(); });
+    await reopen();
+    expect(box().props.value).toBe("Keep me");
+  });
+  it("begun on Today is there on the visit's own page, as one question", async () => {
+    setup([]);
+    await mount(<><VisitQuestions visit={visit} /><VisitSections visit={visit} /></>);
+    await type("From Today");
+    expect(all("Field").filter((n) => n.props.label === label).map((n) => n.props.value)).toEqual(["From Today", "From Today"]);
+  });
 });
 
 it("doesn't save an empty question, and its button says so", async () => {
@@ -1011,16 +1078,16 @@ describe("questions and the visits they're for (D3b review)", () => {
   });
 });
 
-it("holds off a reload of Clerk the app would start by itself while Today's box has words in it", async () => {
+it("holds off a reload of Clerk the app would start by itself only until what's typed is on the phone", async () => {
   reloadSaves.clear();
-  let drafts!: ReturnType<typeof useVisitDrafts>;
-  function Today() { drafts = useVisitDrafts(); return null; }
-  let today!: ReactTestRenderer;
-  await act(async () => { today = create(<OfflineAccount.Provider value={offlineSession}><Today /></OfflineAccount.Provider>); });
+  const b = setup([]);
+  await mount(<OfflineAccount.Provider value={offlineSession}><VisitQuestions visit={{ id: "visit", child_id: null }} /></OfflineAccount.Provider>);
   expect(reloadSaves.size).toBe(0);
-  await act(async () => drafts.write("visit:baby", "Ask about"));
+  await act(async () => all("Field")[0].props.onChange("Ask about"));
   expect(reloadSaves.size).toBe(1);
-  await act(async () => drafts.write("visit:baby", "  "));
+  // The reload itself writes it first.
+  await act(async () => { await [...reloadSaves][0](); });
+  expect(Object.values(b.state.drafts)).toMatchObject([{ body: "Ask about" }]);
+  await act(async () => { renderer!.update(<OfflineAccount.Provider value={offlineSession}><VisitQuestions visit={{ id: "visit", child_id: null }} /></OfflineAccount.Provider>); });
   expect(reloadSaves.size).toBe(0);
-  await act(async () => today.unmount());
 });

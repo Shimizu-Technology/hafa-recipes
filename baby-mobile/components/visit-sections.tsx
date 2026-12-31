@@ -1,5 +1,5 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { AppState, View } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
@@ -7,7 +7,7 @@ import { eventWhen } from "@/lib/events";
 import { messageFor, type BabyRecord, type EventOccurrence, type RecordWrite } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
 import { useVisitEvent, useVisitRecords } from "@/lib/use-visit";
-import { heldDrafts, holdDraft, heldChoices, holdChoice, looseQuestions, nextAppointment, nextFitting, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, checkupZone, visitBaby, visitDayOf, visitIsSeries, visitMember, visitReturn, visitStage } from "@/lib/visits";
+import { heldDrafts, holdDraft, heldChoices, holdChoice, heldVersion, onHeldDrafts, visitWordsSlot, withVisitWords, withoutVisitWords, looseQuestions, nextAppointment, nextFitting, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, checkupZone, visitBaby, visitDayOf, visitIsSeries, visitMember, visitReturn, visitStage } from "@/lib/visits";
 import { dayKey, keyDate } from "@/lib/tracker";
 import { olderChild } from "../lib/child-home";
 import { profileToday } from "@/lib/timing";
@@ -30,19 +30,62 @@ import type { EditorDraft } from "../lib/models";
 import { useSaveBeforeReload } from "../lib/offline-account";
 const useVisitAt = (visit: { occurred_at?: string; return_at?: string }) => useLocalSearchParams<{ at?: string }>().at ?? visit.return_at ?? visit.occurred_at;
 
-/** What's half-typed, for each visit and baby. Held above the box, so it's still there after a baby with no appointment. */
-export function useVisitDrafts() {
-  const [typed, setTyped] = useState<Record<string, string>>({});
-  const [choices, setChoices] = useState<Record<string, boolean>>({});
-  // Only held in memory: while there's anything typed, a reload of Clerk the app would start by itself waits.
-  useSaveBeforeReload(async () => {}, Object.values(typed).some((text) => !!text.trim()));
-  return { typed, write: (target: string, text: string) => setTyped((held) => ({ ...held, [target]: text })), choices, choose: (target: string, shared: boolean) => setChoices((held) => ({ ...held, [target]: shared })) };
-}
-/** The same on an appointment's own screen, so leaving it for a moment doesn't lose her words. */
+/** What's half-typed, for each visit and baby, outlasting the box: a baby with no appointment, or leaving the screen, doesn't lose it. */
 function useHeldDrafts(key: string) {
-  const [typed, setTyped] = useState(() => heldDrafts(key));
-  const [choices, setChoices] = useState(() => heldChoices(key));
-  return { typed, write: (target: string, text: string) => setTyped(holdDraft(key, target, text)), choices, choose: (target: string, shared: boolean) => setChoices(holdChoice(key, target, shared)) };
+  useSyncExternalStore(onHeldDrafts, heldVersion);
+  return { typed: heldDrafts(key), write: (target: string, text: string) => { holdDraft(key, target, text); }, choices: heldChoices(key), choose: (target: string, shared: boolean) => { holdChoice(key, target, shared); } };
+}
+/** Her questions, on Today and on each visit's page. */
+export const useVisitDrafts = () => useHeldDrafts(`${useBaby().owner}:question`);
+/** How long typing rests before it's written to the phone. Leaving the box or the app writes it at once. */
+export const wordsRest = 500;
+/**
+ * A box's words, from what's typed now or what this phone kept when the app last closed, written back to the phone as she
+ * types.
+ */
+function useKeptWords(kind: "question" | "journal", visit: Visit, words: ReturnType<typeof useVisitDrafts>, fallback: boolean) {
+  const b = useBaby(), target = draftTarget(visit), slot = visitWordsSlot(kind, target), saved = b.state.drafts[slot],
+    text = words.typed[target] ?? saved?.body ?? "", shared = words.choices[target] ?? saved?.shared ?? fallback,
+    account = useRef(b), waiting = useRef<{ slot: string; timer: ReturnType<typeof setTimeout>; write: () => Promise<void> } | undefined>(undefined);
+  account.current = b;
+  const flush = async () => {
+    const next = waiting.current;
+    if (!next) return;
+    clearTimeout(next.timer);
+    waiting.current = undefined;
+    await next.write();
+  };
+  const keep = (body: string, share: boolean) => {
+    // A save that ends after the screen moved on must not drop what's now waiting for the other visit's box.
+    if (waiting.current && waiting.current.slot !== slot) void flush().catch(() => undefined);
+    if (waiting.current) clearTimeout(waiting.current.timer);
+    const write = async () => {
+      if (account.current.current?.() === false) return;
+      await account.current.commit((state) => withVisitWords(state, slot, state.drafts[slot]?.id ?? Crypto.randomUUID(), kind, body, visit, share));
+    };
+    waiting.current = { slot, write, timer: setTimeout(() => void flush().catch(() => undefined), wordsRest) };
+  };
+  const flushNow = useRef(flush);
+  flushNow.current = flush;
+  useEffect(() => {
+    const leaving = AppState.addEventListener("change", (state) => { if (state !== "active") void flushNow.current().catch(() => undefined); });
+    // Another visit's box, or none: what's typed here is written before its words are out of reach.
+    return () => { leaving.remove(); void flushNow.current().catch(() => undefined); };
+  }, [slot]);
+  // Until they're on the phone, a reload of Clerk the app would start by itself waits, and one that's needed writes them first.
+  useSaveBeforeReload(flush, !!text.trim() && saved?.body !== text);
+  return {
+    slot, text, shared,
+    /** A save takes the words, and `slot` with them: what's waiting to be written would only bring them back. Returns the way back if the save fails. */
+    take: () => {
+      if (waiting.current) clearTimeout(waiting.current.timer);
+      waiting.current = undefined;
+      return () => { if (waiting.current?.slot !== slot) keep(text, shared); };
+    },
+    /** `at` is the box it was for: once saved, only that one is cleared, wherever the screen has moved on to. */
+    write: (next: string, at = target) => { words.write(at, next); if (at === target) keep(next, shared); },
+    choose: (next: boolean) => { words.choose(target, next); if (text.trim()) keep(text, next); },
+  };
 }
 const draftTarget = ({ id, child_id }: Visit) => `${id}:${child_id ?? ""}`;
 /**
@@ -50,16 +93,16 @@ const draftTarget = ({ id, child_id }: Visit) => `${id}:${child_id ?? ""}`;
  * when the baby changes the box is another one, and what's saved goes where it was typed, wherever the screen has moved on to.
  * `between` goes under the box and above the button: who sees it, chosen once she's written it.
  */
-function QuickAdd({ target, drafts, label, action, placeholder, multiline, between, save }: { target: string; drafts: ReturnType<typeof useVisitDrafts>; label: string; action: string; placeholder: string; multiline?: boolean; between?: ReactNode; save: (text: string) => Promise<void> }) {
-  const { typed, write } = drafts, text = typed[target] ?? "", toast = useToast(), [busy, setBusy] = useState(false);
+function QuickAdd({ target, text, write, label, action, placeholder, multiline, between, save }: { target: string; text: string; /** `at` is the box it's for, which may no longer be the one shown. */ write: (text: string, at?: string) => void; label: string; action: string; placeholder: string; multiline?: boolean; between?: ReactNode; save: (text: string) => Promise<void> }) {
+  const toast = useToast(), [busy, setBusy] = useState(false);
   async function add() {
     if (!text.trim() || busy) return;
     setBusy(true);
     // A problem goes in a toast, so nothing lands above the box she's typing in. Her words stay in it to try again.
-    try { await save(text); tap("success"); write(target, ""); } catch (e) { toast(messageFor(e)); } finally { setBusy(false); }
+    try { await save(text); tap("success"); write("", target); } catch (e) { toast(messageFor(e)); } finally { setBusy(false); }
   }
   return <View style={{ gap: 8 }}>
-    <Field key={target} label={label} value={text} onChange={(words) => write(target, words)} placeholder={placeholder} multiline={multiline} maxLength={multiline ? 4000 : 1000} onSubmit={multiline ? undefined : () => void add()} returnKeyType={multiline ? undefined : "done"} />
+    <Field key={target} label={label} value={text} onChange={(words) => write(words)} placeholder={placeholder} multiline={multiline} maxLength={multiline ? 4000 : 1000} onSubmit={multiline ? undefined : () => void add()} returnKeyType={multiline ? undefined : "done"} />
     {between}
     <Button secondary size="lg" icon="add" title={action} disabled={!text.trim()} busy={busy} onPress={() => void add()} />
   </View>;
@@ -69,33 +112,33 @@ function QuickAdd({ target, drafts, label, action, placeholder, multiline, betwe
  * closes it, and `open` takes the way to Journal's editor so it can close first.
  */
 function VisitCapture({ visit, kind, drafts, onSaved, open }: { visit: Visit; kind: "question" | "journal"; drafts?: ReturnType<typeof useVisitDrafts>; onSaved?: () => void; open?: (go: () => void) => void }) {
-  const b = useBaby(), toast = useToast(), own = useVisitDrafts(), words = drafts ?? own, current = useRef(words), target = draftTarget(visit),
+  const b = useBaby(), toast = useToast(), own = useVisitDrafts(), words = drafts ?? own, target = draftTarget(visit),
     // Questions are for the family's visit; her notes start where her new entries do (Settings, #999).
-    defaultShared = kind === "question" || startsShared(b.state.bootstrap), chosen = words.choices[target] ?? defaultShared, setShared = (value: boolean) => words.choose(target, value),
+    defaultShared = kind === "question" || startsShared(b.state.bootstrap), box = useKeptWords(kind, visit, words, defaultShared), chosen = box.shared, setShared = box.choose, current = useRef({ words, text: box.text }),
     event = b.records.find((row) => row.id === visit.id) ?? visit,
     family = b.state.bootstrap?.spaces?.find((one) => one.id === event.space_id && one.kind === "family"), series = visit.repeats ?? !!event.data?.recurrence, shared = family?.role === "caregiver" ? false : chosen;
-  current.current = words;
-  useEffect(() => { if (family?.role === "caregiver") current.current.choose(target, false); }, [family?.role, target]);
-  useFocusEffect(useCallback(() => { if (!current.current.typed[target]?.trim()) current.current.choose(target, defaultShared); }, [target, defaultShared]));
+  current.current = { words, text: box.text };
+  useEffect(() => { if (family?.role === "caregiver") current.current.words.choose(target, false); }, [family?.role, target]);
+  useFocusEffect(useCallback(() => { if (!current.current.text.trim()) current.current.words.choose(target, defaultShared); }, [target, defaultShared]));
   if (kind === "question" && family?.role === "caregiver") return null;
   /** The doctor's words with photos, in Journal's editor: what she's typed so far goes along, with the same sharing. */
   async function withPhotos() {
-    const id = Crypto.randomUUID(), slot = `visit-note:${id}`, typed = words.typed[target] ?? "";
+    const id = Crypto.randomUUID(), slot = `visit-note:${id}`, typed = box.text, putBack = box.take();
     try {
       await b.commit((state) => {
         const record = visitCapture(state, id, "journal", typed, visit, shared),
           space = record.data.just_me ? state.bootstrap!.personal_space_id : (state.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id);
-        return { ...state, drafts: { ...state.drafts, [slot]: { ...record, files: [], shared, ...(space ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation } : {}) } } };
+        return { ...state, drafts: { ...withoutVisitWords(state, box.slot).drafts, [slot]: { ...record, files: [], shared, ...(space ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation } : {}) } } };
       });
       // What she typed went to the editor; anything typed while it saved stays in the box.
-      if ((current.current.typed[target] ?? "") === typed) current.current.write(target, "");
+      if (current.current.text === typed) current.current.words.write(target, "");
       const go = () => router.push({ pathname: "/edit", params: { draft: slot, kind: "journal" } });
       if (open) open(go); else go();
-    } catch (e) { toast(messageFor(e)); }
+    } catch (e) { putBack(); toast(messageFor(e)); }
   }
   return <View style={{ gap: 8 }}>
     {kind === "journal" && <Copy kind="small" tone="muted">Your own words, kept in your Journal too.</Copy>}
-    <QuickAdd target={draftTarget(visit)} drafts={words} multiline={kind === "journal"}
+    <QuickAdd target={target} text={box.text} write={box.write} multiline={kind === "journal"}
       label={kind === "journal" ? "In your words" : "Add a question for the doctor"}
       action={kind === "journal" ? "Save this note" : "Add question"}
       placeholder={kind === "journal" ? "Write it here" : "What do you want to ask?"}
@@ -118,14 +161,14 @@ function VisitCapture({ visit, kind, drafts, onSaved, open }: { visit: Visit; ki
         </View>
       </>}
       save={async (text) => {
-        const id = Crypto.randomUUID(), change = Crypto.randomUUID(); let privateNote = false, saved: RecordWrite | undefined;
+        const id = Crypto.randomUUID(), change = Crypto.randomUUID(), putBack = box.take(); let privateNote = false, saved: RecordWrite | undefined;
         await b.commit((state) => {
           const record = visitCapture(state, id, kind, text, visit, shared),
             space = record.data.just_me ? state.bootstrap!.personal_space_id : (state.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id);
           privateNote = !!record.data.just_me;
           saved = record;
-          return addMutation(state, { id: change, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation, space_id: space, type: "save", record, files: [] });
-        });
+          return addMutation(withoutVisitWords(state, box.slot), { id: change, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation, space_id: space, type: "save", record, files: [] });
+        }).catch((e) => { putBack(); throw e; });
         // What the doctor said can be taken back from the toast, as Numbers and Shots can.
         const undo = kind === "journal" && saved ? undoSaved(b, saved) : undefined;
         const said = privateNote ? (kind === "journal" ? "Saved. Only you can see it, here and in Journal." : `Saved on this phone in Journal. Not attached to the shared ${series ? "repeating visit" : "visit"}.`) : "Saved on this phone. Waiting to sync.";
