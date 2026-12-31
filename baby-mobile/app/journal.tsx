@@ -134,6 +134,9 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
       ) : (
         <Empty
           icon="book-outline"
+          // Only over a journal that's been read and is empty, not one that couldn't load. Much sits above it here.
+          tight
+          drawing={q.trim() || filter === "question" || historyError ? undefined : "journal"}
           title={q.trim() ? "No matching entries" : filter === "question" ? "No doctor questions yet." : "A place for your own words."}
           body={q.trim() ? "Try a different phrase or clear your search." : filter === "question" ? "Write down what you want to ask, and bring it to your next visit." : "Write a thought, save a photo, or record something you want to ask about. It doesn’t have to be polished."}
           action={q.trim() ? <Button secondary title="Clear search" onPress={() => setQ("")} /> : undefined}

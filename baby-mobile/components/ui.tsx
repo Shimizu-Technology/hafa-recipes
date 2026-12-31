@@ -36,6 +36,7 @@ import { OVERLAY_GAP, isTabRoute, overlayBottom, reportDockedFooter, reportLowOv
 import { inputTraits, type InputPurpose } from "@/lib/input-purpose";
 import { bodyLimit, overBy, tooLongWords } from "../lib/text-limits";
 import { BrandMark } from "./brand-mark";
+import { EmptyDrawing, type Drawing } from "./empty-drawing";
 import { BannerShown } from "../lib/offline-account";
 import { keepInViewBy } from "../lib/keep-in-view";
 
@@ -1174,16 +1175,24 @@ export function Empty({
   title,
   body,
   action,
+  drawing,
+  tight,
 }: {
   icon?: IconName;
   title: string;
   body: string;
   action?: React.ReactNode;
+  /** A small drawing over the words, centred with them, for the few pages that are empty until she adds the first thing. */
+  drawing?: Drawing;
+  /** There's more on the page above it, so the drawing gets less room. */
+  tight?: boolean;
 }) {
+  const align = drawing && "center";
   return (
-    <View style={{ gap: 8, paddingVertical: 24 }}>
-      <Copy kind="heading">{title}</Copy>
-      <Copy tone="muted">{body}</Copy>
+    <View style={{ gap: 8, paddingVertical: 24, alignItems: align }}>
+      {drawing && <EmptyDrawing name={drawing} tight={tight} />}
+      <Copy kind="heading" align={align}>{title}</Copy>
+      <Copy tone="muted" align={align}>{body}</Copy>
       {action}
     </View>
   );

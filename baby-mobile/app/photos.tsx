@@ -25,7 +25,7 @@ import { ActionSheet, type MenuAction } from "../components/detail-chrome";
 import { deleteWithUndo } from "../components/record-menu";
 import { VideoPlayback, videoPlaybackSupported } from "../components/video-tile";
 import { SavedThumb } from "@/components/saved-thumb";
-import { Button, Copy, FilterChips, Grouped, HeaderAction, Loading, Notice, Row, Screen, tap, useToast } from "@/components/ui";
+import { Button, Copy, Empty, FilterChips, Grouped, HeaderAction, Loading, Notice, Row, Screen, tap, useToast } from "@/components/ui";
 import TodayPhotos from "./today-photos";
 
 /** Enough to fill a small phone's screen a few times over. More load only when she asks, so no tile below is fetched. */
@@ -379,7 +379,9 @@ function Album({ childId }: { childId?: string }) {
       <Button secondary title="Try again" onPress={retry} />
     </View>}
     {!rows && !failed && !items.length ? <Loading label="Looking for photos and papers…" />
-      : !showing.length ? <Copy tone="muted">{items.length ? "Nothing here with this choice." : "No photos or papers yet. Photos on moments, milestones, diapers, concerns and the journal show here, with visit and hospital papers."}</Copy>
+      : !showing.length && items.length ? <Copy tone="muted">Nothing here with this choice.</Copy>
+      // Couldn't load says so above. Only a finished look can say there are none.
+      : !showing.length ? !failed && <Empty tight drawing="photos" title="No photos or papers yet" body="Photos on moments, milestones, diapers, concerns and the journal show here, with visit and hospital papers." />
       // In Select, a finger slid sideways across the grid picks what it passes, as in Photos; Show on Today and Remove check them as a tap's.
       : <SelectDrag testID="album" style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }} on={!!picking} ids={tiles.map((item) => item.id)}
         picked={picking ?? []} choosable={(id) => { const item = byId.get(id); return !!item && selectable(item); }} onPick={setPicking} onHold={setHolding}

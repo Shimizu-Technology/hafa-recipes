@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import type { BabyRecord, Child } from "./models";
 
-const m = vi.hoisted(() => ({ rows: [] as unknown[], child: {} as unknown, logged: [] as { record: { kind: string; title: string; child_id: string; data: { milestone_id: string } } }[], undone: 0, amended: 0, deleted: [] as { rows: { id: string }[]; label: string }[], toast: vi.fn(), push: vi.fn(), spaces: undefined as unknown, params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn() }));
+const m = vi.hoisted(() => ({ rows: [] as unknown[], error: "", read: true, child: {} as unknown, logged: [] as { record: { kind: string; title: string; child_id: string; data: { milestone_id: string } } }[], undone: 0, amended: 0, deleted: [] as { rows: { id: string }[]; label: string }[], toast: vi.fn(), push: vi.fn(), spaces: undefined as unknown, params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn() }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Modal: "Modal", Platform: { OS: "ios" }, Linking: { openURL: vi.fn(async () => undefined) }, useColorScheme: () => "light", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("@/components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
@@ -21,10 +21,10 @@ vi.mock("@/lib/quick-care", () => ({
 }));
 vi.mock("@/components/record-menu", () => ({ deleteWithUndo: async (_: unknown, __: unknown, rows: { id: string }[], label: string) => { m.deleted.push({ rows, label }); return true; } }));
 vi.mock("@/lib/timing", () => import("./timing"));
-vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: m.rows, error: "" }) }));
+vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: m.rows, error: m.error, read: m.read, loading: !m.read && !m.error }) }));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/components/ui", () => ({
-  Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Grouped: "Grouped", Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section",
+  Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Grouped: "Grouped", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section",
   radii: {}, tap: () => undefined, useColors: () => ({}), useToast: () => m.toast,
 }));
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
@@ -48,7 +48,7 @@ const drawn = () => renderer!.root.findAll((n) => typeof n.type === "string" && 
   .map((n) => [n.type, n.props.accessibilityLabel ?? n.props.title, typeof n.props.children === "string" ? n.props.children : undefined]);
 const row = (label: string) => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => n.props.accessibilityLabel === label)!;
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.child = born; m.logged = []; m.undone = 0; m.amended = 0; m.deleted = []; m.toast.mockClear(); m.push.mockClear(); m.spaces = undefined; m.params = {}; m.others = []; m.setParams.mockClear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.error = ""; m.read = true; m.child = born; m.logged = []; m.undone = 0; m.amended = 0; m.deleted = []; m.toast.mockClear(); m.push.mockClear(); m.spaces = undefined; m.params = {}; m.others = []; m.setParams.mockClear(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 const saved = (): BabyRecord => ({ id: "m1", kind: "milestone", title: first.text, body: "", child_id: "kid", occurred_at: "2027-02-20T02:00:00Z", data: { milestone_id: first.id }, revision: 1, created_at: "", updated_at: "" });
@@ -123,6 +123,27 @@ describe("a baby born early", () => {
   });
 });
 
+describe("nothing kept yet", () => {
+  const empty = () => renderer!.root.findAll((n) => String(n.type) === "Empty").map((n) => n.props), chips = () => renderer!.root.findAll((n) => String(n.type) === "FilterChips")[0];
+  it("draws booties for a baby once the app has looked, and never when it couldn't", async () => {
+    m.read = false;
+    await mount();
+    await act(async () => chips().props.onChange("kept"));
+    expect([empty(), renderer!.root.findAll((n) => String(n.type) === "Loading").length]).toEqual([[], 1]);
+    m.read = true;
+    await act(async () => renderer!.update(<Milestones />));
+    expect(empty()).toMatchObject([{ title: "Nothing kept yet", drawing: "firsts", tight: true }]);
+    Object.assign(m, { read: false, error: "Offline." });
+    await act(async () => renderer!.update(<Milestones />));
+    expect(empty()[0]).toMatchObject({ title: "Nothing kept yet", drawing: undefined });
+  });
+  it("has no booties on an older child's page", async () => {
+    m.others = [juniper];
+    m.params = { child: juniper.id };
+    await mount();
+    expect(empty()[0]).toMatchObject({ title: "No milestones yet", drawing: undefined });
+  });
+});
 describe("Firsts & memories for an older child", () => {
   it("opens on the selected child's saved milestones in date order, with their age at each one", async () => {
     m.others = [juniper];
