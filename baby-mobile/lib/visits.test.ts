@@ -311,9 +311,12 @@ describe("whose a visit and a question are (D3b)", () => {
   });
 });
 
-it("lists a half-typed question in Journal only once its visit isn't on this phone, since its box is there until then", () => {
-  const slot = "visit-words:question:visit";
-  expect(hasItsBox(slot, [{ id: "other" }, { id: "visit" }])).toBe(true);
-  expect(hasItsBox(slot, [{ id: "other" }])).toBe(false);
-  expect(hasItsBox("visit-note:visit", [{ id: "visit" }])).toBe(false);
+it("lists a half-typed question in Journal only when it has no box: its visit is gone, no appointment, or a family's she's a caregiver in", () => {
+  const slot = "visit-words:question:visit", visit = (category: string) => [{ id: "other", data: {}, space_id: "fam" }, { id: "visit", data: { category } as RecordData, space_id: "fam" }],
+    as = (role: string) => ({ spaces: [{ id: "fam", kind: "family", role, generation: 1 }] as never });
+  expect(hasItsBox(slot, visit("appointment"), as("parent"))).toBe(true);
+  expect(hasItsBox(slot, visit("appointment").slice(0, 1), as("parent"))).toBe(false);
+  expect(hasItsBox(slot, visit("other"), as("parent"))).toBe(false);
+  expect(hasItsBox(slot, visit("appointment"), as("caregiver"))).toBe(false);
+  expect(hasItsBox("visit-note:visit", visit("appointment"), as("parent"))).toBe(false);
 });

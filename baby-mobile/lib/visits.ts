@@ -249,8 +249,21 @@ export function visitCapture(state: DeviceState, id: string, kind: "question" | 
 /** Where a visit's half-typed question or note is kept on this phone, by its kind and visit. */
 export const visitWords = "visit-words:";
 export const isVisitWords = (slot: string) => slot.startsWith(visitWords);
-/** The box it was typed in is its way back, so Journal lists it only once this phone doesn't hold that visit. */
-export const hasItsBox = (slot: string, rows: readonly Pick<BabyRecord, "id">[]) => isVisitWords(slot) && rows.some((row) => slot.endsWith(`:${row.id}`));
+const wordsVisit = <T extends Pick<BabyRecord, "id">>(slot: string, rows: readonly T[]) => isVisitWords(slot) ? rows.find((row) => slot.endsWith(`:${row.id}`)) : undefined;
+/**
+ * The box it was typed in is its way back, so Journal lists it only without one: the visit is gone from this phone, isn't
+ * an appointment any more, or is a family's she's now a caregiver in.
+ */
+export function hasItsBox(slot: string, rows: readonly Pick<BabyRecord, "id" | "data" | "space_id">[], bootstrap: Pick<Bootstrap, "spaces"> | null | undefined) {
+  const visit = wordsVisit(slot, rows);
+  return !!visit && anAppointment(visit.data) && bootstrap?.spaces?.find((one) => one.id === visit.space_id)?.role !== "caregiver";
+}
+/** Half-typed words whose visit is gone, off that visit before they're opened: the API refuses a link to one that isn't there. */
+export function withoutGoneVisit(state: DeviceState, slot: string, rows: readonly BabyRecord[]): DeviceState {
+  const draft = state.drafts[slot];
+  return !draft?.data.event_id || !isVisitWords(slot) || wordsVisit(slot, rows) ? state
+    : { ...state, drafts: { ...state.drafts, [slot]: { ...draft, data: { ...draft.data, event_id: null } } } };
+}
 /** Without the kept words: they were saved, or she cleared the box. */
 export function withoutVisitWords(state: DeviceState, slot: string): DeviceState {
   if (!state.drafts[slot]) return state;

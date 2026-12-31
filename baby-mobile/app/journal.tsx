@@ -2,11 +2,12 @@ import { useEffect, useReducer, useState } from "react";
 import { Redirect, Stack, router, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 import { useBaby } from "@/lib/context";
+import { messageFor } from "@/lib/models";
 import { useHistoryPage } from "../lib/use-history-page";
-import { Button, Copy, HeaderAction, FilterChips, Grouped, Empty, Loading, Notice, Row, Screen } from "@/components/ui";
+import { Button, Copy, HeaderAction, FilterChips, Grouped, Empty, Loading, Notice, Row, Screen, useToast } from "@/components/ui";
 import { HeaderSearch } from "@/components/header-search";
 import { firstWords, writtenTitle } from "../lib/journal-title";
-import { hasItsBox } from "../lib/visits";
+import { hasItsBox, withoutGoneVisit } from "../lib/visits";
 import { concernLabel, isConcern } from "../lib/concerns";
 import { isMoment, momentLabel } from "../lib/moments";
 import { assignmentLabel } from "../lib/spaces";
@@ -35,7 +36,7 @@ export function JournalContent() {
 
 function AvailableJournal({ scoped }: { scoped?: string | null }) {
   const params = useLocalSearchParams<{ filter?: string; at?: string; child?: string }>();
-  const b = useBaby(), boot = b.state.bootstrap,
+  const b = useBaby(), toast = useToast(), boot = b.state.bootstrap,
     // The baby this page shows: the one it was opened for, none when that's Everything, or the one selected everywhere.
     shown = scoped === undefined ? boot?.children.find((one) => one.id === b.state.selectedChild)?.id ?? null : scoped,
     // What she typed is kept for this account, session and scope (lib/journal-search.ts), so another baby's page, or this
@@ -61,6 +62,12 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
     // Everything chosen on this page (null) says so to Write, so it doesn't start on the one Today shows.
     about = scoped !== undefined ? scoped : several ? shownBaby?.id ?? null : undefined,
     writing = (): EditRoute => writeFor<EditRoute>(filter === "question" ? { kind: "question" } : { kind: "journal", mode: "note" }, about);
+  async function openDraft(draft: string, kind: string) {
+    try {
+      if (withoutGoneVisit(b.state, draft, b.records) !== b.state) await b.commit((state) => withoutGoneVisit(state, draft, b.records));
+      router.push({ pathname: "/edit", params: { draft, kind } });
+    } catch (e) { toast(messageFor(e)); }
+  }
   const write = <HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: { ...writing() } })} />;
   return (
     <Screen
@@ -97,7 +104,7 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
         <Button secondary title="Try loading again" busy={loading} onPress={retry} />
       </>}
       {Object.entries(b.state.drafts)
-        .filter(([key, d]) => !key.startsWith("chat:") && !hasItsBox(key, b.records) && (d.kind === "journal" || d.kind === "question"))
+        .filter(([key, d]) => !key.startsWith("chat:") && !hasItsBox(key, b.records, boot) && (d.kind === "journal" || d.kind === "question"))
         .map(([key, d]) => {
           // A concern's draft is one per baby, so it says whose, ahead of what she wrote. It's usually shared, not private.
           // With several babies, every draft says whose it is, since it opens for that baby whichever this page shows.
@@ -109,7 +116,7 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
             title={isConcern(d) ? [concernLabel, baby ? assignmentLabel(baby, boot!) : d.child_id ? "Profile no longer available" : undefined].filter(Boolean).join(" · ") : isMoment(d) ? momentLabel : words || "Continue writing"}
             detail={isConcern(d) || isMoment(d) ? [words, whoseDraft, "Unfinished draft"].filter(Boolean).join(" · ") : [whoseDraft, "Unfinished draft"].filter(Boolean).join(" · ")}
             icon="pencil-outline"
-            onPress={() => router.push({ pathname: "/edit", params: { draft: key, kind: d.kind } })}
+            onPress={() => void openDraft(key, d.kind)}
           />;
         })}
       {loading && !records.length ? <Loading label="Loading your journal…" /> : records.length ? (

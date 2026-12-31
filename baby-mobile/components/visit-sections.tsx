@@ -60,7 +60,7 @@ function VisitCapture({ visit, kind, onSaved, open }: { visit: Visit; kind: "que
     family = b.state.bootstrap?.spaces?.find((one) => one.id === event.space_id && one.kind === "family"), series = visit.repeats ?? !!event.data?.recurrence, offered = !(kind === "question" && family?.role === "caregiver"),
     box = useVisitWords(b, kind, visit, defaultShared, offered), setShared = box.choose, shared = family?.role === "caregiver" ? false : box.shared, current = useRef(box);
   current.current = box;
-  useEffect(() => { if (family?.role === "caregiver") current.current.choose(false); }, [family?.role, target]);
+  useEffect(() => { if (offered && family?.role === "caregiver") current.current.choose(false); }, [offered, family?.role, target]);
   useFocusEffect(useCallback(() => { if (!current.current.text.trim()) current.current.choose(defaultShared); }, [target, defaultShared]));
   if (!offered) return null;
   /** The doctor's words with photos, in Journal's editor: what she's typed so far goes along, with the same sharing. */
@@ -73,11 +73,11 @@ function VisitCapture({ visit, kind, onSaved, open }: { visit: Visit; kind: "que
           space = record.data.just_me ? state.bootstrap!.personal_space_id : (state.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id);
         return { ...state, drafts: { ...withoutVisitWords(state, box.slot).drafts, [slot]: { ...record, files: [], shared, ...(space ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation } : {}) } } };
       });
-      // What she typed went to the editor; anything typed while it saved stays in the box.
-      taken.done();
-      const go = () => router.push({ pathname: "/edit", params: { draft: slot, kind: "journal" } });
-      if (open) open(go); else go();
-    } catch (e) { taken.failed(); toast(messageFor(e)); }
+    } catch (e) { taken.failed(); toast(messageFor(e)); return; }
+    // What she typed went to the editor; anything typed while it saved stays in the box.
+    taken.done();
+    const go = () => router.push({ pathname: "/edit", params: { draft: slot, kind: "journal" } });
+    if (open) open(go); else go();
   }
   return <View style={{ gap: 8 }}>
     {kind === "journal" && <Copy kind="small" tone="muted">Your own words, kept in your Journal too.</Copy>}
@@ -123,7 +123,7 @@ function VisitCapture({ visit, kind, onSaved, open }: { visit: Visit; kind: "que
         onSaved?.();
         return true;
       }} />
-    {kind === "journal" && <Button variant="ghost" icon="camera-outline" title="Add a photo with the doctor’s words" onPress={() => void withPhotos()} />}
+    {kind === "journal" && <Button variant="ghost" icon="camera-outline" title="Add a photo with the doctor’s words" disabled={box.saving} onPress={() => void withPhotos()} />}
   </View>;
 }
 /** A family visit holds questions about each baby, so it says whose each one is. */
