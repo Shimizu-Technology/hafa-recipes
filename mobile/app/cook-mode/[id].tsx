@@ -1,4 +1,4 @@
-import { TextInput } from '@/components/Themed';
+import { PINNED_TEXT_SCALE, TextInput } from '@/components/Themed';
 import { SegmentedControl as ViewSwitch } from '@/components/chrome/SegmentedControl';
 import { offlineRecipes } from '@/lib/offlineRecipes';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
@@ -70,7 +70,7 @@ async function replayAudio(player: AudioPlayer | null): Promise<void> {
 }
 
 /** Back and Next stay on screen, so they keep to one line and leave the room to the step. */
-const ONE_LINE = { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.6, maxFontSizeMultiplier: 1.6 } as const;
+const ONE_LINE = { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.6, maxFontSizeMultiplier: PINNED_TEXT_SCALE } as const;
 
 /** A short step is read from across the kitchen; a long one still has to fit. */
 function stepTextSize(step: string, largeText: boolean): { fontSize: number; lineHeight: number } {

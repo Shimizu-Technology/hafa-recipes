@@ -126,7 +126,7 @@ vi.mock('@/components/Themed', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: Record<string, unknown>) =>
     ReactModule.createElement(name, props, props.children as React.ReactNode);
-  return { TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),  Text: host('ThemedText'), View: host('ThemedView'), Card: host('ThemedCard'), useColors: () => ({ warning: '#f90' }) };
+  return { PINNED_TEXT_SCALE: 1.6, TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),  Text: host('ThemedText'), View: host('ThemedView'), Card: host('ThemedCard'), useColors: () => ({ warning: '#f90' }) };
 });
 vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32 }, fontFamily: { recipeTitle: 'Fraunces_500Medium' },
   default: {
