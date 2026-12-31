@@ -48,7 +48,7 @@ const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton:
 vi.mock("@/components/tab-stack", () => tabStack);
 vi.mock("../components/tab-stack", () => tabStack);
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
-vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
+vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus", SyncMark: "SyncMark" }));
 vi.mock("../components/record-menu", () => ({ DeleteQuestions: "DeleteQuestions" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => now }));
 vi.mock("@/components/more-logs", () => ({ MoreLogs: (props: any) => { mock.more.push(props); return "more-logs"; } }));
@@ -107,14 +107,26 @@ describe("one baby at a time", () => {
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-25" }, { id: "sister", name: "Noa", revision: 1, birth_date: "2026-10-25" }];
     mock.baby.commit = vi.fn(async () => undefined);
   };
-  it("keeps the sync line's room above the day, so a log's \"syncing\" never moves it (UI-07)", async () => {
+  it("keeps no empty line over the day: the sync mark sits beside its logs, or last on a page without any (UI-07)", async () => {
+    mock.care = [row("new", "feeding", "2026-11-04T02:00:00.000Z", { method: "breast", side: "left" })];
     await mount();
-    const status = renderer!.root.findAll((n) => String(n.type) === "SyncStatus");
-    expect(status.map((n) => n.props.reserve)).toEqual([true]);
-    // Tight over the views, not a page gap away, and beside them on the page, where the whole line can be tapped.
-    expect(status[0].props.snug).toEqual({ above: "air", below: 22 });
-    const page = status[0].parent!.children.filter((n) => typeof n !== "string");
-    expect(String(page[page.indexOf(status[0]) + 1].type)).toBe("Segmented");
+    const named = (name: string) => renderer!.root.findAll((n) => String(n.type) === name);
+    // Only what needs her comes above the views.
+    expect(named("SyncStatus").map((n) => n.props)).toEqual([{ only: "alerts" }]);
+    // Beside the name of the list, not the toggle, which can go under it.
+    expect(named("SyncMark")).toHaveLength(1);
+    expect(named("SyncMark")[0].parent!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toEqual(["Logs for this day"]);
+    for (const view of ["month", "stats", "empty day"]) {
+      if (view === "empty day") { mock.care = []; await act(async () => renderer!.unmount()); await mount(); expect(copy()).not.toContain("Logs for this day"); }
+      else await act(async () => named("Segmented")[0].props.onChange(view));
+      expect(named("SyncMark")).toHaveLength(0);
+      // A phone can't draw loose text on a page: even a stray space between two parts closes the app.
+      expect(screen().children.filter((child) => typeof child === "string")).toEqual([]);
+      const line = named("SyncStatus").find((n) => n.props.only === "line")!;
+      // Nothing is under it to move as it comes and goes.
+      const page = line.parent!.children;
+      expect(page[page.length - 1]).toBe(line);
+    }
   });
   it("uses the same baby for the timeline, totals, dots and logging when nothing is selected", async () => {
     two();
@@ -556,6 +568,23 @@ it("shows what's on the phone when it can't reach the service", async () => {
   await mount();
   expect(renderer!.root.findAll((n) => String(n.type) === "Notice")).toHaveLength(1);
   expect(titles().join(" ")).toContain("Diaper · Pee");
+});
+
+it.each([[true, 1], [false, 0]])("says an empty past day may only be missing from this phone while offline (not read: %s)", async (unread, shown) => {
+  mock.params = { day: "2026-11-01", at: "1" }; mock.unread = unread; mock.baby.online = false;
+  try {
+    await mount();
+    const said = () => renderer!.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children);
+    expect(said()).toEqual(shown ? ["Showing what’s on this phone. Older logs will come back when you reconnect."] : []);
+    // Right above the empty day's words, so under the log buttons: it goes with her first log, and mustn't move them.
+    const at = (type: string) => renderer!.root.findAll((n) => String(n.type) === type)[0];
+    if (shown) expect(at("Notice").parent!.children).toEqual([at("Notice"), at("Empty")]);
+    // Its error, arriving after, changes nothing.
+    mock.error = "Could not connect.";
+    await act(async () => renderer!.unmount());
+    await mount();
+    expect(said()).toHaveLength(shown);
+  } finally { mock.unread = false; mock.error = ""; }
 });
 
 describe("each view has its own things, once", () => {

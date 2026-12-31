@@ -706,6 +706,8 @@ it("starts a bottle from the last one and saves when a milk is chosen", async ()
   expect(lastSave().data).toEqual({ method: "bottle", amount: 2.5, unit: "oz", contents: "formula" });
   expect(lastSave().occurred_at).toBe(start.toISOString());
   expect(target("Undo Formula, 2.5 oz")).toBeDefined();
+  // The amount never splits from its unit when the words wrap beside the time and Undo.
+  expect(renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.children === "Formula, 2.5\u00a0oz")).toHaveLength(1);
 });
 
 it("defaults to ounces, steps the amount, and keeps the last unit used", async () => {
@@ -1428,7 +1430,7 @@ describe("the running-sleep card", () => {
     expect(undo.parent!.props.style.justifyContent).toBe("space-between");
     const sized = (text: string) => renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.children === text).map((n) => n.props.maxFontSizeMultiplier);
     expect(sized("Sleep started")).toEqual([2]);
-    expect(sized("Saved · Tap to fix")).toEqual([2]);
+    expect(sized("Saved · Fix")).toEqual([2]);
     expect(sized("Undo")).toEqual([2]);
     expect(card()!.findAll((n) => String(n.type) === "Text" && n.props.children === "Sleeping").map((n) => n.props.maxFontSizeMultiplier)).toEqual([2]);
     // Its tap target doesn't shrink with the words.

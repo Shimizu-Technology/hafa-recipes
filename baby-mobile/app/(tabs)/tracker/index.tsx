@@ -19,7 +19,7 @@ import { Button, Copy, Empty, Grouped, Icon, Notice, PressTarget, QuietRow, Scre
 import { ComingUp, EventRow, UpcomingChildVisit } from "@/components/event-row";
 import { CareActions, HeaderIconButton, HeaderPill, TabActions, headerActions } from "@/components/tab-stack";
 import { ChildFilter } from "@/components/child-filter";
-import { SyncStatus } from "@/components/sync-status";
+import { SyncMark, SyncStatus } from "@/components/sync-status";
 import { DeleteQuestions } from "../../../components/record-menu";
 import { TrackerLogRow } from "../../../components/row-menu";
 import { useMinuteClock } from "@/components/care-glance";
@@ -171,8 +171,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? (child) => router.setParams({ child }) : undefined} />}
       {/* An Undo from Tracker's quick log the other phone changed first asks here, as it does on Today. */}
       <DeleteQuestions />
-      {/* The sync line's room is kept, tight over the views, so a log's "syncing" never moves the day below. */}
-      <SyncStatus reserve snug={{ above: "air", below: 22 }} />
+      {/* What needs her. The quiet sync line sits beside the day's logs, or last on the page without any, so no empty line is kept here. */}
+      <SyncStatus only="alerts" />
       <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
       {view === "month" ? <>
         <TrackerMonth today={today} day={day} childId={scope} birthDate={child?.birth_date} onPick={pick} onOpen={(key) => { pick(key); setView("day"); }}>
@@ -180,7 +180,11 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         </TrackerMonth>
         <ComingUp childId={scope} today={today} except={dayEvents} />
         <View>{reports}</View>
-      </> : view === "stats" ? <TrackerStats answer={stats} lately={lately} view={statsView} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} growthCare={growthCare} rows={recent.all} busiestRefresh={busiestRefresh} onDay={statsDay} /> : <>
+        <SyncStatus only="line" />
+      </> : view === "stats" ? <>
+        <TrackerStats answer={stats} lately={lately} view={statsView} today={today} childId={scope} on={onNow.map((tracker) => tracker.id)} now={now} growth={logging} growthCare={growthCare} rows={recent.all} busiestRefresh={busiestRefresh} onDay={statsDay} />
+        <SyncStatus only="line" />
+      </> : <>
       <WeekStrip day={day} today={today} marked={marked} onPick={pick} />
       <View style={{ gap: 4 }}>
         {/* At the largest text its controls go under the day, rather than breaking the day mid-word beside them. */}
@@ -204,18 +208,27 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       {!dockQuickLog && quickLog}
       {/* Before the birth these are the page's log buttons, so they come first. */}
       {!logging && more}
-      {timeline.length ? <View style={{ gap: 4 }}>
-        {/* Wraps as a whole at the largest text, rather than breaking mid-word beside the toggle. One day's logs, so it isn't
-          read as Care logs, the page of every day below (#909). */}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-          <Copy kind="small" tone="muted">Logs for this day</Copy>
+      <View style={{ gap: 4 }}>
+        {/* The toggle goes under as a whole at the largest text. One day's logs, so it isn't read as Care logs, the page of
+          every day below (#909). */}
+        {timeline.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 12 }}>
+          {/* A log's "syncing" shows beside the name, in room that's always kept, so it never moves the day (UI-07). */}
+          <View style={{ flexDirection: "row", alignItems: "center", columnGap: 10, minHeight: 44, flexShrink: 1 }}>
+            <View style={{ flexShrink: 1 }}><Copy kind="small" tone="muted" limit={2}>Logs for this day</Copy></View>
+            <SyncMark start />
+          </View>
           <OrderToggle newest={newest} onFlip={() => setNewest(!newest)} />
-        </View>
-        <Grouped separatorInset={0}>{timeline.map((entry) => "event_id" in entry
+        </View>}
+        {timeline.length ? <Grouped separatorInset={0}>{timeline.map((entry) => "event_id" in entry
           ? <EventRow key={`${entry.event_id}:${entry.original_start}`} item={entry} day={day} />
           : logRow(entry)
-        )}</Grouped>
-      </View> : <Empty icon="calendar-outline" {...blank} />}
+        )}</Grouped> : <View style={{ gap: 12 }}>
+          {/* Offline, an empty past day may only be missing from this phone, and the quiet line is far below. It's under the log
+            buttons, as it goes with her first log on the day (UI-07). */}
+          {(b.online === false || !!b.unreachable) && logging && !future && day !== today && !care.read && <Notice>Showing what’s on this phone. Older logs will come back when you reconnect.</Notice>}
+          <Empty icon="calendar-outline" {...blank} />
+        </View>}
+      </View>
       {/* The day's logs lead, so the newest is in sight above the docked buttons (#1164). These each open a form of their own,
         so the page never moves under a tap, and Today and Add have them at hand. */}
       {logging && more}
@@ -232,6 +245,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       </View>
       {/* A visit can wrap at large text sizes when the calendar loads. Keep it below the day's controls. */}
       {leadWithPlaces && child && <UpcomingChildVisit child={child} today={today} now={now} refreshKey={calendarRefresh} />}
+      {/* With no logs to sit beside, the quiet line is last, as on the other views. */}
+      {!timeline.length && <SyncStatus only="line" />}
       </>}
     </Screen>
   );
