@@ -828,7 +828,7 @@ describe("Tracker follows the trackers", () => {
     baby({});
     mock.params = { day: "2026-11-01", at: "1" };
     mock.unread = true;
-    const tiles = () => JSON.stringify(renderer!.toJSON()).includes("more-logs");
+    const tiles = () => renderer!.root.findAll((n) => n.children.includes("more-logs")).length > 0;
     try {
       await mount();
       expect(tiles()).toBe(false);
