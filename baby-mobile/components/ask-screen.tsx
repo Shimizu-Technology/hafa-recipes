@@ -245,10 +245,16 @@ function AskChat({ back }: { back: boolean }) {
     void chooseSearchAge(b).catch((e) => toast(messageFor(e))).finally(() => { reviewingAge.current = false; });
   };
   // Her words go with the old chat, and a long one she dictated can be put back.
-  const newChat = () => {
-    const cleared = chat.startNew();
-    if (cleared) toast("Question cleared", { label: "Undo", onPress: () => chat.putBack(cleared) });
+  const cleared = useRef<{ valid: () => boolean; hide: () => void } | null>(null), newChat = () => {
+    cleared.current?.hide();
+    const undo = chat.startNew();
+    cleared.current = undo ? { valid: undo.valid, hide: toast("Question cleared", { label: "Undo", onPress: undo.putBack }) } : null;
   };
+  // Its Undo goes as soon as it has nowhere to put them: she typed or dictated something, opened another chat or left.
+  useEffect(() => {
+    if (cleared.current && (showHistory || dictating || !cleared.current.valid())) { cleared.current.hide(); cleared.current = null; }
+  });
+  useEffect(() => () => cleared.current?.hide(), []);
   const available = b.state.bootstrap!.ai_available && b.state.bootstrap!.profile.ai_consent,
     canSend = !busy && !chat.resolving && !turn && !!question.trim() && !over && !dictating,
     retrying = !!error && !!chat.requestId && !turn,

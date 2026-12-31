@@ -587,3 +587,27 @@ it("asks for a new log's details first, its time after them", async () => {
   await open({ kind: "diaper" });
   expect(order().indexOf("Date and time")).toBeGreaterThan(order().indexOf("Diaper"));
 });
+it("shows the start \"It just ended\" works out, and none while there's no length, with the fixes still drawn (UI-07)", async () => {
+  setup({}, twins, [savedLog("feeding", { method: "breast", side: "left", duration_minutes: 2 })]);
+  await open({ id: "log", kind: "feeding" });
+  const started = () => all("DateField")[0].props;
+  await act(async () => started().onChange("2026-11-04T09:58:40.000Z"));
+  // A care log's start is kept to the minute.
+  expect(started()).toMatchObject({ label: "Started", value: "2026-11-04T09:58:00.000Z", keepsSteps: true });
+  await act(async () => button("It just ended")!.props.onPress());
+  expect(started()).toMatchObject({ label: "Started", value: null, keepsSteps: true });
+  await act(async () => renderer!.root.findAll((node) => node.props.accessibilityLabel === "15 minutes")[0].props.onPress());
+  expect(started().value).toBe("2026-11-04T09:45:00.000Z");
+  await act(async () => footer().props.onPress());
+  await act(async () => { await scope.account.drain(); });
+  expect(saves()[0].record).toMatchObject({ occurred_at: "2026-11-04T09:45:00.000Z", data: { duration_minutes: 15 } });
+});
+it("keeps a timed feed's pauses and end when only its start is corrected", async () => {
+  const actions = [{ id: "1", at: earlier, action: "start", side: "left" }, { id: "2", at: "2026-11-04T09:45:00.000Z", action: "pause" }, { id: "3", at: "2026-11-04T09:50:00.000Z", action: "resume" }, { id: "4", at: "2026-11-04T09:55:00.000Z", action: "finish" }];
+  setup({}, twins, [savedLog("feeding", { method: "breast", state: "finished", side: "left", end_at: "2026-11-04T09:55:00.000Z", duration_minutes: 10, actions } as never)]);
+  await open({ id: "log", kind: "feeding" });
+  await act(async () => all("DateField")[0].props.onChange("2026-11-04T09:35:00.000Z"));
+  await act(async () => footer().props.onPress());
+  await act(async () => { await scope.account.drain(); });
+  expect(saves()[0].record).toMatchObject({ occurred_at: "2026-11-04T09:35:00.000Z", data: { end_at: "2026-11-04T09:55:00.000Z", duration_minutes: 15 } });
+});

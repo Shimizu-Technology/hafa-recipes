@@ -468,7 +468,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     }
     return true;
   }
-  /** A new chat starts with an empty question box. Gives back what was in it, so it can be put back. */
+  /** A new chat starts with an empty question box. What was in it can be put back, only into this same chat while it's still empty. */
   function startNew() {
     if (!live.current.active || working.current) return;
     stash();
@@ -483,15 +483,15 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     if (current.current.requestId) firstSends.delete(current.current.requestId);
     update({ ...current.current, question: "", requestId: undefined });
     void save(current.current).catch(() => { if (operation.valid()) setError("Could not save this question draft. Try again."); });
-    return cleared.trim() ? cleared : undefined;
-  }
-  /** Undo after New chat: only into a chat still empty, never over words typed since. */
-  function putBack(question: string) {
-    if (!current.current.conversation && !current.current.messages.length && !current.current.question.trim()) setQuestion(question);
+    if (!cleared.trim()) return undefined;
+    // Another chat, baby, entry or account moves the sequence or the key on, and this one's Undo is over.
+    const still = ticket(false), blank = memoryKey(still.account, current.current),
+      valid = () => still.valid() && !working.current && memoryKey(live.current.b, current.current) === blank && !current.current.messages.length && !current.current.question.trim();
+    return { valid, putBack: () => { if (valid()) setQuestion(cleared); } };
   }
   return { ...session, history, showHistory, busy, error, send, turn,
     /** A starter: sent as soon as it's tapped. */
-    ask: (text: string) => { setQuestion(text); return send(); }, openHistory, load, review, startNew, putBack, selectScope, renameConversation, deleteConversation,
+    ask: (text: string) => { setQuestion(text); return send(); }, openHistory, load, review, startNew, selectScope, renameConversation, deleteConversation,
     /** The entry or day this screen was opened for, once resolved; null on a general Ask. */
     focusContext: focus.current?.context ?? null, onFocus: sameFocus(session.context, focus.current?.context), switchFocus,
     retryFocus: () => setAttempt((value) => value + 1), setQuestion,

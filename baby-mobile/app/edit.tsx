@@ -1656,10 +1656,12 @@ export default function Edit() {
   }
   // A saved log's time is what's most often put right, so it's the first thing on its form, in the same place whatever
   // else changes there: a finished breast feed's Started is the same field, with its length under Side as before.
-  const dateFirst = !!draft.existing && !spitUp && (isCare(draft.kind) || moreKinds.includes(draft.kind)),
+  const dateFirst = !!draft.existing && !spitUp && (isCare(draft.kind) || draft.kind === "kick_session" || moreKinds.includes(draft.kind)),
     timing = finishedBreast ? timingForEdit(draft) : undefined,
+    // "It just ended" works the start out from the length: that one shows here, and none until there's a length.
+    started = timing && (timing.start || feedInterval(timing, new Date(), undefined, undefined, draft.data).start || null),
     whenFields = <>
-      {dateFirst && timing && <DateField label="Started" value={timing.start || draft.occurred_at} disabled={busy} timeZone={b.state.bootstrap!.profile.timezone}
+      {dateFirst && timing && <DateField label="Started" value={started} initialValue={new Date().toISOString()} keepsSteps disabled={busy} timeZone={b.state.bootstrap!.profile.timezone}
         nudges={() => ({ latest: new Date() })}
         onChange={(iso) => { const start = onMinute(iso); setError(""); change({ feed_timing: { ...timing, start, endedNow: undefined }, occurred_at: start }); }} />}
       {!spitUp && draft.kind !== "collection" && draft.kind !== "milestone" && (!writing || showDetails) && !timesLocked && !finishedBreast && <DateField
@@ -1701,7 +1703,7 @@ export default function Edit() {
       footerBelow
       footer={<Button title={draft.existing ? "Save changes" : draft.kind === "collection" ? "Save category" : draft.kind === "source" ? "Save post" : "Save " + kindWord(draft.kind).toLowerCase()} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}
       // Said once there's a change to keep: a saved entry only opened has none.
-      subtitle={spitUp ? undefined : saved && (!draft.existing || hasEdits) ? "Draft saved privately on this device." : "Your draft stays here while you write."}
+      subtitle={spitUp ? undefined : saved && (!draft.existing || hasEdits || !!logFormProblem.current) ? "Draft saved privately on this device." : "Your draft stays here while you write."}
     >
       {/* For a question, a post or a category it's an optional detail, so it opens under the toggle that shows it. */}
       {dateFirst && whenFields}

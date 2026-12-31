@@ -162,23 +162,53 @@ it("keeps a new chat on the entry a focused screen opened for", async () => {
   expect(account.api.chat.mock.calls[1][0]).toMatchObject({ record_id: "entry", conversation_id: undefined });
 });
 
+type Cleared = ReturnType<typeof result.startNew>;
 it.each([["typed on an empty chat", false], ["whose answer never came", true]])("New chat clears a question %s, and Undo puts it back", async (_name, failed) => {
   const account = setup();
   await mount();
   await question("A long question");
   if (failed) { account.api.chat.mockRejectedValueOnce(Error("No connection")); await act(async () => { await result.send(); }); }
-  let cleared: string | undefined;
+  let cleared: Cleared;
   await act(async () => { cleared = result.startNew(); });
   await act(async () => { await vi.advanceTimersByTimeAsync(400); });
-  expect(cleared).toBe("A long question");
   expect([result.question, result.turn, result.error]).toEqual(["", null, ""]);
   expect(account.state.drafts[askDraftKey(general)]).toBeFalsy();
-  await act(async () => result.putBack(cleared!));
+  expect(cleared!.valid()).toBe(true);
+  await act(async () => cleared!.putBack());
   expect(result.question).toBe("A long question");
   // Never over words typed since.
   await question("Something newer");
-  await act(async () => result.putBack(cleared!));
+  expect(cleared!.valid()).toBe(false);
+  await act(async () => cleared!.putBack());
   expect(result.question).toBe("Something newer");
+  if (failed) {
+    // Sent again, it's a new question, not the old one's retry.
+    const [first] = account.api.chat.mock.calls[0];
+    await act(async () => { await result.send(); });
+    expect(account.api.chat.mock.calls[1][0].request_id).not.toBe(first.request_id);
+  }
+});
+
+it("New chat's Undo never puts an entry's question into another chat, or another baby's", async () => {
+  const account = setup();
+  await mount("entry");
+  await question("About this entry");
+  let cleared: Cleared;
+  await act(async () => { cleared = result.startNew(); });
+  await act(async () => result.switchFocus("all"));
+  expect(cleared!.valid()).toBe(false);
+  await act(async () => cleared!.putBack());
+  expect(result.question).toBe("");
+  await act(async () => renderer!.unmount());
+  account.state.drafts = {};
+  await mount();
+  await question("About the first baby");
+  await act(async () => { cleared = result.startNew(); });
+  account.state.selectedChild = "another-baby";
+  await render();
+  expect(cleared!.valid()).toBe(false);
+  await act(async () => cleared!.putBack());
+  expect(result.question).toBe("");
 });
 
 it("New chat leaves a question typed in an older chat where it was", async () => {
@@ -186,9 +216,9 @@ it("New chat leaves a question typed in an older chat where it was", async () =>
   await mount();
   await act(async () => result.load("history"));
   await question("A follow-up");
-  let cleared: string | undefined = "unset";
+  let cleared: Cleared;
   await act(async () => { cleared = result.startNew(); });
-  expect([cleared, result.question]).toEqual([undefined, ""]);
+  expect([cleared!, result.question]).toEqual([undefined, ""]);
   await act(async () => result.load("history"));
   expect(result.question).toBe("A follow-up");
 });
