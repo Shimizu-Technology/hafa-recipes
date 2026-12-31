@@ -113,6 +113,16 @@ describe("minute fixes on a log's time", () => {
     await act(async () => { view!.update(<DateField label="Day" dateOnly value="2026-12-08" onChange={vi.fn()} nudges={{}} />); });
     expect(nudge("5 minutes earlier")).toBeUndefined();
   });
+  it("keeps their place, off, while there's no time yet, only where asked to", async () => {
+    const onChange = vi.fn(), started = (keepsSteps: boolean) => <DateField label="Started" initialValue={at} onChange={onChange} nudges={{ latest: minutes(0) }} keepsSteps={keepsSteps} />;
+    await act(async () => { view = create(started(true)); });
+    const fixes = buttons().filter((n) => /min$/.test(n.props.title));
+    expect(fixes.map((n) => n.props.disabled)).toEqual([true, true, true, true]);
+    await act(async () => { fixes.forEach((n) => n.props.onPress()); });
+    expect(onChange).not.toHaveBeenCalled();
+    await act(async () => { view!.update(started(false)); });
+    expect(nudge("5 minutes earlier")).toBeUndefined();
+  });
 });
 
 describe("exact minute fixes", () => {

@@ -149,7 +149,7 @@ export const babyFeverDays = 84;
  * evaluated because it can be a sign of a problem".
  */
 export const stoolLine = "Blood in poop, or white, grey or unusually pale poop, needs your baby’s doctor. Call them rather than waiting for a pattern in the logs.";
-export const stoolSource = "AAP, stool colours";
+export const stoolSource = "AAP, stool colors";
 export const stoolUrl = "https://www.healthychildren.org/English/ages-stages/baby/Pages/The-Many-Colors-of-Poop.aspx";
 /** The line's own words, for a list row. The whole line and its source are on the entry. */
 export const stoolMark = "Needs your baby’s doctor";

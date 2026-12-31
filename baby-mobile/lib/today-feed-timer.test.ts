@@ -549,7 +549,7 @@ describe("who logged Today's last feed and diaper", () => {
     const glance = find("CareGlance", () => true)[0].props as { whoLogged: (row: BabyRecord) => string };
     expect(glance.whoLogged(feed)).toBe("Leon");
     expect(glance.whoLogged(shared("queued", "feeding", undefined, { method: "breast" }))).toBe("You");
-    expect(diaperRow().detail).toBe("1 pee · 0 poo\nLast by You");
+    expect(diaperRow().detail).toBe("1 pee · 0 poo\nYou logged the last one");
   });
   it("keeps the diaper row at two lines from the day's first change, and when the name swaps (UI-07)", async () => {
     born(true);
@@ -557,10 +557,10 @@ describe("who logged Today's last feed and diaper", () => {
     expect(diaperRow()).toMatchObject({ detail: "0 pee · 0 poo\nNo changes yet", detailLines: 2 });
     scope.care = [shared("first", "diaper", undefined, { type: "wet" })];
     await render();
-    expect(diaperRow()).toMatchObject({ detail: "1 pee · 0 poo\nLast by You", detailLines: 2 });
+    expect(diaperRow()).toMatchObject({ detail: "1 pee · 0 poo\nYou logged the last one", detailLines: 2 });
     scope.care = [shared("second", "diaper", "them", { type: "dirty" }), ...scope.care as BabyRecord[]];
     await render();
-    expect(diaperRow()).toMatchObject({ detail: "1 pee · 1 poo\nLast by Leon", detailLines: 2 });
+    expect(diaperRow()).toMatchObject({ detail: "1 pee · 1 poo\nLeon logged the last one", detailLines: 2 });
   });
   it("names nobody in her own space, and keeps the row to one line", async () => {
     born(false);
