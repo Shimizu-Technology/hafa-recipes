@@ -143,7 +143,7 @@ export default function Library() {
     {/* The sync line's room is kept, tight under search, so organizing's "syncing" never moves the card she tapped. */}
     <View style={{ gap: 4 }}>
       <HeaderSearch value={q} onChange={setQ} placeholder="Search Saved" />
-      <SyncStatus reserve />
+      <SyncStatus reserve snug={{ below: 18 }} />
     </View>
     <ChildFilter scroll />
     <FilterChips value={collection ? `topic:${collection}` : view} label="Saved" options={[

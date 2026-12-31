@@ -35,12 +35,12 @@ const born: readonly Stage[] = ["born"], expecting: readonly Stage[] = ["expecti
 export const trackers: readonly Tracker[] = [
   { id: "breast", label: "Breastfeed", icon: "care:mother-nurse", kind: "feeding", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Choose left, right or both. A tap saves it." },
   { id: "bottle", label: "Bottle", icon: "care:baby-bottle-outline", kind: "feeding", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Choose an amount and breast milk or formula. A tap saves it." },
-  { id: "diaper", label: "Diaper", icon: "care:human-baby-changing-table", kind: "diaper", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Choose pee, poo, both or dry. A tap saves it." },
+  { id: "diaper", label: "Diaper", icon: "care:diaper-outline", kind: "diaper", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Choose pee, poo, both or dry. A tap saves it." },
   { id: "sleep", label: "Sleep", icon: "moon-outline", kind: "sleep", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Starts a sleep" },
   { id: "spit_up", label: "Spit-up", icon: "water-outline", kind: "spit_up", defaultOn: born, offeredIn: born, about: "baby", opens: "panel" },
   { id: "kicks", label: "Kick counter", icon: "footsteps-outline", kind: "kick_session", defaultOn: expecting, offeredIn: both, about: "baby", opens: "/kicks", detail: "A tap for each movement, and your history" },
   { id: "contractions", label: "Contraction timer", icon: "pulse-outline", kind: "contraction", defaultOn: expecting, offeredIn: both, about: "baby", opens: "/contractions", detail: "Start, stop, and this session" },
-  { id: "pumping", label: "Pumping", icon: "water-outline", kind: "pumping", defaultOn: none, offeredIn: born, about: "baby", listed: "her", opens: "panel" },
+  { id: "pumping", label: "Pumping", icon: "care:cup-water", kind: "pumping", defaultOn: none, offeredIn: born, about: "baby", listed: "her", opens: "panel" },
   { id: "medicine", label: "Medicine", icon: "bandage-outline", kind: "medicine", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
   { id: "temperature", label: "Temperature", icon: "thermometer-outline", kind: "temperature", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
   // On from the birth, so the hospital's measurements and every checkup's land on one chart (#978). Off stays off.

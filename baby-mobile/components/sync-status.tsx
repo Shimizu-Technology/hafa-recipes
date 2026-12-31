@@ -8,11 +8,13 @@ const lineHeight = 44;
 /**
  * `reserve` keeps the quiet line's room while there's nothing to say, for a screen whose controls sit under it: the tap
  * that queues a change, and the sync that sends it, never move them.
+ * `snug` takes that much of the page's own space off above and below the line, which has air of its own, so its kept
+ * room isn't a blank band. What needs her keeps the page's full spacing.
  * `only` splits it in two for a screen whose quiet line goes under its controls: "alerts" is what needs her (sign-in,
  * a failed change, a notice, unfinished drafts), kept where she'll see it; "line" is the quiet line on its own.
  */
-export function SyncStatus({ reserve = false, only }: { reserve?: boolean; only?: "alerts" | "line" }) {
-  const b = useBaby(), c = useColors();
+export function SyncStatus({ reserve = false, snug, only }: { reserve?: boolean; snug?: { above?: number; below?: number }; only?: "alerts" | "line" }) {
+  const b = useBaby(), c = useColors(), slot = { minHeight: lineHeight, justifyContent: "center", marginTop: -(snug?.above ?? 0), marginBottom: -(snug?.below ?? 0) } as const;
   const alert = only === "line" ? null : syncAlert(b, c.muted);
   if (alert) return alert;
   // An alert is up, said elsewhere on the page: the line has nothing to add.
@@ -20,13 +22,13 @@ export function SyncStatus({ reserve = false, only }: { reserve?: boolean; only?
   const waiting = waitingToSend(b.state), offline = !b.online || b.unreachable;
   // The same words, unseen and unread, so the slot is the line's height at every text size.
   if (only === "alerts" || said || (!offline && !waiting.length)) return reserve && only !== "alerts" ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
-    style={{ minHeight: lineHeight, justifyContent: "center", opacity: 0 }}>
+    style={{ ...slot, opacity: 0 }}>
     <Copy kind="small" tone="muted" lines={1}>Saved on this phone · syncing</Copy>
   </View> : null;
   const message = offline ? waiting.length ? "Saved on this phone · offline" : "Offline · showing what’s on this phone"
     : b.syncing ? "Saved on this phone · syncing" : "Saved on this phone";
   return <PressTarget accessibilityRole="button" accessibilityLabel={`${message}. Review sync status`}
-    onPress={() => router.push("/sync")} style={{ minHeight: lineHeight, justifyContent: "center" }}>
+    onPress={() => router.push("/sync")} style={slot}>
     <Copy kind="small" tone="muted" lines={1}>{message}</Copy>
   </PressTarget>;
 }

@@ -148,3 +148,12 @@ it("gives SyncMark a 44×44 touch and accessibility frame without growing the da
   expect(button.props.style.minHeight).toBeGreaterThanOrEqual(44);
   expect(button.props.style.minWidth).toBeGreaterThanOrEqual(44);
 });
+it("keeps the line's room the same size with and without words, snug to what's around it (UI-07)", async () => {
+  await render();
+  await act(async () => view.update(<SyncStatus reserve snug={{ above: 18, below: 18 }} />));
+  const { opacity, ...kept } = view.root.findByType("View" as never).props.style;
+  expect([opacity, kept]).toEqual([0, { minHeight: 44, justifyContent: "center", marginTop: -18, marginBottom: -18 }]);
+  scope.account.online = false;
+  await act(async () => view.update(<SyncStatus reserve snug={{ above: 18, below: 18 }} />));
+  expect(view.root.findByType("PressTarget" as never).props.style).toEqual(kept);
+});

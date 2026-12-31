@@ -169,7 +169,7 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
       <DeleteQuestions />
       {/* The sync line's room is kept, tight over the views, so a log's "syncing" never moves the day below. */}
       <View style={{ gap: 4 }}>
-        <SyncStatus reserve />
+        <SyncStatus reserve snug={{ above: 16 }} />
         <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
       </View>
       {view === "month" ? <>

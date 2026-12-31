@@ -15,8 +15,8 @@ const label = new RegExp(`^\\*\\*(${RICH_ANSWER_LABELS.join("|")})\\*\\*: `);
 type RichLabel = typeof RICH_ANSWER_LABELS[number];
 /** The care-log glyphs (kindIcon in record-row) for each labelled line of a day summary. */
 const labelIcon: Record<RichLabel, IconName> = {
-  Feeds: "care:baby-bottle-outline", Diapers: "care:human-baby-changing-table", Sleep: "moon-outline", "Spit-up": "water-outline",
-  Pumping: "water-outline", Growth: "trending-up-outline", Latest: "time-outline", Next: "notifications-outline", Logged: "list-outline",
+  Feeds: "care:baby-bottle-outline", Diapers: "care:diaper-outline", Sleep: "moon-outline", "Spit-up": "water-outline",
+  Pumping: "care:cup-water", Growth: "trending-up-outline", Latest: "time-outline", Next: "notifications-outline", Logged: "list-outline",
 };
 /**
  * The day lines our API writes (feeds_line, diapers_line and spit_up_line in api/app/domains/baby/ask_layout.py): one
