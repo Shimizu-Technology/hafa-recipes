@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const host = vi.hoisted(() => (name: string) => (props: Record<string, unknown>) => React.createElement(name, props, props.children as React.ReactNode));
+vi.mock('@/components/EmptyState', () => ({ EmptyState: 'EmptyState' }));
 vi.mock('react-native', () => ({
   ActivityIndicator: host('ActivityIndicator'),
   Alert: { alert: mocks.alert },
@@ -91,6 +92,20 @@ describe('PantryScreen', () => {
       await act(async () => renderer.render(<PantryScreen />));
       const scroll = renderer.container.queryAll(node => node.type === 'ScrollView' && node.props.keyboardShouldPersistTaps === 'handled')[0];
       expect(flatStyle(scroll.props.contentContainerStyle).paddingTop).toBe(16);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('says what an empty pantry is for, and keeps "No matching items" for a search', async () => {
+    const renderer = createRoot();
+    const words = () => renderer.container.queryAll(node => node.type === 'EmptyState').map(node => node.props.title);
+    try {
+      await act(async () => renderer.render(<PantryScreen />));
+      expect(words()).toEqual(['Your pantry is empty']);
+      mocks.items = [{ id: 'rice-1', name: 'Rice', quantity: null, unit: null, location: null, date_kind: null, date_value: null, notes: null }];
+      await act(async () => renderer.render(<PantryScreen key="with-rice" />));
+      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel === 'Search pantry items')[0].props.onChangeText('milk'));
+      expect(words()).toEqual([]);
+      expect(renderer.container.queryAll(node => node.props.children === 'No matching items.').length).toBeGreaterThan(0);
     } finally { await act(async () => renderer.unmount()); }
   });
 

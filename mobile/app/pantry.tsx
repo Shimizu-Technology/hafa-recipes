@@ -13,6 +13,7 @@ import Ionicons from '@/components/Icon';
 import { formatIngredientAmount, spokenQuantity } from '@/lib/quantityPresentation';
 
 import { Text, useColors } from '@/components/Themed';
+import { EmptyState } from '@/components/EmptyState';
 import { fontSize, fontWeight, layout, radius, spacing } from '@/constants/Colors';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useCopyPersonalPantry, usePantrySnapshot, usePantryWrite } from '@/hooks/usePantry';
@@ -187,9 +188,10 @@ function PantryScreenContent() {
         </RNView>
         <TouchableOpacity accessibilityRole="button" onPress={() => openEditor()} style={styles.textButton}><Text style={{ color: colors.actionText, fontWeight: fontWeight.semibold }}>Add amount, place, or date instead</Text></TouchableOpacity>
       </RNView>
-      <RNView style={styles.listHeading}><Text style={[styles.sectionTitle, { color: colors.text }]}>On hand ({active.data?.items.length ?? 0})</Text></RNView>
+      {Boolean(active.data?.items.length) && <RNView style={styles.listHeading}><Text style={[styles.sectionTitle, { color: colors.text }]}>On hand ({active.data?.items.length})</Text></RNView>}
       {Boolean(active.data?.items.length) && <TextInput style={[styles.searchInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.backgroundElevated }]} value={search} onChangeText={setSearch} placeholder="Search pantry" placeholderTextColor={colors.textMuted} accessibilityLabel="Search pantry items" />}
-      {!items.length ? <RNView style={styles.empty}><Ionicons name="basket-outline" size={42} color={colors.textMuted} /><Text style={[styles.emptyText, { color: colors.textSecondary }]}>{search ? 'No matching items.' : 'Your pantry is empty. Add a few ingredients to get started.'}</Text></RNView> : <RNView style={[styles.list, sheet]}>{items.map((item, index) => {
+      {!active.data?.items.length ? <EmptyState drawing="pantry" tight title="Your pantry is empty" body="Add what you always have, like rice, soy sauce and vinegar." />
+        : !items.length ? <RNView style={styles.empty}><Text style={[styles.emptyText, { color: colors.textSecondary }]}>No matching items.</Text></RNView> : <RNView style={[styles.list, sheet]}>{items.map((item, index) => {
         const dateStatus = pantryDateStatus(item, today);
         const detail = [item.quantity !== null ? formatIngredientAmount(item.quantity, item.unit) : null, item.location, item.date_value ? `${item.date_kind === 'use_by' ? 'Use by' : 'Best before'} ${item.date_value}` : null].filter(Boolean).join(' · ');
         return <RNView key={item.id} style={[styles.item, { borderColor: colors.hairline }, index > 0 && styles.itemDivided]}>

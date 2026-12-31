@@ -3,9 +3,10 @@ import { createRoot } from 'test-renderer';
 import { expect, it, vi } from 'vitest';
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 const metrics = vi.hoisted(() => ({ width: 393, fontScale: 1 }));
+vi.mock('@/components/EmptyState', () => ({ EmptyState: 'EmptyState' }));
 vi.mock('react-native', () => ({ View: 'View', Pressable: 'Pressable', useWindowDimensions: () => metrics, StyleSheet: { create: (v: any) => v } }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Icon' }));
-vi.mock('@/components/Themed', async () => ({ TextScaleContext: (await import('react')).createContext(1), Text: 'Text', useColors: () => ({ text: '#000', surface2: '#eee' }) }));
+vi.mock('@/components/Themed', async () => ({ TextScaleContext: (await import('react')).createContext(1), Text: 'Text', Button: 'Button', useColors: () => ({ text: '#000', surface2: '#eee' }) }));
 vi.mock('@/components/RecipeThumbnail', () => ({ RecipeThumbnail: 'RecipeThumbnail' }));
 import { TextScaleContext } from '@/components/Themed';
 import { CollectionGrid } from './CollectionGrid';
@@ -26,11 +27,13 @@ it.each([1, 1.4])('keeps long collection names and creation/open actions distinc
 });
 
 it('says what a collection is for until there is one', async () => {
-  const root = createRoot();
-  const words = () => root.container.queryAll(n => n.type === 'Text').map(n => n.props.children);
+  const root = createRoot(); const create = vi.fn();
   try {
-    await act(async () => root.render(<CollectionGrid collections={[]} onOpen={vi.fn()} onCreate={vi.fn()} />));
-    expect(words()).toEqual(['New collection', 'Keep recipes together, like Sunday dinners or party food.']);
+    await act(async () => root.render(<CollectionGrid collections={[]} onOpen={vi.fn()} onCreate={create} />));
+    expect(root.container.queryAll(n => n.type === 'EmptyState')[0].props).toMatchObject({ drawing: 'collections', title: 'Keep family recipes together' });
+    expect(root.container.queryAll(n => n.type === 'Pressable')).toHaveLength(0);
+    await act(async () => root.container.queryAll(n => n.type === 'Button')[0].props.onPress());
+    expect(create).toHaveBeenCalledOnce();
   } finally { await act(async () => root.unmount()); }
 });
 
@@ -38,7 +41,7 @@ it.each([[1, 1.3, 132], [1.2, 1, 132], [1.2, 1.3, 280], [1.3, 1, 280]])('uses on
   Object.assign(metrics, { width: 320, fontScale: phone });
   const root = createRoot();
   try {
-    await act(async () => root.render(<TextScaleContext.Provider value={app}><CollectionGrid collections={[]} onOpen={vi.fn()} onCreate={vi.fn()} /></TextScaleContext.Provider>));
+    await act(async () => root.render(<TextScaleContext.Provider value={app}><CollectionGrid collections={[{ id: 'a', name: 'Fiesta', recipe_count: 0 } as any]} onOpen={vi.fn()} onCreate={vi.fn()} /></TextScaleContext.Provider>));
     const tile = root.container.queryAll(n => n.type === 'Pressable')[0];
     expect(tile.props.style({ pressed: false })[0].width).toBe(width);
   } finally { await act(async () => root.unmount()); Object.assign(metrics, { width: 393, fontScale: 1 }); }
