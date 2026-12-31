@@ -4,12 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { careFirst, pendingRecords, waitingForEarlier } from "./outbox";
 
-const scope = vi.hoisted(() => ({ account: null as any, os: "ios", native: true as boolean, toast: vi.fn(), alert: vi.fn(), push: vi.fn(), link: vi.fn(), tap: vi.fn() }));
+const scope = vi.hoisted(() => ({ account: null as any, os: "ios", native: true as boolean, reader: false, heard: undefined as undefined | ((on: boolean) => void), toast: vi.fn(), alert: vi.fn(), push: vi.fn(), link: vi.fn(), tap: vi.fn() }));
 vi.mock("react-native", () => ({
   Alert: { alert: (...args: unknown[]) => scope.alert(...args) },
   Platform: { get OS() { return scope.os; } }, Share: { share: vi.fn() }, View: "View", Text: "Text", ScrollView: "ScrollView",
   useWindowDimensions: () => ({ fontScale: 1, width: 390 }),
-  AccessibilityInfo: { isScreenReaderEnabled: () => Promise.resolve(false) },
+  AccessibilityInfo: { isScreenReaderEnabled: () => Promise.resolve(scope.reader),
+    addEventListener: (_: string, heard: (on: boolean) => void) => { scope.heard = heard; return { remove: () => { scope.heard = undefined; } }; } },
 }));
 vi.mock("expo", () => ({ requireOptionalNativeModule: (name: string) => scope.native && name === "ExpoRouterNativeLinkPreview" ? {} : null }));
 /**
@@ -97,7 +98,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("RN$Bridgeless", true);
-  scope.os = "ios"; scope.native = true;
+  scope.os = "ios"; scope.native = true; scope.reader = false;
   for (const fn of [scope.toast, scope.alert, scope.push, scope.link, scope.tap]) fn.mockReset();
   scope.toast.mockImplementation(() => () => undefined);
 });
@@ -134,7 +135,7 @@ describe("the iOS menu on a Tracker row", () => {
     setup([row("diaper")]);
     const target = (await show(scope.account.records[0])).findByType("PressTarget" as React.ElementType);
     expect(target.props).toMatchObject({ role: "button", accessibilityRole: "button" });
-    // VoiceOver gets the native menu from iOS, so the row adds none of its own there.
+    // With VoiceOver on, the row is a plain button instead (below).
     expect(target.props.accessibilityActions).toBeUndefined();
     await act(async () => { target.props.onPress({}); });
     expect(scope.link).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "diaper" } }, { push: true });
@@ -228,6 +229,24 @@ describe("the long press on Android and the web", () => {
     expect(scope.alert).toHaveBeenCalledWith("Delete this entry?", "You can undo this right after.", expect.any(Array));
     await act(async () => { target().props.onPress(); });
     expect(scope.push).toHaveBeenCalledExactlyOnceWith({ pathname: "/record/[id]", params: { id: "feed" } });
+  });
+  it("with VoiceOver on, is an ordinary button on iPhone too, with every choice as its action, and changes as it's turned on or off", async () => {
+    scope.reader = true;
+    setup([row("diaper")]);
+    const root = await show(scope.account.records[0]), target = () => root.findByType("PressTarget" as React.ElementType), native = () => root.findAll((node) => (node.type as unknown) === "LinkMenu").length > 0;
+    expect(native()).toBe(false);
+    expect(target().props).toMatchObject({ accessibilityRole: "button", accessibilityHint: "Opens this entry to change it" });
+    expect(target().props.accessibilityActions).toEqual([{ name: "edit", label: "Edit" }, { name: "add_photo", label: "Add a photo" }, { name: "delete", label: "Delete diaper" }]);
+    await act(async () => { target().props.onAccessibilityAction({ nativeEvent: { actionName: "edit" } }); });
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: "diaper", kind: "diaper" } });
+    await act(async () => { target().props.onPress(); });
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/record/[id]", params: { id: "diaper" } });
+    await act(async () => { scope.heard!(false); });
+    expect(native()).toBe(true);
+    await act(async () => { scope.heard!(true); });
+    expect(native()).toBe(false);
+    await act(async () => renderer!.unmount());
+    expect(scope.heard).toBeUndefined();
   });
   it("falls back the same way on an iOS build without the native menu, rather than drawing nothing", async () => {
     scope.native = false;
