@@ -686,8 +686,8 @@ function PlannerScreenContent() {
   const focused = useRef(false);
   useFocusEffect(useCallback(() => {
     focused.current = true;
-    reportScreenDock(showDock ? dockHeight.current : 0);
-    return () => { focused.current = false; reportScreenDock(0); };
+    reportScreenDock(focused, showDock ? dockHeight.current : 0);
+    return () => { focused.current = false; reportScreenDock(focused, 0); };
   }, [showDock]));
 
   // Auth check
@@ -922,7 +922,7 @@ function PlannerScreenContent() {
 
       {/* Always in reach, however long the week is. */}
       {showDock && <RNView style={[styles.dock, { backgroundColor: colors.groupedBackground, borderTopColor: colors.hairline }]}
-        testID="plan-dock" onLayout={event => { dockHeight.current = event.nativeEvent.layout.height; if (focused.current) reportScreenDock(dockHeight.current); }}>
+        testID="plan-dock" onLayout={event => { dockHeight.current = event.nativeEvent.layout.height; if (focused.current) reportScreenDock(focused, dockHeight.current); }}>
         <TouchableOpacity
           style={[styles.groceryButton, { backgroundColor: canShop ? colors.tint : colors.surface2 }]}
           onPress={handleAddToGrocery}
