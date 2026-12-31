@@ -95,7 +95,7 @@ describe('TabChrome', () => {
     }
   });
 
-  it('shows branded initials instead of Clerk\'s generated default avatar', async () => {
+  it('shows a person, not a letter, instead of Clerk\'s generated default avatar', async () => {
     mocks.isSignedIn = true;
     mocks.imageUrl = 'https://img.clerk.com/default-avatar';
     mocks.hasImage = false;
@@ -106,8 +106,9 @@ describe('TabChrome', () => {
       await act(async () => renderer.render(<AccountHeaderButton />));
       expect(renderer.container.queryAll((instance) => instance.type === 'Image')).toHaveLength(0);
       expect(renderer.container.queryAll(
-        (instance) => instance.type === 'Text' && instance.props.children === 'L',
+        (instance) => instance.type === 'Ionicons' && instance.props.name === 'person',
       )).toHaveLength(1);
+      expect(renderer.container.queryAll((instance) => instance.type === 'Text')).toHaveLength(0);
     } finally {
       await act(async () => renderer.unmount());
     }

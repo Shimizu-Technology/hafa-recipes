@@ -9,6 +9,8 @@ export type RecipeCardLabelInput = {
   sourceLabel?: string | null;
   author?: string | null;
   saved?: boolean;
+  /** With no connection: this recipe still opens. */
+  opensOffline?: boolean;
 };
 
 /**
@@ -24,6 +26,7 @@ export function recipeCardAccessibilityLabel({
   sourceLabel,
   author,
   saved,
+  opensOffline,
 }: RecipeCardLabelInput): string {
   const details = [
     title.trim() || 'Untitled recipe',
@@ -33,6 +36,7 @@ export function recipeCardAccessibilityLabel({
     sourceLabel,
     author ? `by ${author}` : null,
     saved ? 'Saved' : null,
+    opensOffline ? 'Opens offline' : null,
   ];
   return details
     .map((detail) => (typeof detail === 'string' ? detail.trim() : ''))

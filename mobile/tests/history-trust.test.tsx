@@ -1,3 +1,5 @@
+vi.mock('@/hooks/useLibraryOffline', () => ({ useLibraryOffline: () => library.offline }));
+vi.mock('@/components/chrome/Chips', () => ({ Chip: 'StatusChip' }));
 vi.mock('@/components/chrome/SegmentedControl', () => ({ SegmentedControl: 'SegmentedControl' }));
 vi.mock('@/components/chrome/SearchField', () => ({ SearchLauncher: 'SearchLauncher', SearchRow: 'SearchRow', SearchField: 'SearchField', FilterButton: 'FilterButton' }));
 vi.mock('@/components/LibraryStatus', () => ({ LibraryStatus: 'LibraryStatus' }));
@@ -64,6 +66,7 @@ vi.mock('@/components/Animated', () => ({
   useInitialListEntrance: () => () => false,
 }));
 const library = vi.hoisted(() => ({
+  offline: { ids: new Set<string>(), failed: false, disconnected: false },
   filters: {} as Record<string, unknown>,
   search: [] as RecipeListItem[],
   cached: [] as RecipeListItem[],
@@ -143,6 +146,7 @@ const colors = {
 } as any;
 
 beforeEach(() => {
+  library.offline = { ids: new Set(), failed: false, disconnected: false };
   library.filters = {}; library.search = []; library.cached = []; library.hasMoreSearch = false;
   library.hasMoreOwn = true; library.hasMoreSaved = true; library.own = [];
   library.fetchingOwn = false; library.fetchingSaved = false;
@@ -222,6 +226,42 @@ describe.each([
     } finally {
       await act(async () => renderer.unmount());
     }
+  });
+});
+
+describe('Library without a connection', () => {
+  const card = async (item: RecipeListItem) => {
+    const screen = createRoot({ textComponentTypes: ['Text'] });
+    const row = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => screen.render(React.createElement(HistoryScreen)));
+    const list = screen.container.queryAll(instance => instance.type === 'FlatList')[0];
+    await act(async () => row.render(list.props.renderItem({ item, index: 0 })));
+    return { label: row.container.queryAll(instance => instance.type === 'ScalePressable')[0].props.accessibilityLabel as string,
+      words: JSON.stringify(row.container.toJSON()),
+      menu: screen.container.queryAll(instance => instance.type === 'button').map(instance => instance.props.accessibilityLabel) };
+  };
+  it('marks the recipes that still open, and only while it matters', async () => {
+    const kept = { ...recipe('ready'), id: 'kept', total_time: '35 min' };
+    const other = { ...recipe('ready'), id: 'other', total_time: '35 min' };
+    library.cached = [kept, other];
+    library.offline = { ids: new Set(['kept']), failed: false, disconnected: false };
+    const online = await card(kept);
+    expect(online.words).toContain('35 min');
+    // Where it came from is spoken and on the recipe page, not under every card.
+    expect(online.words).not.toContain('Website"');
+    expect(online.label).not.toContain('Opens offline');
+    expect(online.menu).toContain('Offline recipes · 1');
+
+    library.offline.disconnected = true;
+    expect((await card(kept)).words).toContain('Opens offline');
+    expect((await card(kept)).label).toMatch(/Opens offline$/);
+    expect((await card(other)).words).not.toContain('Opens offline');
+  });
+  it('offers to look for recipes to check while pages are still on the server', async () => {
+    library.cached = [recipe('ready')];
+    expect((await card(library.cached[0])).menu).toContain('Find recipes that need a check');
+    library.hasMoreOwn = false; library.hasMoreSaved = false;
+    expect((await card(library.cached[0])).menu).not.toContain('Find recipes that need a check');
   });
 });
 
