@@ -75,6 +75,13 @@ IRREGULAR = {
     "loaves": "loaf",
 }
 
+# Bought by the piece, so two of them are "2 onions". Anything else keeps the word the recipe uses.
+BY_THE_PIECE = set(
+    "apple avocado banana beet breast carrot chile chili cucumber drumstick egg eggplant jalapeno leek lemon lime mango "
+    "mushroom onion orange papaya parsnip peach pear pepper pineapple plum potato pumpkin radish scallion shallot tomato "
+    "tortilla thigh turnip".split()
+)
+
 
 def _plain(text):
     decomposed = unicodedata.normalize("NFD", str(text or "").casefold())
@@ -113,6 +120,18 @@ def shopping_name(name):
 def _is_water(name):
     words = set(_words(name))
     return "water" in words and words <= WATER
+
+
+def _plural(name):
+    """ "onion, diced" is "onions, diced"; "rice" stays "rice"."""
+    head = re.match(r"[^,;(]*", name).group().rstrip()
+    word = re.search(r"\w+$", head)
+    if not word or _plain(word.group()) not in BY_THE_PIECE:
+        return name
+    ending = (
+        "es" if _plain(word.group()) in ("mango", "peach", "potato", "radish", "tomato") else "s"
+    )
+    return f"{head}{ending}{name[len(head) :]}"
 
 
 def shopping_key(name):
@@ -177,6 +196,13 @@ def shopping_lines(items):
         else:
             line["quantity"] = format_plan_quantity(total)
     for line in lines.values():
+        if (
+            len(line["items"]) > 1
+            and not line["unit"]
+            and line["quantity"]
+            and parse_plan_quantity(line["quantity"]) > 1
+        ):
+            line["name"] = _plural(line["name"])
         for source in line["sources"]:
             source["meals"] = len(source["meals"])
     return list(lines.values())
