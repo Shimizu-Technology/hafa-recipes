@@ -511,8 +511,9 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
 
   // Their own library has loaded and holds nothing, so there is nothing to search either.
   const nothingYet = Boolean(isSignedIn) && !filteredEmpty && !hasPrimaryLoadError && recipesLoaded && savedLoaded && !recipes?.length && !savedRecipes?.length;
-  // Still nothing to show and no answer either, as with no connection: that isn't an empty library.
-  const couldntLoad = hasPrimaryLoadError || (!filteredEmpty && !nothingYet);
+  // No answer yet, as while the account is still being checked: the recipes are on their way, unless there is no connection.
+  const waiting = Boolean(isSignedIn) && !filteredEmpty && !hasPrimaryLoadError && !(recipesLoaded && savedLoaded);
+  const couldntLoad = hasPrimaryLoadError || (waiting && disconnected);
 
   const ListEmpty = () => !isSignedIn ? null : seekingNeedsCheck ? (
     <RNView style={styles.emptyContainer}>
@@ -636,7 +637,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
           {(collections.data || !collections.isLoading && !collections.isError) && <CollectionGrid collections={collections.data ?? []}
             onOpen={collection => router.push(`/collection/${collection.id}`)} onCreate={() => setShowCreateCollection(true)} />}
         </ScrollView>
-      ) : isLoading && !displayRecipes?.length ? (
+      ) : (isLoading || (waiting && !disconnected)) && !displayRecipes?.length ? (
         // A scroll view, so iOS insets the skeleton below the large-title bar instead of behind it.
         <ScrollView testID="library-loading" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingTop: layout.underHeader }}>
           <SkeletonRecipeList count={isGrid ? 6 : 4} layout={isGrid ? 'grid' : 'list'} />

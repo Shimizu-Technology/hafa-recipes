@@ -640,13 +640,21 @@ describe('Library browse controls', () => {
     } finally { await loaded.end(); }
 
     // No connection and nothing kept: the recipes exist, so don't say there are none.
-    library.loaded = false;
+    library.loaded = false; library.offline.disconnected = true;
     const waiting = await show();
     try {
       expect(waiting.searchRows).toBe(1);
       expect(waiting.empty.container.queryAll(n => n.type === 'EmptyState')).toHaveLength(0);
       expect(waiting.empty.container.queryAll(n => n.props.children === 'Couldn’t load your recipes')).toHaveLength(1);
-    } finally { await waiting.end(); library.loaded = true; }
+    } finally { await waiting.end(); library.offline.disconnected = false; }
+
+    // Connected, and the account still being checked: they are on their way, so nothing has failed.
+    const checking = createRoot();
+    try {
+      await act(async () => checking.render(<HistoryScreen />));
+      expect(checking.container.queryAll(n => n.type === 'SkeletonRecipeList')).toHaveLength(1);
+      expect(checking.container.queryAll(n => n.type === 'FlatList')).toHaveLength(0);
+    } finally { await act(async () => checking.unmount()); library.loaded = true; }
 
     library.signedIn = false;
     const guest = await show();

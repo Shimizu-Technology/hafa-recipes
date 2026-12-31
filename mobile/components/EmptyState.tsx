@@ -37,7 +37,8 @@ export function EmptyState({ drawing, tight, title, body, children }: {
   const colors = useColors();
   const scheme = useColorScheme() ?? 'light';
   const { height, fontScale } = useWindowDimensions();
-  const size = drawing ? drawingHeight(height, fontScale * useContext(TextScaleContext), tight) : 0;
+  const textScale = fontScale * useContext(TextScaleContext);
+  const size = drawing ? drawingHeight(height, textScale, tight) : 0;
   return <View style={styles.root}>
     {drawing && size > 0 && <Image source={drawings[drawing][scheme]} style={{ width: size * 1.2, height: size, marginBottom: spacing.md }}
       accessible={false} accessibilityElementsHidden importantForAccessibility="no" />}
