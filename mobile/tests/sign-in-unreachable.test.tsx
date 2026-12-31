@@ -86,7 +86,7 @@ vi.mock('react-native-reanimated', () => ({}));
 vi.mock('expo-share-intent', () => ({ ShareIntentProvider: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('@/components/TabChrome', () => ({ AccountHeaderButton: () => null }));
 vi.mock('@/components/ImportCloseButton', () => ({ ImportCloseButton: () => null }));
-vi.mock('@/components/chrome/HeaderButton', () => ({ headerRightOptions: () => ({}) }));
+vi.mock('@/components/chrome/HeaderButton', () => ({ headerLeftOptions: () => ({}), headerRightOptions: () => ({}) }));
 vi.mock('@/components/useColorScheme', () => ({ useColorScheme: () => 'light' }));
 vi.mock('@/contexts/ThemeContext', () => ({ ThemeProvider: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('@/contexts/TimerContext', () => ({ TimerProvider: ({ children }: { children: React.ReactNode }) => children }));

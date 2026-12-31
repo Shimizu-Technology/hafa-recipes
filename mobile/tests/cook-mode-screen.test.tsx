@@ -463,7 +463,7 @@ describe('CookModeScreen', () => {
       await act(async () => r.root.findByType('SegmentedControl' as any).props.onChange('ingredients'));
       await act(async () => timerContext.setTimer({ recipeId: 'recipe-2', recipeTitle: 'Kelaguen', stepIndex: 1, stepText: 'Rest', sound: 'default',
         remaining: 30, total: 30, isPaused: false, endTime: Date.now() + 30_000, scaleFactor: 2, servings: 8 }));
-      await act(async () => buttonByLabel(r, 'Kelaguen timer, 0:30 left').props.onPress());
+      await act(async () => buttonByLabel(r, 'Step 2, Kelaguen timer, 0:30 left').props.onPress());
       expect(mocks.replace).toHaveBeenCalledWith({ pathname: '/cook-mode/[id]', params: { id: 'recipe-2', scaleFactor: '2', servings: '8' } });
       // Expo Router reuses the screen; it must not carry over the Ingredients view or the old step.
       mocks.params = { id: 'recipe-2' };

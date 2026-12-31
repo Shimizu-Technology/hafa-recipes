@@ -24,9 +24,10 @@ import Animated, {
   FadeIn,
 } from 'react-native-reanimated';
 
-import { Text, useColors } from '@/components/Themed';
+import { PINNED_TEXT_SCALE, Text, useColors } from '@/components/Themed';
 import { formatTime, timerAccessibilityLabel, useCookTimerSummary } from '@/components/CookTimerAccessory';
 import { useCookTimerRunning } from '@/contexts/TimerContext';
+import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import {
   DOCKED_TIMER_HEIGHT,
@@ -47,16 +48,18 @@ export function FloatingTimerOverlay() {
   const running = useCookTimerRunning();
   const placement = cookTimerPlacement({ running: running && summary !== null, inTabs });
 
-  // Animation for pulsing when timer is about to complete
+  // The clock icon pulses when the timer is about to end. Only the icon: a fading pill lets the page show
+  // through and its text can't be read.
   const pulseOpacity = useSharedValue(1);
   const isUrgent = summary?.isUrgent ?? false;
+  const reduceMotion = useReduceMotion();
 
   // Pulse animation when urgent - MUST be before any returns
   React.useEffect(() => {
-    if (isUrgent) {
+    if (isUrgent && !reduceMotion) {
       pulseOpacity.value = withRepeat(
         withSequence(
-          withSpring(0.7, { damping: 15, stiffness: 150 }),
+          withSpring(0.35, { damping: 15, stiffness: 150 }),
           withSpring(1, { damping: 15, stiffness: 150 })
         ),
         -1,
@@ -65,7 +68,7 @@ export function FloatingTimerOverlay() {
     } else {
       pulseOpacity.value = withSpring(1);
     }
-  }, [isUrgent, pulseOpacity]);
+  }, [isUrgent, pulseOpacity, reduceMotion]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: pulseOpacity.value,
@@ -95,51 +98,51 @@ export function FloatingTimerOverlay() {
         position,
       ]}
     >
-      <Animated.View style={animatedStyle}>
-        <TouchableOpacity
-          style={[
-            styles.banner,
-            {
-              backgroundColor: isUrgent ? colors.error : colors.tint,
-            },
-          ]}
-          onPress={resume}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel={timerAccessibilityLabel(summary)}
-          accessibilityHint="Returns to cook mode"
-        >
+      <TouchableOpacity
+        style={[
+          styles.banner,
+          {
+            backgroundColor: isUrgent ? colors.error : colors.tint,
+          },
+        ]}
+        onPress={resume}
+        activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityLabel={timerAccessibilityLabel(summary)}
+        accessibilityHint="Returns to cook mode"
+      >
+        <Animated.View style={animatedStyle}>
           <Ionicons
             name={primaryTimer.isPaused ? 'pause-circle' : 'timer-outline'}
             size={18}
             color={foreground}
           />
+        </Animated.View>
 
-          <Text style={[styles.timerText, { color: foreground }]}>
-            {formatTime(primaryTimer.remaining)}
-          </Text>
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.timerText, { color: foreground }]}>
+          {formatTime(primaryTimer.remaining)}
+        </Text>
 
-          {primaryTimer.isPaused && (
-            <Text style={[styles.statusText, { color: foreground }]}>paused</Text>
-          )}
+        {primaryTimer.isPaused && (
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]}>paused</Text>
+        )}
 
-          {otherTimersCount > 0 && (
-            <Text style={[styles.statusText, { color: foreground }]}>+{otherTimersCount}</Text>
-          )}
+        {otherTimersCount > 0 && (
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]}>+{otherTimersCount}</Text>
+        )}
 
-          <RNView style={[styles.separator, { backgroundColor: foreground, opacity: 0.3 }]} />
+        <RNView style={[styles.separator, { backgroundColor: foreground, opacity: 0.3 }]} />
 
-          <Text style={[styles.recipeTitle, { color: foreground }]} numberOfLines={1}>
-            {recipeTitle}
-          </Text>
+        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.recipeTitle, { color: foreground }]} numberOfLines={1}>
+          {recipeTitle}
+        </Text>
 
-          <Ionicons
-            name="chevron-forward"
-            size={16}
-            color={foreground}
-          />
-        </TouchableOpacity>
-      </Animated.View>
+        <Ionicons
+          name="chevron-forward"
+          size={16}
+          color={foreground}
+        />
+      </TouchableOpacity>
     </Animated.View>
   );
 }
