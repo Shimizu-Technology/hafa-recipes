@@ -18,6 +18,7 @@ import {
 import Ionicons from '@/components/Icon';
 
 import Colors, { spacing, radius, fontSize, fontFamily, shadows, typography, lineHeightForSize, resolveFont, type ColorToken } from '@/constants/Colors';
+import { largestScale, limitFromBase } from '@/lib/largeText';
 import { useColorScheme } from './useColorScheme';
 import { ScalePressable } from './Animated';
 
@@ -28,7 +29,10 @@ type ThemeProps = {
   darkColor?: string;
 };
 
-export type TextProps = ThemeProps & DefaultText['props'];
+export type TextProps = ThemeProps & DefaultText['props'] & {
+  /** The width a heading has: it stops growing where its longest word would break. */
+  fitWidth?: number;
+};
 export type ViewProps = ThemeProps & DefaultView['props'];
 
 // Hook to get theme colors
@@ -68,6 +72,8 @@ export function Text(props: TextProps) {
     style,
     lightColor,
     darkColor,
+    fitWidth,
+    maxFontSizeMultiplier,
     ...otherProps
   } = props;
   const color = useThemeColor({ light: lightColor, dark: darkColor }, 'text');
@@ -86,9 +92,12 @@ export function Text(props: TextProps) {
   const defaults = inherited
     ? { fontSize: size, lineHeight: leading, ...((lightColor || darkColor) ? { color } : {}) }
     : { color, fontFamily: fontFamily.regular, ...typography.body, fontSize: size, lineHeight: leading };
+  // Nested spans follow the text around them.
+  const limit = maxFontSizeMultiplier !== undefined ? limitFromBase(maxFontSizeMultiplier, scale) : inherited ? undefined
+    : largestScale(resolved?.fontSize ?? typography.body.fontSize, scale, fitWidth && typeof props.children === 'string' ? { text: props.children, width: fitWidth } : undefined);
   return (
     <TextMetricsContext.Provider value={{ fontSize: size, lineHeight: leading }}>
-      <MeasuredText style={[defaults, style, { fontSize: size, lineHeight: leading }, face]} {...otherProps} />
+      <MeasuredText maxFontSizeMultiplier={limit} style={[defaults, style, { fontSize: size, lineHeight: leading }, face]} {...otherProps} />
     </TextMetricsContext.Provider>
   );
 }
