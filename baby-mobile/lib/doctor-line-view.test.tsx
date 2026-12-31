@@ -1,0 +1,72 @@
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { BabyRecord } from "./models";
+
+const m = vi.hoisted(() => ({ rows: [] as unknown[], reads: [] as unknown[], push: vi.fn(), doctor: { name: "Dr. Cruz", phone: "671-555-0101" } as object | undefined }));
+vi.mock("react-native", () => ({ View: "View", Linking: { openURL: vi.fn() }, useWindowDimensions: () => ({ fontScale: 1 }) }));
+vi.mock("expo-router", () => ({ router: { push: m.push } }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ units: undefined, state: { bootstrap: { profile: { timezone: "Pacific/Guam" }, children: [{ id: "juniper", name: "Juniper", revision: 1, birth_date: "2026-10-01", details: { doctor: m.doctor } }] } } }) }));
+vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => { m.reads.push(options); return { all: m.rows }; } }));
+vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
+vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Icon: "Icon", PressTarget: "PressTarget", useColors: () => ({}), useToast: () => vi.fn() }));
+import { EntryDoctorLine } from "../components/doctor-line";
+import { TodayDoctorLines, useDoctorLines } from "../components/today-doctor-lines";
+import { babyFeverCallLine, babyFeverCallUrl, stoolLine, stoolUrl } from "./medical-wording";
+
+const row = (id: string, kind: string, data: object) => ({ id, kind, data, child_id: "juniper", occurred_at: "2026-11-10T01:00:00Z", title: "", body: "" }) as unknown as BabyRecord;
+const white = row("d", "diaper", { type: "dirty", color: "white" }), hot = row("t", "temperature", { value: 101, unit: "f" });
+let renderer: ReactTestRenderer;
+const all = (type: string) => renderer.root.findAll((node) => String(node.type) === type);
+const words = () => all("Copy").map((node) => [node.props.children].flat().join("")), sources = () => all("MedicalSource").map((node) => node.props.url), buttons = () => all("Button").map((node) => node.props.title);
+const draw = (one: React.ReactElement) => act(async () => { renderer = create(one); });
+let arrivals = 0;
+function Page() {
+  const doctor = useDoctorLines("2026-11-10", false);
+  arrivals = doctor.arrivals;
+  return <TodayDoctorLines entries={doctor.entries} now={new Date("2026-11-10T03:00:00Z")} />;
+}
+const today = () => draw(<Page />);
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.reads = []; m.push.mockClear(); });
+afterEach(async () => { await act(async () => renderer.unmount()); vi.unstubAllGlobals(); });
+
+it("shows an entry's line on its own page with the source and the baby's doctor, and nothing on any other", async () => {
+  await draw(<EntryDoctorLine record={white} />);
+  expect(words()).toContain(stoolLine);
+  expect(sources()).toEqual([stoolUrl]);
+  expect(buttons()).toEqual(["Call Dr. Cruz\n671-555-0101"]);
+  await act(async () => renderer.update(<EntryDoctorLine record={{ ...white, child_id: null }} />));
+  expect(buttons()).toEqual(["Open Help"]);
+  await act(async () => renderer.update(<EntryDoctorLine record={hot} />));
+  expect(words()).toContain(babyFeverCallLine);
+  await act(async () => renderer.update(<EntryDoctorLine record={row("d", "diaper", { type: "dirty", color: "green" })} />));
+  expect(renderer.toJSON()).toBeNull();
+});
+it("leads Today with each line, its source and the entry it's about, with the doctor's number once", async () => {
+  m.rows = [white, hot];
+  await today();
+  expect(m.reads[0]).toEqual({ kinds: ["temperature", "diaper"], child: null, occurred_from: "2026-11-08T14:00:00.000Z", skip: false, pages: 3, limit: 300 });
+  expect(words()).toEqual(expect.arrayContaining([babyFeverCallLine, stoolLine]));
+  expect(sources()).toEqual([babyFeverCallUrl, stoolUrl]);
+  expect(buttons()).toEqual(["Call Dr. Cruz\n671-555-0101"]);
+  const links = all("PressTarget");
+  expect(links.map((node) => node.props.accessibilityLabel)).toEqual([expect.stringMatching(/^Temperature · 101 °F, /), expect.stringMatching(/^Diaper · Poo · White, /)]);
+  await act(async () => links[1].props.onPress());
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "d" } });
+});
+it("takes no room on Today with nothing to say", async () => {
+  m.rows = [row("d", "diaper", { type: "dirty", color: "yellow" })];
+  await today();
+  expect(renderer.toJSON()).toBeNull();
+});
+it("counts one the other parent just logged as new, and one corrected away as not", async () => {
+  m.rows = [];
+  await today();
+  expect(arrivals).toBe(0);
+  m.rows = [white];
+  await act(async () => renderer.update(<Page />));
+  expect(arrivals).toBe(1);
+  m.rows = [];
+  await act(async () => renderer.update(<Page />));
+  expect([arrivals, renderer.toJSON()]).toEqual([1, null]);
+});

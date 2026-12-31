@@ -1,5 +1,7 @@
 import { SpitUpFeedHistory, SpitUpFields, SpitUpGuidance, SpitUpHistoryError, type SpitUpHistory, type SpitUpRead } from "../components/spit-up";
 import { spitUpCallLine, spitUpCallTitle } from "../lib/medical-wording";
+import { stoolCall } from "../lib/doctor-line";
+import { StoolLine } from "../components/doctor-line";
 import { savedInEditor } from "../lib/ask-changes";
 import { feedsBeforeSpitUp, spitUpCall, spitUpFlags, validSpitUpTime } from "../lib/spit-up";
 import { FeedTiming } from "../components/feed-timing";
@@ -1790,6 +1792,7 @@ export default function Edit() {
             .map(([value, label]) => ({ value, label }))]}
           onChange={(color) => data({ color: (color || null) as RecordData["color"] })}
         />
+        {stoolCall(draft.data) && <StoolLine />}
         <Copy kind="small">Texture</Copy>
         <Chips
           value={draft.data.texture ?? ""}

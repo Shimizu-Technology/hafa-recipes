@@ -1,7 +1,7 @@
 import { HealthNote } from "../components/health-note";
 import { Linking, View } from "react-native";
 import { router } from "expo-router";
-import { cdcUrgentClosing, cdcUrgentOpening, cdcUrgentSigns, cdcWarningSignsSource, cdcWarningSignsUrl, helpLines, babyFeverLine, babyFeverUrl, babyIllnessUrl, babyBreathingUrl, babyEmergencySigns, newbornErSigns, feedingWarningSigns, babyTemperatureNote, cdcReuseNote } from "@/lib/medical-wording";
+import { cdcUrgentClosing, cdcUrgentOpening, cdcUrgentSigns, cdcWarningSignsSource, cdcWarningSignsUrl, helpLines, stoolLine, stoolSource, stoolUrl, babyFeverLine, babyFeverUrl, babyIllnessUrl, babyBreathingUrl, babyEmergencySigns, newbornErSigns, feedingWarningSigns, babyTemperatureNote, cdcReuseNote } from "@/lib/medical-wording";
 import { useBabyIfSignedIn } from "@/lib/context";
 import { callLines, nextContactPrompt, peopleEditable } from "../lib/contacts";
 import { profileToday } from "@/lib/timing";
@@ -76,8 +76,8 @@ export default function Help() {
       <Copy>{babyTemperatureNote}</Copy>
       <MedicalSource source="AAP, fever and your baby" url={babyFeverUrl} />
       <MedicalSource source="AAP, fever in a young baby" url={babyIllnessUrl} />
-      <Copy>Blood in poop, or white, grey or unusually pale poop, needs your baby’s doctor. Call them rather than waiting for a pattern in the logs.</Copy>
-      <MedicalSource source="AAP, stool colours" url="https://www.healthychildren.org/English/ages-stages/baby/Pages/The-Many-Colors-of-Poop.aspx" />
+      <Copy>{stoolLine}</Copy>
+      <MedicalSource source={stoolSource} url={stoolUrl} />
       <Copy kind="label">Feeding and diaper warning signs</Copy>
       <Copy>CDC lists these concerns for newborn breastfeeding. Speak to your baby’s doctor right away if you are worried. These are warning signs, not a feeding schedule or a verdict from your logs.</Copy>
       {feedingWarningSigns.map((sign) => <Copy key={sign}>{`• ${sign}`}</Copy>)}

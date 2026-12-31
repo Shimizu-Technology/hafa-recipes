@@ -5,6 +5,7 @@ import { messageFor, type BabyRecord } from "@/lib/models";
 import { photoCount, waitingFiles } from "../lib/concerns";
 import { endSleepWithUndo, smallSpitUp } from "../lib/quick-undo";
 import { spitUpRoute } from "../lib/trackers";
+import { doctorMark } from "../lib/doctor-line";
 import { rowActions, type RowActionId } from "../lib/row-actions";
 import { tap, useToast } from "./ui";
 import { useDeleteEntry } from "./delete-entry";
@@ -52,9 +53,9 @@ export function useRowMenu(record: BabyRecord, rows: readonly BabyRecord[], now:
 }
 
 /** A Tracker Day row with its long-press menu. */
-export function TrackerLogRow(props: Omit<Parameters<typeof TimelineRow>[0], "wrap"> & { rows: readonly BabyRecord[] }) {
-  const actions = useRowMenu(props.record, props.rows, props.now);
-  return <TimelineRow {...props} wrap={(row, href, title) => <ItemContextMenu href={href} title={title} actions={actions}>{row}</ItemContextMenu>} />;
+export function TrackerLogRow(props: Omit<Parameters<typeof TimelineRow>[0], "wrap" | "mark"> & { rows: readonly BabyRecord[] }) {
+  const b = useBaby(), actions = useRowMenu(props.record, props.rows, props.now);
+  return <TimelineRow {...props} mark={doctorMark(props.record, b.state.bootstrap)} wrap={(row, href, title) => <ItemContextMenu href={href} title={title} actions={actions}>{row}</ItemContextMenu>} />;
 }
 
 /** A list's log row (Care logs, Stats' details, Search) with the same long-press menu. Anything with none taps as before. */

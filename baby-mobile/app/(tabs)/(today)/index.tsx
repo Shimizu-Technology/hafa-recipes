@@ -44,6 +44,7 @@ import { careLogs, journalHome } from "../../../lib/use-open-journal";
 import { useTodayPhotoStrip } from "../../../components/today-photos";
 import { birthDayDetail, birthDayDue, birthSteps } from "../../../lib/birth-day";
 import { olderCareChild } from "../../../lib/child-home";
+import { TodayDoctorLines, useDoctorLines } from "../../../components/today-doctor-lines";
 import { OlderChildPlaces } from "../../../components/older-child-places";
 import { activeTimeoutAt } from "../../../lib/active-timers";
 
@@ -83,7 +84,9 @@ export default function Today() {
     todayWindow = dayRange(todayKey, timezone),
     spitUpCare = useTodayCare({ kinds: ["spit_up"], child: child?.id ?? null, skip: !showCare,
       occurred_from: todayWindow.from, occurred_to: todayWindow.to }),
-    careError = latestCare.error || medicineCare.error || (showCare && spitUpCare.error),
+    // Whichever baby it's about, or none, so a page with nothing logged of its own shows it too.
+    doctor = useDoctorLines(todayKey, expecting),
+    careError = latestCare.error || medicineCare.error || (showCare && spitUpCare.error) || doctor.care.error,
     summary = useCareSummary(child?.id ?? null, todayKey, todayKey, { poll: true });
   const sleepEntry = glance.openSleep ?? glance.lastSleep,
     sleepTitle = glance.openSleeps.length > 1 ? `${glance.openSleeps.length} sleeps running` : glance.openSleep ? "Sleeping now" : glance.lastSleep ? "Awake" : "Sleep",
@@ -213,10 +216,16 @@ export default function Today() {
   const nextOnCalendar = <NextEvent childId={child?.id ?? null} today={todayKey} now={now} quiet={showCare}
     visitChild={older ? child ?? undefined : undefined} refreshKey={calendarRefresh} />;
   // In large text the dock fills the bottom half of a small phone, so a running sleep or what just saved leads the page.
+  // A diaper or reading that needs the doctor leads the page too, for both parents: there it never moves what she's
+  // reading or tapping, and says so if she's further down. With the log on the page itself, it goes right under the log.
+  const doctorCard = doctor.entries.length > 0 && <TodayDoctorLines entries={doctor.entries} now={now} />;
+  // One wrapper whether or not there's a card, so one coming or going never redraws what just saved from scratch: her
+  // half-typed note, an open time picker and Undo stay as they are.
+  const leading = (status: ReactNode) => (status || doctorCard) && <View style={{ gap: 12 }}>{status}{doctorCard}</View>;
   const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode, arrivals?: number) => (
     <Screen title={titleText} subtitle={child && showCare ? ageLine(child, today) : undefined} numericSubtitle={showCare}
       onRefresh={older ? () => setCalendarRefresh((key) => key + 1) : undefined}
-      footer={footer} lead={quickStatus} leadKey={arrivals}>
+      footer={footer} lead={footer ? leading(quickStatus) : quickStatus} leadKey={footer ? (arrivals ?? 0) + doctor.arrivals : arrivals}>
       <Stack.Screen options={{ title: titleText }} />
       <View style={{ gap: 4 }}>
         {dateLine}
@@ -237,13 +246,14 @@ export default function Today() {
         <Icon name="chevron-forward" size={16} color={c.muted} />
       </PressTarget>}
       {quickContent}
+      {!footer && doctorCard}
       {/* Under the tiles, from bundled lines and this phone's records, so it's drawn with the page and moves nothing later. */}
       {stage === "baby" && child && <AgeCard child={child} today={today} now={now} />}
       {/* Drawn with the page, under the tiles, so the cards that arrive later go below it. Hiding it only takes it away. */}
       {!older && !!child && parentHere && stage === "baby" && <BirthWelcome child={child} today={today} family={familySpaces(b.state.bootstrap).some((space) => space.id === child.space_id)} />}
       {/* Cards that arrive after the page has drawn go under the glance and the tiles, so one showing up never moves them. */}
       {child && showCare && <WhileYouSlept childId={child.id} rows={[...latestCare.all, ...medicineCare.all]} answers={[latestCare.answer, medicineCare.answer]} now={now}
-        refresh={() => Promise.all([latestCare.refresh({ quiet: true }), medicineCare.refresh({ quiet: true })])} />}
+        refresh={() => Promise.all([latestCare.refresh({ quiet: true }), medicineCare.refresh({ quiet: true }), doctor.care.refresh({ quiet: true })])} />}
       <NotifyPrompt />
       <WaitingShares />
       {child && showCare && <MedicineToday child={child} rows={medicineCare.all} now={now} />}
@@ -277,8 +287,8 @@ export default function Today() {
       {older && nextOnCalendar}
       {!!child && !!careError && <View style={{ gap: 8 }}>
         <Notice error>{careError} Showing care already on this device.</Notice>
-        <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading || (showCare && spitUpCare.loading)}
-          onPress={() => void Promise.all([latestCare.refresh({ keepError: true }), medicineCare.refresh({ keepError: true }), ...(showCare ? [spitUpCare.refresh({ keepError: true })] : [])])} />
+        <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading || doctor.care.loading || (showCare && spitUpCare.loading)}
+          onPress={() => void Promise.all([latestCare.refresh({ keepError: true }), medicineCare.refresh({ keepError: true }), doctor.care.refresh({ keepError: true }), ...(showCare ? [spitUpCare.refresh({ keepError: true })] : [])])} />
       </View>}
     </Screen>
   );

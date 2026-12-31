@@ -1217,6 +1217,7 @@ export function Grouped({ children, separatorInset = 72 }: PropsWithChildren<{ s
 export function Row({
   title,
   detail,
+  mark,
   icon,
   onPress,
   trailing,
@@ -1236,6 +1237,8 @@ export function Row({
   /** Puts the pressable row in a long-press menu (`ItemContextMenu`), which takes over its tap. */
   menu?: (row: React.ReactElement<PressableProps>) => React.ReactNode;
   detail?: string;
+  /** A line of its own under the title that a long detail can't push away: a call to the doctor. */
+  mark?: string;
   /** Show every line of a long title, for a to-do whose point is the whole sentence. */
   wrap?: boolean;
   /** Show every line of the detail, for a sentence she needs the end of. */
@@ -1289,6 +1292,7 @@ export function Row({
       <View style={{ ...(stacked ? { flexBasis: "100%" } : { flex: 1 }), minWidth: 0, gap: 2, paddingTop: firstLineTop }}>
         {/* A long word has nowhere to wrap at the very largest sizes, so that title stops just short of clipping. */}
         <Copy numeric={numericTitle} kind="label" limit={stacked && title.split(/\s+/).some((word) => word.length >= 10) ? 2.6 : 0} lines={fontScale >= 1.3 || wrap ? undefined : 2}>{title}</Copy>
+        {!!mark && <Copy kind="small" tone="error">{mark}</Copy>}
         {reservedDetailLines ? <View>
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}>
             <Copy kind="small">{Array(reservedDetailLines).fill("\u00a0").join("\n")}</Copy>
@@ -1298,7 +1302,7 @@ export function Row({
       </View>
       {!stacked && accessory}
   </>;
-  const label = [title, detail].filter(Boolean).join(". ");
+  const label = [title, mark, detail].filter(Boolean).join(". ");
   const pressable = onPress && <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress} style={box}>{content}</PressTarget>;
   const main = pressable
     ? menu ? menu(pressable) : pressable

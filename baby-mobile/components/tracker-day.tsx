@@ -71,7 +71,9 @@ export function timelineDetail(record: BabyRecord, { rows = [record], day, timeZ
 }
 
 /** One thing that happened: when, what, and a way in to change it. */
-export function TimelineRow({ record, rows, day, timeZone, personalSpace, pending, now, logged, waiting, units, wrap }: { record: BabyRecord; rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; personalSpace?: string | null; pending?: boolean; now: Date; units?: DisplayUnits; logged?: string;
+export function TimelineRow({ record, rows, day, timeZone, personalSpace, pending, now, logged, waiting, units, mark, wrap }: { record: BabyRecord; rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; personalSpace?: string | null; pending?: boolean; now: Date; units?: DisplayUnits; logged?: string;
+  /** The doctor line this entry carries, in a row's few words (`doctorMark`). */
+  mark?: string;
   /** Photos queued for this entry and not on it yet, so one still uploading counts. */
   waiting?: readonly Pick<LocalFile, "mime_type">[];
   /** Puts the row in a long-press menu (`TrackerLogRow`), which then opens `href` on a tap. Without it, a tap opens the entry. */
@@ -88,7 +90,7 @@ export function TimelineRow({ record, rows, day, timeZone, personalSpace, pendin
     // many photos it has comes next, so a long note can't push either past the two lines.
     detail = [logged, photos, typed, said === typed.trim() ? "" : said, whoseLog(record), pending ? "Saved on this phone" : ""].filter(Boolean).join(" · ");
   const href = { pathname: "/record/[id]" as const, params: { id: record.id } };
-  const row = <PressTarget accessibilityRole="button" accessibilityLabel={`${when ? `${when}, ` : ""}${title}${detail ? `. ${detail}` : ""}`} accessibilityHint="Opens this entry to change it"
+  const row = <PressTarget accessibilityRole="button" accessibilityLabel={`${when ? `${when}, ` : ""}${title}${mark ? `. ${mark}` : ""}${detail ? `. ${detail}` : ""}`} accessibilityHint="Opens this entry to change it"
     onPress={wrap ? undefined : () => router.push(href)}
     style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 4 : 10, minHeight: 62, paddingVertical: 9, paddingLeft: 14, paddingRight: 12, backgroundColor: c.surface }}>
     {!!when && <Text key={`w:${fontScale}`} maxFontSizeMultiplier={0} style={{ width: stacked ? undefined : Math.ceil(66 * Math.min(fontScale, 1.5)), ...typeScale.caption, fontSize: 13, lineHeight: 18, color: c.muted, fontVariant: ["tabular-nums"] }}>{when}</Text>}
@@ -98,6 +100,7 @@ export function TimelineRow({ record, rows, day, timeZone, personalSpace, pendin
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text key={`t:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text, fontVariant: ["tabular-nums"] }}>{title}</Text>
+        {!!mark && <Text key={`m:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 17, color: c.error }}>{mark}</Text>}
         {!!detail && <Text key={`d:${fontScale}`} numberOfLines={2} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted, fontVariant: ["tabular-nums"] }}>{detail}</Text>}
       </View>
       {/* A diaper, concern, moment or milestone keeps this slot whether or not it has a photo, so adding one can't change how the row wraps. */}

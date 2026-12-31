@@ -241,3 +241,12 @@ it("puts its pressable row in a long-press menu when given one, opening the entr
   await act(async () => renderer!.update(<RecordRow record={record} now={now} menu={menu} onPress={() => undefined} />));
   expect((renderer!.root.findByType("Row" as never).props as { menu?: unknown }).menu).toBeUndefined();
 });
+
+it("carries the doctor line in a few words of its own, whoever logged it, until it's corrected", async () => {
+  m.children = [{ id: "baby", name: "Juniper", birth_date: "2026-10-20" }];
+  const mark = async (record: BabyRecord) => { const seen = (await shown(record) as unknown as { mark?: string }).mark; await act(async () => renderer!.unmount()); return seen; };
+  expect(await mark(row("diaper", { type: "dirty", color: "white" }, "Diaper"))).toBe("Needs your baby’s doctor");
+  expect(await mark(row("diaper", { type: "dirty", color: "yellow" }, "Diaper"))).toBeUndefined();
+  expect(await mark(row("temperature", { value: 100.4, unit: "f" }, "Temperature"))).toBe("Call your pediatrician now");
+  expect(await mark(row("temperature", { value: 100.3, unit: "f" }, "Temperature"))).toBeUndefined();
+});

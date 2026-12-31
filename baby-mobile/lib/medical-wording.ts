@@ -141,6 +141,18 @@ export const babyFeverCallLine = "AAP says to call your child’s doctor right a
 export const babyFeverCutoff = { f: 100.4, c: 38 } as const;
 /** Under 12 weeks: day 0 is the birth date, so day 84 is the first day it no longer applies. */
 export const babyFeverDays = 84;
+/**
+ * Help's line about poop colour, and the same line after a diaper is logged that way (`stoolCall`). Family-only, and not
+ * clinician-reviewed: a clinician review is required before any public release (docs/hafa-baby/DELIBERATE-EXCLUSIONS.md, "Safety lines").
+ * AAP, "The Many Colors of Baby Poop", checked live 2027-01-01: "White poop is quite rare but needs to be brought to the
+ * attention of a doctor as soon as possible.", "Seeing red can mean blood" and "any amount of bloody poop should be
+ * evaluated because it can be a sign of a problem".
+ */
+export const stoolLine = "Blood in poop, or white, grey or unusually pale poop, needs your baby’s doctor. Call them rather than waiting for a pattern in the logs.";
+export const stoolSource = "AAP, stool colours";
+export const stoolUrl = "https://www.healthychildren.org/English/ages-stages/baby/Pages/The-Many-Colors-of-Poop.aspx";
+/** The line's own words, for a list row. The whole line and its source are on the entry. */
+export const stoolMark = "Needs your baby’s doctor";
 
 /**
  * A neutral reference line for the doctor summary (#881). It never compares the baby to it. Family-only; a clinician

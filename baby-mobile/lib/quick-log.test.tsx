@@ -3,6 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
+import { stoolLine } from "./medical-wording";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false, blurs: new Set<() => void>(), arrivals: undefined as number | undefined, onKeyboardDismiss: undefined as undefined | (() => void) }));
@@ -746,6 +747,23 @@ it.each([["Poo", "dirty"], ["Both", "both"]])("offers colour after %s, one tap p
   expect(pendingRecords(b.state)[0].data).toEqual({ type, color: null });
   await press(`Undo ${label}`);
   expect(pendingRecords(b.state)).toEqual([]);
+});
+
+it.each([["White", false], ["Red", false], ["White", true]])("says Help's stool line as soon as %s is saved, and takes it away when the colour is corrected (docked: %s)", async (colour, docked) => {
+  setup();
+  scope.thumbReach = docked;
+  const said = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children);
+  await mount();
+  await press("Diaper");
+  await press("Poo");
+  expect(said()).not.toContain(stoolLine);
+  await press(colour);
+  expect(said().filter((words) => words === stoolLine)).toHaveLength(1);
+  // Always on the far side of what she's tapping: under the picker inline, and over it in the dock, which grows upward.
+  const order = () => renderer!.root.findAll((n) => (String(n.type) === "Copy" && n.props.children === stoolLine) || (String(n.type) === "View" && n.props.accessibilityLabel === "Colour")).map((n) => String(n.type));
+  expect(order()).toEqual(docked ? ["Copy", "View"] : ["View", "Copy"]);
+  await press("Yellow");
+  expect(said()).not.toContain(stoolLine);
 });
 
 it("keeps the follow-up open while saving texture and a separate Other note", async () => {
