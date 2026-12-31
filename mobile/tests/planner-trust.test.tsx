@@ -561,6 +561,8 @@ it.each([
       onEditServings={vi.fn()} isAdding={false} isAddDisabled={false} />));
     const title = root.container.queryAll(node => node.props.accessibilityLabel === 'Open Chicken Kelaguen, Dinner')[0];
     expect(title.parent!.props.style?.flexDirection).toBe(beside ? 'row' : undefined);
+    // At the largest sizes the title takes the photo's width too.
+    expect(root.container.queryAll(node => node.props.accessibilityLabel === 'Chicken Kelaguen photo').length > 0).toBe(fontScale < 1.6);
     expect(root.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))).toHaveLength(1);
   } finally { await act(async () => root.unmount()); Object.assign(screen, { width: 402, fontScale: 1 }); }
 });

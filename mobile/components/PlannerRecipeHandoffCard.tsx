@@ -1,12 +1,14 @@
+import { useContext } from 'react';
 import Ionicons from '@/components/Icon';
 import {
   ActivityIndicator,
   StyleSheet,
   TouchableOpacity,
+  useWindowDimensions,
   View as RNView,
 } from 'react-native';
 
-import { Text, useColors } from '@/components/Themed';
+import { Text, TextScaleContext, useColors } from '@/components/Themed';
 import { fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
 import { RecipeTrustBadge } from './RecipeTrustBadge';
 import type { RecipeReviewState } from '@/types/recipe';
@@ -35,6 +37,8 @@ export function PlannerRecipeHandoffCard({
   onDismiss,
 }: PlannerRecipeHandoffCardProps) {
   const colors = useColors();
+  // At the largest text sizes the words need the photo's width.
+  const large = useWindowDimensions().fontScale * useContext(TextScaleContext) >= 1.6;
   const normalizedThumbnailUrl = thumbnailUrl?.trim() || null;
 
   return (
@@ -88,18 +92,18 @@ export function PlannerRecipeHandoffCard({
           </RNView>
         </RNView>
       ) : (
-        <RNView style={styles.recipeRow}>
-          <RecipeThumbnail
+        <RNView style={[styles.recipeRow, large && { alignItems: 'flex-start', gap: 0 }]}>
+          {!large && <RecipeThumbnail
             uri={normalizedThumbnailUrl}
             style={styles.thumbnail}
             accessibilityLabel={normalizedThumbnailUrl
               ? `${title} thumbnail`
               : 'Recipe thumbnail unavailable'}
             placeholderIconSize={22}
-          />
+          />}
           <RNView style={styles.recipeCopy}>
             <Text style={[styles.eyebrow, { color: colors.actionText }]}>Planning this recipe</Text>
-            <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
+            <Text style={[styles.title, { color: colors.text }]} numberOfLines={large ? undefined : 2}>
               {title}
             </Text>
             <RecipeTrustBadge reviewState={reviewState} />
