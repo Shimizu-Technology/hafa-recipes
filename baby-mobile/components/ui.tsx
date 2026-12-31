@@ -67,7 +67,7 @@ const dark: typeof light = {
   background: "#14110F", groupedBackground: "#14110F", surface: "#221B18",
   soft: "#2E2522", tile: "#2A221F", hero: "#33251F",
   text: "#F3E9E2", muted: "#B5A39A", action: "#EBD7CA", onAction: "#2D2420",
-  border: "rgba(243,233,226,0.12)", outline: "rgba(243,233,226,0.75)",
+  border: "rgba(243,233,226,0.12)", outline: "rgba(243,233,226,0.22)",
   fieldBorder: "#7E7069", disabledFill: "#241D1A",
   accent: "#E0A894", accentText: "#E0A894", error: "#FF6B61", errorBg: "#3A1F1C",
   accentTint: "#3A2A23",

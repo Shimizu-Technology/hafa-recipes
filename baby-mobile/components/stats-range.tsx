@@ -51,8 +51,8 @@ function Stepper({ view, today, choose }: { view: Exclude<StatsView, { unit: "cu
     arrow = (by: -1 | 1) => <PressTarget accessibilityRole="button" accessibilityLabel={`${by < 0 ? "Previous" : "Next"} ${span}`} disabled={by > 0 && latest}
       accessibilityState={{ disabled: by > 0 && latest }} onPress={() => go(stepView(view, today, by))}
       style={{ width: 52, minHeight: 56, alignItems: "center", justifyContent: "center" }}>
-      {/* Faded by colour: PressTarget has its own opacity. */}
-      <Icon name={by < 0 ? "chevron-back" : "chevron-forward"} size={24} color={by > 0 && latest ? c.outline : c.text} />
+      {/* Faded by color: PressTarget has its own opacity. */}
+      <Icon name={by < 0 ? "chevron-back" : "chevron-forward"} size={24} color={by > 0 && latest ? c.muted : c.text} />
     </PressTarget>;
   return <View>
     <View style={{ flexDirection: "row", alignItems: "center", borderRadius: 16, backgroundColor: c.surface }}>

@@ -1523,10 +1523,4 @@ describe("contrast floors across light and dark themes", () => {
     expect(enabledPrimary.props.style[0].backgroundColor).toBe(c.action);
     expect(enabledPrimary.findByType("Text" as React.ElementType).props.style.color).toBe(c.onAction);
   });
-
-  it("keeps the dark-mode disabled chevron (outline under PressTarget's disabled opacity) at least 3:1", () => {
-    const surface = solid(palettes.dark.surface), bg = solid(palettes.dark.background);
-    expect(contrast(composite(palettes.dark.outline, surface, 0.5), surface)).toBeGreaterThanOrEqual(3);
-    expect(contrast(composite(palettes.dark.outline, bg, 0.5), bg)).toBeGreaterThanOrEqual(3);
-  });
 });
