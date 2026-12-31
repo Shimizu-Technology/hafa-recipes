@@ -491,3 +491,42 @@ def test_a_size_in_the_unit_keeps_its_decimal_point():
         for unit in ("1.5 lb bag", "15 lb bag", "1.5 lb. bags")
     ]
     assert [line["quantity"] for line in shopping_lines(bags)] == ["2", "1"]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "unit", "each", "expected"),
+    [
+        ("onion", "onion", None, "1", "onions"),
+        ("onion, diced", "onion, diced", None, "1", "onions, diced"),
+        ("red onion (large)", "red onion (large)", "", "1", "red onions (large)"),
+        ("Tomato", "Tomato", None, "2", "Tomatoes"),
+        ("jalapeño", "jalapeño", None, "1", "jalapeños"),
+        ("avocado", "avocado", None, "1", "avocados"),
+        ("onion", "onion", None, "1/2", "onion"),
+        ("onion", "onion", "cup", "1", "onion"),
+        ("onions", "onion", None, "1", "onions"),
+        ("onion", "onion", "whole", "1", "onions"),
+        ("onion", "onion", None, "2-3", "onions"),
+        ("ONION", "ONION", None, "1", "ONIONS"),
+        ("bell pepper", "bell pepper", None, "1", "bell peppers"),
+        ("black pepper", "black pepper", None, "1", "black pepper"),
+        ("rice", "rice", None, "1", "rice"),
+        ("lemon juice", "lemon juice", None, "1", "lemon juice"),
+        ("🍅", "🍅", None, "1", "🍅"),
+    ],
+)
+def test_a_joined_line_reads_two_onions(first, second, unit, each, expected):
+    items = [
+        {
+            "name": name,
+            "quantity": each,
+            "unit": unit,
+            "recipe_id": name + str(meal),
+            "recipe_title": "A",
+            "meal": meal,
+        }
+        for meal, name in enumerate((first, second))
+    ]
+    assert [line["name"] for line in shopping_lines(items)] == [expected]
+    # One recipe's own line keeps its words.
+    assert shopping_lines(items[:1])[0]["name"] == first
