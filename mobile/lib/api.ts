@@ -40,6 +40,7 @@ import {
   CollectionRecipe,
   MealPlanEntry,
   MealPlanEntryCreate,
+  PlanGroceryReview,
   DayMeals,
   WeekPlan,
   RecipeShareLinkStatus,
@@ -1803,12 +1804,12 @@ class ApiClient {
     return data;
   }
 
-  async previewMealPlanGroceries(startDate: string, endDate: string): Promise<{ list_id: string; totals: Array<{ name: string; unit: string | null; quantity: string | null; missing: number; uncombined: number }>; preview_token: string; items_added: number; items_missing_amount: number; items_unscaled: number; items: Array<{ name: string; quantity: string | null; unit: string | null; recipe_title: string }> }> {
+  async previewMealPlanGroceries(startDate: string, endDate: string): Promise<PlanGroceryReview> {
     const { data } = await this.client.post('/api/meal-plans/to-grocery/preview', { start_date: startDate, end_date: endDate });
     return data;
   }
 
-  async addMealPlanToGrocery(startDate: string, endDate: string, review?: { preview_token: string; mutation_id: string; list_id: string; review: Awaited<ReturnType<ApiClient["previewMealPlanGroceries"]>> }): Promise<{
+  async addMealPlanToGrocery(startDate: string, endDate: string, review?: { preview_token: string; mutation_id: string; list_id: string; review: PlanGroceryReview; skip: number[] }): Promise<{
     message: string;
     items_added: number;
     items_missing_amount: number;

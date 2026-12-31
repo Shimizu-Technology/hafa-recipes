@@ -33,6 +33,7 @@ import {
   cookTimerPlacement,
   isTabRoute,
   overlayBottom,
+  useScreenDockHeight,
   useTabScreenBottomInset,
 } from '@/lib/bottomOverlay';
 
@@ -42,6 +43,7 @@ export function FloatingTimerOverlay() {
   const insets = useSafeAreaInsets();
   const inTabs = isTabRoute(useSegments());
   const tabInset = useTabScreenBottomInset();
+  const dock = useScreenDockHeight();
   const running = useCookTimerRunning();
   const placement = cookTimerPlacement({ running: running && summary !== null, inTabs });
 
@@ -81,7 +83,7 @@ export function FloatingTimerOverlay() {
 
   // Docked just above the tab bar on tab screens; otherwise below the header.
   const position = placement === 'dock'
-    ? { bottom: overlayBottom({ inTabs, tabInset, windowInset: insets.bottom, clearance: 72 }) }
+    ? { bottom: overlayBottom({ inTabs, tabInset, windowInset: insets.bottom, clearance: 72, dock }) }
     : { top: insets.top + 50 };
 
   return (
