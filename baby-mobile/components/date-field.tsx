@@ -37,6 +37,7 @@ export function DateField({
   trailing,
   nudges,
   hideUnavailableSteps,
+  keepsSteps,
   disabled,
 }: {
   label: string;
@@ -55,6 +56,8 @@ export function DateField({
   trailing?: React.ReactNode;
   /** Offer the minute fixes, kept inside these bounds, read when one is pressed (now moves on). A care time only. */
   hideUnavailableSteps?: boolean;
+  /** Draws the minute fixes, off, while there's no time yet, so what's under them stays where it is. */
+  keepsSteps?: boolean;
   nudges?: NudgeBounds | (() => NudgeBounds);
   /** Shown where it is, read only: a date already saved somewhere else. */
   disabled?: boolean;
@@ -74,7 +77,7 @@ export function DateField({
       ? (timeZone && !dateOnly ? keyDate(recordDay(valid.toISOString(), timeZone)) : valid).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
       : "Choose date",
     timeTitle = initialValue !== undefined && !value ? "Choose time" : clockIn(valid, timeZone);
-  const showSteps = nudges && !dateOnly && value && (!hideUnavailableSteps || nudgeSteps.some(step => nudgeWorks(value, step, bounds())));
+  const showSteps = nudges && !dateOnly && (value ? !hideUnavailableSteps || nudgeSteps.some(step => nudgeWorks(value, step, bounds())) : keepsSteps);
   return (
     <View style={{ gap: 8 }}>
       <Copy kind="small">{label}</Copy>
@@ -101,13 +104,13 @@ export function DateField({
         {optional && !!value && <Button variant="ghost" title="Clear date" onPress={() => onChange("")} />}
         {trailing}
       </View>
-      {showSteps && !!value && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {!!showSteps && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {nudgeSteps.map((minutes) => {
           // One that can't move the time, or would make it one she can't save, isn't offered.
           return <View key={minutes} style={{ flexGrow: 1, minWidth: "46%", maxWidth: "100%" }}>
-            <Button secondary numeric title={`${minutes < 0 ? "−" : "+"}${Math.abs(minutes)} min`} disabled={disabled || !nudgeWorks(value, minutes, bounds())}
+            <Button secondary numeric title={`${minutes < 0 ? "−" : "+"}${Math.abs(minutes)} min`} disabled={disabled || !value || !nudgeWorks(value, minutes, bounds())}
               accessibilityLabel={`${Math.abs(minutes)} minutes ${minutes < 0 ? "earlier" : "later"}`}
-              onPress={() => { const now = bounds(); if (!disabled && nudgeWorks(value, minutes, now)) onChange(nudged(value, minutes, now)); }} />
+              onPress={() => { const now = bounds(); if (!disabled && value && nudgeWorks(value, minutes, now)) onChange(nudged(value, minutes, now)); }} />
           </View>;
         })}
       </View>}

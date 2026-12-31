@@ -468,6 +468,7 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     }
     return true;
   }
+  /** A new chat starts with an empty question box. What was in it can be put back, only into this same chat while it's still empty. */
   function startNew() {
     if (!live.current.active || working.current) return;
     stash();
@@ -478,8 +479,15 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     activate(onEntry ? prior.context : { scope: "all", record_id: null, child_id: live.current.child },
       undefined, [], onEntry ? prior.focusedTitle : undefined);
     setShowHistory(false);
-    update({ ...current.current, requestId: undefined });
+    const cleared = current.current.question;
+    if (current.current.requestId) firstSends.delete(current.current.requestId);
+    update({ ...current.current, question: "", requestId: undefined });
     void save(current.current).catch(() => { if (operation.valid()) setError("Could not save this question draft. Try again."); });
+    if (!cleared.trim()) return undefined;
+    // Another chat, baby, entry or account moves the sequence or the key on, and this one's Undo is over.
+    const still = ticket(false), blank = memoryKey(still.account, current.current),
+      valid = () => still.valid() && !working.current && memoryKey(live.current.b, current.current) === blank && !current.current.messages.length && !current.current.question.trim();
+    return { valid, putBack: () => { if (valid()) setQuestion(cleared); } };
   }
   return { ...session, history, showHistory, busy, error, send, turn,
     /** A starter: sent as soon as it's tapped. */

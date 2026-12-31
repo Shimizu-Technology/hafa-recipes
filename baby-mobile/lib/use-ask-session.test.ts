@@ -136,7 +136,7 @@ it("starts a general new chat from an old care conversation, from History, witho
   expect(result.messages).toHaveLength(2);
   await act(async () => { await result.openHistory(); });
   expect(result.showHistory).toBe(true);
-  await act(async () => result.startNew());
+  await act(async () => { result.startNew(); });
   expect(result.showHistory).toBe(false);
   expect(result.messages).toEqual([]);
   expect(result.conversation).toBeUndefined();
@@ -152,7 +152,7 @@ it("keeps a new chat on the entry a focused screen opened for", async () => {
   await question("About this");
   await act(async () => { await result.send(); });
   expect(result.conversation).toBe("answer-conversation");
-  await act(async () => result.startNew());
+  await act(async () => { result.startNew(); });
   expect(result.messages).toEqual([]);
   expect(result.conversation).toBeUndefined();
   expect(result.context.record_id).toBe("entry");
@@ -162,13 +162,74 @@ it("keeps a new chat on the entry a focused screen opened for", async () => {
   expect(account.api.chat.mock.calls[1][0]).toMatchObject({ record_id: "entry", conversation_id: undefined });
 });
 
+type Cleared = ReturnType<typeof result.startNew>;
+it.each([["typed on an empty chat", false], ["whose answer never came", true]])("New chat clears a question %s, and Undo puts it back", async (_name, failed) => {
+  const account = setup();
+  await mount();
+  await question("A long question");
+  if (failed) { account.api.chat.mockRejectedValueOnce(Error("No connection")); await act(async () => { await result.send(); }); }
+  let cleared: Cleared;
+  await act(async () => { cleared = result.startNew(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+  expect([result.question, result.turn, result.error]).toEqual(["", null, ""]);
+  expect(account.state.drafts[askDraftKey(general)]).toBeFalsy();
+  expect(cleared!.valid()).toBe(true);
+  await act(async () => cleared!.putBack());
+  expect(result.question).toBe("A long question");
+  // Never over words typed since.
+  await question("Something newer");
+  expect(cleared!.valid()).toBe(false);
+  await act(async () => cleared!.putBack());
+  expect(result.question).toBe("Something newer");
+  if (failed) {
+    // Sent again, it's a new question, not the old one's retry.
+    const [first] = account.api.chat.mock.calls[0];
+    await act(async () => { await result.send(); });
+    expect(account.api.chat.mock.calls[1][0].request_id).not.toBe(first.request_id);
+  }
+});
+
+it("New chat's Undo never puts an entry's question into another chat, or another baby's", async () => {
+  const account = setup();
+  await mount("entry");
+  await question("About this entry");
+  let cleared: Cleared;
+  await act(async () => { cleared = result.startNew(); });
+  await act(async () => result.switchFocus("all"));
+  expect(cleared!.valid()).toBe(false);
+  await act(async () => cleared!.putBack());
+  expect(result.question).toBe("");
+  await act(async () => renderer!.unmount());
+  account.state.drafts = {};
+  await mount();
+  await question("About the first baby");
+  await act(async () => { cleared = result.startNew(); });
+  account.state.selectedChild = "another-baby";
+  await render();
+  expect(cleared!.valid()).toBe(false);
+  await act(async () => cleared!.putBack());
+  expect(result.question).toBe("");
+});
+
+it("New chat leaves a question typed in an older chat where it was", async () => {
+  setup();
+  await mount();
+  await act(async () => result.load("history"));
+  await question("A follow-up");
+  let cleared: Cleared;
+  await act(async () => { cleared = result.startNew(); });
+  expect([cleared!, result.question]).toEqual([undefined, ""]);
+  await act(async () => result.load("history"));
+  expect(result.question).toBe("A follow-up");
+});
+
 it("ignores New chat while an answer is on its way", async () => {
   const account = setup(), pending = held<Awaited<ReturnType<typeof account.api.chat>>>();
   account.api.chat.mockReturnValueOnce(pending.promise);
   await mount();
   await question("In flight");
   let sending!: Promise<void>; await act(async () => { sending = result.send(); });
-  await act(async () => result.startNew());
+  await act(async () => { result.startNew(); });
   await act(async () => { pending.release({ conversation_id: "kept", message: "Answer", citations: [] }); await sending; });
   expect(result.conversation).toBe("kept");
   expect(result.messages.map((m) => m.content)).toEqual(["In flight", "Answer"]);
@@ -188,7 +249,7 @@ it("stays in the chat she was in when an urgent reply comes back that the server
   await question("What should I watch for?"); await act(async () => result.send());
   expect(account.api.chat.mock.calls[2][0]).toMatchObject({ conversation_id: "history", message: "What should I watch for?" });
   // A brand-new chat with nothing to keep the reply in stays new.
-  await act(async () => result.startNew());
+  await act(async () => { result.startNew(); });
   account.api.chat.mockResolvedValueOnce({ conversation_id: null, message: "Call your doctor now.", citations: [] } as never);
   await question("Juniper isn't breathing right"); await act(async () => result.send());
   expect(result.conversation).toBeUndefined();
@@ -226,7 +287,7 @@ it("asks about the baby a link names, and a new chat or scope stays on her, whil
   expect(result.context.child_id).toBe("linked-child");
   await question(); await act(async () => result.send());
   expect(account.api.chat.mock.calls[0][0]).toMatchObject({ child_id: "linked-child" });
-  await act(async () => result.startNew());
+  await act(async () => { result.startNew(); });
   expect(result.context.child_id).toBe("linked-child");
   await act(async () => result.selectScope("care"));
   expect(result.context).toMatchObject({ scope: "care", child_id: "linked-child" });
@@ -625,7 +686,7 @@ it("reopening Ask from the same entry carries on its newest conversation, and st
   expect(result.messages.map((m) => m.content)).toEqual(["Earlier question", "Earlier answer"]);
   expect(result.onFocus).toBe(true);
   // New chat on it still starts fresh, on the same entry.
-  await act(async () => result.startNew());
+  await act(async () => { result.startNew(); });
   expect(result.conversation).toBeUndefined();
   expect(result.context.record_id).toBe("entry");
   await act(async () => renderer!.unmount());
