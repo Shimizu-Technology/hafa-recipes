@@ -15,6 +15,15 @@ export interface CookTimerState {
   endTime: number; // Unix timestamp (ms) when the timer will complete
 }
 
+const TIME = String.raw`\d+\s*(?:(?:-|–|to)\s*\d+\s*)?(?:hour|hr|minute|min|second|sec)s?\b`;
+const ONE_TIME = `${TIME}(?:\\s+(?:and\\s+)?${TIME})?`;
+const PER_SIDE = new RegExp(`${ONE_TIME}\\s+(?:(?:on|for)\\s+)?(?:per|each|a|every)\\s+side\\b|\\b(?:each|every)\\s+side,?\\s+(?:for\\s+)?(?:(?:about|around)\\s+)?${ONE_TIME}`, 'i');
+
+/** Whether the step's one time is for each side: not "2 minutes per side, then rest 5 minutes", which adds up to more. */
+export function timesOneSide(step: string): boolean {
+  return PER_SIDE.test(step) && (step.match(new RegExp(ONE_TIME, 'gi')) ?? []).length === 1;
+}
+
 export type CookTimerMap = Map<number, CookTimerState>;
 
 /** A timer with the recipe and step it belongs to, so it can be shown and reopened from anywhere. */

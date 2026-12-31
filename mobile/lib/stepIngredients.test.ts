@@ -201,6 +201,43 @@ describe('ingredientsByStep', () => {
     expect(shown(['red bell pepper', 'green bell pepper'], ['Add the bell pepper.'])).toEqual([[]]);
   });
 
+  it('reads garlic as the garlic cloves, but not as garlic powder', () => {
+    expect(shown(['garlic cloves', 'onion'], ['Saute the garlic and onion.'])).toEqual([['garlic cloves', 'onion']]);
+    expect(shown(['garlic cloves', 'whole cloves'], ['Brown the garlic.'])).toEqual([['garlic cloves']]);
+    expect(shown(['garlic cloves', 'rice'], ['Stir the garlic powder into the rice.'])).toEqual([['rice']]);
+  });
+
+  it('does not take a verb before a number for an ingredient', () => {
+    expect(shown(['eggs', 'butter'], ['Beat the eggs and butter 2 pans.', 'Beat the eggs and butter two pans.', 'Beat the eggs and butter for 2 minutes.']))
+      .toEqual([['eggs*'], ['eggs*'], ['eggs*', 'butter*']]);
+  });
+
+  it.each([
+    ['Serve without parmesan.', []], ['Serve without the grated parmesan or basil.', []], ['Use oil instead of butter.', ['oil']],
+    ['Use oil rather than the butter.', ['oil']], ["Don't add the salt yet.", []], ['Skip the basil.', []], ['Leave out the basil.', []],
+    ['Cook the garlic without burning it.', ['garlic']], ['Without burning the garlic, stir it.', ['garlic']],
+    ['Cook without a lid until the butter is soft.', ['butter']], ['Do not brown the garlic.', ['garlic']],
+    ['Serve without parmesan, then add the basil.', ['basil']], ['Mix the oil and garlic. Do not add salt.', ['oil', 'garlic']],
+  ])('shows nothing the step leaves out: %s', (step, names) => {
+    expect(shown(['parmesan', 'basil', 'oil', 'butter', 'salt', 'garlic'], [step])[0].map((name) => name.replace('*', '')).sort()).toEqual([...names].sort());
+  });
+
+  it('does not take one cut of meat for another', () => {
+    expect(shown(['chicken thighs'], ['Roast the chicken breasts until cooked.'])).toEqual([[]]);
+    expect(shown(['chicken thighs'], ['Roast the chicken in the oven.'])).toEqual([['chicken thighs']]);
+    expect(shown(['salmon filets'], ['Roast the salmon fillets.'])).toEqual([['salmon filets']]);
+  });
+
+  it.each([
+    ['potatoes', 'Add two of the potatoes.'], ['butter', 'Melt one stick of butter.'], ['mozzarella', 'Top with several slices of mozzarella.'], ['cheese', 'Sprinkle on part of the cheese.'],
+  ])('marks the total when an amount of %s is spelled out', (name, step) => {
+    expect(shown([name], [step])).toEqual([[`${name}*`]]);
+  });
+
+  it('does not mark the total for a time or a side spelled out', () => {
+    expect(shown(['potatoes'], ['Fry the potatoes on one side for two minutes.'])).toEqual([['potatoes']]);
+  });
+
   it('keeps a pair on one line from getting in the way of the others', () => {
     expect(shown(['salt and pepper', 'baby spinach', 'parmesan'], ['Stir in the parmesan and spinach.', 'Season with salt and pepper.'])).toEqual([['baby spinach', 'parmesan'], ['salt and pepper']]);
     expect(shown(['mac and cheese'], ['Top with onions and cheese.'])).toEqual([[]]);

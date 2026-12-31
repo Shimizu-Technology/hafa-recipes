@@ -52,6 +52,7 @@ import {
   type AwayWindow,
   type CookTimer,
   type CookTimerState,
+  timesOneSide,
 } from '@/lib/cookModeTimers';
 
 
@@ -74,7 +75,6 @@ function stepTextSize(step: string, largeText: boolean): { fontSize: number; lin
   return step.length > 90 ? { fontSize: 26, lineHeight: 34 } : { fontSize: 30, lineHeight: 38 };
 }
 
-const ONE_SIDE = /\b(?:per|each|a|every) side\b/i;
 /** Above this many steps the marks get too thin to count, so they join into one bar. */
 const MAX_STEP_MARKS = 20;
 
@@ -304,6 +304,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     (ingredient) => /[\d⅛¼⅓⅜½⅝⅔¾⅞]/.test(getIngredientAmount(ingredient).quantity ?? '')), [steps]);
   const forThisStep = stepIngredients[currentStepIndex] ?? [];
   const detectedTime = currentStep ? extractTimeFromStep(currentStep.step) : null;
+  const detectedSeconds = detectedTime ? detectedTime.time * (detectedTime.unit === 'seconds' ? 1 : 60) : 0;
   const currentTimer = activeTimers.get(currentStepIndex);
   // Room for a running timer from the start, so starting or stopping one moves nothing below it:
   // the card and one line under it, or two rows and two lines once large text wraps them.
@@ -480,9 +481,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const startTimer = async () => {
     if (detectedTime && !currentTimer) {
       mediumHaptic();
-      const totalSeconds = detectedTime.unit === 'seconds' 
-        ? detectedTime.time 
-        : detectedTime.time * 60;
+      const totalSeconds = detectedSeconds;
       
       const endTime = Date.now() + (totalSeconds * 1000);
       
@@ -860,10 +859,10 @@ function CookModeScreenContent({ generation }: { generation: string }) {
             )}
             {currentTimer && currentTimer.remaining > 0 ? (
               <Text style={styles.timerNote} accessibilityLiveRegion="polite">
-                {currentTimer.isPaused ? 'Clock paused' : ONE_SIDE.test(currentStep.step) ? 'Times one side' : 'Clock running'}{' · '}
+                {currentTimer.isPaused ? 'Clock paused' : timesOneSide(currentStep.step) && currentTimer.total === detectedSeconds ? 'Times one side' : 'Clock running'}{' · '}
                 {currentTimer.isPaused ? 'Alert paused' : alertStatus(currentStepIndex) === 'scheduling' ? 'Setting up alert…' : hasPermission !== false && hasScheduledNotification(currentStepIndex) ? 'Alert scheduled' : 'No alert scheduled'}
               </Text>
-            ) : detectedTime && ONE_SIDE.test(currentStep.step) ? (
+            ) : detectedTime && timesOneSide(currentStep.step) ? (
               <Text style={styles.timerNote}>Times one side. Restart it when you turn.</Text>
             ) : null}
           </RNView>
