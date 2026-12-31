@@ -855,3 +855,11 @@ Three advisories cover node-forge before 1.5.0. It arrives through the Expo CLI 
 ### minimatch 11.0.25 and ua-parser-js 1.0.42 (2026-12-30)
 
 New advisories cover minimatch 11.0.0 to 11.0.24, reached through the glob that Expo's build tools share (the CLI, config, config plugins, Metro config and expo-updates) on the build machine, and ua-parser-js 1.0.0 to 1.0.41 (1.0.41 was locked), reached through react-native-web's fbjs. The lock moves to 11.0.25 and 1.0.42, with the two packages minimatch 11.0.25 needs (brace-expansion 5.1.6 and @isaacs/nonrecursive-glob-match 1.1.14). No exception is added. The reviewed lockfile SHA-256 is `0196c7e01a23c58512ff1955703d407ef77047a063d1be6510702ab56cb7635a`.
+
+### ws 7.5.16 / 8.23.4, js-yaml 4.3.3 and glob 15.0.14 (2027-01-01)
+
+Advisories published on December 31 cover ws before 7.5.16 and 8.23.4 (four, high), js-yaml 4 before 4.3.3 (high) and glob before 15.0.14 (three moderate, one low). js-yaml and glob run on the build machine. ws serves the Expo CLI, Metro and React Native's developer tools, and sits in Clerk's unused wallet path; the app uses the phone's own WebSocket.
+
+ws and js-yaml move within their parents' ranges. Two overrides cover the rest: `viem` pins ws 8.21.0 exactly, and Expo asks for glob 14. No new exception is added, and the four glob exceptions are no longer needed. The native fingerprint is unchanged, so over-the-air updates still reach the current build. The remaining exceptions expire on January 15, 2027.
+
+The reviewed lockfile SHA-256 is `3d2fc5fd52864588ca3779461afa3123ef843a17f9c1f4b5cf62ea4b5deec1b1`.

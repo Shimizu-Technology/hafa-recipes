@@ -434,3 +434,11 @@ Production-mode iOS and Android exports contain `lib/api.ts` and Axios's `dist/e
 `minimatch:1255162` ([GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr), 11.0.0 to 11.0.24) hit `node_modules/glob/node_modules/minimatch` `11.0.10`, which Expo's build tools share. `ua-parser-js:1255078` ([GHSA-xmcr-vgrj-vxj8](https://github.com/advisories/GHSA-xmcr-vgrj-vxj8), 1.0.0 to 1.0.41) hit the copy under react-native-web's fbjs. The lock moves to 11.0.25 and 1.0.42, with `@isaacs/nonrecursive-glob-match` 1.1.14 and the `brace-expansion` override at 5.1.6, which minimatch 11.0.25 needs. The reviewed minimatch tree in `mobile/scripts/audit-policy.mjs` pins the new version and integrity. No exception is added.
 
 Reviewed mobile lock SHA-256: `fb851fed0cfb391c2dca06f76372799dd710cf9819ae95f124c12cd2b7f0def3`. Fresh audit: 0 unexpected.
+
+### ws 7.5.16 / 8.23.4, js-yaml 4.3.3 and glob 15.0.14 (2027-01-01)
+
+Advisories published on December 31 cover ws before 7.5.16 and 8.23.4 (four, high), js-yaml 4 before 4.3.3 (high) and glob before 15.0.14 (three moderate, one low). js-yaml and glob run on the build machine. ws serves the Expo CLI, Metro and React Native's developer tools, and sits in Clerk's unused wallet path; the app uses the phone's own WebSocket.
+
+ws and js-yaml move within their parents' ranges. Two overrides cover the rest: `viem` pins ws 8.21.0 exactly, and Expo asks for glob 14. No new exception is added, and the ws exception is no longer needed. The native fingerprint is unchanged, so over-the-air updates still reach the current build. The remaining exceptions expire on January 15, 2027.
+
+Reviewed mobile lock SHA-256: `87a5ab3bffb22dad148aea3dd60adc303c8c8a04fd33d3dbdab541741394fcbe`. Fresh audit: 0 unexpected.

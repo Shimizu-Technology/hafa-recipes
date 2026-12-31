@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 
 // Exact reviewed dependency tree: any lock change requires renewed reachability
 // assessment. These are temporary documented exceptions, not security fixes.
-const reviewedLock = "06e2c02674e6346fe981b002399eea254bee96a26c77f4a920b49b384bb2d25c";
-// Expo CLI/config/fingerprint, Metro file matching, unused Clerk wallet SDK (viem -> ws), and react-native-svg's unused CSS entry; absent from native bundles.
-const reviewed = new Set(["decode-uri-component:1147955", "decode-uri-component:1243857", "minimatch:1244623", "minimatch:1251034", "ws:1251030",
+const reviewedLock = "e20707dc572fb11c3192a638581f5304ad153bbcefdab97aafac6613dc9f6514";
+// Expo CLI/config/fingerprint, Metro file matching, and react-native-svg's unused CSS entry; absent from native bundles.
+const reviewed = new Set(["decode-uri-component:1147955", "decode-uri-component:1243857", "minimatch:1244623", "minimatch:1251034",
   // react-native-svg 15.15.4 -> css-select 5.2.2 -> css-what 6.2.2, only behind the unused `react-native-svg/css` entry; absent from native bundles.
   "css-what:1252497", "css-what:1252498", "css-what:1252499",
   // Same path: css-select 5.2.2 -> domutils 3.2.2, only behind the unused `react-native-svg/css` entry; absent from native bundles.
