@@ -5,7 +5,7 @@ import { comingUpEvents, eventClock, eventKindName, eventWhen, nextEvent } from 
 import type { Child, EventCategory, EventOccurrence } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
 import { canChangeBaby } from "../lib/spaces";
-import { NextVisitQuestions, type useVisitDrafts } from "./visit-sections";
+import { NextVisitQuestions } from "./visit-sections";
 import { Copy, Grouped, Icon, PressTarget, Row, fonts, typeScale, useColors, type IconName } from "./ui";
 
 const categoryIcon: Record<EventCategory, IconName> = { appointment: "medkit-outline", family: "people-outline", celebration: "gift-outline",
@@ -72,7 +72,7 @@ export function ComingUp({ childId, today, except = [] }: { childId: string | nu
   </View> : null;
 }
 /** The next thing on the calendar, or the way to add one. It's on Today before and after the birth. */
-export function NextEvent({ childId, today, now, drafts, quiet, visitChild, refreshKey }: { childId: string | null; today: string; now: Date; drafts: ReturnType<typeof useVisitDrafts>;
+export function NextEvent({ childId, today, now, quiet, visitChild, refreshKey }: { childId: string | null; today: string; now: Date;
   visitChild?: Child;
   refreshKey?: number;
   /** With nothing coming up, say nothing: Add has the calendar. */
@@ -91,6 +91,6 @@ export function NextEvent({ childId, today, now, drafts, quiet, visitChild, refr
       <Copy kind="label" tone="muted">Next up</Copy>
       <EventListRow item={next} today={today} timeZone={timeZone} />
     </>}
-    <NextVisitQuestions items={items} separate={!appointment} drafts={drafts} />
+    <NextVisitQuestions items={items} separate={!appointment} />
   </View>;
 }

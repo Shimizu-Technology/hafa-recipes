@@ -24,9 +24,8 @@ const appointment = (id: string, child_id: string, day: string, title: string): 
 };
 let view: ReactTestRenderer | undefined;
 const row = () => view!.root.findAllByType("Row" as never).find((node) => node.props.title === "Next visit");
-const drafts = { typed: {}, write() {}, choices: {}, choose() {} };
 const visitSection = (page: string) => page === "Today"
-  ? <NextEvent childId={child.id} visitChild={child} today={today} now={now} drafts={drafts} />
+  ? <NextEvent childId={child.id} visitChild={child} today={today} now={now} />
   : <UpcomingChildVisit child={child} today={today} now={now} />;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.items = []; m.role = "parent"; m.fontScale = 1; m.failed = false; m.push.mockClear(); });
 afterEach(async () => { await act(async () => view?.unmount()); vi.unstubAllGlobals(); });
@@ -94,6 +93,6 @@ it.each([[1, 2], [1.3, undefined]])("uses the right detail line limit at font sc
 });
 
 it("renders nothing in quiet mode without an upcoming event or a child visit row", async () => {
-  await act(async () => { view = create(<NextEvent childId={child.id} today={today} now={now} drafts={drafts} quiet />); });
+  await act(async () => { view = create(<NextEvent childId={child.id} today={today} now={now} quiet />); });
   expect(view!.toJSON()).toBeNull();
 });

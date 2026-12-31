@@ -148,20 +148,12 @@ export function withFollowedVisit<T extends Pick<BabyRecord, "data"> & { space_i
 }
 export const questionWords = (row: Pick<BabyRecord, "title" | "body">) => row.body.trim() || row.title;
 
-/** What's half-typed on an appointment, outlasting its screen. By account, and in memory only, so it goes when the app closes. */
+/** A shot's name half-typed on an appointment, outlasting its screen. By account, and in memory only, so it goes when the app closes. */
 const heldWords = new Map<string, Record<string, string>>();
 export const heldDrafts = (key: string) => heldWords.get(key) ?? {};
 export function holdDraft(key: string, target: string, text: string) {
   const next = { ...heldDrafts(key), [target]: text };
   heldWords.set(key, next);
-  return next;
-}
-
-const heldVisibility = new Map<string, Record<string, boolean>>();
-export const heldChoices = (key: string) => heldVisibility.get(key) ?? {};
-export function holdChoice(key: string, target: string, shared: boolean) {
-  const next = { ...heldChoices(key), [target]: shared };
-  heldVisibility.set(key, next);
   return next;
 }
 
@@ -254,6 +246,30 @@ export function visitCapture(state: DeviceState, id: string, kind: "question" | 
     data: { ...result.data, event_id: null, just_me: true, ...(kind === "journal" ? { own_event_id: visit.id } : {}) } } : result;
 }
 
+/** Where a visit's half-typed question or note is kept on this phone, by its kind and visit. */
+export const visitWords = "visit-words:";
+export const isVisitWords = (slot: string) => slot.startsWith(visitWords);
+const wordsVisit = <T extends Pick<BabyRecord, "id">>(slot: string, rows: readonly T[]) => isVisitWords(slot) ? rows.find((row) => slot.endsWith(`:${row.id}`)) : undefined;
+/**
+ * The box it was typed in is its way back, so Journal lists it only without one: the visit is gone from this phone, isn't
+ * an appointment any more, or is a family's she's now a caregiver in.
+ */
+export function hasItsBox(slot: string, rows: readonly Pick<BabyRecord, "id" | "data" | "space_id">[], bootstrap: Pick<Bootstrap, "spaces"> | null | undefined) {
+  const visit = wordsVisit(slot, rows);
+  return !!visit && anAppointment(visit.data) && bootstrap?.spaces?.find((one) => one.id === visit.space_id)?.role !== "caregiver";
+}
+/** Half-typed words whose visit is gone, off that visit before they're opened: the API refuses a link to one that isn't there. */
+export function withoutGoneVisit(state: DeviceState, slot: string, rows: readonly BabyRecord[]): DeviceState {
+  const draft = state.drafts[slot];
+  return !draft?.data.event_id || !isVisitWords(slot) || wordsVisit(slot, rows) ? state
+    : { ...state, drafts: { ...state.drafts, [slot]: { ...draft, data: { ...draft.data, event_id: null } } } };
+}
+/** Without the kept words: they were saved, or she cleared the box. */
+export function withoutVisitWords(state: DeviceState, slot: string): DeviceState {
+  if (!state.drafts[slot]) return state;
+  const { [slot]: _, ...drafts } = state.drafts;
+  return { ...state, drafts };
+}
 /**
  * Where a journal entry from a visit ends up once its space is settled: on the visit when it's in the visit's space, and
  * kept by her own link when it's in her personal space, so her phone still shows it there. A family copy never carries

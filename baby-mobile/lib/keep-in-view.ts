@@ -3,7 +3,8 @@ export type Span = { y: number; height: number };
 
 /**
  * How far a page should scroll down so a note box being typed in shows above the keyboard and the bar docked over the
- * page's bottom, or 0 when it already does. iOS only scrolls a one-line field into view by itself.
+ * page's bottom, or 0 when it already does. iOS only scrolls a one-line field into view by itself, and only
+ * above the keyboard, not a bar docked over the page.
  *
  * When the box is first focused its top stays in view too, so a long note opens where it starts. As she types it grows,
  * and the page scrolls by as much as it grew: typing at its end keeps the end in view, and a line added in the middle

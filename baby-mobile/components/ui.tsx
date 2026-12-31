@@ -811,9 +811,11 @@ export function Field({
     save = useContext(KeyboardSave),
     own = useRef<TextInput>(null), input = inputRef ?? own, [focused, setFocused] = useState(false),
     [accessory] = useState(() => `field-done-${++accessoryCount}`);
-  // A note box right on a Screen's page (not in a sheet or a scroll view of its own) keeps itself in view as she types.
+  // A box right on a Screen's page (not in a sheet or a scroll view of its own) keeps itself in view as she types. iOS
+  // brings a one-line field above the keyboard by itself, but knows nothing of a bar docked over the page's end (Today's
+  // log buttons), so with one it's kept clear of that too.
   const page = useContext(PageScrollContext), mark = useContext(ScrollMark ?? NoScrollMark),
-    keeps = !!multiline && !!page && !!ScrollMark && mark === page.mark;
+    keeps = !!page && !!ScrollMark && mark === page.mark;
   // A new text size draws a new box, which never tells the old one's blur.
   const [sizedFor, setSizedFor] = useState(fontScale);
   if (sizedFor !== fontScale) {
@@ -825,7 +827,7 @@ export function Field({
   const seen = useRef<number | undefined>(undefined), asked = useRef(0), frame = useRef<number | undefined>(undefined),
     asking = useRef<boolean | undefined>(undefined);
   const keep = (focusing: boolean) => {
-    if (!keeps || !page) return;
+    if (!keeps || !page || (!multiline && !page.footer.current)) return;
     const ask = ++asked.current, current = () => ask === asked.current;
     asking.current = focusing;
     if (frame.current !== undefined) cancelAnimationFrame(frame.current);

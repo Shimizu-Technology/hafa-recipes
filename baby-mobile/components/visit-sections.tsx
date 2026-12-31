@@ -7,7 +7,7 @@ import { eventWhen } from "@/lib/events";
 import { messageFor, type BabyRecord, type EventOccurrence, type RecordWrite } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
 import { useVisitEvent, useVisitRecords } from "@/lib/use-visit";
-import { heldDrafts, holdDraft, heldChoices, holdChoice, looseQuestions, nextAppointment, nextFitting, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, checkupZone, visitBaby, visitDayOf, visitIsSeries, visitMember, visitReturn, visitStage } from "@/lib/visits";
+import { looseQuestions, nextAppointment, nextFitting, withoutVisitWords, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, checkupZone, visitBaby, visitDayOf, visitIsSeries, visitMember, visitReturn, visitStage } from "@/lib/visits";
 import { dayKey, keyDate } from "@/lib/tracker";
 import { olderChild } from "../lib/child-home";
 import { profileToday } from "@/lib/timing";
@@ -27,39 +27,23 @@ import { addMutation } from "../lib/outbox";
 import { undoSaved } from "../lib/quick-care";
 import { assignmentLabel, babyLabel, choiceFor, generationOf, herLog, spaceForNew, startsShared } from "../lib/spaces";
 import type { EditorDraft } from "../lib/models";
-import { useSaveBeforeReload } from "../lib/offline-account";
+import { useVisitWords } from "../lib/visit-words";
 const useVisitAt = (visit: { occurred_at?: string; return_at?: string }) => useLocalSearchParams<{ at?: string }>().at ?? visit.return_at ?? visit.occurred_at;
 
-/** What's half-typed, for each visit and baby. Held above the box, so it's still there after a baby with no appointment. */
-export function useVisitDrafts() {
-  const [typed, setTyped] = useState<Record<string, string>>({});
-  const [choices, setChoices] = useState<Record<string, boolean>>({});
-  // Only held in memory: while there's anything typed, a reload of Clerk the app would start by itself waits.
-  useSaveBeforeReload(async () => {}, Object.values(typed).some((text) => !!text.trim()));
-  return { typed, write: (target: string, text: string) => setTyped((held) => ({ ...held, [target]: text })), choices, choose: (target: string, shared: boolean) => setChoices((held) => ({ ...held, [target]: shared })) };
-}
-/** The same on an appointment's own screen, so leaving it for a moment doesn't lose her words. */
-function useHeldDrafts(key: string) {
-  const [typed, setTyped] = useState(() => heldDrafts(key));
-  const [choices, setChoices] = useState(() => heldChoices(key));
-  return { typed, write: (target: string, text: string) => setTyped(holdDraft(key, target, text)), choices, choose: (target: string, shared: boolean) => setChoices(holdChoice(key, target, shared)) };
-}
-const draftTarget = ({ id, child_id }: Visit) => `${id}:${child_id ?? ""}`;
 /**
- * A box and a button that saves what's in it, offline too, and clears for the next one. Its words belong to `target`:
- * when the baby changes the box is another one, and what's saved goes where it was typed, wherever the screen has moved on to.
+ * A box and a button that saves what's in it, offline too, and clears for the next one (`save` does both, and is false when these words
+ * are already being saved). They belong to `target`, a visit, and what's saved goes where it was typed, wherever the screen has moved on to.
  * `between` goes under the box and above the button: who sees it, chosen once she's written it.
  */
-function QuickAdd({ target, drafts, label, action, placeholder, multiline, between, save }: { target: string; drafts: ReturnType<typeof useVisitDrafts>; label: string; action: string; placeholder: string; multiline?: boolean; between?: ReactNode; save: (text: string) => Promise<void> }) {
-  const { typed, write } = drafts, text = typed[target] ?? "", toast = useToast(), [busy, setBusy] = useState(false);
+function QuickAdd({ target, text, write, label, action, placeholder, multiline, between, busy, save }: { target: string; text: string; write: (text: string) => void; label: string; action: string; placeholder: string; multiline?: boolean; between?: ReactNode; busy: boolean; save: (text: string) => Promise<boolean> }) {
+  const toast = useToast();
   async function add() {
     if (!text.trim() || busy) return;
-    setBusy(true);
     // A problem goes in a toast, so nothing lands above the box she's typing in. Her words stay in it to try again.
-    try { await save(text); tap("success"); write(target, ""); } catch (e) { toast(messageFor(e)); } finally { setBusy(false); }
+    try { if (await save(text)) tap("success"); } catch (e) { toast(messageFor(e)); }
   }
   return <View style={{ gap: 8 }}>
-    <Field key={target} label={label} value={text} onChange={(words) => write(target, words)} placeholder={placeholder} multiline={multiline} maxLength={multiline ? 4000 : 1000} onSubmit={multiline ? undefined : () => void add()} returnKeyType={multiline ? undefined : "done"} />
+    <Field key={target} label={label} value={text} onChange={write} placeholder={placeholder} multiline={multiline} maxLength={multiline ? 4000 : 1000} onSubmit={multiline ? undefined : () => void add()} returnKeyType={multiline ? undefined : "done"} />
     {between}
     <Button secondary size="lg" icon="add" title={action} disabled={!text.trim()} busy={busy} onPress={() => void add()} />
   </View>;
@@ -68,34 +52,36 @@ function QuickAdd({ target, drafts, label, action, placeholder, multiline, betwe
  * A choice lives with its words and stays for the next entry until she returns to an empty box. In a sheet, `onSaved`
  * closes it, and `open` takes the way to Journal's editor so it can close first.
  */
-function VisitCapture({ visit, kind, drafts, onSaved, open }: { visit: Visit; kind: "question" | "journal"; drafts?: ReturnType<typeof useVisitDrafts>; onSaved?: () => void; open?: (go: () => void) => void }) {
-  const b = useBaby(), toast = useToast(), own = useVisitDrafts(), words = drafts ?? own, current = useRef(words), target = draftTarget(visit),
+function VisitCapture({ visit, kind, onSaved, open }: { visit: Visit; kind: "question" | "journal"; onSaved?: () => void; open?: (go: () => void) => void }) {
+  const b = useBaby(), toast = useToast(), target = visit.id,
     // Questions are for the family's visit; her notes start where her new entries do (Settings, #999).
-    defaultShared = kind === "question" || startsShared(b.state.bootstrap), chosen = words.choices[target] ?? defaultShared, setShared = (value: boolean) => words.choose(target, value),
+    defaultShared = kind === "question" || startsShared(b.state.bootstrap),
     event = b.records.find((row) => row.id === visit.id) ?? visit,
-    family = b.state.bootstrap?.spaces?.find((one) => one.id === event.space_id && one.kind === "family"), series = visit.repeats ?? !!event.data?.recurrence, shared = family?.role === "caregiver" ? false : chosen;
-  current.current = words;
-  useEffect(() => { if (family?.role === "caregiver") current.current.choose(target, false); }, [family?.role, target]);
-  useFocusEffect(useCallback(() => { if (!current.current.typed[target]?.trim()) current.current.choose(target, defaultShared); }, [target, defaultShared]));
-  if (kind === "question" && family?.role === "caregiver") return null;
+    family = b.state.bootstrap?.spaces?.find((one) => one.id === event.space_id && one.kind === "family"), series = visit.repeats ?? !!event.data?.recurrence, offered = !(kind === "question" && family?.role === "caregiver"),
+    box = useVisitWords(b, kind, visit, defaultShared, offered), setShared = box.choose, shared = family?.role === "caregiver" ? false : box.shared, current = useRef(box);
+  current.current = box;
+  useEffect(() => { if (offered && family?.role === "caregiver") current.current.choose(false); }, [offered, family?.role, target]);
+  useFocusEffect(useCallback(() => { if (!current.current.text.trim()) current.current.choose(defaultShared); }, [target, defaultShared]));
+  if (!offered) return null;
   /** The doctor's words with photos, in Journal's editor: what she's typed so far goes along, with the same sharing. */
   async function withPhotos() {
-    const id = Crypto.randomUUID(), slot = `visit-note:${id}`, typed = words.typed[target] ?? "";
+    const id = Crypto.randomUUID(), slot = `visit-note:${id}`, typed = box.text, taken = box.take();
+    if (!taken) return;
     try {
       await b.commit((state) => {
         const record = visitCapture(state, id, "journal", typed, visit, shared),
           space = record.data.just_me ? state.bootstrap!.personal_space_id : (state.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id);
-        return { ...state, drafts: { ...state.drafts, [slot]: { ...record, files: [], shared, ...(space ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation } : {}) } } };
+        return { ...state, drafts: { ...withoutVisitWords(state, box.slot).drafts, [slot]: { ...record, files: [], shared, ...(space ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation } : {}) } } };
       });
-      // What she typed went to the editor; anything typed while it saved stays in the box.
-      if ((current.current.typed[target] ?? "") === typed) current.current.write(target, "");
-      const go = () => router.push({ pathname: "/edit", params: { draft: slot, kind: "journal" } });
-      if (open) open(go); else go();
-    } catch (e) { toast(messageFor(e)); }
+    } catch (e) { taken.failed(); toast(messageFor(e)); return; }
+    // What she typed went to the editor; anything typed while it saved stays in the box.
+    taken.done();
+    const go = () => router.push({ pathname: "/edit", params: { draft: slot, kind: "journal" } });
+    if (open) open(go); else go();
   }
   return <View style={{ gap: 8 }}>
     {kind === "journal" && <Copy kind="small" tone="muted">Your own words, kept in your Journal too.</Copy>}
-    <QuickAdd target={draftTarget(visit)} drafts={words} multiline={kind === "journal"}
+    <QuickAdd target={target} text={box.text} write={box.write} busy={box.saving} multiline={kind === "journal"}
       label={kind === "journal" ? "In your words" : "Add a question for the doctor"}
       action={kind === "journal" ? "Save this note" : "Add question"}
       placeholder={kind === "journal" ? "Write it here" : "What do you want to ask?"}
@@ -118,14 +104,16 @@ function VisitCapture({ visit, kind, drafts, onSaved, open }: { visit: Visit; ki
         </View>
       </>}
       save={async (text) => {
-        const id = Crypto.randomUUID(), change = Crypto.randomUUID(); let privateNote = false, saved: RecordWrite | undefined;
+        const id = Crypto.randomUUID(), change = Crypto.randomUUID(), taken = box.take(); let privateNote = false, saved: RecordWrite | undefined;
+        if (!taken) return false;
         await b.commit((state) => {
           const record = visitCapture(state, id, kind, text, visit, shared),
             space = record.data.just_me ? state.bootstrap!.personal_space_id : (state.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id);
           privateNote = !!record.data.just_me;
           saved = record;
-          return addMutation(state, { id: change, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation, space_id: space, type: "save", record, files: [] });
-        });
+          return addMutation(withoutVisitWords(state, box.slot), { id: change, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation, space_id: space, type: "save", record, files: [] });
+        }).catch((e) => { taken.failed(); throw e; });
+        taken.done();
         // What the doctor said can be taken back from the toast, as Numbers and Shots can.
         const undo = kind === "journal" && saved ? undoSaved(b, saved) : undefined;
         const said = privateNote ? (kind === "journal" ? "Saved. Only you can see it, here and in Journal." : `Saved on this phone in Journal. Not attached to the shared ${series ? "repeating visit" : "visit"}.`) : "Saved on this phone. Waiting to sync.";
@@ -133,8 +121,9 @@ function VisitCapture({ visit, kind, drafts, onSaved, open }: { visit: Visit; ki
         else toast(said);
         void b.sync();
         onSaved?.();
+        return true;
       }} />
-    {kind === "journal" && <Button variant="ghost" icon="camera-outline" title="Add a photo with the doctor’s words" onPress={() => void withPhotos()} />}
+    {kind === "journal" && <Button variant="ghost" icon="camera-outline" title="Add a photo with the doctor’s words" disabled={box.saving} onPress={() => void withPhotos()} />}
   </View>;
 }
 /** A family visit holds questions about each baby, so it says whose each one is. */
@@ -146,18 +135,18 @@ function useWhose(visit: Visit) {
   };
 }
 /** Her questions for one visit, and a way to add another without leaving where she is. */
-export function VisitQuestions({ visit, limit, drafts }: { visit: Visit; limit?: number; drafts?: ReturnType<typeof useVisitDrafts> }) {
+export function VisitQuestions({ visit, limit }: { visit: Visit; limit?: number }) {
   const b = useBaby(), rows = visitQuestions(b.records, visit.id), shown = limit ? rows.slice(0, limit) : rows, whose = useWhose(visit), at = useVisitAt(visit), series = visitIsSeries(visit, b.records);
   // The box leads, so a question she adds goes in under it and never pushes the box down.
   return <View style={{ gap: 10 }}>
-    <VisitCapture visit={visit} kind="question" drafts={drafts} />
+    <VisitCapture visit={visit} kind="question" />
     {shown.length > 0 && <Grouped>{shown.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series && "Repeating visit"].filter(Boolean).join(" · ") || undefined} icon={kindIcon.question} onPress={() => openRecord(row, visit, at)} />)}</Grouped>}
     {rows.length > shown.length && <Copy kind="small" tone="muted">{`And ${rows.length - shown.length} more`}</Copy>}
   </View>;
 }
 /** What the doctor said, in the What they said sheet. Half-typed words outlast it, as on the page before. */
 export function VisitSaid({ visit, onSaved, open }: { visit: Visit; onSaved: () => void; open: (go: () => void) => void }) {
-  return <VisitCapture visit={visit} kind="journal" drafts={useHeldDrafts(`${useBaby().owner}:note`)} onSaved={onSaved} open={open} />;
+  return <VisitCapture visit={visit} kind="journal" onSaved={onSaved} open={open} />;
 }
 /**
  * Everything about the visit itself, on the appointment's own screen, in the order it's needed. Before the day: questions,
@@ -169,7 +158,6 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
   const b = useBaby(), toast = useToast(), at = useVisitAt(visit), returnAt = at, event = b.records.find((row) => row.id === visit.id && row.kind === "event"), series = visitIsSeries(visit, b.records), notes = visitNotes(b.records, visit.id), loose = looseQuestions(b.records, b.owner, event ?? visit), whose = useWhose(visit),
     // From before What they said: notes kept under "Your own notes", still shown and still opening in Journal.
     own = b.records.filter((row) => onVisit(row, visit.id) && row.data.provenance !== "clinician_instruction"),
-    questionDrafts = useHeldDrafts(`${b.owner}:question`),
     // From before the form stopped asking: Results stay hers to read here, under what the doctor said.
     results = !!event?.data.results?.trim() || (!!event?.data.result_status && event.data.result_status !== "unknown"),
     timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
@@ -188,7 +176,7 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
     <View style={{ gap: 10 }}>
       <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>
       {series && <Copy kind="small" tone="muted">Questions and notes belong to every date of this repeating visit.</Copy>}
-      <VisitQuestions visit={visit} drafts={questionDrafts} />
+      <VisitQuestions visit={visit} />
       {detached && <Copy kind="small" tone="muted">This visit isn’t linked to a child.</Copy>}
       {(!detached || children.length > 0) && <Grouped>
         <Row title="Doctor summary" detail={visitOnly ? "Questions and notes for this visit" : detached ? "Choose whose daily totals to include" : "One page with your questions, notes and daily totals"} icon="document-text-outline"
@@ -270,13 +258,13 @@ function AppointmentRetry({ resolution }: { resolution: ReturnType<typeof useVis
 }
 
 /** On Today: the next appointment's questions, under the next event, which may be something else. */
-export function NextVisitQuestions({ items, separate, drafts }: { items: readonly EventOccurrence[]; separate?: boolean; drafts?: ReturnType<typeof useVisitDrafts> }) {
-  const b = useBaby(), own = useVisitDrafts(), timeZone = b.state.bootstrap?.profile.timezone, today = useToday(), visit = nextAppointment(items, new Date(), timeZone), resolution = useVisitEvent(visit?.event_id), event = resolution.event;
+export function NextVisitQuestions({ items, separate }: { items: readonly EventOccurrence[]; separate?: boolean }) {
+  const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, today = useToday(), visit = nextAppointment(items, new Date(), timeZone), resolution = useVisitEvent(visit?.event_id), event = resolution.event;
   useVisitRecords(visit?.event_id);
   if (!visit || !event) return visit ? <AppointmentRetry resolution={resolution} /> : null;
   return <View style={{ gap: 8 }}>
     {separate && <Copy numeric kind="small" tone="muted">{`Questions for ${visit.title}, ${eventWhen(visit, today, timeZone)}`}</Copy>}
-    <VisitQuestions visit={{ id: visit.event_id, child_id: visit.child_id, occurred_at: visit.occurrence_start, return_at: visit.original_start, repeats: visit.repeats, space_id: event.space_id, data: { ...event.data, all_day: visit.all_day, timezone: visit.timezone } }} limit={3} drafts={drafts ?? own} />
+    <VisitQuestions visit={{ id: visit.event_id, child_id: visit.child_id, occurred_at: visit.occurrence_start, return_at: visit.original_start, repeats: visit.repeats, space_id: event.space_id, data: { ...event.data, all_day: visit.all_day, timezone: visit.timezone } }} limit={3} />
   </View>;
 }
 /**

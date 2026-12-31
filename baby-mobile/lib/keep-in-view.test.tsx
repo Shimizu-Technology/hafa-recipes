@@ -187,12 +187,20 @@ describe("a note box on a Screen", () => {
     expect(mock.scrolls).toEqual([]);
   });
 
-  it("leaves one-line fields to iOS, and a box in a scroll view of its own (a sheet's) to it", async () => {
+  it("keeps a one-line field clear of a bar docked over the page, as Today's log buttons are over the doctor question", async () => {
+    // iOS has it just above the keyboard already, behind the bar.
+    mock.box = { y: 340, height: 52 };
+    await draw(<Field label="Question" value="" onChange={() => undefined} />);
+    await act(async () => box("Question").props.onFocus());
+    await keyboardShows();
+    // Its end goes 74 higher, to 400 - 70 - 12.
+    expect(mock.scrolls).toEqual([{ y: 174, animated: true }]);
+  });
+  it("leaves a one-line field to iOS with no such bar, and a box in a scroll view of its own (a sheet's) to it", async () => {
     await draw(<>
       <Field label="Label" value="" onChange={() => undefined} />
       <ScrollView><Field label="Sheet notes" multiline value="" onChange={() => undefined} /></ScrollView>
-    </>);
-    expect(box("Label").props.onLayout).toBeUndefined();
+    </>, { footerBelow: true });
     expect(box("Sheet notes").props.onLayout).toBeUndefined();
     await act(async () => box("Label").props.onFocus());
     await act(async () => box("Sheet notes").props.onFocus());

@@ -35,7 +35,6 @@ import { trackerOnForChild } from "../../../lib/trackers";
 import { PregnancyHero, TipSection, WeekDetails } from "@/components/tips";
 import { AgeCard } from "@/components/age-card";
 import { NextEvent } from "@/components/event-row";
-import { useVisitDrafts } from "@/components/visit-sections";
 import { ageLine, dueLine, pregnancyProgress, profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { findBag, isBag, packedLine } from "../../../lib/hospital-bag";
 import { hiddenOnToday, weekPlan } from "../../../lib/this-week";
@@ -56,8 +55,6 @@ const recentFeedMs = 24 * 60 * 60_000;
 export default function Today() {
   const b = useBaby(), c = useColors(),
     now = useMinuteClock(),
-    // Here, because a baby who's due and one who's born each get their own layout, and a half-typed question outlasts both.
-    visitDrafts = useVisitDrafts(),
     children = b.state.bootstrap!.children,
     // The profile's calendar day, as the API counts pregnancy weeks and baby age.
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
@@ -194,7 +191,7 @@ export default function Today() {
       <WaitingShares />
       {pregnant && <WeekDetails child={child} now={today} tips={tipsNow.rows} />}
       {pregnant && <ThisWeek child={child} today={today} />}
-      <NextEvent childId={child.id} today={todayKey} now={now} drafts={visitDrafts} />
+      <NextEvent childId={child.id} today={todayKey} now={now} />
       {pregnant && <TipSection title="Coming up" view="upcoming" rows={tipsNext.rows} showTiming />}
       <Grouped>
         {/* From the third trimester, where she'd look for it, when This week (which leads with it) is hidden or has ended. It's also in Lists & routines. */}
@@ -216,7 +213,7 @@ export default function Today() {
     spitUpsToday = spitUpCare.all.filter(row => row.kind === "spit_up" && row.child_id === child?.id && recordDay(row.occurred_at, timezone) === todayKey),
     todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now)(summary?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
     todayLine = `Today: ${todayWords}`;
-  const nextOnCalendar = <NextEvent childId={child?.id ?? null} today={todayKey} now={now} drafts={visitDrafts} quiet={showCare}
+  const nextOnCalendar = <NextEvent childId={child?.id ?? null} today={todayKey} now={now} quiet={showCare}
     visitChild={older ? child ?? undefined : undefined} refreshKey={calendarRefresh} />;
   // In large text the dock fills the bottom half of a small phone, so a running sleep or what just saved leads the page.
   // A diaper or reading that needs the doctor leads the page too, for both parents: there it never moves what she's
