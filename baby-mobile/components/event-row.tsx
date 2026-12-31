@@ -6,6 +6,7 @@ import type { Child, EventCategory, EventOccurrence } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
 import { nextAppointment } from "../lib/visits";
 import { canChangeBaby } from "../lib/spaces";
+import { dots } from "../lib/care-format";
 import { useVisitAsk } from "./visit-sections";
 import { Copy, Grouped, Icon, PressTarget, Row, fonts, typeScale, useColors, type IconName } from "./ui";
 
@@ -31,7 +32,7 @@ export function EventRow({ item, day }: { item: EventOccurrence; day: string }) 
       <CategoryTile category={item.category} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text key={`t:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text }}>{item.title}</Text>
-        {!!detail && <Text key={`d:${fontScale}`} numberOfLines={1} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted }}>{detail}</Text>}
+        {!!detail && <Text key={`d:${fontScale}`} numberOfLines={1} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted }}>{dots(detail)}</Text>}
       </View>
       <Icon name="chevron-forward" size={18} color={c.muted} />
     </View>

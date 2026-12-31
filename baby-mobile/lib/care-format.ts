@@ -7,6 +7,8 @@ import { spitUpLine } from "./spit-up";
 export const ozToMl = 30;
 /** Keeps a number and its unit on one line ("3\u00A0oz", "1\u00A0h 20\u00A0min") without changing saved data. */
 export const nbsp = "\u00A0";
+/** "Poo · Yellow", with each dot kept on the end of its line, so a wrapped line never starts with one. */
+export const dots = (text: string) => text.replaceAll(" · ", `${nbsp}· `);
 export const bottleAmountText = (value: number, unit?: "ml" | "oz" | null) => `${value}${nbsp}${unit === "oz" ? "oz" : "mL"}`;
 
 export type BottleUnit = "mL" | "oz";

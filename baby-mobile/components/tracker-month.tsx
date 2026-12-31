@@ -8,7 +8,7 @@ import { dayOverlay } from "@/lib/care-summary";
 import { useEvents } from "@/lib/use-events";
 import { categoryName } from "@/lib/events";
 import { addDays, dayKey, keyDate, weekOf, type CareDay } from "@/lib/tracker";
-import { friendlyDate } from "@/lib/care-format";
+import { dots, friendlyDate } from "@/lib/care-format";
 import { Copy, Icon, Notice, PressTarget, fonts, useColors } from "./ui";
 
 const letters = ["S", "M", "T", "W", "T", "F", "S"];
@@ -116,7 +116,7 @@ export function TrackerMonth({ today, day, childId, birthDate, onPick, onOpen, c
       {jumps.map((jump) => <PressTarget key={jump.label} accessibilityRole="button" accessibilityLabel={`${jump.label}, ${friendlyDate(jump.key)}`} accessibilityHint="Opens that day" onPress={() => onOpen(jump.key)}
         style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Icon name={jump.label === "Born" ? "heart-outline" : "flag-outline"} size={16} color={c.accentText} />
-        <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.medium, fontSize: 14, lineHeight: 19, color: c.muted, fontVariant: ["tabular-nums"] }}>{`${jump.label} · ${friendlyDate(jump.key)}`}</Text>
+        <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.medium, fontSize: 14, lineHeight: 19, color: c.muted, fontVariant: ["tabular-nums"] }}>{dots(`${jump.label} · ${friendlyDate(jump.key)}`)}</Text>
       </PressTarget>)}
     </View>}
   </View>;

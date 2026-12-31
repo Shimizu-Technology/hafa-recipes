@@ -95,6 +95,17 @@ export function nextSide(rows: BabyRecord[], childId: string | null): "left" | "
   return started(last) === "left" ? "right" : started(last) === "right" ? "left" : undefined;
 }
 
+/**
+ * The last breastfeed of the past day, while a bottle is the newest feed. A bottle says nothing about which side to offer, so
+ * there's no next side then (`nextSide`): this is only what was logged, for her to go by.
+ */
+export function lastSide(rows: BabyRecord[], childId: string | null, now: Date) {
+  const feeds = rows.filter((row) => row.kind === "feeding" && row.child_id === childId).sort(newestFirst);
+  if (feeds[0]?.data.method !== "bottle") return undefined;
+  const last = feeds.find((row) => row.data.method === "breast" && !!row.data.side);
+  return last && now.getTime() - new Date(last.occurred_at).getTime() < day ? { side: last.data.side!, at: last.occurred_at } : undefined;
+}
+
 /** Prefill a new feed from the last one: same method, and the other breast after one side. */
 export function nextFeed(last?: Pick<BabyRecord, "data">): RecordData {
   const method = last?.data.method ?? "breast";

@@ -554,6 +554,22 @@ it("shows last fed and next side on opening, with no tap, for eyes and VoiceOver
   expect(plain(hero.props.accessibilityLabel)).toContain("Last fed 2 h ago.");
   expect(hero.props.accessibilityLabel).toContain("Next side right.");
 });
+it("keeps the side last fed on in the same place after a bottle, as a fact and not a next side, at the same height (UI-07)", async () => {
+  setup();
+  const nursed = breast("last", "left"), topUp = bottle("top-up", { amount: 2, unit: "oz" }, "2026-11-04T16:00:00.000Z");
+  const letters = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.borderLeftWidth === 1)[0].children.length;
+  await act(async () => { renderer = create(<CareGlance child={child} rows={[nursed]} now={new Date()} />); });
+  const before = letters();
+  await act(async () => renderer!.update(<CareGlance child={child} rows={[topUp, nursed]} now={new Date()} />));
+  expect(texts()).toEqual(expect.arrayContaining(["Last side", "Left"]));
+  expect(texts()).not.toContain("Next side");
+  expect(letters()).toBe(before);
+  expect(renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.minHeight === 24)).toHaveLength(1);
+  expect(plain(targets()[0].props.accessibilityLabel)).toContain("Last side left, 2 h ago.");
+  // Nursing switched off: no side at all.
+  await act(async () => renderer!.update(<CareGlance child={child} rows={[topUp, nursed]} now={new Date()} sides={false} />));
+  expect(texts()).not.toContain("Last side");
+});
 it("keeps Last fed in view beside Next side: the next side's column takes at most half the row", async () => {
   setup();
   await act(async () => { renderer = create(<CareGlance child={child} rows={[breast("last", "left")]} now={new Date()} />); });
@@ -1430,7 +1446,7 @@ describe("the running-sleep card", () => {
     expect(undo.parent!.props.style.justifyContent).toBe("space-between");
     const sized = (text: string) => renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.children === text).map((n) => n.props.maxFontSizeMultiplier);
     expect(sized("Sleep started")).toEqual([2]);
-    expect(sized("Saved · Fix")).toEqual([2]);
+    expect(sized("Saved\u00a0· Fix")).toEqual([2]);
     expect(sized("Undo")).toEqual([2]);
     expect(card()!.findAll((n) => String(n.type) === "Text" && n.props.children === "Sleeping").map((n) => n.props.maxFontSizeMultiplier)).toEqual([2]);
     // Its tap target doesn't shrink with the words.

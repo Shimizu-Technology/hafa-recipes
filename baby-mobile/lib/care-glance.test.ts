@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { nextSide, babyAge, sleepGlanceDetail, careGlance, glanceChild, nextFeed } from "./care-glance";
+import { lastSide, nextSide, babyAge, sleepGlanceDetail, careGlance, glanceChild, nextFeed } from "./care-glance";
 import { runningFeed } from "./feed-reducer";
 import fixture from "./fixtures/care-glance.json";
 import type { BabyRecord } from "./models";
@@ -112,6 +112,15 @@ it("does not fall back past the latest bottle or unordered Both feed", () => {
     breastfeed("left", "2026-11-04T03:00:00Z", { method: "breast", side: "left" }),
     breastfeed("right", "2026-11-04T01:00:00Z", { method: "breast", side: "right" }),
   ], "baby")).toBeUndefined();
+});
+it("has the side last fed on while a bottle is the newest feed, from the past day, and no guess at the next", () => {
+  const now = new Date("2026-11-04T06:00:00Z"), bottle = breastfeed("bottle", "2026-11-04T05:00:00Z", { method: "bottle", amount: 3, unit: "oz" }),
+    nursed = (at: string, side: "left" | "both", child?: string) => breastfeed(at, at, { method: "breast", side }, child);
+  expect(lastSide([nursed("2026-11-04T01:00:00Z", "left"), bottle, nursed("2026-11-04T04:00:00Z", "both"), nursed("2026-11-04T04:30:00Z", "left", "sibling")], "baby", now)).toEqual({ side: "both", at: "2026-11-04T04:00:00Z" });
+  // Nothing after a breastfeed, which has its own next side, and nothing more than a day old.
+  expect(lastSide([nursed("2026-11-04T05:30:00Z", "left"), bottle], "baby", now)).toBeUndefined();
+  expect(lastSide([bottle, nursed("2026-11-03T06:00:00Z", "left")], "baby", now)).toBeUndefined();
+  expect(lastSide([bottle], "baby", now)).toBeUndefined();
 });
 it("suggests no next side when there is no one-sided feed to go on", () => {
   expect(nextSide([], "baby")).toBeUndefined();

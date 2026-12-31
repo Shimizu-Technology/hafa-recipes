@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import type { BabyRecord, Child } from "@/lib/models";
 import { feedTotals, runningLimit, type RunningFeed } from "../lib/feed-reducer";
 import { bottleAmountText, duration, friendlyTime, nbsp, timeAgo } from "@/lib/care-format";
-import { babyAge, careGlance, nextSide } from "@/lib/care-glance";
+import { babyAge, careGlance, lastSide, nextSide } from "@/lib/care-glance";
 import { bottleLeftover, expiredShowsFor, leftoverLine, leftoverRoom, leftoverSpoken, type BottleLeftover } from "../lib/bottle-leftover";
 import { Card, Copy, PressTarget, fonts, typeScale, useColors } from "./ui";
 import { HeldLine } from "./held-line";
@@ -41,6 +41,8 @@ export const leftoverBoundary = (left: BottleLeftover | null) =>
 const sideNote = "Last record only. Follow your care team’s feeding plan.";
 
 const sideWord = { left: "Left", right: "Right", both: "Both sides" } as const;
+/** In large letters, in half the card. */
+const sideShort = { ...sideWord, both: "Both" } as const;
 
 /** Readable from across a dark room: when she last fed, and which side is next, with no tap. */
 export function CareGlance({ child, rows, now, running, timeZone, sides = true, whoLogged }: { child: Child; rows: BabyRecord[]; now: Date; running?: RunningFeed; timeZone?: string | null;
@@ -58,6 +60,8 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
     bottleRoom = !!bottle || !!child.details?.bottle,
     // Only with nothing running: "Feeding now Right, Next side Right" reads like a contradiction.
     next = running || !sides ? undefined : nextSide(rows, child.id),
+    // After a bottle nothing says which side is next, so its place has the side she last fed on, and how long ago.
+    last = running || !sides || next ? undefined : lastSide(rows, child.id, now), aside = next ?? last?.side,
     held = sides,
     elapsed = feed ? Math.max(0, Math.floor((now.getTime() - new Date(feed.occurred_at).getTime()) / 60_000)) : 0,
     value = elapsed < 2880 ? duration(elapsed) : `${Math.floor(elapsed / 1440)}${nbsp}days`,
@@ -96,26 +100,27 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
             {!Number.isFinite(elapsed) ? "Time not recorded" : elapsed < 1 ? "Just now" : <>{value} <Text style={{ fontSize: typeScale.footnote.fontSize, color: c.muted }}>ago</Text></>}
           </Text> : <Copy kind="heading">No recent feed</Copy>}
       </View>
-      {/* A block of its own on either side of "Next side", so starting or ending a feed keeps the card's height (UI-07). */}
-      {stacked && !next && <View style={{ gap: 2 }}>{facts}</View>}
+      {/* A block of its own on either side of the side, so starting or ending a feed keeps the card's height (UI-07). */}
+      {stacked && !aside && <View style={{ gap: 2 }}>{facts}</View>}
       {/* At most half the row, so it never squeezes "Last fed" out of sight. */}
-      {(!!next || (held && stacked)) && <View accessibilityElementsHidden={!next} importantForAccessibility={next ? "auto" : "no-hide-descendants"} style={{ opacity: next ? 1 : 0, gap: 2, alignItems: stacked ? "flex-start" : "flex-end", paddingLeft: stacked ? 0 : 14, flexShrink: 1, maxWidth: stacked ? undefined : "50%",
+      {(!!aside || (held && stacked)) && <View accessibilityElementsHidden={!aside} importantForAccessibility={aside ? "auto" : "no-hide-descendants"} style={{ opacity: aside ? 1 : 0, gap: 2, alignItems: stacked ? "flex-start" : "flex-end", paddingLeft: stacked ? 0 : 14, flexShrink: 1, maxWidth: stacked ? undefined : "50%",
         borderLeftWidth: stacked ? 0 : 1, borderLeftColor: c.border }}>
-        {eyebrow("Next side")}
-        <Text key={`next:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.display, fontSize: 40, lineHeight: 46, color: c.text }}>{sideWord[next ?? "left"]}</Text>
-        <View style={{ flexDirection: "row", gap: 6 }}>
+        {eyebrow(last ? "Last side" : "Next side")}
+        <Text key={`next:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.display, fontSize: 40, lineHeight: 46, color: c.text }}>{sideShort[aside ?? "left"]}</Text>
+        {/* As tall as the two letters, so the card is the same height either way. */}
+        {last ? <View style={{ minHeight: 24, justifyContent: "center" }}><Copy numeric fit kind="small" tone="muted">{timeAgo(last.at, now)}</Copy></View> : <View style={{ flexDirection: "row", gap: 6 }}>
           {(["left", "right"] as const).map((s) => <View key={s} style={{ width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center",
             borderWidth: 1.5, borderColor: s === next ? c.addFill : c.outline, backgroundColor: s === next ? c.addFill : "transparent" }}>
             <Text allowFontScaling={false} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, color: s === next ? c.onAdd : c.muted }}>{s === "left" ? "L" : "R"}</Text>
           </View>)}
-        </View>
+        </View>}
       </View>}
       {/* The side comes before the rest, so at the largest text both are in sight above the log buttons. */}
-      {stacked && !!next && <View style={{ gap: 2 }}>{facts}</View>}
+      {stacked && !!aside && <View style={{ gap: 2 }}>{facts}</View>}
     </View>
     {!stacked && <View style={{ gap: 2 }}>{facts}</View>}
   </Card>;
-  const spoken = `${side ? `${status}, ${side} side, started ${friendlyTime(running!.started_at, now, timeZone)}, ${active} active.` : feed ? `Last fed ${timeAgo(feed.occurred_at, now)}. ${detail}.` : "No feed logged yet."}${next ? ` Next side ${next}.` : ""}${bottle ? ` ${leftoverSpoken(bottle)}` : ""}`;
+  const spoken = `${side ? `${status}, ${side} side, started ${friendlyTime(running!.started_at, now, timeZone)}, ${active} active.` : feed ? `Last fed ${timeAgo(feed.occurred_at, now)}. ${detail}.` : "No feed logged yet."}${next ? ` Next side ${next}.` : last ? ` Last side ${last.side}, ${timeAgo(last.at, now)}.` : ""}${bottle ? ` ${leftoverSpoken(bottle)}` : ""}`;
   // The card names the running feed when there is one, which may not be the newest record (a bottle top-up can be newer).
   const opens = side ? running!.record.id : feed?.id;
   const card = opens ? <PressTarget accessibilityRole="button" accessibilityLabel={spoken} accessibilityHint="Opens this feeding entry"

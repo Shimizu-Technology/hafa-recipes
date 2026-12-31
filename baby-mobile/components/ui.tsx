@@ -27,6 +27,7 @@ import {
   type ColorValue,
   type HostInstance,
 } from "react-native";
+import { dots } from "../lib/care-format";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -267,7 +268,7 @@ export function Copy({
         textAlign: align,
       }}
     >
-      {children}
+      {typeof children === "string" ? dots(children) : children}
     </Text>
   );
 }

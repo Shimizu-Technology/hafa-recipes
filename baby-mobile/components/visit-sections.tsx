@@ -134,20 +134,42 @@ function useWhose(visit: Visit) {
     return name ? `For ${name}` : undefined;
   };
 }
+/** Her questions for one visit, each opening on its own page. */
+function QuestionRows({ visit, open = (go) => go() }: { visit: Visit; open?: (go: () => void) => void }) {
+  const b = useBaby(), rows = visitQuestions(b.records, visit.id), whose = useWhose(visit), at = useVisitAt(visit), series = visitIsSeries(visit, b.records);
+  return <>{rows.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series && "Repeating visit"].filter(Boolean).join(" · ") || undefined} icon={kindIcon.question} onPress={() => open(() => openRecord(row, visit, at))} />)}</>;
+}
 /**
- * Her questions for one visit, and a way to add another without leaving where she is. In the sheet from Today, `arrived`
- * says it's still, so the box can take the keyboard, `onSaved` closes it, and `open` closes it before going anywhere.
+ * The questions sheet (`/visit/question`), from Today and from the visit's own page. `arrived` says it's still, so the box
+ * can take the keyboard, `onSaved` closes it, and `open` closes it before going anywhere.
  */
-export function VisitQuestions({ visit, arrived, onSaved, open = (go) => go() }: { visit: Visit; arrived?: boolean; onSaved?: () => void; open?: (go: () => void) => void }) {
-  const b = useBaby(), rows = visitQuestions(b.records, visit.id), whose = useWhose(visit), at = useVisitAt(visit), series = visitIsSeries(visit, b.records), field = useRef<TextInput>(null);
+export function VisitQuestions({ visit, arrived, onSaved, open }: { visit: Visit; arrived?: boolean; onSaved?: () => void; open?: (go: () => void) => void }) {
   // With questions saved already, the keyboard would cover them, so she taps the box when she's ready to add one.
-  const empty = !rows.length;
+  const empty = !visitQuestions(useBaby().records, visit.id).length, field = useRef<TextInput>(null);
   useEffect(() => { if (arrived && empty) field.current?.focus(); }, [arrived]);
   // The box leads, so a question she adds goes in under it and never pushes the box down.
   return <View style={{ gap: 10 }}>
     <VisitCapture visit={visit} kind="question" onSaved={onSaved} inputRef={field} />
-    {rows.length > 0 && <Grouped>{rows.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series && "Repeating visit"].filter(Boolean).join(" · ") || undefined} icon={kindIcon.question} onPress={() => open(() => openRecord(row, visit, at))} />)}</Grouped>}
+    {!empty && <Grouped><QuestionRows visit={visit} open={open} /></Grouped>}
   </View>;
+}
+/** What she's typed for this visit and not added, on the row that opens the sheet it's waiting in. */
+const useUnsent = (visit?: Visit) => useWordsIn(useBaby(), "question", visit).trim().replace(/\s+/g, " ");
+const writeQuestion = (id: string, at?: string) => router.push({ pathname: "/visit/[part]", params: { part: "question", id, ...(at ? { at } : {}) } });
+/**
+ * On the visit's own page: a row that opens the sheet Today uses, so the keyboard can't cover the box or the choice of who
+ * sees it, with what's saved under it. A caregiver can't ask on the family's visit, so has only the list.
+ */
+function VisitAsk({ visit }: { visit: Visit }) {
+  const b = useBaby(), typed = useUnsent(visit), at = useVisitAt(visit), { fontScale } = useWindowDimensions(),
+    space = b.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id,
+    asks = b.state.bootstrap?.spaces?.find((one) => one.id === space && one.kind === "family")?.role !== "caregiver";
+  if (!asks && !visitQuestions(b.records, visit.id).length) return null;
+  return <Grouped>
+    {asks && <Row title="Add a question" {...(fontScale >= 1.3 ? { reservedDetailLines: 3 } : { detailLines: 1 })} icon="create-outline" hint="Opens a place to write one"
+      detail={typed ? `Not added yet: ${typed}` : "Write one down for this visit"} onPress={() => writeQuestion(visit.id, at)} />}
+    <QuestionRows visit={visit} />
+  </Grouped>;
 }
 /** What the doctor said, in the What they said sheet. Half-typed words outlast it, as on the page before. */
 export function VisitSaid({ visit, onSaved, open }: { visit: Visit; onSaved: () => void; open: (go: () => void) => void }) {
@@ -189,7 +211,7 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
     <View style={{ gap: 10 }}>
       <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>
       {series && <Copy kind="small" tone="muted">Questions and notes belong to every date of this repeating visit.</Copy>}
-      <VisitQuestions visit={visit} />
+      <VisitAsk visit={visit} />
       {detached && <Copy kind="small" tone="muted">This visit isn’t linked to a child.</Copy>}
     </View>
     {loose.length > 0 && <View style={{ gap: 10 }}>
@@ -270,7 +292,7 @@ function AppointmentRetry({ resolution }: { resolution: ReturnType<typeof useVis
  */
 export function useVisitAsk(items: readonly EventOccurrence[], now: Date): { row?: ReactElement; retry?: ReactElement } {
   const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, visit = nextAppointment(items, now, timeZone), resolution = useVisitEvent(visit?.event_id), event = resolution.event,
-    typed = useWordsIn(b, "question", visit && { id: visit.event_id, child_id: visit.child_id }).trim().replace(/\s+/g, " "), { fontScale } = useWindowDimensions();
+    typed = useUnsent(visit && { id: visit.event_id, child_id: visit.child_id }), { fontScale } = useWindowDimensions();
   useVisitRecords(visit?.event_id);
   if (!visit) return {};
   if (!event) return resolution.retry ? { retry: <AppointmentRetry resolution={resolution} /> } : {};
@@ -278,7 +300,7 @@ export function useVisitAsk(items: readonly EventOccurrence[], now: Date): { row
   const saved = visitQuestions(b.records, visit.event_id).length;
   return { row: <Row title="Questions for the doctor" {...(fontScale >= 1.3 ? { reservedDetailLines: 3 } : { detailLines: 1 })} numericDetail icon={kindIcon.question} hint="Opens a place to write one"
     detail={typed ? `Not added yet: ${typed}` : saved ? `${saved} saved for this visit · Add another` : "Write one down for this visit"}
-    onPress={() => router.push({ pathname: "/visit/[part]", params: { part: "question", id: visit.event_id, at: visit.original_start } })} /> };
+    onPress={() => writeQuestion(visit.event_id, visit.original_start)} /> };
 }
 /**
  * In Journal: every saved question onto the next appointment, in one tap. They stay in Journal too. `child` is the baby the
