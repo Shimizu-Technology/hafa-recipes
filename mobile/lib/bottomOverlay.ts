@@ -31,20 +31,22 @@ export function useTabScreenBottomInset(): number {
   return useSyncExternalStore(subscribe, getInset, getInset);
 }
 
-let screenBottom: { owner: object; height: number } | null = null;
+let screenDock: { owner: object; height: number } | null = null;
+const getDock = () => screenDock?.height ?? 0;
 
-/** What a screen outside the tabs keeps at its bottom (a pinned bar, the Ask pill), so a toast sits above it. */
-export function reportScreenBottom(owner: object, height: number | null) {
+/**
+ * Record what the focused screen keeps at its bottom (a pinned bar, its own Ask pill) so floating things sit above it;
+ * 0 when it leaves. Measured from the tab bar on a tab, else from the window bottom.
+ */
+export function reportScreenDock(owner: object, height: number) {
   // A screen that is leaving never clears what the next one reported.
-  if (height === null && screenBottom?.owner !== owner) return;
-  screenBottom = height === null ? null : { owner, height };
+  if (!(height > 0) && screenDock && screenDock.owner !== owner) return;
+  screenDock = height > 0 ? { owner, height } : null;
   listeners.forEach((listener) => listener());
 }
 
-const getScreenBottom = () => screenBottom?.height ?? 0;
-
-export function useScreenBottom(): number {
-  return useSyncExternalStore(subscribe, getScreenBottom, getScreenBottom);
+export function useScreenDockHeight(): number {
+  return useSyncExternalStore(subscribe, getDock, getDock);
 }
 
 /** The tab bar is on screen whenever the root route is the tab group. */
@@ -57,17 +59,17 @@ export function isTabRoute(segments: readonly string[]): boolean {
  * just above the measured tab bar; elsewhere it keeps the screen's own clearance
  * (for example cook mode's step controls).
  */
-export function overlayBottom({ inTabs, tabInset, windowInset, clearance, stacked = 0, screenBottom = 0 }: {
+export function overlayBottom({ inTabs, tabInset, windowInset, clearance, stacked = 0, dock = 0 }: {
   inTabs: boolean;
   tabInset: number;
   windowInset: number;
   clearance: number;
   stacked?: number;
-  /** From `useScreenBottom`. */
-  screenBottom?: number;
+  /** From `useScreenDockHeight`. */
+  dock?: number;
 }): number {
-  if (inTabs && tabInset > 0) return tabInset + OVERLAY_GAP + stacked;
-  return Math.max(windowInset + clearance, screenBottom && screenBottom + OVERLAY_GAP) + stacked;
+  if (inTabs && tabInset > 0) return tabInset + dock + OVERLAY_GAP + stacked;
+  return Math.max(windowInset + clearance, dock && dock + OVERLAY_GAP) + stacked;
 }
 
 /** Height of the floating Ask Håfa pill (kept here so lists can clear it without importing UI). */

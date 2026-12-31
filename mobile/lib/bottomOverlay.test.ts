@@ -12,10 +12,10 @@ import {
   cookTimerPlacement,
   isTabRoute,
   overlayBottom,
-  reportScreenBottom,
+  reportScreenDock,
   reportTabScreenBottomInset,
   scrollEndPadding,
-  useScreenBottom,
+  useScreenDockHeight,
   useTabScreenBottomInset,
 } from './bottomOverlay';
 
@@ -24,6 +24,14 @@ describe('bottom overlay placement', () => {
     expect(isTabRoute(['(tabs)', 'recipes'])).toBe(true);
     expect(isTabRoute(['recipe', '[id]'])).toBe(false);
     expect(isTabRoute([])).toBe(false);
+  });
+
+  it('clears a bar the tab screen pins above the tab bar', () => {
+    const base = { inTabs: true, tabInset: 83, windowInset: 34, clearance: 16 };
+    expect(overlayBottom({ ...base, dock: 66 })).toBe(overlayBottom(base) + 66);
+    // The bar belongs to a tab screen, so it changes nothing elsewhere.
+    // The next screen's own clearance already covers a low bar.
+    expect(overlayBottom({ ...base, inTabs: false, clearance: 80, dock: 66 })).toBe(overlayBottom({ ...base, inTabs: false, clearance: 80 }));
   });
 
   it('floats above the reported tab bar inside tabs', () => {
@@ -39,19 +47,18 @@ describe('bottom overlay placement', () => {
   });
 
   it("floats above a screen's own pinned bar, and forgets it when that screen leaves", async () => {
-    expect(overlayBottom({ inTabs: false, tabInset: 83, windowInset: 34, clearance: 80, screenBottom: 158 })).toBe(158 + OVERLAY_GAP);
-    expect(overlayBottom({ inTabs: false, tabInset: 83, windowInset: 34, clearance: 80, screenBottom: 20 })).toBe(114);
-    expect(overlayBottom({ inTabs: true, tabInset: 90, windowInset: 34, clearance: 80, screenBottom: 158 })).toBe(90 + OVERLAY_GAP);
+    expect(overlayBottom({ inTabs: false, tabInset: 83, windowInset: 34, clearance: 80, dock: 158 })).toBe(158 + OVERLAY_GAP);
+    expect(overlayBottom({ inTabs: false, tabInset: 83, windowInset: 34, clearance: 80, dock: 20 })).toBe(114);
     let seen = -1;
-    const Probe = () => { seen = useScreenBottom(); return null; };
+    const Probe = () => { seen = useScreenDockHeight(); return null; };
     const root = createRoot(), first = {}, second = {};
     try {
       await act(async () => root.render(React.createElement(Probe)));
-      await act(async () => reportScreenBottom(first, 158));
+      await act(async () => reportScreenDock(first, 158));
       expect(seen).toBe(158);
-      await act(async () => { reportScreenBottom(second, 94); reportScreenBottom(first, null); });
+      await act(async () => { reportScreenDock(second, 94); reportScreenDock(first, 0); });
       expect(seen).toBe(94);
-      await act(async () => reportScreenBottom(second, null));
+      await act(async () => reportScreenDock(second, 0));
       expect(seen).toBe(0);
     } finally { await act(async () => root.unmount()); }
   });

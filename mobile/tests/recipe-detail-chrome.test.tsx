@@ -23,7 +23,7 @@ vi.mock('expo-router/react-navigation', () => ({ useIsFocused: () => m.focused }
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 54, bottom: 34 }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: host('Icon') }));
 vi.mock('@/components/chrome/HafaTabBar', () => ({ useKeyboardVisible: () => m.keyboard }));
-vi.mock('@/lib/bottomOverlay', () => ({ ASK_PILL_HEIGHT: 48, reportScreenBottom: m.report }));
+vi.mock('@/lib/bottomOverlay', () => ({ ASK_PILL_HEIGHT: 48, reportScreenDock: m.report }));
 vi.mock('@/components/Themed', () => ({ Text: host('Text'), useColors: () => ({ background: '#FFFFFF', text: '#000000' }) }));
 
 import { RecipeDetailFrame, RecipeDetailScroll, recipeHeaderRanges } from '../components/RecipeDetailChrome';
@@ -113,7 +113,7 @@ it('keeps the Ask pill above the pinned bar, and hides both with the keyboard', 
     expect(m.report.mock.lastCall?.[1]).toBe(94 + 16 + 48);
     m.focused = false;
     await act(async () => root.render(page()));
-    expect(m.report.mock.lastCall?.[1]).toBeNull();
+    expect(m.report.mock.lastCall?.[1]).toBe(0);
     m.focused = true;
     m.keyboard = true;
     await act(async () => root.render(page()));

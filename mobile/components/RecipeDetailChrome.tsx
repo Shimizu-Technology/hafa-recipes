@@ -19,7 +19,7 @@ import Animated, {
 import { Text, useColors } from '@/components/Themed';
 import { layout, type ThemeColors } from '@/constants/Colors';
 import { useKeyboardVisible } from '@/components/chrome/HafaTabBar';
-import { ASK_PILL_HEIGHT, reportScreenBottom } from '@/lib/bottomOverlay';
+import { ASK_PILL_HEIGHT, reportScreenDock } from '@/lib/bottomOverlay';
 
 export type RecipeHeaderAction = {
   icon: keyof typeof Ionicons.glyphMap;
@@ -166,8 +166,8 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
   const screenBottom = floating ? pillBottom + ASK_PILL_HEIGHT : dockHeight ?? 0;
   useEffect(() => {
     if (!focused) return undefined;
-    reportScreenBottom(owner, screenBottom);
-    return () => reportScreenBottom(owner, null);
+    reportScreenDock(owner, screenBottom);
+    return () => reportScreenDock(owner, 0);
   }, [focused, owner, screenBottom]);
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
   const headerHeight = Math.max(insets.top + RECIPE_HEADER_BAR, measuredHeaderHeight);

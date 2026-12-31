@@ -258,6 +258,9 @@ export function Input({
 }
 
 // Button component
+/** A bar that stays on screen keeps one line at every text size, so the page under it stays readable. */
+export const PINNED_TEXT_SCALE = 1.6;
+
 interface ButtonProps {
   title: string;
   onPress: () => void;
@@ -265,6 +268,8 @@ interface ButtonProps {
   loading?: boolean;
   variant?: 'primary' | 'secondary' | 'ghost' | 'outline';
   size?: 'sm' | 'md' | 'lg';
+  /** Always on screen, outside the scroll. */
+  pinned?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -275,6 +280,7 @@ export function Button({
   loading,
   variant = 'primary',
   size = 'md',
+  pinned,
   style,
 }: ButtonProps) {
   const colors = useColors();
@@ -346,6 +352,7 @@ export function Button({
     >
       {loading && <ActivityIndicator color={getTextColor()} size="small" />}
       <Text
+        {...(pinned ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.6, maxFontSizeMultiplier: PINNED_TEXT_SCALE } : null)}
         style={{
           color: getTextColor(),
           flexShrink: 1,
