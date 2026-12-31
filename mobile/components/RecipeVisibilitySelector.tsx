@@ -64,7 +64,7 @@ export function RecipeVisibilitySelector({
         </RNView>
       </RNView>}
 
-      {/* Compact: a segmented pair on a tonal track, the chosen side a white sheet. Full: two hairline rows, the chosen one in ink. */}
+      {/* Compact: a segmented pair on a tonal track, the chosen side filled like every other switch. Full: two hairline rows, the chosen one in ink. */}
       <RNView style={[styles.options, compact && [styles.track, { backgroundColor: colors.surface2 }], sideBySide && { flexDirection: 'row' }]} accessibilityRole="radiogroup">
         {options.map((option) => {
           const selected = value === option.value;
@@ -77,8 +77,8 @@ export function RecipeVisibilitySelector({
                 styles.option,
                 sideBySide && { flex: 1 },
                 compact ? [styles.segment, {
-                  backgroundColor: selected ? colors.backgroundElevated : 'rgba(0,0,0,0)',
-                  borderColor: selected ? colors.border : 'rgba(0,0,0,0)',
+                  backgroundColor: selected ? colors.chromeSegment : 'rgba(0,0,0,0)',
+                  borderColor: selected ? colors.chromeSegmentBorder : 'rgba(0,0,0,0)',
                 }] : {
                   backgroundColor: colors.backgroundElevated,
                   borderColor: selected ? selectedColor : colors.border,
@@ -93,7 +93,7 @@ export function RecipeVisibilitySelector({
               accessibilityHint={option.description}
               accessibilityState={{ checked: selected, disabled }}
             >
-              {compact && <Ionicons name={option.icon} size={16} color={selected ? colors.text : colors.textSecondary} />}
+              {compact && <Ionicons name={option.icon} size={16} color={selected ? colors.onChromeSegment : colors.textSecondary} />}
               {!compact && <RNView
                 style={[
                   styles.optionIcon,
@@ -110,7 +110,7 @@ export function RecipeVisibilitySelector({
                 <Text
                   style={[
                     styles.optionTitle,
-                    { color: compact && !selected ? colors.textSecondary : colors.text },
+                    { color: !compact ? colors.text : selected ? colors.onChromeSegment : colors.textSecondary },
                   ]}
                 >
                   {option.title}

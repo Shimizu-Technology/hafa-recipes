@@ -33,7 +33,7 @@ import { useAskPillScroll } from '@/lib/askPill';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
 import { LibraryLatest, pickLatestRecipe } from '@/components/LibraryLatest';
 
-const SOURCE_LABELS: Record<Exclude<SourceFilter, 'all'>, string> = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', website: 'Website', manual: 'Manual' };
+const SOURCE_LABELS: Record<Exclude<SourceFilter, 'all'>, string> = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', website: 'Website', manual: 'Your own' };
 
 const ITEMS_PER_PAGE = 20;
 
@@ -591,7 +591,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
         </ScrollView>
       ) : isLoading && !displayRecipes?.length ? (
         // A scroll view, so iOS insets the skeleton below the large-title bar instead of behind it.
-        <ScrollView testID="library-loading" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingTop: layout.underHeader }}>
+        <ScrollView testID="library-loading" accessibilityLabel="Loading recipes" contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingTop: layout.underHeader }}>
           <SkeletonRecipeList count={isGrid ? 6 : 4} layout={isGrid ? 'grid' : 'list'} />
         </ScrollView>
       ) : (

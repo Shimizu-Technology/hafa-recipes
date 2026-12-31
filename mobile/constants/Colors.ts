@@ -32,7 +32,9 @@ const Colors = {
     tabIconDefault: '#68554B', tabIconSelected: '#5B3827', tabLabelSelected: '#5B3827',
     card: '#FFFFFF', cardBackground: '#FFFFFF', cardBorder: 'transparent',
     success: '#2F643E', successSoft: '#E0ECE3', onSuccess: '#FFFBF7', warning: '#8B5306', destructive: '#B6322B', error: '#B6322B', onError: '#FFFBF7', shadowColor: '#281D18',
-    chromeBar: '#FFFDFB', chromeHairline: '#ECE0D6', chromeIndicator: 'rgba(91,56,39,0.08)', chromeSegment: '#FFFFFF',
+    chromeBar: '#FFFDFB', chromeHairline: '#ECE0D6', chromeIndicator: 'rgba(91,56,39,0.08)', 
+    /** The chosen half of a switch: its fill, the label on it and its edge. */
+    chromeSegment: '#FFFFFF', onChromeSegment: '#281D18', chromeSegmentBorder: '#DFCFC2',
     /** 1pt rules between rows and around sheets. */
     hairline: '#ECE0D6',
     /** A filled active object (selected chip, user chat bubble) and the text on it. */
@@ -58,7 +60,8 @@ const Colors = {
     tabIconDefault: '#B8A59B', tabIconSelected: '#EDA376', tabLabelSelected: '#EDA376',
     card: '#221B17', cardBackground: '#221B17', cardBorder: 'transparent',
     success: '#78C990', successSoft: '#1B2A1F', onSuccess: '#14100E', warning: '#ECB556', destructive: '#FF7B70', error: '#FF7B70', onError: '#14100E', shadowColor: '#000000',
-    chromeBar: '#1B1613', chromeHairline: '#302621', chromeIndicator: 'rgba(237,163,118,0.10)', chromeSegment: '#322823',
+    chromeBar: '#1B1613', chromeHairline: '#302621', chromeIndicator: 'rgba(237,163,118,0.10)', 
+    chromeSegment: '#CA855C', onChromeSegment: '#1D110B', chromeSegmentBorder: '#CA855C',
     hairline: '#302621',
     ink: '#CA855C', onInk: '#1D110B',
     photoButton: 'rgba(34,27,23,0.92)',

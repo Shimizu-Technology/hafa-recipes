@@ -34,7 +34,7 @@ import { useTextSize, TEXT_SIZE_LABELS, TextSizeOption } from '@/hooks/useTextSi
 import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import { resolveAppVersion } from '@/lib/appVersion';
 import { resolveSettingsProfileName } from '@/lib/settingsProfile';
-import { formatSavedRecipeCount } from '@/lib/recipeCount';
+import { formatAddedRecipeCount } from '@/lib/recipeCount';
 import { loadUsageAnalyticsPreference, setUsageAnalyticsPreference } from '@/lib/usageAnalytics';
 
 const APP_STORE_URL = 'https://apps.apple.com/us/app/recipe-extractor-gu/id6755892896';
@@ -77,7 +77,7 @@ function NewRecipeVisibilityRow({ colors, sheet }: { colors: ReturnType<typeof u
                 index === options.length - 1 && styles.segmentedLast,
               ]}
             >
-              <Text style={[styles.segmentedText, { color: current === option.key ? colors.text : colors.textSecondary }]}>{option.label}</Text>
+              <Text style={[styles.segmentedText, { color: current === option.key ? colors.onChromeSegment : colors.textSecondary }]}>{option.label}</Text>
             </Pressable>
           ))}
         </RNView>
@@ -447,7 +447,7 @@ export default function SettingsScreen() {
             ) : (
               <RNView style={styles.recipeCountRow}>
                 <Text style={[styles.recipeCountText, { color: colors.textSecondary }]}>
-                  {countData?.count !== undefined ? formatSavedRecipeCount(countData.count) : 'Counting your recipes…'}
+                  {countData?.count !== undefined ? formatAddedRecipeCount(countData.count) : 'Counting your recipes…'}
                 </Text>
               </RNView>
             )
@@ -522,7 +522,7 @@ export default function SettingsScreen() {
                   >
                     <Text style={[
                       styles.segmentedText,
-                      { color: themePreference === theme.key ? colors.text : colors.textSecondary },
+                      { color: themePreference === theme.key ? colors.onChromeSegment : colors.textSecondary },
                     ]}>
                       {theme.label}
                     </Text>
@@ -558,7 +558,7 @@ export default function SettingsScreen() {
                   >
                     <Text style={[
                       styles.segmentedText,
-                      { color: textSize === size.key ? colors.text : colors.textSecondary },
+                      { color: textSize === size.key ? colors.onChromeSegment : colors.textSecondary },
                     ]}>
                       {size.label}
                     </Text>
@@ -836,7 +836,7 @@ export default function SettingsScreen() {
             </RNView>
           </RNView>
           <Text style={[styles.sectionFooter, { color: colors.textSecondary }]}>
-            In production, PostHog counts screen visits and actions such as starting Cook Mode.
+            We use PostHog to count screen visits and actions, such as starting Cook Mode.
             Events include a random app installation ID, device model and type, operating system,
             app version, and locale. Analytics never includes recipe content, search text, or
             your account information.

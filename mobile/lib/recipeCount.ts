@@ -5,7 +5,7 @@ export function formatRecipeCount(total: number, shown?: number): string {
   return `${total} ${noun}`;
 }
 
-/** Describe the saved-recipe total shown in Settings, e.g. "9 recipes saved". */
-export function formatSavedRecipeCount(total: number): string {
-  return `${formatRecipeCount(total)} saved`;
+/** The Settings total. It counts recipes this account added, not ones saved from other people. */
+export function formatAddedRecipeCount(total: number): string {
+  return `${formatRecipeCount(total)} added by you`;
 }

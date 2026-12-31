@@ -694,7 +694,7 @@ function RecipeDetailScreenContent() {
             )}
 
             <Text style={[styles.source, { color: colors.textSecondary }]}>
-              {recipeCreditLine(recipe, sourceLabel)}
+              {recipeCreditLine(recipe, sourceLabel) || (isOwner ? 'Your recipe' : 'Community recipe')}
             </Text>
             {facts.length > 0 && <RNView style={styles.facts}>
               {facts.map((fact) => (

@@ -431,11 +431,11 @@ describe('SettingsScreen accessibility', () => {
     expect(mocks.refetchCount).toHaveBeenCalledOnce();
   });
 
-  it('shows the saved recipe total as a quiet account line', async () => {
+  it('shows the added recipe total as a quiet account line', async () => {
     const renderer = await renderSettings();
     const all = renderer.root.findAll(() => true);
 
-    expect(all.filter((node) => node.type === ('ThemedText' as unknown) && textOf(node) === '7 recipes saved'))
+    expect(all.filter((node) => node.type === ('ThemedText' as unknown) && textOf(node) === '7 recipes added by you'))
       .toHaveLength(1);
     expect(all.filter((node) => node.type === ('SectionHeader' as unknown) && textOf(node) === 'Statistics'))
       .toHaveLength(0);

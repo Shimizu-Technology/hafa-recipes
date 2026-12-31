@@ -20,7 +20,7 @@ const SOURCE_FILTERS = [
   { key: 'youtube', label: 'YouTube', icon: 'logo-youtube' },
   { key: 'instagram', label: 'Instagram', icon: 'logo-instagram' },
   { key: 'website', label: 'Website', icon: 'globe-outline' },
-  { key: 'manual', label: 'Manual', icon: 'create-outline' },
+  { key: 'manual', label: 'Your own', icon: 'create-outline' },
 ] as const;
 
 const TIME_FILTERS = [

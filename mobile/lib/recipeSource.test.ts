@@ -9,7 +9,7 @@ describe('recipe source presentation', () => {
       label: 'Text import',
     });
     expect(getRecipeSourcePresentation('photo').label).toBe('Photo import');
-    expect(getRecipeSourcePresentation('manual').label).toBe('Manual');
+    expect(getRecipeSourcePresentation('manual').label).toBe('');
   });
 
   it('uses a safe fallback for future source types', () => {

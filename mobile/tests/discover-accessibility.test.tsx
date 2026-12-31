@@ -161,7 +161,7 @@ function byText(renderer: ReactTestRenderer, text: string) {
 
 const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 
-const SOURCE_LABELS = ['All Sources', 'TikTok', 'YouTube', 'Instagram', 'Website', 'Manual'];
+const SOURCE_LABELS = ['All Sources', 'TikTok', 'YouTube', 'Instagram', 'Website', 'Your own'];
 
 describe('Discover accessibility', () => {
   beforeEach(() => {
