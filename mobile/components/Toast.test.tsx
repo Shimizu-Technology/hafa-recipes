@@ -32,9 +32,7 @@ it.each([[1, 1, false], [1.2, 1.3, true], [3.1, 1, true]])('gives the message it
     await act(async () => { showToast({ message: 'Added to your grocery list', actionLabel: 'View list', onAction: vi.fn() }); });
     const texts = root.container.queryAll((n) => n.type === 'Text');
     expect(texts.map((n) => n.props.maxFontSizeMultiplier)).toEqual([1.6, 1.6]);
-    const style = Object.assign({}, ...texts[0].props.style.filter(Boolean));
-    expect(style.flexBasis).toBe(stacked ? '80%' : undefined);
     const toast = root.container.queryAll((n) => n.type === 'AnimatedView')[0];
-    expect(Object.assign({}, ...toast.props.style.filter(Boolean)).flexWrap).toBe(stacked ? 'wrap' : undefined);
+    expect(Object.assign({}, ...toast.props.style.filter(Boolean)).flexDirection).toBe(stacked ? 'column' : 'row');
   } finally { await act(async () => { hideToast(); root.unmount(); }); }
 });

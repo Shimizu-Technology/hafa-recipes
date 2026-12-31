@@ -130,32 +130,36 @@ export function ToastHost({ announce = true }: { announce?: boolean } = {}) {
           animatedStyle,
         ]}
       >
-        {icon && <Ionicons name={icon.name} size={20} color={icon.color} />}
-        {/* No line cap: callers keep copy short, and the text size cap bounds the height. */}
-        <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.message, stacked && styles.messageStacked, { color: surface.text }]}>
-          {shown.message}
-        </Text>
-        {shown.actionLabel && (
-          <TouchableOpacity
-            style={[styles.action, stacked && styles.actionStacked]}
-            onPress={() => runToastAction(shown.id)}
-            accessibilityRole="button"
-            accessibilityLabel={shown.actionLabel}
-            hitSlop={{ top: 4, bottom: 4 }}
-          >
-            <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.actionText, { color: surface.actionText }]}>{shown.actionLabel}</Text>
-          </TouchableOpacity>
-        )}
-        {shown.persistent && (
-          <TouchableOpacity
-            style={styles.action}
-            onPress={() => hideToast(shown.id)}
-            accessibilityRole="button"
-            accessibilityLabel="Dismiss"
-          >
-            <Ionicons name="close" size={20} color={surface.textSecondary} />
-          </TouchableOpacity>
-        )}
+        <RNView style={[styles.row, !stacked && styles.fill]}>
+          {icon && <Ionicons name={icon.name} size={20} color={icon.color} />}
+          {/* No line cap: callers keep copy short, and the text size cap bounds the height. */}
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.message, { color: surface.text }]}>
+            {shown.message}
+          </Text>
+        </RNView>
+        {(shown.actionLabel || shown.persistent) && <RNView style={[styles.row, stacked && styles.actionsStacked]}>
+          {shown.actionLabel && (
+            <TouchableOpacity
+              style={styles.action}
+              onPress={() => runToastAction(shown.id)}
+              accessibilityRole="button"
+              accessibilityLabel={shown.actionLabel}
+              hitSlop={{ top: 4, bottom: 4 }}
+            >
+              <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.actionText, { color: surface.actionText }]}>{shown.actionLabel}</Text>
+            </TouchableOpacity>
+          )}
+          {shown.persistent && (
+            <TouchableOpacity
+              style={styles.action}
+              onPress={() => hideToast(shown.id)}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss"
+            >
+              <Ionicons name="close" size={20} color={surface.textSecondary} />
+            </TouchableOpacity>
+          )}
+        </RNView>}
       </Animated.View>
     </RNView>
   );
@@ -189,10 +193,10 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.medium, fontWeight: '500',
     lineHeight: 20,
   },
-  stacked: { flexWrap: 'wrap' },
-  // Wide enough that the action never fits beside it.
-  messageStacked: { flexGrow: 1, flexShrink: 1, flexBasis: '80%' },
-  actionStacked: { marginLeft: 'auto' },
+  stacked: { flexDirection: 'column', alignItems: 'stretch', gap: 0 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  fill: { flex: 1 },
+  actionsStacked: { justifyContent: 'flex-end' },
   action: {
     minHeight: 44,
     minWidth: 44,
