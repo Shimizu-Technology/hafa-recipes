@@ -95,7 +95,7 @@ vi.mock('@/utils/haptics', () => ({
 }));
 vi.mock('@/lib/plannerNavigation', () => ({
   buildMealPlanEntry: vi.fn(), parsePlannerDateParam: vi.fn(),
-  parsePlannerRecipeParam: vi.fn(), plannerGrocerySuccessMessage: vi.fn(),
+  parsePlannerRecipeParam: vi.fn(),
 }));
 vi.mock('@/lib/routes', () => ({ appRoutes: {} }));
 
@@ -103,6 +103,16 @@ import PlannerScreen, { MealSlot } from '../app/(tabs)/planner';
 import * as planHooks from '@/hooks/useMealPlan';
 import { useRecipe } from '@/hooks/useRecipes';
 import { scrollTabToTop } from '@/lib/tabScrollToTop';
+
+function groceryReview(): any {
+  return { list_id: 'household-a', preview_token: 'review-token', items_added: 2, items_missing_amount: 1, items_unscaled: 0, recipes_processed: 1,
+    items: [{ name: 'Rice', quantity: '3', unit: 'cup', recipe_title: 'Chicken Kelaguen', unscaled: false }, { name: 'Water', quantity: '1', unit: 'cup', recipe_title: 'Chicken Kelaguen', unscaled: false }],
+    lines: [
+      { name: 'Rice', quantity: '3', unit: 'cup', missing: 0, uncombined: 0, at_home: false, items: [0], sources: [{ recipe_id: 'recipe-1', recipe_title: 'Chicken Kelaguen', meals: 1 }] },
+      { name: 'Water', quantity: '1', unit: 'cup', missing: 0, uncombined: 0, at_home: true, items: [1], sources: [{ recipe_id: 'recipe-1', recipe_title: 'Chicken Kelaguen', meals: 1 }] },
+    ],
+    on_list: [] };
+}
 
 const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 
@@ -235,7 +245,7 @@ describe('planner loading recovery', () => {
       const scrollContainer = root.container.queryAll(node => node.type === 'ScrollView' && !!node.props.onScrollBeginDrag)[0];
       expect(scrollContainer.props.contentInsetAdjustmentBehavior).toBe('automatic');
       expect(scrollContainer.props.scrollToOverflowEnabled).toBe(true);
-      const days = root.container.queryAll(node => node.type === 'View' && !!node.props.onLayout);
+      const days = root.container.queryAll(node => node.type === 'View' && !!node.props.onLayout && node.props.testID !== 'plan-dock');
       expect(days).toHaveLength(7);
       await act(async () => days.forEach((day, index) => day.props.onLayout({ nativeEvent: { layout: { y: 100 + index * 200 } } })));
       expect(routeMocks.scrollTo).toHaveBeenCalledWith({ y: -104, animated: false });
@@ -276,17 +286,41 @@ describe('planner loading recovery', () => {
       await act(async () => root.render(<PlannerScreen />));
       vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [] }, isLoading: false, refetch } as any);
       await act(async () => root.render(<PlannerScreen />));
-      const days = root.container.queryAll(node => node.type === 'View' && !!node.props.onLayout);
+      const days = root.container.queryAll(node => node.type === 'View' && !!node.props.onLayout && node.props.testID !== 'plan-dock');
       await act(async () => days.forEach((day, index) => day.props.onLayout({ nativeEvent: { layout: { y: 100 + index * 200 } } })));
       routeMocks.scrollTo.mockClear();
-      const today = root.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityLabel === 'Go to today')[0];
+      const today = root.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityLabel?.endsWith('Go to today'))[0];
       await act(async () => today.props.onPress());
       expect(routeMocks.scrollTo).toHaveBeenCalled();
     } finally { await act(async () => root.unmount()); }
   });
 
-  it('adds a picked recipe to the chosen day instead of a previously focused day', async () => {
+  it('opens this week on today, with the days already gone behind one row', async () => {
     const start = new Date('2026-10-26T12:00:00Z');
+    vi.mocked(planHooks.getWeekStart).mockReturnValue(start);
+    const meal = { ...entry('ready'), date: '2026-10-26' };
+    vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [{ date: '2026-10-26', dinner: [meal] }] }, refetch } as any);
+    const root = createRoot({ textComponentTypes: ['Text'] });
+    const dayCount = () => root.container.queryAll(node => node.props.accessibilityLabel?.startsWith('Add meal for ')).length;
+    try {
+      await act(async () => root.render(<PlannerScreen />));
+      expect(dayCount()).toBe(1); // Sunday, November 1 in Guam
+      const row = root.container.queryAll(node => node.props.accessibilityState?.expanded !== undefined)[0];
+      expect(row.props.accessibilityState.expanded).toBe(false);
+      expect(JSON.stringify(row.toJSON())).toContain(' · 1 meal');
+      // One day left and nothing planned on it: nothing to shop for, and it says so.
+      const bar = root.container.queryAll(node => node.props.accessibilityLabel === 'No meals to shop for, today')[0];
+      expect(bar.props.disabled).toBe(true);
+      await act(async () => row.props.onPress());
+      expect(dayCount()).toBe(7);
+      const today = root.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Go to today'))[0];
+      await act(async () => today.props.onPress());
+      expect(dayCount()).toBe(1);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('adds a picked recipe to the chosen day instead of a previously focused day', async () => {
+    const start = new Date('2026-11-02T12:00:00Z');
     vi.mocked(planHooks.getWeekStart).mockReturnValue(start);
     vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [] }, refetch } as any);
     const add = vi.fn().mockResolvedValue({});
@@ -316,13 +350,13 @@ describe('planner loading recovery', () => {
     const root = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => root.render(<PlannerScreen />));
-      let button = root.container.queryAll(n => n.props.accessibilityLabel === 'Review week groceries')[0];
+      let button = root.container.queryAll(n => n.props.accessibilityLabel?.startsWith('Add groceries'))[0];
       const label = button.queryAll(n => n.type === 'Text')[0];
       expect(Object.assign({}, ...[label.props.style].flat(Infinity)).color).toBe('#00261F');
       expect(button.queryAll(n => n.type === 'Ionicons')[0].props.color).toBe('#00261F');
       vi.mocked(planHooks.useAddPlanToGrocery).mockReturnValue({ isPending: true } as any);
       await act(async () => root.render(<PlannerScreen />));
-      button = root.container.queryAll(n => n.props.accessibilityLabel === 'Review week groceries')[0];
+      button = root.container.queryAll(n => n.props.accessibilityLabel?.startsWith('Add groceries'))[0];
       expect(button.queryAll(n => n.type === 'ActivityIndicator')[0].props.color).toBe('#00261F');
     } finally { await act(async () => root.unmount()); }
   });
@@ -347,7 +381,7 @@ describe('planner loading recovery', () => {
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => renderer.render(<PlannerScreen />));
-      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel === 'Edit servings for Chicken Kelaguen')[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))[0].props.onPress());
       await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel === 'Planned servings')[0].props.onChangeText('6'));
       expect(reviewMocks.update).not.toHaveBeenCalled();
       await act(async () => renderer.container.queryAll(node => node.props.title === 'Save servings')[0].props.onPress());
@@ -360,18 +394,16 @@ describe('planner loading recovery', () => {
     const date = localDate(new Date());
     vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [{ date, dinner: [meal] }] }, refetch } as any);
     vi.mocked(planHooks.useAddPlanToGrocery).mockReturnValue({ mutateAsync: reviewMocks.add } as any);
-    reviewMocks.state = { data: { list_id: 'household-a', preview_token: 'review-token', items_added: 2, items_missing_amount: 1, items_unscaled: 0,
-      totals: [{ name: 'Rice', quantity: '3', unit: 'cup', missing: 1, uncombined: 0 }],
-      items: [{ name: 'Rice', quantity: '3', unit: 'cup', recipe_title: 'Chicken Kelaguen' }] } };
+    reviewMocks.state = { data: groceryReview() };
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => renderer.render(<PlannerScreen />));
       expect(reviewMocks.add).not.toHaveBeenCalled();
-      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel === 'Review week groceries')[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.startsWith('Add groceries'))[0].props.onPress());
       expect(reviewMocks.add).not.toHaveBeenCalled();
-      expect(renderer.container.queryAll(node => node.props.title === 'Add reviewed groceries')).toHaveLength(1);
-      await act(async () => renderer.container.queryAll(node => node.props.title === 'Add reviewed groceries')[0].props.onPress());
-      expect(reviewMocks.add).toHaveBeenCalledWith(expect.objectContaining({ review: expect.objectContaining({ list_id: 'household-a', preview_token: 'review-token', mutation_id: 'request-id' }) }));
+      expect(renderer.container.queryAll(node => node.props.title === 'Add 1 item')).toHaveLength(1);
+      await act(async () => renderer.container.queryAll(node => node.props.title === 'Add 1 item')[0].props.onPress());
+      expect(reviewMocks.add).toHaveBeenCalledWith(expect.objectContaining({ review: expect.objectContaining({ list_id: 'household-a', preview_token: 'review-token', mutation_id: 'request-id', skip: [1] }) }));
     } finally { reviewMocks.state = {}; await act(async () => renderer.unmount()); }
   });
   it('retains the exact reviewed request after a lost response and changed review data', async () => {
@@ -381,25 +413,23 @@ describe('planner loading recovery', () => {
     const date = localDate(new Date());
     vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [{ date, dinner: [meal] }] }, refetch } as any);
     vi.mocked(planHooks.useAddPlanToGrocery).mockReturnValue({ mutateAsync: reviewMocks.add } as any);
-    reviewMocks.state = { data: { list_id: 'household-a', preview_token: 'review-token', items_added: 2, items_missing_amount: 1, items_unscaled: 0,
-      totals: [{ name: 'Rice', quantity: '3', unit: 'cup', missing: 1, uncombined: 0 }],
-      items: [{ name: 'Rice', quantity: '3', unit: 'cup', recipe_title: 'Chicken Kelaguen' }] } };
+    reviewMocks.state = { data: groceryReview() };
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => renderer.render(<PlannerScreen />));
       expect(reviewMocks.add).not.toHaveBeenCalled();
-      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel === 'Review week groceries')[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.startsWith('Add groceries'))[0].props.onPress());
       expect(reviewMocks.add).not.toHaveBeenCalled();
-      expect(renderer.container.queryAll(node => node.props.title === 'Add reviewed groceries')).toHaveLength(1);
-      await act(async () => renderer.container.queryAll(node => node.props.title === 'Add reviewed groceries')[0].props.onPress());
+      expect(renderer.container.queryAll(node => node.props.title === 'Add 1 item')).toHaveLength(1);
+      await act(async () => renderer.container.queryAll(node => node.props.title === 'Add 1 item')[0].props.onPress());
       const first = reviewMocks.add.mock.calls.at(-1)![0];
-      await act(async () => renderer.container.queryAll(node => node.props.title === 'Close review')[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => node.props.title === 'Close')[0].props.onPress());
       reviewMocks.state = { ...reviewMocks.state, data: { ...reviewMocks.state.data, list_id: 'household-b', preview_token: 'changed' } };
       await act(async () => renderer.render(React.createElement(PlannerScreen)));
-      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel === 'Review week groceries')[0].props.onPress());
-      await act(async () => renderer.container.queryAll(node => node.props.title === 'Add reviewed groceries')[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.startsWith('Add groceries'))[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => node.props.title === 'Add 1 item')[0].props.onPress());
       expect(reviewMocks.add.mock.calls.at(-1)![0]).toEqual(first);
-      expect(reviewMocks.add).toHaveBeenCalledWith(expect.objectContaining({ review: expect.objectContaining({ list_id: 'household-a', preview_token: 'review-token', mutation_id: 'request-id' }) }));
+      expect(reviewMocks.add).toHaveBeenCalledWith(expect.objectContaining({ review: expect.objectContaining({ list_id: 'household-a', preview_token: 'review-token', mutation_id: 'request-id', skip: [1] }) }));
     } finally { reviewMocks.state = {}; await act(async () => renderer.unmount()); }
   });
   it('clears an ambiguous review when the authenticated account changes', async () => {
@@ -409,27 +439,25 @@ describe('planner loading recovery', () => {
     const date = localDate(new Date());
     vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [{ date, dinner: [meal] }] }, refetch } as any);
     vi.mocked(planHooks.useAddPlanToGrocery).mockReturnValue({ mutateAsync: reviewMocks.add } as any);
-    reviewMocks.state = { data: { list_id: 'household-a', preview_token: 'review-token', items_added: 2, items_missing_amount: 1, items_unscaled: 0,
-      totals: [{ name: 'Rice', quantity: '3', unit: 'cup', missing: 1, uncombined: 0 }],
-      items: [{ name: 'Rice', quantity: '3', unit: 'cup', recipe_title: 'Chicken Kelaguen' }] } };
+    reviewMocks.state = { data: groceryReview() };
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => renderer.render(<PlannerScreen />));
       expect(reviewMocks.add).not.toHaveBeenCalled();
-      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel === 'Review week groceries')[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.startsWith('Add groceries'))[0].props.onPress());
       expect(reviewMocks.add).not.toHaveBeenCalled();
-      expect(renderer.container.queryAll(node => node.props.title === 'Add reviewed groceries')).toHaveLength(1);
-      await act(async () => renderer.container.queryAll(node => node.props.title === 'Add reviewed groceries')[0].props.onPress());
+      expect(renderer.container.queryAll(node => node.props.title === 'Add 1 item')).toHaveLength(1);
+      await act(async () => renderer.container.queryAll(node => node.props.title === 'Add 1 item')[0].props.onPress());
       const first = reviewMocks.add.mock.calls.at(-1)![0];
-      await act(async () => renderer.container.queryAll(node => node.props.title === 'Close review')[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => node.props.title === 'Close')[0].props.onPress());
       reviewMocks.session = 'session-b';
       reviewMocks.state = { ...reviewMocks.state, data: { ...reviewMocks.state.data, list_id: 'household-b', preview_token: 'changed' } };
       await act(async () => renderer.render(React.createElement(PlannerScreen)));
-      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel === 'Review week groceries')[0].props.onPress());
-      await act(async () => renderer.container.queryAll(node => node.props.title === 'Add reviewed groceries')[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.startsWith('Add groceries'))[0].props.onPress());
+      await act(async () => renderer.container.queryAll(node => node.props.title === 'Add 1 item')[0].props.onPress());
       expect(reviewMocks.add.mock.calls.at(-1)![0]).not.toEqual(first);
       expect(reviewMocks.add.mock.calls.at(-1)![0].review.list_id).toBe('household-b');
-      expect(reviewMocks.add).toHaveBeenCalledWith(expect.objectContaining({ review: expect.objectContaining({ list_id: 'household-a', preview_token: 'review-token', mutation_id: 'request-id' }) }));
+      expect(reviewMocks.add).toHaveBeenCalledWith(expect.objectContaining({ review: expect.objectContaining({ list_id: 'household-a', preview_token: 'review-token', mutation_id: 'request-id', skip: [1] }) }));
     } finally { reviewMocks.session = 'session-a'; reviewMocks.state = {}; await act(async () => renderer.unmount()); }
   });
 
@@ -458,9 +486,9 @@ it('makes planned servings editable on an entry', async () => {
     await act(async () => renderer.render(<MealSlot mealType={{ type: 'dinner', label: 'Dinner', icon: 'restaurant-outline' }}
       entries={[selected]} colors={colors} onAdd={vi.fn()} onRemove={vi.fn()} onViewRecipe={vi.fn()}
       onEditServings={onEdit} isAdding={false} isAddDisabled={false} />));
-    await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel === 'Edit servings for Chicken Kelaguen')[0].props.onPress());
+    await act(async () => renderer.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))[0].props.onPress());
     expect(onEdit).toHaveBeenCalledWith(selected);
-    expect(renderer.container.queryAll(node => Array.isArray(node.props.children) && node.props.children[0] === '8 servings')).toHaveLength(1);
+    expect(renderer.container.queryAll(node => node.props.children === 'Dinner, serves 8')).toHaveLength(1);
   } finally { await act(async () => renderer.unmount()); }
 });
 
@@ -478,7 +506,7 @@ it('gives the recipe title its own 44pt target, separate from servings and remov
     await act(async () => title.props.onPress());
     expect(onView).toHaveBeenCalledWith('recipe-1');
     expect(onEdit).not.toHaveBeenCalled(); expect(onRemove).not.toHaveBeenCalled();
-    await act(async () => root.container.queryAll(node => node.props.accessibilityLabel === 'Edit servings for Chicken Kelaguen')[0].props.onPress());
+    await act(async () => root.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))[0].props.onPress());
     expect(onEdit).toHaveBeenCalledWith(meal);
     await act(async () => root.container.queryAll(node => node.props.accessibilityLabel === 'Remove Chicken Kelaguen from Dinner')[0].props.onPress());
     expect(onRemove).toHaveBeenCalledWith('entry-1');

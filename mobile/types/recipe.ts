@@ -468,6 +468,35 @@ export interface MealPlanEntry {
   created_at: string;
 }
 
+/** One thing to buy for a stretch of the plan, joined across the meals that need it. */
+export interface PlanGroceryLine {
+  name: string;
+  unit: string | null;
+  /** The amounts that could be added up. */
+  quantity: string | null;
+  /** How many meals gave no amount, or one that can't be added, such as "2-3". */
+  missing: number;
+  uncombined: number;
+  /** Something every kitchen has, such as water. */
+  at_home: boolean;
+  /** Positions in the review's `items` this line stands for. */
+  items: number[];
+  sources: { recipe_id: string; recipe_title: string; meals: number }[];
+}
+
+export interface PlanGroceryReview {
+  list_id: string;
+  preview_token: string;
+  items: { name: string; quantity: string | null; unit: string | null; recipe_title: string; unscaled: boolean }[];
+  items_added: number;
+  items_missing_amount: number;
+  items_unscaled: number;
+  recipes_processed: number;
+  lines: PlanGroceryLine[];
+  /** Lines already waiting on the list; `same_recipes` when these same recipes put them there. */
+  on_list?: { line: number; same_recipes: boolean }[];
+}
+
 export interface MealPlanEntryCreate {
   planned_servings?: number | null;
   date: string;
