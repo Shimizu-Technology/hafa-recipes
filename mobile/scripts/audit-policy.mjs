@@ -106,12 +106,12 @@ const reviewedMinimatchTree = {
       "integrity": "sha512-5U+UoFrrKe9CgTjWwPJpamprATtadYtMks35GeYrmYuiMGMd12M+pSmpD6BRdnuQmdNvETGnjz5nuVOFatZFKQ=="
     },
     "node_modules/glob": {
-      "version": "14.0.7",
-      "integrity": "sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw=="
+      "version": "15.0.14",
+      "integrity": "sha512-JkjkvDiWnQ5FkEJrS8ttopgKak3MZMshiBVQBEEiisSdiw1bcE8rGmAz/WkfLXNU9XljJwpWyqvZQIlyg5YTgw=="
     },
     "node_modules/glob/node_modules/minimatch": {
-      "version": "11.0.25",
-      "integrity": "sha512-Oru0C4Ixg+f5WOkcNlaA3a3ZSsLFuCcAlQ0WLA38XtPK55REJF5HwH2nU/c2uCwdDf4vpzrXsYQ/Bx4oigVlVA=="
+      "version": "11.0.31",
+      "integrity": "sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA=="
     },
     "node_modules/minimatch": {
       "version": "10.2.6",
@@ -124,7 +124,7 @@ const reviewedMinimatchTree = {
         "dependencies": "^10.2.6"
       },
       "node_modules/glob": {
-        "dependencies": "^11.0.5"
+        "dependencies": "^11.0.26"
       }
     }
   }
@@ -197,137 +197,7 @@ const reviewedBuildToolAdvisories = {
   },
   "minimatch:1244623": reviewedMinimatchTree,
   // @expo/fingerprint 0.20.17 still requires minimatch ^10.2.6 (GHSA-c859-jr93-m5j4); build-only.
-  "minimatch:1251034": reviewedMinimatchTree,
-  // Only viem 2.55.19 (unused Clerk wallet SDK path) still pins ws 8.21.0 (GHSA-37g9-w4hg-h9qr);
-  // all other ws copies are patched (7.5.14 / 8.23.1).
-  "ws:1251030": {
-    "packages": {
-      "node_modules/@react-native/dev-middleware": {
-        "version": "0.86.3",
-        "integrity": "sha512-LiEPTqTg/63bYUnrPyHLfjTDCNhA/+CUqI1+DsA9tYyewtSbULd5awsva6SgE10I+2iMhgKXS3ymkhU/kSCrGA=="
-      },
-      "node_modules/@solana/rpc-subscriptions-channel-websocket": {
-        "version": "7.1.1",
-        "integrity": "sha512-DRakQwjJsvbLDMDafMC9hM82YotUwSnrzqUDsrm6+e4YpKvzjXCyWlQ9kDJtrYeAA15sNVRpfs4L9Y7SoiWgrw=="
-      },
-      "node_modules/@solana/rpc-subscriptions-channel-websocket/node_modules/ws": {
-        "version": "8.23.1",
-        "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="
-      },
-      "node_modules/expo/node_modules/@expo/cli": {
-        "version": "57.0.35",
-        "integrity": "sha512-Vn2HjwHPMq0JSqaRm/67GbPpYzecfTZ/dz/O3ghpmPodpgqmCed7ubq8LWmtKEzVObKqeqOm5e+RbVpBste36w=="
-      },
-      "node_modules/expo/node_modules/@expo/ws-tunnel": {
-        "version": "2.1.1",
-        "integrity": "sha512-Nh9AS0LvKNoO7eXbXL5SSASvDHwztosEdEwCAg40fUYBn7vD/jO1v5BCNcTCIzuvj08lMvm+VBLcvYPjmv2Z9w=="
-      },
-      "node_modules/expo/node_modules/ws": {
-        "version": "8.23.1",
-        "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="
-      },
-      "node_modules/isomorphic-ws": {
-        "version": "4.0.1",
-        "integrity": "sha512-BhBvN2MBpWTaSHdWRb/bwdZJ1WaehQ2L1KngkCkfLUGF0mAWAT1sQUQacEmQ0jXkFw/czDXPNQSL5u2/Krsz1w=="
-      },
-      "node_modules/isows": {
-        "version": "1.0.7",
-        "integrity": "sha512-I1fSfDCZL5P0v33sVqeTDSpcstAg/N+wF5HS033mogOVIp4B+oHC7oOCsA3axAbBSGTJ8QubbNmnIRN/h8U7hg=="
-      },
-      "node_modules/jayson": {
-        "version": "4.3.0",
-        "integrity": "sha512-AauzHcUcqs8OBnCHOkJY280VaTiCm57AbuO7lqzcw7JapGj50BisE3xhksye4zlTSR1+1tAz67wLTl8tEH1obQ=="
-      },
-      "node_modules/metro": {
-        "version": "0.84.5",
-        "integrity": "sha512-r1liLkyFZMVSEMNjU1CJU5pRzs3NdkxHqXS60O25c0rCIqAR+cGk7rPydw/g0WAIKVXojIBIF45yYBPagJGcgw=="
-      },
-      "node_modules/react-devtools-core": {
-        "version": "6.1.5",
-        "integrity": "sha512-ePrwPfxAnB+7hgnEr8vpKxL9cmnp7F322t8oqcPshbIQQhDKgFDW4tjhF2wjVbdXF9O/nyuy3sQWd9JGpiLPvA=="
-      },
-      "node_modules/react-native": {
-        "version": "0.86.3",
-        "integrity": "sha512-JR5s3bM9ezud+Mw24GlNXNfthqPIKwrQgPPJcam+L97t2sKjjEavhCzBn+fyqZZRcM5+XlhYxpTxVkK7e1n38Q=="
-      },
-      "node_modules/rpc-websockets": {
-        "version": "9.3.9",
-        "integrity": "sha512-2iQDaTB4g5fDB2ihrTFSJSibCEuxaRi1q7qTW7ZO9/M5/TC+ToHA4D9/ffNLEbAoHNNrcdeP05oATNk44SKZXA=="
-      },
-      "node_modules/rpc-websockets/node_modules/ws": {
-        "version": "8.23.1",
-        "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="
-      },
-      "node_modules/@base-org/account": {
-        "version": "2.0.1",
-        "integrity": "sha512-tySVNx+vd6XEynZL0uvB10uKiwnAfThr8AbKTwILVG86mPbLAhEOInQIk+uDnvpTvfdUhC1Bi5T/46JvFoLZQQ=="
-      },
-      "node_modules/@coinbase/wallet-sdk": {
-        "version": "4.3.7",
-        "integrity": "sha512-z6e5XDw6EF06RqkeyEa+qD0dZ2ZbLci99vx3zwDY//XO8X7166tqKJrR2XlQnzVmtcUuJtCd5fCvr9Cu6zzX7w=="
-      },
-      "node_modules/viem": {
-        "version": "2.55.19",
-        "integrity": "sha512-4QPIX0eYPLsOBk53NKswVMkQoxuP7GlOBnB4wM6dkDokREO4QENNc3bmyPKK1PBTViXh0TPJCHLjIuU20Qi3fg=="
-      },
-      "node_modules/viem/node_modules/ws": {
-        "version": "8.21.0",
-        "integrity": "sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g=="
-      },
-      "node_modules/ws": {
-        "version": "7.5.14",
-        "integrity": "sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug=="
-      }
-    },
-    "declarations": {
-      "ws": {
-        "node_modules/@react-native/dev-middleware": {
-          "dependencies": "^7.5.10"
-        },
-        "node_modules/@solana/rpc-subscriptions-channel-websocket": {
-          "dependencies": "^8.21.0"
-        },
-        "node_modules/expo/node_modules/@expo/cli": {
-          "dependencies": "^8.12.1"
-        },
-        "node_modules/expo/node_modules/@expo/ws-tunnel": {
-          "peerDependencies": "^8.0.0"
-        },
-        "node_modules/isomorphic-ws": {
-          "peerDependencies": "*"
-        },
-        "node_modules/isows": {
-          "peerDependencies": "*"
-        },
-        "node_modules/jayson": {
-          "dependencies": "^7.5.10"
-        },
-        "node_modules/metro": {
-          "dependencies": "^7.5.10"
-        },
-        "node_modules/react-devtools-core": {
-          "dependencies": "^7"
-        },
-        "node_modules/react-native": {
-          "dependencies": "^7.5.10"
-        },
-        "node_modules/rpc-websockets": {
-          "dependencies": "^8.5.0"
-        },
-        "node_modules/viem": {
-          "dependencies": "8.21.0"
-        }
-      },
-      "viem": {
-        "node_modules/@base-org/account": {
-          "dependencies": "^2.31.7"
-        },
-        "node_modules/@coinbase/wallet-sdk": {
-          "dependencies": "^2.27.2"
-        }
-      }
-    }
-  }
+  "minimatch:1251034": reviewedMinimatchTree
 };
 
 function hasReviewedBuildToolPath(key, lockfile, now) {

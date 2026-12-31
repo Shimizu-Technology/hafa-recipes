@@ -86,7 +86,11 @@
     "markdown-it": "14.3.3",
     "@xmldom/xmldom": "0.8.15",
     "decode-uri-component": "0.5.0",
-    "react-native-gesture-handler": "3.2.1"
+    "react-native-gesture-handler": "3.2.1",
+    "viem": {
+      "ws": "8.23.4"
+    },
+    "glob": "15.0.14"
   },
   "engines": {
     "node": ">=22.13.0"
