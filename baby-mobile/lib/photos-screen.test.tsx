@@ -45,7 +45,7 @@ vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => {
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string }) => { mock.thumbs.push(props.id); return React.createElement("SavedThumb", props); } }));
 vi.mock("../components/video-tile", () => ({ VideoPlayback: "VideoPlayback", videoPlaybackSupported: () => true }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
-const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
+const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
   Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, radii: {}, FLOATING_HEIGHT: 52, FOOTER_TOP: 10, typeScale: { subhead: {}, headline: { lineHeight: 23 }, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }),
   tap: mock.tap }));
 vi.mock("@/components/ui", () => ui);
@@ -92,6 +92,16 @@ it("asks only for this baby's entries with files, and shows a parent every one",
   await mount();
   expect(records).toHaveBeenCalledWith(expect.objectContaining({ files: true, child_id: "mia", kinds: ["event", "milestone", "diaper", "feeding", "journal"] }));
   expect(tiles()).toEqual(read.map((one) => `${one.id}-file`));
+});
+it("says there are none only once it has looked, never while it couldn't", async () => {
+  setup("parent", vi.fn(async () => ({ items: [], total: 0, has_more: false })));
+  await mount();
+  expect(all("Empty").map((n) => n.props)).toMatchObject([{ drawing: "photos", title: "No photos or papers yet" }]);
+  await act(async () => renderer!.unmount());
+  setup("parent", vi.fn(async () => { throw Error("offline"); }));
+  await mount();
+  expect(all("Notice")[0].props.children).toBe("Photos and papers need a connection to load.");
+  expect(all("Empty")).toHaveLength(0);
 });
 it("rechecks a late detail and a restored file without drawing omitted photos", async () => {
   const records = setup("parent");

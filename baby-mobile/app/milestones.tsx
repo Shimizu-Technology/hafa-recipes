@@ -168,7 +168,7 @@ function AvailableMilestones({ child, linked, today, timeZone }: { child: Child 
             detail={[longDay(day), older && ageAtMilestone(child?.birth_date, day), photoWords(row, waitingFiles(b.state, row))].filter(Boolean).join(" · ")}
             icon="ribbon-outline" onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />;
         })}
-      </Grouped> : <Empty icon="ribbon-outline" title={older ? "No milestones yet" : "Nothing kept yet"}
+      </Grouped> : <Empty icon="ribbon-outline" drawing={older ? undefined : "firsts"} title={older ? "No milestones yet" : "Nothing kept yet"}
         body={older ? "Add a milestone from today or a memory from years ago." : "Milestones you check off and firsts you add show up here, with their dates."} />}
       {showCdcInfo && largeText && credit}
       {showCdcInfo && <Card tone="soft" style={{ gap: 8, borderRadius: radii.card }}>

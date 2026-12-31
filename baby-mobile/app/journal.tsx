@@ -134,6 +134,7 @@ function AvailableJournal({ scoped }: { scoped?: string | null }) {
       ) : (
         <Empty
           icon="book-outline"
+          drawing={q.trim() || filter === "question" ? undefined : "journal"}
           title={q.trim() ? "No matching entries" : filter === "question" ? "No doctor questions yet." : "A place for your own words."}
           body={q.trim() ? "Try a different phrase or clear your search." : filter === "question" ? "Write down what you want to ask, and bring it to your next visit." : "Write a thought, save a photo, or record something you want to ask about. It doesn’t have to be polished."}
           action={q.trim() ? <Button secondary title="Clear search" onPress={() => setQ("")} /> : undefined}

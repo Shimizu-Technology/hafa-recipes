@@ -1,0 +1,26 @@
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+const m = vi.hoisted(() => ({ height: 874, fontScale: 1, scheme: "light" }));
+vi.mock("react-native", () => ({ Image: "Image", useColorScheme: () => m.scheme, useWindowDimensions: () => ({ height: m.height, fontScale: m.fontScale }) }));
+import { drawingHeight, EmptyDrawing } from "../components/empty-drawing";
+
+let renderer: ReactTestRenderer | undefined;
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); Object.assign(m, { height: 874, fontScale: 1, scheme: "light" }); });
+afterEach(async () => { await act(async () => renderer?.unmount()); vi.unstubAllGlobals(); });
+const draw = () => act(async () => { renderer = create(<EmptyDrawing name="photos" />); });
+
+it("gives the words the room: the drawing shrinks, then goes", async () => {
+  expect([drawingHeight(874, 1), drawingHeight(667, 1), drawingHeight(667, 1.3), drawingHeight(874, 3.1)]).toEqual([160, 112, 0, 0]);
+  expect([drawingHeight(874, 1, true), drawingHeight(667, 1, true)]).toEqual([112, 0]);
+  m.fontScale = 3.1;
+  await draw();
+  expect(renderer!.toJSON()).toBeNull();
+});
+it.each(["light", "dark"])("has its own picture in %s, which VoiceOver skips", async (scheme) => {
+  m.scheme = scheme;
+  await draw();
+  const image = renderer!.root.findByType("Image" as never);
+  expect(String(image.props.source)).toContain(`photos-${scheme}`);
+  expect(image.props).toMatchObject({ accessible: false, accessibilityElementsHidden: true, importantForAccessibility: "no" });
+});
