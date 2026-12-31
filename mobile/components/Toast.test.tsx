@@ -21,11 +21,11 @@ vi.mock('@/contexts/CookTimerRunning', () => ({ useCookTimerRunning: () => false
 import { TextScaleContext } from '@/components/Themed';
 import { hideToast, showToast, ToastHost } from './Toast';
 
-afterEach(() => { metrics.fontScale = 1; });
+afterEach(() => { metrics.fontScale = 1; metrics.width = 393; });
 
 // Beside "View list" at the largest text, the message had room for one letter per line and ran off the screen.
-it.each([[1, 1, false], [1.2, 1.3, true], [3.1, 1, true]])('gives the message its own line when phone size %s and app size %s need it', async (phone, app, stacked) => {
-  metrics.fontScale = phone;
+it.each([[1, 1, 393, false], [1, 1.3, 393, false], [1, 1.3, 320, true], [1.2, 1.3, 393, true], [3.1, 1, 393, true]])('gives the message its own line when phone size %s and app size %s on a %s wide screen need it', async (phone, app, width, stacked) => {
+  metrics.fontScale = phone; metrics.width = width;
   const root = createRoot();
   try {
     await act(async () => root.render(<TextScaleContext.Provider value={app}><ToastHost /></TextScaleContext.Provider>));
@@ -33,6 +33,10 @@ it.each([[1, 1, false], [1.2, 1.3, true], [3.1, 1, true]])('gives the message it
     const texts = root.container.queryAll((n) => n.type === 'Text');
     expect(texts.map((n) => n.props.maxFontSizeMultiplier)).toEqual([1.6, 1.6]);
     const toast = root.container.queryAll((n) => n.type === 'AnimatedView')[0];
-    expect(Object.assign({}, ...toast.props.style.filter(Boolean)).flexDirection).toBe(stacked ? 'column' : 'row');
+    const style = Object.assign({}, ...toast.props.style.filter(Boolean));
+    expect([style.flexDirection, style.paddingLeft === style.paddingRight]).toEqual(stacked ? ['column', true] : ['row', false]);
+    // A stacked message row that still fills would collapse to no height.
+    const row = toast.children[0] as any;
+    expect(row.props.style.some((s: any) => s && s.flex === 1)).toBe(!stacked);
   } finally { await act(async () => { hideToast(); root.unmount(); }); }
 });

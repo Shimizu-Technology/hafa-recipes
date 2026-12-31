@@ -59,7 +59,8 @@ export function ToastHost({ announce = true }: { announce?: boolean } = {}) {
   const reduceMotion = useReduceMotion();
   const appScale = useContext(TextScaleContext);
   // Beside a large action the message has no room and breaks into single letters, so the action goes under it.
-  const stacked = useWindowDimensions().fontScale * appScale >= 1.35;
+  const { fontScale, width } = useWindowDimensions();
+  const stacked = fontScale * appScale >= (width < 360 ? 1.2 : 1.35);
   const insets = useSafeAreaInsets();
   const segments = useSegments();
   const inTabs = isTabRoute(segments);
@@ -126,7 +127,7 @@ export function ToastHost({ announce = true }: { announce?: boolean } = {}) {
           styles.toast,
           { backgroundColor: surface.surface2, borderColor: surface.chipBorder, shadowColor: surface.shadowColor },
           stacked && styles.stacked,
-          { paddingRight: shown.actionLabel ? spacing.xs : spacing.md },
+          { paddingRight: shown.actionLabel && !stacked ? spacing.xs : spacing.md },
           animatedStyle,
         ]}
       >

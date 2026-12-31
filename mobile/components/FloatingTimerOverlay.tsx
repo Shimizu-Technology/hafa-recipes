@@ -27,6 +27,7 @@ import Animated, {
 import { PINNED_TEXT_SCALE, Text, useColors } from '@/components/Themed';
 import { formatTime, timerAccessibilityLabel, useCookTimerSummary } from '@/components/CookTimerAccessory';
 import { useCookTimerRunning } from '@/contexts/TimerContext';
+import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import {
   DOCKED_TIMER_HEIGHT,
@@ -51,10 +52,11 @@ export function FloatingTimerOverlay() {
   // through and its text can't be read.
   const pulseOpacity = useSharedValue(1);
   const isUrgent = summary?.isUrgent ?? false;
+  const reduceMotion = useReduceMotion();
 
   // Pulse animation when urgent - MUST be before any returns
   React.useEffect(() => {
-    if (isUrgent) {
+    if (isUrgent && !reduceMotion) {
       pulseOpacity.value = withRepeat(
         withSequence(
           withSpring(0.35, { damping: 15, stiffness: 150 }),
@@ -66,7 +68,7 @@ export function FloatingTimerOverlay() {
     } else {
       pulseOpacity.value = withSpring(1);
     }
-  }, [isUrgent, pulseOpacity]);
+  }, [isUrgent, pulseOpacity, reduceMotion]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: pulseOpacity.value,
