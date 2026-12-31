@@ -244,6 +244,11 @@ function AskChat({ back }: { back: boolean }) {
     reviewingAge.current = true;
     void chooseSearchAge(b).catch((e) => toast(messageFor(e))).finally(() => { reviewingAge.current = false; });
   };
+  // Her words go with the old chat, and a long one she dictated can be put back.
+  const newChat = () => {
+    const cleared = chat.startNew();
+    if (cleared) toast("Question cleared", { label: "Undo", onPress: () => chat.putBack(cleared) });
+  };
   const available = b.state.bootstrap!.ai_available && b.state.bootstrap!.profile.ai_consent,
     canSend = !busy && !chat.resolving && !turn && !!question.trim() && !over && !dictating,
     retrying = !!error && !!chat.requestId && !turn,
@@ -262,8 +267,8 @@ function AskChat({ back }: { back: boolean }) {
     // every size: three pills and the initials don't fit an SE's bar.
     actions = <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       {back && <HelpButton icon />}
-      {large ? <HeaderIconButton icon="add" label="New chat" disabled={locked} onPress={chat.startNew} />
-        : <HeaderPill title="New chat" disabled={locked} onPress={chat.startNew} />}
+      {large ? <HeaderIconButton icon="create-outline" label="New chat" disabled={locked} onPress={newChat} />
+        : <HeaderPill title="New chat" disabled={locked} onPress={newChat} />}
       {large ? <HeaderIconButton icon={showHistory ? "close" : "time-outline"} label={historyTitle} disabled={historyLocked} onPress={() => void openHistory()} />
         : <HeaderPill title={historyTitle} disabled={historyLocked} onPress={() => void openHistory()} />}
     </View>;
@@ -292,8 +297,6 @@ function AskChat({ back }: { back: boolean }) {
         </>}
         {!available && !urgentReply && !pinsHelp && <AiNotice service={b.state.bootstrap!.ai_available} consent={b.state.bootstrap!.profile.ai_consent} />}
         {available && !urgentReply && !pinsHelp && needsAskAcknowledgment(b.state.bootstrap) && <AskUpdateNotice onReview={() => void acknowledgeAsk(b).catch(() => undefined)} />}
-        {/* At large text this fills half the screen, so it never sits over an answer there. */}
-        {available && !needsHelp && !showHistory && (!large || (!messages.length && !turn)) && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={reviewAge} />}
         {/* Capped at 1.5× so, at the largest text sizes, the switch stays one short row above the question box. */}
         {!!home && !showHistory && <View style={{ opacity: dictating ? 0.5 : 1 }}><FilterChips wrap disabled={dictating} maxFontSizeMultiplier={1.5} label="What Ask looks at" value={chat.onFocus ? "entry" : chat.context.record_id || focusedDay ? "" : "all"}
           onChange={(value) => chat.switchFocus(value === "entry" ? "entry" : "all")}
@@ -308,7 +311,7 @@ function AskChat({ back }: { back: boolean }) {
             accessibilityLabel={focused ? `Ask about ${focusName}` : "Your question"}
             value={turn ? "" : question}
             onChangeText={chat.setQuestion}
-            placeholder={available ? fontScale >= 2.5 ? "Ask" : fontScale >= 1.5 ? "Question" : focused ? `Ask about ${focusName}…` : "Ask anything…"
+            placeholder={available ? fontScale >= 2.5 ? "Ask…" : fontScale >= 1.5 ? "Question" : focused ? `Ask about ${focusName}…` : "Ask anything…"
               : unavailablePlaceholder(fontScale)}
             placeholderTextColor={c.muted}
             selectionColor={c.accentText}
@@ -367,7 +370,7 @@ function AskChat({ back }: { back: boolean }) {
               ? "Ask for a summary or find a detail. You will review any proposed changes."
               : focused
               ? "Ask for a summary, find a detail, or draft a question for your doctor. You will review any proposed changes."
-              : "Ask across what you saved, your journal and your care logs. Try one of these:"}
+              : "Try one of these:"}
           </Copy>
           {!chat.resolving && <Grouped separatorInset={16}>{starters.map((text) => (
             <PressTarget key={text} accessibilityRole="button" accessibilityLabel={`Ask: ${text}`}
@@ -421,6 +424,8 @@ function AskChat({ back }: { back: boolean }) {
         </Copy>
       )}
       {!urgentReply && <HealthNote />}
+      {/* Last on an empty chat's page, never pinned over it: nothing is under it to move once she's chosen. */}
+      {available && !needsHelp && !showHistory && !messages.length && !turn && needsSearchAgeChoice(b.state.bootstrap) && <AskUpdateNotice age onReview={reviewAge} />}
     </Screen>
   );
 }

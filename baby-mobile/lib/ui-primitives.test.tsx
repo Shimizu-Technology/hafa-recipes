@@ -235,8 +235,8 @@ it("keeps full row labels and wrapping choices reachable at large text", async (
 });
 it("gives each line of a fixed-line detail its own line, so a wrapped first line can't hide the second", async () => {
   mock.fontScale = 3.1;
-  await mount(<Row title="Diapers" detail={"10 pee · 4 poo\nLast by Leon"} detailLines={2} onPress={() => {}} />);
-  const lines = renderer!.root.findAllByType("Text" as React.ElementType).filter((t) => ["10 pee · 4 poo", "Last by Leon"].includes([t.props.children].flat().join("")));
+  await mount(<Row title="Diapers" detail={"10 pee · 4 poo\nLeon logged the last one"} detailLines={2} onPress={() => {}} />);
+  const lines = renderer!.root.findAllByType("Text" as React.ElementType).filter((t) => ["10 pee · 4 poo", "Leon logged the last one"].includes([t.props.children].flat().join("")));
   expect(lines).toHaveLength(2);
   expect(lines.every((t) => t.props.numberOfLines === 1)).toBe(true);
   mock.fontScale = 1;

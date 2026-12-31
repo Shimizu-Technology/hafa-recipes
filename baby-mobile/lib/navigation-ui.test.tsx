@@ -699,6 +699,19 @@ it("has no general scope chips on Ask, and keeps New chat beside History in ever
   await press("New chat");
   expect(startNew).toHaveBeenCalledOnce();
 });
+it("offers Undo when New chat clears a question, and says nothing when there was none", async () => {
+  const putBack = vi.fn(), startNew = vi.fn(() => "A long question" as string | undefined);
+  mock.ask = { startNew, putBack };
+  await mount(<AskEntry />);
+  await press("New chat");
+  const [message, action] = mock.toasts.at(-1)!;
+  expect([message, action.label]).toEqual(["Question cleared", "Undo"]);
+  action.onPress();
+  expect(putBack).toHaveBeenCalledWith("A long question");
+  startNew.mockReturnValue(undefined);
+  await press("New chat");
+  expect(mock.toasts).toHaveLength(1);
+});
 it("reaches Help from Ask's header, in one tap", async () => {
   await mount(<AskEntry />);
   await press("Help");
