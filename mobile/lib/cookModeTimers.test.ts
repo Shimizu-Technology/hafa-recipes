@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   findNewlyCompletedTimers,
+  orderCookTimers,
   shouldAlertInApp,
   syncTimersToClock,
   timesOneSide,
+  type CookTimer,
   type CookTimerMap,
 } from './cookModeTimers';
 
@@ -69,4 +71,11 @@ describe('timesOneSide', () => {
     'is true when the only time is for a side: %s', (step) => expect(timesOneSide(step)).toBe(true));
   it.each(['Sear for 2 minutes per side, then rest for 5 minutes.', 'Season each side. Bake for 20 minutes.', 'Bake for 20 minutes.', 'Oil every side.', 'Bake for 15 minutes on a side rack.', 'Rest 5 minutes on a side plate.'])(
     'is false when the timer covers something else: %s', (step) => expect(timesOneSide(step)).toBe(false));
+});
+
+it('puts running timers first, then paused, then finished, so a finished one never hides a running one', () => {
+  const timer = (name: string, remaining: number, endTime: number, isPaused = false) =>
+    ({ recipeId: name, remaining, endTime, isPaused } as CookTimer);
+  const all = [timer('done first', 0, 10), timer('done last', 0, 20), timer('paused', 5, 15, true), timer('long', 900, 900), timer('soon', 30, 30)];
+  expect(orderCookTimers(all).map((t) => t.recipeId)).toEqual(['soon', 'long', 'paused', 'done last', 'done first']);
 });

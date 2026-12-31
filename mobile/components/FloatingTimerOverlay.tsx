@@ -1,9 +1,9 @@
 /**
  * Floating Timer Overlay
  *
- * Shows the running cook timer when the user leaves cook mode. Tap to return to
- * cook mode. On tab screens it docks just above the tab bar on every OS; elsewhere
- * it floats under the header.
+ * Shows the running cook timer when the user leaves cook mode; tap to return. When
+ * the last one finishes it says Done until it's tapped. It sits at the bottom of the
+ * screen, clear of titles, except over a recipe's photo.
  */
 
 import React from 'react';
@@ -31,6 +31,7 @@ import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import {
   DOCKED_TIMER_HEIGHT,
+  OVERLAY_GAP,
   cookTimerPlacement,
   isTabRoute,
   overlayBottom,
@@ -42,11 +43,12 @@ export function FloatingTimerOverlay() {
   const summary = useCookTimerSummary();
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const inTabs = isTabRoute(useSegments());
+  const segments = useSegments();
+  const inTabs = isTabRoute(segments);
   const tabInset = useTabScreenBottomInset();
-  const dock = useScreenDockHeight();
+  const dock = useScreenDockHeight(inTabs ? 'tab' : 'window');
   const running = useCookTimerRunning();
-  const placement = cookTimerPlacement({ running: running && summary !== null, inTabs });
+  const placement = cookTimerPlacement({ running: running && summary !== null, segments });
 
   // The clock icon pulses when the timer is about to end. Only the icon: a fading pill lets the page show
   // through and its text can't be read.
@@ -80,14 +82,14 @@ export function FloatingTimerOverlay() {
   if (!summary || placement === 'hidden') {
     return null;
   }
-  const { primaryTimer, otherTimersCount, recipeTitle, resume } = summary;
+  const { primaryTimer, isDone, otherTimersCount, otherDoneCount, title, press } = summary;
 
   const foreground = isUrgent ? colors.onError : colors.onTint;
 
-  // Docked just above the tab bar on tab screens; otherwise below the header.
-  const position = placement === 'dock'
-    ? { bottom: overlayBottom({ inTabs, tabInset, windowInset: insets.bottom, clearance: 72, dock }) }
-    : { top: insets.top + 50 };
+  // Above the tab bar or the screen's own bottom bar. Over a recipe's photo it goes under the header.
+  const position = placement === 'top'
+    ? { top: insets.top + 50 }
+    : { bottom: overlayBottom({ inTabs, tabInset, windowInset: insets.bottom, clearance: inTabs ? 72 : OVERLAY_GAP, dock }) };
 
   return (
     <Animated.View
@@ -105,22 +107,22 @@ export function FloatingTimerOverlay() {
             backgroundColor: isUrgent ? colors.error : colors.tint,
           },
         ]}
-        onPress={resume}
+        onPress={press}
         activeOpacity={0.8}
         accessibilityRole="button"
         accessibilityLabel={timerAccessibilityLabel(summary)}
-        accessibilityHint="Returns to cook mode"
+        accessibilityHint={isDone ? 'Puts this timer away' : 'Returns to cook mode'}
       >
         <Animated.View style={animatedStyle}>
           <Ionicons
-            name={primaryTimer.isPaused ? 'pause-circle' : 'timer-outline'}
+            name={isDone ? 'checkmark-circle' : primaryTimer.isPaused ? 'pause-circle' : 'timer-outline'}
             size={18}
             color={foreground}
           />
         </Animated.View>
 
         <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.timerText, { color: foreground }]}>
-          {formatTime(primaryTimer.remaining)}
+          {isDone ? 'Done' : formatTime(primaryTimer.remaining)}
         </Text>
 
         {primaryTimer.isPaused && (
@@ -131,14 +133,18 @@ export function FloatingTimerOverlay() {
           <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]}>+{otherTimersCount}</Text>
         )}
 
+        {otherDoneCount > 0 && (
+          <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.statusText, { color: foreground }]}>{isDone ? `+${otherDoneCount}` : `${otherDoneCount} done`}</Text>
+        )}
+
         <RNView style={[styles.separator, { backgroundColor: foreground, opacity: 0.3 }]} />
 
         <Text maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.recipeTitle, { color: foreground }]} numberOfLines={1}>
-          {recipeTitle}
+          {title}
         </Text>
 
         <Ionicons
-          name="chevron-forward"
+          name={isDone ? 'close' : 'chevron-forward'}
           size={16}
           color={foreground}
         />

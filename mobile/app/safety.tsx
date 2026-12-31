@@ -18,6 +18,7 @@ import { SafetyActionModal } from '@/components/SafetyActionModal';
 import { SignInRequiredView } from '@/components/SignInRequiredView';
 import { Card, Text, View, useColors } from '@/components/Themed';
 import { fontSize, fontWeight, layout, radius, spacing } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import {
   useBlockedContributors,
   useCreateSafetyAppeal,
@@ -35,6 +36,7 @@ import {
 export default function SafetyCenterScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
   const { isSignedIn } = useAuth();
   const [showAccountAppeal, setShowAccountAppeal] = useState(false);
   const reportsQuery = useMySafetyReports(!!isSignedIn);
@@ -89,7 +91,7 @@ export default function SafetyCenterScreen() {
       <ScrollView contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={refresh} tintColor={colors.tint} />}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl }]}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl + pillRoom }]}
       >
         <RNView style={styles.intro}>
           <RNView style={[styles.heroIcon, { backgroundColor: colors.accentSoft }]}>

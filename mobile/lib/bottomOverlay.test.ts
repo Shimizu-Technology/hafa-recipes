@@ -64,10 +64,11 @@ describe('bottom overlay placement', () => {
     } finally { await act(async () => root.unmount()); }
   });
 
-  it('docks a running cook timer above the tab bar on every OS and under the header elsewhere', () => {
-    expect(cookTimerPlacement({ running: false, inTabs: true })).toBe('hidden');
-    expect(cookTimerPlacement({ running: true, inTabs: true })).toBe('dock');
-    expect(cookTimerPlacement({ running: true, inTabs: false })).toBe('top');
+  it("keeps the cook timer off every title: at the bottom, except over a recipe's photo", () => {
+    expect(cookTimerPlacement({ running: false, segments: ['(tabs)'] })).toBe('hidden');
+    expect(cookTimerPlacement({ running: true, segments: ['(tabs)', 'grocery'] })).toBe('dock');
+    for (const screen of ['pantry', 'settings', 'ingredient-search', 'collection']) expect(cookTimerPlacement({ running: true, segments: [screen] })).toBe('bottom');
+    expect(cookTimerPlacement({ running: true, segments: ['recipe', '[id]'] })).toBe('top');
   });
 
   it('pads tab lists only for their own spacing and a docked timer', () => {

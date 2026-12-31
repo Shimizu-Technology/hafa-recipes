@@ -32,6 +32,7 @@ import { useTimerSoundPreference, TIMER_SOUNDS, TimerSoundOption, playTimerSound
 import { useTTSVoice, TTS_VOICES, TTSVoice } from '@/hooks/useTTS';
 import { useTextSize, TEXT_SIZE_LABELS, TextSizeOption } from '@/hooks/useTextSize';
 import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { resolveAppVersion } from '@/lib/appVersion';
 import { resolveSettingsProfileName } from '@/lib/settingsProfile';
 import { formatLibraryRecipeCount } from '@/lib/recipeCount';
@@ -144,6 +145,7 @@ export default function SettingsScreen() {
   const colors = useColors();
   const groupSheet = { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline };
   const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
   const { isSignedIn, isLoaded, sessionId } = useAuth();
   const { user } = useUser();
   const ownCount = useRecipeCount(undefined, !!isSignedIn);
@@ -422,7 +424,7 @@ export default function SettingsScreen() {
     <View style={[styles.container, { backgroundColor: colors.groupedBackground }]}><Stack.Screen options={{ headerLargeTitleEnabled: true, headerLargeTitleStyle: { fontFamily: fontFamily.display, color: colors.text, fontSize: 34 }, title: 'Settings', headerTitle: 'Settings' }} />
       <ScrollView contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + spacing.xl }]}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + spacing.xl + pillRoom }]}
       >
         {/* User Profile Card */}
         <RNView style={styles.section}>

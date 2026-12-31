@@ -8,6 +8,7 @@ import { RecipeThumbnail } from '@/components/RecipeThumbnail';
 import { SignInRequiredView } from '@/components/SignInRequiredView';
 import { Button, Text, useColors } from '@/components/Themed';
 import { fontFamily, layout, radius, spacing } from '@/constants/Colors';
+import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useActiveRecipeLinks, useRevokeRecipeLink } from '@/hooks/useRecipeShareLink';
 import { formatLinkCreated } from '@/lib/recipeShare';
 import { appRoutes } from '@/lib/routes';
@@ -17,6 +18,7 @@ import { showToast } from '@/lib/toast';
 export default function SharingLinksScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const pillRoom = useTimerPillRoom();
   const router = useRouter();
   const { isSignedIn } = useAuth();
   const links = useActiveRecipeLinks(!!isSignedIn);
@@ -47,7 +49,7 @@ export default function SharingLinksScreen() {
 
   return (
     <ScrollView style={{ backgroundColor: colors.groupedBackground }}
-      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl }]}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl + pillRoom }]}
       refreshControl={<RefreshControl refreshing={links.isRefetching} onRefresh={() => void links.refetch()} />}>
       {header}
       <Text style={[styles.intro, { color: colors.textSecondary }]}>

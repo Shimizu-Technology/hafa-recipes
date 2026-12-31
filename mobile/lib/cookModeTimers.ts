@@ -49,6 +49,12 @@ export function timersForRecipe(timers: CookTimers, recipeId: string | undefined
 export const cookTimerPlace = (timer: CookTimer, currentRecipeId?: string) =>
   `Step ${timer.stepIndex + 1}${timer.recipeId === currentRecipeId ? '' : `, ${timer.recipeTitle}`}`;
 
+/** Counting first, soonest to end; then paused; then finished, latest first. A finished one never pushes a running one out of sight. */
+export function orderCookTimers(timers: Iterable<CookTimer>): CookTimer[] {
+  const rank = (timer: CookTimer) => (timer.remaining === 0 ? 2 : timer.isPaused ? 1 : 0);
+  return [...timers].sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? b.endTime - a.endTime : a.remaining - b.remaining));
+}
+
 const HOUR = 60 * 60 * 1000;
 /** A finished timer still matters for a while after the app reopens; yesterday's does not. */
 const KEEP_FINISHED_MS = HOUR;

@@ -1,9 +1,9 @@
 import { createContext, useContext } from 'react';
 
-// A separate boolean so tab chrome and lists re-render only when a timer starts or stops, not every tick.
+// A separate boolean so tab chrome and lists re-render only when the pill comes or goes, not every tick.
 export const CookTimerRunningContext = createContext(false);
 
-/** True while a cook timer is counting outside cook mode. */
+/** True while the cook timer pill shows: outside cook mode, with a timer counting, paused or done and not yet put away. */
 export function useCookTimerRunning() {
   return useContext(CookTimerRunningContext);
 }

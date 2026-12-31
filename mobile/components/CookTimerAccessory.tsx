@@ -1,11 +1,13 @@
-/** The running cook timer's summary and resume action, shared by the floating timer overlay. */
+/** What the floating timer pill shows and does. */
 
 import React from 'react';
 import { useRouter } from 'expo-router';
 
 import { useTimerContext } from '@/contexts/TimerContext';
 import { currentCookModeScope, suggestCookModeStep } from '@/lib/cookModeProgress';
-import type { CookTimer } from '@/lib/cookModeTimers';
+import { cancelTimerAlert, cookTimerScope } from '@/hooks/useBackgroundTimer';
+import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
+import { cookTimerPlace, orderCookTimers, type CookTimer } from '@/lib/cookModeTimers';
 import { lightHaptic } from '@/utils/haptics';
 
 export function formatTime(seconds: number): string {
@@ -40,37 +42,41 @@ export function openCookTimer(router: ReturnType<typeof useRouter>, timer: CookT
   }, 100);
 }
 
-/** The most urgent running timer and a way back to cook mode, or null when none runs. */
+/** The running timer that ends soonest and a way back to cook mode; with none left, the one that finished last, until it's put away. */
 export function useCookTimerSummary() {
-  const { timers, isInCookMode } = useTimerContext();
+  const { timers, isInCookMode, removeTimer } = useTimerContext();
+  const generation = useRecipeOwnerGeneration();
   const router = useRouter();
+  const ordered = React.useMemo(() => orderCookTimers(timers.values()), [timers]);
 
-  // Get the most urgent timer (lowest remaining time)
-  const sortedTimers = React.useMemo(() => {
-    return [...timers.values()]
-      .filter(timer => timer.remaining > 0)
-      .sort((a, b) => a.remaining - b.remaining);
-  }, [timers]);
-
-  const primaryTimer = sortedTimers[0];
+  const primaryTimer = ordered[0];
   if (isInCookMode || !primaryTimer) return null;
-
-  const resume = () => openCookTimer(router, primaryTimer);
+  const isDone = primaryTimer.remaining === 0;
+  const doneCount = ordered.filter(timer => timer.remaining === 0).length;
 
   return {
     primaryTimer,
-    otherTimersCount: Math.max(0, sortedTimers.length - 1),
-    isUrgent: primaryTimer.remaining <= 30 && !primaryTimer.isPaused,
-    recipeTitle: primaryTimer.recipeTitle,
-    resume,
+    isDone,
+    /** Beside a running timer: how many more have time left, and how many are done. */
+    otherTimersCount: ordered.length - doneCount - (isDone ? 0 : 1),
+    otherDoneCount: doneCount - (isDone ? 1 : 0),
+    isUrgent: !isDone && primaryTimer.remaining <= 30 && !primaryTimer.isPaused,
+    title: isDone ? cookTimerPlace(primaryTimer) : primaryTimer.recipeTitle,
+    press: () => {
+      if (!isDone) return openCookTimer(router, primaryTimer);
+      lightHaptic();
+      removeTimer(primaryTimer.recipeId, primaryTimer.stepIndex);
+      void cancelTimerAlert(cookTimerScope(generation, primaryTimer.recipeId), primaryTimer.stepIndex);
+    },
   };
 }
 
-export function timerAccessibilityLabel(summary: NonNullable<ReturnType<typeof useCookTimerSummary>>) {
-  const { primaryTimer, otherTimersCount, recipeTitle } = summary;
+export function timerAccessibilityLabel({ primaryTimer, isDone, otherTimersCount, otherDoneCount, title }: NonNullable<ReturnType<typeof useCookTimerSummary>>) {
   return [
-    `Cook timer ${formatTime(primaryTimer.remaining)}${primaryTimer.isPaused ? ', paused' : ''}`,
+    isDone ? 'Cook timer done' : `Cook timer ${formatTime(primaryTimer.remaining)}${primaryTimer.isPaused ? ', paused' : ''}`,
     otherTimersCount > 0 ? `${otherTimersCount} more` : null,
-    recipeTitle,
+    isDone ? null : otherDoneCount > 0 ? `${otherDoneCount} done` : null,
+    title,
+    isDone && otherDoneCount > 0 ? `${otherDoneCount} more done` : null,
   ].filter(Boolean).join(', ');
 }

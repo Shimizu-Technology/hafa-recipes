@@ -59,6 +59,7 @@ vi.mock('react-native', async () => {
   };
 });
 
+vi.mock('expo-router/react-navigation', () => ({ useIsFocused: () => true }));
 vi.mock('expo-router', () => {
   const Stack = () => null;
   Stack.Screen = () => null;

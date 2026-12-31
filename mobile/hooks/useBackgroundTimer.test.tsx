@@ -30,8 +30,8 @@ import { useBackgroundTimer } from './useBackgroundTimer';
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let timer!: ReturnType<typeof useBackgroundTimer>;
-function Harness({ scope }: { scope: string }) {
-  timer = useBackgroundTimer(scope);
+function Harness({ scope, title }: { scope: string; title?: string }) {
+  timer = useBackgroundTimer(scope, 'r', title);
   return null;
 }
 
@@ -161,4 +161,14 @@ it('discards a retained cooking alert action rather than scheduling A text under
     await act(async()=>{await old(1,60,'A private instruction');});
     expect(notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
   } finally {await act(async()=>root.unmount());await offlineRecipes.clear();}
+});
+
+it("names the recipe in the alert, so two going at once can be told apart", async () => {
+  const root = createRoot();
+  try {
+    await act(async () => root.render(<Harness scope="kelaguen" title="Chicken Kelaguen" />));
+    await act(async () => { await timer.scheduleTimerNotification(1, 60, 'Rest the chicken.'); });
+    expect(notifications.scheduleNotificationAsync.mock.lastCall?.[0].content).toMatchObject({ title: 'Timer done: Chicken Kelaguen', body: 'Rest the chicken.' });
+    await act(async () => { await timer.cancelAllTimerNotifications(); });
+  } finally { await act(async () => root.unmount()); }
 });
