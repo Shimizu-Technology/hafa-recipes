@@ -31,6 +31,22 @@ export function useTabScreenBottomInset(): number {
   return useSyncExternalStore(subscribe, getInset, getInset);
 }
 
+let screenBottom: { owner: object; height: number } | null = null;
+
+/** What a screen outside the tabs keeps at its bottom (a pinned bar, the Ask pill), so a toast sits above it. */
+export function reportScreenBottom(owner: object, height: number | null) {
+  // A screen that is leaving never clears what the next one reported.
+  if (height === null && screenBottom?.owner !== owner) return;
+  screenBottom = height === null ? null : { owner, height };
+  listeners.forEach((listener) => listener());
+}
+
+const getScreenBottom = () => screenBottom?.height ?? 0;
+
+export function useScreenBottom(): number {
+  return useSyncExternalStore(subscribe, getScreenBottom, getScreenBottom);
+}
+
 /** The tab bar is on screen whenever the root route is the tab group. */
 export function isTabRoute(segments: readonly string[]): boolean {
   return segments[0] === '(tabs)';
@@ -41,15 +57,17 @@ export function isTabRoute(segments: readonly string[]): boolean {
  * just above the measured tab bar; elsewhere it keeps the screen's own clearance
  * (for example cook mode's step controls).
  */
-export function overlayBottom({ inTabs, tabInset, windowInset, clearance, stacked = 0 }: {
+export function overlayBottom({ inTabs, tabInset, windowInset, clearance, stacked = 0, screenBottom = 0 }: {
   inTabs: boolean;
   tabInset: number;
   windowInset: number;
   clearance: number;
   stacked?: number;
+  /** From `useScreenBottom`. */
+  screenBottom?: number;
 }): number {
   if (inTabs && tabInset > 0) return tabInset + OVERLAY_GAP + stacked;
-  return windowInset + clearance + stacked;
+  return Math.max(windowInset + clearance, screenBottom && screenBottom + OVERLAY_GAP) + stacked;
 }
 
 /** Height of the floating Ask Håfa pill (kept here so lists can clear it without importing UI). */

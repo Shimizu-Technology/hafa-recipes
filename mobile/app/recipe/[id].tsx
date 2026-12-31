@@ -204,7 +204,7 @@ function RecipeDetailScreenContent() {
   const isAdmin = (user?.publicMetadata as any)?.role === 'admin';
   
   // Save/bookmark functionality
-  const { data: savedStatus } = useIsRecipeSaved(id, isLoaded && !!userId);
+  const { data: savedStatus, isLoading: isSavedStatusLoading } = useIsRecipeSaved(id, isLoaded && !!userId);
   const saveMutation = useSaveRecipe();
   const unsaveMutation = useUnsaveRecipe();
   const isSaved = savedStatus?.is_saved ?? false;
@@ -659,7 +659,7 @@ function RecipeDetailScreenContent() {
           dock={<RecipeCookBar
             primary={canShowRecipePrimaryAction(isOwner, cookPresentation.canCook)
               ? { title: cookPresentation.canCook ? 'Start cooking' : 'Add instructions', onPress: handleCook } : undefined}
-            save={isOwner ? undefined : { saved: isSaved, busy: isSavePending, onPress: handleSaveToggle }} />}
+            save={isOwner ? undefined : { saved: isSaved, busy: isSavePending || isSavedStatusLoading, onPress: handleSaveToggle }} />}
           hero={<RecipeHero
             key={recipe.id}
             photoOnly

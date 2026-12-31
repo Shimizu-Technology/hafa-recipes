@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StatusBar, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
@@ -19,12 +19,16 @@ import Animated, {
 import { Text, useColors } from '@/components/Themed';
 import { layout, type ThemeColors } from '@/constants/Colors';
 import { useKeyboardVisible } from '@/components/chrome/HafaTabBar';
+import { ASK_PILL_HEIGHT, reportScreenBottom } from '@/lib/bottomOverlay';
 
 export type RecipeHeaderAction = {
   icon: keyof typeof Ionicons.glyphMap;
   accessibilityLabel: string;
   onPress: () => void;
 };
+
+/** Between the Ask pill and what is under it. */
+const PILL_GAP = 16;
 
 /** Bar height below the status bar; 36pt circles sit centred with room to breathe. */
 export const RECIPE_HEADER_BAR = 52;
@@ -154,7 +158,17 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
   const { width } = useWindowDimensions();
   const keyboardVisible = useKeyboardVisible();
   const [collapsed, setCollapsed] = useState(false);
-  const [dockHeight, setDockHeight] = useState(0);
+  // Unknown until the bar is measured, so the pill never starts out on top of it.
+  const [dockHeight, setDockHeight] = useState<number | null>(dock ? null : 0);
+  const pillBottom = (dockHeight || insets.bottom) + PILL_GAP;
+  const focused = useIsFocused();
+  const [owner] = useState(() => ({}));
+  const screenBottom = floating ? pillBottom + ASK_PILL_HEIGHT : dockHeight ?? 0;
+  useEffect(() => {
+    if (!focused) return undefined;
+    reportScreenBottom(owner, screenBottom);
+    return () => reportScreenBottom(owner, null);
+  }, [focused, owner, screenBottom]);
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
   const headerHeight = Math.max(insets.top + RECIPE_HEADER_BAR, measuredHeaderHeight);
   const [heroHeight, setHeroHeight] = useState(expectHero ? Math.round(width * 0.75) : 0);
@@ -198,7 +212,7 @@ export function RecipeDetailScroll({ title, hero, expectHero, actions, children,
         </Animated.View>
         {children}
       </Animated.ScrollView>
-      {floating && !keyboardVisible && <View pointerEvents="box-none" style={[styles.floating, { bottom: (dockHeight || insets.bottom) + 16 }]}>
+      {floating && !keyboardVisible && dockHeight !== null && <View pointerEvents="box-none" style={[styles.floating, { bottom: pillBottom }]}>
         {floating(collapsed)}
       </View>}
       {!keyboardVisible && <View onLayout={(event) => setDockHeight(Math.round(event.nativeEvent.layout.height))}>{dock}</View>}

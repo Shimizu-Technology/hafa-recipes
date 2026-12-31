@@ -1,8 +1,9 @@
-import { StyleSheet, View } from 'react-native';
+import { useContext } from 'react';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScalePressable } from '@/components/Animated';
 import Ionicons from '@/components/Icon';
-import { Text, useColors } from '@/components/Themed';
+import { Text, TextScaleContext, useColors } from '@/components/Themed';
 import { layout, radius, spacing } from '@/constants/Colors';
 
 /** A pinned bar stays one line at every text size, like the system's own bars. */
@@ -19,7 +20,11 @@ type Props = {
 export function RecipeCookBar({ primary, save }: Props) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
+  const textScale = useContext(TextScaleContext);
   if (!primary && !save) return null;
+  // On the narrowest phones with larger text, the bookmark alone leaves "Start cooking" its room.
+  const iconOnly = Boolean(primary) && width < 360 && fontScale * textScale >= 1.2;
   return <View style={[styles.bar, { backgroundColor: colors.background, borderTopColor: colors.hairline, paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>
     {save && <ScalePressable onPress={save.onPress} disabled={save.busy} accessibilityRole="button"
       accessibilityLabel={save.saved ? 'Saved. Remove from your library' : 'Save recipe'}
@@ -27,10 +32,10 @@ export function RecipeCookBar({ primary, save }: Props) {
       style={[styles.button, styles.save, !primary && styles.fill, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}>
       <Ionicons name={save.saved ? 'bookmark' : 'bookmark-outline'} size={20} color={colors.text} />
       {/* The wider word sets the width, so nothing moves when it changes. */}
-      <View>
+      {!iconOnly && <View>
         <Text accessible={false} numberOfLines={1} maxFontSizeMultiplier={MAX_TEXT_SCALE} style={[styles.label, { color: colors.text }, !save.saved && styles.hidden]}>Saved</Text>
         {!save.saved && <Text numberOfLines={1} maxFontSizeMultiplier={MAX_TEXT_SCALE} style={[styles.label, styles.over, { color: colors.text }]}>Save</Text>}
-      </View>
+      </View>}
     </ScalePressable>}
     {primary && <ScalePressable onPress={primary.onPress} accessibilityRole="button" accessibilityLabel={primary.title}
       style={[styles.button, styles.fill, { backgroundColor: colors.tint }]}>

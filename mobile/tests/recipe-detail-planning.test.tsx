@@ -11,7 +11,7 @@ import { createRoot } from 'test-renderer';
 import { expect, it, vi } from 'vitest';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-const m = vi.hoisted(() => ({ userId: 'owner' as string | null, tags: [] as string[], times: {} as Record<string, string>, isPublic: false, moderationStatus: null as string | null, isOwner: true, saved: false, saveBusy: false, save: vi.fn(), unsave: vi.fn(), unavailable: false, revision: 1, servings: null as number | null, scaled: 1, theme: 'dark' as 'light' | 'dark', activeTab: 'ingredients', totalEstimatedCost: 12, push: vi.fn(), sharedCopy: null as null | { sharedBy: string | null }, setStringAsync: vi.fn().mockResolvedValue(true) }));
+const m = vi.hoisted(() => ({ userId: 'owner' as string | null, tags: [] as string[], times: {} as Record<string, string>, isPublic: false, moderationStatus: null as string | null, isOwner: true, saved: false, savedLoading: false, saveBusy: false, save: vi.fn(), unsave: vi.fn(), unavailable: false, revision: 1, servings: null as number | null, scaled: 1, theme: 'dark' as 'light' | 'dark', activeTab: 'ingredients', totalEstimatedCost: 12, push: vi.fn(), sharedCopy: null as null | { sharedBy: string | null }, setStringAsync: vi.fn().mockResolvedValue(true) }));
 function host(name: string) { return (props: any) => React.createElement(name, props, props.children); }
 vi.mock('react-native', () => ({
   useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
@@ -68,7 +68,7 @@ vi.mock('@/hooks/useRecipes', () => ({
     is_owner: m.isOwner, is_public: m.isPublic, moderation_status: m.moderationStatus, review_state: 'ready', content_revision: m.revision,
     extracted: { title: 'Rice', servings: m.servings, totalEstimatedCost: m.totalEstimatedCost, tags: m.tags, times: m.times, sharedCopy: m.sharedCopy,
       components: [{ name: 'Main', ingredients: [{ name: 'rice', quantity: '1', unit: 'cup' }], steps: ['Cook'] }] } } }),
-  useToggleRecipeSharing: () => ({}), useIsRecipeSaved: () => ({ data: { is_saved: m.saved } }), useSaveRecipe: () => ({ mutate: m.save, isPending: m.saveBusy }),
+  useToggleRecipeSharing: () => ({}), useIsRecipeSaved: () => ({ data: m.savedLoading ? undefined : { is_saved: m.saved }, isLoading: m.savedLoading }), useSaveRecipe: () => ({ mutate: m.save, isPending: m.saveBusy }),
   useUnsaveRecipe: () => ({ mutate: m.unsave, isPending: false }), useRecipeNote: () => ({}), useUpdateRecipeNote: () => ({}), useSimilarRecipes: () => ({ data: [] }),
 }));
 import { guestRecipeIntent } from '../lib/guestRecipeIntent';
@@ -316,6 +316,11 @@ it('pins Start cooking, and Save beside it only on someone else’s recipe', asy
     expect(m.push).toHaveBeenCalledTimes(1);
 
     m.isOwner = false;
+    // Until it's known whether the recipe is saved, a tap can't do the wrong one.
+    m.savedLoading = true;
+    await act(async () => root.render(<RecipeDetailScreen />));
+    expect(bar().save.busy).toBe(true);
+    m.savedLoading = false;
     await act(async () => root.render(<RecipeDetailScreen />));
     expect(bar().save).toMatchObject({ saved: false, busy: false });
     await act(async () => bar().save.onPress());

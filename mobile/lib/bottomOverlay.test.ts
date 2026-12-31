@@ -12,8 +12,10 @@ import {
   cookTimerPlacement,
   isTabRoute,
   overlayBottom,
+  reportScreenBottom,
   reportTabScreenBottomInset,
   scrollEndPadding,
+  useScreenBottom,
   useTabScreenBottomInset,
 } from './bottomOverlay';
 
@@ -34,6 +36,24 @@ describe('bottom overlay placement', () => {
   it('keeps the screen clearance outside tabs and before any tab inset is known', () => {
     expect(overlayBottom({ inTabs: false, tabInset: 83, windowInset: 34, clearance: 80 })).toBe(114);
     expect(overlayBottom({ inTabs: true, tabInset: 0, windowInset: 34, clearance: 80 })).toBe(114);
+  });
+
+  it("floats above a screen's own pinned bar, and forgets it when that screen leaves", async () => {
+    expect(overlayBottom({ inTabs: false, tabInset: 83, windowInset: 34, clearance: 80, screenBottom: 158 })).toBe(158 + OVERLAY_GAP);
+    expect(overlayBottom({ inTabs: false, tabInset: 83, windowInset: 34, clearance: 80, screenBottom: 20 })).toBe(114);
+    expect(overlayBottom({ inTabs: true, tabInset: 90, windowInset: 34, clearance: 80, screenBottom: 158 })).toBe(90 + OVERLAY_GAP);
+    let seen = -1;
+    const Probe = () => { seen = useScreenBottom(); return null; };
+    const root = createRoot(), first = {}, second = {};
+    try {
+      await act(async () => root.render(React.createElement(Probe)));
+      await act(async () => reportScreenBottom(first, 158));
+      expect(seen).toBe(158);
+      await act(async () => { reportScreenBottom(second, 94); reportScreenBottom(first, null); });
+      expect(seen).toBe(94);
+      await act(async () => reportScreenBottom(second, null));
+      expect(seen).toBe(0);
+    } finally { await act(async () => root.unmount()); }
   });
 
   it('docks a running cook timer above the tab bar on every OS and under the header elsewhere', () => {

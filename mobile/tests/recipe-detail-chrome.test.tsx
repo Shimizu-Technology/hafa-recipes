@@ -3,7 +3,7 @@ import { createRoot } from 'test-renderer';
 import { expect, it, vi } from 'vitest';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-const m = vi.hoisted(() => ({ canGoBack: true, back: vi.fn(), replace: vi.fn(), focused: true, keyboard: false }));
+const m = vi.hoisted(() => ({ canGoBack: true, back: vi.fn(), replace: vi.fn(), focused: true, keyboard: false, report: vi.fn() }));
 function host(name: string) { return (props: any) => React.createElement(name, props, props.children); }
 vi.mock('react-native', () => ({
   Pressable: (props: any) => React.createElement('Pressable', props, props.children),
@@ -23,6 +23,7 @@ vi.mock('expo-router/react-navigation', () => ({ useIsFocused: () => m.focused }
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 54, bottom: 34 }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: host('Icon') }));
 vi.mock('@/components/chrome/HafaTabBar', () => ({ useKeyboardVisible: () => m.keyboard }));
+vi.mock('@/lib/bottomOverlay', () => ({ ASK_PILL_HEIGHT: 48, reportScreenBottom: m.report }));
 vi.mock('@/components/Themed', () => ({ Text: host('Text'), useColors: () => ({ background: '#FFFFFF', text: '#000000' }) }));
 
 import { RecipeDetailFrame, RecipeDetailScroll, recipeHeaderRanges } from '../components/RecipeDetailChrome';
@@ -104,8 +105,16 @@ it('keeps the Ask pill above the pinned bar, and hides both with the keyboard', 
   const find = (id: string) => root.container.queryAll(node => node.props.testID === id);
   try {
     await act(async () => root.render(page()));
+    // Not on top of the bar while its height is still unknown.
+    expect(find('pill')).toHaveLength(0);
     await act(async () => find('dock')[0].parent!.props.onLayout({ nativeEvent: { layout: { height: 94 } } }));
     expect(find('pill')[0].parent!.props.style[1].bottom).toBe(94 + 16);
+    // Toasts are told to sit above the pill, until another screen is in front.
+    expect(m.report.mock.lastCall?.[1]).toBe(94 + 16 + 48);
+    m.focused = false;
+    await act(async () => root.render(page()));
+    expect(m.report.mock.lastCall?.[1]).toBeNull();
+    m.focused = true;
     m.keyboard = true;
     await act(async () => root.render(page()));
     expect(find('dock')).toHaveLength(0);
