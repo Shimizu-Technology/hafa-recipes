@@ -14,10 +14,11 @@ import type { MealPlanEntry } from '@/types/recipe';
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
+const screen = vi.hoisted(() => ({ width: 402, fontScale: 1 }));
 vi.mock('react-native', () => ({
   Platform: { OS: 'ios' },
   ActionSheetIOS: { showActionSheetWithOptions: vi.fn() },
-  useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+  useWindowDimensions: () => ({ width: screen.width, height: 874, fontScale: screen.fontScale, scale: 3 }),
   ActivityIndicator: 'ActivityIndicator',
   AppState: { addEventListener: () => ({ remove: () => {} }) },
   Modal: (props: any) => props.visible ? React.createElement('Modal', props, props.children) : null,
@@ -548,6 +549,21 @@ it('makes planned servings editable on an entry', async () => {
   } finally { await act(async () => renderer.unmount()); }
 });
 
+
+it.each([
+  [402, 1, '4', true], [402, 1, '12 pieces, about 3 each', false], [320, 1, '4', false], [402, 1.6, '4', false],
+])('puts servings beside the title only where both fit (width %i, text %f, "%s")', async (width, fontScale, servings, beside) => {
+  Object.assign(screen, { width, fontScale });
+  const root = createRoot();
+  try {
+    await act(async () => root.render(<MealSlot mealType={{ type: 'dinner', label: 'Dinner', icon: 'restaurant-outline' }}
+      entries={[{ ...entry('ready'), planned_servings: null, servings }]} colors={colors} onAdd={vi.fn()} onRemove={vi.fn()} onViewRecipe={vi.fn()}
+      onEditServings={vi.fn()} isAdding={false} isAddDisabled={false} />));
+    const title = root.container.queryAll(node => node.props.accessibilityLabel === 'Open Chicken Kelaguen, Dinner')[0];
+    expect(title.parent!.props.style?.flexDirection).toBe(beside ? 'row' : undefined);
+    expect(root.container.queryAll(node => node.props.accessibilityLabel?.endsWith('Edit servings for Chicken Kelaguen'))).toHaveLength(1);
+  } finally { await act(async () => root.unmount()); Object.assign(screen, { width: 402, fontScale: 1 }); }
+});
 
 it('gives the recipe title its own 44pt target, separate from servings and removal', async () => {
   const root = createRoot();

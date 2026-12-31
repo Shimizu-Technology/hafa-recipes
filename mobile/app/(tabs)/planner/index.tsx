@@ -200,8 +200,10 @@ export function MealSlot({
   isAdding: boolean;
   isAddDisabled: boolean;
 }) {
-  const { fontScale } = useWindowDimensions();
-  const largeText = fontScale * useContext(TextScaleContext) >= 1.3;
+  const { width, fontScale } = useWindowDimensions();
+  // Servings sit beside the title only where both have room.
+  const tight = width < 360 || fontScale * useContext(TextScaleContext) >= 1.3;
+  const stacked = (entry: MealPlanEntry) => tight || mealServings(entry).length > 10;
   return (
     <RNView style={styles.mealSlot}>
       {!entriesOnly && entries.length > 0 && <RNView style={styles.mealSlotHeader}>
@@ -260,9 +262,9 @@ export function MealSlot({
                 placeholderIconSize={16}
               /></TouchableOpacity>
               <RNView style={styles.mealCardContent}>
-                {/* Two 44pt targets side by side, or one above the other when large text needs the width. */}
-                <RNView style={largeText ? null : styles.mealCardRow}>
-                  <ScalePressable onPress={() => onViewRecipe(entry.recipe_id)} style={[{ minHeight: 44, justifyContent: 'center' }, !largeText && { flex: 1 }]}
+                {/* Two 44pt targets side by side, or one above the other when the title needs the width. */}
+                <RNView style={stacked(entry) ? null : styles.mealCardRow}>
+                  <ScalePressable onPress={() => onViewRecipe(entry.recipe_id)} style={[{ minHeight: 44, justifyContent: 'center' }, !stacked(entry) && { flex: 1 }]}
                     accessibilityRole="button" accessibilityLabel={`Open ${entry.recipe_title}, ${mealType.label}`}>
                     <Text style={[styles.mealCardTitle, { color: colors.text }]}>{entry.recipe_title}</Text>
                     <Text style={[styles.mealCardLabel, { color: colors.textSecondary }]}>{mealType.label}</Text>
@@ -1267,7 +1269,7 @@ const styles = StyleSheet.create({
   },
   mealCardRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   mealCardLabel: { fontSize: 15, lineHeight: 20 },
-  mealServings: { minHeight: 44, minWidth: 44, maxWidth: 120, justifyContent: 'center', flexShrink: 0 },
+  mealServings: { minHeight: 44, minWidth: 44, justifyContent: 'center', flexShrink: 0 },
   mealCardNotes: {
     fontSize: 15,
     lineHeight: 21,
