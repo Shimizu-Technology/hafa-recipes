@@ -45,6 +45,19 @@ it('keeps grouped names, notes, scaled estimates and costs available when checki
   } finally { await act(async () => root.unmount()); }
 });
 
+it('says each ingredient once: on its checkbox when it has one, on its words when it has none', async () => {
+  const root = createRoot({ textComponentTypes: ['Text'] });
+  const said = () => root.container.queryAll(n => ['Text', 'TouchableOpacity'].includes(String(n.type)) && n.props.accessibilityLabel === 'powdered sugar').map(n => n.type);
+  const silent = () => root.container.queryAll(n => n.type === 'Text' && n.props.accessible === false).length;
+  const page = (onToggle?: () => void) => <RecipeIngredientGroup ingredients={ingredients} scaleFactor={1} isScaled={false} scaleFontSize={n => n} onToggle={onToggle} />;
+  try {
+    await act(async () => root.render(page(vi.fn())));
+    expect([said(), silent()]).toEqual([['TouchableOpacity'], 2]);
+    await act(async () => root.render(page()));
+    expect([said(), silent()]).toEqual([['Text'], 0]);
+  } finally { await act(async () => root.unmount()); }
+});
+
 it('supports read-only Cook rows without costs while retaining estimate explanations', async () => {
   const root = createRoot();
   try {
@@ -59,7 +72,7 @@ it('shows mixed fractions in detail and Cook, keeps metric decimals, and speaks 
   const ingredients = [{ name: 'salt', quantity: '0.75', unit: 'tsp' }, { name: 'flour', quantity: '0.75', unit: 'kg' }];
   try {
     await act(async () => root.render(<RecipeIngredientGroup ingredients={ingredients} scaleFactor={2} isScaled scaleFontSize={n => n} checked={() => false} onToggle={vi.fn()} />));
-    const labels = root.container.queryAll(n => n.type === 'Text' && n.props.accessibilityLabel).map(n => n.props.accessibilityLabel);
+    const labels = root.container.queryAll(n => ['Text', 'TouchableOpacity'].includes(String(n.type)) && n.props.accessibilityLabel).map(n => n.props.accessibilityLabel);
     expect(labels).toEqual(['1 and 1/2 tsp salt', '1.5 kg flour']);
     const text = root.container.queryAll(n => n.type === 'Text').flatMap(n => n.props.children ?? []).filter(v => typeof v === 'string').join(' ');
     expect(text).toContain('1½ tsp'); expect(text).toContain('1.5 kg');
