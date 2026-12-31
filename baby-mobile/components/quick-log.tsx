@@ -1023,10 +1023,12 @@ export function quickFace({ running, legacyTimer, openSleep, openSleeps, pastDay
 }
 
 /** What just saved, a running feed or sleep, and whichever quick panel is open. Its tiles can be anywhere. */
-export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: { quick: Quick;
+export function QuickPanels({ quick, keepsPlace, section = "all", pageSays, twoColumns }: { quick: Quick;
   /** The tiles are right under this, rather than docked at the bottom where it can't move them. */
   keepsPlace?: boolean;
   section?: "all" | "status" | "panel";
+  /** Today's own card with the doctor line is right under this, so it isn't said twice. */
+  pageSays?: boolean;
   twoColumns?: boolean;
 }) {
   const b = useBaby(), toast = useToast(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, side, finish, finished, bottle, diaper, diaperDetails, sleepFor, sleep, endSleeps, heldTap } = quick,
@@ -1053,7 +1055,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
       onNote={(note) => amend((row) => (row.body === note ? {} : { body: note }))} />;
   // With what just saved, on the side away from the tiles, so choosing White or Red moves none of the buttons. It's read
   // from the saved entry, so a corrected colour takes it away. After this it's on Today, the entry and its row.
-  const doctor = showStatus && !!saved && !!savedRow && stoolCall(savedRow.data) &&
+  const doctor = showStatus && !pageSays && !!saved && !saved.faded && !!savedRow && stoolCall(savedRow.data) &&
     <Card style={{ paddingTop: 12, paddingBottom: 2, paddingHorizontal: 14 }}><StoolLine compact /></Card>;
   return <QuickWritePending.Provider value={!!flow.pending}>
     {/* Docked at the bottom, what just saved grows upward over the running card, which stays put. Read top-down (the
@@ -1159,12 +1161,12 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked = !!renderDock
       <Button title="Close" accessibilityLabel="Close quick log" variant="ghost" maxFontSizeMultiplier={1.6} onPress={quick.flow.close} />
     </View> : tileGrid(coreTiles, true);
     const status = (quick.flow.saved || quick.running || quick.openSleep) && <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
-      <QuickPanels quick={quick} section="status" />
+      <QuickPanels quick={quick} section="status" pageSays />
     </View>;
     return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")), arrivals.count);
   }
   const log = (shown: readonly Tracker[]) => <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
-    <QuickPanels quick={quick} keepsPlace={!isDocked} />
+    <QuickPanels quick={quick} keepsPlace={!isDocked} pageSays={!!renderDock && !isDocked} />
     {tileGrid(shown)}
   </View>;
   if (!renderDock) return isDocked ? <GrowsUp.Provider value>{log(tiles)}</GrowsUp.Provider> : log(tiles);

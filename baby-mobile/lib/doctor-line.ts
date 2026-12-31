@@ -20,7 +20,8 @@ type Entry = Pick<BabyRecord, "kind" | "data" | "child_id" | "occurred_at">;
  */
 export function doctorLine(record: Entry, bootstrap: Pick<Bootstrap, "children" | "profile"> | null | undefined): "fever" | "stool" | null {
   if (record.kind === "diaper") return stoolCall(record.data) ? "stool" : null;
-  if (record.kind !== "temperature") return null;
+  // A time that can't be read is no time to work out an age from.
+  if (record.kind !== "temperature" || !Number.isFinite(Date.parse(record.occurred_at))) return null;
   const child = bootstrap?.children.find((one) => one.id === record.child_id);
   return feverCall(record.data, child?.birth_date, new Date(record.occurred_at), bootstrap?.profile.timezone) ? "fever" : null;
 }
@@ -29,14 +30,13 @@ export function doctorMark(record: Entry, bootstrap: Parameters<typeof doctorLin
   const line = doctorLine(record, bootstrap);
   return line === "fever" ? babyFeverCallTitle : line === "stool" ? stoolMark : undefined;
 }
-/** Today shows the line for entries from today and yesterday, on the family's calendar. After that it's on the entry and its row. */
-export const doctorWindow = (today: string, timeZone?: string | null) => ({ from: dayRange(addDays(today, -1), timeZone).from, to: dayRange(today, timeZone).to });
-/** The newest entry with each line in that window, for one baby. */
-export function doctorEntries(rows: readonly BabyRecord[], childId: string, window: { from: string; to: string }, bootstrap: Parameters<typeof doctorLine>[1]) {
-  const newest = rows.filter((row) => row.child_id === childId && Date.parse(row.occurred_at) >= Date.parse(window.from) && Date.parse(row.occurred_at) < Date.parse(window.to))
-    .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
-  return (["fever", "stool"] as const).flatMap((line) => {
-    const record = newest.find((row) => doctorLine(row, bootstrap) === line);
+/** Today shows the line for entries from yesterday on, on the family's calendar. After that it's on the entry and its row. */
+export const doctorFrom = (today: string, timeZone?: string | null) => dayRange(addDays(today, -1), timeZone).from;
+/** The newest entry with each line since then, for every baby (whichever one the page shows) and for no baby. */
+export function doctorEntries(rows: readonly BabyRecord[], from: string, bootstrap: Parameters<typeof doctorLine>[1]) {
+  const newest = rows.filter((row) => Date.parse(row.occurred_at) >= Date.parse(from)).sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
+  return [...(bootstrap?.children ?? []).map((child) => child.id), null].flatMap((child_id) => (["fever", "stool"] as const).flatMap((line) => {
+    const record = newest.find((row) => (row.child_id ?? null) === child_id && doctorLine(row, bootstrap) === line);
     return record ? [{ line, record }] : [];
-  });
+  }));
 }

@@ -8,7 +8,7 @@ import { MedicalSource } from "./medical-source";
 import { Button, Copy, useToast } from "./ui";
 
 /** The doctor of the baby an entry belongs to: after hours first when there's a number for it (#893). Help when none is saved. */
-export function DoctorDials({ childId }: { childId: string }) {
+export function DoctorDials({ childId }: { childId: string | null }) {
   const b = useBaby(), toast = useToast(), { fontScale } = useWindowDimensions(), bootstrap: Bootstrap | null | undefined = b.state.bootstrap,
     line = feverCallNumber(bootstrap?.children.find((one) => one.id === childId), bootstrap),
     // At the largest sizes a number in the button breaks mid-digits, so it goes under the button, as Help's do.
