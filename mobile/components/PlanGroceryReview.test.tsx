@@ -49,7 +49,7 @@ it('adds what is ticked and leaves out the rest', async () => {
   await act(async () => sheet.add().onPress());
   expect(sheet.onConfirm).toHaveBeenCalledWith([0, 1]);
   await act(async () => sheet.rows()[2].props.onPress());
-  expect(sheet.add()).toMatchObject({ title: 'Tick what you need', disabled: true });
+  expect(sheet.add()).toMatchObject({ title: 'Check what you need', disabled: true });
 });
 
 it('keeps choices while the same review refreshes, and starts over when the plan changed', async () => {
@@ -72,7 +72,7 @@ it('starts from the suggested ticks each time it opens, so the same days are not
 
 it('says when these days were already added', async () => {
   const sheet = await open({ review: { ...REVIEW, on_list: [{ line: 0, same_recipes: true }, { line: 2, same_recipes: true }] } });
-  expect(sheet.words()).toContain('You already added these days. Tick anything you need more of.');
+  expect(sheet.words()).toContain('You already added these days. Check anything you need more of.');
   expect(sheet.words()).not.toContain('Already on your list'); // Said once, not on every line.
   expect(sheet.add().disabled).toBe(true);
   const water = { ...REVIEW, lines: [REVIEW.lines[1]] };

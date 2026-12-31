@@ -166,6 +166,10 @@ describe('planner scoped recipe search', () => {
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => renderer.render(<RecipePickerModal visible onClose={vi.fn()} onSelect={vi.fn()} />));
+      const mine = renderer.container.queryAll(node => node.type === 'Chip' && node.props.label === 'Mine')[0];
+      expect(mine.props.accessibilityLabel).toBe('Mine, my recipes'); // Voice Control needs the word on the chip.
+      await act(async () => mine.props.onPress());
+      expect(renderer.container.queryAll(node => node.type === 'Text' && [node.props.children].flat().join('').startsWith('Couldn’t load your recipes.'))).toHaveLength(1);
       const retry = renderer.container.queryAll(node => node.props.accessibilityLabel === 'Retry recipe search')[0];
       await act(async () => retry.props.onPress());
       expect(mocks.refetch).toHaveBeenCalledOnce();

@@ -2,6 +2,7 @@ import { fontFamily, layout } from '@/constants/Colors';
 import { useTimerPillRoom } from '@/lib/bottomOverlay';
 import { useEffect, useState } from 'react';
 import { Alert, Platform, ScrollView, TouchableOpacity, View } from 'react-native';
+import { updatedOn } from '@/lib/shortDate';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, useRouter } from 'expo-router';
 import { useAuth } from '@clerk/expo';
@@ -37,7 +38,7 @@ export default function OfflineRecipesScreen() {
       accessibilityLabel={`Open ${row.recipe.extracted.title} offline`}
       onPress={() => router.push(`/recipe/${row.recipe.id}`)} style={{ minHeight: 44 }}>
       <Text>{row.recipe.extracted.title}{row.pinned ? ' · Available offline' : ''}</Text>
-      <Text>Updated {new Date(row.savedAt).toLocaleString()}</Text>
+      <Text>{updatedOn(row.savedAt)}</Text>
     </TouchableOpacity><Button variant="ghost" title={`Remove offline copy of ${row.recipe.extracted.title}`} onPress={() => {
       if (!lease) return;
       void offlineRecipes.remove(lease, row.recipe.id).then(() => offlineRecipes.list(lease)).then(setRows)

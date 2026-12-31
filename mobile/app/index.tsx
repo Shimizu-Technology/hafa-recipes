@@ -860,8 +860,8 @@ function ExtractScreenContent() {
               onBlur={() => { linkFocused.current = false; }} />
             <Text style={[styles.supportedSources, { color: colors.textMuted }]}>TikTok, Instagram, YouTube & recipe websites</Text>
             <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={() => { Keyboard.dismiss(); setPanel('settings'); }}
-              disabled={!preferences.ready || isLoading || isCheckingDisclosure} accessibilityRole="button" accessibilityLabel="Import settings"
-              accessibilityHint={`${isPublic ? 'Public in Discover. Anyone can find this recipe.' : 'Private. Only you can open this recipe.'} Cost estimates for ${selectedLocation}.${notes.trim() ? ' Personal notes added.' : ''}`}>
+              disabled={!preferences.ready || isLoading || isCheckingDisclosure} accessibilityRole="button" accessibilityLabel={`Cost estimates: ${selectedLocation}${notes.trim() ? '. Notes added' : ''}`}
+              accessibilityHint={`Opens location, notes and who can see it. ${isPublic ? 'Public in Discover. Anyone can find this recipe.' : 'Private. Only you can open this recipe.'}`}>
               <Ionicons name="options-outline" size={16} color={colors.textSecondary} />
               <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Cost estimates: {selectedLocation}{notes.trim() ? ' · Notes added' : ''}</Text>
             </TouchableOpacity>
@@ -1040,7 +1040,7 @@ function ExtractScreenContent() {
             </TouchableOpacity>
             {isSignedIn && <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} accessibilityRole="button" accessibilityLabel="Ask Håfa"
               onPress={() => { Keyboard.dismiss(); setHasOpenedChat(true); setShowChat(true); }}>
-              <Ionicons name="chatbubble-ellipses-outline" size={18} color={colors.actionText} />
+              <Ionicons name="sparkles" size={18} color={colors.actionText} />
               <Text style={[styles.smallActionText, { color: colors.text }]}>Ask Håfa</Text>
             </TouchableOpacity>}
           </RNView>

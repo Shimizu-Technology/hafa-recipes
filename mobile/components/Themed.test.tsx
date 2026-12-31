@@ -159,3 +159,20 @@ it("fits a title's longest word to its width and keeps a caller's own limit", as
     expect(option).toBe(1.23);
   } finally { await act(async () => r.unmount()); }
 });
+
+it('keeps a button that’s off readable: about 3:1 for its words and glyph, in light and dark', async () => {
+  const rgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const over = (top: string, under: string, opacity: number) => rgb(top).map((v, i) => v * opacity + rgb(under)[i] * (1 - opacity));
+  const light = (c: number[]) => { const [r, g, b] = c.map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const ratio = (a: number[], b: number[]) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  const r = createRoot();
+  await act(async () => r.render(<><Button title="Import" onPress={vi.fn()} disabled /><Button title="Import" onPress={vi.fn()} loading /><IconButton icon="arrow-back" accessibilityLabel="Back" onPress={vi.fn()} disabled /></>));
+  const [off, busy, icon] = r.container.queryAll(n => n.type === 'ScalePressable').map(n => n.props.disabledOpacity);
+  // A button that's working keeps its own colors, dimmed as before.
+  expect(busy).toBeUndefined();
+  for (const c of [Colors.light, Colors.dark]) for (const page of [c.background, c.backgroundElevated]) {
+    expect(ratio(over(c.textMuted, page, off), over(c.border, page, off))).toBeGreaterThanOrEqual(3);
+    expect(ratio(over(c.textMuted, page, icon), rgb(page))).toBeGreaterThanOrEqual(3);
+  }
+  await act(async () => r.unmount());
+});

@@ -342,6 +342,8 @@ export function Button({
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityState={{ disabled: Boolean(disabled || loading), busy: Boolean(loading) }}
+      // Off reads from its own quiet colors; dimming them by half left its words at 1.9:1.
+      disabledOpacity={disabled ? 0.8 : undefined}
       style={[
         {
           minHeight: size === 'sm' ? 44 : 50,
@@ -463,7 +465,8 @@ export function IconButton({ icon, accessibilityLabel, onPress, disabled, style,
       accessibilityState={{ disabled: Boolean(disabled) }}
       disabled={disabled}
       onPress={onPress}
-      style={[{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.5 : 1 }, style]}
+      disabledOpacity={0.7}
+      style={[{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }, style]}
     >
       <Ionicons name={icon} size={size} color={color || colors.textMuted} />
     </ScalePressable>

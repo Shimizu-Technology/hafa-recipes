@@ -605,7 +605,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
 
       <RecipeBrowseHeader library actions={[
         { title: isGrid ? 'Switch to list view' : 'Switch to grid view', onPress: toggleViewMode },
-        { title: 'Select recipes', onPress: () => enterSelectionMode() },
+        ...(isSignedIn ? [{ title: 'Select recipes', onPress: () => enterSelectionMode() }] : []),
         ...(isSignedIn && canLookForChecks ? [{ title: 'Find recipes that need a check', onPress: () => { setSegment('recipes'); setNeedsCheckOnly(true); setDisplayCount(ITEMS_PER_PAGE); } }] : []),
         ...(isSignedIn && offline.ids.size > 0 ? [{ title: `Offline recipes · ${offline.ids.size}`, onPress: () => router.push('/offline-recipes') }] : []),
       ]} />
@@ -643,7 +643,8 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
           columnWrapperStyle={isGrid && !largeText ? styles.gridRow : undefined}
           ListHeaderComponent={<>
             {librarySwitch}
-            {!isSelectionMode && <SearchRow>
+            {/* Signed out there is nothing to search yet. */}
+            {isSignedIn && !isSelectionMode && <SearchRow>
               <SearchField value={searchQuery} onChangeText={text => { setSearchQuery(text); setDisplayCount(ITEMS_PER_PAGE); }} placeholder="Search your recipes" />
               <FilterButton count={activeFilterCount} onPress={() => setShowFilterModal(true)} />
             </SearchRow>}
@@ -651,7 +652,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
             {!isSelectionMode && <LibraryStatus active={active} needsCheck={needsCheckCount} anyToCheck={Boolean(needsCheckRecipes?.length)}
               offline={{ count: offline.ids.size, failed: offline.failed, disconnected }} checking={needsCheckOnly}
               onNeedsCheck={() => { setNeedsCheckOnly(value => !value); setDisplayCount(ITEMS_PER_PAGE); }} />}
-            {!isSignedIn && <SignInBanner message="Sign in to save your recipes" />}
+            {!isSignedIn && <SignInBanner message="Sign in to save your recipes" detail="Håfa Recipes turns cooking videos, websites and photos into recipes you can keep, plan and shop from." />}
             {/* Selection Action Bar */}
             {isSelectionMode && (
               <RNView style={[styles.selectionActionBar, { backgroundColor: colors.background }]}>

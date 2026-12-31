@@ -565,8 +565,10 @@ describe('classified image recovery', () => {
     await act(async () => { renderer = create(<ExtractScreen />); });
     const touchable = (label: string) => renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
       .find(node => node.props.accessibilityLabel === label)!;
+    const settings = () => renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
+      .find(node => String(node.props.accessibilityLabel).startsWith('Cost estimates: '))!;
     expect(renderer.root.findAllByType('Modal' as unknown as React.ComponentType)).toHaveLength(0);
-    await act(async () => touchable('Import settings').props.onPress());
+    await act(async () => settings().props.onPress());
     await act(async () => touchable('Private').props.onPress());
     await act(async () => touchable('Cost estimate location, Guam').props.onPress());
     await act(async () => touchable('Hawaii').props.onPress());
@@ -575,10 +577,10 @@ describe('classified image recovery', () => {
       .find(node => node.props.accessibilityLabel === 'Personal notes')!.props.onChangeText('Less sugar'));
     await act(async () => touchable('Done with import settings').props.onPress());
     expect(renderer.root.findAllByType('Modal' as unknown as React.ComponentType)).toHaveLength(0);
-    expect(touchable('Import settings').props.accessibilityHint).toContain('Private. Only you');
-    expect(touchable('Import settings').props.accessibilityHint).toContain('Personal notes added');
-    expect(touchable('Import settings').props.accessibilityHint).toContain('Hawaii');
-    await act(async () => touchable('Import settings').props.onPress());
+    expect(settings().props.accessibilityHint).toContain('Private. Only you');
+    // Spoken as it's written, so Voice Control can press it by its words.
+    expect(settings().props.accessibilityLabel).toBe('Cost estimates: Hawaii. Notes added');
+    await act(async () => settings().props.onPress());
     expect(renderer.root.findAllByType('Input' as unknown as React.ComponentType)
       .find(node => node.props.accessibilityLabel === 'Personal notes')!.props.value).toBe('Less sugar');
     await act(async () => renderer.unmount());

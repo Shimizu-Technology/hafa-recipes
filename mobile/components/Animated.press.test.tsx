@@ -35,6 +35,10 @@ describe('shared press feedback', () => {
   it('does not animate a disabled press', async () => {
     const r=createRoot(); await act(async () => r.render(<ScalePressable disabled>Press</ScalePressable>));
     await act(async () => r.container.queryAll(n => n.type==='AnimatedPressable')[0].props.onPressIn({}));
-    expect(m.timing).not.toHaveBeenCalled(); await act(async () => r.unmount());
+    expect(m.timing).not.toHaveBeenCalled();
+    expect(r.container.queryAll(n => n.type==='AnimatedPressable')[0].props.style[1].opacity).toBe(0.5);
+    await act(async () => r.render(<ScalePressable disabled disabledOpacity={0.8}>Press</ScalePressable>));
+    expect(r.container.queryAll(n => n.type==='AnimatedPressable')[0].props.style[1].opacity).toBe(0.8);
+    await act(async () => r.unmount());
   });
 });

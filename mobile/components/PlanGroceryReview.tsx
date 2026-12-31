@@ -9,7 +9,7 @@ import { itemsToSkip, lineDetails, lineTitle, linesLeftOut, spokenDays } from '@
 import { spokenQuantity } from '@/lib/quantityPresentation';
 import type { PlanGroceryReview as Review } from '@/types/recipe';
 
-/** What a stretch of the plan needs, one line per thing to buy. Untick what's at home, then add the rest. */
+/** What a stretch of the plan needs, one line per thing to buy. Uncheck what's at home, then add the rest. */
 export function PlanGroceryReview({ visible, days, review, pendingSkip, isError, canConfirm, isAdding, onRetry, onConfirm, onClose }: {
   visible: boolean;
   /** "Fri to Sun" */
@@ -67,7 +67,7 @@ export function PlanGroceryReview({ visible, days, review, pendingSkip, isError,
           {heading}
           <Text style={[styles.summary, { color: colors.textSecondary }]}>
             {pendingSkip ? 'This may not have reached your list yet. Add it again to be sure. Nothing is added twice.'
-              : allOnList ? 'You already added these days. Tick anything you need more of.' : 'Untick what you already have.'}
+              : allOnList ? 'You already added these days. Check anything you need more of.' : 'Uncheck what you already have.'}
           </Text>
             <RNView style={[styles.group, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}>
               {lines.map((line, index) => {
@@ -89,7 +89,7 @@ export function PlanGroceryReview({ visible, days, review, pendingSkip, isError,
               })}
             </RNView>
           </ScrollView>
-          <Button pinned title={isAdding ? 'Adding…' : count === 0 ? 'Tick what you need' : `Add ${count} ${count === 1 ? 'item' : 'items'}`}
+          <Button pinned title={isAdding ? 'Adding…' : count === 0 ? 'Check what you need' : `Add ${count} ${count === 1 ? 'item' : 'items'}`}
             disabled={isAdding || !canConfirm || count === 0} onPress={() => onConfirm(pendingSkip ?? itemsToSkip(review, leftOut))} />
         </>}
         <Button pinned title="Close" variant="secondary" disabled={isAdding} onPress={onClose} />

@@ -41,6 +41,7 @@ import { CookIngredientsList } from '@/components/CookIngredientsList';
 import { RecipeIngredientGroup } from '@/components/RecipeIngredientGroup';
 import { ingredientsByStep } from '@/lib/stepIngredients';
 import { getIngredientAmount } from '@/lib/recipeTrust';
+import { updatedOn } from '@/lib/shortDate';
 import { lightHaptic, mediumHaptic, successHaptic, heavyHaptic } from '@/utils/haptics';
 import Colors, { brand, fontFamily, layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
 import type { Ingredient, RecipeComponent } from '@/types/recipe';
@@ -712,7 +713,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
       <StatusBar barStyle={appearance === 'dark' ? 'light-content' : 'dark-content'} />
 
       {(usingOffline || error) && <Text accessibilityRole="alert" style={{ color: cook.text, padding: 12 }}>
-        Offline copy{offlineSavedAt ? ` · Updated ${new Date(offlineSavedAt).toLocaleDateString()}` : ''}. Changes may be missing.
+        {['Offline copy', updatedOn(offlineSavedAt)].filter(Boolean).join(' · ')}. Changes may be missing.
       </Text>}
       <RNView style={{ marginHorizontal: layout.margin, marginVertical: largeText ? 4 : 12 }}>
         <ViewSwitch accessibilityLabel="Cook mode view" value={showIngredients ? 'ingredients' : 'steps'}
@@ -1437,7 +1438,7 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     borderRadius: radius.md,
   },
   navButtonDisabled: {
-    opacity: 0.45,
+    opacity: 0.7,
   },
   navButtonText: {
     flexShrink: 1,
