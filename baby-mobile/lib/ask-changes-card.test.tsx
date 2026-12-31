@@ -207,7 +207,7 @@ describe("a second dose from Ask", () => {
     await show(card);
     await press("Save all 3");
     expect(scope.alerts).toEqual(["Is this another dose?"]);
-    expect(scope.questions).toEqual(["Tylenol: logged 10 min ago\nvitamin  d: logged 10 min ago"]);
+    expect(scope.questions).toEqual(["Tylenol: logged 10\u00A0min ago\nvitamin  d: logged 10\u00A0min ago"]);
     expect(state.outbox).toEqual([]);
     scope.answer = "Log anyway";
     await press("Save all 3");
