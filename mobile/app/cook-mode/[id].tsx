@@ -38,9 +38,12 @@ import { cancelTimerAlert, cookTimerScope, hasScheduledAlert, useBackgroundTimer
 import { useTimerContext } from '@/contexts/TimerContext';
 import { CookTimerStrip } from '@/components/CookTimerStrip';
 import { CookIngredientsList } from '@/components/CookIngredientsList';
+import { RecipeIngredientGroup } from '@/components/RecipeIngredientGroup';
+import { ingredientsByStep } from '@/lib/stepIngredients';
+import { getIngredientAmount, hasStatedIngredientAmount } from '@/lib/recipeTrust';
 import { lightHaptic, mediumHaptic, successHaptic, heavyHaptic } from '@/utils/haptics';
 import Colors, { brand, fontFamily, layout, spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
-import { RecipeComponent } from '@/types/recipe';
+import type { Ingredient, RecipeComponent } from '@/types/recipe';
 import { COOK_MODE_STEP_KEY, useCookModeStepPersistence } from '@/hooks/useCookModeStepPersistence';
 import {
   findNewlyCompletedTimers,
@@ -54,7 +57,7 @@ import {
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.2;
-// Calm: the step crossfades in place (no slide) while its neighbours stay dimmed at 0.3.
+// Calm: the step crossfades in place, with no slide.
 const STEP_TRANSITION_OFFSET = 0;
 const STEP_TRANSITION_DURATION = 160;
 const STEP_TRANSITION_EASING = Easing.bezier(0.23, 1, 0.32, 1);
@@ -65,8 +68,20 @@ async function replayAudio(player: AudioPlayer | null): Promise<void> {
   player.play();
 }
 
+/** A short step is read from across the kitchen; a long one still has to fit. */
+function stepTextSize(step: string, largeText: boolean): { fontSize: number; lineHeight: number } {
+  if (largeText || step.length > 180) return { fontSize: 24, lineHeight: 32 };
+  return step.length > 90 ? { fontSize: 26, lineHeight: 34 } : { fontSize: 30, lineHeight: 38 };
+}
+
+const ONE_SIDE = /\b(?:per|each|a|every) side\b/i;
+/** Above this many steps the marks get too thin to count, so they join into one bar. */
+const MAX_STEP_MARKS = 20;
+
 interface CookingStep {
   step: string;
+  /** The ingredients listed with this step's part of the recipe. */
+  ingredients: Ingredient[];
   componentName: string | null;
   stepNumber: number;
   totalSteps: number;
@@ -253,6 +268,8 @@ function CookModeScreenContent({ generation }: { generation: string }) {
           stepCounter++;
           allSteps.push({
             step,
+            // Some recipes list every ingredient in one part and every step in another.
+            ingredients: component.ingredients?.length ? component.ingredients : components.flatMap((c) => c.ingredients ?? []),
             componentName: components.length > 1 ? component.name : null,
             stepNumber: stepCounter,
             totalSteps: 0,
@@ -263,6 +280,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
       legacySteps.forEach((step: string, index: number) => {
         allSteps.push({
           step,
+          ingredients: recipe.extracted.ingredients ?? [],
           componentName: null,
           stepNumber: index + 1,
           totalSteps: 0,
@@ -276,7 +294,12 @@ function CookModeScreenContent({ generation }: { generation: string }) {
 
     return allSteps;
   }, [recipe]);
-  const currentStep = steps[currentStepIndex];
+  // The last step stands in if the recipe was edited to fewer steps while this screen was open.
+  const currentStep = steps[currentStepIndex] ?? steps[steps.length - 1];
+  const nextStep = steps[currentStepIndex + 1];
+  const stepIngredients = useMemo(() => ingredientsByStep(steps,
+    (ingredient) => hasStatedIngredientAmount(getIngredientAmount(ingredient).quantity)), [steps]);
+  const forThisStep = stepIngredients[currentStepIndex] ?? [];
   const detectedTime = currentStep ? extractTimeFromStep(currentStep.step) : null;
   const currentTimer = activeTimers.get(currentStepIndex);
   const isLastStep = currentStepIndex === steps.length - 1;
@@ -650,7 +673,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   }
 
   const countingTimers = [...activeTimers.values()].filter(timer => !timer.isPaused && timer.remaining > 0).length;
-  const progress = ((currentStepIndex + 1) / steps.length) * 100;
+  const marks = steps.length <= MAX_STEP_MARKS ? steps.length : 1;
 
   // The step on screen shows its own timer; every other one stays in view here.
   const otherTimers = [...timers.values()].filter(timer => showIngredients || timer.recipeId !== id || timer.stepIndex !== currentStepIndex);
@@ -696,8 +719,12 @@ function CookModeScreenContent({ generation }: { generation: string }) {
         <Text style={[styles.stepCounter, largeText && { marginBottom: 4 }]}>
           Step {currentStepIndex + 1} <Text style={styles.stepCounterMuted}>of {steps.length}</Text>
         </Text>
-        <RNView style={styles.progressContainer}>
-          <RNView style={[styles.progressBar, { width: `${progress}%` }]} />
+        <RNView style={styles.progressContainer} testID="cook-progress">
+          {marks > 1 ? steps.map((step, index) => (
+            <RNView key={step.stepNumber} style={[styles.progressMark, index <= currentStepIndex && styles.progressMarkDone]} />
+          )) : <RNView style={styles.progressMark}>
+            <RNView style={[styles.progressBar, { width: `${((currentStepIndex + 1) / steps.length) * 100}%` }]} />
+          </RNView>}
         </RNView>
       </RNView>
 
@@ -726,14 +753,12 @@ function CookModeScreenContent({ generation }: { generation: string }) {
           contentContainerStyle={[styles.stepScrollContent, largeText && { paddingVertical: 4 }]}
           showsVerticalScrollIndicator={false}
         >
-          {!largeText && steps[currentStepIndex - 1] && <Text style={[styles.stepText, styles.neighbourStep, { marginBottom: 32 }]} numberOfLines={2}>{currentStepIndex}. {steps[currentStepIndex - 1].step}</Text>}
-          <Text style={[styles.stepText, { fontSize: scaleFontSize(24), lineHeight: scaleFontSize(32) }]}>
-            {currentStep?.step}
+          <Text style={[styles.stepText, stepTextSize(currentStep.step, largeText)]}>
+            {currentStep.step}
           </Text>
 
-          {!largeText && steps[currentStepIndex + 1] && <Text style={[styles.stepText, styles.neighbourStep, { marginTop: 32 }]} numberOfLines={2}>{currentStepIndex + 2}. {steps[currentStepIndex + 1].step}</Text>}
-        {/* Timer toolbar */}
-          <RNView style={styles.timerSection}>
+          {/* The timer belongs to the step, so it sits right under it. */}
+          <RNView style={[styles.timerSection, (currentTimer || detectedTime) && { minHeight: 68 + 20 * fontScale * appTextScale }]}>
             {currentTimer ? (
               <RNView style={styles.timerCard}>
                 {/* Timer Display */}
@@ -823,21 +848,30 @@ function CookModeScreenContent({ generation }: { generation: string }) {
               <Text style={styles.addTimerButtonText}>Add Timer</Text>
             </TouchableOpacity>
             )}
-            {currentTimer && currentTimer.remaining > 0 && (
-              <Text style={{ color: cook.textMuted, textAlign: 'center' }} accessibilityLiveRegion="polite">
+            {currentTimer && currentTimer.remaining > 0 ? (
+              <Text style={styles.timerNote} accessibilityLiveRegion="polite">
                 {currentTimer.isPaused ? 'Clock paused' : 'Clock running'}{' · '}
                 {currentTimer.isPaused ? 'Alert paused' : alertStatus(currentStepIndex) === 'scheduling' ? 'Setting up alert…' : hasPermission !== false && hasScheduledNotification(currentStepIndex) ? 'Alert scheduled' : 'No alert scheduled'}
               </Text>
-            )}
+            ) : detectedTime && ONE_SIDE.test(currentStep.step) ? (
+              <Text style={styles.timerNote}>Times one side. Restart it when you turn.</Text>
+            ) : null}
           </RNView>
 
+          {forThisStep.length > 0 && <RecipeIngredientGroup title="For this step" ingredients={forThisStep.map(({ ingredient }) => ingredient)}
+            scaleFactor={scaleFactor} isScaled={isScaled} scaleFontSize={scaleFontSize}
+            remark={(index) => (!forThisStep[index].isTotal ? undefined
+              : currentStep.componentName && currentStep.ingredients.length < allIngredients.length ? `For all of ${currentStep.componentName}` : 'For the whole recipe')} />}
         </ScrollView>
       </Animated.View>
 
       {timerStrip}
       {alertsRow}
+      {!largeText && nextStep && <Text style={styles.nextStep} numberOfLines={2} accessibilityLabel={`Next: ${nextStep.step}`}>
+        <Text style={styles.nextStepLabel}>Next  </Text>{nextStep.step}
+      </Text>}
       {/* Navigation */}
-      <RNView style={[styles.navigation, largeText && { gap: 8, paddingTop: 4 }, { paddingBottom: insets.bottom + spacing.sm }]}>
+      <RNView style={[styles.navigation, largeText && { paddingTop: 4 }, { paddingBottom: insets.bottom + spacing.sm }]}>
         <TouchableOpacity
           onPress={goToPrevStep}
           style={[styles.navButton, largeText && { paddingVertical: 8, paddingHorizontal: 8 }, currentStepIndex === 0 && styles.navButtonDisabled]}
@@ -851,22 +885,6 @@ function CookModeScreenContent({ generation }: { generation: string }) {
             Back
           </Text>
         </TouchableOpacity>
-
-        <RNView style={[styles.stepDots, largeText && { display: 'none' }]}>
-          {steps.slice(Math.max(0, currentStepIndex - 2), Math.min(steps.length, currentStepIndex + 3)).map((_, i) => {
-            const actualIndex = Math.max(0, currentStepIndex - 2) + i;
-            return (
-              <RNView
-                key={actualIndex}
-                style={[
-                  styles.stepDot,
-                  actualIndex === currentStepIndex && styles.stepDotActive,
-                  actualIndex < currentStepIndex && styles.stepDotCompleted,
-                ]}
-              />
-            );
-          })}
-        </RNView>
 
         <TouchableOpacity
           onPress={goToNextStep}
@@ -1213,10 +1231,18 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     fontWeight: fontWeight.normal,
   },
   progressContainer: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  progressMark: {
+    flex: 1,
     height: 4,
-    backgroundColor: cook.hairline,
+    backgroundColor: cook.border,
     borderRadius: 2,
     overflow: 'hidden',
+  },
+  progressMarkDone: {
+    backgroundColor: cook.actionText,
   },
   progressBar: {
     height: '100%',
@@ -1251,12 +1277,27 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     fontWeight: fontWeight.normal,
     textAlign: 'left',
   },
-  // The previous and next steps stay in place, dimmed, so the current step reads as the focus.
-  neighbourStep: {
-    opacity: 0.3,
+  nextStep: {
+    color: cook.textSecondary,
+    fontSize: 15,
+    lineHeight: 20,
+    paddingHorizontal: layout.margin,
+    paddingTop: spacing.sm,
   },
+  nextStepLabel: {
+    color: cook.text,
+    fontWeight: fontWeight.semibold,
+  },
+  // Tall enough for the running timer and its line from the start, so what's below stays put when it begins (UI-07).
   timerSection: {
-    paddingVertical: spacing.md,
+    paddingTop: spacing.md,
+    marginBottom: spacing.sm,
+    gap: 4,
+  },
+  timerNote: {
+    color: cook.textMuted,
+    fontSize: 15,
+    lineHeight: 20,
   },
   timerButton: {
     flexDirection: 'row',
@@ -1354,7 +1395,7 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
   navigation: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 12,
     paddingHorizontal: spacing.md,
     paddingTop: spacing.md,
     backgroundColor: cook.background,
@@ -1371,6 +1412,7 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
     gap: spacing.xs,
   },
   navButtonNext: {
+    flex: 2,
     backgroundColor: cook.tint,
     borderColor: cook.tint,
     paddingHorizontal: spacing.md,
@@ -1387,28 +1429,6 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
   },
   navButtonTextDisabled: {
     color: cook.textMuted,
-  },
-  // Room for all five dots (the current one is 24 wide) from step 1, so Back and Next keep their width as
-  // the dots fill in (UI-07).
-  stepDots: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 4,
-    width: 24 + 4 * 8 + 4 * 4,
-    marginHorizontal: 12,
-  },
-  stepDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: cook.border,
-  },
-  stepDotActive: {
-    backgroundColor: cook.actionText,
-    width: 24,
-  },
-  stepDotCompleted: {
-    backgroundColor: cook.textMuted,
   },
   modalOverlay: {
     flex: 1,

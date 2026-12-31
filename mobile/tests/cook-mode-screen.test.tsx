@@ -126,7 +126,7 @@ vi.mock('@/components/Themed', async () => {
   const ReactModule = await import('react');
   const host = (name: string) => (props: Record<string, unknown>) =>
     ReactModule.createElement(name, props, props.children as React.ReactNode);
-  return { TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),  Text: host('ThemedText'), View: host('ThemedView'), useColors: () => ({ warning: '#f90' }) };
+  return { TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),  Text: host('ThemedText'), View: host('ThemedView'), Card: host('ThemedCard'), useColors: () => ({ warning: '#f90' }) };
 });
 vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32 }, fontFamily: { recipeTitle: 'Fraunces_500Medium' },
   default: {
@@ -317,14 +317,58 @@ describe('CookModeScreen', () => {
     await act(async () => r.unmount());
   });
 
-  it('reserves room for all five step dots from the first step (UI-07)', async () => {
+  it('draws one progress mark per step and fills them up to the current one', async () => {
     const r = await renderScreen();
-    const dots = () => r.root.findAll((node) => (node.type as unknown) === 'NativeView' && [node.props.style].flat(3).some((style: any) => style?.gap === 4 && style?.marginHorizontal === 12));
-    const width = () => Object.assign({}, ...[dots()[0].props.style].flat(3)).width;
-    expect(width()).toBe(72);
+    const filled = () => r.root.findByProps({ testID: 'cook-progress' }).props.children.map((mark: any) => Boolean([mark.props.style].flat()[1]));
+    expect(filled()).toEqual([true, false, false, false]);
     await act(async () => buttonByLabel(r, 'Next step').props.onPress());
+    expect(filled()).toEqual([true, true, false, false]);
+    await act(async () => r.unmount());
+  });
+
+  it('keeps the timer directly under its step, and room for its status line from the start (UI-07)', async () => {
+    mocks.storage.set(STEP_KEY, '1');
+    const r = await renderScreen();
+    const all = textOf(r.root);
+    expect(all.indexOf('Simmer for 1 minute.')).toBeLessThan(all.indexOf('Start 1 min timer'));
+    expect(all.indexOf('Start 1 min timer')).toBeLessThan(all.indexOf('Next  Rest the rice.'));
+    const height = () => r.root.findAll((node) => [node.props.style].flat(3).some((style: any) => style?.minHeight === 88)).length;
+    expect(height()).toBeGreaterThan(0);
+    await act(async () => buttonByText(r, 'Start 1 min timer').props.onPress());
+    expect(height()).toBeGreaterThan(0);
+    await act(async () => r.unmount());
+  });
+
+  it('lists what the step uses, scaled, and says when an amount covers more than this step', async () => {
+    mocks.params = { id: 'recipe-1', scaleFactor: '2', servings: '8' };
+    mocks.recipeQuery.data = { ...RECIPE, extracted: { ...RECIPE.extracted, components: [{
+      name: 'Main',
+      ingredients: [
+        { quantity: '3', unit: 'cups', name: 'medium-grain rice' },
+        { quantity: '1/2', unit: null, name: 'onion, finely chopped' },
+        { quantity: null, unit: null, name: 'salt' },
+      ],
+      steps: ['Rinse the rice.', 'Add the onion, rice and salt. Sear 2 minutes per side.', 'Serve.'],
+    }] } };
+    const r = await renderScreen();
+    expect(textOf(r.root)).toContain('For this step6 cups medium-grain riceFor the whole recipe');
+    expect(textOf(r.root)).not.toContain('onion, finely chopped');
     await act(async () => buttonByLabel(r, 'Next step').props.onPress());
-    expect(width()).toBe(72);
+    expect(textOf(r.root)).toContain('1 onion, finely chopped');
+    expect(textOf(r.root)).not.toContain('chopped For');
+    expect(textOf(r.root)).toContain('Times one side. Restart it when you turn.');
+    expect(textOf(r.root)).not.toContain('Amount not stated');
+    await act(async () => buttonByLabel(r, 'Next step').props.onPress());
+    expect(textOf(r.root)).not.toContain('For this step');
+    await act(async () => r.unmount());
+  });
+
+  it('shows the last step when the recipe got shorter while it was open', async () => {
+    mocks.storage.set(STEP_KEY, '3');
+    const r = await renderScreen();
+    mocks.recipeQuery.data = { ...RECIPE, extracted: { ...RECIPE.extracted, components: [{ name: 'Main', ingredients: [], steps: ['Only step.'] }] } };
+    await act(async () => r.update(<TimerProvider><TimerProbe /><CookModeScreen /></TimerProvider>));
+    expect(textOf(r.root)).toContain('Only step.');
     await act(async () => r.unmount());
   });
 

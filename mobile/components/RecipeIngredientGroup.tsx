@@ -19,10 +19,12 @@ type Props = {
   onToggle?: (index: number) => void;
   showCosts?: boolean;
   selectable?: boolean;
+  /** A line under one ingredient, such as what its amount covers. */
+  remark?: (index: number) => string | undefined;
 };
 
 /** Detail and Cook share the same amount, notes and uncertainty hierarchy. */
-export function RecipeIngredientGroup({ title, ingredients, scaleFactor, isScaled, scaleFontSize, checked, onToggle, showCosts = false, selectable = false }: Props) {
+export function RecipeIngredientGroup({ title, ingredients, scaleFactor, isScaled, scaleFontSize, checked, onToggle, showCosts = false, selectable = false, remark }: Props) {
   const colors = useColors();
   const { fontScale } = useWindowDimensions();
   const lineHeight = scaleFontSize(24);
@@ -40,6 +42,7 @@ export function RecipeIngredientGroup({ title, ingredients, scaleFactor, isScale
         const uncertainty = getMissingQuantityLabel(null, ingredient);
         const isChecked = checked?.(index) ?? false;
         const color = isChecked ? colors.textSecondary : colors.text;
+        const remarkText = remark?.(index);
         return <View key={index} style={[styles.row, onToggle && styles.checkRow]}>
           {onToggle && <TouchableOpacity accessibilityRole="checkbox" accessibilityLabel={spokenQuantity(`${prefix}${ingredient.name}`)}
             accessibilityState={{ checked: isChecked }} onPress={() => onToggle(index)}
@@ -52,6 +55,7 @@ export function RecipeIngredientGroup({ title, ingredients, scaleFactor, isScale
               {ingredient.name}
             </Text>
             {notes ? <Text selectable={selectable} style={[styles.secondary, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{notes}</Text> : null}
+            {remarkText ? <Text style={[styles.secondary, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{remarkText}</Text> : null}
             {uncertainty ? amount.isEstimate && amount.reason ? <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel={`Why this AI estimate for ${ingredient.name}?`}
