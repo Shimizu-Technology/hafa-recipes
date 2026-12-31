@@ -45,6 +45,7 @@ import { careLogs, journalHome } from "../../../lib/use-open-journal";
 import { useTodayPhotoStrip } from "../../../components/today-photos";
 import { birthDayDetail, birthDayDue, birthSteps } from "../../../lib/birth-day";
 import { olderCareChild } from "../../../lib/child-home";
+import { TodayDoctorLines } from "../../../components/today-doctor-lines";
 import { OlderChildPlaces } from "../../../components/older-child-places";
 import { activeTimeoutAt } from "../../../lib/active-timers";
 
@@ -227,6 +228,8 @@ export default function Today() {
       </View>
       {/* The baby switch goes above the photos, so switching babies never moves it. */}
       {children.length > 1 && <ChildFilter scroll />}
+      {/* A diaper or reading that needs the doctor leads the page, for both parents. */}
+      {child && showCare && <TodayDoctorLines childId={child.id} today={todayKey} now={now} />}
       {older && child ? <OlderChildPlaces child={child.id} photos={photoStrip || (leadWithAlbum && albumPlace)} /> : photoStrip}
       <DeleteQuestions />
       <DueReminders />

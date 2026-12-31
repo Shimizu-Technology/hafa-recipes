@@ -2,6 +2,7 @@ import * as Crypto from "expo-crypto";
 import type { useBaby } from "./context";
 import { reduceFeed, retimedActions, runningFeed } from "./feed-reducer";
 import { prepareFeed } from "./feed-timing";
+import { doctorLine } from "./doctor-line";
 import { feverCall } from "./fever-call";
 import { repeatsBody } from "./journal-title";
 import { kindName, type AskChange, type AskChangeFields, type AskChangeKept, type BabyRecord, type DeviceState, type EditorDraft, type Mutation, type RecordData, type RecordWrite } from "./models";
@@ -351,5 +352,6 @@ export function callFor(state: DeviceState, changes: readonly AskChange[]) {
       !(change.was && spitUpCall({ ...row, ...change.was, data: { ...row.data, ...change.was.data } }, rows) && !change.now?.data.blood && !change.now?.data.bile)),
     fever: saved.find(({ row }) => row.kind === "temperature" && feverCall(row.data, state.bootstrap?.children.find((child) => child.id === row.child_id)?.birth_date,
       new Date(row.occurred_at), state.bootstrap?.profile.timezone))?.row.child_id ?? null,
+    stool: saved.find(({ row }) => doctorLine(row, state.bootstrap) === "stool")?.row.child_id ?? null,
   };
 }

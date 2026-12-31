@@ -928,7 +928,9 @@ it("with two babies and none picked, the care reads follow the baby Today shows"
   account.state.bootstrap!.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-01" }, { id: "twin", name: "Lea", revision: 1, birth_date: "2026-10-01" }] as never;
   account.state.selectedChild = null;
   await render();
-  const [care, medicine, spitUps] = scope.reads.slice(-3);
+  // The doctor lines' own read is drawn inside the page, after Today's three.
+  const [care, medicine, spitUps, doctor] = scope.reads.slice(-4);
+  expect(doctor).toMatchObject({ kinds: ["temperature", "diaper"], child: care.child });
   expect(care.child).toBeTruthy();
   expect(medicine).toEqual({ kinds: ["medicine"], child: care.child });
   expect(spitUps).toMatchObject({ kinds: ["spit_up"], child: care.child });
