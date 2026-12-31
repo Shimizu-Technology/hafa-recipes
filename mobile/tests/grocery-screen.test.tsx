@@ -151,6 +151,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 vi.mock('@/components/Themed', async () => ({
+  LIST_HEADER_TEXT_SCALE: 2,
   // A ref with the focus methods the screen calls on its quick-entry field.
   TextInput: React.forwardRef((props: Record<string, unknown>, ref) => {
     React.useImperativeHandle(ref, () => ({ focus: vi.fn(), blur: mocks.blurInput }));
@@ -719,6 +720,10 @@ describe('GroceryScreen shopping views', () => {
       await act(async () => renderer.render(React.createElement(GroceryScreen)));
       const list = renderer.container.queryAll((node) => node.type === 'SectionList')[0];
       expect(flatStyle(list.props.contentContainerStyle).paddingTop).toBe(16);
+      // Capped, so at the largest text the groceries still start on the first screen. The groceries themselves aren't.
+      const words = renderer.container.queryAll((node) => node.type === 'Text' && ['Pantry', '2 items left'].includes(String(node.props.children)));
+      expect(words.map((node) => node.props.maxFontSizeMultiplier)).toEqual([2, 2]);
+      expect(renderer.container.queryAll((node) => node.props.accessibilityLabel === 'Add an item')[0].props.maxFontSizeMultiplier).toBe(2);
       // The reserved sync line sits with the list summary, below the toolbar, not between the add field and the toolbar.
       const order = renderer.container.queryAll((node) => typeof node.type === 'string'
         && (node.props.accessibilityLabel === 'Add an item' || node.type === 'SegmentedControl' || node.props.testID === 'grocery-sync-status'));

@@ -9,6 +9,7 @@ import {
   Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSheetTop } from '@/hooks/useSheetTop';
 import Ionicons from '@/components/Icon';
 
 import { Text, View, useColors } from './Themed';
@@ -30,6 +31,7 @@ export default function VersionHistoryModal({
 }: VersionHistoryModalProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const sheetTop = useSheetTop();
   const { data: versions, isLoading, error } = useRecipeVersions(recipeId, visible);
   const restoreMutation = useRestoreRecipeVersion();
   const [restoringId, setRestoringId] = useState<string | null>(null);
@@ -104,7 +106,7 @@ export default function VersionHistoryModal({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <View style={[styles.container, { paddingTop: insets.top }]}>
+      <View style={[styles.container, { paddingTop: sheetTop }]}>
         {/* Header */}
         <RNView style={[styles.header, { borderBottomColor: colors.border }]}>
           <TouchableOpacity onPress={onClose} style={styles.closeButton} accessibilityRole="button" accessibilityLabel="Close version history">

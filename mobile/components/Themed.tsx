@@ -114,7 +114,7 @@ export const TextInput = forwardRef<DefaultTextInput, DefaultTextInput['props']>
   const padding = points(resolved?.paddingTop ?? resolved?.paddingVertical ?? resolved?.padding)
     + points(resolved?.paddingBottom ?? resolved?.paddingVertical ?? resolved?.padding);
   const minHeight = Math.max(points(resolved?.minHeight), points(resolved?.height),
-    Math.ceil((resolved?.lineHeight ? resolved.lineHeight * scale : lineHeightForSize(size)) * fontScale + padding));
+    Math.ceil((resolved?.lineHeight ? resolved.lineHeight * scale : lineHeightForSize(size)) * Math.min(fontScale, props.maxFontSizeMultiplier || fontScale) + padding));
   return <DefaultTextInput ref={ref} {...props} style={[style, face, { fontSize: size, minHeight,
     ...(typeof resolved?.height === 'number' ? { height: undefined } : {}),
     ...(resolved?.lineHeight !== undefined ? { lineHeight: Math.round(resolved.lineHeight * scale) } : {}),
@@ -269,6 +269,8 @@ export function Input({
 // Button component
 /** A bar that stays on screen keeps one line at every text size, so the page under it stays readable. */
 export const PINNED_TEXT_SCALE = 1.6;
+/** For the controls over a list, so at the largest text the list itself still starts on the first screen. */
+export const LIST_HEADER_TEXT_SCALE = 2;
 
 interface ButtonProps {
   title: string;

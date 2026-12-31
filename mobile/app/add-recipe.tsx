@@ -884,15 +884,15 @@ function ManualRecipeForm() {
             <TouchableOpacity
               onPress={handleSubmit}
               disabled={createMutation.isPending || defaultPending}
-              style={styles.saveButton}
+              style={[styles.saveButton, { backgroundColor: colors.tint }]}
               accessibilityRole="button"
               accessibilityLabel={createMutation.isPending ? 'Saving recipe' : undefined}
               accessibilityState={{ disabled: createMutation.isPending || defaultPending, busy: createMutation.isPending }}
             >
               {createMutation.isPending ? (
-                <ActivityIndicator size="small" color={colors.actionText} />
+                <ActivityIndicator size="small" color={colors.onTint} />
               ) : (
-                <Text style={[styles.saveButtonText, { color: colors.actionText }]}>
+                <Text style={[styles.saveButtonText, { color: colors.onTint }]}>
                   {isRecoveredIncompleteDraft ? 'Save draft' : (isPublic ? 'Publish' : 'Save private')}
                 </Text>
               )}
@@ -928,7 +928,8 @@ const styles = StyleSheet.create({
   },
   // A fixed height, so the spinner that replaces the label while saving doesn't shrink the bar (UI-07).
   saveButton: {
-    minHeight: 44,
+    minHeight: 50,
+    borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.sm,

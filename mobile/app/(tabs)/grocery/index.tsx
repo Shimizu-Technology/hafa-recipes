@@ -37,7 +37,7 @@ import { usePantrySnapshot, useTransferGroceriesToPantry } from '@/hooks/usePant
 import { useGroceryCollapse } from '@/hooks/useGroceryCollapse';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
 
-import { View, Text, Button, useColors } from '@/components/Themed';
+import { View, Text, Button, LIST_HEADER_TEXT_SCALE, useColors } from '@/components/Themed';
 import { SignInBanner } from '@/components/SignInBanner';
 import EditGroceryItemModal from '@/components/EditGroceryItemModal';
 import GroceryListSettingsModal from '@/components/GroceryListSettingsModal';
@@ -838,7 +838,7 @@ function GroceryScreenContent() {
         <RNView style={[styles.addItemRow, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}>
           <Ionicons name="add-circle-outline" size={24} color={colors.actionText} />
           <TextInput ref={addItemInputRef} style={[styles.addItemInput, { color: colors.text, lineHeight: 22 }]}
-            placeholder="Add an item" placeholderTextColor={colors.textSecondary} value={newItemName} onChangeText={setNewItemName}
+            placeholder="Add an item" maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} placeholderTextColor={colors.textSecondary} value={newItemName} onChangeText={setNewItemName}
             onSubmitEditing={() => newItemName.trim() ? handleAddItem(true) : addItemInputRef.current?.blur()} returnKeyType="done" submitBehavior="submit" maxLength={255} accessibilityLabel="Add an item" />
         </RNView>
 
@@ -855,16 +855,16 @@ function GroceryScreenContent() {
           <TouchableOpacity onPress={() => router.push(appRoutes.pantry)} accessibilityRole="button" accessibilityLabel="Open my pantry" style={styles.toolbarTarget}>
             <RNView style={[styles.toolbarButton, stackToolbar && styles.toolbarButtonStacked, { backgroundColor: colors.surface2 }]}>
               <Ionicons name="basket-outline" size={17} color={colors.textSecondary} />
-              <Text numberOfLines={1} style={[styles.toolbarLabel, { color: colors.text }]}>Pantry</Text>
+              <Text numberOfLines={1} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.toolbarLabel, { color: colors.text }]}>Pantry</Text>
             </RNView>
           </TouchableOpacity>
         </RNView>
 
         {(groceryItems?.length ?? 0) > 0 && <RNView style={styles.summaryRow}>
-          <Text style={[styles.summaryText, { color: colors.textSecondary }]}>{isSearching ? `${visibleItems.length} match${visibleItems.length === 1 ? '' : 'es'}` : getSubtitleText()}</Text>
+          <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryText, { color: colors.textSecondary }]}>{isSearching ? `${visibleItems.length} match${visibleItems.length === 1 ? '' : 'es'}` : getSubtitleText()}</Text>
           {canCollapse && sections.length > 1 && <TouchableOpacity onPress={() => setAllSectionsCollapsed(anyExpanded)} accessibilityRole="button"
             accessibilityLabel={anyExpanded ? 'Collapse all recipes' : 'Expand all recipes'} style={styles.summaryAction}>
-            <Text style={[styles.summaryActionText, { color: colors.actionText }]}>{anyExpanded ? 'Collapse all' : 'Expand all'}</Text>
+            <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.summaryActionText, { color: colors.actionText }]}>{anyExpanded ? 'Collapse all' : 'Expand all'}</Text>
           </TouchableOpacity>}
         </RNView>}
 

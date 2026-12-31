@@ -33,7 +33,7 @@ import Ionicons from '@/components/Icon';
 import { useAuth } from '@clerk/expo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 
-import { IconButton, View, Text, TextScaleContext, Button, PINNED_TEXT_SCALE, useColors } from '@/components/Themed';
+import { IconButton, View, Text, TextScaleContext, Button, LIST_HEADER_TEXT_SCALE, PINNED_TEXT_SCALE, useColors } from '@/components/Themed';
 import { SignInBanner } from '@/components/SignInBanner';
 import { AnimatedListItem, ScalePressable } from '@/components/Animated';
 import RecipePickerModal from '@/components/RecipePickerModal';
@@ -348,6 +348,7 @@ function PlannerScreenContent() {
     servings?: string;
   }>();
   const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
   const endPadding = useTabScrollEndPadding(spacing.xl, { askPill: true });
   const onAskPillScroll = useAskPillScroll();
   const colors = useColors();
@@ -831,8 +832,8 @@ function PlannerScreenContent() {
 
         <TouchableOpacity onPress={goToToday} accessibilityRole="button"
           accessibilityLabel={isThisWeek ? `This week, ${weekRangeLabel}. Go to today` : `${weekRangeLabel}. Go to today`} style={styles.weekLabelContainer}>
-          <Text style={[styles.weekLabel, { color: colors.text }]}>{weekRangeLabel}</Text>
-          <Text style={[styles.todayButtonText, { color: isThisWeek ? colors.textSecondary : colors.actionText }]}>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.weekLabel, { color: colors.text }]}>{weekRangeLabel}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.todayButtonText, { color: isThisWeek ? colors.textSecondary : colors.actionText }]}>
             {isThisWeek ? 'This week' : 'Back to today'}
           </Text>
         </TouchableOpacity>
@@ -877,9 +878,9 @@ function PlannerScreenContent() {
         ) : !weekPlan && isError ? null : (
           <>
             {earlierDays.length > 0 && <TouchableOpacity onPress={() => { lightHaptic(); setShowEarlier(open => !open); }}
-              accessibilityRole="button" accessibilityState={{ expanded: showEarlier }} style={styles.earlierRow}>
-              <Text style={[styles.earlierText, { color: colors.textSecondary }]}>
-                Earlier this week{earlierMeals > 0 ? ` · ${earlierMeals} ${earlierMeals === 1 ? 'meal' : 'meals'}` : ''}
+              accessibilityRole="button" accessibilityLabel={`Earlier this week${earlierMeals > 0 ? `, ${earlierMeals} ${earlierMeals === 1 ? 'meal' : 'meals'}` : ''}`} accessibilityState={{ expanded: showEarlier }} style={styles.earlierRow}>
+              <Text maxFontSizeMultiplier={LIST_HEADER_TEXT_SCALE} style={[styles.earlierText, { color: colors.textSecondary }]}>
+                {fontScale >= 1.35 ? 'Earlier' : 'Earlier this week'}{earlierMeals > 0 ? ` · ${earlierMeals} ${earlierMeals === 1 ? 'meal' : 'meals'}` : ''}
               </Text>
               <Ionicons name={showEarlier ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textSecondary} />
             </TouchableOpacity>}

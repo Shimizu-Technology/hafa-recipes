@@ -537,6 +537,18 @@ describe('Library collection recovery', () => {
     return renderer;
   }
 
+  it('opens Collections without a pull spinner while they refetch, so the page and its switch stay where they were (UI-07)', async () => {
+    Object.assign(library.collections, { isRefetching: true });
+    const renderer = await renderLibrary();
+    try {
+      await act(async () => renderer.container.queryAll(n => n.type === 'SegmentedControl')[0].props.onChange('collections'));
+      const page = renderer.container.queryAll(n => n.type === 'ScrollView' && n.props.refreshControl)[0];
+      expect(page.props.refreshControl.props.refreshing).toBe(false);
+      await act(async () => { await page.props.refreshControl.props.onRefresh(); });
+      expect(library.collections.refetch).toHaveBeenCalledOnce();
+    } finally { Object.assign(library.collections, { isRefetching: undefined }); await act(async () => renderer.unmount()); }
+  });
+
   it('offers an explicit retry after the initial collection request fails', async () => {
     const renderer = await renderLibrary(true);
     try {

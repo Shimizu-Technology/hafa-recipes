@@ -3,7 +3,7 @@ import { createRoot } from 'test-renderer';
 import { expect, it, vi } from 'vitest';
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 const m = vi.hoisted(() => ({ alert: vi.fn(), restore: vi.fn(async () => ({})) }));
-vi.mock('react-native', () => ({ Modal: 'Modal', View: 'View', ScrollView: 'ScrollView', TouchableOpacity: 'TouchableOpacity', ActivityIndicator: 'ActivityIndicator', Alert: { alert: m.alert }, StyleSheet: { create: (v: any) => v } }));
+vi.mock('react-native', () => ({ Platform: { OS: 'ios' }, Modal: 'Modal', View: 'View', ScrollView: 'ScrollView', TouchableOpacity: 'TouchableOpacity', ActivityIndicator: 'ActivityIndicator', Alert: { alert: m.alert }, StyleSheet: { create: (v: any) => v } }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Icon' }));
 vi.mock('./Themed', () => ({ Text: 'Text', View: 'View', useColors: () => ({ backgroundSecondary: '#eee', text: '#000', tint: '#166456' }) }));

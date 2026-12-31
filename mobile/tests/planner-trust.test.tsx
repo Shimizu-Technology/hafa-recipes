@@ -43,7 +43,7 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 vi.mock('@clerk/expo', () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: reviewMocks.session, sessionId: reviewMocks.session }) }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
-vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', PINNED_TEXT_SCALE: 1.6, TextScaleContext: (await import('react')).createContext(1),
+vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', LIST_HEADER_TEXT_SCALE: 2, PINNED_TEXT_SCALE: 1.6, TextScaleContext: (await import('react')).createContext(1),
   IconButton: 'IconButton',
   Button: 'Button',
   Text: 'Text',
@@ -312,6 +312,10 @@ describe('planner loading recovery', () => {
       const row = root.container.queryAll(node => node.props.accessibilityState?.expanded !== undefined)[0];
       expect(row.props.accessibilityState.expanded).toBe(false);
       expect(JSON.stringify(row.toJSON())).toContain(' · 1 meal');
+      expect(row.props.accessibilityLabel).toBe('Earlier this week, 1 meal');
+      // One line each over the days, so at the largest text a day still starts on the first screen.
+      const week = root.container.queryAll(node => node.type === 'Text' && node.props.children === 'This week')[0];
+      expect(week.props).toMatchObject({ numberOfLines: 1, maxFontSizeMultiplier: 2 });
       // One day left and nothing planned on it: nothing to shop for, and it says so.
       const bar = root.container.queryAll(node => node.props.accessibilityLabel === 'No meals to shop for, today')[0];
       expect(bar.props.disabled).toBe(true);

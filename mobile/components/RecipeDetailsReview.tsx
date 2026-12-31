@@ -6,6 +6,7 @@ import {
   Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSheetTop } from '@/hooks/useSheetTop';
 import { useQueryClient } from '@tanstack/react-query';
 import Ionicons from '@/components/Icon';
 import { spokenQuantity } from '@/lib/quantityPresentation';
@@ -26,6 +27,7 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const sheetTop = useSheetTop();
   const creationScope = recipeScope();
   const editRecipe = api.editRecipe;
   const queryClient = ownerQueryClient(useQueryClient(), creationScope);
@@ -108,7 +110,7 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
       >
-        <View style={[styles.header, { paddingTop: Math.max(insets.top, 16), borderBottomColor: colors.border }]}>
+        <View style={[styles.header, { paddingTop: Math.max(sheetTop, 16), borderBottomColor: colors.border }]}>
           <Text style={[styles.title, { color: colors.text }]}>Check details</Text>
           <TouchableOpacity onPress={close} disabled={saving} style={styles.close} accessibilityRole="button" accessibilityLabel="Close optional review">
             <Ionicons name="close" size={24} color={colors.text} />
