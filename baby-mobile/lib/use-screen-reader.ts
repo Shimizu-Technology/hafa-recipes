@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { AccessibilityInfo } from "react-native";
 
-/** One listener for the whole app, however many rows ask: null until the system answers. */
-let reader: boolean | null = null, stop: (() => void) | undefined;
+/** One listener for the whole app, however many rows ask. Off until the system answers. */
+let reader = false, stop: (() => void) | undefined;
 const asking = new Set<() => void>();
 const heard = (on: boolean) => {
   if (reader === on) return;
@@ -23,10 +23,10 @@ function subscribe(redraw: () => void) {
     asking.delete(redraw);
     if (asking.size) return;
     stop?.();
+    // What it was stays until the next asker hears from the system, so a list swapping all its rows doesn't flicker.
     stop = undefined;
-    // Nobody's listening now, so what it was may not be so by the next time someone asks.
-    reader = null;
   };
 }
-/** Whether VoiceOver or TalkBack is on, kept current while mounted. Off until the system says so. */
-export const useScreenReader = () => useSyncExternalStore(subscribe, () => reader) === true;
+const quiet = () => () => undefined;
+/** Whether VoiceOver or TalkBack is on, kept current while mounted. With `asks` false it listens to nothing and is off. */
+export const useScreenReader = (asks = true) => useSyncExternalStore(asks ? subscribe : quiet, () => asks && reader);

@@ -245,7 +245,20 @@ describe("the long press on Android and the web", () => {
     expect(native()).toBe(true);
     await act(async () => { scope.heard!(true); });
     expect(native()).toBe(false);
+    // Turned off with the app's own sheet open: the sheet stays until it's closed.
+    await act(async () => { target().props.onLongPress(); });
+    await act(async () => { scope.heard!(false); });
+    const sheet = () => root.findAll((node) => (node.type as unknown) === "ActionSheet")[0];
+    expect(sheet().props.visible).toBe(true);
+    await act(async () => { sheet().props.onClose(); });
+    expect([native(), sheet()]).toEqual([true, undefined]);
     await act(async () => renderer!.unmount());
+    expect(scope.heard).toBeUndefined();
+  });
+  it("listens to nothing on Android, where the row is the same either way", async () => {
+    scope.os = "android";
+    setup([row("diaper")]);
+    await show(scope.account.records[0]);
     expect(scope.heard).toBeUndefined();
   });
   it("falls back the same way on an iOS build without the native menu, rather than drawing nothing", async () => {
