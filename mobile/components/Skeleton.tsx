@@ -170,7 +170,7 @@ export function SkeletonRecipeList({ count = 4, layout = 'list' }: { count?: num
   if (layout === 'grid') {
     const rows = Math.ceil(count / 2);
     return (
-      <View style={styles.list} accessibilityLabel="Loading recipes" accessibilityState={{ busy: true }}>
+      <View accessible style={styles.list} accessibilityLabel="Loading recipes" accessibilityState={{ busy: true }}>
         {Array.from({ length: rows }).map((_, row) => (
           <View key={row} style={styles.gridRow}>
             <SkeletonRecipeGridCard />
@@ -181,7 +181,7 @@ export function SkeletonRecipeList({ count = 4, layout = 'list' }: { count?: num
     );
   }
   return (
-    <View style={styles.list} accessibilityLabel="Loading recipes" accessibilityState={{ busy: true }}>
+    <View accessible style={styles.list} accessibilityLabel="Loading recipes" accessibilityState={{ busy: true }}>
       {Array.from({ length: count }).map((_, i) => (
         <SkeletonRecipeCard key={i} />
       ))}

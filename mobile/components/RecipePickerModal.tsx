@@ -196,7 +196,7 @@ export default function RecipePickerModal({
               <Ionicons name="search" size={18} color={colors.textMuted} />
               <TextInput
                 style={[styles.searchInput, { color: colors.text }]}
-                placeholder="Search all recipes in this scope"
+                placeholder="Search recipes"
                 accessibilityLabel="Search recipes in selected scope"
                 placeholderTextColor={colors.textMuted}
                 value={search}
@@ -339,7 +339,7 @@ export default function RecipePickerModal({
               <RNView style={styles.emptyContainer}>
                 <Ionicons name="restaurant-outline" size={48} color={colors.textMuted} />
                 <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-                  {results.isError ? 'Recipes are unavailable' : search || hasActiveFilters ? 'No recipes match in this scope' : 'No recipes in this scope yet'}
+                  {results.isError ? 'Recipes are unavailable' : search || hasActiveFilters ? 'No recipes match' : 'No recipes here yet'}
                 </Text>
                 {hasActiveFilters && (
                   <TouchableOpacity accessibilityRole="button" style={styles.clearFiltersButton} onPress={clearFilters}>
