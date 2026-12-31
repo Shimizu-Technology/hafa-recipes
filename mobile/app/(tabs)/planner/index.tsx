@@ -669,7 +669,7 @@ function PlannerScreenContent() {
   const daysLabel = days ? shoppingDaysLabel(days, today) : '';
   // An addition that lost its connection can be finished from any week.
   const unfinished = pendingReview.current !== null;
-  const showDock = isSignedIn === true && Boolean(weekPlan) && (days !== null || unfinished);
+  const showDock = isSignedIn === true && (unfinished || (Boolean(weekPlan) && days !== null));
   const canShop = unfinished || mealsToShopFor > 0;
   const dockLabel = unfinished ? `Finish adding, ${reviewDays.label}` : canShop ? `Add groceries, ${daysLabel}` : `No meals to shop for, ${daysLabel}`;
 
