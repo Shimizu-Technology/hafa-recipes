@@ -27,7 +27,7 @@ export default function Home() {
           </div>
           <div className="hero-media">
             <figure className="kitchen-photo" data-motion="settle"><Photo photo={photos.cilantro} priority /><figcaption>Chopping cilantro</figcaption></figure>
-            <figure className="import-capture" data-motion="rise"><img src={imagePath('app-import', 878)} srcSet={imageSet('app-import', [480, 878])} sizes="(max-width: 800px) 90vw, 350px" width="878" height="1530" alt="Håfa Recipes import screen with link, text, photo and manual options" decoding="async" /><figcaption>Bring a recipe into Håfa</figcaption></figure>
+            <figure className="import-capture" data-motion="rise"><img src={imagePath('app-import', 878)} srcSet={imageSet('app-import', [480, 878])} sizes="(max-width: 800px) 90vw, 350px" width="878" height="1449" alt="Håfa Recipes import screen with link, text, photo and manual options, and a private or public choice" decoding="async" /><figcaption>Bring a recipe into Håfa</figcaption></figure>
           </div>
         </div>
       </section>
