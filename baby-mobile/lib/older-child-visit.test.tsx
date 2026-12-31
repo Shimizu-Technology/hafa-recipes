@@ -4,15 +4,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import type { Child, EventOccurrence } from "./models";
 
-const m = vi.hoisted(() => ({ push: vi.fn(), items: [] as EventOccurrence[], role: "parent", fontScale: 1, failed: false }));
+const m = vi.hoisted(() => ({ push: vi.fn(), items: [] as EventOccurrence[], role: "parent", fontScale: 1, failed: false, ask: false }));
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { profile: { timezone: "Pacific/Guam" },
   spaces: [{ id: "family", kind: "family", role: m.role }] } } }) }));
 vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => ({ items: m.items, failed: m.failed }) }));
 vi.mock("@/lib/events", () => import("./events"));
-vi.mock("../components/visit-sections", () => ({ NextVisitQuestions: () => null }));
-vi.mock("../components/ui", () => ({ Row: "Row", Copy: "Copy" }));
+vi.mock("../components/visit-sections", () => ({ useVisitAsk: () => m.ask ? { row: React.createElement("Row", { title: "Questions for the doctor" }) } : {} }));
+vi.mock("../components/ui", () => ({ Row: "Row", Copy: "Copy", Grouped: "Grouped" }));
 import { NextEvent, UpcomingChildVisit } from "../components/event-row";
 
 const child: Child = { id: "juniper", name: "Juniper", birth_date: "2019-10-01", revision: 1, space_id: "family" };
@@ -27,7 +27,7 @@ const row = () => view!.root.findAllByType("Row" as never).find((node) => node.p
 const visitSection = (page: string) => page === "Today"
   ? <NextEvent childId={child.id} visitChild={child} today={today} now={now} />
   : <UpcomingChildVisit child={child} today={today} now={now} />;
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.items = []; m.role = "parent"; m.fontScale = 1; m.failed = false; m.push.mockClear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.items = []; m.role = "parent"; m.fontScale = 1; m.failed = false; m.ask = false; m.push.mockClear(); });
 afterEach(async () => { await act(async () => view?.unmount()); vi.unstubAllGlobals(); });
 
 it.each(["Today", "Tracker"])("opens Juniper’s visit from %s instead of the newborn’s earlier visit", async (page) => {
@@ -95,4 +95,27 @@ it.each([[1, 2], [1.3, undefined]])("uses the right detail line limit at font sc
 it("renders nothing in quiet mode without an upcoming event or a child visit row", async () => {
   await act(async () => { view = create(<NextEvent childId={child.id} today={today} now={now} quiet />); });
   expect(view!.toJSON()).toBeNull();
+});
+
+it("shows the checkup in Next up behind something sooner, once each, with its questions under it", async () => {
+  m.ask = true;
+  const checkup = appointment("checkup", child.id, "2026-12-28", "2-month checkup"), family = { ...appointment("visit", child.id, "2026-12-23", "Grandparents"), category: "family" as const };
+  const titles = () => view!.root.findAllByType("Grouped" as never)[0].findAllByType("Row" as never).map((node) => node.props.title);
+  m.items = [family, checkup];
+  await act(async () => { view = create(<NextEvent childId={child.id} today={today} now={now} quiet />); });
+  expect(titles()).toEqual(["Grandparents", "2-month checkup", "Questions for the doctor"]);
+  await act(async () => view!.unmount());
+  m.items = [checkup, family];
+  await act(async () => { view = create(<NextEvent childId={child.id} today={today} now={now} quiet />); });
+  expect(titles()).toEqual(["2-month checkup", "Questions for the doctor"]);
+  // An older child's own visit row has it already.
+  await act(async () => view!.unmount());
+  await act(async () => { view = create(<NextEvent childId={child.id} visitChild={child} today={today} now={now} />); });
+  expect(titles()).toEqual(["Questions for the doctor"]);
+  // With something else sooner, they stay under her visit, never under the other event.
+  await act(async () => view!.unmount());
+  m.items = [family, { ...checkup, child_id: child.id }];
+  await act(async () => { view = create(<NextEvent childId={child.id} visitChild={child} today={today} now={now} />); });
+  const groups = view!.root.findAllByType("Grouped" as never).map((group) => group.findAllByType("Row" as never).map((node) => node.props.title));
+  expect(groups).toEqual([["Questions for the doctor"], ["Grandparents"]]);
 });

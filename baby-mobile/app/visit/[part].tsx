@@ -9,12 +9,12 @@ import { keyboardGone, useArrived } from "../../components/form-sheet";
 import { VisitMeasurements } from "@/components/visit-measurements";
 import { VisitNumbers } from "@/components/visit-numbers";
 import { VisitShots } from "@/components/visit-shots";
-import { VisitSaid } from "@/components/visit-sections";
+import { VisitQuestions, VisitSaid } from "@/components/visit-sections";
 
-const titles = { numbers: "Measurements", shots: "Shots", said: "What they said" } as const;
+const titles = { numbers: "Measurements", shots: "Shots", said: "What they said", question: "Questions for the doctor" } as const;
 
 /**
- * One of a visit's buttons, in a sheet over its page (`/visit/shots?id=…&at=…`), so the page never moves. Save
+ * One of a visit's buttons, or Today's questions row, in a sheet over its page (`/visit/shots?id=…&at=…`), so the page never moves. Save
  * closes it, and a toast offers Undo. What she's typed and not saved stays for the next time she opens it, so a swipe
  * down loses nothing. A caregiver, or a visit this phone doesn't hold, gets a line and nothing to save.
  */
@@ -51,6 +51,7 @@ export default function VisitSheet() {
         // A baby's visit takes the baby's measurements; a parent's, her own weight and blood pressure.
         : part === "numbers" ? visit.child_id ? <VisitMeasurements visit={visit} at={at} adding onSaved={() => leave()} /> : <VisitNumbers visit={visit} at={at} adding arrived={arrived} onSaved={() => leave()} />
         : part === "shots" ? <VisitShots visit={visit} at={at} adding arrived={arrived} onSaved={() => leave()} />
+        : part === "question" ? <VisitQuestions visit={visit} arrived={arrived} onSaved={() => leave()} open={(go) => leave(go)} />
         : <VisitSaid visit={visit} onSaved={() => leave()} open={(go) => leave(go)} />}
     </ScrollView>
   </View>;
