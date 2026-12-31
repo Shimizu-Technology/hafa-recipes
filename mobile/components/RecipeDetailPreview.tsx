@@ -1,11 +1,11 @@
-import { StyleSheet, View as RNView } from 'react-native';
+import { StyleSheet, useWindowDimensions, View as RNView } from 'react-native';
 import Ionicons from '@/components/Icon';
 
 import { RecipeHero } from '@/components/RecipeHero';
 import { RecipeDetailScroll } from '@/components/RecipeDetailChrome';
 import { Skeleton } from '@/components/Skeleton';
 import { Text, useColors } from '@/components/Themed';
-import { fontFamily, fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
+import { fontFamily, fontSize, fontWeight, layout, radius, spacing } from '@/constants/Colors';
 import type { RecipePreview } from '@/lib/recipePreview';
 import { recipeFacts } from '@/lib/recipeDetailPresentation';
 
@@ -16,6 +16,7 @@ import { recipeFacts } from '@/lib/recipeDetailPresentation';
  */
 export function RecipeDetailPreview({ preview }: { preview: RecipePreview }) {
   const colors = useColors();
+  const { width } = useWindowDimensions();
   const scaleFontSize = (size: number) => size; // Shared Text applies the app preference.
   const sourceUrl = preview.sourceUrl ?? '';
   const facts = recipeFacts(preview.servings ?? null, { total: preview.totalTime });
@@ -37,6 +38,7 @@ export function RecipeDetailPreview({ preview }: { preview: RecipePreview }) {
       <RNView style={styles.content}>
         <Text
           accessibilityRole="header"
+          fitWidth={width - layout.margin * 2}
           style={[styles.title, { color: colors.text, fontSize: scaleFontSize(28), lineHeight: scaleFontSize(34) }]}
         >
           {preview.title}

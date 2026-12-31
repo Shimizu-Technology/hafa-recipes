@@ -140,7 +140,9 @@ it('applies app scale once across shared text, nested text, controls, section he
     const sizes = labels.map(n => Object.assign({}, ...n.props.style).fontSize);
     expect(sizes).toEqual([26, 26, 22, 17, 26, 17, 22, 26]);
     expect(Object.assign({}, ...labels[7].props.style).minHeight).toBeGreaterThanOrEqual(72);
-    labels.forEach(n => { expect(n.props.allowFontScaling).not.toBe(false); expect(n.props.maxFontSizeMultiplier).toBeUndefined(); });
+    labels.forEach(n => expect(n.props.allowFontScaling).not.toBe(false));
+    // Only headings stop growing, and a span follows the text around it.
+    expect(labels.map(n => n.props.maxFontSizeMultiplier !== undefined)).toEqual([true, false, true, false, true, false, false, false]);
     expect(Object.assign({}, ...labels[1].props.style).lineHeight).toBe(36);
     metrics.fontScale = 1;
     await act(async () => r.render(page()));
