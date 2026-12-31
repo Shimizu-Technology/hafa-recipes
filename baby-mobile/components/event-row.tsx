@@ -4,8 +4,9 @@ import { useBaby } from "@/lib/context";
 import { comingUpEvents, eventClock, eventKindName, eventWhen, nextEvent } from "@/lib/events";
 import type { Child, EventCategory, EventOccurrence } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
+import { nextAppointment } from "../lib/visits";
 import { canChangeBaby } from "../lib/spaces";
-import { NextVisitQuestions } from "./visit-sections";
+import { useVisitAsk } from "./visit-sections";
 import { Copy, Grouped, Icon, PressTarget, Row, fonts, typeScale, useColors, type IconName } from "./ui";
 
 const categoryIcon: Record<EventCategory, IconName> = { appointment: "medkit-outline", family: "people-outline", celebration: "gift-outline",
@@ -78,8 +79,10 @@ export function NextEvent({ childId, today, now, quiet, visitChild, refreshKey }
   /** With nothing coming up, say nothing: Add has the calendar. */
   quiet?: boolean }) {
   const b = useBaby(), timeZone = b.state.bootstrap?.profile.timezone, { items, failed } = useUpcomingEvents(childId, today, refreshKey), next = nextEvent(items, now, timeZone);
-  const appointment = next?.category === "appointment";
-  const visit = visitChild && childVisit(items, visitChild, now, timeZone);
+  // The visit to get ready for shows even when something else comes first.
+  const visit = visitChild && childVisit(items, visitChild, now, timeZone), appointment = nextAppointment(items, now, timeZone),
+    questions = useVisitAsk(items),
+    coming = [next, appointment].filter((item, at, all): item is EventOccurrence => !!item && item !== visit && all.indexOf(item) === at);
   if (!next && !visitChild) {
     if (quiet) return null;
     return <Row title="Add to the calendar" detail="A visit, a birthday, anything with a date" icon="calendar-outline"
@@ -87,10 +90,11 @@ export function NextEvent({ childId, today, now, quiet, visitChild, refreshKey }
   }
   return <View style={{ gap: 8 }}>
     {visitChild && <ChildVisitRow child={visitChild} visit={visit} today={today} failed={failed} />}
-    {next && next !== visit && <>
-      <Copy kind="label" tone="muted">Next up</Copy>
-      <EventListRow item={next} today={today} timeZone={timeZone} />
-    </>}
-    <NextVisitQuestions items={items} separate={!appointment} />
+    {coming.length > 0 && <Copy kind="label" tone="muted">Next up</Copy>}
+    {(coming.length > 0 || !!questions.row) && <Grouped>
+      {coming.map((item) => <EventListRow key={`${item.event_id}:${item.original_start}`} item={item} today={today} timeZone={timeZone} />)}
+      {questions.row}
+    </Grouped>}
+    {questions.retry}
   </View>;
 }

@@ -32,7 +32,7 @@ vi.mock("../components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("../components/visit-shots", () => ({ VisitShots: "VisitShots" }));
 vi.mock("../components/visit-numbers", () => ({ VisitNumbers: "VisitNumbers" }));
 vi.mock("../components/visit-actions", () => ({ VisitActions: "VisitActions" }));
-import { EventNotes, LinkQuestions, NextVisitQuestions, QuestionVisit, RecordVisit, VisitLinks, VisitQuestions, VisitSaid, VisitSections } from "../components/visit-sections";
+import { EventNotes, LinkQuestions, QuestionVisit, RecordVisit, VisitLinks, VisitQuestions, VisitSaid, VisitSections, useVisitAsk } from "../components/visit-sections";
 import { useVisitRecords } from "@/lib/use-visit";
 import { isVisitWords } from "./visits";
 import { wordsRest } from "./visit-words";
@@ -57,6 +57,12 @@ function setup(records: BabyRecord[]) {
 }
 /** The visit's page with its What they said sheet open over it, as the two are on the phone. */
 const Page = ({ visit }: { visit: React.ComponentProps<typeof VisitSections>["visit"] }) => <><VisitSections visit={visit} /><VisitSaid visit={visit} onSaved={mock.saved} open={(go) => go()} /></>;
+/** Today's row for the next visit, and the sheet it opens (`/visit/question`). */
+const TodayRow = ({ items }: { items: EventOccurrence[] }) => { const { row, retry } = useVisitAsk(items); return <>{row}{retry}</>; };
+const TodaySheet = ({ items }: { items: EventOccurrence[] }) => {
+  const visit = items[0], event = visit && mock.baby.records.find((one: BabyRecord) => one.id === visit.event_id);
+  return visit ? <VisitQuestions visit={{ ...event, id: visit.event_id, child_id: visit.child_id }} /> : null;
+};
 const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
 const row = (title: string) => all("Row").find((n) => n.props.title === title)!;
 async function mount(node: React.ReactElement) { await act(async () => { renderer = create(node); }); }
@@ -352,19 +358,46 @@ it("links a saved question to this visit with one tap, keeping the rest of it", 
   await act(async () => { await row("loose").props.onPress(); });
   expect(b.state.outbox[0]).toMatchObject({ type: "save", record: { id: "loose", revision: 2, data: { event_id: "visit", attachment_ids: ["a"] } } });
 });
-it("on Today, names the visit when the next event is something else", async () => {
-  setup([]);
-  const future = new Date(Date.now() + 86_400_000).toISOString();
-  await mount(<NextVisitQuestions separate items={[appointment("v", future)]} />);
-  expect(all("Copy")[0].props.children).toContain("Questions for OB visit");
-  await act(async () => renderer!.unmount());
-  await mount(<NextVisitQuestions items={[appointment("v", future)]} />);
-  expect(all("Copy")).toHaveLength(0);
-  expect(all("Field")).toHaveLength(1);
+it("on Today, is one row under the visit that opens the question box in a sheet, on the date shown", async () => {
+  const future = new Date(Date.now() + 86_400_000).toISOString(), b = setup([]);
+  await mount(<TodayRow items={[appointment("v", future)]} />);
+  expect(all("Field")).toHaveLength(0);
+  expect(row("Questions for the doctor").props.detail).toBe("Write one down for this visit");
+  await act(async () => row("Questions for the doctor").props.onPress());
+  expect(mock.push).toHaveBeenCalledWith({ pathname: "/visit/[part]", params: { part: "question", id: "v", at: future } });
+  // It says how many are saved, and leads with what she's typed and not added, at once.
+  b.state = { ...b.state, records: [...b.state.records, record("q1", "question", { event_id: "v" }), record("q2", "question", { event_id: "v" })] };
+  await act(async () => renderer!.update(<TodayRow items={[appointment("v", future)]} />));
+  expect(row("Questions for the doctor").props.detail).toBe("2 saved for this visit · Add another");
+  await mount(<TodaySheet items={[appointment("v", future)]} />);
+  await act(async () => { all("Field")[0].props.onChange("Is this\nrash normal?"); });
+  await mount(<TodayRow items={[appointment("v", future)]} />);
+  expect(row("Questions for the doctor").props.detail).toBe("Not added yet: Is this rash normal?");
+});
+it("has no row on Today for a caregiver, who can't ask on the family's visit", async () => {
+  const b = setup([{ ...record("v", "event", { category: "appointment", timezone: guam }), space_id: "f" }]);
+  b.state.bootstrap.spaces = [{ id: "f", kind: "family", role: "caregiver", generation: 1 }];
+  await mount(<TodayRow items={[appointment("v", new Date(Date.now() + 86_400_000).toISOString())]} />);
+  expect(renderer!.toJSON()).toBeNull();
+});
+it("in the sheet, takes the keyboard once it's still, closes after a save, and closes before opening a saved question", async () => {
+  const saved = vi.fn(), order: string[] = [], open = (go: () => void) => { order.push("close"); go(); }, focus = vi.fn();
+  setup([record("q1", "question", { event_id: "v" })]);
+  const sheet = (arrived: boolean) => <VisitQuestions visit={{ id: "v", child_id: null }} arrived={arrived} onSaved={saved} open={open} />;
+  await mount(sheet(false));
+  all("Field")[0].props.inputRef.current = { focus };
+  expect(focus).not.toHaveBeenCalled();
+  await act(async () => renderer!.update(sheet(true)));
+  expect(focus).toHaveBeenCalledTimes(1);
+  await add("Add a question for the doctor", "Add question", "How much sleep?");
+  expect(saved).toHaveBeenCalledTimes(1);
+  mock.push.mockImplementationOnce(() => { order.push("open"); });
+  await act(async () => row("q1").props.onPress());
+  expect(order).toEqual(["close", "open"]);
 });
 it("shows nothing on Today when no appointment is coming", async () => {
   setup([]);
-  await mount(<NextVisitQuestions items={[appointment("p", new Date(Date.now() + 86_400_000).toISOString(), "Party", "family")]} />);
+  await mount(<TodayRow items={[appointment("p", new Date(Date.now() + 86_400_000).toISOString(), "Party", "family")]} />);
   expect(renderer!.toJSON()).toBeNull();
 });
 it("in Journal, links every saved question to the next appointment with one tap", async () => {
@@ -474,7 +507,7 @@ it("on measurements taken at a visit: the visit, a way off it that keeps them in
 describe("a half-typed question when the baby changes", () => {
   const soon = new Date(Date.now() + 86_400_000).toISOString(), forA = { ...appointment("a-visit", soon, "Noa's check"), child_id: "noa" }, forB = { ...appointment("b-visit", soon, "Kai's check"), child_id: "kai" };
   const prepared = () => setup([...[forA, forB].map((visit) => ({ ...record(visit.event_id, "event", { category: "appointment", timezone: guam }), child_id: visit.child_id }))]);
-  const today = (items: EventOccurrence[]) => <NextVisitQuestions items={items} />, label = "Add a question for the doctor";
+  const today = (items: EventOccurrence[]) => <TodaySheet items={items} />, label = "Add a question for the doctor";
   const type = (text: string) => act(async () => { all("Field").find((n) => n.props.label === label)!.props.onChange(text); });
   const value = () => all("Field").find((n) => n.props.label === label)!.props.value;
   const show = (items: EventOccurrence[]) => act(async () => { renderer!.update(today(items)); });
@@ -768,7 +801,7 @@ describe("family visit capture", () => {
   });
   it.each(["visit", "Today"])("keeps a private question choice with its words across focus on %s", async (screen) => {
     const b = family(), upcoming = { ...appointment(visit.id, new Date(Date.now() + 86400000).toISOString()), child_id: "baby" };
-    await mount(screen === "visit" ? <Page visit={visit} /> : <NextVisitQuestions items={[upcoming]} />);
+    await mount(screen === "visit" ? <Page visit={visit} /> : <TodaySheet items={[upcoming]} />);
     const field = () => all("Field").find((n) => n.props.label === "Add a question for the doctor")!;
     await act(async () => field().props.onChange("Sensitive private question"));
     await act(async () => all("Choice").filter((n) => n.props.label === "Keep to myself")[0].props.onPress());
@@ -880,7 +913,7 @@ it("does not offer a cross-space saved question on Today, in LinkQuestions, or i
   await act(async () => renderer!.unmount());
   const b = mock.baby;
   Object.assign(b.state.bootstrap, { personal_space_id: "p", spaces: [{ id: "p", kind: "personal", generation: 1 }, { id: "f", kind: "family", role: "parent", generation: 1 }] });
-  await mount(<NextVisitQuestions items={[upcoming]} />);
+  await mount(<TodaySheet items={[upcoming]} />);
   await add("Add a question for the doctor", "Add question", "On Today");
   expect(b.state.outbox[0]).toMatchObject({ space_id: "f", record: { kind: "question", data: { event_id: event.id } } });
 });
@@ -898,7 +931,7 @@ it.each(["today", "journal", "record"].flatMap(screen => [false, true].map(inter
   b.current = () => true; b.api = { record: read, lease: () => ({}), assertLease: vi.fn() };
   b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 1, access_version: 1 }] };
   mock.upcoming = [appointment("visit", "2099-11-08T00:00:00Z")];
-  await mount(screen === "today" ? <NextVisitQuestions items={mock.upcoming} /> : screen === "journal" ? <LinkQuestions rows={[question]} child={null} /> : <RecordVisit record={question} />);
+  await mount(screen === "today" ? <TodayRow items={mock.upcoming} /> : screen === "journal" ? <LinkQuestions rows={[question]} child={null} /> : <RecordVisit record={question} />);
   if (interrupted) {
     expect(b.api.record).toHaveBeenCalledTimes(2);
     const retry = all("Button").find(button => button.props.title === "Try again");
@@ -907,7 +940,7 @@ it.each(["today", "journal", "record"].flatMap(screen => [false, true].map(inter
     expect(b.api.record).toHaveBeenCalledTimes(3);
   }
   expect(b.api.record).toHaveBeenCalledWith("visit");
-  if (screen === "today") { await add("Add a question for the doctor", "Add question", "saved from Today"); expect(b.state.outbox[0]).toMatchObject({ space_id: "f", record: { data: { event_id: "visit" } } }); }
+  if (screen === "today") { expect(row("Questions for the doctor")).toBeDefined(); await mount(<TodaySheet items={mock.upcoming} />); await add("Add a question for the doctor", "Add question", "saved from Today"); expect(b.state.outbox[0]).toMatchObject({ space_id: "f", record: { data: { event_id: "visit" } } }); }
   else expect(all("Row").some((node) => String(node.props.title).startsWith("Add "))).toBe(true);
 });
 
@@ -942,13 +975,12 @@ it("labels repeating questions as series-wide and returns to the originating occ
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "series", at: "2026-11-15T00:00:00Z" } });
 });
 
-it("carries a moved repeating date from Today by its original anchor and labels the row as series-wide", async () => {
-  const start = new Date(Date.now() + 86400000).toISOString(), moved = new Date(Date.now() + 2 * 86400000).toISOString(), event = { ...record("repeat", "event", { recurrence: { frequency: "weekly" } }), occurred_at: start }, q = record("today-q", "question", { event_id: event.id });
-  setup([event, q]); const shown = { ...appointment(event.id, start), occurrence_start: moved, repeats: true };
-  await mount(<NextVisitQuestions items={[shown]} />);
-  expect(row("today-q").props.detail).toContain("Repeating visit");
-  await act(async () => row("today-q").props.onPress());
-  expect(mock.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: q.id, fromVisit: event.id, visitAt: start } });
+it("carries a moved repeating date from Today by its original anchor", async () => {
+  const start = new Date(Date.now() + 86400000).toISOString(), moved = new Date(Date.now() + 2 * 86400000).toISOString(), event = { ...record("repeat", "event", { recurrence: { frequency: "weekly" } }), occurred_at: start };
+  setup([event]);
+  await mount(<TodayRow items={[{ ...appointment(event.id, start), occurrence_start: moved, repeats: true }]} />);
+  await act(async () => row("Questions for the doctor").props.onPress());
+  expect(mock.push).toHaveBeenCalledWith({ pathname: "/visit/[part]", params: { part: "question", id: "repeat", at: start } });
 });
 it("fetches an uncached linked event and gives its real title and series action", async () => {
   const b = setup([]), q = record("q", "question", { event_id: "uncached" }), event = record("uncached", "event", { recurrence: { frequency: "weekly" } });

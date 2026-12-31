@@ -16,7 +16,7 @@ vi.mock("@/components/ui", () => ({ Copy: "Copy", Notice: "Notice", TopBar: "Top
 vi.mock("@/components/visit-measurements", () => ({ VisitMeasurements: "VisitMeasurements" }));
 vi.mock("@/components/visit-shots", () => ({ VisitShots: "VisitShots" }));
 vi.mock("@/components/visit-numbers", () => ({ VisitNumbers: "VisitNumbers" }));
-vi.mock("@/components/visit-sections", () => ({ VisitSaid: "VisitSaid" }));
+vi.mock("@/components/visit-sections", () => ({ VisitQuestions: "VisitQuestions", VisitSaid: "VisitSaid" }));
 import VisitSheet from "../app/visit/[part]";
 
 const visit = { ...optimisticRecord({ id: "visit", kind: "event", title: "Checkup", body: "", child_id: "mia", occurred_at: "2026-12-01T00:00:00Z", data: { category: "appointment" } }), space_id: "fam" };
@@ -102,4 +102,14 @@ it("never goes back for a save that finishes after the sheet was swiped away", a
   await act(async () => { m.removals.forEach((heard) => heard()); m.hidden.forEach((done) => done()); });
   expect(m.goBack).not.toHaveBeenCalled();
   expect(go).not.toHaveBeenCalled();
+});
+
+it("opens the questions from Today, still before the keyboard comes, and closes on a save", async () => {
+  await open("question");
+  expect(all("Copy")[0].props.children).toBe("Questions for the doctor");
+  expect(all("VisitQuestions")[0].props).toMatchObject({ visit: { id: "visit" }, arrived: false });
+  await act(async () => { m.arrive.forEach((arrived) => arrived()); });
+  expect(all("VisitQuestions")[0].props.arrived).toBe(true);
+  await act(async () => { all("VisitQuestions")[0].props.onSaved(); });
+  expect(m.goBack).toHaveBeenCalledTimes(1);
 });

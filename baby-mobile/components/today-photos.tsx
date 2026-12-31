@@ -183,15 +183,15 @@ function PhotosLink({ childId }: { childId: string }) {
 /**
  * Nothing on Today: one row like the contraction timer's, and one tap opens her album, never the composer, so it can't
  * look as though her photos have gone. Its one line is there from the first draw and only its words change once her
- * photos are read, so nothing under it moves. Buttons & cards hides it. It counts her photos only once this phone knows
+ * photos are read, so nothing under it moves. Large text keeps room for all of them, never cut off. Buttons & cards hides it. It counts her photos only once this phone knows
  * each file is one (the album reads their types), so a PDF on a journal entry is never counted as one. Today asks for
  * nothing to learn them: until the album has, the row says what it's for without a count.
  */
 function AlbumRow({ childId, empty }: { childId: string; empty: string }) {
-  const { rows, failed, items } = useGallery(childId), photos = items.filter(canShow),
+  const { rows, failed, items } = useGallery(childId), { fontScale } = useWindowDimensions(), photos = items.filter(canShow),
     unknown = photos.some((item) => !knownPhoto(item.id)),
     words = doorWords({ read: !!rows && !unknown, failed, photos: photos.length, empty });
-  return <Row title="Photos & papers" detail={words} detailLines={1} numericDetail icon="image-outline" hint="Opens your album" onPress={() => openAlbum(childId)} />;
+  return <Row title="Photos & papers" detail={words} {...(fontScale >= 1.3 ? { reservedDetailLines: 3 } : { detailLines: 1 })} numericDetail icon="image-outline" hint="Opens your album" onPress={() => openAlbum(childId)} />;
 }
 
 /** One photo on Today: a saved one, or one still on this phone on its way, with the line under it. */

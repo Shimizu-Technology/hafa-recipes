@@ -47,7 +47,7 @@ vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "Ke
   Chips: ({ label, options, value, onChange }: { label: string; options: { value: string; label: string }[]; value: string; onChange: (value: string) => void }) =>
     React.createElement("View", { accessibilityLabel: label }, options.map((option) =>
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
-  get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
+  get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14, lineHeight: 19 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 import { QuickLog, abandonDraft, draftUnsent, newDraft, quickTarget, resetDraft, savedRowFits, sendDraft, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
 import type { Tracker } from "./trackers";
@@ -568,7 +568,7 @@ it("lower-cases yesterday mid-sentence on an overdue feed", async () => {
   await refresh();
   expect(texts().some((t) => /^Left · started yesterday /.test(t))).toBe(true);
 });
-it("shows the running side on the hero while feeding, and keeps the next side's room hidden until nothing is running", async () => {
+it("shows the running side on the hero while feeding, and the next side comes back, without moving the page, once nothing is running", async () => {
   const b = setup();
   await mount();
   await press("Breastfeed");
@@ -576,12 +576,17 @@ it("shows the running side on the hero while feeding, and keeps the next side's 
   const running = runningFeed(pendingRecords(b.state), "baby", new Date())!;
   await act(async () => renderer!.update(<CareGlance child={child} rows={pendingRecords(b.state)} now={new Date()} running={running} />));
   expect(texts()).toEqual(expect.arrayContaining(["Feeding now", "Left"]));
-  // Its room is kept, unseen and unread, so starting or ending a feed never changes the card's height (UI-07).
-  const column = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.borderLeftWidth === 1)[0];
-  expect(column().props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants", style: expect.objectContaining({ opacity: 0 }) });
+  // The words about the feed keep two lines either way, so starting or ending a feed never changes the card's height (UI-07).
+  const column = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.borderLeftWidth === 1)[0],
+    words = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.minHeight === 38)[0];
+  expect(column()).toBeUndefined();
+  expect(words()).toBeDefined();
+  expect(texts().join(" ")).toContain("Last record only. Follow your care team’s feeding plan.");
   await act(async () => renderer!.update(<CareGlance child={child} rows={pendingRecords(b.state)} now={new Date()} />));
   expect(texts()).toEqual(expect.arrayContaining(["Next side", "Right"]));
-  expect(column().props).toMatchObject({ accessibilityElementsHidden: false, style: expect.objectContaining({ opacity: 1 }) });
+  expect(column()).toBeDefined();
+  expect(words()).toBeDefined();
+  expect(texts().join(" ")).toContain("Last record only. Follow your care team’s feeding plan.");
 });
 it("opens the breastfeed the card names when a newer bottle top-up came after it", async () => {
   setup();
@@ -624,10 +629,7 @@ it("has no next side to show before the first feed, and says so plainly", async 
   expect(texts().join(" ")).not.toContain("Next side");
   act(() => renderer!.unmount());
   await act(async () => { renderer = create(<CareGlance child={child} rows={[]} now={new Date()} />); });
-  // Its room is kept, unseen and unread, so the first breastfeed doesn't grow the card.
-  const column = renderer!.root.findAll((n) => String(n.type) === "View" && n.props.importantForAccessibility === "no-hide-descendants")[0];
-  expect(column.props.style.opacity).toBe(0);
-  expect(column.findAll((n) => String(n.type) === "Text").map((n) => n.props.children)).toContain("Next side");
+  expect(texts().join(" ")).not.toContain("Next side");
 });
 
 const bottle = (id: string, data: Partial<BabyRecord["data"]>, at = "2026-11-04T15:00:00.000Z") => ({ id, kind: "feeding", title: "Feeding", body: "", child_id: "baby",
