@@ -25,7 +25,7 @@ const words = (list: string) => new Set(list.trim().split(/\s+/));
 /** Words that can stand right before or after an ingredient without changing what it is. */
 const LINKING = words(`a an the and or with in into on onto over of for to from by at as until then your this that these those
   all both each any some more plus while when if so is are has have it them together evenly well aside again back along
-  under around through without inside top if once before after through first finally also about just still topped instead rather but not will should must`);
+  under around through without inside top if once before after through first finally also about just still topped instead rather but not will should must left remain`);
 const VERBS = words(`add adding stir mix whisk combine toss fold pour place put season sprinkle drizzle brush rub coat cover top
   soak rinse wash drain dry pat boil simmer cook brown sear fry saute grill roast bake toast steam poach heat warm melt soften
   chop slice dice mince grate shred peel cut halve quarter crush mash blend puree beat cream knead spread lay arrange layer
@@ -173,7 +173,7 @@ function leftOutWords(tokens: Token[], ingredients: Listed[]): boolean[] {
   /** Nothing but listed things up to the next comma or full stop. */
   const onlyNames = (at: number): boolean => {
     const { word, breakBefore } = tokens[at] ?? {};
-    return word === undefined || Boolean(breakBefore) || ((isListed(word) || DESCRIBING.has(word)) && onlyNames(at + 1));
+    return word === undefined || Boolean(breakBefore) || ((isListed(word) || DESCRIBING.has(word) || DETERMINERS.has(word) || word === 'and' || word === 'or') && onlyNames(at + 1));
   };
   tokens.forEach(({ word }, i) => {
     const before = tokens[i - 1]?.word;
@@ -185,7 +185,7 @@ function leftOutWords(tokens: Token[], ingredients: Listed[]): boolean[] {
       if (/^(add|adding|use|using|include|put)$/.test(next.word)) from = i + 2;
       else if (word !== 'not' || !(next.word === 'the' || (isListed(next.word) && !VERBS.has(next.word) && !DESCRIBING.has(next.word)))
         || DETERMINERS.has(tokens[i + 2]?.word)) return;
-    } else if (word === 'no' ? before === 'until' || !(isListed(next.word) || (DESCRIBING.has(next.word) && isListed(tokens[i + 2]?.word)))
+    } else if (word === 'no' ? /^(until|is|are)$/.test(before ?? '') || !(isListed(next.word) || (DESCRIBING.has(next.word) && isListed(tokens[i + 2]?.word)))
       : !(/^(without|omit|skip|except|excluding|minus)$/.test(word) || (word === 'of' && (before === 'instead' || (before === 'place' && tokens[i - 2]?.word === 'in')))
         || (word === 'than' && before === 'rather') || (word === 'out' && /^(leave|leaving)$/.test(before ?? '')))) return;
     // "Without burning the garlic" still uses it.
