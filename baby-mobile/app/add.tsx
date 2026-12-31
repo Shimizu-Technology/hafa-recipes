@@ -24,7 +24,7 @@ const tileRow = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 const close = () => (router.canGoBack() ? router.back() : router.replace("/(tabs)/(today)"));
 
 /**
- * This baby's main trackers, then what to keep, then the rest of what fits this stage. A feed, diaper or sleep opens its
+ * This baby's main trackers, with Medicine and Temperature always among them, then what to keep, then the rest of what fits this stage. A feed, diaper or sleep opens its
  * panel right under the row of tiles it was tapped in, so a feed is Breast, then side, and nothing above it moves. A form
  * takes this sheet's place with its own, the same one Today and Tracker open.
  */
@@ -68,7 +68,7 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
   }
   // Sent here for one that's switched off (Bottle while she's nursing, say): with the main ones for this visit, so its
   // panel opens at the top rather than under Save, off screen.
-  const on = listed.filter((tracker) => isOn(tracker) || (tracker === linked && !arrival.stays)),
+  const on = listed.filter((tracker) => isOn(tracker) || tracker.urgent || (tracker === linked && !arrival.stays)),
     rest = listed.filter((tracker) => !on.includes(tracker) && hasTile(tracker)),
     tile = (tracker: Tracker, big: boolean) => <TrackerTile key={tracker.id} tracker={tracker} big={big} {...(tracker.opens === "quick-log" ? quickFace(quick, tracker) : {})}
       open={tracker.opens === "quick-log" ? panel === tracker.id : undefined} onPress={() => open(tracker)} />,
@@ -80,7 +80,7 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
       const across = tilesPerRow(fontScale, big);
       return Array.from({ length: Math.ceil(trackers.length / across) }, (_, at) => trackers.slice(at * across, (at + 1) * across)).flatMap((row, at) => [
         <View key={`row:${at}`} style={tileRow}>{row.map((tracker) => tile(tracker, big))}</View>,
-        ...(row.some((tracker) => tracker.id === panel) ? [<View key="panel" onTouchStart={quick.flow.track}><QuickPanels quick={quick} section="panel" /></View>] : []),
+        ...(row.some((tracker) => tracker.id === panel) ? [<View key="panel"><QuickPanels quick={quick} section="panel" /></View>] : []),
       ]);
     },
     group = (title: string, trackers: Tracker[]) => !!trackers.length && <View style={{ gap: 8 }}>
@@ -101,7 +101,7 @@ function Track({ child, now, stage, opening, openKey }: { opening?: string; open
       <Copy kind="heading">{who ? `Track for ${who}` : "Track"}</Copy>
       <LegacyTimer />
       {/* What's under way and what just saved were there before she tapped, so they don't move the tiles. */}
-      {(quick.flow.saved || quick.running || quick.openSleep) && <View onTouchStart={quick.flow.track} style={{ gap: 8 }}><QuickPanels quick={quick} section="status" /></View>}
+      {(quick.flow.saved || quick.running || quick.openSleep) && <View style={{ gap: 8 }}><QuickPanels quick={quick} section="status" /></View>}
       {tiles(on, true)}
     </View>
     <Keep child={child} />

@@ -65,7 +65,7 @@ function Inline({ child, now, pastDay, shown }: { child: Child; now: Date; pastD
     flow.setNotice(null);
     if (open?.about !== "her") flow.close();
   }, [child.id]);
-  return <View onTouchStart={flow.track}>
+  return <View>
     <SavedLog flow={flow} now={now} day={pastDay} timeZone="Pacific/Guam" />
     {open && <TrackerPanel tracker={open} child={child} now={now} pastDay={pastDay} flow={flow} />}
     {shown.map((tracker) => <Pressable key={tracker.id} accessibilityLabel={tracker.label} onPress={() => flow.toggle(tracker.id)} />)}
