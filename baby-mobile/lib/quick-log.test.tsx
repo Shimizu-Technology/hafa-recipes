@@ -1637,7 +1637,7 @@ describe("Undo that can't be hit by accident", () => {
   const undoNode = () => targets().find((n) => String(n.props.accessibilityLabel).startsWith("Undo"))!;
   const running = async () => { const b = setup(); await mount(); await press("Breastfeed"); await press("Left"); return b; };
 
-  it("ignores a tap on Undo for 350 ms after it appears, so a double tap can't undo what it saved", async () => {
+  it("ignores a tap on Undo for 700 ms after it appears, so a slow double tap can't undo what it saved", async () => {
     scope.settle = 350;
     const b = setup();
     await mount();
@@ -1647,7 +1647,7 @@ describe("Undo that can't be hit by accident", () => {
     expect(target("Undo Both sides")).toBeDefined();
     expect(saves()).toHaveLength(1);
     expect(b.state.outbox.map((m) => m.type)).toEqual(["save"]);
-    await act(async () => { vi.advanceTimersByTime(349); });
+    await act(async () => { vi.advanceTimersByTime(699); });
     await press("Undo Both sides");
     expect(b.state.outbox.map((m) => m.type)).toEqual(["save"]);
     await act(async () => { vi.advanceTimersByTime(1); });

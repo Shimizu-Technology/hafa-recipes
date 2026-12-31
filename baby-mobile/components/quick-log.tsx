@@ -362,7 +362,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     // A double tap's second tap lands just after this appears. Undo waits until it can't be that.
     appeared = useRef(Date.now()),
     /** The second tap of a double tap on Done or End lands here. Nothing on the row answers it. */
-    settled = () => Date.now() - appeared.current >= undoSettle,
+    settled = (times = 1) => Date.now() - appeared.current >= times * undoSettle,
     touch = () => setTouched((value) => value + 1),
     toast = useToast(),
     /**
@@ -453,7 +453,8 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     undo = !!saved.undo && <PressTarget accessibilityRole="button" accessibilityLabel={`Undo ${saved.label}`}
       // After a ×, still in its place (nothing moves), but dimmed and doing nothing: she chose to keep the entry.
       disabled={keptShown} accessibilityState={keptShown ? { disabled: true } : undefined}
-      onPress={() => { if (!settled() || undone.current || dismissed.current || kept.current) return; undone.current = true; stopFix.current?.(); onUndo(); }}
+      // Twice as long as the rest of the row: it's always on the right, where Done, End or Save formula was a moment before.
+      onPress={() => { if (!settled(2) || undone.current || dismissed.current || kept.current) return; undone.current = true; stopFix.current?.(); onUndo(); }}
       // Always on the right, as on every toast. Whatever sits beside it that takes a tap (the words, or the time) stays a full clearance away.
       style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center",
         ...(!stacked && (saved.recordId || saved.at) ? { marginLeft: undoClearance - rowGap } : {}) }}>
