@@ -581,12 +581,12 @@ it("shows the running side on the hero while feeding, and the next side comes ba
     words = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.minHeight === 38)[0];
   expect(column()).toBeUndefined();
   expect(words()).toBeDefined();
-  expect(texts().join(" ")).toContain("Last record only. Follow your care team’s feeding plan.");
+  expect(renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toContain("Last record only. Follow your care team’s feeding plan.");
   await act(async () => renderer!.update(<CareGlance child={child} rows={pendingRecords(b.state)} now={new Date()} />));
   expect(texts()).toEqual(expect.arrayContaining(["Next side", "Right"]));
   expect(column()).toBeDefined();
   expect(words()).toBeDefined();
-  expect(texts().join(" ")).toContain("Last record only. Follow your care team’s feeding plan.");
+  expect(renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toContain("Last record only. Follow your care team’s feeding plan.");
 });
 it("opens the breastfeed the card names when a newer bottle top-up came after it", async () => {
   setup();

@@ -152,8 +152,8 @@ export function VisitSaid({ visit, onSaved, open }: { visit: Visit; onSaved: () 
   return <VisitCapture visit={visit} kind="journal" onSaved={onSaved} open={open} />;
 }
 /**
- * Everything about the visit itself, on the appointment's own screen, in the order it's needed. Before the day: questions,
- * the doctor summary and this baby's growth, then what opens on the visit day. On the day: the buttons for what happens at
+ * Everything about the visit itself, on the appointment's own screen, in the order it's needed. Before the day: the
+ * doctor summary, this baby's growth and the questions, then what opens on the visit day. On the day: the buttons for what happens at
  * it first, then the questions to ask. After it: what was saved, then Next steps (`children`), then the questions. What's
  * saved always goes under the buttons, so a save adds rows below her finger.
  */
@@ -176,18 +176,19 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
   // A long list of saved questions waits behind one row, so it never buries what comes after it.
   const shownLoose = allSaved ? loose : loose.slice(0, 3);
   const questions = <Fragment key="questions">
+    {/* First, so getting ready for the visit starts with the page to bring, not under the question box. */}
+    {(!detached || children.length > 0) && <Grouped>
+      <Row title="Doctor summary" detail={visitOnly ? "Questions and notes for this visit" : detached ? "Choose whose daily totals to include" : "One page with your questions, notes and daily totals"} icon="document-text-outline"
+        onPress={() => detached ? setChoosing(!choosing) : summary(visit.child_id ?? undefined)} />
+      {detached && choosing && children.map(child => <Row key={child.id} title={babyLabel(child, b.state.bootstrap)} onPress={() => summary(child.id)} />)}
+      {!!baby && <Row title="Growth chart" detail={`${assignmentLabel(baby, b.state.bootstrap!) || "This baby"}’s weight, ${olderChild(baby, keyDate(today)) ? "height" : "length"} and head circumference so far`} icon="trending-up-outline"
+        onPress={() => router.push({ pathname: "/growth", params: { child: baby.id } })} />}
+    </Grouped>}
     <View style={{ gap: 10 }}>
       <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>
       {series && <Copy kind="small" tone="muted">Questions and notes belong to every date of this repeating visit.</Copy>}
       <VisitQuestions visit={visit} />
       {detached && <Copy kind="small" tone="muted">This visit isn’t linked to a child.</Copy>}
-      {(!detached || children.length > 0) && <Grouped>
-        <Row title="Doctor summary" detail={visitOnly ? "Questions and notes for this visit" : detached ? "Choose whose daily totals to include" : "One page with your questions, notes and daily totals"} icon="document-text-outline"
-          onPress={() => detached ? setChoosing(!choosing) : summary(visit.child_id ?? undefined)} />
-        {detached && choosing && children.map(child => <Row key={child.id} title={babyLabel(child, b.state.bootstrap)} onPress={() => summary(child.id)} />)}
-        {!!baby && <Row title="Growth chart" detail={`${assignmentLabel(baby, b.state.bootstrap!) || "This baby"}’s weight, ${olderChild(baby, keyDate(today)) ? "height" : "length"} and head circumference so far`} icon="trending-up-outline"
-          onPress={() => router.push({ pathname: "/growth", params: { child: baby.id } })} />}
-      </Grouped>}
     </View>
     {loose.length > 0 && <View style={{ gap: 10 }}>
       <Copy kind="label">Saved questions</Copy>
