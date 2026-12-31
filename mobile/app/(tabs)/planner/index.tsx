@@ -202,7 +202,8 @@ export function MealSlot({
 }) {
   const { width, fontScale } = useWindowDimensions();
   // Servings sit beside the title only where both have room.
-  const tight = width < 360 || fontScale * useContext(TextScaleContext) >= 1.3;
+  const textScale = fontScale * useContext(TextScaleContext);
+  const tight = width < 360 || textScale >= 1.3;
   const stacked = (entry: MealPlanEntry) => tight || mealServings(entry).length > 10;
   return (
     <RNView style={styles.mealSlot}>
@@ -254,13 +255,14 @@ export function MealSlot({
                 { backgroundColor: 'transparent' },
               ]}
             >
-              <TouchableOpacity onPress={() => onViewRecipe(entry.recipe_id)} accessible={false}>
+              {/* At the largest text sizes the title needs the photo's width. */}
+              {textScale < 1.6 && <TouchableOpacity onPress={() => onViewRecipe(entry.recipe_id)} accessible={false}>
               <RecipeThumbnail
                 uri={entry.recipe_thumbnail}
                 style={styles.mealThumbnail}
                 accessibilityLabel={`${entry.recipe_title} photo`}
                 placeholderIconSize={16}
-              /></TouchableOpacity>
+              /></TouchableOpacity>}
               <RNView style={styles.mealCardContent}>
                 {/* Two 44pt targets side by side, or one above the other when the title needs the width. */}
                 <RNView style={stacked(entry) ? null : styles.mealCardRow}>
@@ -935,7 +937,7 @@ function PlannerScreenContent() {
           ) : (
             <>
               <Ionicons name="cart-outline" size={20} color={canShop ? colors.onTint : colors.textSecondary} />
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.groceryButtonText, { flexShrink: 1, color: canShop ? colors.onTint : colors.textSecondary }]}>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.groceryButtonText, { flexShrink: 1, color: canShop ? colors.onTint : colors.textSecondary }]}>
                 {dockLabel}
               </Text>
             </>
