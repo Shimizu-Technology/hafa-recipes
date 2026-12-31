@@ -24,6 +24,13 @@ describe('bottom overlay placement', () => {
     expect(isTabRoute([])).toBe(false);
   });
 
+  it('clears a bar the tab screen pins above the tab bar', () => {
+    const base = { inTabs: true, tabInset: 83, windowInset: 34, clearance: 16 };
+    expect(overlayBottom({ ...base, dock: 66 })).toBe(overlayBottom(base) + 66);
+    // The bar belongs to a tab screen, so it changes nothing elsewhere.
+    expect(overlayBottom({ ...base, inTabs: false, dock: 66 })).toBe(overlayBottom({ ...base, inTabs: false }));
+  });
+
   it('floats above the reported tab bar inside tabs', () => {
     // 56pt Håfa bar + 34pt home indicator.
     expect(overlayBottom({ inTabs: true, tabInset: 90, windowInset: 34, clearance: 80 })).toBe(90 + OVERLAY_GAP);

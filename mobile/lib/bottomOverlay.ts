@@ -31,6 +31,21 @@ export function useTabScreenBottomInset(): number {
   return useSyncExternalStore(subscribe, getInset, getInset);
 }
 
+let screenDockHeight = 0;
+const getDock = () => screenDockHeight;
+
+/** Record the height of a bar the focused tab screen pins above the tab bar, or 0 when it leaves. */
+export function reportScreenDock(height: number) {
+  const next = height > 0 ? height : 0;
+  if (next === screenDockHeight) return;
+  screenDockHeight = next;
+  listeners.forEach((listener) => listener());
+}
+
+export function useScreenDockHeight(): number {
+  return useSyncExternalStore(subscribe, getDock, getDock);
+}
+
 /** The tab bar is on screen whenever the root route is the tab group. */
 export function isTabRoute(segments: readonly string[]): boolean {
   return segments[0] === '(tabs)';
@@ -41,14 +56,16 @@ export function isTabRoute(segments: readonly string[]): boolean {
  * just above the measured tab bar; elsewhere it keeps the screen's own clearance
  * (for example cook mode's step controls).
  */
-export function overlayBottom({ inTabs, tabInset, windowInset, clearance, stacked = 0 }: {
+export function overlayBottom({ inTabs, tabInset, windowInset, clearance, stacked = 0, dock = 0 }: {
   inTabs: boolean;
   tabInset: number;
   windowInset: number;
   clearance: number;
   stacked?: number;
+  /** A bar the tab screen pins above the tab bar. */
+  dock?: number;
 }): number {
-  if (inTabs && tabInset > 0) return tabInset + OVERLAY_GAP + stacked;
+  if (inTabs && tabInset > 0) return tabInset + dock + OVERLAY_GAP + stacked;
   return windowInset + clearance + stacked;
 }
 

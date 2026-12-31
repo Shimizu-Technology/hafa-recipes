@@ -8,7 +8,7 @@ import { layout } from '@/constants/Colors';
 import RecipeChatModal from '@/components/RecipeChatModal';
 import { TAB_BAR_HEIGHT, useKeyboardVisible } from '@/components/chrome/HafaTabBar';
 import { useCookTimerRunning } from '@/contexts/CookTimerRunning';
-import { DOCKED_TIMER_HEIGHT, OVERLAY_GAP } from '@/lib/bottomOverlay';
+import { DOCKED_TIMER_HEIGHT, OVERLAY_GAP, useScreenDockHeight } from '@/lib/bottomOverlay';
 import { setAskPillCollapsed, showsAskPill, useAskPillCollapsed } from '@/lib/askPill';
 
 /**
@@ -22,6 +22,7 @@ export function AskHafaFloating() {
   const keyboardVisible = useKeyboardVisible();
   const collapsed = useAskPillCollapsed();
   const timerRunning = useCookTimerRunning();
+  const dock = useScreenDockHeight();
   const [showChat, setShowChat] = useState(false);
   const [hasOpenedChat, setHasOpenedChat] = useState(false);
   // Typed routes narrow segments per route; the tab is the second segment when present.
@@ -31,8 +32,8 @@ export function AskHafaFloating() {
   // A signed-out device keeps no chat open from the previous account.
   useEffect(() => { if (!isSignedIn) { setShowChat(false); setHasOpenedChat(false); } }, [isSignedIn]);
   const visible = showsAskPill(segments, Boolean(isSignedIn)) && !keyboardVisible;
-  // The docked cook timer takes the row just above the bar; the pill sits over it.
-  const lift = TAB_BAR_HEIGHT + bottom + OVERLAY_GAP + (timerRunning ? DOCKED_TIMER_HEIGHT + OVERLAY_GAP : 0);
+  // Plan's grocery bar, then the docked cook timer, take the rows just above the tab bar; the pill sits over them.
+  const lift = TAB_BAR_HEIGHT + bottom + dock + OVERLAY_GAP + (timerRunning ? DOCKED_TIMER_HEIGHT + OVERLAY_GAP : 0);
   return <>
     {visible && <View pointerEvents="box-none" style={[styles.anchor, { bottom: lift }]}>
       <AskHafaPill collapsed={collapsed} onPress={() => { setHasOpenedChat(true); setShowChat(true); }} />

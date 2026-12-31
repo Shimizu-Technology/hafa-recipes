@@ -11,7 +11,7 @@ import { useQuery } from '@tanstack/react-query';
  * ingredients to their grocery list.
  */
 
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import {
   StyleSheet,
   ScrollView,
@@ -20,25 +20,25 @@ import {
   RefreshControl,
   Alert,
   Dimensions,
-  useWindowDimensions,
   ActivityIndicator,
   Modal,
   ActionSheetIOS,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@/components/Icon';
-import { formatGroceryReviewAmount, spokenQuantity } from '@/lib/quantityPresentation';
 import { useAuth } from '@clerk/expo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 
-import { IconButton, View, Text, Button, useColors } from '@/components/Themed';
+import { IconButton, View, Text, TextScaleContext, Button, PINNED_TEXT_SCALE, useColors } from '@/components/Themed';
 import { SignInBanner } from '@/components/SignInBanner';
 import { AnimatedListItem, ScalePressable } from '@/components/Animated';
 import RecipePickerModal from '@/components/RecipePickerModal';
 import { PlannerRecipeHandoffCard } from '@/components/PlannerRecipeHandoffCard';
+import { PlanGroceryReview } from '@/components/PlanGroceryReview';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
 import {
   useMealPlanWeek,
@@ -49,7 +49,6 @@ import {
   useAddPlanToGrocery,
   formatDateForApi,
   getWeekStart,
-  getWeekEnd,
   formatDayLabel,
   formatFullDayLabel,
   isToday,
@@ -58,8 +57,10 @@ import {
 import { MealPlanEntry, MealType, RecipeListItem } from '@/types/recipe';
 import { useRecipe } from '@/hooks/useRecipes';
 import { layout, spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
-import { useTabScrollEndPadding } from '@/lib/bottomOverlay';
+import { reportScreenDock, useTabScrollEndPadding } from '@/lib/bottomOverlay';
 import { useAskPillScroll } from '@/lib/askPill';
+import { mealServings, shoppingDays, shoppingDaysLabel, spokenDays } from '@/lib/planGroceries';
+import { useToday } from '@/hooks/useToday';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
 import { haptics, lightHaptic, successHaptic } from '@/utils/haptics';
 import { showToast } from '@/lib/toast';
@@ -67,7 +68,6 @@ import {
   buildMealPlanEntry,
   parsePlannerDateParam,
   parsePlannerRecipeParam,
-  plannerGrocerySuccessMessage,
   type MealPlanRecipe,
 } from '@/lib/plannerNavigation';
 import { appRoutes } from '@/lib/routes';
@@ -200,6 +200,10 @@ export function MealSlot({
   isAdding: boolean;
   isAddDisabled: boolean;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  // Servings sit beside the title only where both have room.
+  const tight = width < 360 || fontScale * useContext(TextScaleContext) >= 1.3;
+  const stacked = (entry: MealPlanEntry) => tight || mealServings(entry).length > 10;
   return (
     <RNView style={styles.mealSlot}>
       {!entriesOnly && entries.length > 0 && <RNView style={styles.mealSlotHeader}>
@@ -258,17 +262,18 @@ export function MealSlot({
                 placeholderIconSize={16}
               /></TouchableOpacity>
               <RNView style={styles.mealCardContent}>
-                <ScalePressable onPress={() => onViewRecipe(entry.recipe_id)} style={{ minHeight: 44, justifyContent: 'flex-start' }}
-                  accessibilityRole="button" accessibilityLabel={`Open ${entry.recipe_title}`}>
-                <Text
-                  style={[styles.mealCardTitle, { color: colors.text }]}
-                >
-                  {entry.recipe_title}
-                </Text></ScalePressable>
-              <TouchableOpacity onPress={() => onEditServings?.(entry)} style={{ minHeight: 44, justifyContent: 'center' }}
-                accessibilityRole="button" accessibilityLabel={`Edit servings for ${entry.recipe_title}`}>
-                <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18 }}>{entry.planned_servings ? `${entry.planned_servings} servings` : entry.servings || 'Recipe servings'} · {mealType.label}</Text>
-              </TouchableOpacity>
+                {/* Two 44pt targets side by side, or one above the other when the title needs the width. */}
+                <RNView style={stacked(entry) ? null : styles.mealCardRow}>
+                  <ScalePressable onPress={() => onViewRecipe(entry.recipe_id)} style={[{ minHeight: 44, justifyContent: 'center' }, !stacked(entry) && { flex: 1 }]}
+                    accessibilityRole="button" accessibilityLabel={`Open ${entry.recipe_title}, ${mealType.label}`}>
+                    <Text style={[styles.mealCardTitle, { color: colors.text }]}>{entry.recipe_title}</Text>
+                    <Text style={[styles.mealCardLabel, { color: colors.textSecondary }]}>{mealType.label}</Text>
+                  </ScalePressable>
+                  <TouchableOpacity onPress={() => onEditServings?.(entry)} style={styles.mealServings}
+                    accessibilityRole="button" accessibilityLabel={`${mealServings(entry)}. Edit servings for ${entry.recipe_title}`}>
+                    <Text style={[styles.mealCardLabel, { color: colors.actionText }]}>{mealServings(entry)}</Text>
+                  </TouchableOpacity>
+                </RNView>
                 {entry.notes && (
                   <Text
                     style={[styles.mealCardNotes, { color: colors.textSecondary }]}
@@ -328,7 +333,6 @@ export default function PlannerScreen() {
 }
 
 function PlannerScreenContent() {
-  const { fontScale } = useWindowDimensions();
   const [mealTypeDate, setMealTypeDate] = useState<Date | null>(null);
   const headerHeight = useHeaderHeight();
   const router = useRouter();
@@ -369,6 +373,12 @@ function PlannerScreenContent() {
   // Current week and selected day
   const [currentWeekStart, setCurrentWeekStart] = useState(() => getWeekStart(new Date()));
   const [selectedDate, setSelectedDate] = useState(() => new Date());
+
+  // This week opens on today; the days already gone wait behind one row.
+  const [showEarlier, setShowEarlier] = useState(false);
+  const today = useToday();
+  const todayStr = formatDateForApi(today);
+  const isThisWeek = formatDateForApi(getWeekStart(today)) === formatDateForApi(currentWeekStart);
 
   // Modal state
   const [pickerVisible, setPickerVisible] = useState(false);
@@ -415,6 +425,8 @@ function PlannerScreenContent() {
     const sameWeek = formatDateForApi(requestedWeek) === formatDateForApi(currentWeekStart);
     if (!sameWeek) dayPositions.current = {};
     pendingScrollDate.current = formatDateForApi(requestedDate);
+    setShowEarlier(formatDateForApi(requestedWeek) === formatDateForApi(getWeekStart(new Date()))
+      && formatDateForApi(requestedDate) < formatDateForApi(new Date()));
     if (sameWeek) scrollToRequestedDay();
     else setCurrentWeekStart(requestedWeek);
     setSelectedDate(requestedDate);
@@ -443,9 +455,15 @@ function PlannerScreenContent() {
   const reviewAccount = `${userId ?? ''}:${sessionId ?? ''}`;
   const reviewOwner = useRef(reviewAccount);
   if (reviewOwner.current !== reviewAccount) { pendingReview.current = null; reviewOwner.current = reviewAccount; }
-  const review = useQuery({ queryKey: [...mealPlanKeys.review(weekOfStr), reviewAccount],
-    queryFn: () => api.previewMealPlanGroceries(weekOfStr, formatDateForApi(getWeekEnd(currentWeekStart))),
-    enabled: reviewVisible && isSignedIn === true,
+  const days = shoppingDays(currentWeekStart, today);
+  // Set when the sheet opens, so midnight or another week can't change what is being reviewed.
+  const [reviewDays, setReviewDays] = useState({ start: '', end: '', label: '' });
+  const review = useQuery({
+    // One read per opening: the list and the plan can both have changed since the last look.
+    queryKey: [...mealPlanKeys.review(reviewDays.start), reviewAccount, reviewMutationId],
+    queryFn: () => api.previewMealPlanGroceries(reviewDays.start, reviewDays.end),
+    enabled: reviewVisible && isSignedIn === true && reviewDays.start !== '',
+    staleTime: 0, refetchOnMount: 'always',
   });
   useEffect(() => { setReviewVisible(false); setReviewAdding(false); }, [reviewAccount]);
   const reviewData = pendingReview.current?.review?.review ?? review.data;
@@ -498,6 +516,9 @@ function PlannerScreenContent() {
 
   const goToToday = useCallback(() => {
     lightHaptic();
+    // Folding the earlier days moves today up: wait for its new place instead of scrolling to the old one.
+    if (showEarlier) dayPositions.current = {};
+    setShowEarlier(false);
     const today = new Date();
     const target = formatDateForApi(today);
     if (formatDateForApi(getWeekStart(today)) === weekOfStr && dayPositions.current[target] !== undefined) {
@@ -509,7 +530,7 @@ function PlannerScreenContent() {
     }
     setCurrentWeekStart(getWeekStart(today));
     setSelectedDate(today);
-  }, [weekOfStr, headerHeight, weekPlan, isLoading, insets.bottom]);
+  }, [showEarlier, weekOfStr, headerHeight, weekPlan, isLoading, insets.bottom]);
 
   const addRecipeToMeal = useCallback(
     async (recipe: MealPlanRecipe, mealType: MealType, date = selectedDate) => {
@@ -582,27 +603,41 @@ function PlannerScreenContent() {
   );
 
   // Handle adding to grocery
-  const handleAddToGrocery = () => { if (!pendingReview.current) setReviewMutationId(Crypto.randomUUID()); setReviewVisible(true); };
-  const confirmGroceries = async () => {
+  const handleAddToGrocery = () => {
+    if (!pendingReview.current) {
+      const now = new Date();
+      const current = shoppingDays(currentWeekStart, now);
+      // Left open past the end of the week: there is nothing here to shop for any more.
+      if (!current) { goToToday(); return; }
+      setReviewDays({ start: formatDateForApi(current.start), end: formatDateForApi(current.end), label: shoppingDaysLabel(current, now) });
+      setReviewMutationId(Crypto.randomUUID());
+    }
+    setReviewVisible(true);
+  };
+  const confirmGroceries = async (skip: number[]) => {
     if (!reviewData || reviewAdding) return;
     setReviewAdding(true);
     const owner = reviewAccount;
     try {
-      pendingReview.current ??= { startDate: weekOfStr, endDate: formatDateForApi(getWeekEnd(currentWeekStart)), review: {
-        preview_token: reviewData.preview_token, mutation_id: reviewMutationId, list_id: reviewData.list_id, review: reviewData,
+      pendingReview.current ??= { startDate: reviewDays.start, endDate: reviewDays.end, review: {
+        preview_token: reviewData.preview_token, mutation_id: reviewMutationId, list_id: reviewData.list_id, review: reviewData, skip,
       } };
-      const result = await addToGrocery.mutateAsync(pendingReview.current);
+      await addToGrocery.mutateAsync(pendingReview.current);
       if (reviewOwner.current !== owner) return;
       pendingReview.current = null;
       setReviewVisible(false); successHaptic();
-      showToast({ message: plannerGrocerySuccessMessage(result), tone: 'success', actionLabel: 'View list', onAction: () => router.push('/(tabs)/grocery') });
+      showToast({ message: 'Added to your grocery list', tone: 'success', actionLabel: 'View list', onAction: () => router.push('/(tabs)/grocery') });
     } catch (error: any) {
       if (reviewOwner.current !== owner) return;
       if (error?.response?.status === 409) Alert.alert('Review needed', error.response.data?.detail ?? 'Your plan or household changed.', [
         { text: 'Keep previous request', style: 'cancel' },
-        { text: 'Review current list', onPress: () => { pendingReview.current = null; setReviewMutationId(Crypto.randomUUID()); void review.refetch(); } },
+        { text: 'Review current list', onPress: () => { pendingReview.current = null; setReviewMutationId(Crypto.randomUUID()); } },
       ]);
-      else Alert.alert('Couldn’t confirm groceries', 'Retry this addition to reconnect to the same request. Your previous review is kept when you close this screen.');
+      else if (error?.response?.status === 400) {
+        pendingReview.current = null;
+        setReviewMutationId(Crypto.randomUUID());
+        Alert.alert('Couldn’t add groceries', error.response.data?.detail ?? 'Review the groceries and try again.');
+      } else Alert.alert('Couldn’t reach your list', 'Your choices are kept. Try again when you’re connected. Nothing is added twice.');
     }
     finally { if (reviewOwner.current === owner) setReviewAdding(false); }
   };
@@ -624,10 +659,34 @@ function PlannerScreenContent() {
     );
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     if (currentWeekStart.getMonth() === end.getMonth()) {
-      return `${months[currentWeekStart.getMonth()]} ${currentWeekStart.getDate()}-${end.getDate()}`;
+      return `${months[currentWeekStart.getMonth()]} ${currentWeekStart.getDate()} – ${end.getDate()}`;
     }
-    return `${months[currentWeekStart.getMonth()]} ${currentWeekStart.getDate()} - ${months[end.getMonth()]} ${end.getDate()}`;
+    return `${months[currentWeekStart.getMonth()]} ${currentWeekStart.getDate()} – ${months[end.getMonth()]} ${end.getDate()}`;
   }, [currentWeekStart]);
+
+  const earlierDays = isThisWeek ? weekDates.filter(date => formatDateForApi(date) < todayStr) : [];
+  const mealsOn = (date: Date) => {
+    const day = weekPlan?.days.find(value => value.date === formatDateForApi(date));
+    return day ? MEAL_TYPES.reduce((total, { type }) => total + (day[type]?.length ?? 0), 0) : 0;
+  };
+  const earlierMeals = earlierDays.reduce((total, date) => total + mealsOn(date), 0);
+  const shownDays = showEarlier ? weekDates : weekDates.filter(date => !earlierDays.includes(date));
+  const mealsToShopFor = days ? weekDates.filter(date => formatDateForApi(date) >= formatDateForApi(days.start)).reduce((total, date) => total + mealsOn(date), 0) : 0;
+  const daysLabel = days ? shoppingDaysLabel(days, today) : '';
+  // An addition that lost its connection can be finished from any week.
+  const unfinished = pendingReview.current !== null;
+  const showDock = isSignedIn === true && (unfinished || (Boolean(weekPlan) && days !== null));
+  const canShop = unfinished || mealsToShopFor > 0;
+  const dockLabel = unfinished ? `Finish adding, ${reviewDays.label}` : canShop ? `Add groceries, ${daysLabel}` : `No meals to shop for, ${daysLabel}`;
+
+  // The bar's height lifts the Ask button, the cook timer and toasts while Plan is on screen.
+  const dockHeight = useRef(0);
+  const focused = useRef(false);
+  useFocusEffect(useCallback(() => {
+    focused.current = true;
+    reportScreenDock(showDock ? dockHeight.current : 0);
+    return () => { focused.current = false; reportScreenDock(0); };
+  }, [showDock]));
 
   // Auth check
   if (isLoaded && !isSignedIn) {
@@ -768,13 +827,12 @@ function PlannerScreenContent() {
           <Ionicons name="chevron-back" size={24} color={colors.text} />
         </TouchableOpacity>
 
-        <TouchableOpacity onPress={goToToday} accessibilityRole="button" accessibilityLabel="Go to today" style={[styles.weekLabelContainer, fontScale >= 1.3 && { flexDirection: 'column' }]}>
-          <Text style={[styles.weekLabel, { color: colors.text }]}>
-            {weekRangeLabel}
+        <TouchableOpacity onPress={goToToday} accessibilityRole="button"
+          accessibilityLabel={isThisWeek ? `This week, ${weekRangeLabel}. Go to today` : `${weekRangeLabel}. Go to today`} style={styles.weekLabelContainer}>
+          <Text style={[styles.weekLabel, { color: colors.text }]}>{weekRangeLabel}</Text>
+          <Text style={[styles.todayButtonText, { color: isThisWeek ? colors.textSecondary : colors.actionText }]}>
+            {isThisWeek ? 'This week' : 'Back to today'}
           </Text>
-          <RNView style={styles.todayButton}>
-            <Text style={[styles.todayButtonText, { color: colors.actionText }]}>Today</Text>
-          </RNView>
         </TouchableOpacity>
 
         <TouchableOpacity onPress={goToNextWeek} accessibilityRole="button" accessibilityLabel="Next week" style={styles.weekNavButton}>
@@ -816,53 +874,74 @@ function PlannerScreenContent() {
           </RNView>
         ) : !weekPlan && isError ? null : (
           <>
-            {weekDates.map(date => {
-              const day = weekPlan?.days.find(value => value.date === formatDateForApi(date));
-              return <RNView key={formatDateForApi(date)} style={{ marginBottom: 24 }} onLayout={event => { dayPositions.current[formatDateForApi(date)] = event.nativeEvent.layout.y; scrollToRequestedDay(); }}>
-                <Text accessibilityRole="header" style={[styles.dayTitle, { color: colors.text }]}>{formatFullDayLabel(date)}</Text>
-                <RNView style={{ backgroundColor: colors.backgroundElevated, borderRadius: 12, paddingHorizontal: 16 }}>
-                  {MEAL_TYPES.map(mealType => <MealSlot entriesOnly key={mealType.type} mealType={mealType}
-                    entries={day?.[mealType.type] || []} colors={colors}
-                    onAdd={() => handleAddMeal(mealType.type, date)} onRemove={handleRemoveMeal} onViewRecipe={handleViewRecipe}
-                    onEditServings={entry => { setEditingServings(entry); setServingsInput(String(entry.planned_servings ?? entry.servings ?? '')); }}
-                    pendingRecipeTitle={handoffRecipe?.title}
-                    isAdding={addingMealType === mealType.type && formatDateForApi(date) === formatDateForApi(selectedDate)}
-                    isAddDisabled={addMeal.isPending || requestedRecipeIsPending} />)}
+            {earlierDays.length > 0 && <TouchableOpacity onPress={() => { lightHaptic(); setShowEarlier(open => !open); }}
+              accessibilityRole="button" accessibilityState={{ expanded: showEarlier }} style={styles.earlierRow}>
+              <Text style={[styles.earlierText, { color: colors.textSecondary }]}>
+                Earlier this week{earlierMeals > 0 ? ` · ${earlierMeals} ${earlierMeals === 1 ? 'meal' : 'meals'}` : ''}
+              </Text>
+              <Ionicons name={showEarlier ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textSecondary} />
+            </TouchableOpacity>}
+            {shownDays.map(date => {
+              const dateStr = formatDateForApi(date);
+              const day = weekPlan?.days.find(value => value.date === dateStr);
+              const adding = Boolean(addingMealType) && dateStr === formatDateForApi(selectedDate);
+              return <RNView key={dateStr} style={styles.day} onLayout={event => { dayPositions.current[dateStr] = event.nativeEvent.layout.y; scrollToRequestedDay(); }}>
+                <RNView style={styles.dayHeader}>
+                  <Text accessibilityRole="header" accessibilityLabel={dateStr === todayStr ? `Today, ${formatFullDayLabel(date)}` : undefined}
+                    style={[styles.dayTitle, { color: colors.text }]}>
+                    {dateStr === todayStr && <Text style={[styles.dayTitle, { color: colors.actionText }]}>Today  </Text>}{formatFullDayLabel(date)}
+                  </Text>
                   <TouchableOpacity style={styles.addMealButton} accessibilityRole="button" accessibilityLabel={`Add meal for ${formatFullDayLabel(date)}`}
+                    accessibilityState={{ busy: adding, disabled: addMeal.isPending || requestedRecipeIsPending }}
                     disabled={addMeal.isPending || requestedRecipeIsPending} onPress={() => {
                       const actions = MEAL_TYPES.map(meal => ({ text: meal.label, onPress: () => handleAddMeal(meal.type, date) }));
                       if (Platform.OS === 'ios') ActionSheetIOS.showActionSheetWithOptions({ title: 'Meal type', options: [...actions.map(action => action.text), 'Cancel'], cancelButtonIndex: actions.length }, index => actions[index]?.onPress());
                       else setMealTypeDate(date);
-                    }}><Ionicons name="add" size={20} color={colors.actionText} /><Text style={{ color: colors.actionText, fontSize: 17, lineHeight: 22 }}>{addingMealType && formatDateForApi(date) === formatDateForApi(selectedDate) ? 'Adding…' : 'Add'}</Text></TouchableOpacity>
+                    }}>
+                    {adding ? <ActivityIndicator size="small" color={colors.actionText} /> : <Ionicons name="add" size={20} color={colors.actionText} />}
+                    <Text style={[styles.addMealText, { color: colors.actionText }]}>Add</Text>
+                  </TouchableOpacity>
                 </RNView>
+                {mealsOn(date) === 0 ? <Text style={[styles.nothingPlanned, { color: colors.textSecondary }]}>Nothing planned</Text>
+                  : <RNView style={[styles.dayMeals, { backgroundColor: colors.backgroundElevated }]}>
+                    {MEAL_TYPES.map(mealType => <MealSlot entriesOnly key={mealType.type} mealType={mealType}
+                      entries={day?.[mealType.type] || []} colors={colors}
+                      onAdd={() => handleAddMeal(mealType.type, date)} onRemove={handleRemoveMeal} onViewRecipe={handleViewRecipe}
+                      onEditServings={entry => { setEditingServings(entry); setServingsInput(String(entry.planned_servings ?? entry.servings ?? '')); }}
+                      pendingRecipeTitle={handoffRecipe?.title}
+                      isAdding={addingMealType === mealType.type && adding}
+                      isAddDisabled={addMeal.isPending || requestedRecipeIsPending} />)}
+                  </RNView>}
               </RNView>;
             })}
-
-            {/* Add to Grocery Button */}
-            <TouchableOpacity
-              style={[
-                styles.groceryButton,
-                { backgroundColor: colors.tint },
-              ]}
-              onPress={handleAddToGrocery}
-              accessibilityRole="button" accessibilityLabel="Review week groceries"
-              disabled={addToGrocery.isPending}
-              activeOpacity={0.8}
-            >
-              {addToGrocery.isPending ? (
-                <ActivityIndicator size="small" color={colors.onTint} />
-              ) : (
-                <>
-                  <Ionicons name="cart-outline" size={20} color={colors.onTint} />
-                  <Text style={[styles.groceryButtonText, { color: colors.onTint }]}>
-                    Add Week to Grocery List
-                  </Text>
-                </>
-              )}
-            </TouchableOpacity>
           </>
         )}
       </ScrollView>
+
+      {/* Always in reach, however long the week is. */}
+      {showDock && <RNView style={[styles.dock, { backgroundColor: colors.groupedBackground, borderTopColor: colors.hairline }]}
+        testID="plan-dock" onLayout={event => { dockHeight.current = event.nativeEvent.layout.height; if (focused.current) reportScreenDock(dockHeight.current); }}>
+        <TouchableOpacity
+          style={[styles.groceryButton, { backgroundColor: canShop ? colors.tint : colors.surface2 }]}
+          onPress={handleAddToGrocery}
+          accessibilityRole="button"
+          accessibilityLabel={spokenDays(dockLabel)}
+          accessibilityState={{ disabled: addToGrocery.isPending || !canShop, busy: addToGrocery.isPending }}
+          disabled={addToGrocery.isPending || !canShop}
+          activeOpacity={0.8}
+        >
+          {addToGrocery.isPending ? (
+            <ActivityIndicator size="small" color={colors.onTint} />
+          ) : (
+            <>
+              <Ionicons name="cart-outline" size={20} color={canShop ? colors.onTint : colors.textSecondary} />
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} maxFontSizeMultiplier={PINNED_TEXT_SCALE} style={[styles.groceryButtonText, { flexShrink: 1, color: canShop ? colors.onTint : colors.textSecondary }]}>
+                {dockLabel}
+              </Text>
+            </>
+          )}
+        </TouchableOpacity>
+      </RNView>}
 
       <Modal visible={mealTypeDate !== null} onRequestClose={() => setMealTypeDate(null)} animationType="slide" presentationStyle="pageSheet">
         <View style={{ flex: 1, padding: 16, gap: 8 }}>
@@ -884,28 +963,11 @@ function PlannerScreenContent() {
           <Button title="Cancel" variant="secondary" onPress={() => setEditingServings(null)} />
         </View>
       </Modal>
-      <Modal visible={reviewVisible} onRequestClose={() => { if (!reviewAdding) setReviewVisible(false); }} animationType="slide" presentationStyle="pageSheet">
-        <View style={[styles.review, { backgroundColor: colors.background }]}>
-          <Text accessibilityRole="header" style={[styles.reviewTitle, { color: colors.text }]}>Review this week’s groceries</Text>
-          {review.isLoading && <ActivityIndicator accessibilityLabel="Loading grocery review" />}
-          {review.isError && <Button title="Retry grocery review" onPress={() => review.refetch()} />}
-          {reviewData && <>
-            <Text style={[styles.reviewSummary, { color: colors.textSecondary }]}>{reviewData.items_added} ingredient lines · {reviewData.items_missing_amount} missing amounts · {reviewData.items_unscaled} amounts need checking</Text>
-            {/* Totals, then the same lines by recipe, each as one white sheet ruled with hairlines. */}
-            <ScrollView contentContainerStyle={styles.reviewScroll}>
-              <View style={[styles.reviewSheet, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}>
-              {reviewData.totals.map((total, index) => <Text key={`total:${index}`} accessibilityLabel={spokenQuantity([formatGroceryReviewAmount(total.quantity, total.unit, total.name), total.missing ? `${total.missing} missing amounts` : '', total.uncombined ? 'source amounts kept separate' : ''].filter(Boolean).join(' '))} style={[styles.reviewRow, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.hairline }]}>{formatGroceryReviewAmount(total.quantity, total.unit, total.name)}{total.missing ? ` · ${total.missing} missing amounts` : ''}{total.uncombined ? ' · source amounts kept separate' : ''}</Text>)}
-              </View>
-              <Text accessibilityRole="header" style={[styles.reviewSection, { color: colors.textSecondary }]}>By recipe</Text>
-              <View style={[styles.reviewSheet, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}>
-              {reviewData.items.map((item, index) => <Text key={index} accessibilityLabel={spokenQuantity([formatGroceryReviewAmount(item.quantity, item.unit, item.name), item.recipe_title].filter(Boolean).join(' '))} style={[styles.reviewRow, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.hairline }]}>{formatGroceryReviewAmount(item.quantity, item.unit, item.name)} · {item.recipe_title}</Text>)}
-              </View>
-            </ScrollView>
-            <Button title={reviewAdding ? 'Adding…' : 'Add reviewed groceries'} disabled={reviewAdding || (!pendingReview.current && (review.isFetching || review.isError)) || !reviewData.items_added} onPress={confirmGroceries} />
-          </>}
-          <Button title="Close review" variant="secondary" disabled={reviewAdding} onPress={() => setReviewVisible(false)} />
-        </View>
-      </Modal>
+      <PlanGroceryReview visible={reviewVisible} days={reviewDays.label} review={reviewData}
+        pendingSkip={pendingReview.current?.review?.skip ?? null}
+        isError={review.isError && !pendingReview.current} canConfirm={Boolean(pendingReview.current) || !(review.isFetching || review.isError)}
+        isAdding={reviewAdding} onRetry={() => { void review.refetch(); }}
+        onConfirm={skip => { void confirmGroceries(skip); }} onClose={() => setReviewVisible(false)} />
       {/* Recipe Picker Modal */}
       <RecipePickerModal
         visible={pickerVisible}
@@ -1071,8 +1133,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.sm,
+    minHeight: 44,
   },
   weekLabel: {
     flexShrink: 1,
@@ -1081,14 +1142,9 @@ const styles = StyleSheet.create({
     fontSize: fontSize.lg,
     fontWeight: fontWeight.semibold,
   },
-  todayButton: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs / 2,
-    borderRadius: radius.sm,
-  },
   todayButtonText: {
-    lineHeight: 16,
-    fontSize: fontSize.xs,
+    fontSize: 15,
+    lineHeight: 20,
     fontWeight: fontWeight.medium,
   },
   dayStrip: {
@@ -1131,10 +1187,17 @@ const styles = StyleSheet.create({
     paddingTop: layout.underHeader,
     paddingBottom: spacing.xl,
   },
+  earlierRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, minHeight: 44, marginBottom: spacing.sm },
+  earlierText: { flexShrink: 1, fontSize: 15, lineHeight: 20 },
+  day: { marginBottom: spacing.lg },
+  dayHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.sm },
+  dayMeals: { borderRadius: 12, paddingHorizontal: 16 },
+  nothingPlanned: { fontSize: 15, lineHeight: 20 },
   dayTitle: {
+    flexShrink: 1,
     fontSize: fontSize.xl,
     fontWeight: fontWeight.bold,
-    marginBottom: 8, fontFamily: fontFamily.display, lineHeight: 25,
+    fontFamily: fontFamily.display, lineHeight: 25,
   },
   loadingContainer: {
     flex: 1,
@@ -1177,7 +1240,8 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   addMealText: {
-    fontSize: fontSize.sm,
+    fontSize: 17,
+    lineHeight: 22,
     fontWeight: fontWeight.medium,
   },
   mealEntries: {
@@ -1185,8 +1249,8 @@ const styles = StyleSheet.create({
   },
   mealCard: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingVertical: 12,
+    alignItems: 'center',
+    paddingVertical: 4,
     borderRadius: radius.md,
     borderWidth: 0,
   },
@@ -1203,6 +1267,9 @@ const styles = StyleSheet.create({
   mealCardTitle: {
     fontSize: 16, lineHeight: 21, fontFamily: fontFamily.semibold,
   },
+  mealCardRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  mealCardLabel: { fontSize: 15, lineHeight: 20 },
+  mealServings: { minHeight: 44, minWidth: 44, justifyContent: 'center', flexShrink: 0 },
   mealCardNotes: {
     fontSize: 15,
     lineHeight: 21,
@@ -1233,13 +1300,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.sm,
     fontWeight: fontWeight.semibold,
   },
-  review: { flex: 1, paddingHorizontal: layout.margin, paddingTop: spacing.lg, paddingBottom: spacing.lg, gap: spacing.sm },
-  reviewTitle: { fontSize: 22, lineHeight: 28, fontWeight: fontWeight.bold },
-  reviewSummary: { fontSize: 15, lineHeight: 20, marginBottom: spacing.sm },
-  reviewScroll: { paddingBottom: spacing.md },
-  reviewSheet: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
-  reviewRow: { fontSize: 17, lineHeight: 22, paddingHorizontal: spacing.md, paddingVertical: 12 },
-  reviewSection: { fontSize: 15, lineHeight: 20, fontWeight: fontWeight.semibold, marginTop: spacing.lg, marginBottom: spacing.sm, marginLeft: 4 },
+  dock: { paddingHorizontal: layout.margin, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth },
   groceryButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1247,7 +1308,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     borderRadius: radius.md,
     minHeight: 50,
-    marginTop: spacing.lg,
+    paddingHorizontal: spacing.md,
     gap: spacing.sm,
   },
   groceryButtonText: {
