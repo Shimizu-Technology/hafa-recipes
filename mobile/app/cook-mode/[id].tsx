@@ -254,7 +254,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const appState = useRef<AppStateStatus>(AppState.currentState);
   
   // Timers live above this screen, so they survive leaving cook mode and closing the app.
-  const { timers, setTimer, removeTimer } = useTimerContext();
+  const { timers, isInCookMode, setTimer, removeTimer } = useTimerContext();
   const activeTimers = useMemo(() => timersForRecipe(timers, id), [timers, id]);
 
   // Get all steps from recipe - memoized to prevent recreating on every render
@@ -404,14 +404,15 @@ function CookModeScreenContent({ generation }: { generation: string }) {
     const previous = previousTimersRef.current;
     previousTimersRef.current = timers;
     const completed = findNewlyCompletedTimers(previous, timers).map((key) => timers.get(key)!);
-    if (completed.length === 0) return;
+    // With another screen on top (a shared link opening Import), CookTimerDoneNotice speaks instead.
+    if (completed.length === 0 || !isInCookMode) return;
     if (!shouldAlertInApp(completed, awayWindowRef.current, (stepIndex, timer) => (timer.recipeId === id
       ? hasScheduledNotification(stepIndex)
       : hasScheduledAlert(cookTimerScope(generation, timer.recipeId), stepIndex)))) return;
     heavyHaptic();
     Vibration.vibrate([0, 500, 200, 500, 200, 500]);
     replayAudio(soundRef.current).catch(() => {});
-  }, [timers, id, generation, hasScheduledNotification]);
+  }, [timers, isInCookMode, id, generation, hasScheduledNotification]);
 
   // Step changes swap content immediately (so rapid taps never queue up),
   // then settle in with a short offset + fade. Reduce Motion drops the offset.
@@ -1042,7 +1043,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
                 accessibilityRole="button"
                 accessibilityState={{ disabled: !customHours && !customMinutes && !customSeconds }}
               >
-                <Ionicons name="play" size={18} color={cook.text} />
+                <Ionicons name="play" size={18} color={cook.onTint} />
                 <Text style={styles.startCustomButtonText}>Start Timer</Text>
               </TouchableOpacity>
 
@@ -1141,7 +1142,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
                 accessibilityRole="button"
                 accessibilityState={{ disabled: !customHours && !customMinutes && !customSeconds }}
               >
-                <Ionicons name="play" size={18} color={cook.text} />
+                <Ionicons name="play" size={18} color={cook.onTint} />
                 <Text style={styles.startCustomButtonText}>Start Timer</Text>
               </TouchableOpacity>
 

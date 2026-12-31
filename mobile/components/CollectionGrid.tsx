@@ -1,7 +1,8 @@
+import { useContext } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@/components/Icon';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
-import { Text, useColors } from '@/components/Themed';
+import { Text, TextScaleContext, useColors } from '@/components/Themed';
 import { fontFamily, layout } from '@/constants/Colors';
 import type { Collection } from '@/types/recipe';
 
@@ -11,7 +12,10 @@ const SIDE = layout.margin;
 function useTileWidth() {
   const { width, fontScale } = useWindowDimensions();
   const content = Math.min(width, 720) - SIDE * 2;
-  return fontScale >= 1.3 ? content : (content - GAP) / 2;
+  // One column once the phone's text size, or it and the app's together, is too big for half the width.
+  const appScale = useContext(TextScaleContext);
+  const large = fontScale >= 1.3 || fontScale * appScale >= 1.35;
+  return large ? content : (content - GAP) / 2;
 }
 
 const recipeCount = (count: number) => `${count} ${count === 1 ? 'recipe' : 'recipes'}`;

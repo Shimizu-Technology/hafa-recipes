@@ -11,7 +11,8 @@ import { useTimerContext } from '@/contexts/TimerContext';
 import { cookTimerScope, hasScheduledAlert } from '@/hooks/useBackgroundTimer';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { findNewlyCompletedTimers } from '@/lib/cookModeTimers';
-import { showToast } from '@/lib/toast';
+import { recipeScope } from '@/lib/recipeQueryScope';
+import { hideToast, showToast } from '@/lib/toast';
 import { heavyHaptic } from '@/utils/haptics';
 
 /** Long enough to be seen from across the kitchen. */
@@ -22,6 +23,12 @@ export function CookTimerDoneNotice() {
   const generation = useRecipeOwnerGeneration();
   const router = useRouter();
   const previous = useRef(timers);
+  const shown = useRef<number | null>(null);
+  // The notice names a recipe, so it leaves with its account. Cook mode shows the timer itself.
+  useEffect(() => () => {
+    if (shown.current !== null) hideToast(shown.current);
+    shown.current = null;
+  }, [generation, isInCookMode]);
   useEffect(() => {
     const before = previous.current;
     previous.current = timers;
@@ -32,9 +39,10 @@ export function CookTimerDoneNotice() {
     heavyHaptic();
     Vibration.vibrate([0, 500, 200, 500, 200, 500]);
     const [timer] = done;
-    showToast({
+    shown.current = showToast({
       message: done.length > 1 ? `${done.length} timers done` : `Timer done: step ${timer.stepIndex + 1}, ${timer.recipeTitle}`,
-      actionLabel: 'Open', onAction: () => openCookTimer(router, timer), duration: NOTICE_MS,
+      actionLabel: 'Open', duration: NOTICE_MS,
+      onAction: () => { if (generation === recipeScope()) openCookTimer(router, timer); },
     });
   }, [timers, isInCookMode, generation, router]);
   return null;

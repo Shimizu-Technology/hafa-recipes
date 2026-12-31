@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   storage: new Map<string, string>(),
   appStateListeners: [] as ((state: string) => void)[],
   vibrate: vi.fn(),
+  pathname: '/cook-mode/recipe-1',
   impact: vi.fn(async (_style: string) => undefined),
   notification: vi.fn(async () => undefined),
   play: vi.fn(),
@@ -117,7 +118,7 @@ vi.mock('expo-router', () => {
     Stack,
     useLocalSearchParams: () => mocks.params,
     useRouter: () => ({ back: mocks.back, replace: mocks.replace }),
-    usePathname: () => '/cook-mode/recipe-1',
+    usePathname: () => mocks.pathname,
   };
 });
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
@@ -520,6 +521,18 @@ describe('CookModeScreen', () => {
       expect(completionHaptics()).toBe(1);
       expect(mocks.vibrate).toHaveBeenCalledOnce();
       expect(mocks.play).toHaveBeenCalledOnce();
+    });
+
+    it('leaves the alert to the app-wide notice while another screen is on top', async () => {
+      const renderer = await renderOnTimedStep();
+      try {
+        mocks.pathname = '/';
+        await advance(60_000);
+        await flush();
+        expect(textOf(renderer.root)).toContain('Timer Done!');
+        expect(mocks.vibrate).not.toHaveBeenCalled();
+        expect(mocks.play).not.toHaveBeenCalled();
+      } finally { mocks.pathname = '/cook-mode/recipe-1'; }
     });
 
     it('does not double-alert a timer that finished in the background with a scheduled notification', async () => {
