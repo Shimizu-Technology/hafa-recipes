@@ -339,6 +339,15 @@ describe('CookModeScreen', () => {
     await act(async () => r.unmount());
   });
 
+  it('says when the timer is paused, not only with an icon', async () => {
+    const r = await renderOnTimedStep();
+    const readout = () => r.root.findByProps({ accessibilityRole: 'timer' }).props.accessibilityLabel;
+    expect(readout()).toBe('Timer, 1:00 left');
+    await act(async () => buttonByLabel(r, 'Pause timer').props.onPress());
+    expect(readout()).toBe('Timer, 1:00 left, paused');
+    await act(async () => r.unmount());
+  });
+
   it('lists what the step uses, scaled, and says when an amount covers more than this step', async () => {
     mocks.params = { id: 'recipe-1', scaleFactor: '2', servings: '8' };
     mocks.recipeQuery.data = { ...RECIPE, extracted: { ...RECIPE.extracted, components: [{

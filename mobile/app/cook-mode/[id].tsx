@@ -762,7 +762,8 @@ function CookModeScreenContent({ generation }: { generation: string }) {
             {currentTimer ? (
               <RNView style={styles.timerCard}>
                 {/* Timer Display */}
-                <RNView style={styles.timerDisplay}>
+                <RNView style={styles.timerDisplay} accessible accessibilityRole="timer"
+                  accessibilityLabel={currentTimer.remaining === 0 ? 'Timer done' : `Timer, ${formatTime(currentTimer.remaining)} left${currentTimer.isPaused ? ', paused' : ''}`}>
                   <Ionicons 
                     name={currentTimer.remaining === 0 ? "checkmark-circle" : (currentTimer.isPaused ? "pause-circle" : "time")} 
                     size={28} 
