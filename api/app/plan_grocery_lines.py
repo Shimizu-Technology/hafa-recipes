@@ -128,9 +128,15 @@ def _plural(name):
     word = re.search(r"\w+$", head)
     if not word or _plain(word.group()) not in BY_THE_PIECE:
         return name
+    if re.search(
+        r"\b(black|white|cayenne|ground|cracked|lemon|szechuan|sichuan) pepper$", _plain(head)
+    ):
+        return name  # The spice.
     ending = (
         "es" if _plain(word.group()) in ("mango", "peach", "potato", "radish", "tomato") else "s"
     )
+    if word.group().isupper():
+        ending = ending.upper()
     return f"{head}{ending}{name[len(head) :]}"
 
 
@@ -198,9 +204,8 @@ def shopping_lines(items):
     for line in lines.values():
         if (
             len(line["items"]) > 1
-            and not line["unit"]
-            and line["quantity"]
-            and parse_plan_quantity(line["quantity"]) > 1
+            and not _unit_key(line["unit"])
+            and (line["apart"] or parse_plan_quantity(line["quantity"] or "0") > 1)
         ):
             line["name"] = _plural(line["name"])
         for source in line["sources"]:
