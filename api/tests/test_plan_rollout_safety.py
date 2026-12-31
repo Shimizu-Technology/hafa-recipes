@@ -22,7 +22,7 @@ from app.models.grocery import GroceryCheckoff, GroceryItem, GroceryList, Grocer
 from app.models.identity import AppUser
 from app.models.meal_plan import MealPlanEntry
 from app.models.recipe import Recipe
-from app.routers import admin, grocery
+from app.routers import admin, grocery, pantry
 from app.routers import meal_plans as plans
 from tests.database_safety import require_disposable_test_database
 
@@ -213,6 +213,172 @@ async def test_review_names_only_what_waits_on_this_households_list(isolated_pla
         await db.commit()
         on_list = (await review_request(db, user())).review["on_list"]
         assert on_list == [{"line": 0, "same_recipes": True}]
+
+
+@pytest.mark.asyncio
+async def test_each_app_version_adds_what_its_own_review_shows(isolated_plan_db):
+    """3.2.2 reviews every ingredient on its own. Later apps review joined lines, and always send `skip`."""
+    _, sessions = isolated_plan_db
+    rice, list_id, _ = await seed(sessions)
+    async with sessions() as db:
+        soup = Recipe(
+            user_id="cook",
+            source_url="manual:soup",
+            source_type="manual",
+            is_public=True,
+            extracted={
+                "servings": 4,
+                "components": [{"ingredients": [{"name": "rice", "quantity": "1/2", "unit": "cup"}]}],
+            },
+        )
+        db.add(soup)
+        # Doubled rows from before, one already ticked.
+        old = dict(name="Eggs", quantity="2", list_id=list_id, user_id="cook", recipe_id=rice)
+        db.add_all([GroceryItem(**old, checked=True), GroceryItem(**old, checked=False)])
+        await db.commit()
+        # A day's meals are read by id.
+        for n, (recipe, title) in enumerate(((rice, "Rice"), (rice, "Rice"), (soup.id, "Soup"))):
+            meal = dict(date=DAY, meal_type="dinner", recipe_id=recipe, recipe_title=title)
+            db.add(MealPlanEntry(id=UUID(int=n + 1), user_id="cook", **meal))
+        await db.commit()
+        soup = soup.id
+    app = FastAPI()
+    for router in (grocery.router, plans.router, pantry.router):
+        app.include_router(router)
+
+    async def database():
+        async with sessions() as db:
+            yield db
+
+    app.dependency_overrides.update({get_db: database, get_current_user: user})
+    days = {"start_date": str(DAY), "end_date": str(DAY)}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+
+        async def call(method, path, body=None):
+            response = await client.request(method, f"/api/{path}", json=body)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        async def listed(name):
+            rows = [row for row in await call("GET", "grocery/") if row["name"].casefold() == name]
+            keys = ("recipe_title", "quantity", "unit", "notes", "checked")
+            return rows, sorted(tuple(row[key] for key in keys) for row in rows)
+
+        async def add(**extra):
+            review = await call("POST", "meal-plans/to-grocery/preview", days)
+            # The fields `confirmGroceries` sends in 3.2.2, and the review as it arrived.
+            body = {
+                "preview_token": review["preview_token"],
+                "mutation_id": str(uuid4()),
+                "list_id": review["list_id"],
+                "review": review,
+                **days,
+                **extra,
+            }
+            result = await call("POST", "meal-plans/to-grocery", body)
+            replay = await call("POST", "meal-plans/to-grocery", body)
+            assert replay == {**result, "replayed": True}
+            # The same addition can't come back as the other kind of review.
+            other = {k: v for k, v in body.items() if k != "skip"} if extra else {**body, "skip": []}
+            conflict = await client.post("/api/meal-plans/to-grocery", json=other)
+            assert conflict.status_code == 409
+            return review, result
+
+        review, result = await add()
+        assert result == {key: value for key, value in review.items() if key != "on_list"}
+        assert (result["items_added"], result["items_missing_amount"]) == (3, 0)
+        assert result["message"] == "Added 3 ingredients to grocery list"
+        rows, seen = await listed("rice")
+        assert seen == [
+            ("Rice", "2", "cup", None, False),
+            ("Rice", "2", "cup", None, False),
+            ("Soup", "1/2", "cup", None, False),
+        ]
+        assert sorted(row["recipe_id"] for row in rows) == sorted([str(rice), str(rice), str(soup)])
+        # A later app sees that all of it is there, whichever app added it.
+        again = await call("POST", "meal-plans/to-grocery/preview", days)
+        assert again["on_list"] == [{"line": 0, "same_recipes": True}]
+        for row in rows:
+            await call("DELETE", f"grocery/{row['id']}")
+
+        _, result = await add(skip=[])
+        assert (result["items_added"], result["message"]) == (1, "Added 1 ingredient to grocery list")
+        (row,), seen = await listed("rice")
+        title, note = "For more than one recipe", "4 cup for Rice · 1/2 cup for Soup"
+        assert seen == [(title, "4 1/2", "cup", note, False)] and row["recipe_id"] is None
+
+        # Every version ticks, clears and moves the shared row the same way.
+        for checked in (True, False, True):
+            snapshot = await call(
+                "POST",
+                "grocery/sync",
+                {
+                    "mutation_id": str(uuid4()),
+                    "operation": "set_checked",
+                    "list_id": str(list_id),
+                    "item_id": row["id"],
+                    "checked": checked,
+                },
+            )
+            assert [i["checked"] for i in snapshot["snapshot"]["items"] if i["id"] == row["id"]] == [
+                checked
+            ]
+        space = await call("GET", "pantry/snapshot?scope=active")
+        moved = await call(
+            "POST",
+            "pantry/from-groceries",
+            {
+                "mutation_id": str(uuid4()),
+                "space_id": space["space_id"],
+                "list_id": str(list_id),
+                "items": [{"grocery_item_id": row["id"], "quantity": "4.5", "unit": "cup"}],
+            },
+        )
+        assert [item["name"] for item in moved["snapshot"]["items"]] == ["Rice"]
+        # The doubled rows from before kept their ticks; clearing takes that one and the shared row.
+        assert [entry[-1] for entry in (await listed("eggs"))[1]] == [False, True]
+        assert (await call("DELETE", "grocery/clear/checked"))["count"] == 2
+        assert (await listed("rice"))[0] == [] and len((await listed("eggs"))[0]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("owner", "public", "ticked", "joins"),
+    [
+        ("cook", False, False, True),
+        ("housemate", True, False, True),
+        # A household list can hold someone else's private recipe, which this person can't open.
+        ("housemate", False, False, False),
+        # Nothing joins a group that's already in the cart.
+        ("cook", False, True, False),
+    ],
+)
+async def test_a_copy_joins_only_a_group_this_person_can_open_and_still_has_to_buy(
+    isolated_plan_db, owner, public, ticked, joins
+):
+    _, sessions = isolated_plan_db
+    recipe, list_id, _ = await seed(sessions)
+    async with sessions() as db:
+        listed = Recipe(
+            user_id=owner,
+            source_url="manual:copy",
+            source_type="manual",
+            is_public=public,
+            extracted={"title": "Rice", "servings": 4},
+        )
+        db.add(listed)
+        await db.flush()
+        eggs = dict(name="Eggs", recipe_id=listed.id, recipe_title="Rice", user_id=owner)
+        db.add(GroceryItem(**eggs, list_id=list_id, checked=ticked))
+        await db.commit()
+        await add_entry(db, recipe)
+        request = await review_request(db, user())
+        request.skip = []
+        await plans.add_plan_to_grocery(request, db, user())
+        added = (await db.scalars(select(GroceryItem).where(GroceryItem.name == "Rice"))).one()
+        assert added.recipe_id == (listed.id if joins else recipe)
 
 
 async def add_entry(db, recipe, actor="cook"):

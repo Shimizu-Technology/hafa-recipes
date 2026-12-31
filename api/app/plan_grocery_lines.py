@@ -7,6 +7,7 @@ are the same onions; "crushed tomatoes" and "tomatoes, diced", or cups and pound
 import re
 import unicodedata
 from collections import Counter
+from fractions import Fraction
 
 from app.plan_quantities import format_plan_quantity, parse_plan_quantity
 
@@ -213,22 +214,223 @@ def shopping_lines(items):
     return list(lines.values())
 
 
+# The list groups its rows by recipe, so a row that several recipes need gets a group of its own.
+SHARED_TITLE = "For more than one recipe"
+NO_AMOUNT = "some"
+MISSING_NOTE = "plus some with no amount given"
+NOTES_LIMIT = 255  # grocery_items.notes
+# One recipe's part of a shared row: "1 1/2 cup for Rice", "some for Stew". Only its first line of notes holds these.
+SHARE = rf"({NO_AMOUNT}|\d[\d ./]*)(?: ({{unit}}))? for (.+)"
+ROUNDING = Fraction(1, 200)  # A share is written to two decimals at most.
+
+
+def _total(amounts):
+    """The sum of the amounts that can be added, and the rest as written."""
+    total, apart = None, []
+    for amount in amounts:
+        try:
+            total = (total or 0) + parse_plan_quantity(amount)
+        except (ValueError, ZeroDivisionError):
+            apart.append(str(amount).strip())
+    return total, apart
+
+
+def _readable(amount):
+    """Scaled servings can leave 35/24 of a cup, which is 1.46 to a shopper."""
+    if amount.denominator <= 16 or amount < ROUNDING:
+        return format_plan_quantity(amount)
+    return f"{float(amount):.2f}".rstrip("0").rstrip(".")
+
+
+def _title(title):
+    """A recipe's name as a share writes it, on one line and without the mark between shares."""
+    return " ".join(str(title or "").replace("·", "-").split()) or "a recipe"
+
+
+def recipe_name(title):
+    """What makes two copies one recipe to a shopper: a saved recipe and the one it came from have the same name.
+
+    Nothing for a recipe without a name, which is only ever itself.
+    """
+    return _title(title).casefold() if str(title or "").strip() else ""
+
+
+def _recipes(line, items, waiting=()):
+    """The recipes a line is for: (ids, names, amounts). One recipe can have two copies or two names.
+
+    Rows waiting on the list link copies too: a row added before a recipe was renamed has its id and another's
+    name, and it must be counted once.
+    """
+    recipes = []
+    asked = [
+        (item["recipe_id"], item["recipe_title"], [item["quantity"]])
+        for item in (items[i] for i in line["items"])
+    ]
+    for recipe_id, title, amounts in [*asked, *((row.recipe_id, row.recipe_title, []) for row in waiting)]:
+        found = ({str(recipe_id)}, {recipe_name(title)} - {""}, amounts)
+        apart = []
+        for recipe in recipes:
+            if recipe[0] & found[0] or recipe[1] & found[1]:
+                found = (recipe[0] | found[0], recipe[1] | found[1], recipe[2] + found[2])
+            else:
+                apart.append(recipe)
+        recipes = [*apart, found]
+    return recipes
+
+
+def _shares(line, items):
+    """What each recipe needs of a line, as "1 1/2 lb for Kelaguen"."""
+    needed = {}
+    for item in (items[i] for i in line["items"]):
+        title = _title(item["recipe_title"])
+        needed.setdefault(title.casefold(), (title, []))[1].append(item["quantity"])
+    shares = []
+    for title, amounts in needed.values():
+        total, apart = _total(amount for amount in amounts if amount is not None)
+        words = " + ".join(([_readable(total)] if total is not None else []) + apart)
+        unit = f" {line['unit']}" if words and line["unit"] else ""
+        # Whose amount is missing is said with it, so two plans that need different things never read the same.
+        some = f" + {NO_AMOUNT}" if words and None in amounts else ""
+        shares.append(f"{words or NO_AMOUNT}{unit}{some} for {title}")
+    return shares
+
+
+def _notes(amounts, cooking):
+    """The amounts first, on a line of their own, so nothing a recipe says can be taken for one."""
+    lines = (" · ".join(amounts), " · ".join(dict.fromkeys(note for note in cooking if note)))
+    notes = "\n".join(line for line in lines if line)
+    return (notes if len(notes) <= NOTES_LIMIT else f"{notes[: NOTES_LIMIT - 1]}…") or None
+
+
+def list_rows(items):
+    """One list row for each line the review shows, so "Add 22 items" adds 22 and one tick is the whole amount.
+
+    A line with a single ingredient is saved as the recipe wrote it.
+    """
+    rows = []
+    for line in shopping_lines([{**item, "meal": 0} for item in items]):
+        joined = [items[i] for i in line["items"]]
+        row = {
+            key: joined[0].get(key)
+            for key in ("name", "quantity", "unit", "notes", "recipe_id", "recipe_title")
+        }
+        if len(joined) > 1:
+            shared = len(_recipes(line, items)) > 1
+            # A sum stays a plain number, so it can still be edited, converted and moved to the pantry.
+            amounts = ([line["quantity"]] if line["quantity"] else []) + line["apart"]
+            unit = f" {line['unit']}" if line["unit"] else ""
+            rest = [f"plus {amount}{unit}" for amount in amounts[1:]]
+            missing = [MISSING_NOTE] if amounts and line["missing"] else []
+            cooking = [" ".join(str(item.get("notes") or "").split()) for item in joined]
+            if shared:
+                notes = _notes(_shares(line, items), cooking)
+            else:
+                notes = _notes(rest + missing, cooking)
+            row.update(name=line["name"], quantity=amounts[0] if amounts else None, notes=notes)
+            if shared:
+                row.update(recipe_id=None, recipe_title=SHARED_TITLE)
+        rows.append({**row, "unscaled": any(item["unscaled"] for item in joined)})
+    return rows
+
+
+def _read_shares(item):
+    """Each recipe's part of a shared row, or nothing unless every part is certain and the row still asks for them all."""
+    found = {}
+    total = None
+    line = str(item.notes or "").split("\n")[0]
+    if line.endswith("…"):  # Cut off, so some shares are missing.
+        return {}
+    for part in line.split(" · "):
+        # The row's own unit first ("1 14 oz can"), then the same one spelled another way.
+        match = re.fullmatch(SHARE.format(unit=re.escape(item.unit or "")), part) or re.fullmatch(
+            SHARE.format(unit=".+?"), part
+        )
+        if not match:
+            return {}
+        amount = None if match[1] == NO_AMOUNT else match[1].strip()
+        if _unit_key(match[2]) != (_unit_key(item.unit) if amount else ""):
+            return {}
+        if amount is not None:
+            try:
+                total = (total or 0) + parse_plan_quantity(amount)
+            except (ValueError, ZeroDivisionError):
+                return {}
+        found.setdefault(recipe_name(match[3]), []).append(amount)
+    if total is not None:
+        have, _ = _total([item.quantity] if item.quantity else [])
+        # Someone lowered the amount: what's left can't be shared out again.
+        rounded = sum("." in amount for amounts in found.values() for amount in amounts if amount)
+        if have is None or have + ROUNDING * rounded < total:
+            return {}
+    return found
+
+
+def _covered(needed, own, shared):
+    """Whether the amounts waiting are enough. A second batch or more servings isn't taken for the first one."""
+    if not own and not shared:
+        return False
+    total, apart = _total(amount for amount in needed if amount is not None)
+    have, have_apart = _total(amount for amount in own + shared if amount is not None)
+    # Only a share written as a decimal was rounded.
+    slack = ROUNDING if any("." in amount for amount in shared if amount) else 0
+    enough = total is None or (have is not None and total <= have + slack)
+    # "Some" on the list is some for the recipe, however often it's cooked. A stated amount doesn't include it.
+    unstated = None not in needed or None in own + shared
+    return enough and unstated and Counter(apart) <= Counter(have_apart)
+
+
 def lines_on_list(lines, items, grocery_items):
-    """Lines already waiting on the list, and whether everything in them was put there by these same recipes."""
-    waiting = {}
+    """Lines already waiting on the list, and whether everything in them was put there by these same recipes.
+
+    When that isn't certain the line is offered again: buying twice is better than leaving something out.
+    """
+    names = {shopping_key(item.name) for item in grocery_items}
+    own, shared, waiting = {}, {}, set()
     for item in grocery_items:
-        waiting.setdefault(shopping_key(item.name), Counter())[
-            str(item.recipe_id), item.quantity, item.unit
-        ] += 1
+        key = (shopping_key(item.name), _unit_key(item.unit))
+        waiting.add((*key, item.quantity, item.notes, item.recipe_title))
+        if item.recipe_id:
+            own.setdefault(key, []).append(item)
+        elif item.recipe_title == SHARED_TITLE:
+            for title, amounts in _read_shares(item).items():
+                shared.setdefault((*key, title), []).extend(amounts)
     found = []
-    for position, line in enumerate(lines):
-        key = shopping_key(line["name"])
-        on_list = waiting.get(key)
-        if key and on_list:
-            # Counted by amount, so a second batch or more servings isn't taken for the first one.
-            needed = Counter(
-                (items[i]["recipe_id"], items[i]["quantity"], items[i]["unit"])
-                for i in line["items"]
+    for position, (line, row) in enumerate(zip(lines, list_rows(items))):
+        name = shopping_key(line["name"])
+        if not name or name not in names:
+            continue
+        key = (name, _unit_key(line["unit"]))
+        # The very row this line would add, as long as every recipe has a name and all the amounts are written on it.
+        same = (
+            len(line["items"]) > 1
+            and all(recipe_name(items[i]["recipe_title"]) for i in line["items"])
+            and not str(row["notes"] or "").split("\n")[0].endswith("…")
+            and (
+                *key,
+                row["quantity"],
+                row["notes"],
+                row["recipe_title"],
             )
-            found.append({"line": position, "same_recipes": needed <= on_list})
+            in waiting
+        )
+        found.append(
+            {
+                "line": position,
+                "same_recipes": same
+                or all(
+                    _covered(
+                        amounts,
+                        [
+                            item.quantity
+                            for item in own.get(key, [])
+                            if str(item.recipe_id) in ids
+                            or recipe_name(item.recipe_title) in titles
+                        ],
+                        [amount for title in titles for amount in shared.get((*key, title), [])],
+                    )
+                    for ids, titles, amounts in _recipes(line, items, own.get(key, []))
+                    if amounts
+                ),
+            }
+        )
     return found

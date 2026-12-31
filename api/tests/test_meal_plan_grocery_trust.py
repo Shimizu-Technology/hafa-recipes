@@ -7,7 +7,13 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.models.grocery import GroceryItem
-from app.plan_grocery_lines import shopping_key, shopping_lines
+from app.plan_grocery_lines import (
+    SHARED_TITLE,
+    lines_on_list,
+    list_rows,
+    shopping_key,
+    shopping_lines,
+)
 from app.routers import meal_plans
 
 
@@ -44,6 +50,10 @@ class _Session:
 
     async def execute(self, statement):
         if statement.column_descriptions[0]["entity"] is GroceryItem:
+            if len(statement.column_descriptions) == 2:  # The groups already on the list.
+                return _Result(
+                    [(item.recipe_title, item.recipe_id) for item in self.listed if item.recipe_id]
+                )
             return _Result(self.listed)
         return _Result(self.entries)
 
@@ -336,15 +346,15 @@ async def test_unticked_lines_stay_off_the_list_and_replay_the_same(monkeypatch)
     _confirm(request, preview, skip=[3, 6])
     first = await meal_plans.add_plan_to_grocery(request, session, user)
     added = [row.name for row in session.added if isinstance(row, GroceryItem)]
-    assert added == [i["name"] for n, i in enumerate(preview["items"]) if n not in (3, 6)]
-    assert (first["items_added"], first["items_missing_amount"]) == (5, 0)
-    assert first["message"] == "Added 5 ingredients to grocery list"
+    assert added == ["boneless chicken thighs", "Onions", "green onions, sliced", "onion"]
+    assert (first["items_added"], first["items_missing_amount"]) == (4, 0)
+    assert first["message"] == "Added 4 ingredients to grocery list"
 
     replay = await meal_plans.add_plan_to_grocery(request, session, user)
     assert replay == {**first, "replayed": True}
     request.skip = [6, 3, 3]  # The same choice, written another way.
     assert (await meal_plans.add_plan_to_grocery(request, session, user)) == replay
-    assert len([row for row in session.added if isinstance(row, GroceryItem)]) == 5
+    assert len([row for row in session.added if isinstance(row, GroceryItem)]) == 4
 
     for other in ([3], []):  # The same request can't come back meaning something else.
         request.skip = other
@@ -366,10 +376,11 @@ async def test_an_addition_needs_something_left_and_real_positions(monkeypatch, 
 
 
 @pytest.mark.asyncio
-async def test_unticking_needs_a_reviewed_addition(monkeypatch):
+@pytest.mark.parametrize("skip", [[0], []])
+async def test_unticking_needs_a_reviewed_addition(monkeypatch, skip):
     session, user, _ = _planned(monkeypatch, [(RECIPE_A, "Kelaguen", KELAGUEN)])
     request = meal_plans.AddToGroceryRequest(
-        start_date=date(2027, 1, 1), end_date=date(2027, 1, 3), skip=[0]
+        start_date=date(2027, 1, 1), end_date=date(2027, 1, 3), skip=skip
     )
     with pytest.raises(meal_plans.HTTPException) as error:
         await meal_plans.add_plan_to_grocery(request, session, user)
@@ -396,8 +407,15 @@ async def test_review_says_what_is_already_on_the_list(monkeypatch):
     assert (await meal_plans.add_plan_to_grocery(request, session, user))["items_added"] == 4
 
 
-def _listed(name, recipe_id, quantity, unit):
-    return SimpleNamespace(name=name, recipe_id=recipe_id, quantity=quantity, unit=unit)
+def _listed(name, recipe_id, quantity, unit, recipe_title=None, notes=None):
+    return SimpleNamespace(
+        name=name,
+        recipe_id=recipe_id,
+        recipe_title=recipe_title,
+        quantity=quantity,
+        unit=unit,
+        notes=notes,
+    )
 
 
 @pytest.mark.asyncio
@@ -408,6 +426,271 @@ async def test_a_second_batch_is_not_taken_for_the_one_on_the_list(monkeypatch):
         session, user, request = _planned(monkeypatch, twice, listed)
         preview = await meal_plans.preview_plan_grocery(request, session, user)
         assert preview["on_list"] == [{"line": 0, "same_recipes": covered}]
+
+
+async def _added(monkeypatch, meals, listed=()):
+    """What an addition puts on the list, unticking what the app leaves unticked, and the review it came from."""
+    session, user, request = _planned(monkeypatch, meals, listed)
+    preview = await meal_plans.preview_plan_grocery(request, session, user)
+    before = {entry["line"] for entry in preview["on_list"] if entry["same_recipes"]}
+    skip = [i for n, line in enumerate(preview["lines"]) if n in before for i in line["items"]]
+    if len(skip) < len(preview["items"]):
+        _confirm(request, preview, skip)
+        await meal_plans.add_plan_to_grocery(request, session, user)
+    rows = [row for row in session.added if isinstance(row, GroceryItem)]
+    assert len(rows) == len(preview["lines"]) - len(before)
+    return rows, preview
+
+
+@pytest.mark.asyncio
+async def test_the_list_gets_the_lines_the_review_shows(monkeypatch):
+    meals = [
+        (RECIPE_A, "Kelaguen", KELAGUEN),
+        (RECIPE_A, "Kelaguen", KELAGUEN),
+        (RECIPE_B, "Rice", RICE),
+    ]
+    rows, preview = await _added(monkeypatch, meals)
+    assert [(r.name, r.quantity, r.unit, r.recipe_title, r.notes) for r in rows] == [
+        ("boneless chicken thighs", "3", "lb", "Kelaguen", None),
+        # Needed by two recipes, so it's in a group of its own and says how much is for each.
+        ("Onions", "2 1/2", "", SHARED_TITLE, "1 for Kelaguen · 1 1/2 for Rice"),
+        ("green onions, sliced", "8", "", "Kelaguen", None),
+        ("water", "2", "cup", "Kelaguen", None),
+        # Another unit stays apart, with its own recipe.
+        ("onion", "2", "cups", "Rice", None),
+        ("salt", None, None, "Rice", None),
+    ]
+    assert [r.recipe_id for r in rows] == [RECIPE_A, None, RECIPE_A, RECIPE_A, RECIPE_B, RECIPE_B]
+    assert [(r.name, r.quantity) for r in rows] == [
+        (line["name"], line["quantity"]) for line in preview["lines"]
+    ]
+    # Adding again, for all of it, one meal or one recipe, puts nothing on the list twice.
+    for again in (meals, meals[:1], meals[2:]):
+        assert (await _added(monkeypatch, again, rows))[0] == []
+
+
+@pytest.mark.asyncio
+async def test_a_shared_row_covers_only_what_it_was_added_for(monkeypatch):
+    onions = lambda amount: [{"name": "onion", "quantity": amount, "unit": None}]  # noqa: E731
+    rows, _ = await _added(
+        monkeypatch, [(RECIPE_A, "Kelaguen", onions("1")), (RECIPE_B, "Rice", onions("4"))]
+    )
+    assert [(r.quantity, r.notes) for r in rows] == [("5", "1 for Kelaguen · 4 for Rice")]
+    # A bigger batch of kelaguen, and a third recipe, still need theirs.
+    for recipe, title, amount, more in (
+        (RECIPE_A, "Kelaguen", "1", False),
+        (RECIPE_A, "Kelaguen", "2", True),
+        (uuid4(), "Stew", "1", True),
+    ):
+        added, _ = await _added(monkeypatch, [(recipe, title, onions(amount))], rows)
+        assert [r.quantity for r in added] == ([amount] if more else [])
+    # Notes someone rewrote can't be read, so it asks rather than leaving something out.
+    rows[0].notes = "the sweet ones"
+    assert len((await _added(monkeypatch, [(RECIPE_A, "Kelaguen", onions("1"))], rows))[0]) == 1
+
+
+@pytest.mark.asyncio
+async def test_joined_rows_keep_what_could_not_be_added(monkeypatch):
+    salt = [
+        {"name": "salt", "quantity": "1", "unit": "tbsp", "notes": "sea salt"},
+        {"name": "salt", "quantity": "2-3", "unit": "tablespoons"},
+        {"name": "salt", "quantity": None, "unit": "tbsp", "notes": "sea salt"},
+    ]
+    broth = [{"name": "broth", "quantity": "35/24", "unit": "cup"}]
+    meals = [(RECIPE_A, "Stew", salt + broth), (RECIPE_B, "Soup", broth)]
+    rows, _ = await _added(monkeypatch, meals)
+    assert [(r.quantity, r.notes) for r in rows] == [
+        ("1", "plus 2-3 tbsp · plus some with no amount given\nsea salt"),
+        ("2 11/12", "1.46 cup for Stew · 1.46 cup for Soup"),
+    ]
+    assert (await _added(monkeypatch, meals, rows))[0] == []
+    # Two recipes and no amounts at all.
+    plain = [{"name": "pepper", "quantity": None, "unit": None}]
+    meals = [(RECIPE_A, "Stew", plain), (RECIPE_B, "Soup", plain)]
+    rows, _ = await _added(monkeypatch, meals)
+    assert [(r.quantity, r.notes) for r in rows] == [(None, "some for Stew · some for Soup")]
+    assert (await _added(monkeypatch, meals, rows))[0] == []
+
+
+def _item(quantity, title="Rice", recipe=None, unit=None, notes=None):
+    return {
+        "name": "onion",
+        "quantity": quantity,
+        "unit": unit,
+        "notes": notes,
+        "recipe_id": recipe or title,
+        "recipe_title": title,
+        "unscaled": False,
+    }
+
+
+def _again(added, items, **edits):
+    """Whether what a review shows is taken as already there, once `added` went on the list and was edited."""
+    (row,) = list_rows(added)
+    listed = SimpleNamespace(**{**row, **edits})
+    lines = shopping_lines([{**item, "meal": 0} for item in items])
+    (entry,) = lines_on_list(lines, items, [listed])
+    return entry["same_recipes"]
+
+
+@pytest.mark.parametrize("amount", ["2-3", "1/16", "1/12", "1/7", "1/32", "1/250", "35/24", "1.5"])
+@pytest.mark.parametrize("recipes", [("A", "A", "A"), ("A", "B", "C"), ("A", "A", "B")])
+def test_the_same_addition_is_known_whatever_its_amounts(amount, recipes):
+    items = [_item(amount, title, unit="14 oz can") for title in recipes]
+    assert _again(items, items)
+    assert not _again(items, [*items, _item(amount, recipes[-1], unit="14 oz can")])
+    (row,) = list_rows(items)
+    if amount == "2-3":  # Every range is still there.
+        assert row["notes"].count("2-3") == (2 if len(set(recipes)) == 1 else 3)
+
+
+def test_a_shorter_stretch_of_the_same_days_is_known():
+    items = [_item("1", "Kelaguen"), _item("4", "Rice"), _item("1/12", "Stew")]
+    for part in (items[:1], items[1:], items[2:]):
+        assert _again(items, part)
+    assert not _again(items, [_item("1", "Soup")])
+
+
+@pytest.mark.parametrize(
+    ("needed", "covered"), [("500", True), ("501", False), ("500.004", False), ("510", False)]
+)
+def test_a_little_more_is_still_needed(needed, covered):
+    assert _again([_item("500", unit="g")], [_item(needed, unit="g")]) is covered
+
+
+@pytest.mark.parametrize(
+    ("edits", "known"),
+    [
+        ({"quantity": "1"}, False),
+        ({"quantity": None}, False),
+        ({"quantity": "about 5"}, False),
+        ({"notes": None}, False),
+        ({"notes": "1 for Kelaguen"}, False),
+        ({"unit": "cup"}, False),
+        ({"quantity": "8"}, True),
+        ({"unit": "lbs"}, True),
+    ],
+)
+def test_an_edited_shared_row_counts_only_while_it_still_holds_every_share(edits, known):
+    items = [_item("1", "Kelaguen", unit="lb"), _item("4", "Rice", unit="lb")]
+    more = [{**items[1], "unit": edits.get("unit", "lb")}]
+    assert _again(items, more, **edits) is known
+
+
+def test_dots_in_a_name_or_unit_do_not_excuse_a_lowered_amount():
+    items = [_item("1/8", f"{name}...", unit="fl. oz.") for name in ("Stew", "Chili")]
+    assert _again(items, items[:1])
+    assert not _again(items, items[:1], quantity="0.20")
+
+
+def test_what_a_recipe_says_about_an_ingredient_is_never_an_amount():
+    said = [_item("1", "Kelaguen", notes="2 for Rice"), _item("1", "Rice", notes="some for Stew")]
+    assert not _again(said, [_item("3", "Rice")])
+    assert not _again(said, [_item(None, "Stew")])
+    oil = [_item("1", "Fry", unit="tbsp", notes="plus 2 tbsp")]
+    assert not _again(oil, oil * 2)
+
+
+def test_a_shared_row_says_when_part_of_an_amount_was_missing():
+    items = [_item("1", "Stew"), _item(None, "Stew"), _item("1", "Soup"), _item(None, "Rice")]
+    (row,) = list_rows(items)
+    assert row["notes"] == "1 + some for Stew · 1 for Soup · some for Rice"
+    assert _again(items, items)
+    # Nothing is read back from a share it can't add up, and the same amounts for other recipes aren't these.
+    assert not _again(items, items[:2])
+    assert not _again(items, [items[0], items[2], _item(None, "Soup"), items[3]])
+    (row,) = list_rows([_item("1", "Stew", unit="tbsp"), _item(None, "Stew", unit="tbsp"), _item("1", "Soup", unit="tbsp")])
+    assert row["notes"] == "1 tbsp + some for Stew · 1 tbsp for Soup"
+
+
+def test_an_unstated_amount_is_not_covered_by_a_stated_one():
+    stated, unstated = _item("1", "Stew"), _item(None, "Stew")
+    assert not _again([stated], [stated, unstated])
+    assert not _again([stated, _item("1", "Soup")], [stated, unstated])
+    assert _again([unstated], [unstated]) and _again([stated, unstated], [stated, unstated])
+    # Salt to taste, for a recipe cooked twice, is still one "some salt" to buy. Another recipe's isn't.
+    assert _again([unstated], [unstated] * 2) and _again([unstated] * 2, [unstated] * 2)
+    assert not _again([unstated], [unstated, _item(None, "Soup")])
+
+
+def test_recipes_without_a_name_are_never_taken_for_each_other():
+    def waiting(items):
+        rows = [
+            SimpleNamespace(**{**item, "recipe_id": f"r{n}", "recipe_title": None})
+            for n, item in enumerate([_item("1")] * 2, 1)
+        ]
+        lines = shopping_lines([{**item, "meal": 0} for item in items])
+        return lines_on_list(lines, items, rows)[0]["same_recipes"]
+
+    assert waiting([_item("1", "Kelaguen", "r1")])
+    assert not waiting([_item("2", "Kelaguen", "r1")])
+    for blank in (None, "   "):
+        one, other = ({**_item("1", recipe=recipe), "recipe_title": blank} for recipe in ("r1", "r2"))
+        assert not _again([one] * 2, [other] * 2)
+        soup = _item("1", "Soup")
+        assert not _again([one, soup], [other, soup])
+
+
+def test_a_cut_off_note_is_not_read_back():
+    items = [_item("2", f"{n} " + "long name " * 6) for n in range(5)]
+    # The last recipe was cut off, so another in its place would look the same.
+    assert not _again(items, [*items[:4], _item("2", "5 another " + "long name " * 6)])
+    assert not _again(items, items)
+    assert not _again(items, items[:1], quantity="8")
+
+
+def test_one_recipe_with_two_names_or_two_copies_counts_once():
+    monday, renamed = _item("1", "Old", "r1"), _item("1", "New", "r1")
+    assert not _again([monday], [monday, renamed])
+    assert _again([monday, renamed], [monday, renamed])
+    # Their own copy and the one it came from.
+    mine, original = _item("1", "Red Rice", "r1"), _item("1", "red  rice", "r3")
+    assert not _again([mine], [mine, original])
+    assert _again([mine, original], [original])
+    (row,) = list_rows([mine, original])
+    assert (row["recipe_title"], row["quantity"], row["notes"]) == ("Red Rice", "2", None)
+    # Added before their copy was renamed: this one row has their id and the original's name.
+    renamed = _item("1", "Garlic Rice", "r1")
+    assert not _again([mine], [renamed, original])
+    assert _again([mine], [renamed]) and _again([mine], [original])
+    assert _again([mine, original], [renamed, original])
+    # The marks between shares, inside a name.
+    dotted = [_item("1", "Pork · Rice"), _item("1", "Beans for\nSoup")]
+    assert _again(dotted, dotted[:1]) and _again(dotted, dotted[1:])
+    assert not _again(dotted, [_item("1", "Pork")])
+
+
+@pytest.mark.asyncio
+async def test_another_copy_of_a_recipe_joins_its_group_on_the_list(monkeypatch):
+    """Two copies of Red Rice in the plan, and one of them already on the list (Neon, round 2)."""
+    copy, title = uuid4(), "CHamoru Red Rice"
+    rice = [{"name": n, "quantity": "2", "unit": "cup"} for n in ("rice", "oil", "salt", "achiote")]
+    meals = [
+        (copy, title, [*rice, {"name": "garlic", "quantity": "1", "unit": None}]),
+        (RECIPE_A, title, rice),
+        (RECIPE_B, "Kelaguen", rice[2:3]),
+    ]
+    waiting = [
+        _listed("Medium-grain rice", RECIPE_A, "3", "cups", title),
+        _listed("achiote", RECIPE_A, "2", "cup", title),
+    ]
+    rows, preview = await _added(monkeypatch, meals, waiting)
+    assert len(rows) == len(preview["lines"]) == 5
+    assert {(r.recipe_id, r.recipe_title) for r in rows} == {
+        (RECIPE_A, title),
+        (None, SHARED_TITLE),
+    }
+    assert [(r.name, r.quantity) for r in rows if r.recipe_id is None] == [("salt", "6")]
+    assert (await _added(monkeypatch, meals, [*waiting, *rows]))[0] == []
+
+
+def test_a_long_note_fits_its_column():
+    item = {"name": "salt", "quantity": "1", "unit": None, "recipe_title": "S", "unscaled": False}
+    items = [
+        {**item, "recipe_id": n, "recipe_title": "Stew" * 30, "notes": f"{n}" * 200} for n in "ab"
+    ]
+    (row,) = list_rows(items)
+    assert len(row["notes"]) == 255
 
 
 @pytest.mark.asyncio
