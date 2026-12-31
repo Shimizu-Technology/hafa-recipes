@@ -341,13 +341,16 @@ async def test_unticked_lines_stay_off_the_list_and_replay_the_same(monkeypatch)
     assert first["message"] == "Added 5 ingredients to grocery list"
 
     replay = await meal_plans.add_plan_to_grocery(request, session, user)
-    assert (replay["replayed"], replay["items_added"]) == (True, 5)
+    assert replay == {**first, "replayed": True}
+    request.skip = [6, 3, 3]  # The same choice, written another way.
+    assert (await meal_plans.add_plan_to_grocery(request, session, user)) == replay
     assert len([row for row in session.added if isinstance(row, GroceryItem)]) == 5
 
-    request.skip = [3]  # The same request can't come back meaning something else.
-    with pytest.raises(meal_plans.HTTPException) as error:
-        await meal_plans.add_plan_to_grocery(request, session, user)
-    assert error.value.status_code == 409
+    for other in ([3], []):  # The same request can't come back meaning something else.
+        request.skip = other
+        with pytest.raises(meal_plans.HTTPException) as error:
+            await meal_plans.add_plan_to_grocery(request, session, user)
+        assert error.value.status_code == 409
 
 
 @pytest.mark.asyncio
@@ -377,9 +380,9 @@ async def test_unticking_needs_a_reviewed_addition(monkeypatch):
 @pytest.mark.asyncio
 async def test_review_says_what_is_already_on_the_list(monkeypatch):
     listed = [
-        SimpleNamespace(name="Boneless chicken thighs", recipe_id=RECIPE_A),
-        SimpleNamespace(name="onions", recipe_id=None),
-        SimpleNamespace(name="coffee", recipe_id=None),
+        _listed("Boneless chicken thighs", RECIPE_A, "1 1/2", "lb"),
+        _listed("onions", None, None, None),
+        _listed("coffee", None, None, None),
     ]
     session, user, request = _planned(monkeypatch, [(RECIPE_A, "Kelaguen", KELAGUEN)], listed)
     preview = await meal_plans.preview_plan_grocery(request, session, user)
@@ -393,11 +396,59 @@ async def test_review_says_what_is_already_on_the_list(monkeypatch):
     assert (await meal_plans.add_plan_to_grocery(request, session, user))["items_added"] == 4
 
 
+def _listed(name, recipe_id, quantity, unit):
+    return SimpleNamespace(name=name, recipe_id=recipe_id, quantity=quantity, unit=unit)
+
+
+@pytest.mark.asyncio
+async def test_a_second_batch_is_not_taken_for_the_one_on_the_list(monkeypatch):
+    chicken = _listed("boneless chicken thighs", RECIPE_A, "1 1/2", "lb")
+    twice = [(RECIPE_A, "Kelaguen", KELAGUEN)] * 2
+    for listed, covered in ([chicken], False), ([chicken] * 2, True):
+        session, user, request = _planned(monkeypatch, twice, listed)
+        preview = await meal_plans.preview_plan_grocery(request, session, user)
+        assert preview["on_list"] == [{"line": 0, "same_recipes": covered}]
+
+
+@pytest.mark.asyncio
+async def test_amounts_that_cannot_be_added_are_listed_next_to_the_sum(monkeypatch):
+    odd = [
+        {"name": "salt", "quantity": "1", "unit": "T"},
+        {"name": "salt", "quantity": "1", "unit": "t."},
+        {"name": "salt", "quantity": "1\u00a01/2", "unit": "Tbsp."},
+        {"name": "salt", "quantity": "2-3", "unit": "tablespoons"},
+        {"name": "salt", "quantity": None, "unit": "tbsp"},
+        {"name": "cold water", "quantity": "1", "unit": "cup"},
+        {"name": "water, warm", "quantity": "1/2", "unit": "cup"},
+        {"name": "🍅", "quantity": "2", "unit": None},
+        {"name": "🧅", "quantity": "3", "unit": None},
+        {"name": None, "quantity": "1", "unit": 2},
+    ]
+    session, user, request = _planned(monkeypatch, [(RECIPE_A, "Odd", odd)])
+    # Four servings of a four-serving recipe: the amounts stay as written.
+    preview = await meal_plans.preview_plan_grocery(request, session, user)
+    assert [
+        (line["name"], line["quantity"], line["apart"], line["missing"], line["at_home"])
+        for line in preview["lines"]
+    ] == [
+        ("salt", "2 1/2", ["2-3"], 1, False),
+        ("salt", "1", [], 0, False),
+        ("water", "1 1/2", [], 0, True),
+        ("🍅", "2", [], 0, False),
+        ("🧅", "3", [], 0, False),
+        ("Unknown", "1", [], 0, False),
+    ]
+
+
 @pytest.mark.parametrize(
     ("one", "other", "together"),
     [
         ("onion, minced", "Onions, finely chopped", True),
-        ("garlic, crushed", "garlic", True),
+        ("garlic (minced)", "garlic", True),
+        ("salt; to taste", "salt", True),
+        ("beef, cut into 1 1/2-inch cubes", "beef", True),
+        ("carrots, cut into 2 to 3 inch pieces", "carrot", True),
+        ("chilies, seeded", "chili", True),
         ("jalapeños, seeded and diced", "jalapeno", True),
         ("ginger, cut into large chunks", "ginger", True),
         ("bay leaves", "bay leaf", True),
@@ -408,6 +459,15 @@ async def test_review_says_what_is_already_on_the_list(monkeypatch):
         ("chiles, dried", "chiles", False),
         ("chicken thighs, bone-in", "chicken thighs", False),
         ("coconut milk", "milk", False),
+        ("coconut water", "water", False),
+        ("coconut, shredded", "coconut", False),
+        ("tomatoes, crushed", "tomatoes", False),
+        ("black beans, drained and rinsed", "black beans", False),
+        ("milk, 2%, divided", "milk", False),
+        ("beef, 80/20, cubed", "beef", False),
+        ("tofu, 絹, sliced", "tofu", False),
+        ("onion (red), chopped", "onion", False),
+        ("🍅", "🧅", False),
     ],
 )
 def test_shopping_names_join_preparation_not_different_things(one, other, together):

@@ -6,25 +6,31 @@ are the same onions; "crushed tomatoes" and "tomatoes, diced", or cups and pound
 
 import re
 import unicodedata
+from collections import Counter
 
 from app.plan_quantities import format_plan_quantity, parse_plan_quantity
 
-# What people do to it at home. Words that change what is bought (dried, canned, ground, smoked, frozen) are not here.
+# What people do to it at home. Left out: words that can change what is bought, such as dried, ground, crushed (tomatoes,
+# pepper), shredded and grated (coconut, cheese), slivered (almonds) and drained (canned beans).
 PREPARATION = set(
     """
-    beaten chopped cored crumbled crushed cubed cut deseeded deveined diced divided drained fluffed garnish grated
-    halved juiced julienned melted minced optional patted peeled pitted pounded quartered rinsed scrubbed seeded
-    separated serving shredded sliced slivered smashed softened squeezed stemmed taste temperature torn trimmed washed
-    zested
+    beaten chopped cored crumbled cubed cut deseeded deveined diced divided fluffed garnish halved juiced julienned
+    melted minced optional patted peeled pounded pressed quartered rinsed scrubbed seeded separated serving sliced
+    smashed softened squeezed stemmed taste temperature torn trimmed washed zested
     """.split()
 )
 # Say how or how much. Alone they don't make it preparation: "shrimp, large" is what to buy.
 AROUND = set(
     """
     about and as at bite chunk cm coarsely crosswise cube desired extra finely for freshly from half if in inch into
-    large lengthwise lightly matchstick more needed of or piece plus quarter ring room roughly round serve sized slice
-    small strip the thick thickly thin thinly to wedge well with
+    large lengthwise lightly matchstick more needed of or piece plus quarter ring room roughly round serve size sized
+    slice small strip the thick thickly thin thinly to wedge well with
     """.split()
+)
+# "1/2-inch", "2 to 3 cm", "4 wedges". Any other number, such as 2% or 80/20, says what to buy.
+CUT_SIZE = re.compile(
+    r"[\d¼½¾⅓⅔⅛][\d¼½¾⅓⅔⅛\s./–-]*(?:to\s+[\d¼½¾⅓⅔⅛\s./–-]+)?"
+    r"(?=(?:inch|cm|piece|wedge|strip|slice|chunk|cube|ring|round|quarter))"
 )
 UNITS = {
     alias: unit
@@ -43,9 +49,11 @@ UNITS = {
         "slice": "slice slices",
         "piece": "piece pieces",
         "bunch": "bunch bunches",
-        "pint": "pint pints",
-        "quart": "quart quarts",
-        "gallon": "gallon gallons",
+        "fl oz": "fluid_ounce fluid_ounces fl_oz",
+        "pint": "pint pints pt pts",
+        "quart": "quart quarts qt qts",
+        "gallon": "gallon gallons gal gals",
+        "package": "package packages pkg pkgs",
         "stick": "stick sticks",
         "sprig": "sprig sprigs",
         "stalk": "stalk stalks",
@@ -55,9 +63,17 @@ UNITS = {
     }.items()
     for alias in aliases.split()
 }
-WATER = re.compile(
-    r"(?:(?:cold|cool|warm|lukewarm|hot|boiling|ice|iced|tap|filtered|room|temperature)\s+)*water"
+WATER = set(
+    "water cold cool warm lukewarm hot boiling ice iced tap filtered room temperature".split()
 )
+IRREGULAR = {
+    "brownies": "brownie",
+    "chilies": "chili",
+    "chillies": "chili",
+    "cookies": "cookie",
+    "halves": "half",
+    "loaves": "loaf",
+}
 
 
 def _plain(text):
@@ -66,6 +82,8 @@ def _plain(text):
 
 
 def _singular(word):
+    if word in IRREGULAR:
+        return IRREGULAR[word]
     if len(word) < 4 or not word.endswith("s") or word.endswith(("ss", "us")):
         return word
     if word.endswith("ies"):
@@ -77,31 +95,49 @@ def _singular(word):
     return word[:-1]
 
 
+def _words(text):
+    return [_singular(word) for word in re.findall(r"[\w'%]+", _plain(text))]
+
+
 def shopping_name(name):
     """The thing to buy: "onion, finely chopped" is "onion"; "tomatoes, canned" keeps its last word."""
     name = str(name or "").strip()
-    head, separator, tail = name.partition(",")
-    if separator and head.strip():
-        words = {_singular(word) for word in re.findall(r"[a-z]+", _plain(tail))}
+    if _is_water(name):
+        return "water"
+    head, *tail = re.split(r"[,;(]", name, maxsplit=1)
+    if tail and head.strip():
+        words = set(_words(CUT_SIZE.sub(" ", _plain(tail[0]))))
         if words & PREPARATION and words <= PREPARATION | AROUND:
             return head.strip()
     return name
 
 
+def _is_water(name):
+    words = set(_words(name))
+    return "water" in words and words <= WATER
+
+
 def shopping_key(name):
-    return " ".join(_singular(word) for word in re.findall(r"[\w']+", _plain(shopping_name(name))))
+    # A name without any letters, such as an emoji, still only matches itself.
+    return " ".join(_words(shopping_name(name))) or _plain(name).strip()
 
 
 def _unit_key(unit):
-    plain = _plain(unit).strip().rstrip(".")
-    return UNITS.get(plain, plain)
+    text = str(unit or "").replace(".", "").strip()
+    if text in ("T", "t"):  # A tablespoon and a teaspoon.
+        return "tbsp" if text == "T" else "tsp"
+    plain = "_".join(_plain(text).split())
+    return UNITS.get(plain, _singular(plain))
 
 
 def shopping_lines(items):
-    """Group review items into lines. Each line lists the item positions it stands for, so it can be left out."""
+    """Group review items into lines. Each line lists the item positions it stands for, so it can be left out.
+
+    "quantity" is the sum. Amounts that can't be summed, such as "2-3", are listed in "apart".
+    """
     lines = {}
     for position, item in enumerate(items):
-        key = (shopping_key(item["name"]), _unit_key(item["unit"]))
+        key = (shopping_key(item["name"]) or position, _unit_key(item["unit"]))
         line = lines.setdefault(
             key,
             {
@@ -109,8 +145,8 @@ def shopping_lines(items):
                 "unit": item["unit"],
                 "quantity": None,
                 "missing": 0,
-                "uncombined": 0,
-                "at_home": bool(WATER.fullmatch(key[0])),
+                "apart": [],
+                "at_home": key[0] == "water",
                 "items": [],
                 "sources": [],
             },
@@ -136,7 +172,7 @@ def shopping_lines(items):
                 item["quantity"]
             )
         except (ValueError, ZeroDivisionError):
-            line["uncombined"] += 1
+            line["apart"].append(str(item["quantity"]))
         else:
             line["quantity"] = format_plan_quantity(total)
     for line in lines.values():
@@ -145,21 +181,21 @@ def shopping_lines(items):
     return list(lines.values())
 
 
-def lines_on_list(lines, grocery_items):
-    """Lines that are already waiting on the list, and whether the same recipes put them there."""
+def lines_on_list(lines, items, grocery_items):
+    """Lines already waiting on the list, and whether everything in them was put there by these same recipes."""
     waiting = {}
     for item in grocery_items:
-        waiting.setdefault(shopping_key(item.name), set()).add(
-            str(item.recipe_id) if item.recipe_id else None
-        )
+        waiting.setdefault(shopping_key(item.name), Counter())[
+            str(item.recipe_id), item.quantity, item.unit
+        ] += 1
     found = []
     for position, line in enumerate(lines):
-        recipes = waiting.get(shopping_key(line["name"]))
-        if recipes:
-            found.append(
-                {
-                    "line": position,
-                    "same_recipes": {source["recipe_id"] for source in line["sources"]} <= recipes,
-                }
+        on_list = waiting.get(shopping_key(line["name"]))
+        if on_list:
+            # Counted by amount, so a second batch or more servings isn't taken for the first one.
+            needed = Counter(
+                (items[i]["recipe_id"], items[i]["quantity"], items[i]["unit"])
+                for i in line["items"]
             )
+            found.append({"line": position, "same_recipes": needed <= on_list})
     return found

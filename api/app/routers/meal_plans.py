@@ -499,8 +499,9 @@ async def plan_grocery_preview(request, db, user, grocery_list=None):
                     _normalized_quantity(ingredient.get("quantity")),
                     getattr(entry, "planned_servings", None), recipe.extracted.get("servings"),
                 )
-                items.append(dict(name=ingredient.get("name", "Unknown"), quantity=quantity,
-                    unit=ingredient.get("unit"), notes=ingredient.get("notes"),
+                unit = ingredient.get("unit")
+                items.append(dict(name=str(ingredient.get("name") or "Unknown"), quantity=quantity,
+                    unit=unit if isinstance(unit, str) else None, notes=ingredient.get("notes"),
                     recipe_id=str(entry.recipe_id), recipe_title=entry.recipe_title, unscaled=unscaled))
                 meals.append(meal)
     totals = {}
@@ -542,10 +543,10 @@ async def preview_plan_grocery(request: AddToGroceryRequest, db: AsyncSession = 
     """Read-only review of the same quantities the final addition will use."""
     grocery_list = await get_or_create_user_list(db, user)
     preview = await plan_grocery_preview(request, db, user, grocery_list)
-    waiting = (await db.execute(select(GroceryItem).options(load_only(GroceryItem.name, GroceryItem.recipe_id)).where(
-        GroceryItem.list_id == grocery_list.id, GroceryItem.checked.is_(False)))).scalars().all()
-    # The list can change while someone reads this, so it isn't part of what the addition is checked against.
-    return {**preview, "on_list": lines_on_list(preview["lines"], waiting)}
+    waiting = (await db.execute(select(GroceryItem).options(load_only(GroceryItem.name, GroceryItem.recipe_id, GroceryItem.quantity, GroceryItem.unit)).where(
+        GroceryItem.list_id == grocery_list.id, GroceryItem.checked.is_(False), GroceryItem.archived.is_(False)))).scalars().all()
+    # The list can change while someone reads this, so it isn't part of what the addition is bound to or checked against.
+    return {**preview, "on_list": lines_on_list(preview["lines"], preview["items"], waiting)}
 
 
 @router.post("/to-grocery")
@@ -561,8 +562,9 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
         # The exact reviewed result is carried by the client, bound to its receipt.
         # A first acceptance compares it to the authoritative calculation below.
         # Replays need no mutable recipe/plan reads or additional schema columns.
+        reviewed = {key: value for key, value in request.review.items() if key != "on_list"}
         try:
-            bound = [user.id, str(request.list_id), str(request.start_date), str(request.end_date), request.preview_token, request.review]
+            bound = [user.id, str(request.list_id), str(request.start_date), str(request.end_date), request.preview_token, reviewed]
             # Only when used, so an addition sent before this field existed can still be replayed.
             if request.skip:
                 bound.append(sorted(set(request.skip)))
@@ -576,11 +578,11 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
         if receipt:
             if receipt.actor_user_id != user.id or receipt.operation != "add" or receipt.request_hash != request_hash:
                 raise HTTPException(status_code=409, detail="This grocery addition has different ingredients. Review again.")
-            return {**_reviewed_addition(request.review, request.skip), "replayed": True}
+            return {**_reviewed_addition(reviewed, request.skip), "replayed": True}
     elif request.skip:
         raise HTTPException(status_code=400, detail="Review this grocery addition before confirming it.")
     preview = await plan_grocery_preview(request, db, user, grocery_list)
-    if request.preview_token and request.preview_token != preview["preview_token"] or modern and {key: value for key, value in request.review.items() if key != "on_list"} != preview:
+    if request.preview_token and request.preview_token != preview["preview_token"] or modern and reviewed != preview:
         raise HTTPException(status_code=409, detail="Your plan changed. Review the ingredients again.")
     if not preview["items"]:
         return preview
