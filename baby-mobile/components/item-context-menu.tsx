@@ -3,6 +3,7 @@ import { Platform, type AccessibilityActionEvent, type PressableProps } from "re
 import { Link, router, type Href } from "expo-router";
 import { requireOptionalNativeModule } from "expo";
 import type { SFSymbol } from "sf-symbols-typescript";
+import { useScreenReader } from "../lib/use-screen-reader";
 import { ActionSheet, type MenuAction } from "./detail-chrome";
 import { tap, type IconName } from "./ui";
 
@@ -50,11 +51,13 @@ function nativeItem(action: ItemAction, later: (action: ItemAction) => void): Re
 /**
  * A row that a tap opens, as before, and a long press offers `actions` on. On iOS it's the system menu
  * (UIContextMenuInteraction on the row's own view, via expo-router's `Link.Menu`): the row lifts, with no preview.
- * Destructive choices go in their own section at the end. Elsewhere a long press opens the app's own sheet with the same
- * choices. With none, it's the row alone, laid out exactly the same. `children` is one pressable that takes `onPress`.
+ * Destructive choices go in their own section at the end. Elsewhere, and on iOS while VoiceOver is on, the row is an
+ * ordinary button with the same choices as its actions, and a long press opens the app's own sheet: expo-router puts the
+ * native menu's row in a wrapper with no size of its own, and rows in one are missing from the accessibility tree. With none, it's the row alone, laid out exactly the same. `children` is one pressable that takes `onPress`.
  */
 export function ItemContextMenu({ href, title, actions, children }: { href: Href; title?: string; actions: readonly ItemAction[]; children: ReactElement<PressableProps> }) {
-  const [open, setOpen] = useState(false), [used, setUsed] = useState(false), choices = flatActions(actions);
+  const [open, setOpen] = useState(false), [used, setUsed] = useState(false), choices = flatActions(actions),
+    native = actions.length > 0 && nativeMenu(), reader = useScreenReader(native);
   // A choice waits for the menu to go. One still waiting when the row goes (another day, another tab) is dropped, not
   // shown over whatever is there now; a second choice replaces the first.
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -66,10 +69,10 @@ export function ItemContextMenu({ href, title, actions, children }: { href: Href
     pending.current = setTimeout(() => { pending.current = null; action.onPress(); }, menuDismissMs);
   };
   if (!actions.length) return cloneElement(children, { onPress: () => router.push(href) });
-  if (nativeMenu()) {
+  // A sheet that's open stays until it's closed, even if VoiceOver goes off meanwhile.
+  if (native && !reader && !open) {
     const plain = actions.filter((one) => !one.destructive), risky = actions.filter((one) => one.destructive);
-    // UIContextMenuInteraction may already offer these to VoiceOver, so no accessibilityActions here, which could list
-    // them twice. Not yet checked on a device: confirm with VoiceOver on iOS 18 and 26 before relying on it.
+    // No accessibilityActions here: with VoiceOver on, the row below is drawn instead, with them.
     // The row keeps "button" (a Link's slot would make it a "link"), and a tap still pushes, once, through the Link.
     return <Link href={href} push asChild>
       <Link.Trigger>{cloneElement(children, { role: "button", onPress: undefined })}</Link.Trigger>
