@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef } from 'react';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { ActionSheetIOS, Alert, Animated, Easing, Platform, Pressable, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Text, TextScaleContext, useColors } from '@/components/Themed';
 import { useReduceMotion } from '@/hooks/useReduceMotion';

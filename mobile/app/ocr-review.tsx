@@ -20,7 +20,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { formatIngredientAmount, spokenQuantity } from '@/lib/quantityPresentation';
 
 import { View, Text, Button, useColors } from '@/components/Themed';
@@ -410,6 +410,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
           {failure?.kind === 'conflict' && <Button title="Open Library" onPress={() => router.replace('/history')} />}
           {/* Edit Button */}
           {canEdit && <TouchableOpacity
+            accessibilityRole="button"
             style={[styles.editButton, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}
             onPress={handleEdit}
             disabled={isSaving || isCheckingDisclosure}

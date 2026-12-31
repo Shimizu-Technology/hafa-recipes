@@ -1,4 +1,4 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { StyleSheet, View as RNView } from 'react-native';
 
 import { Text, useColors } from '@/components/Themed';

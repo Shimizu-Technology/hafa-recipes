@@ -2,7 +2,7 @@ import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleS
 import { Stack, useRouter } from 'expo-router';
 import { useAuth } from '@clerk/expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';
 import { SignInRequiredView } from '@/components/SignInRequiredView';

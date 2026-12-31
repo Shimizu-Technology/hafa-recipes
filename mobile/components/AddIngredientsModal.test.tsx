@@ -147,3 +147,24 @@ it('shows useful ingredient notes while hiding adjacent extraction diagnostics',
     expect(rendered).not.toContain('Amount omitted');
   } finally { await act(async () => renderer.unmount()); }
 });
+
+it('tells VoiceOver which ingredients are ticked', async () => {
+  const renderer = createRoot({ textComponentTypes: ['Text'] });
+  try {
+    await act(async () => {
+      renderer.render(React.createElement(AddIngredientsModal, {
+        visible: true, onClose: vi.fn(), onConfirm: vi.fn(), recipeTitle: 'Red Rice',
+        ingredients: [{ name: 'Rice', quantity: '2', unit: 'cups' }, { name: 'Salt', quantity: '1', unit: 'tsp' }],
+      }));
+    });
+    const rows = () => renderer.container.queryAll((node) => node.props.accessibilityRole === 'checkbox');
+    const add = () => renderer.container.queryAll((node) => /to the grocery list$/.test(String(node.props.accessibilityLabel)))[0].props;
+    expect(rows().map((row) => row.props.accessibilityState.checked)).toEqual([true, true]);
+    expect(add().accessibilityLabel).toBe('Add 2 ingredients to the grocery list');
+    await act(async () => rows()[1].props.onPress());
+    expect(rows().map((row) => row.props.accessibilityState.checked)).toEqual([true, false]);
+    expect(add().accessibilityLabel).toBe('Add 1 ingredient to the grocery list');
+    await act(async () => rows()[0].props.onPress());
+    expect(add().accessibilityState).toEqual({ disabled: true, busy: false });
+  } finally { await act(async () => renderer.unmount()); }
+});

@@ -7,7 +7,7 @@ import {
   Pressable,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { Text, View, useColors } from '@/components/Themed';
 import { ScalePressable } from '@/components/Animated';

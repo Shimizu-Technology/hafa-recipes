@@ -5,7 +5,7 @@ import { SegmentedControl } from '@/components/chrome/SegmentedControl';
 import { CollectionGrid } from '@/components/CollectionGrid';
 import CreateCollectionModal from '@/components/CreateCollectionModal';
 import { useCollections } from '@/hooks/useCollections';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { Redirect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, RefreshControl, ScrollView, View as RNView, StyleSheet, TouchableOpacity, TouchableWithoutFeedback, useWindowDimensions } from 'react-native';
@@ -451,7 +451,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
       return (
         <RNView style={styles.titleRow}>
           <RNView style={styles.titleLeft}>
-            <TouchableOpacity onPress={exitSelectionMode} style={styles.cancelButton}>
+            <TouchableOpacity accessibilityRole="button" onPress={exitSelectionMode} style={styles.cancelButton}>
               <Text style={[styles.cancelButtonText, { color: colors.actionText }]}>Cancel</Text>
             </TouchableOpacity>
             <Text style={[styles.selectionCount, { color: colors.text }]}>
@@ -461,6 +461,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
 
           <RNView style={styles.headerActions}>
             <TouchableOpacity
+              accessibilityRole="button"
               style={[styles.selectAllButton, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}
               onPress={allShownSelected ? clearSelection : selectAllRecipes}
               activeOpacity={0.7}
@@ -499,6 +500,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
           : filteredEmpty ? 'Try another search or clear your filters.' : 'Start building your recipe collection!'}
       </Text>
       <TouchableOpacity
+        accessibilityRole="button"
         style={[styles.emptyButton, { backgroundColor: colors.tint }]}
         onPress={hasPrimaryLoadError ? handleRefreshAll : filteredEmpty ? clearSearchAndFilters : () => router.push('/')}
         activeOpacity={0.8}
@@ -517,7 +519,10 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
     return (
       <RNView style={styles.footerContainer}>
         <TouchableOpacity
+          accessibilityRole="button"
           style={[styles.loadMoreButton, { borderColor: colors.border }]}
+          accessibilityLabel="Load more"
+          accessibilityState={{ busy: isFetchingMore, disabled: isFetchingMore }}
           onPress={handleLoadMore}
           activeOpacity={0.7}
           disabled={isFetchingMore}

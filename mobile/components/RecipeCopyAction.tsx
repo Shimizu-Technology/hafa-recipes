@@ -1,5 +1,5 @@
 import { StyleSheet, TouchableOpacity } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { Text, useColors } from '@/components/Themed';
 import { copyRecipeText } from '@/lib/recipeCopy';
 

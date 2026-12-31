@@ -3,7 +3,7 @@ import { Text } from '@/components/Themed';
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { useNetworkStatus } from '@/hooks/useNetworkStatus';
 import { brand, spacing, fontSize, fontWeight } from '@/constants/Colors';
 

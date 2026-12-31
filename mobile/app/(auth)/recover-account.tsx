@@ -12,7 +12,7 @@ import {
 import { useSignIn } from '@clerk/expo/legacy';
 import { Stack, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { BrandMark } from '@/components/BrandMark';
 import { Button, Input, Text, useColors, View } from '@/components/Themed';

@@ -1,7 +1,7 @@
 import { useEffect, useContext } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { Text, TextScaleContext, useColors } from '@/components/Themed';
 import { useReduceMotion } from '@/hooks/useReduceMotion';

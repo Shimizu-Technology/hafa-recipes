@@ -17,7 +17,7 @@ import {
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { Text, useColors } from '@/components/Themed';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
@@ -111,7 +111,8 @@ export default function AllContributorsModal({
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <Pressable accessible={false} style={styles.overlay} onPress={onClose}>
-          <Pressable accessible={false}
+          <Pressable
+            accessible={false}
             style={[
               styles.sheet, 
               { 

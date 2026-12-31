@@ -1,6 +1,6 @@
 import { TextInput } from '@/components/Themed';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import { useRouter } from 'expo-router';
 import { Text, useColors } from '@/components/Themed';
 import { touchInset } from '@/components/chrome/touch';

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TouchableOpacity, View as RNView } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { Text, useColors } from '@/components/Themed';
 import { RecipeThumbnail } from '@/components/RecipeThumbnail';

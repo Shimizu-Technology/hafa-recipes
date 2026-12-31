@@ -22,7 +22,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import * as Clipboard from 'expo-clipboard';
 
 import { View, Text, useColors } from '@/components/Themed';
@@ -213,7 +213,10 @@ export default function GroceryListSettingsModal({
 
                   {canManage ? <RNView style={styles.buttonRow}>
                     <TouchableOpacity
+                      accessibilityRole="button"
                       style={[styles.shareButton, { backgroundColor: colors.tint }]}
+                      accessibilityLabel="Share invite"
+                      accessibilityState={{ busy: createInviteMutation.isPending, disabled: createInviteMutation.isPending }}
                       onPress={handleShareList}
                       disabled={createInviteMutation.isPending}
                     >
@@ -228,6 +231,7 @@ export default function GroceryListSettingsModal({
                     </TouchableOpacity>
 
                     <TouchableOpacity
+                      accessibilityRole="button"
                       style={[styles.copyButton, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}
                       onPress={handleCopyCode}
                       disabled={createInviteMutation.isPending}
@@ -272,6 +276,7 @@ export default function GroceryListSettingsModal({
                       maxLength={12}
                     />
                     <TouchableOpacity
+                      accessibilityRole="button" accessibilityLabel="Join household with this code"
                       style={[
                         styles.joinButton,
                         { 
@@ -315,6 +320,7 @@ export default function GroceryListSettingsModal({
                       </RNView>
                       {canManage && !member.is_you && member.role !== 'manager' && (
                         <TouchableOpacity
+                          accessibilityRole="button" accessibilityLabel={`Remove ${member.display_name || 'this member'} from the household`}
                           onPress={() => handleRemoveMember(member.user_id, member.display_name)}
                           style={styles.removeButton}
                           disabled={removeMemberMutation.isPending}
@@ -330,7 +336,10 @@ export default function GroceryListSettingsModal({
                 {isShared && (
                   <RNView style={styles.section}>
                     <TouchableOpacity
+                      accessibilityRole="button"
                       style={[styles.leaveButton, { borderColor: colors.error }]}
+                      accessibilityLabel="Leave household"
+                      accessibilityState={{ busy: leaveListMutation.isPending, disabled: leaveListMutation.isPending }}
                       onPress={handleLeaveList}
                       disabled={leaveListMutation.isPending}
                     >

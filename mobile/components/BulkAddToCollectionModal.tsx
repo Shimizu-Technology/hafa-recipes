@@ -16,7 +16,7 @@ import {
   Platform,
   Keyboard,
 } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { View, Text, Button, Input, useColors } from '@/components/Themed';
 import { spacing, fontSize, fontWeight, radius } from '@/constants/Colors';
@@ -200,6 +200,8 @@ export default function BulkAddToCollectionModal({
                           const isSelected = selectedCollectionIds.has(collection.id);
                           return (
                             <TouchableOpacity
+                              accessibilityRole="checkbox"
+                              accessibilityState={{ checked: isSelected, disabled: isAdding }}
                               key={collection.id}
                               style={[
                                 styles.collectionRow,
@@ -272,6 +274,7 @@ export default function BulkAddToCollectionModal({
                           </RNView>
                           {hasValidName ? (
                             <TouchableOpacity
+                              accessibilityRole="button" accessibilityLabel="Create collection"
                               onPress={handleCreateCollection}
                               disabled={isCreating}
                             >
@@ -283,6 +286,7 @@ export default function BulkAddToCollectionModal({
                             </TouchableOpacity>
                           ) : (
                             <TouchableOpacity
+                              accessibilityRole="button" accessibilityLabel="Cancel new collection"
                               onPress={() => {
                                 setShowCreateNew(false);
                                 setNewCollectionName('');
@@ -297,6 +301,7 @@ export default function BulkAddToCollectionModal({
                       </RNView>
                     ) : (
                       <TouchableOpacity
+                        accessibilityRole="button"
                         style={[styles.createNewButton, { borderColor: colors.border }]}
                         onPress={() => setShowCreateNew(true)}
                         disabled={isAdding}

@@ -3,7 +3,7 @@ import { Pressable, StatusBar, StyleSheet, View, useWindowDimensions, type Style
 import { useRouter } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 import Animated, {
   Extrapolation,
   interpolate,

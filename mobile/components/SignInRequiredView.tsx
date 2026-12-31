@@ -2,7 +2,7 @@ import { Text } from '@/components/Themed';
 import React from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@/components/Icon';
 import { useColors } from '@/components/Themed';
 
 interface SignInRequiredViewProps {
@@ -22,7 +22,8 @@ export function SignInRequiredView({ icon, title, message }: SignInRequiredViewP
       </View>
       <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
       <Text style={[styles.message, { color: colors.textMuted }]}>{message}</Text>
-      <TouchableOpacity 
+      <TouchableOpacity
+        accessibilityRole="button" 
         style={[styles.signInButton, { backgroundColor: colors.tint }]}
         onPress={() => router.push('/(auth)/sign-in')}
         activeOpacity={0.8}
@@ -30,7 +31,8 @@ export function SignInRequiredView({ icon, title, message }: SignInRequiredViewP
         <Ionicons name="log-in-outline" size={20} color={colors.onTint} />
         <Text style={[styles.signInButtonText, { color: colors.onTint }]}>Sign In</Text>
       </TouchableOpacity>
-      <TouchableOpacity 
+      <TouchableOpacity
+        accessibilityRole="button" 
         onPress={() => router.push('/(auth)/sign-up')}
         activeOpacity={0.7}
       >

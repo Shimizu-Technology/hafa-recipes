@@ -16,7 +16,7 @@ import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '@/components/Icon';
 
 import { View, Text, Input, Button, useColors } from '@/components/Themed';
 import { BrandMark } from '@/components/BrandMark';
@@ -372,6 +372,7 @@ export default function SignUpScreen() {
           {/* OAuth Buttons */}
           <RNView style={styles.oauthContainer}>
             <TouchableOpacity
+              accessibilityRole="button"
               style={[styles.oauthButton, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}
               onPress={handleAppleSignUp}
               disabled={isLoading}
@@ -384,6 +385,7 @@ export default function SignUpScreen() {
             </TouchableOpacity>
 
             <TouchableOpacity
+              accessibilityRole="button"
               style={[styles.oauthButton, { backgroundColor: colors.backgroundElevated, borderColor: colors.border }]}
               onPress={handleGoogleSignUp}
               disabled={isLoading}
@@ -453,6 +455,7 @@ export default function SignUpScreen() {
                   showClearButton={false}
                 />
                 <TouchableOpacity
+                  accessibilityRole="button" accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
                   style={styles.passwordToggle}
                   onPress={() => setShowPassword(!showPassword)}
                 >
