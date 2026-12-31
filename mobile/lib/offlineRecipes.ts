@@ -97,7 +97,8 @@ export function createOfflineRecipes(storage: typeof AsyncStorage) {
         const raw = await storage.getItem(META);
         const prior: Authority | null = raw ? JSON.parse(raw) : null;
         if (!next || prior?.subject !== next) await erase();
-        if (prior && prior.subject !== next && epoch === currentEpoch) forgotten();
+        // Even if someone else has signed in since: the record of whose data this was is gone now.
+        if (prior && prior.subject !== next) forgotten();
         if (epoch === currentEpoch && next && prior?.subject === next) { authority = prior; emit(); }
       });
     },

@@ -111,7 +111,9 @@ async function scheduleAlert(
 ): Promise<string | null> {
   const { endTime, stepText, sound } = attempt;
   const generation = advance(scope, stepIndex);
-  const isCurrent = () => generations.get(scope)?.get(stepIndex) === generation;
+  const owner = recipeScope();
+  // A newer action on this step, or a change of account, ends this attempt.
+  const isCurrent = () => generations.get(scope)?.get(stepIndex) === generation && owner === recipeScope();
   if (!attempts.has(scope)) attempts.set(scope, new Map());
   attempts.get(scope)!.set(stepIndex, attempt);
   setStatus(scope, stepIndex, 'scheduling');
@@ -211,6 +213,7 @@ export async function restoreTimerAlerts(
       setStatus(scope, stepIndex, 'scheduled');
     }
     await cancelAll(cancel);
+    if (generation !== recipeScope()) return;
     await Promise.all(running.map(timer => {
       const scope = cookTimerScope(generation, timer.recipeId);
       if (attempts.get(scope)?.has(timer.stepIndex) || isTouched(timer.recipeId, timer.stepIndex)) return;

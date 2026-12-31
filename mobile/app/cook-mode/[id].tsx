@@ -137,6 +137,13 @@ function extractTimeFromStep(step: string): { time: number; unit: string; displa
 export default function CookModeScreen() {
   const generation = useRecipeOwnerGeneration();
   const { id } = useLocalSearchParams<{ id: string }>();
+  // Keep the screen awake, without a gap when switching between two recipes.
+  useEffect(() => {
+    activateKeepAwakeAsync('cook-mode');
+    return () => {
+      deactivateKeepAwake('cook-mode');
+    };
+  }, []);
   // Another recipe starts from a fresh screen, not this one's step, view or dialogs.
   return <CookModeScreenContent key={`${generation}:${id}`} generation={generation} />;
 }
@@ -278,14 +285,6 @@ function CookModeScreenContent({ generation }: { generation: string }) {
   const allIngredients = recipe?.extracted?.components?.flatMap(
     (c: RecipeComponent) => c.ingredients
   ) || [];
-
-  // Keep screen awake
-  useEffect(() => {
-    activateKeepAwakeAsync('cook-mode');
-    return () => {
-      deactivateKeepAwake('cook-mode');
-    };
-  }, []);
 
   const putTimer = (stepIndex: number, state: CookTimerState) => {
     if (!id) return;

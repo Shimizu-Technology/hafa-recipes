@@ -115,6 +115,30 @@ it.each([
   expect([...phone.storage.keys()].filter(key => key.startsWith('cook_timers_'))).toEqual([]);
 });
 
+it('erases them even when another sign-in overtakes the first', async () => {
+  let app = await launch();
+  await app.offlineRecipes.bindSubject('cook'); await app.offlineRecipes.verify('cook', 'owner');
+  phone.storage.set('cook_timers_saved', '[]');
+  await app.restoreTimerAlerts([simmer()], app.offlineRecipes.scope());
+  app = await launch();
+  await Promise.all([app.offlineRecipes.bindSubject('second'), app.offlineRecipes.bindSubject('third')]);
+  await settle();
+  expect(phone.alerts).toHaveLength(0);
+  expect(phone.storage.has('cook_timers_saved')).toBe(false);
+});
+
+it.each([0, 1, 2, 3, 5, 8, 13])('never schedules a private alert after the account changes mid-restore (%i steps in)', async (steps) => {
+  const app = await launch();
+  await app.offlineRecipes.bindSubject('cook'); await app.offlineRecipes.verify('cook', 'owner');
+  phone.alerts = [{ identifier: 'stale', content: { data: { kind: 'cook-timer', recipeId: 'r9', stepIndex: 0, endTime: 1 } }, trigger: null }];
+  const restoring = app.restoreTimerAlerts([simmer()], app.offlineRecipes.scope());
+  for (let i = 0; i < steps; i += 1) await Promise.resolve();
+  const leaving = app.offlineRecipes.bindSubject('someone-else');
+  await Promise.all([restoring, leaving]);
+  await settle();
+  expect(phone.alerts).toHaveLength(0);
+});
+
 it('leaves timers and alerts alone when the same person comes back', async () => {
   let app = await launch();
   await app.offlineRecipes.bindSubject('cook'); await app.offlineRecipes.verify('cook', 'owner');
