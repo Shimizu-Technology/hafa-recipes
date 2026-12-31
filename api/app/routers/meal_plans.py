@@ -19,7 +19,7 @@ from app.models.grocery import GroceryItem, GroceryMutationReceipt
 from app.models.meal_plan import MealPlanEntry
 from app.models.recipe import Recipe
 from app.moderation import accessible_recipe_conditions, is_publicly_viewable
-from app.plan_grocery_lines import lines_on_list, shopping_lines
+from app.plan_grocery_lines import lines_on_list, list_rows, shopping_lines
 from app.plan_quantities import format_plan_quantity, parse_plan_quantity, scaled_plan_quantity
 from app.plan_schema import (
     load_planned_servings,
@@ -525,17 +525,16 @@ async def plan_grocery_preview(request, db, user, grocery_list=None):
 
 
 def _reviewed_addition(preview, skip):
-    """The review with the unticked items left out, and its counts to match."""
-    if not skip:
-        return preview
+    """The review with the unticked items left out, the rows that puts on the list, and its counts to match."""
     left_out = set(skip)
     if not left_out <= set(range(len(preview["items"]))):
         raise HTTPException(status_code=400, detail="Invalid grocery review")
     items = [item for position, item in enumerate(preview["items"]) if position not in left_out]
-    return {**preview, "items": items, "items_added": len(items),
-        "items_missing_amount": sum(item["quantity"] is None for item in items),
-        "items_unscaled": sum(item["unscaled"] for item in items),
-        "message": f"Added {len(items)} ingredients to grocery list"}
+    rows = list_rows(items)
+    return rows, {**preview, "items": items, "items_added": len(rows),
+        "items_missing_amount": sum(row["quantity"] is None for row in rows),
+        "items_unscaled": sum(row["unscaled"] for row in rows),
+        "message": f"Added {len(rows)} ingredient{'' if len(rows) == 1 else 's'} to grocery list"}
 
 
 @router.post("/to-grocery/preview")
@@ -543,7 +542,7 @@ async def preview_plan_grocery(request: AddToGroceryRequest, db: AsyncSession = 
     """Read-only review of the same quantities the final addition will use."""
     grocery_list = await get_or_create_user_list(db, user)
     preview = await plan_grocery_preview(request, db, user, grocery_list)
-    waiting = (await db.execute(select(GroceryItem).options(load_only(GroceryItem.name, GroceryItem.recipe_id, GroceryItem.quantity, GroceryItem.unit)).where(
+    waiting = (await db.execute(select(GroceryItem).options(load_only(GroceryItem.name, GroceryItem.recipe_id, GroceryItem.recipe_title, GroceryItem.quantity, GroceryItem.unit, GroceryItem.notes)).where(
         GroceryItem.list_id == grocery_list.id, GroceryItem.checked.is_(False), GroceryItem.archived.is_(False)))).scalars().all()
     # The list can change while someone reads this, so it isn't part of what the addition is bound to or checked against.
     return {**preview, "on_list": lines_on_list(preview["lines"], preview["items"], waiting)}
@@ -578,7 +577,7 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
         if receipt:
             if receipt.actor_user_id != user.id or receipt.operation != "add" or receipt.request_hash != request_hash:
                 raise HTTPException(status_code=409, detail="This grocery addition has different ingredients. Review again.")
-            return {**_reviewed_addition(reviewed, request.skip), "replayed": True}
+            return {**_reviewed_addition(reviewed, request.skip)[1], "replayed": True}
     elif request.skip:
         raise HTTPException(status_code=400, detail="Review this grocery addition before confirming it.")
     preview = await plan_grocery_preview(request, db, user, grocery_list)
@@ -586,16 +585,16 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
         raise HTTPException(status_code=409, detail="Your plan changed. Review the ingredients again.")
     if not preview["items"]:
         return preview
-    added = _reviewed_addition(preview, request.skip)
-    if not added["items_added"]:
+    rows, added = _reviewed_addition(preview, request.skip)
+    if not rows:
         raise HTTPException(status_code=400, detail="Choose at least one ingredient to add.")
     if modern:
         db.add(GroceryMutationReceipt(list_id=grocery_list.id, mutation_id=request.mutation_id,
             actor_user_id=user.id, operation="add", request_hash=request_hash))
     from_plan = {"added_from_plan": True} if await supports_grocery_measure(db) else {}
-    for item in added["items"]:
+    for item in rows:
         db.add(GroceryItem(user_id=user.id, list_id=grocery_list.id, checked=False, added_by_name=user.display_name,
-            **from_plan, **{key: UUID(value) if key == "recipe_id" else value for key, value in item.items() if key != "unscaled"}))
+            **from_plan, **{key: UUID(value) if key == "recipe_id" and value else value for key, value in item.items() if key != "unscaled"}))
     grocery_list.revision = (getattr(grocery_list, "revision", 0) or 0) + 1
     await db.commit()
     return added

@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.models.grocery import GroceryItem
-from app.plan_grocery_lines import shopping_key, shopping_lines
+from app.plan_grocery_lines import SHARED_TITLE, list_rows, shopping_key, shopping_lines
 from app.routers import meal_plans
 
 
@@ -181,14 +181,17 @@ async def test_explicit_servings_scale_preview_and_add_but_legacy_entries_do_not
     request.preview_token = preview["preview_token"]
     result = await meal_plans.add_plan_to_grocery(request, session, user)
     assert result["preview_token"] == preview["preview_token"]
-    assert [item.quantity for item in session.added] == [
-        item["quantity"] for item in preview["items"]
+    # One row for each line shown, the two meals' amounts together.
+    assert [(item.quantity, item.notes) for item in session.added] == [
+        ("4 1/2", None),
+        (None, None),
+        ("2-3", "plus 2-3 piece"),
     ]
     request.preview_token = "changed"
     with pytest.raises(meal_plans.HTTPException) as error:
         await meal_plans.add_plan_to_grocery(request, session, user)
     assert error.value.status_code == 409
-    assert len(session.added) == 6
+    assert len(session.added) == 3
 
 
 @pytest.mark.asyncio
@@ -336,15 +339,15 @@ async def test_unticked_lines_stay_off_the_list_and_replay_the_same(monkeypatch)
     _confirm(request, preview, skip=[3, 6])
     first = await meal_plans.add_plan_to_grocery(request, session, user)
     added = [row.name for row in session.added if isinstance(row, GroceryItem)]
-    assert added == [i["name"] for n, i in enumerate(preview["items"]) if n not in (3, 6)]
-    assert (first["items_added"], first["items_missing_amount"]) == (5, 0)
-    assert first["message"] == "Added 5 ingredients to grocery list"
+    assert added == ["boneless chicken thighs", "Onions", "green onions, sliced", "onion"]
+    assert (first["items_added"], first["items_missing_amount"]) == (4, 0)
+    assert first["message"] == "Added 4 ingredients to grocery list"
 
     replay = await meal_plans.add_plan_to_grocery(request, session, user)
     assert replay == {**first, "replayed": True}
     request.skip = [6, 3, 3]  # The same choice, written another way.
     assert (await meal_plans.add_plan_to_grocery(request, session, user)) == replay
-    assert len([row for row in session.added if isinstance(row, GroceryItem)]) == 5
+    assert len([row for row in session.added if isinstance(row, GroceryItem)]) == 4
 
     for other in ([3], []):  # The same request can't come back meaning something else.
         request.skip = other
@@ -396,8 +399,15 @@ async def test_review_says_what_is_already_on_the_list(monkeypatch):
     assert (await meal_plans.add_plan_to_grocery(request, session, user))["items_added"] == 4
 
 
-def _listed(name, recipe_id, quantity, unit):
-    return SimpleNamespace(name=name, recipe_id=recipe_id, quantity=quantity, unit=unit)
+def _listed(name, recipe_id, quantity, unit, recipe_title=None, notes=None):
+    return SimpleNamespace(
+        name=name,
+        recipe_id=recipe_id,
+        recipe_title=recipe_title,
+        quantity=quantity,
+        unit=unit,
+        notes=notes,
+    )
 
 
 @pytest.mark.asyncio
@@ -408,6 +418,99 @@ async def test_a_second_batch_is_not_taken_for_the_one_on_the_list(monkeypatch):
         session, user, request = _planned(monkeypatch, twice, listed)
         preview = await meal_plans.preview_plan_grocery(request, session, user)
         assert preview["on_list"] == [{"line": 0, "same_recipes": covered}]
+
+
+async def _added(monkeypatch, meals, listed=()):
+    """What an addition puts on the list, unticking what the app leaves unticked, and the review it came from."""
+    session, user, request = _planned(monkeypatch, meals, listed)
+    preview = await meal_plans.preview_plan_grocery(request, session, user)
+    before = {entry["line"] for entry in preview["on_list"] if entry["same_recipes"]}
+    skip = [i for n, line in enumerate(preview["lines"]) if n in before for i in line["items"]]
+    if len(skip) < len(preview["items"]):
+        _confirm(request, preview, skip)
+        await meal_plans.add_plan_to_grocery(request, session, user)
+    rows = [row for row in session.added if isinstance(row, GroceryItem)]
+    assert len(rows) == len(preview["lines"]) - len(before)
+    return rows, preview
+
+
+@pytest.mark.asyncio
+async def test_the_list_gets_the_lines_the_review_shows(monkeypatch):
+    meals = [
+        (RECIPE_A, "Kelaguen", KELAGUEN),
+        (RECIPE_A, "Kelaguen", KELAGUEN),
+        (RECIPE_B, "Rice", RICE),
+    ]
+    rows, preview = await _added(monkeypatch, meals)
+    assert [(r.name, r.quantity, r.unit, r.recipe_title, r.notes) for r in rows] == [
+        ("boneless chicken thighs", "3", "lb", "Kelaguen", None),
+        # Needed by two recipes, so it's in a group of its own and says how much is for each.
+        ("Onions", "2 1/2", "", SHARED_TITLE, "1 for Kelaguen · 1 1/2 for Rice"),
+        ("green onions, sliced", "8", "", "Kelaguen", None),
+        ("water", "2", "cup", "Kelaguen", None),
+        # Another unit stays apart, with its own recipe.
+        ("onion", "2", "cups", "Rice", None),
+        ("salt", None, None, "Rice", None),
+    ]
+    assert [r.recipe_id for r in rows] == [RECIPE_A, None, RECIPE_A, RECIPE_A, RECIPE_B, RECIPE_B]
+    assert [(r.name, r.quantity) for r in rows] == [
+        (line["name"], line["quantity"]) for line in preview["lines"]
+    ]
+    # Adding again, for all of it, one meal or one recipe, puts nothing on the list twice.
+    for again in (meals, meals[:1], meals[2:]):
+        assert (await _added(monkeypatch, again, rows))[0] == []
+
+
+@pytest.mark.asyncio
+async def test_a_shared_row_covers_only_what_it_was_added_for(monkeypatch):
+    onions = lambda amount: [{"name": "onion", "quantity": amount, "unit": None}]  # noqa: E731
+    rows, _ = await _added(
+        monkeypatch, [(RECIPE_A, "Kelaguen", onions("1")), (RECIPE_B, "Rice", onions("4"))]
+    )
+    assert [(r.quantity, r.notes) for r in rows] == [("5", "1 for Kelaguen · 4 for Rice")]
+    # A bigger batch of kelaguen, and a third recipe, still need theirs.
+    for recipe, title, amount, more in (
+        (RECIPE_A, "Kelaguen", "1", False),
+        (RECIPE_A, "Kelaguen", "2", True),
+        (uuid4(), "Stew", "1", True),
+    ):
+        added, _ = await _added(monkeypatch, [(recipe, title, onions(amount))], rows)
+        assert [r.quantity for r in added] == ([amount] if more else [])
+    # Notes someone rewrote can't be read, so it asks rather than leaving something out.
+    rows[0].notes = "the sweet ones"
+    assert len((await _added(monkeypatch, [(RECIPE_A, "Kelaguen", onions("1"))], rows))[0]) == 1
+
+
+@pytest.mark.asyncio
+async def test_joined_rows_keep_what_could_not_be_added(monkeypatch):
+    salt = [
+        {"name": "salt", "quantity": "1", "unit": "tbsp", "notes": "sea salt"},
+        {"name": "salt", "quantity": "2-3", "unit": "tablespoons"},
+        {"name": "salt", "quantity": None, "unit": "tbsp", "notes": "sea salt"},
+    ]
+    broth = [{"name": "broth", "quantity": "35/24", "unit": "cup"}]
+    meals = [(RECIPE_A, "Stew", salt + broth), (RECIPE_B, "Soup", broth)]
+    rows, _ = await _added(monkeypatch, meals)
+    assert [(r.quantity, r.notes) for r in rows] == [
+        ("1", "plus 2-3 tbsp · plus some with no amount given · sea salt"),
+        ("2 11/12", "1.46 cup for Stew · 1.46 cup for Soup"),
+    ]
+    assert (await _added(monkeypatch, meals, rows))[0] == []
+    # Two recipes and no amounts at all.
+    plain = [{"name": "pepper", "quantity": None, "unit": None}]
+    meals = [(RECIPE_A, "Stew", plain), (RECIPE_B, "Soup", plain)]
+    rows, _ = await _added(monkeypatch, meals)
+    assert [(r.quantity, r.notes) for r in rows] == [(None, "some for Stew · some for Soup")]
+    assert (await _added(monkeypatch, meals, rows))[0] == []
+
+
+def test_a_long_note_fits_its_column():
+    item = {"name": "salt", "quantity": "1", "unit": None, "recipe_title": "S", "unscaled": False}
+    items = [
+        {**item, "recipe_id": n, "recipe_title": "Stew" * 30, "notes": f"{n}" * 200} for n in "ab"
+    ]
+    (row,) = list_rows(items)
+    assert len(row["notes"]) == 255
 
 
 @pytest.mark.asyncio
