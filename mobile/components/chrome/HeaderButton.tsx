@@ -57,6 +57,9 @@ export function HeaderMenuButton({ title, accessibilityLabel, actions }: { title
             style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surface2 }]}>
             <Text style={{ fontSize: 17, lineHeight: 22, color: action.destructive ? colors.destructive : colors.text }}>{action.title}</Text>
           </Pressable>)}
+          <Pressable onPress={() => setOpen(false)} accessibilityRole="button" style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: colors.surface2 }]}>
+            <Text style={{ fontSize: 17, lineHeight: 22, color: colors.textSecondary }}>Cancel</Text>
+          </Pressable>
         </Pressable>
       </Pressable>
     </Modal>}

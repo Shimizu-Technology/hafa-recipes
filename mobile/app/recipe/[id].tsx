@@ -137,9 +137,9 @@ function SimilarRecipeCard({
         >
           {item.title}
         </Text>
-        <Text style={[styles.similarCardMeta, { color: colors.textMuted }]} numberOfLines={1}>
+        {metaLabel ? <Text style={[styles.similarCardMeta, { color: colors.textMuted }]} numberOfLines={1}>
           {metaLabel}
-        </Text>
+        </Text> : null}
       </RNView>
     </TouchableOpacity>
   );
@@ -695,7 +695,7 @@ function RecipeDetailScreenContent() {
             )}
 
             <Text style={[styles.source, { color: colors.textSecondary }]}>
-              {recipeCreditLine(recipe, sourceLabel)}
+              {recipeCreditLine(recipe, sourceLabel) || (isSharedCopy(recipe) ? 'Shared recipe' : isOwner ? 'Your recipe' : 'Community recipe')}
             </Text>
             {facts.length > 0 && <RNView style={styles.facts}>
               {facts.map((fact) => (

@@ -45,6 +45,7 @@ import { spacing, fontSize, fontWeight, layout, radius, fontFamily } from '@/con
 import type { JobStatus } from '@/types/recipe';
 import { api, type RecipeImageUpload } from '@/lib/api';
 import { consumePendingShareCapture, stagePendingShareCapture } from '@/lib/shareCapture';
+import { recipeLinkFrom } from '@/lib/recipeLink';
 import { importInbox, type ImportInboxEntry } from '@/lib/importInbox';
 import { useImportInbox } from '@/hooks/useImportInbox';
 import { RecipeVisibilitySelector } from '@/components/RecipeVisibilitySelector';
@@ -548,7 +549,7 @@ function ExtractScreenContent() {
   };
 
   // Proceed with extraction (called after duplicate check or when user chooses "Extract Anyway")
-  const proceedWithExtraction = async () => {
+  const proceedWithExtraction = async (importUrl: string) => {
     const draft = { url, notes, isPublic, selectedLocation, ownerId: inbox.ownerId };
     if (currentDraft.current.ownerId !== draft.ownerId) return;
     let requestedPublic = draft.isPublic;
@@ -564,7 +565,7 @@ function ExtractScreenContent() {
 
     try {
       // Determine extraction type BEFORE starting (to prevent UI flicker)
-      const trimmedUrl = url.trim().toLowerCase();
+      const trimmedUrl = importUrl.toLowerCase();
       const isWebsiteUrl = !trimmedUrl.includes('tiktok.com') &&
                            !trimmedUrl.includes('youtube.com') &&
                            !trimmedUrl.includes('youtu.be') &&
@@ -573,7 +574,6 @@ function ExtractScreenContent() {
 
       if (!inbox.ownerId) throw new Error('Please wait while we verify your recipe library.');
       if (currentDraft.current.ownerId !== draft.ownerId) throw new Error('Your account changed. Please try importing again.');
-      const importUrl = draft.url.trim();
       await importInbox.add({
         id: Crypto.randomUUID(), ownerId: inbox.ownerId,
         capture: { kind: 'url', url: importUrl }, createdAt: Date.now(), state: 'ready',
@@ -596,33 +596,17 @@ function ExtractScreenContent() {
   };
 
   const handleExtract = async () => {
-    if (!url.trim()) {
-      Alert.alert('Missing URL', 'Please paste a video URL to extract a recipe.');
+    const link = recipeLinkFrom(url);
+    if (!link) {
+      Alert.alert('That doesn’t look like a link', 'Paste a link from TikTok, Instagram, YouTube or a recipe website.');
       return;
-    }
-
-    // Validate URL format
-    const urlLower = url.toLowerCase();
-    if (!urlLower.includes('tiktok.com') &&
-        !urlLower.includes('youtube.com') &&
-        !urlLower.includes('youtu.be') &&
-        !urlLower.includes('instagram.com')) {
-      // For non-video URLs, we still allow them (website extraction)
-      // Just make sure it's a valid URL format
-      if (!urlLower.startsWith('http://') && !urlLower.startsWith('https://')) {
-      Alert.alert(
-        'Invalid URL',
-          'Please enter a valid URL starting with http:// or https://'
-      );
-      return;
-      }
     }
 
     try {
       setIsChecking(true);
 
       // Check for duplicate first (both user's own and public recipes)
-      const duplicate = await checkDuplicate.mutateAsync(url.trim());
+      const duplicate = await checkDuplicate.mutateAsync(link);
 
       if (duplicate.exists && duplicate.recipe_id) {
         setIsChecking(false);
@@ -650,7 +634,7 @@ function ExtractScreenContent() {
               },
               {
                 text: 'Extract Anyway',
-                onPress: () => proceedWithExtraction(),
+                onPress: () => proceedWithExtraction(link),
                 style: 'destructive',
               },
               { text: 'Cancel', style: 'cancel' },
@@ -661,7 +645,7 @@ function ExtractScreenContent() {
       }
 
       setIsChecking(false);
-      await proceedWithExtraction();
+      await proceedWithExtraction(link);
 
     } catch (error: any) {
       setIsChecking(false);
